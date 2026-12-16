@@ -239,3 +239,28 @@ fn the_remembered_place_is_skipped_only_for_a_chosen_screen_on_kde() {
     assert!(!places_desktop_window(&chosen, Compositor::Other, false));
     assert!(!places_desktop_window(&ScreensConfig::default(), Compositor::Kwin, false));
 }
+
+#[test]
+fn the_users_own_gamescope_output_wins() {
+    let w = |s: &str| s.split_whitespace().map(str::to_string).collect::<Vec<_>>();
+    assert!(user_picks_output("gamescope", &w("-O DP-2 -f -- %command%")));
+    assert!(user_picks_output("/usr/bin/gamescope", &w("--prefer-output=HDMI-A-1 -- game")));
+    assert!(user_picks_output("env", &w("X=1 gamescope --display-index 1 -- game")));
+    // After `--` it is the game's argument; no gamescope at all; another flag.
+    assert!(!user_picks_output("gamescope", &w("-f -- game -O x")));
+    assert!(!user_picks_output("game", &w("-O DP-2")));
+    assert!(!user_picks_output("gamescope", &w("-o 30 -- game")));
+}
+
+#[test]
+fn a_games_screen_resolves_to_a_connector() {
+    use crate::game_options::GameScreen;
+    let s = join(&owners_sys(), &[], Some(KWIN_CONFIG.as_bytes()));
+    assert_eq!(game_output(&GameScreen::Automatic, &s, Some("DP-2")), None);
+    assert_eq!(game_output(&GameScreen::Lodestar, &s, Some("DP-3")).as_deref(), Some("DP-3"));
+    assert_eq!(game_output(&GameScreen::Lodestar, &s, None), None);
+    let tv = ScreenRef::of(&s[2]);
+    assert_eq!(game_output(&GameScreen::Screen(tv), &s, None).as_deref(), Some("HDMI-A-1"));
+    let gone = ScreenRef { output: "DP-9".into(), ..Default::default() };
+    assert_eq!(game_output(&GameScreen::Screen(gone), &s, None), None);
+}

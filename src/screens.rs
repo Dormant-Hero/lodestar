@@ -6,7 +6,8 @@
 //!
 //! * `list.rs`: the connected screens, named and numbered the way KDE's Display Configuration
 //!   does (EDID model, connector, KDE's priority), joined with winit's monitors.
-//! * `kwin.rs`: the KWin scripts that move windows to a screen.
+//! * `kwin.rs`: the KWin scripts that move windows to a screen; `session.rs` keeps the
+//!   long-lived one loaded on a thread of its own.
 //!
 //! Where Lodestar's own window goes ([`placement`]): fullscreen controller mode asks for
 //! fullscreen on the chosen monitor (`ViewportCommand::SetMonitor`, which on Wayland is the
@@ -22,6 +23,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod kwin;
 pub mod list;
+pub mod session;
 
 pub use list::Screen;
 
@@ -92,6 +94,29 @@ pub fn places_desktop_window(
     controller_start: bool,
 ) -> bool {
     cfg.desktop.is_some() && available(compositor) && !controller_start
+}
+
+/// The command runs the user's own gamescope with an output of their choosing (`-O`,
+/// `--prefer-output`, `--display-index`): their choice wins, Lodestar doesn't move its window.
+pub fn user_picks_output(program: &str, args: &[String]) -> bool {
+    let words: Vec<&str> = std::iter::once(program).chain(args.iter().map(String::as_str)).collect();
+    let is_gamescope = |w: &&str| std::path::Path::new(w).file_name().is_some_and(|n| n == "gamescope");
+    let Some(at) = words.iter().position(is_gamescope) else { return false };
+    words[at + 1..].iter().take_while(|w| **w != "--").any(|w| {
+        let flag = w.split('=').next().unwrap_or(w);
+        matches!(flag, "-O" | "--prefer-output" | "--display-index")
+    })
+}
+
+/// The screen (connector) the game's windows go to: its Screen option resolved (Lodestar's own
+/// screen is `here`). None: Automatic, or the chosen screen isn't connected.
+pub fn game_output(choice: &crate::game_options::GameScreen, list: &[Screen], here: Option<&str>) -> Option<String> {
+    use crate::game_options::GameScreen;
+    match choice {
+        GameScreen::Automatic => None,
+        GameScreen::Lodestar => here.map(str::to_string),
+        GameScreen::Screen(r) => r.resolve(list).map(|s| s.output.clone()),
+    }
 }
 
 /// A chosen screen, as kept in the config.

@@ -120,6 +120,8 @@ impl App {
         st.screens = crate::screens_app::ScreensState::new(crate::launch::winhide_wayland::detect(), scripted);
         if scripted {
             crate::screens::kwin::set_off();
+        } else if st.screens.available {
+            crate::screens::kwin::clean_up_soon();
         }
         let had_games = !games.is_empty();
         st.set_games(games);
@@ -701,6 +703,7 @@ impl eframe::App for App {
                 self.save_window_state();
             }
             self.st.on_closing();
+            self.st.screens_quit();
         }
     }
 

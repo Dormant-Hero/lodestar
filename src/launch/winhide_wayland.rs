@@ -188,36 +188,84 @@ fn kwin(pids: &[u32]) -> bool {
 /// names it (`lodestar-<tag>-<pid>-<n>`). False when KWin (or every D-Bus tool) is missing or
 /// refused it. Blocks for the D-Bus calls (short-lived processes, tens of ms).
 pub(crate) fn run_kwin_script(tag: &str, script: &str) -> bool {
-    let dir = crate::config::Paths::detect().cache_dir.join("kwin");
-    if std::fs::create_dir_all(&dir).is_err() {
-        return false;
+    let Some((name, ran)) = load(tag, script) else { return false };
+    // KWin reads and runs the file asynchronously: unload it a little later.
+    let _ = std::thread::Builder::new().name("kwin-unload".into()).spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        unload_kwin_script(&name);
+    });
+    ran
+}
+
+/// Load `script` into KWin and run it, and leave it loaded (its signal handlers keep working)
+/// until [`unload_kwin_script`] with the name returned. Its file stays in Lodestar's cache
+/// meanwhile, which is how [`unload_stale_kwin_scripts`] finds it after a crash. None when KWin
+/// refused it (nothing is left loaded then).
+pub(crate) fn load_kwin_script(tag: &str, script: &str) -> Option<String> {
+    let (name, ran) = load(tag, script)?;
+    if !ran {
+        unload_kwin_script(&name);
+        return None;
     }
+    Some(name)
+}
+
+/// Unload a script `load_kwin_script` / `run_kwin_script` loaded, and remove its file.
+pub(crate) fn unload_kwin_script(name: &str) {
+    let _ = dbus_call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", &[("s", name)]);
+    let _ = std::fs::remove_file(kwin_dir().join(format!("{name}.js")));
+}
+
+/// Unload the scripts an earlier Lodestar left loaded when it ended without unloading them (a
+/// crash): those whose files are still in the cache and whose process is gone.
+pub(crate) fn unload_stale_kwin_scripts() {
+    let Ok(rd) = std::fs::read_dir(kwin_dir()) else { return };
+    for e in rd.flatten() {
+        let file = e.file_name().to_string_lossy().into_owned();
+        let Some(name) = file.strip_suffix(".js") else { continue };
+        if script_pid(name).is_some_and(|pid| !std::path::Path::new("/proc").join(pid.to_string()).exists()) {
+            log::info!("unloading the KWin script {name} a Lodestar that ended left behind");
+            unload_kwin_script(name);
+        }
+    }
+}
+
+/// The pid in a script name `lodestar-<tag>-<pid>-<n>` (the tag may hold dashes).
+pub(crate) fn script_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix("lodestar-")?;
+    let mut parts = rest.rsplitn(3, '-');
+    let _n: u32 = parts.next()?.parse().ok()?;
+    let pid = parts.next()?.parse().ok()?;
+    parts.next().filter(|tag| !tag.is_empty())?;
+    Some(pid)
+}
+
+fn kwin_dir() -> std::path::PathBuf {
+    crate::config::Paths::detect().cache_dir.join("kwin")
+}
+
+/// Write, load and run `script`: its name and whether it ran. None when it couldn't be loaded.
+fn load(tag: &str, script: &str) -> Option<(String, bool)> {
+    let dir = kwin_dir();
+    std::fs::create_dir_all(&dir).ok()?;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("lodestar-{tag}-{}-{n}", std::process::id());
     let file = dir.join(format!("{name}.js"));
-    if std::fs::write(&file, script).is_err() {
-        return false;
-    }
+    std::fs::write(&file, script).ok()?;
     let path = file.to_string_lossy().into_owned();
-    let Some(reply) =
+    let id =
         dbus_call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", &[("s", &path), ("s", &name)])
-    else {
-        return false;
-    };
-    let Some(id) = parse_id(&reply).filter(|id| *id >= 0) else {
-        return false;
+            .and_then(|reply| parse_id(&reply))
+            .filter(|id| *id >= 0);
+    let Some(id) = id else {
+        let _ = std::fs::remove_file(&file);
+        return None;
     };
     // KWin 6 names script objects /Scripting/Script<id>; KWin 5 /<id>.
     let ran = dbus_call("org.kde.KWin", &format!("/Scripting/Script{id}"), "org.kde.kwin.Script", "run", &[]).is_some()
         || dbus_call("org.kde.KWin", &format!("/{id}"), "org.kde.kwin.Script", "run", &[]).is_some();
-    // KWin reads and runs the file asynchronously: unload it a little later.
-    let _ = std::thread::Builder::new().name("kwin-unload".into()).spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(5));
-        let _ = dbus_call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", &[("s", &name)]);
-        let _ = std::fs::remove_file(&file);
-    });
-    ran
+    Some((name, ran))
 }
 
 fn hyprland(pids: &[u32]) -> bool {
@@ -259,6 +307,15 @@ mod tests {
         assert_eq!(parse_id("12\n"), Some(12));
         assert_eq!(parse_id("i -1"), Some(-1));
         assert_eq!(parse_id(""), None);
+    }
+
+    #[test]
+    fn script_names_give_their_pid() {
+        assert_eq!(script_pid("lodestar-screens-4321-7"), Some(4321));
+        assert_eq!(script_pid("lodestar-arrive-hidden-12-0"), Some(12));
+        assert_eq!(script_pid("lodestar-4321-7"), None, "no tag");
+        assert_eq!(script_pid("other-screens-4321-7"), None);
+        assert_eq!(script_pid("lodestar-screens-x-7"), None);
     }
 
     #[test]

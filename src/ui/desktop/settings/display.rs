@@ -1,7 +1,8 @@
-//! Settings → Display: which screen Lodestar opens on in desktop and controller mode (KDE
-//! Plasma only; greyed out with one line elsewhere).
+//! Settings → Display: which screen Lodestar opens on in desktop and controller mode, and games
+//! (the Screen game option for every game) (KDE Plasma only; greyed out with one line elsewhere).
 
 use super::*;
+use crate::game_options::GameScreen;
 use crate::screens::{Screen, ScreenRef};
 
 const LABEL_W: f32 = 210.0;
@@ -15,13 +16,18 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         hint_text(ui, crate::screens::NOT_KDE, pal);
         ui.add_space(6.0);
     }
-    let c = &mut st.config.screens;
     ui.add_enabled_ui(on, |ui| {
+        let c = &mut st.config.screens;
         ch |= picker_row(ui, "Desktop mode opens on", "desktop", &mut c.desktop, &list, on, pal);
         ch |= picker_row(ui, "Controller mode opens on", "controller", &mut c.controller, &list, on, pal);
+        ch |= games_row(ui, &mut st.config.game_options.screen, &list, on, pal);
     });
     if on {
-        hint_text(ui, "Automatic leaves it to KDE Plasma, as without these settings.", pal);
+        hint_text(
+            ui,
+            "Automatic leaves it to KDE Plasma, as without these settings. Libraries and games can choose their own screen in their game options. Some games pick their own screen when they start; with Gamescope they stay where Lodestar puts them.",
+            pal,
+        );
     }
     ui.add_space(6.0);
     let identify = egui::Button::new("Identify screens").min_size(vec2(140.0, 28.0));
@@ -33,6 +39,51 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         st.identify_screens();
     }
     ch
+}
+
+/// "Games open on": the Screen game option for every game (libraries and games can choose their
+/// own in their game options).
+fn games_row(ui: &mut Ui, v: &mut Option<GameScreen>, list: &[Screen], on: bool, pal: &Pal) -> bool {
+    let name = |g: &Option<GameScreen>| match g {
+        None | Some(GameScreen::Automatic) => "Automatic".to_string(),
+        Some(GameScreen::Lodestar) => "Same screen as Lodestar".to_string(),
+        Some(GameScreen::Screen(r)) => {
+            r.resolve(list).map_or_else(|| format!("{} (not connected)", r.short_name()), Screen::label)
+        }
+    };
+    let chosen = match v {
+        Some(GameScreen::Screen(r)) => r.resolve(list).map(|s| s.output.clone()),
+        _ => None,
+    };
+    let mut items = vec![
+        (matches!(v, None | Some(GameScreen::Automatic)), None),
+        (*v == Some(GameScreen::Lodestar), Some(GameScreen::Lodestar)),
+    ];
+    for s in list {
+        items.push((chosen.as_deref() == Some(s.output.as_str()), Some(GameScreen::Screen(ScreenRef::of(s)))));
+    }
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.add_sized(vec2(LABEL_W, 24.0), egui::Label::new("Games open on"));
+        egui::ComboBox::from_id_salt("ls_screen_games").width(300.0).selected_text(name(v)).show_ui(ui, |ui| {
+            for (sel, new) in items {
+                if ui.selectable_label(sel, name(&new)).clicked() && !sel {
+                    *v = new;
+                    changed = true;
+                }
+            }
+        });
+    });
+    if on
+        && let Some(GameScreen::Screen(r)) = v
+        && r.resolve(list).is_none()
+    {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_W + 8.0);
+            hint_text(ui, &r.missing_note(), pal);
+        });
+    }
+    changed
 }
 
 /// A label and a screen picker; the note under it when the chosen screen isn't connected.

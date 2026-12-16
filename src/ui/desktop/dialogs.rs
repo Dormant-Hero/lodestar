@@ -919,6 +919,8 @@ fn game_options_section(ui: &mut Ui, st: &mut AppState, d: &mut LaunchDlg, pal: 
         global: Some(&defaults),
         report: &report,
         salt: "game",
+        screens: &st.screens.list,
+        screens_on: st.screens.available,
     };
     super::game_options_ui::options_editor(ui, &mut d.opts, &cx, pal);
 }

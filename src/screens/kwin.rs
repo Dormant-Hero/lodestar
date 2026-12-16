@@ -38,6 +38,16 @@ pub fn run_soon(tag: &'static str, script: String) {
     }
 }
 
+/// After a crash: unload the scripts a Lodestar that is gone left loaded (on a thread).
+pub fn clean_up_soon() {
+    if !allowed() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("kwin-clean-up".into())
+        .spawn(crate::launch::winhide_wayland::unload_stale_kwin_scripts);
+}
+
 /// `s` as a JavaScript string literal.
 pub fn js_str(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
@@ -87,6 +97,68 @@ pub fn place_script(pid: u32, output: &str) -> String {
     )
 }
 
+/// What the long-lived session script is told (loaded while a game Lodestar started runs with a
+/// screen to open on; loaded again when the game's processes change).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Session {
+    /// Lodestar's pid.
+    pub me: u32,
+    /// The game's processes (real and pid-namespace pids: XWayland windows of containerised games
+    /// carry those).
+    pub pids: Vec<u32>,
+    /// Steam's window class for the game (`steam_app_<id>`), when it is a Steam game.
+    pub class: Option<String>,
+    /// The screen (connector) its new windows are sent to.
+    pub output: Option<String>,
+}
+
+/// The session script: every window KWin adds from now on that belongs to the game (its pid is
+/// one of the game's, or its class is the game's Steam class) is sent to the session's screen.
+/// Windows already there are left where they are, except those of `new_pids` (processes the last
+/// script didn't know yet), so a window the player moved isn't moved back when the script is
+/// loaded again.
+pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
+    let list = |p: &[u32]| p.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    format!(
+        "const me = {me};\n\
+         const gamePids = [{pids}];\n\
+         const newPids = [{new}];\n\
+         const gameClass = {class};\n\
+         const target = {target};\n\
+         function isGame(w) {{\n\
+         \x20   return w.pid !== me && (gamePids.includes(w.pid) || (gameClass !== \"\" && w.resourceClass === gameClass));\n\
+         }}\n\
+         function screenNamed(name) {{\n\
+         \x20   for (const o of workspace.screens) {{\n\
+         \x20       if (o.name === name) {{\n\
+         \x20           return o;\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         \x20   return null;\n\
+         }}\n\
+         function place(w) {{\n\
+         \x20   if (target === \"\" || !w.normalWindow || !isGame(w)) {{\n\
+         \x20       return;\n\
+         \x20   }}\n\
+         \x20   const o = screenNamed(target);\n\
+         \x20   if (o !== null && (w.output === null || w.output.name !== target)) {{\n\
+         \x20       workspace.sendClientToScreen(w, o);\n\
+         \x20   }}\n\
+         }}\n\
+         workspace.windowAdded.connect(place);\n\
+         for (const w of workspace.windowList()) {{\n\
+         \x20   if (newPids.includes(w.pid)) {{\n\
+         \x20       place(w);\n\
+         \x20   }}\n\
+         }}\n",
+        me = s.me,
+        pids = list(&s.pids),
+        new = list(new_pids),
+        class = js_str(s.class.as_deref().unwrap_or("")),
+        target = js_str(s.output.as_deref().unwrap_or("")),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +179,29 @@ mod tests {
         let s = place_script(1, "DP-1\"; workspace.activeWindow.closeWindow(); \"");
         assert!(s.contains(r#"const target = "DP-1\"; workspace.activeWindow.closeWindow(); \"";"#), "{s}");
         assert_eq!(js_str("a\nb\\"), r#""a\nb\\""#);
+    }
+
+    #[test]
+    fn session_script_moves_the_games_new_windows() {
+        let s = Session {
+            me: 10,
+            pids: vec![200, 201],
+            class: Some("steam_app_570".into()),
+            output: Some("HDMI-A-1".into()),
+        };
+        let t = session_script(&s, &[201]);
+        assert!(t.contains("const me = 10;"), "{t}");
+        assert!(t.contains("const gamePids = [200, 201];"), "{t}");
+        assert!(t.contains("const newPids = [201];"), "{t}");
+        assert!(t.contains("const gameClass = \"steam_app_570\";"), "{t}");
+        assert!(t.contains("const target = \"HDMI-A-1\";"), "{t}");
+        assert!(t.contains("workspace.windowAdded.connect(place);"), "{t}");
+        assert!(t.contains("if (newPids.includes(w.pid))"), "only new processes' windows already there");
+        assert!(t.contains("w.pid !== me &&"), "never Lodestar's own windows");
+        assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
+        let none = session_script(&Session { me: 10, ..Default::default() }, &[]);
+        assert!(none.contains("const gameClass = \"\";") && none.contains("const target = \"\";"), "{none}");
+        assert!(none.contains("const gamePids = [];") && none.contains("const newPids = [];"), "{none}");
     }
 
     #[test]

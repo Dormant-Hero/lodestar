@@ -1661,3 +1661,22 @@ fn hdr_does_nothing_while_desktop_hdr_is_off() {
     let out = umu().run_in(&gs, &env);
     assert!(!out.args.iter().any(|a| a == "--hdr-enabled"), "{:?}", out.args);
 }
+
+#[test]
+fn a_games_screen_changes_no_command_and_is_never_listed_as_not_applied() {
+    // KWin moves the game's windows (screens.rs): the command stays as it is, whatever starts it.
+    let s = crate::screens::ScreenRef { output: "HDMI-A-1".into(), ..Default::default() };
+    for screen in [GameScreen::Automatic, GameScreen::Lodestar, GameScreen::Screen(s)] {
+        let g = GameOptions { screen: Some(screen.clone()), ..Default::default() };
+        let steam = Case { kind: LaunchKind::Steam, ..cmd("steam", &["-applaunch", "570"]) };
+        for c in [umu().opts("A=1 %command% -x"), cmd("/opt/g/run", &["-x"]), steam] {
+            let (with, without) = (c.run(&g), c.run(&GameOptions::default()));
+            assert_eq!((&with.program, &with.args, &with.env), (&without.program, &without.args, &without.env));
+            assert_eq!(with.notes, without.notes, "{screen:?}");
+            assert_eq!(state(&with, OptionId::Screen), None, "{screen:?}");
+        }
+    }
+    let both = GameOptions { screen: Some(GameScreen::Lodestar), mangohud: on(), ..Default::default() };
+    let c = Case { kind: LaunchKind::Steam, ..cmd("steam", &["-applaunch", "570"]) };
+    assert!(!c.run(&both).notes.iter().any(|n| n.contains("Screen")), "{:?}", c.run(&both).notes);
+}

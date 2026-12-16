@@ -471,8 +471,10 @@ impl AppState {
         let mut plan = crate::launch::LaunchPlan::for_game(&game, act, &self.config.scripts, play);
         // Cloud games opening in a browser tab / an app or browser already open: not followed.
         let cloud_note = if play { crate::cloud::launch_note(&game, act, &mut plan) } else { None };
+        let picks_screen = resolved.as_ref().is_ok_and(|r| crate::screens::user_picks_output(&r.program, &r.args));
         match resolved.and_then(|r| self.launcher.launch_planned(id, game.display_name(), &r, &plan)) {
             Ok(()) => {
+                self.screens_game_launched(id, picks_screen);
                 if !play {
                     self.non_play_sessions.insert(id);
                     self.launch_undo.remove(&id);

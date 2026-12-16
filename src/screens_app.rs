@@ -1,10 +1,18 @@
 //! `AppState`'s side of the screen settings (screens.rs): the connected screens, kept up to date
-//! from winit's monitors, which one Lodestar's window is on, and putting the window on the chosen
-//! screen at start and after a mode change.
+//! from winit's monitors, which one Lodestar's window is on, putting the window on the chosen
+//! screen at start and after a mode change, and the game's windows on theirs while a game
+//! Lodestar started runs (the session script, `screens::kwin::session_script`, told the game's
+//! processes as they change).
 
 use crate::app::{AppState, Mode};
-use crate::screens::{self, Placement, Screen};
+use crate::model::GameId;
+use crate::screens::{self, Placement, Screen, kwin};
+use parking_lot::Mutex;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// How often the running game's processes are looked up while the session script needs them.
+const PIDS_EVERY: Duration = Duration::from_secs(2);
 
 /// How often winit's monitor list is looked at (a cheap call; the files are read only when it
 /// changed).
@@ -44,6 +52,24 @@ pub struct ScreensState {
     place_at: Option<Instant>,
     /// "Identify screens" is showing (ui/screen_windows.rs draws it).
     pub identify: Option<Identify>,
+    /// The game Lodestar started last, while it runs.
+    game: Option<GameRun>,
+    /// Its processes as last looked up (sorted), and the lookup under way.
+    pids: Vec<u32>,
+    pid_job: Option<Arc<Mutex<Option<Vec<u32>>>>>,
+    pids_at: Option<Instant>,
+    /// The session script: its worker, and what it was last told.
+    worker: Option<screens::session::Worker>,
+    sent: Option<kwin::Session>,
+}
+
+/// A game Lodestar started, for the session script.
+struct GameRun {
+    id: GameId,
+    steam_appid: Option<u32>,
+    /// The screen its windows go to (None: Automatic, not connected, or the user's own
+    /// gamescope picks it).
+    output: Option<String>,
 }
 
 impl ScreensState {
@@ -66,6 +92,46 @@ impl ScreensState {
         // Where the window is now, read again first.
         self.looked = None;
     }
+}
+
+/// What the session script should know: nothing without a game whose windows have a screen to
+/// go to (Automatic or not connected: KWin does as it always does), or before any of its
+/// windows can be told apart.
+fn wanted_session(game: Option<&GameRun>, pids: &[u32], me: u32) -> Option<kwin::Session> {
+    let g = game.filter(|g| g.output.is_some())?;
+    let class = g.steam_appid.map(|a| format!("steam_app_{a}"));
+    if pids.is_empty() && class.is_none() {
+        return None;
+    }
+    Some(kwin::Session { me, pids: pids.to_vec(), class, output: g.output.clone() })
+}
+
+/// Look up the game's processes every [`PIDS_EVERY`] (reading every process' environment takes
+/// a moment: on a thread); a finished lookup replaces `s.pids`.
+fn poll_pids(s: &mut ScreensState, id: GameId, appid: Option<u32>, ctx: &egui::Context) {
+    if let Some(job) = &s.pid_job {
+        let Some(mut pids) = job.lock().take() else { return };
+        pids.sort_unstable();
+        pids.dedup();
+        s.pids = pids;
+        s.pid_job = None;
+    }
+    if s.pids_at.is_some_and(|t| t.elapsed() < PIDS_EVERY) {
+        ctx.request_repaint_after(PIDS_EVERY);
+        return;
+    }
+    s.pids_at = Some(Instant::now());
+    let slot = Arc::new(Mutex::new(None));
+    let (out, c) = (slot.clone(), ctx.clone());
+    let spawned = std::thread::Builder::new().name("screens-pids".into()).spawn(move || {
+        let pids = crate::launch::game_pids::game_pids(std::path::Path::new("/proc"), id, appid);
+        *out.lock() = Some(pids);
+        c.request_repaint();
+    });
+    if spawned.is_ok() {
+        s.pid_job = Some(slot);
+    }
+    ctx.request_repaint_after(PIDS_EVERY);
 }
 
 /// `DP-2:ASUS XG27AQDMG:2560x1440,HDMI-A-1:LG TV:3840x2160` → screens numbered in that order.
@@ -96,6 +162,7 @@ impl AppState {
             return;
         }
         self.look_at_screens(frame);
+        self.manage_session(ctx);
         if let Some(t) = self.screens.place_at {
             let now = Instant::now();
             if now < t {
@@ -120,6 +187,63 @@ impl AppState {
             Placement::Send(output) => {
                 screens::kwin::run_soon("place", screens::kwin::place_script(std::process::id(), &output));
             }
+        }
+    }
+
+    /// A game was just started (`user_output`: its command picks the screen itself): remember
+    /// where its windows go.
+    pub(crate) fn screens_game_launched(&mut self, id: GameId, user_output: bool) {
+        if !self.screens.available {
+            return;
+        }
+        let Some(g) = self.library.get(id) else { return };
+        let defaults = crate::game_options::defaults_for(&crate::game_options::launch_env(), g.source.key());
+        let eff = crate::game_options::effective(&defaults, &g.edits.game_options);
+        let s = &self.screens;
+        let output = (!user_output).then(|| screens::game_output(&eff.screen, &s.list, s.here.as_deref())).flatten();
+        let steam_appid = (g.source == crate::model::Source::Steam).then(|| g.source_id.parse().ok()).flatten();
+        log::info!("screens: game {id} opens on {}", output.as_deref().unwrap_or("its own choice of screen"));
+        self.screens.game = Some(GameRun { id, steam_appid, output });
+        self.screens.pids.clear();
+        self.screens.pids_at = None;
+    }
+
+    /// Keep the session script in step with the running game (each pass).
+    fn manage_session(&mut self, ctx: &egui::Context) {
+        let running = self.launcher.running();
+        let s = &mut self.screens;
+        if s.game.as_ref().is_some_and(|g| running != Some(g.id)) {
+            s.game = None;
+            s.pids.clear();
+            s.pid_job = None;
+        }
+        let lookup = s.game.as_ref().filter(|g| g.output.is_some()).map(|g| (g.id, g.steam_appid));
+        if let Some((id, appid)) = lookup {
+            poll_pids(s, id, appid, ctx);
+        }
+        let want = wanted_session(s.game.as_ref(), &s.pids, std::process::id());
+        if want == s.sent {
+            return;
+        }
+        let known: &[u32] = s.sent.as_ref().map_or(&[], |x| &x.pids);
+        let script = want.as_ref().map(|w| {
+            let new: Vec<u32> = w.pids.iter().copied().filter(|p| !known.contains(p)).collect();
+            kwin::session_script(w, &new)
+        });
+        s.sent = want;
+        if s.worker.is_none() && script.is_some() && kwin::allowed() {
+            let c = ctx.clone();
+            s.worker = screens::session::Worker::start(move || c.request_repaint());
+        }
+        if let Some(w) = &s.worker {
+            w.set(script);
+        }
+    }
+
+    /// Quitting: the session script is unloaded before Lodestar ends (waits a moment at most).
+    pub(crate) fn screens_quit(&mut self) {
+        if let Some(w) = self.screens.worker.take() {
+            w.finish(Duration::from_secs(1));
         }
     }
 
@@ -181,6 +305,18 @@ mod tests {
         let labels: Vec<String> = s.iter().map(Screen::label).collect();
         assert_eq!(labels, ["1 · ASUS XG27AQDMG (DP-2), 2560×1440", "2 · LG TV (HDMI-A-1), 3840×2160"]);
         assert_eq!(fake_screens("DP-1")[0].label(), "1 · DP-1");
+    }
+
+    #[test]
+    fn a_game_on_automatic_loads_no_script() {
+        let run = |output: Option<&str>, appid| GameRun { id: 7, steam_appid: appid, output: output.map(Into::into) };
+        assert_eq!(wanted_session(None, &[5], 1), None);
+        assert_eq!(wanted_session(Some(&run(None, Some(570))), &[5], 1), None, "Automatic");
+        assert_eq!(wanted_session(Some(&run(Some("DP-3"), None)), &[], 1), None, "no process found yet");
+        let s = wanted_session(Some(&run(Some("DP-3"), Some(570))), &[], 1).unwrap();
+        assert_eq!((s.class.as_deref(), s.output.as_deref()), (Some("steam_app_570"), Some("DP-3")));
+        let s = wanted_session(Some(&run(Some("DP-3"), None)), &[5, 6], 1).unwrap();
+        assert_eq!((s.me, s.pids), (1, vec![5, 6]));
     }
 
     #[test]
