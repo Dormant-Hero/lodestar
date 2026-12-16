@@ -298,9 +298,7 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
     // A library's count is of the games it lists as its own: an entry that is another library's
     // game (a desktop shortcut, a Steam game Lutris lists) counts for that library only.
     for d in &report.dropped_shortcuts {
-        if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| *s == d.shortcut.0) {
-            r.found = r.found.saturating_sub(1);
-        }
+        count_elsewhere(&mut report.per_source, d.shortcut.0);
     }
     report.elapsed = t0.elapsed();
     report.steam_needs = ctx.steam_names.needs.lock().clone();
@@ -322,8 +320,18 @@ fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
         .into_iter()
         .partition(|g| g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
     report.games = games;
+    for g in &dropped {
+        count_elsewhere(&mut report.per_source, g.source);
+    }
     report.left_alone.extend(dropped.iter().map(|g| (g.source, g.source_id.clone())));
     dropped.len()
+}
+
+/// An entry of `library` left out as another library's game: it doesn't count as `library`'s.
+fn count_elsewhere(per_source: &mut [(Source, SourceReport)], library: Source) {
+    if let Some((_, r)) = per_source.iter_mut().find(|(s, _)| *s == library) {
+        r.found = r.found.saturating_sub(1);
+    }
 }
 
 /// Whether a shortcut into `target` may start a game of `library`. Heroic shortcuts name the
@@ -546,10 +554,12 @@ mod tests {
                 (Source::Faugus, SourceReport { error: Some("games.json: bad JSON".into()), ..Default::default() }),
                 (Source::Gog, SourceReport { error: Some("unreadable".into()), ..Default::default() }),
                 (Source::Lutris, SourceReport::default()),
+                (Source::Desktop, SourceReport { found: 4, ..Default::default() }),
             ],
             ..Default::default()
         };
         assert_eq!(drop_shortcuts_into_failed(&mut report), 2);
+        assert_eq!(report.per_source[3].1.found, 2, "the shortcuts left out don't count for Desktop");
         let left: Vec<&str> = report.games.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(left, ["osu", "RuneLite"], "Lutris scanned fine: its shortcut is still matched (or kept) by dedupe");
         assert_eq!(
