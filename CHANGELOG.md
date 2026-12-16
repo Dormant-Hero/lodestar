@@ -5,7 +5,8 @@
 ### Fixes
 - Steam games that Lutris also lists (Lutris's Steam source) show once, as the Steam game, instead of twice. What you
   set on the Lutris copy moves to the Steam game. Where both copies have their own (a custom name, a picture, a
-  setting), the Steam game keeps its own; notes, tags and links from both are kept.
+  setting), the Steam game keeps its own; notes, tags and links from both are kept. A game you hid stays hidden, and
+  hiding only its second copy never hides the game.
 
 ## 0.18.15 — 16 December 2026
 
