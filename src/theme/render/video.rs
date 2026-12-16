@@ -33,6 +33,24 @@ pub(super) struct Clock {
     pub file: PathBuf,
 }
 
+/// The selected game's own video, as drawn in a frame: how far it had faded in.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Shown {
+    kind: ViewKind,
+    game: i64,
+    frame: u64,
+    amount: f32,
+}
+
+/// How long a blurred picture of the game's background takes to fade out once the game's
+/// video shows, and to come back after it.
+pub(super) const UNDER_VIDEO_SECS: f32 = 0.35;
+
+/// A picture showing something of the game's: its background, its art.
+fn games_picture(chain: &Chain) -> bool {
+    chain.0.iter().any(|e| e == crate::theme::model::backdrop::BACKDROP || e.contains("{art."))
+}
+
 impl Renderer {
     /// The frame to show and how far it has faded in (1 = fully), or None: the still shows.
     pub(super) fn video_frame(
@@ -80,6 +98,46 @@ impl Renderer {
             ctx.request_repaint();
         }
         Some((tex, amount))
+    }
+
+    /// The video of `path` showed, `amount` faded in: when it is the selected game's own
+    /// (`{art.video}`, `videos/{game.name}.mp4`), the blurred pictures of its background make way
+    /// (`under_video`). A theme's own video, the same for every game, doesn't count.
+    pub(super) fn video_shown(&mut self, f: &Frame, path: &Chain, amount: f32) {
+        let Some(game) = f.scene.game.map(|g| g.id) else { return };
+        if path.videos().any(|v| v.contains("{art.") || v.contains("{game.")) {
+            self.game_video = Some(Shown { kind: f.scene.kind, game, frame: self.frame_nr, amount });
+        }
+    }
+
+    /// How much of a picture still shows under the selected game's video (1 = all of it): a
+    /// blurred picture of the game's background or art fades out while the video shows (after
+    /// its wait, while it plays, until it gives way to the still picture again) and comes back
+    /// when it stops or another game is selected. Every other picture shows as it is.
+    /// The video is drawn later in the frame than the blurred picture under it, so the frame
+    /// before tells: one frame late, which no one sees.
+    pub(super) fn under_video(&mut self, f: &mut Frame, idx: usize, common: &Common, path: &Chain) -> f32 {
+        let game = f.scene.game.map(|g| g.id);
+        if common.blur.get() <= 0.0 || game.is_none() || f.base.game.map(|g| g.id) != game || !games_picture(path) {
+            return 1.0;
+        }
+        let (kind, frame, now) = (f.scene.kind, self.frame_nr, f.now);
+        let target = self
+            .game_video
+            .filter(|s| s.kind == kind && Some(s.game) == game && s.frame + 1 >= frame)
+            .map_or(0.0, |s| s.amount);
+        let st = self.state(kind, idx);
+        let step = ((now - st.under_at).clamp(0.0, 0.25) as f32) / UNDER_VIDEO_SECS;
+        st.under_at = now;
+        st.under_video = if target > st.under_video {
+            (st.under_video + step).min(target)
+        } else {
+            (st.under_video - step).max(target)
+        };
+        if st.under_video != target {
+            f.out.animating = true;
+        }
+        1.0 - st.under_video
     }
 
     /// Paint a video frame in the element's box, `amount` faded in.
