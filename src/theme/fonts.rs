@@ -797,7 +797,12 @@ fn load_source(src: &FontSource) -> Option<FontData> {
     }
 }
 
+/// Read a font file of at most `MAX_FONT_BYTES`. A bigger one is refused by its size before it
+/// is read.
 fn read_font(p: &Path) -> Option<Vec<u8>> {
+    if std::fs::metadata(p).ok()?.len() > MAX_FONT_BYTES {
+        return None;
+    }
     read_font_within(p, MAX_FONT_BYTES)
 }
 
