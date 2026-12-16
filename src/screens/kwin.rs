@@ -6,6 +6,9 @@
 //! signal; a window's `pid`, `normalWindow`, `caption` and `output`. Values from the config are
 //! written into the scripts as JSON strings, so a name can't break out of its quotes.
 //!
+//! The long-lived session script's code is in `kwin/session.js` and `kwin/covers.js`; Rust
+//! writes the values it needs before it.
+//!
 //! Screenshot runs and tests never run a script (`set_off`, `cfg(test)`): the session bus there
 //! may be the real desktop's.
 
@@ -155,77 +158,31 @@ pub const SETTLE_TRIES: u32 = 2;
 /// moves later stays where they put it.
 pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
     let list = |p: &[u32]| p.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
-    format!(
+    let mut out = format!(
         "const me = {me};\n\
          const gamePids = [{pids}];\n\
          const newPids = [{new}];\n\
          const gameClass = {class};\n\
          const target = {target};\n\
-         function isGame(w) {{\n\
-         \x20   return w.pid !== me && (gamePids.includes(w.pid) || (gameClass !== \"\" && w.resourceClass === gameClass));\n\
-         }}\n\
-         function screenNamed(name) {{\n\
-         \x20   for (const o of workspace.screens) {{\n\
-         \x20       if (o.name === name) {{\n\
-         \x20           return o;\n\
-         \x20       }}\n\
-         \x20   }}\n\
-         \x20   return null;\n\
-         }}\n\
-         function send(w) {{\n\
-         \x20   const o = screenNamed(target);\n\
-         \x20   if (o !== null && (w.output === null || w.output.name !== target)) {{\n\
-         \x20       workspace.sendClientToScreen(w, o);\n\
-         \x20   }}\n\
-         }}\n\
-         const settleMs = {settle_ms};\n\
-         const settling = new Map();\n\
-         function settle(w) {{\n\
-         \x20   const s = settling.get(w);\n\
-         \x20   if (s === undefined) {{\n\
-         \x20       return;\n\
-         \x20   }}\n\
-         \x20   if (Date.now() - s.at > settleMs || s.tries >= {settle_tries}) {{\n\
-         \x20       settling.delete(w);\n\
-         \x20       return;\n\
-         \x20   }}\n\
-         \x20   if (w.output !== null && w.output.name !== target) {{\n\
-         \x20       s.tries += 1;\n\
-         \x20       send(w);\n\
-         \x20   }}\n\
-         }}\n\
-         function place(w) {{\n\
-         \x20   if (target === \"\" || !w.normalWindow || !isGame(w)) {{\n\
-         \x20       return;\n\
-         \x20   }}\n\
-         \x20   send(w);\n\
-         \x20   if (!settling.has(w)) {{\n\
-         \x20       settling.set(w, {{ at: Date.now(), tries: 0 }});\n\
-         \x20       w.outputChanged.connect(function () {{\n\
-         \x20           settle(w);\n\
-         \x20       }});\n\
-         \x20   }}\n\
-         }}\n\
-         workspace.windowAdded.connect(place);\n\
-         workspace.windowRemoved.connect(function (w) {{\n\
-         \x20   settling.delete(w);\n\
-         }});\n\
-         for (const w of workspace.windowList()) {{\n\
-         \x20   if (newPids.includes(w.pid)) {{\n\
-         \x20       place(w);\n\
-         \x20   }}\n\
-         }}\n\
-         {covers}",
+         const settleMs = {SETTLE_MS};\n\
+         const settleTries = {SETTLE_TRIES};\n",
         me = s.me,
         pids = list(&s.pids),
         new = list(new_pids),
         class = js_str(s.class.as_deref().unwrap_or("")),
         target = js_str(s.output.as_deref().unwrap_or("")),
-        settle_ms = SETTLE_MS,
-        settle_tries = SETTLE_TRIES,
-        covers = if s.covers { cover_rules() } else { String::new() },
-    )
+    );
+    out.push_str(SESSION_JS);
+    if s.covers {
+        out.push_str(&cover_rules());
+    }
+    out
 }
+
+/// The session script's code (the values go before it).
+const SESSION_JS: &str = include_str!("kwin/session.js");
+/// The covers' rules' code.
+const COVERS_JS: &str = include_str!("kwin/covers.js");
 
 /// The covers' rules: out of the task switcher, taskbar and pager; hidden (minimised) whenever
 /// the window in front is neither Lodestar's nor the game's, or is on the cover's screen, and
@@ -257,134 +214,8 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
 /// the game's screen or the one in front it is hidden until Lodestar closes it.
 fn cover_rules() -> String {
     format!(
-        "const coverTitle = {title};\n\
-         const staleAfter = {stale};\n\
-         let lastBeat = Date.now();\n\
-         let stale = false;\n\
-         function isCover(w) {{\n\
-         \x20   return w.pid === me && w.caption.startsWith(coverTitle);\n\
-         }}\n\
-         function sameScreen(a, b) {{\n\
-         \x20   return a.output !== null && b.output !== null && a.output.name === b.output.name;\n\
-         }}\n\
-         function shown(w) {{\n\
-         \x20   return !w.deleted && w.normalWindow && !w.minimized;\n\
-         }}\n\
-         function gameShown() {{\n\
-         \x20   return workspace.windowList().some(function (g) {{\n\
-         \x20       return isGame(g) && shown(g);\n\
-         \x20   }});\n\
-         }}\n\
-         let gameSeen = gameShown();\n\
-         function gameOn(c) {{\n\
-         \x20   for (const g of workspace.windowList()) {{\n\
-         \x20       if (isGame(g) && shown(g) && sameScreen(g, c)) {{\n\
-         \x20           return true;\n\
-         \x20       }}\n\
-         \x20   }}\n\
-         \x20   return false;\n\
-         }}\n\
-         function coverRules() {{\n\
-         \x20   const a = workspace.activeWindow;\n\
-         \x20   const playing = gameShown();\n\
-         \x20   gameSeen = gameSeen || playing;\n\
-         \x20   const keep = !stale && !(gameSeen && !playing) && a !== null && (a.pid === me || isGame(a));\n\
-         \x20   for (const w of workspace.windowList()) {{\n\
-         \x20       if (!isCover(w)) {{\n\
-         \x20           continue;\n\
-         \x20       }}\n\
-         \x20       w.skipTaskbar = true;\n\
-         \x20       w.skipSwitcher = true;\n\
-         \x20       w.skipPager = true;\n\
-         \x20       const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);\n\
-         \x20       if (w.minimized !== hide) {{\n\
-         \x20           w.minimized = hide;\n\
-         \x20       }}\n\
-         \x20   }}\n\
-         }}\n\
-         let last = workspace.activeWindow !== null && !isCover(workspace.activeWindow) ? workspace.activeWindow : null;\n\
-         function candidates() {{\n\
-         \x20   const list = workspace.windowList();\n\
-         \x20   const out = [];\n\
-         \x20   if (last !== null && list.includes(last) && shown(last)) {{\n\
-         \x20       out.push(last);\n\
-         \x20   }}\n\
-         \x20   for (const w of list) {{\n\
-         \x20       if (isGame(w) && shown(w) && !out.includes(w)) {{\n\
-         \x20           out.push(w);\n\
-         \x20       }}\n\
-         \x20   }}\n\
-         \x20   for (const w of list) {{\n\
-         \x20       if (w.pid === me && !isCover(w) && shown(w) && !out.includes(w)) {{\n\
-         \x20           out.push(w);\n\
-         \x20       }}\n\
-         \x20   }}\n\
-         \x20   return out;\n\
-         }}\n\
-         let bouncing = false;\n\
-         function onActivated() {{\n\
-         \x20   const a = workspace.activeWindow;\n\
-         \x20   if (a !== null && isCover(a)) {{\n\
-         \x20       if (!bouncing) {{\n\
-         \x20           bouncing = true;\n\
-         \x20           for (const b of candidates()) {{\n\
-         \x20               workspace.activeWindow = b;\n\
-         \x20               if (workspace.activeWindow === b) {{\n\
-         \x20                   break;\n\
-         \x20               }}\n\
-         \x20           }}\n\
-         \x20           bouncing = false;\n\
-         \x20           if (workspace.activeWindow !== a) {{\n\
-         \x20               return;\n\
-         \x20           }}\n\
-         \x20       }}\n\
-         \x20   }} else if (a !== null) {{\n\
-         \x20       last = a;\n\
-         \x20   }}\n\
-         \x20   coverRules();\n\
-         }}\n\
-         function onRemoved(w) {{\n\
-         \x20   if (w === last) {{\n\
-         \x20       last = null;\n\
-         \x20   }}\n\
-         \x20   coverRules();\n\
-         }}\n\
-         function beat() {{\n\
-         \x20   lastBeat = Date.now();\n\
-         \x20   if (stale) {{\n\
-         \x20       stale = false;\n\
-         \x20       coverRules();\n\
-         \x20   }}\n\
-         }}\n\
-         function watch(w) {{\n\
-         \x20   if (isCover(w)) {{\n\
-         \x20       w.captionChanged.connect(beat);\n\
-         \x20       w.outputChanged.connect(coverRules);\n\
-         \x20       beat();\n\
-         \x20   }} else if (isGame(w)) {{\n\
-         \x20       w.outputChanged.connect(coverRules);\n\
-         \x20       w.minimizedChanged.connect(coverRules);\n\
-         \x20   }}\n\
-         }}\n\
-         for (const w of workspace.windowList()) {{\n\
-         \x20   watch(w);\n\
-         }}\n\
-         workspace.windowActivated.connect(onActivated);\n\
-         workspace.windowAdded.connect(watch);\n\
-         workspace.windowAdded.connect(coverRules);\n\
-         workspace.windowRemoved.connect(onRemoved);\n\
-         const heartbeat = new QTimer();\n\
-         heartbeat.interval = 1000;\n\
-         heartbeat.timeout.connect(function () {{\n\
-         \x20   if (!stale && Date.now() - lastBeat > staleAfter && workspace.windowList().some(isCover)) {{\n\
-         \x20       stale = true;\n\
-         \x20       coverRules();\n\
-         \x20   }}\n\
-         }});\n\
-         heartbeat.start();\n\
-         coverRules();\n",
-        title = js_str(COVER_TITLE),
-        stale = STALE_AFTER_MS,
+        "const coverTitle = {title};\nconst staleAfter = {STALE_AFTER_MS};\n{COVERS_JS}",
+        title = js_str(COVER_TITLE)
     )
 }
 
@@ -428,7 +259,8 @@ mod tests {
         assert!(t.contains("workspace.windowAdded.connect(place);"), "{t}");
         // A game moving itself off the screen as it starts is sent back, a few times at most.
         assert!(t.contains("const settleMs = 10000;"), "{t}");
-        assert!(t.contains("if (Date.now() - s.at > settleMs || s.tries >= 2)"), "{t}");
+        assert!(t.contains("const settleTries = 2;"), "{t}");
+        assert!(t.contains("if (Date.now() - s.at > settleMs || s.tries >= settleTries)"), "{t}");
         assert!(t.contains("settling.set(w, { at: Date.now(), tries: 0 });"), "{t}");
         assert!(t.contains("if (newPids.includes(w.pid))"), "only new processes' windows already there");
         assert!(t.contains("w.pid !== me &&"), "never Lodestar's own windows");
