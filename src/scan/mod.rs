@@ -39,6 +39,8 @@ pub mod winprefix;
 mod hostile_tests;
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod lutris_steam_tests;
 
 /// Everything a scanner may need. Built from config; tests point `home` at a fixture tree.
 #[derive(Clone, Debug)]
