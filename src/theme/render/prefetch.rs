@@ -251,12 +251,14 @@ pub(super) fn image_size(common: &Common, sw: f32, sh: f32, ppp: f32) -> ImgSize
 mod tests {
     use super::*;
 
-    /// One frame of `theme`'s games view over `game` on `screen`, drawn by `r` the app's way
-    /// (`Renderer::draw`) into `images`: the shapes it drew.
+    /// One frame of `theme`'s games view over `games` with `sel` selected on `screen`, drawn by
+    /// `r` the app's way (`Renderer::draw`) into `images`: the shapes it drew.
+    #[allow(clippy::too_many_arguments)]
     fn draw_games(
         r: &mut Renderer,
         theme: &Theme,
-        game: &Game,
+        games: &[Game],
+        sel: usize,
         screen: Rect,
         ctx: &egui::Context,
         images: &mut ImageCache,
@@ -264,20 +266,20 @@ mod tests {
         let coll = CollectionItem {
             collection: Collection { kind: crate::library::CollectionKind::All, name: "All".into() },
             name: "All".into(),
-            count: 1,
+            count: games.len(),
             art: Default::default(),
         };
-        let games = std::slice::from_ref(game);
+        let indices: Vec<usize> = (0..games.len()).collect();
         let p = r.prepare(theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
         let fonts = FontRegistry::new();
         let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
         ctx.run_ui(input, |ui| {
             let scene = Scene {
                 kind: ViewKind::Games,
-                game: games.first(),
+                game: games.get(sel),
                 collection: Some(&coll),
-                items: Items::Games { games, indices: &[0] },
-                selected: 0,
+                items: Items::Games { games, indices: &indices },
+                selected: sel,
                 list_id: 1,
                 hints: &[],
                 prompts: Default::default(),
@@ -296,7 +298,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
         let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
-        draw_games(&mut Renderer::new(), theme, game, screen, &ctx, &mut images);
+        draw_games(&mut Renderer::new(), theme, std::slice::from_ref(game), 0, screen, &ctx, &mut images);
         images.is_loading_adjusted(path, size, adjust) || images.is_failed_adjusted(path, size, adjust)
     }
 
@@ -452,12 +454,13 @@ mod tests {
         let ctx = egui::Context::default();
         let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
         let mut r = Renderer::new();
+        let games = [game];
         let pictures = |shapes: &[egui::epaint::ClippedShape]| {
             shapes.iter().filter(|s| s.shape.texture_id() != egui::TextureId::default()).count()
         };
         let at = |w: f32| Rect::from_min_size(Pos2::ZERO, vec2(w, 720.0));
         let t0 = std::time::Instant::now();
-        while pictures(&draw_games(&mut r, &theme, &game, at(1280.0), &ctx, &mut images)) == 0 {
+        while pictures(&draw_games(&mut r, &theme, &games, 0, at(1280.0), &ctx, &mut images)) == 0 {
             assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
             std::thread::sleep(std::time::Duration::from_millis(2));
             images.begin_frame();
@@ -465,7 +468,61 @@ mod tests {
         // Dragging the window's edge: every frame a new shape, its blurred copy still loading.
         for w in [1284.0, 1290.0, 1300.0, 1320.0] {
             images.begin_frame();
-            assert_eq!(pictures(&draw_games(&mut r, &theme, &game, at(w), &ctx, &mut images)), 1, "at {w}");
+            assert_eq!(pictures(&draw_games(&mut r, &theme, &games, 0, at(w), &ctx, &mut images)), 1, "at {w}");
         }
+    }
+
+    #[test]
+    fn a_zoomed_in_background_fades_out_as_it_was_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = |name: &str, c: [u8; 3]| {
+            let p = dir.path().join(name);
+            image::RgbImage::from_pixel(64, 32, image::Rgb(c)).save(&p).unwrap();
+            p
+        };
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nfit = \"cover\"\nsize = [1.0, 1.0]\n\
+                    blur = 0.05\nfade_ms = 60000\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
+        let placed = crate::model::BackgroundPlacement { x: 0.5, y: 0.5, zoom: 2.0 };
+        let mut zoomed_in = Game::blank("Portal 2");
+        zoomed_in.art.hero = Some(png("a.png", [200, 40, 40]));
+        zoomed_in.edits.background_placement = Some(placed);
+        let mut next = Game::blank("Half-Life");
+        next.art.hero = Some(png("b.png", [40, 40, 200]));
+        let games = [zoomed_in, next];
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let size = image_size(common, 1280.0, 720.0, 1.0);
+        let zoomed = image_adjust(common, *fit, 1280.0, 720.0, 1.0, Some(placed));
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let mut r = Renderer::new();
+        let hero = games[0].art.hero.clone().unwrap();
+        let t0 = std::time::Instant::now();
+        let shown = loop {
+            images.begin_frame();
+            draw_games(&mut r, &theme, &games, 0, screen, &ctx, &mut images);
+            if let Some(t) = images.get_adjusted(&hero, size, zoomed) {
+                break t;
+            }
+            assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        // A few frames shown, then the next game: its picture is still loading, so the zoomed-in
+        // one is what shows, blurred and placed as it was.
+        for _ in 0..3 {
+            images.begin_frame();
+            draw_games(&mut r, &theme, &games, 0, screen, &ctx, &mut images);
+        }
+        let shapes = draw_games(&mut r, &theme, &games, 1, screen, &ctx, &mut images);
+        let uv = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill_texture_id() == shown.id() => r.brush.as_ref().map(|b| b.uv),
+                _ => None,
+            })
+            .expect("the zoomed-in picture fades out");
+        // Zoomed in twice: half the picture's height across the screen.
+        assert!((uv.height() - 0.5).abs() < 0.01, "{uv:?}");
     }
 }

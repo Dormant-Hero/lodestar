@@ -154,8 +154,13 @@ impl Renderer {
         let fade_secs = f64::from(common.fade_ms.unwrap_or(if bound { 250 } else { 0 })) / 1000.0;
         let now = f.now;
         let tex = chosen.as_deref().and_then(|p| f.images.get_blurred(p, size, adjust));
-        let (prev_tex, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, tex.is_some(), now, fade_secs);
-        let prev_tex = prev_tex.and_then(|p| f.images.get_blurred(&p, size, adjust_of(&p)));
+        let (prev, t, ready) = self.state(f.scene.kind, idx).fade.step(&chosen, crop, tex.is_some(), now, fade_secs);
+        // The picture fading out is drawn as it was shown: with its own game's placement and the
+        // blur made for it.
+        let prev_crop = prev.as_ref().and_then(|(_, c)| *c);
+        let prev_tex = prev.and_then(|(p, c)| {
+            f.images.get_blurred(&p, size, super::prefetch::image_adjust(common, fit, sw, sh, ppp, c))
+        });
         // While the new picture is still decoding nothing moves (the image cache repaints
         // when it is ready); once it is, the cross-fade animates.
         if prev_tex.is_some() && t < 1.0 && ready {
@@ -235,7 +240,7 @@ impl Renderer {
             && t < 1.0
         {
             let a = if opaque { alpha } else { alpha * (1.0 - te) };
-            last_rect = Some(paint(f, pt, a, None));
+            last_rect = Some(paint(f, pt, a, prev_crop));
             drew_any = true;
         }
         if let Some(tx) = &tex {
