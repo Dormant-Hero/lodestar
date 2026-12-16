@@ -198,6 +198,9 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
 /// And they never outlast a stuck Lodestar: only Lodestar's UI thread takes them away, so the
 /// script watches their titles ([`cover_title`]) and hides them all once none changed for
 /// [`STALE_AFTER_MS`] (a `QTimer` checks every second); a new title brings them back.
+///
+/// A cover KWin moves to another screen (its own was unplugged) is looked at again at once: on
+/// the game's screen or the one in front it is hidden until Lodestar closes it.
 fn cover_rules() -> String {
     format!(
         "const coverTitle = {title};\n\
@@ -287,6 +290,7 @@ fn cover_rules() -> String {
          function watch(w) {{\n\
          \x20   if (isCover(w)) {{\n\
          \x20       w.captionChanged.connect(beat);\n\
+         \x20       w.outputChanged.connect(coverRules);\n\
          \x20       beat();\n\
          \x20   }} else if (isGame(w)) {{\n\
          \x20       w.outputChanged.connect(coverRules);\n\
@@ -386,6 +390,8 @@ mod tests {
         // Looked at again when a game window moves to another screen or is minimised.
         assert!(t.contains("w.outputChanged.connect(coverRules);"), "{t}");
         assert!(t.contains("w.minimizedChanged.connect(coverRules);"), "{t}");
+        // A cover KWin moved off an unplugged screen too.
+        assert!(t.contains("w.captionChanged.connect(beat);\n        w.outputChanged.connect(coverRules);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(watch);"), "{t}");
     }
 

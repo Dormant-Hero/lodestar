@@ -19,7 +19,8 @@ const PIDS_EVERY: Duration = Duration::from_secs(2);
 const RELOAD_GAP: Duration = Duration::from_secs(5);
 
 /// How often winit's monitor list is looked at (a cheap call; the files are read only when it
-/// changed).
+/// changed). Every [`BEAT_EVERY`] while covers are up, so a cover whose screen was unplugged
+/// goes sooner.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// How often the covers are renamed while Lodestar runs, as a sign of life for the session
@@ -410,7 +411,8 @@ impl AppState {
 
     fn look_at_screens(&mut self, frame: &eframe::Frame) {
         let s = &mut self.screens;
-        if s.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
+        let every = if s.covers.is_empty() { LOOK_EVERY } else { BEAT_EVERY };
+        if s.looked.is_some_and(|t| t.elapsed() < every) {
             return;
         }
         s.looked = Some(Instant::now());
