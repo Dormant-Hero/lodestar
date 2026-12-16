@@ -129,10 +129,11 @@ impl BlurredBackdrop {
     }
 }
 
-/// Does `paint` start loading the game's picture blurred as `blurred`, with "Blurred
-/// backgrounds: Hidden" chosen or not? Hidden is tried both as chosen today and as an older
-/// settings file has it (only "Blur the background" off); either one loading counts. For the
-/// tests of the built-in pages that blur one behind themselves.
+/// Does `paint` start loading the game's picture blurred as `blurred`, or its plain thumbnail
+/// (what the pages blurred before), with "Blurred backgrounds: Hidden" chosen or not? Hidden is
+/// tried both as chosen today and as an older settings file has it (only "Blur the background"
+/// off); either one loading counts. For the tests of the built-in pages that blur one behind
+/// themselves.
 #[cfg(test)]
 pub(super) fn loads_blurred_picture(
     hidden: bool,
@@ -166,9 +167,9 @@ fn loads_blurred_picture_with(
     let screen = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
     let look = Look::new(&st, screen);
     let _ = ctx.run_ui(egui::RawInput::default(), |ui| paint(ui.painter(), screen, &look, &mut images, &game));
-    let adjust = blurred.adjust(screen, None);
-    images.is_loading_adjusted(&hero, ImgSize::Thumb, adjust)
-        || images.get_adjusted(&hero, ImgSize::Thumb, adjust).is_some()
+    // Nothing is uploaded until the next frame: anything asked for is still loading.
+    let asked = |adjust| images.is_loading_adjusted(&hero, ImgSize::Thumb, adjust);
+    asked(blurred.adjust(screen, None)) || asked(Adjust::NONE)
 }
 
 /// How often each texture `paint` draws once every picture it asks for has loaded, and the
