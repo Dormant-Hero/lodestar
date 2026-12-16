@@ -18,6 +18,10 @@ const PIDS_EVERY: Duration = Duration::from_secs(2);
 /// changed).
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 
+/// How often the covers are renamed while Lodestar runs, as a sign of life for the session
+/// script (`kwin::cover_title`); it hides them when that stops.
+pub const BEAT_EVERY: Duration = Duration::from_secs(1);
+
 /// How long "Identify screens" shows the numbers.
 pub const IDENTIFY_FOR: Duration = Duration::from_secs(4);
 
@@ -69,6 +73,9 @@ pub struct ScreensState {
     pub cover_round: u64,
     /// One of the covers had the focus last pass.
     pub cover_focused: bool,
+    /// The covers' last sign of life (`cover_heartbeat`): its number and time.
+    beat: u64,
+    beat_at: Option<Instant>,
     /// Lodestar left the front at this time (a moment's grace: focus moving between its own
     /// windows passes through "none").
     unfocused_since: Option<Instant>,
@@ -209,6 +216,7 @@ impl AppState {
     /// are read again when they changed), and put the main window on its screen when that is
     /// due. Nothing at all off KDE Plasma.
     pub(crate) fn poll_screens(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        self.cover_heartbeat(ctx);
         if !self.screens.available {
             self.screens.place_at = None;
             return;
@@ -224,6 +232,32 @@ impl AppState {
                 self.place_main_window(ctx);
             }
         }
+    }
+
+    /// While covers are up, rename them every [`BEAT_EVERY`]: the session script hides them when
+    /// that stops (Lodestar stuck). From `logic`, which also runs while every Lodestar window is
+    /// hidden or minimised, so covers the script hid can come back.
+    fn cover_heartbeat(&mut self, ctx: &egui::Context) {
+        let s = &mut self.screens;
+        if s.covers.is_empty() {
+            s.beat_at = None;
+            return;
+        }
+        let now = Instant::now();
+        if let Some(due) = s.beat_at.map(|t| t + BEAT_EVERY).filter(|due| *due > now) {
+            ctx.request_repaint_after(due - now);
+            return;
+        }
+        s.beat_at = Some(now);
+        s.beat += 1;
+        for output in &s.covers {
+            let title = kwin::cover_title(output, Some(s.beat));
+            ctx.send_viewport_cmd_to(
+                crate::ui::screen_windows::cover_id(output, s.cover_round),
+                egui::ViewportCommand::Title(title),
+            );
+        }
+        ctx.request_repaint_after(BEAT_EVERY);
     }
 
     /// The main window goes on its chosen screen (nothing when it is Automatic or not connected).

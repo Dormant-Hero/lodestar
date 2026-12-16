@@ -57,18 +57,24 @@ fn covers(ctx: &egui::Context, st: &mut AppState) {
     for output in st.screens.covers.clone() {
         let monitor = st.screens.list.iter().find(|s| s.output == output).and_then(|s| s.index);
         let Some(monitor) = monitor.or(st.screens.cover_test.then_some(0)) else { continue };
+        // The title changes every second from `AppState::cover_heartbeat`, not here.
         let builder = egui::ViewportBuilder::default()
-            .with_title(format!("{} {output}", crate::screens::kwin::COVER_TITLE))
+            .with_title(crate::screens::kwin::cover_title(&output, None))
             .with_decorations(false)
             .with_taskbar(false)
             .with_monitor(monitor);
-        let vid = egui::ViewportId::from_hash_of(("ls_cover", &output, round));
+        let vid = cover_id(&output, round);
         ctx.show_viewport_immediate(vid, builder, |ui, _class| {
             ui.painter().rect_filled(ui.max_rect(), 0.0, egui::Color32::BLACK);
             cover_focused |= ui.input(|i| i.viewport().focused == Some(true));
         });
     }
     st.screens.cover_focused = cover_focused;
+}
+
+/// The viewport of the cover on `output` in cover round `round` (a new round, new windows).
+pub(crate) fn cover_id(output: &str, round: u64) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("ls_cover", output, round))
 }
 
 fn identify(ctx: &egui::Context, st: &mut AppState) {

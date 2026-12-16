@@ -118,6 +118,20 @@ pub struct Session {
 /// The title of Lodestar's covers (ui/screen_windows.rs); the session script knows them by it.
 pub const COVER_TITLE: &str = "Lodestar screen cover";
 
+/// A cover's title: [`COVER_TITLE`], its screen, and (`beat`) the number of Lodestar's last sign
+/// of life. Lodestar renames its covers every [`crate::screens_app::BEAT_EVERY`] while it runs;
+/// the session script hides them all when none was renamed for [`STALE_AFTER_MS`].
+pub fn cover_title(output: &str, beat: Option<u64>) -> String {
+    match beat {
+        Some(n) => format!("{COVER_TITLE} {output} · {n}"),
+        None => format!("{COVER_TITLE} {output}"),
+    }
+}
+
+/// How long the covers may go without a new title before the session script takes Lodestar for
+/// stuck and hides them (until a title changes again).
+pub const STALE_AFTER_MS: u64 = 5000;
+
 /// The session script: every window KWin adds from now on that belongs to the game (its pid is
 /// one of the game's, or its class is the game's Steam class) is sent to the session's screen.
 /// Windows already there are left where they are, except those of `new_pids` (processes the last
@@ -180,9 +194,16 @@ pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
 /// window that was in front before (`last`), else a game window, else one of Lodestar's own,
 /// none of them minimised (activating a minimised window would un-minimise it). With none,
 /// the cover is left as it is.
+///
+/// And they never outlast a stuck Lodestar: only Lodestar's UI thread takes them away, so the
+/// script watches their titles ([`cover_title`]) and hides them all once none changed for
+/// [`STALE_AFTER_MS`] (a `QTimer` checks every second); a new title brings them back.
 fn cover_rules() -> String {
     format!(
         "const coverTitle = {title};\n\
+         const staleAfter = {stale};\n\
+         let lastBeat = Date.now();\n\
+         let stale = false;\n\
          function isCover(w) {{\n\
          \x20   return w.pid === me && w.caption.startsWith(coverTitle);\n\
          }}\n\
@@ -202,7 +223,7 @@ fn cover_rules() -> String {
          }}\n\
          function coverRules() {{\n\
          \x20   const a = workspace.activeWindow;\n\
-         \x20   const keep = a !== null && (a.pid === me || isGame(a));\n\
+         \x20   const keep = !stale && a !== null && (a.pid === me || isGame(a));\n\
          \x20   for (const w of workspace.windowList()) {{\n\
          \x20       if (!isCover(w)) {{\n\
          \x20           continue;\n\
@@ -256,8 +277,18 @@ fn cover_rules() -> String {
          \x20   }}\n\
          \x20   coverRules();\n\
          }}\n\
+         function beat() {{\n\
+         \x20   lastBeat = Date.now();\n\
+         \x20   if (stale) {{\n\
+         \x20       stale = false;\n\
+         \x20       coverRules();\n\
+         \x20   }}\n\
+         }}\n\
          function watch(w) {{\n\
-         \x20   if (isGame(w)) {{\n\
+         \x20   if (isCover(w)) {{\n\
+         \x20       w.captionChanged.connect(beat);\n\
+         \x20       beat();\n\
+         \x20   }} else if (isGame(w)) {{\n\
          \x20       w.outputChanged.connect(coverRules);\n\
          \x20       w.minimizedChanged.connect(coverRules);\n\
          \x20   }}\n\
@@ -269,8 +300,18 @@ fn cover_rules() -> String {
          workspace.windowAdded.connect(watch);\n\
          workspace.windowAdded.connect(coverRules);\n\
          workspace.windowRemoved.connect(onRemoved);\n\
+         const heartbeat = new QTimer();\n\
+         heartbeat.interval = 1000;\n\
+         heartbeat.timeout.connect(function () {{\n\
+         \x20   if (!stale && Date.now() - lastBeat > staleAfter && workspace.windowList().some(isCover)) {{\n\
+         \x20       stale = true;\n\
+         \x20       coverRules();\n\
+         \x20   }}\n\
+         }});\n\
+         heartbeat.start();\n\
          coverRules();\n",
         title = js_str(COVER_TITLE),
+        stale = STALE_AFTER_MS,
     )
 }
 
@@ -326,7 +367,7 @@ mod tests {
         let s = Session { me: 10, pids: vec![200], covers: true, ..Default::default() };
         let t = session_script(&s, &[]);
         assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
-        assert!(t.contains("const keep = a !== null && (a.pid === me || isGame(a));"), "{t}");
+        assert!(t.contains("const keep = !stale && a !== null && (a.pid === me || isGame(a));"), "{t}");
         assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");
@@ -346,6 +387,23 @@ mod tests {
         assert!(t.contains("w.outputChanged.connect(coverRules);"), "{t}");
         assert!(t.contains("w.minimizedChanged.connect(coverRules);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(watch);"), "{t}");
+    }
+
+    #[test]
+    fn covers_a_stuck_lodestar_stops_renaming_are_hidden() {
+        assert_eq!(cover_title("DP-3", None), "Lodestar screen cover DP-3");
+        assert_eq!(cover_title("DP-3", Some(12)), "Lodestar screen cover DP-3 · 12");
+        assert!(cover_title("DP-3", Some(12)).starts_with(COVER_TITLE), "still known as a cover");
+        let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &[]);
+        assert!(t.contains("const staleAfter = 5000;"), "{t}");
+        assert!(t.contains("w.captionChanged.connect(beat);"), "{t}");
+        assert!(t.contains("const heartbeat = new QTimer();"), "{t}");
+        assert!(
+            t.contains("if (!stale && Date.now() - lastBeat > staleAfter && workspace.windowList().some(isCover))")
+        );
+        assert!(t.contains("heartbeat.start();"), "{t}");
+        // Lodestar renames them several times within the time allowed.
+        assert!(crate::screens_app::BEAT_EVERY.as_millis() * 3 < u128::from(STALE_AFTER_MS));
     }
 
     #[test]
