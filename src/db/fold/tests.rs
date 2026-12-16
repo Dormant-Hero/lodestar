@@ -172,3 +172,58 @@ fn own_pictures_fill_the_empty_slots() {
     assert_eq!(art.cover.as_deref(), Some(std::path::Path::new("/art/user/1/cover.png")));
     assert_eq!(art.hero.as_deref(), Some(std::path::Path::new("/art/user/2/hero.png")));
 }
+
+/// "Always use this" names an action by its place: after the merge it still starts the same
+/// action, and the copy that stays keeps its own choice.
+#[test]
+fn always_use_this_keeps_starting_the_same_action() {
+    use crate::model::{GameAction, PlayChoice, UserEdits};
+    let action = |name: &str, path: &str| GameAction { name: name.into(), path: path.into(), ..Default::default() };
+    let choice = |i: usize, name: &str| PlayChoice { action: Some(i), action_name: name.into(), ..Default::default() };
+    let fold = |mine: UserEdits, theirs: UserEdits| {
+        let (db, steam, lutris) = two_copies();
+        db.set_edits(steam, &mine).unwrap();
+        db.set_edits(lutris, &theirs).unwrap();
+        fold_into(&db.conn, lutris, steam).unwrap();
+        db.get(steam).unwrap().unwrap().edits
+    };
+    // Both copies have a "Modded" action; the Lutris copy's choice goes on starting its own.
+    let e = fold(
+        UserEdits { actions: vec![action("Modded", "/steam/mod.sh")], ..Default::default() },
+        UserEdits {
+            actions: vec![action("Modded", "/lutris/mod.sh")],
+            play_default: Some(choice(0, "Modded")),
+            ..Default::default()
+        },
+    );
+    let c = e.play_default.unwrap();
+    assert_eq!(c, choice(1, "Modded"));
+    assert_eq!(e.actions[1].path, "/lutris/mod.sh");
+
+    // The same action on both copies, at another place: the choice follows it.
+    let e = fold(
+        UserEdits { actions: vec![action("Mods", "/mods.sh")], ..Default::default() },
+        UserEdits {
+            actions: vec![action("Tools", "/tools.sh"), action("Mods", "/mods.sh")],
+            play_default: Some(choice(1, "Mods")),
+            ..Default::default()
+        },
+    );
+    assert_eq!(e.play_default, Some(choice(0, "Mods")));
+
+    // The copy that stays has its own choice: it stays.
+    let e = fold(
+        UserEdits {
+            actions: vec![action("Modded", "/steam/mod.sh")],
+            play_default: Some(choice(0, "Modded")),
+            ..Default::default()
+        },
+        UserEdits {
+            actions: vec![action("Vanilla", "/lutris/vanilla.sh")],
+            play_default: Some(choice(0, "Vanilla")),
+            ..Default::default()
+        },
+    );
+    assert_eq!(e.play_default, Some(choice(0, "Modded")));
+    assert_eq!(e.actions[0].path, "/steam/mod.sh");
+}

@@ -444,6 +444,26 @@ fn edits_and_pictures_on_both_copies_are_kept() {
     assert!(db.get(lutris).unwrap().is_none());
 }
 
+/// "Always use this" on the Lutris copy, with an action of the same name on both copies: after
+/// the scan folds it, Play still starts the Lutris copy's action.
+#[test]
+fn always_use_this_on_the_lutris_copy_starts_the_same_action() {
+    use crate::model::{GameAction, PlayChoice};
+    let (tmp, _r) = home();
+    let mut db = Db::open_memory().unwrap();
+    let (steam, lutris) = listed_twice(&mut db);
+    let modded = |p: &str| GameAction { name: "Modded".into(), path: p.into(), ..Default::default() };
+    db.set_edits(steam, &UserEdits { actions: vec![modded("/steam/mod.sh")], ..Default::default() }).unwrap();
+    let choice = PlayChoice { action: Some(0), action_name: "Modded".into(), ..Default::default() };
+    let theirs =
+        UserEdits { actions: vec![modded("/lutris/mod.sh")], play_default: Some(choice), ..Default::default() };
+    db.set_edits(lutris, &theirs).unwrap();
+    scan_db(&mut db, tmp.path(), &[]);
+    let e = db.get(steam).unwrap().unwrap().edits;
+    let i = e.play_default.as_ref().and_then(|c| c.action).unwrap();
+    assert_eq!(e.actions[i].path, "/lutris/mod.sh");
+}
+
 /// How dedupe resolves entries naming other entries.
 #[test]
 fn entries_naming_entries() {

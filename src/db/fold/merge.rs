@@ -5,7 +5,7 @@
 //! Each function returns the fields where the row that goes had a value of its own that couldn't
 //! be kept (the caller logs their names, never the values).
 
-use crate::model::{Art, GameScripts, UserEdits};
+use crate::model::{Art, GameAction, GameScripts, PlayChoice, UserEdits};
 use std::collections::BTreeMap;
 
 /// Fill the empty picture slots of `to` from `from`.
@@ -114,6 +114,7 @@ pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits) -> Vec<&'static str
     fill("launch_via", &mut to.launch_via, launch_via, k);
     union(&mut to.links, links);
     to.hide_auto_links |= hide_auto_links;
+    let their_actions = actions.clone();
     union(&mut to.actions, actions);
     merge_scripts(&mut to.scripts, scripts, k);
     fill("logo_placement", &mut to.logo_placement, logo_placement, k);
@@ -126,12 +127,25 @@ pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits) -> Vec<&'static str
     fill_text("emulator_args", &mut to.emulator_args, emulator_args, k);
     fill("emulator_version", &mut to.emulator_version, emulator_version, k);
     union(&mut to.roms, roms);
+    // "Always use this" names an action by its place in the list, which the actions moving over
+    // changed.
+    let play_default = play_default.and_then(|c| moved_choice(c, &their_actions, &to.actions));
     fill("play_default", &mut to.play_default, play_default, k);
     fill("start_file", &mut to.start_file, start_file, k);
     fill("ra_game_id", &mut to.ra_game_id, ra_game_id, k);
     fill("metadata_source", &mut to.metadata_source, metadata_source, k);
     fill("theme_video", &mut to.theme_video, theme_video, k);
     kept
+}
+
+/// The row that goes's "Always use this" `c` once its actions (`from`) are among `to`: the same
+/// action at its new place. None when it named an action the row didn't have.
+fn moved_choice(mut c: PlayChoice, from: &[GameAction], to: &[GameAction]) -> Option<PlayChoice> {
+    if let Some(i) = c.action {
+        let action = from.get(i)?;
+        c.action = Some(to.iter().position(|a| a == action)?);
+    }
+    Some(c)
 }
 
 fn fill<T: PartialEq>(name: &'static str, to: &mut Option<T>, from: Option<T>, kept: &mut Vec<&'static str>) {
