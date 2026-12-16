@@ -106,11 +106,13 @@ impl Renderer {
                 let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
                 let (path, fallbacks) = path.split();
                 let size = image_size(common, f.sw(), f.sh(), f.ppp);
-                let adjust = image_adjust(common, *fit, f.sw(), f.sh(), f.ppp);
-                if let Some(p) = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust)
-                    && !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust)
-                {
-                    out.push((p, size, adjust));
+                let (sw, sh, ppp) = (f.sw(), f.sh(), f.ppp);
+                let adjust_of = |c: &Path| image_adjust(common, *fit, sw, sh, ppp, b.image_crop(path, fallbacks, c));
+                if let Some(p) = self.pick_image_by(f.theme, f.images, &b, path, fallbacks, size, &adjust_of) {
+                    let adjust = adjust_of(&p);
+                    if !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust) {
+                        out.push((p, size, adjust));
+                    }
                 }
             }
         }
@@ -170,11 +172,13 @@ impl Renderer {
                     let (path, fallbacks) = path.split();
                     let (sw, sh) = (screen.width(), screen.height());
                     let size = image_size(common, sw, sh, ppp);
-                    let adjust = image_adjust(common, *fit, sw, sh, ppp);
-                    if let Some(p) = self.pick_image_adjusted(theme, images, &b, path, fallbacks, size, adjust)
-                        && !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust)
-                    {
-                        out.push((p, size, adjust));
+                    let adjust_of =
+                        |c: &Path| image_adjust(common, *fit, sw, sh, ppp, b.image_crop(path, fallbacks, c));
+                    if let Some(p) = self.pick_image_by(theme, images, &b, path, fallbacks, size, &adjust_of) {
+                        let adjust = adjust_of(&p);
+                        if !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust) {
+                            out.push((p, size, adjust));
+                        }
                     }
                 }
                 // The list's own items (covers, logos) at the size it drew them last time.
@@ -204,8 +208,8 @@ impl Renderer {
 
 /// The change an image element's pictures are loaded with (`draw_image` and the prefetch
 /// agree): its colour adjustment and, for a blurred picture, the blur, made once when it is
-/// decoded.
-pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32, ppp: f32) -> Adjust {
+/// decoded. `crop` is the game's background placement when the picture is drawn with it.
+pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32, ppp: f32, crop: Option<Crop>) -> Adjust {
     let adjust = super::picture_adjust(common);
     if common.blur.get() <= 0.0 || sh <= 0.0 {
         return adjust;
@@ -216,12 +220,15 @@ pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32, ppp: f32
         Fit::Stretch => BlurFit::Stretch,
     };
     let sigma = common.blur.get() * super::draw::BLUR_SPREAD;
+    // A placement zoomed in (Arrange) magnifies a covering picture further, as a box that many
+    // times bigger would: it needs that much less blur in its own pixels.
+    let zoom = if fit == BlurFit::Cover { crop.map_or(1.0, |c| c.clamped().zoom) } else { 1.0 };
     let [w, h] = common.size;
     adjust.with_blur(if w > 0.0 || h > 0.0 {
-        PreBlur::new(sigma, w * sw / sh, h, fit)
+        PreBlur::new(sigma, w * sw / sh * zoom, h * zoom, fit)
     } else {
         // No box: drawn at its own size, a pixel of the picture to a pixel of the screen.
-        PreBlur::natural(sigma, sh * ppp)
+        PreBlur::natural(sigma, sh * ppp / zoom)
     })
 }
 
@@ -319,7 +326,7 @@ mod tests {
             let (_, size, adjust) = list.into_iter().find(|(p, _, _)| *p == hero).unwrap();
             // The prefetch asks for what drawing asks for.
             let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
-            assert_eq!(adjust, image_adjust(common, *fit, 1280.0, 720.0, 1.0));
+            assert_eq!(adjust, image_adjust(common, *fit, 1280.0, 720.0, 1.0, None));
             assert_eq!(size, image_size(common, 1280.0, 720.0, 1.0));
             adjust
         };
@@ -329,5 +336,63 @@ mod tests {
         assert!(ahead(&el("blur = 0.05\n", "size = [0.0, 0.5]\n")).pre_blurred());
         // Sharp: as before.
         assert!(!ahead(&el("", "size = [1.0, 1.0]\n")).pre_blurred());
+    }
+
+    #[test]
+    fn a_zoomed_in_background_is_blurred_as_a_bigger_picture_when_drawn_and_ahead() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nfit = \"cover\"\nsize = [1.0, 1.0]\nblur = 0.05\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
+        let placed = crate::model::BackgroundPlacement { x: 0.5, y: 0.5, zoom: 2.0 };
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        game.edits.background_placement = Some(placed);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let zoomed = image_adjust(common, *fit, 1280.0, 720.0, 1.0, Some(placed));
+        // Zoomed in twice, the picture covers a box twice as big: its pixels need half the blur.
+        let mut bigger = common.clone();
+        bigger.size = [2.0, 2.0];
+        assert_eq!(zoomed, image_adjust(&bigger, *fit, 1280.0, 720.0, 1.0, None));
+        assert_ne!(zoomed, image_adjust(common, *fit, 1280.0, 720.0, 1.0, None));
+
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let mut r = Renderer::new();
+        r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
+        let (_, ahead) = r.ahead.take().unwrap();
+        assert!(ahead.iter().any(|(p, _, a)| *p == hero && *a == zoomed), "{ahead:?}");
+
+        // Drawn: the picture is asked for with the same blur.
+        let size = image_size(common, 1280.0, 720.0, 1.0);
+        let coll = CollectionItem {
+            collection: Collection { kind: crate::library::CollectionKind::All, name: "All".into() },
+            name: "All".into(),
+            count: 1,
+            art: Default::default(),
+        };
+        let games = vec![game];
+        let p = r.prepare(&theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
+        let fonts = FontRegistry::new();
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        let _ = ctx.run_ui(input, |ui| {
+            let scene = Scene {
+                kind: ViewKind::Games,
+                game: games.first(),
+                collection: Some(&coll),
+                items: Items::Games { games: &games, indices: &[0] },
+                selected: 0,
+                list_id: 1,
+                hints: &[],
+                prompts: Default::default(),
+                opacity: 1.0,
+                interactive: false,
+                extra: Default::default(),
+            };
+            r.draw(ui, ui.max_rect(), &theme, &p, &fonts, &mut images, &scene);
+        });
+        assert!(images.is_loading_adjusted(&hero, size, zoomed) || images.get_adjusted(&hero, size, zoomed).is_some());
     }
 }
