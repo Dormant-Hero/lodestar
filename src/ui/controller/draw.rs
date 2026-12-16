@@ -71,7 +71,8 @@ impl ControllerUi {
             }
             Screen::Details => {
                 let hide = st.config.controller.hides_blurred();
-                // Now playing, which Play opens, blurs the hero a little further.
+                // Now playing, which Play opens, blurs the hero (the page may blur a banner or cover
+                // instead, or blur differently).
                 if !hide
                     && let Some(g) = self.details.as_ref().and_then(|d| st.library.get(d.game))
                     && let Some(hero) = g.art.hero.as_deref()
@@ -448,8 +449,8 @@ impl ControllerUi {
     }
 }
 
-/// How Now playing blurs the game's picture behind itself.
-pub(super) const PLAYING_BLURRED: look::BlurredBackdrop = look::BlurredBackdrop { blur: 0.03, alpha: 0.25 };
+/// How Now playing blurs the game's picture behind itself: as far as the game page does.
+pub(super) const PLAYING_BLURRED: look::BlurredBackdrop = look::BlurredBackdrop { alpha: 0.25, ..details::BLURRED };
 
 /// The dimmed, blurred background and the cover. Returns where the text starts.
 fn playing_backdrop(

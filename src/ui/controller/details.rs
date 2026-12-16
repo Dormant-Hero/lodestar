@@ -121,8 +121,9 @@ fn tex(images: &mut ImageCache, p: &Option<std::path::PathBuf>, size: ImgSize) -
     p.as_deref().and_then(|p| images.get(p, size))
 }
 
-/// How the game page blurs the game's picture behind itself.
-pub const BLURRED: BlurredBackdrop = BlurredBackdrop { blur: 0.025, alpha: 0.45 };
+/// How the game page blurs the game's picture behind itself: into a soft wash of its colours,
+/// as the Lodestar themes' games screen does, so its shapes don't show beside the sharp ones.
+pub const BLURRED: BlurredBackdrop = BlurredBackdrop { blur: 0.1, alpha: 0.45 };
 
 /// The picture the game page (and its achievements) blur behind themselves.
 pub fn blurred_source(game: &Game) -> Option<&std::path::Path> {

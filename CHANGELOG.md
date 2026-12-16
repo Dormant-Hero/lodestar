@@ -32,6 +32,8 @@
   playing) are a smooth blur now instead of several faint copies of the picture laid around its shapes.
 - The Lodestar and Lodestar Ambient themes blur the picture behind the shelf further, so it reads as a soft wash
   instead of a second, bigger copy of the picture beside the sharp one.
+- A game's page in controller mode, its achievements and Now playing blur the picture behind them further too, into
+  the same soft wash.
 
 ## 0.18.14 — 15 December 2026
 
