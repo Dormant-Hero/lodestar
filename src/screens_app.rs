@@ -124,7 +124,8 @@ impl ScreensState {
             quitting,
             screens: &self.list,
             here: self.here.as_deref(),
-            game: self.game.as_ref().map(|g| screens::covers::Game { output: g.output.as_deref(), rules }),
+            game: self.game.as_ref().map(|g| screens::covers::Game { output: g.output.as_deref() }),
+            rules,
             ..Default::default()
         }
     }
@@ -138,11 +139,18 @@ impl ScreensState {
     }
 }
 
-/// What the session script should know: nothing without a game whose windows have a screen to
-/// go to (Automatic or not connected: KWin does as it always does) or covers to look after, nor
+/// What the session script should know (`covers`: the covers' rules are needed,
+/// `covers::rules_needed`). With a game: nothing when its windows have no screen to go to
+/// (Automatic or not connected: KWin does as it always does) and no covers to look after, nor
 /// before any of its windows can be told apart (covers wait: Lodestar is the only "keep" then).
+/// Without a game: the covers' rules alone (controller mode).
 fn wanted_session(game: Option<&GameRun>, pids: &[u32], me: u32, covers: bool) -> Option<kwin::Session> {
-    let g = game.filter(|g| g.output.is_some() || covers)?;
+    let Some(g) = game else {
+        return covers.then(|| kwin::Session { me, covers, ..Default::default() });
+    };
+    if g.output.is_none() && !covers {
+        return None;
+    }
     let class = g.steam_appid.map(|a| format!("steam_app_{a}"));
     if pids.is_empty() && class.is_none() && !covers {
         return None;
@@ -256,7 +264,7 @@ impl AppState {
     /// Keep the session script in step with the running game (each pass).
     fn manage_session(&mut self, ctx: &egui::Context) {
         let running = self.launcher.running();
-        let covers = self.config.screens.blackout_playing && self.screens.list.len() > 1;
+        let controller = self.mode == Mode::Controller;
         let s = &mut self.screens;
         if s.game.as_ref().is_some_and(|g| running != Some(g.id)) {
             s.game = None;
@@ -264,6 +272,13 @@ impl AppState {
             s.pid_job = None;
             s.cover_round += 1;
         }
+        let covers = screens::covers::rules_needed(
+            &self.config.screens,
+            s.available,
+            s.list.len(),
+            controller,
+            s.game.is_some(),
+        );
         let lookup = s.game.as_ref().filter(|g| g.output.is_some() || covers).map(|g| (g.id, g.steam_appid));
         if let Some((id, appid)) = lookup {
             poll_pids(s, id, appid, ctx);
@@ -372,7 +387,18 @@ mod tests {
         // Covers while playing: the script with their rules, even on Automatic.
         let s = wanted_session(Some(&run(None, None)), &[], 1, true).unwrap();
         assert!(s.covers && s.output.is_none());
-        assert_eq!(wanted_session(None, &[], 1, true), None, "no game, no script");
+    }
+
+    #[test]
+    fn controller_mode_covers_load_their_rules_without_a_game() {
+        // Out of the taskbar and Alt+Tab, never holding the focus, hidden when Lodestar stops
+        // answering: the script with the covers' rules and nothing about a game.
+        let s = wanted_session(None, &[], 1, true).unwrap();
+        assert_eq!(s, kwin::Session { me: 1, covers: true, ..Default::default() });
+        let script = kwin::session_script(&s, &[]);
+        assert!(script.contains("w.skipTaskbar = true;") && script.contains("w.skipSwitcher = true;"), "{script}");
+        assert!(script.contains("w.skipPager = true;"), "{script}");
+        assert_eq!(wanted_session(None, &[], 1, false), None, "no covers, no game: no script");
     }
 
     #[test]
