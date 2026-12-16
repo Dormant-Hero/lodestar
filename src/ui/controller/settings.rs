@@ -70,6 +70,9 @@ pub(crate) const REVIEW_ESDE_VIDEOS: &str = "Review videos found in ES-DE (opens
 pub(crate) const STORE_CLIPS: &str = "Steam store clips as game videos";
 pub(crate) const STORE_CLIPS_NOW: &str = "Download store clips now";
 pub(crate) const STORE_CLIP_PREFER: &str = "Preferred store clip";
+/// Settings → Visuals: the selected game's own video is heard (also desktop Settings → Controller).
+pub(crate) const GAME_VIDEO_SOUND: &str = "Game video sound";
+pub(crate) const GAME_VIDEO_VOLUME: &str = "Game video volume";
 /// Button prompts → keyboard keys, the same in both Settings.
 pub(crate) const KEYBOARD_PROMPTS: &str = "Show keyboard keys when the keyboard or mouse is used";
 
@@ -199,6 +202,13 @@ impl ControllerUi {
                 v.push(Item::value("Theme videos", on(c.theme_videos), Act::Setting(Setting::Videos)));
                 if c.theme_videos && !crate::media::videos_available() {
                     Self::missing_items(&mut v, crate::media::deps::Need::Video);
+                }
+                if c.theme_videos {
+                    v.push(Item::value(GAME_VIDEO_SOUND, on(c.video_sound), Act::Setting(Setting::VideoSound)));
+                }
+                if c.theme_videos && c.video_sound {
+                    let vol = format!("{} %", c.video_volume.min(100));
+                    v.push(Item::value(GAME_VIDEO_VOLUME, vol, Act::Setting(Setting::VideoVolume(1))));
                 }
                 Self::video_items(st, &mut v);
                 v.push(Item::value("Button prompts", Self::button_prompts_value(st), Act::CycleButtonPrompts));
@@ -529,6 +539,10 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::Volume(d) => {
             c.volume = (c.volume.min(100) as i32 + d.signum() as i32 * 10).clamp(0, 100) as u8;
         }
+        Setting::VideoSound => c.video_sound = !c.video_sound,
+        Setting::VideoVolume(d) => {
+            c.video_volume = (c.video_volume.min(100) as i32 + d.signum() as i32 * 10).clamp(0, 100) as u8;
+        }
         // The picker runs in `apply_setting`.
         Setting::MusicFolder => {}
         Setting::MusicAuto => c.music_folder = None,
@@ -824,6 +838,47 @@ text = "{system.battery}"
         apply(&mut st.config, Setting::MusicAuto);
         assert_eq!(st.config.controller.music_folder, None);
         assert_eq!(st.config.controller.music, crate::config::AudioMode::Auto, "unchanged by the folder");
+    }
+
+    /// Settings → Visuals: "Game video sound" is off, its volume shows once on and goes up and
+    /// down a step with → / ←; with theme videos off there is nothing to hear and no row.
+    #[test]
+    fn game_video_sound_in_visuals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let mut ui = ControllerUi::new();
+        ui.open_settings(&st, 0.0);
+        ui.settings_tab(&st, 1);
+        let labels =
+            |ui: &ControllerUi| ui.menus.last().unwrap().items.iter().map(|i| i.label.clone()).collect::<Vec<_>>();
+        let value = |ui: &ControllerUi, l: &str| {
+            ui.menus.last().unwrap().items.iter().find(|i| i.label == l).and_then(|i| i.value.clone()).unwrap()
+        };
+        let l = labels(&ui);
+        let at = |l: &[String], s: &str| l.iter().position(|x| x == s).unwrap();
+        let sound = at(&l, GAME_VIDEO_SOUND);
+        assert!(at(&l, "Theme videos") < sound && sound < at(&l, ADD_VIDEOS), "with the other video rows: {l:?}");
+        assert_eq!(value(&ui, GAME_VIDEO_SOUND), "Off");
+        assert!(!l.contains(&GAME_VIDEO_VOLUME.to_string()), "no volume while off");
+        let row = at(&l, GAME_VIDEO_SOUND);
+        ui.menus.last_mut().unwrap().sel = row;
+        ui.menu_nav(&mut st, Nav::Accept, 0.0);
+        assert!(st.config.controller.video_sound);
+        assert_eq!(value(&ui, GAME_VIDEO_SOUND), "On");
+        assert_eq!(value(&ui, GAME_VIDEO_VOLUME), "70 %");
+        ui.menus.last_mut().unwrap().sel = at(&labels(&ui), GAME_VIDEO_VOLUME);
+        ui.menu_nav(&mut st, Nav::Right, 0.0);
+        assert_eq!(st.config.controller.video_volume, 80);
+        ui.menu_nav(&mut st, Nav::Left, 0.0);
+        ui.menu_nav(&mut st, Nav::Left, 0.0);
+        assert_eq!(value(&ui, GAME_VIDEO_VOLUME), "60 %");
+        assert_eq!(st.config.controller.volume, 70, "the sounds' volume stays");
+        let saved = crate::config::Config::load(&st.paths);
+        assert!(saved.controller.video_sound && saved.controller.video_volume == 60, "saved");
+        st.config.controller.theme_videos = false;
+        ui.refresh_settings(&st);
+        let l = labels(&ui);
+        assert!(!l.contains(&GAME_VIDEO_SOUND.to_string()) && !l.contains(&GAME_VIDEO_VOLUME.to_string()));
     }
 
     /// Settings → Visuals → Add videos switches to desktop mode and asks it to open the screen.

@@ -189,6 +189,10 @@ pub enum Setting {
     KeyboardPrompts,
     /// Settings → Visuals: theme videos.
     Videos,
+    /// Settings → Visuals: the selected game's video is heard.
+    VideoSound,
+    /// Its volume up (+1) / down (-1) a step.
+    VideoVolume(i8),
     /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
     GameBackground,
     /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).

@@ -9,6 +9,11 @@
 - While a game's video plays in a controller theme, the blurred background behind it fades out, so a blurred
   still picture no longer sits under the moving one. It fades back when the video stops or you move to another
   game.
+- **Game video sound** (off by default; Settings → Visuals in controller mode, and Settings → Controller): hear
+  the selected game's own video while it plays, at a volume of its own. Background music steps down while it plays
+  and comes back after; navigation sounds stay. It stops when you move to another game, open a menu, start a game,
+  switch to desktop mode or leave Lodestar, and goes quiet after ten minutes without a press. Clips without sound
+  (such as Steam store clips) stay silent, and a theme's own background videos are never heard.
 
 ## 0.18.15 — 16 December 2026
 

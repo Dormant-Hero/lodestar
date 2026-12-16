@@ -909,6 +909,9 @@ impl ControllerUi {
                     Some(Act::Setting(menu::Setting::Volume(_))) if nav == Nav::Left => {
                         Some(Act::Setting(menu::Setting::Volume(-1)))
                     }
+                    Some(Act::Setting(menu::Setting::VideoVolume(_))) if nav == Nav::Left => {
+                        Some(Act::Setting(menu::Setting::VideoVolume(-1)))
+                    }
                     Some(Act::ThemeOption(i, _)) if nav == Nav::Left => Some(Act::ThemeOption(i, -1)),
                     a => a,
                 };
