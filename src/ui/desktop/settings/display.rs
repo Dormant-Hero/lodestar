@@ -81,7 +81,7 @@ fn games_row(ui: &mut Ui, v: &mut Option<GameScreen>, list: &[Screen], on: bool,
     }
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.add_sized(vec2(LABEL_W, 24.0), egui::Label::new("Games open on"));
+        row_label(ui, "Games open on");
         egui::ComboBox::from_id_salt("ls_screen_games").width(300.0).selected_text(name(v)).show_ui(ui, |ui| {
             for (sel, new) in items {
                 if ui.selectable_label(sel, name(&new)).clicked() && !sel {
@@ -103,6 +103,14 @@ fn games_row(ui: &mut Ui, v: &mut Option<GameScreen>, list: &[Screen], on: bool,
     changed
 }
 
+/// A row's label, left-aligned in a column of its own.
+fn row_label(ui: &mut Ui, text: &str) {
+    ui.allocate_ui_with_layout(vec2(LABEL_W, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(LABEL_W);
+        ui.label(text);
+    });
+}
+
 /// A label and a screen picker; the note under it when the chosen screen isn't connected.
 fn picker_row(
     ui: &mut Ui,
@@ -115,7 +123,7 @@ fn picker_row(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
-        ui.add_sized(vec2(LABEL_W, 24.0), egui::Label::new(label));
+        row_label(ui, label);
         changed = screen_picker(ui, salt, v, list);
     });
     if on
