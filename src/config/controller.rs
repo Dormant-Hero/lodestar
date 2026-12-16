@@ -85,7 +85,7 @@ pub struct ControllerConfig {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub theme_music: std::collections::BTreeMap<String, ThemeMusic>,
     /// Songs chosen for places in controller mode: everywhere, a category, a game (Add music →
-    /// "Where songs play"). Nothing chosen: the music above plays as before.
+    /// "Songs for games and categories"). Nothing chosen: the music above plays as before.
     #[serde(skip_serializing_if = "PlaceSongs::is_empty")]
     pub place_songs: PlaceSongs,
     /// Settings → Visuals: play theme videos (needs ffmpeg; otherwise the still picture shows).

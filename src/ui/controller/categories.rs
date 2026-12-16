@@ -3,6 +3,8 @@
 //! always staying) are in library/categories.rs; the lists follow through `refresh_collections`.
 
 use super::home::Group;
+/// A category's name as controller mode shows it (desktop Add music lists them too).
+pub(crate) use super::lists::card_name;
 use super::*;
 use crate::library::Category;
 
@@ -44,11 +46,6 @@ pub(crate) fn checklist(lib: &Library) -> Vec<(&'static str, Vec<(Category, Stri
         })
         .filter(|(_, rows)| !rows.is_empty())
         .collect()
-}
-
-/// A category's name as controller mode shows it (desktop Add music lists them too).
-pub(crate) fn name_of(c: &Collection) -> String {
-    card_name(c)
 }
 
 impl ControllerUi {
