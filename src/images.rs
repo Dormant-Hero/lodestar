@@ -109,14 +109,26 @@ pub struct Adjust {
 
 /// A blur made once, when the picture is decoded, so that drawing it is one plain picture. The
 /// picture is blurred at its loaded size by as much as it takes to look blurred by `sigma` once
-/// it is stretched over its box (`fit` decides how far). All lengths are thousandths of the
-/// screen height, so the window size doesn't change the key.
+/// it is drawn into its box. Lengths are thousandths of the screen height, so the window size
+/// doesn't change the key, except for a picture drawn at its own size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PreBlur {
     sigma: u16,
-    w: u16,
-    h: u16,
-    fit: BlurFit,
+    frame: BlurBox,
+}
+
+/// The box a pre-blurred picture is drawn into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum BlurBox {
+    /// `w` × `h`, filled as `fit` says.
+    Sized { w: u16, h: u16, fit: BlurFit },
+    /// Only a width: the height follows the picture's shape.
+    Width(u16),
+    /// Only a height: the width follows the picture's shape.
+    Height(u16),
+    /// No box: the picture at its own size, a pixel of it to a pixel of the screen, which is
+    /// `px` pixels high.
+    Natural { px: u16 },
 }
 
 /// How a pre-blurred picture fills its box (the theme's `fit`).
@@ -128,12 +140,23 @@ pub enum BlurFit {
 }
 
 impl PreBlur {
-    /// `sigma` and the box's `w` × `h` as fractions of the screen height. None for a box with
-    /// no size of its own (it takes the picture's) or no blur worth making.
+    /// `sigma` and the box's `w` × `h` as fractions of the screen height; a side of 0 follows
+    /// the picture's shape. None for no box at all (`natural`) or no blur worth making.
     pub fn new(sigma: f32, w: f32, h: f32, fit: BlurFit) -> Option<PreBlur> {
-        let q = |v: f32| (v.is_finite() && v > 0.0).then(|| (v * 1000.0).round().min(f32::from(u16::MAX)) as u16);
-        let (sigma, w, h) = (q(sigma)?, q(w)?, q(h)?);
-        (sigma > 0 && w > 0 && h > 0).then_some(PreBlur { sigma, w, h, fit })
+        let frame = match (thousandths(w), thousandths(h)) {
+            (Some(w), Some(h)) => BlurBox::Sized { w, h, fit },
+            (Some(w), None) => BlurBox::Width(w),
+            (None, Some(h)) => BlurBox::Height(h),
+            (None, None) => return None,
+        };
+        Some(PreBlur { sigma: thousandths(sigma)?, frame })
+    }
+
+    /// For a picture with no box, drawn at its own size on a screen `screen_px` pixels high.
+    pub fn natural(sigma: f32, screen_px: f32) -> Option<PreBlur> {
+        let px =
+            (screen_px.is_finite() && screen_px >= 1.0).then(|| screen_px.round().min(f32::from(u16::MAX)) as u16)?;
+        Some(PreBlur { sigma: thousandths(sigma)?, frame: BlurBox::Natural { px } })
     }
 
     /// The box-blur radius across and down for a picture of `iw` × `ih` pixels. Three box passes
@@ -142,12 +165,20 @@ impl PreBlur {
         if iw == 0 || ih == 0 {
             return (0, 0);
         }
-        let (bw, bh) = (f32::from(self.w), f32::from(self.h));
-        let (sx, sy) = (bw / iw as f32, bh / ih as f32);
-        let (sx, sy) = match self.fit {
-            BlurFit::Cover => (sx.max(sy), sx.max(sy)),
-            BlurFit::Contain => (sx.min(sy), sx.min(sy)),
-            BlurFit::Stretch => (sx, sy),
+        // How much of the screen (in thousandths of its height) one pixel of the picture covers.
+        let per_px = |side: u16, len: usize| f32::from(side) / len as f32;
+        let (sx, sy) = match self.frame {
+            BlurBox::Sized { w, h, fit } => {
+                let (sx, sy) = (per_px(w, iw), per_px(h, ih));
+                match fit {
+                    BlurFit::Cover => (sx.max(sy), sx.max(sy)),
+                    BlurFit::Contain => (sx.min(sy), sx.min(sy)),
+                    BlurFit::Stretch => (sx, sy),
+                }
+            }
+            BlurBox::Width(w) => (per_px(w, iw), per_px(w, iw)),
+            BlurBox::Height(h) => (per_px(h, ih), per_px(h, ih)),
+            BlurBox::Natural { px } => (1000.0 / f32::from(px), 1000.0 / f32::from(px)),
         };
         let radius = |scale: f32| {
             let s = f32::from(self.sigma) / scale;
@@ -155,6 +186,12 @@ impl PreBlur {
         };
         (radius(sx), radius(sy))
     }
+}
+
+/// `v` in thousandths; None for nothing (0 or less, under half a thousandth, not a number).
+fn thousandths(v: f32) -> Option<u16> {
+    let t = (v.is_finite() && v > 0.0).then(|| (v * 1000.0).round().min(f32::from(u16::MAX)) as u16)?;
+    (t > 0).then_some(t)
 }
 
 impl Adjust {

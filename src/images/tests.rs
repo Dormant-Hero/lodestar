@@ -536,10 +536,18 @@ fn a_pre_blur_spreads_by_its_sigma_once_the_picture_is_drawn() {
     assert_eq!(b(BlurFit::Contain).radii(200, 100), (10, 10));
     assert_eq!(b(BlurFit::Stretch).radii(200, 100), (10, 5));
     assert_eq!(b(BlurFit::Cover).radii(0, 100), (0, 0));
-    // No box of its own, or nothing to blur: no pre-blur.
-    assert!(PreBlur::new(0.05, 0.0, 1.0, BlurFit::Cover).is_none());
+    // A box with one side follows the picture's shape on the other: scaled by the side it has.
+    assert_eq!(PreBlur::new(0.05, 0.0, 1.0, BlurFit::Cover).unwrap().radii(200, 100), (5, 5));
+    assert_eq!(PreBlur::new(0.05, 2.0, 0.0, BlurFit::Contain).unwrap().radii(200, 100), (5, 5));
+    // No box: drawn a pixel to a pixel, on a screen 200 px high the blur spreads 10 of them.
+    assert_eq!(PreBlur::natural(0.05, 200.0).unwrap().radii(30, 400), (10, 10));
+    assert_ne!(PreBlur::natural(0.05, 200.0), PreBlur::natural(0.05, 400.0));
+    // No box from `new`, or nothing to blur: no pre-blur.
+    assert!(PreBlur::new(0.05, 0.0, 0.0, BlurFit::Cover).is_none());
     assert!(PreBlur::new(0.0, 1.0, 1.0, BlurFit::Cover).is_none());
     assert!(PreBlur::new(f32::NAN, 1.0, 1.0, BlurFit::Cover).is_none());
+    assert!(PreBlur::natural(0.05, 0.0).is_none());
+    assert!(PreBlur::natural(0.0, 200.0).is_none());
 }
 
 #[test]

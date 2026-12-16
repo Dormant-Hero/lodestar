@@ -106,7 +106,7 @@ impl Renderer {
                 let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
                 let (path, fallbacks) = path.split();
                 let size = image_size(common, f.sw(), f.sh(), f.ppp);
-                let adjust = image_adjust(common, *fit, f.sw(), f.sh());
+                let adjust = image_adjust(common, *fit, f.sw(), f.sh(), f.ppp);
                 if let Some(p) = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust)
                     && !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust)
                 {
@@ -170,7 +170,7 @@ impl Renderer {
                     let (path, fallbacks) = path.split();
                     let (sw, sh) = (screen.width(), screen.height());
                     let size = image_size(common, sw, sh, ppp);
-                    let adjust = image_adjust(common, *fit, sw, sh);
+                    let adjust = image_adjust(common, *fit, sw, sh, ppp);
                     if let Some(p) = self.pick_image_adjusted(theme, images, &b, path, fallbacks, size, adjust)
                         && !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust)
                     {
@@ -203,9 +203,9 @@ impl Renderer {
 }
 
 /// The change an image element's pictures are loaded with (`draw_image` and the prefetch
-/// agree): its colour adjustment and, for a blurred picture in a box of its own, the blur, made
-/// once when it is decoded.
-pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32) -> Adjust {
+/// agree): its colour adjustment and, for a blurred picture, the blur, made once when it is
+/// decoded.
+pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32, ppp: f32) -> Adjust {
     let adjust = super::picture_adjust(common);
     if common.blur.get() <= 0.0 || sh <= 0.0 {
         return adjust;
@@ -216,7 +216,13 @@ pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32) -> Adjus
         Fit::Stretch => BlurFit::Stretch,
     };
     let sigma = common.blur.get() * super::draw::BLUR_SPREAD;
-    adjust.with_blur(PreBlur::new(sigma, common.size[0] * sw / sh, common.size[1], fit))
+    let [w, h] = common.size;
+    adjust.with_blur(if w > 0.0 || h > 0.0 {
+        PreBlur::new(sigma, w * sw / sh, h, fit)
+    } else {
+        // No box: drawn at its own size, a pixel of the picture to a pixel of the screen.
+        PreBlur::natural(sigma, sh * ppp)
+    })
 }
 
 /// The cache size an image element is loaded at (`draw_image` and the prefetch agree):
@@ -313,13 +319,15 @@ mod tests {
             let (_, size, adjust) = list.into_iter().find(|(p, _, _)| *p == hero).unwrap();
             // The prefetch asks for what drawing asks for.
             let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
-            assert_eq!(adjust, image_adjust(common, *fit, 1280.0, 720.0));
+            assert_eq!(adjust, image_adjust(common, *fit, 1280.0, 720.0, 1.0));
             assert_eq!(size, image_size(common, 1280.0, 720.0, 1.0));
             adjust
         };
         assert!(ahead(&el("blur = 0.05\n", "size = [1.0, 1.0]\n")).pre_blurred());
-        // Sharp, or a box that takes the picture's own size: as before.
+        // A box that takes the picture's own size, or one side of it, is blurred once too.
+        assert!(ahead(&el("blur = 0.05\n", "")).pre_blurred());
+        assert!(ahead(&el("blur = 0.05\n", "size = [0.0, 0.5]\n")).pre_blurred());
+        // Sharp: as before.
         assert!(!ahead(&el("", "size = [1.0, 1.0]\n")).pre_blurred());
-        assert!(!ahead(&el("blur = 0.05\n", "")).pre_blurred());
     }
 }

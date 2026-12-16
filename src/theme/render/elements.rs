@@ -126,7 +126,7 @@ impl Renderer {
         let common = &*self.look_switches(common);
         let sh = f.sh();
         let size = super::prefetch::image_size(common, f.sw(), sh, f.ppp);
-        let adjust = super::prefetch::image_adjust(common, fit, f.sw(), sh);
+        let adjust = super::prefetch::image_adjust(common, fit, f.sw(), sh, f.ppp);
         let b = f.base;
         let chosen = self.pick_image_adjusted(f.theme, f.images, &b, path, fallbacks, size, adjust);
         let bound =
