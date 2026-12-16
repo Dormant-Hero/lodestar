@@ -105,11 +105,9 @@ impl ControllerUi {
         if p != self.music_place.seen {
             self.music_place = Settle { seen: p, since: now };
         }
-        let wait = if self.music_place.seen.game.is_some() || st.music_place.game.is_some() {
-            GAME_SECS
-        } else {
-            CATEGORY_SECS
-        };
+        // Leaving a game's page for its category is as quick as opening it.
+        let back = st.music_place.game.is_some() && self.music_place.seen.category == st.music_place.category;
+        let wait = if self.music_place.seen.game.is_some() || back { GAME_SECS } else { CATEGORY_SECS };
         if self.music_place.seen != st.music_place && now - self.music_place.since >= wait {
             st.music_place = self.music_place.seen.clone();
         }
@@ -210,14 +208,21 @@ mod tests {
         assert_eq!(text, "“a.mp3” plays everywhere, except where a game or category has a song of its own (1 game).");
         ui.menu_act(&mut st, Act::Setting(super::super::menu::Setting::SongPriority), 0.0);
         assert_eq!(Config::load(&st.paths).controller.place_songs.priority, SongPriority::Everywhere);
-        assert_eq!(places_text(&st.config.controller.place_songs, true).unwrap(), "“a.mp3” plays everywhere.");
+        assert_eq!(places_text(&st.config.controller.place_songs, &st.own_music).unwrap(), "“a.mp3” plays everywhere.");
         // None for everywhere: the others' own songs.
         st.choose_song(&SongFor::Everywhere, None);
         st.choose_song(&SongFor::Category("installed".into()), Some("a.mp3".into()));
         assert_eq!(
-            places_text(&st.config.controller.place_songs, true).unwrap(),
+            places_text(&st.config.controller.place_songs, &st.own_music).unwrap(),
             "Songs of their own for 1 category and 1 game play there."
         );
-        assert_eq!(places_text(&st.config.controller.place_songs, false), None, "none of them in the folder now");
+        // Songs removed from the folder aren't counted.
+        st.remove_song(&st.own_music.dir.join("a.mp3")).unwrap();
+        assert_eq!(
+            places_text(&st.config.controller.place_songs, &st.own_music).unwrap(),
+            "Songs of their own for 1 game play there."
+        );
+        st.remove_song(&st.own_music.dir.join("b.mp3")).unwrap();
+        assert_eq!(places_text(&st.config.controller.place_songs, &st.own_music), None, "none of them there now");
     }
 }

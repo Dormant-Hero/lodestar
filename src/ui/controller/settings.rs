@@ -315,7 +315,7 @@ impl ControllerUi {
         let c = &st.config.controller;
         let theme = &st.controller_theme.file;
         let (sounds_on, music_on) = (c.sounds_enabled(theme), st.music_enabled());
-        let yours = st.own_songs_play() || st.place_songs_play();
+        let yours = st.own_songs_play() || st.place_song_here();
         if !sounds_on && !music_on {
             v.push(Item::info(
                 "Sounds and music are off",
@@ -385,8 +385,8 @@ impl ControllerUi {
                     music_text(!theme.music.is_empty(), &choice, st.own_songs_play(), added, status.songs)
                 }
             };
-            let text = match places_text(places, st.place_songs_play()) {
-                Some(p) if places.everywhere.is_some() => p,
+            let text = match places_text(places, &st.own_music) {
+                Some(p) if places.everywhere.as_ref().is_some_and(|s| st.own_music.song(s).is_some()) => p,
                 Some(p) => format!("{text} {p}"),
                 None => text,
             };
@@ -593,22 +593,21 @@ pub(crate) fn music_text(
     t
 }
 
-/// "Where the music comes from" for the songs chosen per place (None: none chosen, or none of
-/// them in the music folder now).
-pub(crate) fn places_text(p: &crate::config::PlaceSongs, play: bool) -> Option<String> {
+/// "Where the music comes from" for the songs chosen per place: the ones still in the music
+/// folder (None: none).
+pub(crate) fn places_text(p: &crate::config::PlaceSongs, own: &crate::media::music::OwnMusic) -> Option<String> {
     use crate::config::SongPriority;
-    if !play {
-        return None;
-    }
-    let (cats, games) = (p.categories.len(), p.games.len());
+    let there = |m: &std::collections::BTreeMap<String, String>| m.values().filter(|s| own.song(s).is_some()).count();
+    let (cats, games) = (there(&p.categories), there(&p.games));
+    let everywhere = p.everywhere.as_ref().filter(|s| own.song(s).is_some());
     let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
-    let own = match (cats, games) {
+    let theirs = match (cats, games) {
         (0, 0) => None,
         (c, 0) => Some(plural(c, "category", "categories")),
         (0, g) => Some(plural(g, "game", "games")),
         (c, g) => Some(format!("{} and {}", plural(c, "category", "categories"), plural(g, "game", "games"))),
     };
-    Some(match (&p.everywhere, own) {
+    Some(match (everywhere, theirs) {
         (Some(s), _) if p.priority == SongPriority::Everywhere => format!("“{s}” plays everywhere."),
         (Some(s), Some(o)) => {
             format!("“{s}” plays everywhere, except where a game or category has a song of its own ({o}).")

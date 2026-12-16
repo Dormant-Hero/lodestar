@@ -168,12 +168,11 @@ fn a_place_plays_its_own_song_the_most_specific_first() {
     let ps2_other = Place { game: Some("steam:11".into()), ..ps2_game.clone() };
     let elsewhere = Place { category: Some("installed".into()), game: None };
     // Nothing chosen (everyone today): no place has a song.
-    assert!(!s.any() && !any_place_song(&s, &m));
+    assert!(!s.any());
     assert_eq!(place_song(&s, &m, &ps2_game), None);
     s.everywhere = Some("all.mp3".into());
     s.choose(&SongFor::Category("platform:sony_playstation2".into()), Some("ps2.mp3".into()));
     s.choose(&SongFor::Game("steam:10".into()), Some("game.mp3".into()));
-    assert!(any_place_song(&s, &m));
     let song = |p: &Place| place_song(&s, &m, p).map(|p| m.name(&p));
     assert_eq!(song(&ps2_game).as_deref(), Some("game.mp3"), "the game's own song");
     assert_eq!(song(&ps2_other).as_deref(), Some("ps2.mp3"), "else its category's");
@@ -195,7 +194,7 @@ fn a_place_plays_its_own_song_the_most_specific_first() {
     assert_eq!(place_song(&s, &m, &ps2_game).map(|p| m.name(&p)).as_deref(), Some("ps2.mp3"));
     s.choose(&SongFor::Category("platform:sony_playstation2".into()), None);
     assert!(s.categories.is_empty(), "no song of its own: left out");
-    assert!(!any_place_song(&s, &m), "only a song no longer there is left");
+    assert_eq!(place_song(&s, &m, &ps2_game), None, "only a song no longer there is left");
 }
 
 #[test]
@@ -210,4 +209,24 @@ fn songs_per_place_are_left_out_until_chosen_and_read_back() {
     assert_eq!(back.place_songs, c.place_songs);
     let back: ControllerConfig = toml::from_str("[place_songs]\n").unwrap();
     assert!(back.place_songs.is_empty(), "an empty table reads as nothing chosen");
+}
+
+#[test]
+fn a_places_song_plays_only_there_even_with_a_music_folder_chosen() {
+    let t = tempfile::tempdir().unwrap();
+    let mut m = OwnMusic::at(&t.path().join("data"));
+    write_file(&m.dir.join("game.mp3"), b"g");
+    m.refresh();
+    let (_a, plain) = theme("plain", false);
+    let mut c = ControllerConfig { music_folder: Some("/srv/music".into()), ..Default::default() };
+    // Only some songs picked for the theme, none: with the folder chosen, Automatic was silent.
+    c.set_theme_music("plain", ThemeMusic { yours: YourSongs::No, songs: Some(vec![]) });
+    c.place_songs.choose(&SongFor::Game("steam:1".into()), Some("game.mp3".into()));
+    let w = |place: &Place| crate::media::audio::Wanted::from(&c, &plain, t.path(), &m, place);
+    let elsewhere = Place { category: Some("all".into()), game: None };
+    assert!(!w(&elsewhere).music, "still silent away from the game");
+    let page = Place { game: Some("steam:1".into()), ..elsewhere };
+    let here = w(&page);
+    assert!(here.music && here.place_song);
+    assert_eq!(here.music_from, [m.dir.join("game.mp3")], "the game's song, not the folder");
 }

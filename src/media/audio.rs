@@ -82,6 +82,9 @@ pub struct Wanted {
     pub video_sound: bool,
     /// Its volume, 0..=100.
     pub video_volume: u8,
+    /// `music_from` is the song chosen for where controller mode is (`music::place_song`): going
+    /// to or from such a song fades between them; any other change cuts to the new music.
+    pub place_song: bool,
     /// A song played once now, in any mode (Add music's preview), instead of the music; with
     /// a number of its own, so the same song can be played again.
     pub preview: Option<(u64, PathBuf)>,
@@ -105,19 +108,21 @@ impl Wanted {
         let sound_files =
             theme.file.sounds.iter().filter_map(|(k, p)| Some((Sound::from_key(k)?, theme.resolve(p)?))).collect();
         let folder = c.chosen_music_folder();
-        let music_from = match (super::music::place_song(&c.place_songs, own, place), folder) {
+        let song = super::music::place_song(&c.place_songs, own, place);
+        let place_song = song.is_some();
+        let music_from = match (song, folder) {
             (Some(song), _) => vec![song],
             (None, Some(f)) => vec![PathBuf::from(f)],
             (None, None) => super::music::sources(c, theme, home, own),
         };
-        let yours = folder.is_none() && own.play_with(theme, &c.theme_music(&theme.key))
-            || super::music::any_place_song(&c.place_songs, own);
+        let yours = place_song || folder.is_none() && own.play_with(theme, &c.theme_music(&theme.key));
         Wanted {
             sounds: c.sounds_enabled(&theme.file),
             music: c.music_enabled(&theme.file, yours),
             volume: c.volume.min(100),
             sound_files,
             music_from,
+            place_song,
             video_sound: c.video_sound,
             video_volume: c.video_volume.min(100),
             preview: None,
@@ -422,7 +427,14 @@ impl Worker {
                     self.playing = None;
                     self.switching = false;
                 } else if w.music_from != self.wanted.music_from {
-                    self.switching = true;
+                    if w.place_song || self.wanted.place_song {
+                        self.switching = true;
+                    } else {
+                        // Another theme or music folder: its music at once, as always.
+                        self.mixer.music = None;
+                        self.playing = None;
+                        self.switching = false;
+                    }
                 }
                 self.wanted = w;
             }
@@ -788,7 +800,13 @@ mod tests {
         decode::write_wav(&high, 48_000, 2, &[30000; 48_000 * 2 * 20]);
         decode::write_wav(&low, 48_000, 2, &[-30000; 48_000 * 2 * 20]);
         let a = Audio::with_opener(|| Box::new(SFakeOpener));
-        let music = |from: Vec<PathBuf>| Wanted { music: true, volume: 100, music_from: from, ..Default::default() };
+        let music = |from: Vec<PathBuf>| Wanted {
+            music: true,
+            volume: 100,
+            music_from: from,
+            place_song: true,
+            ..Default::default()
+        };
         let written = |f: fn(&i16) -> bool| S_WRITTEN.lock().iter().any(f);
         a.sync(&music(vec![high.clone()]), true);
         assert!(wait(|| written(|s| *s > 2000)), "the first place's song plays");
@@ -806,6 +824,38 @@ mod tests {
         let first_low = v.iter().position(|s| *s < -2000).unwrap();
         assert!(v[..first_low].iter().any(|s| s.abs() < 500), "a fade between the two");
         a.sync(&Wanted::default(), false);
+    }
+
+    #[test]
+    fn only_a_places_song_fades_other_changes_cut_as_before() {
+        let mut wk = Worker {
+            mixer: Mixer::default(),
+            wanted: Wanted::default(),
+            active: true,
+            loaded: None,
+            last_sound: 0.0,
+            playing: None,
+            switching: false,
+        };
+        let (_tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(1);
+        let playing = |wk: &mut Worker| {
+            wk.mixer.music = Some(Music::new(rx.clone()));
+            wk.playing = Some(PathBuf::from("a.mp3"));
+        };
+        let to = |from: &str, place_song: bool| {
+            Cmd::Wanted(Wanted { music: true, music_from: vec![PathBuf::from(from)], place_song, ..Default::default() })
+        };
+        // Another theme or music folder: cut at once.
+        playing(&mut wk);
+        wk.apply(to("theme", false));
+        assert!(wk.mixer.music.is_none() && !wk.switching);
+        // To a place's song, and from it: a fade.
+        playing(&mut wk);
+        wk.apply(to("game.mp3", true));
+        assert!(wk.mixer.music.is_some() && wk.switching);
+        wk.switching = false;
+        wk.apply(to("theme", false));
+        assert!(wk.mixer.music.is_some() && wk.switching);
     }
 
     #[test]

@@ -21,15 +21,16 @@ impl AppState {
     }
 
     /// Background music plays in controller mode (Automatic: the theme's music, added songs
-    /// or a song chosen for a place).
+    /// or the song chosen for where controller mode is).
     pub fn music_enabled(&self) -> bool {
-        let yours = self.own_songs_play() || self.place_songs_play();
+        let yours = self.own_songs_play() || self.place_song_here();
         self.config.controller.music_enabled(&self.controller_theme.file, yours)
     }
 
-    /// A song chosen for a game, a category or everywhere is in the music folder.
-    pub fn place_songs_play(&self) -> bool {
-        music::any_place_song(&self.config.controller.place_songs, &self.own_music)
+    /// A song is chosen for where controller mode is (and still in the music folder). Asked on
+    /// every logic pass: nothing to look up while no song is chosen for a place.
+    pub fn place_song_here(&self) -> bool {
+        music::place_song(&self.config.controller.place_songs, &self.own_music, &self.music_place).is_some()
     }
 
     /// Choose `song` (its name in the music folder) for `place`, or none, and save it.

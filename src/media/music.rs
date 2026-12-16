@@ -126,12 +126,6 @@ pub fn place_song(songs: &PlaceSongs, own: &OwnMusic, place: &Place) -> Option<P
     }
 }
 
-/// A song chosen for some place is in the folder (Automatic then plays music). Cheap: asked on
-/// every logic pass.
-pub fn any_place_song(songs: &PlaceSongs, own: &OwnMusic) -> bool {
-    songs.everywhere.iter().chain(songs.categories.values()).chain(songs.games.values()).any(|n| own.names.contains(n))
-}
-
 /// The added songs play with `theme`: it has no music of its own, or they were chosen to play
 /// instead of it or as well.
 fn yours_play(theme: &crate::theme::Theme, choice: &ThemeMusic) -> bool {
