@@ -256,6 +256,20 @@ pub struct ViewOpts {
     pub reduce_motion: bool,
     /// The player's "Game background" for the theme drawn (`{game.backdrop}`, backdrop.rs).
     pub game_background: crate::config::GameBackground,
+    /// Whether the selected game's own video is heard (controller mode sets it each frame).
+    pub video_sound: VideoSound,
+}
+
+/// "Game video sound": whether the selected game's own video is heard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VideoSound {
+    /// Its sound isn't decoded (the setting is off; the desktop's views).
+    #[default]
+    Off,
+    /// Decoded but not heard just now (a menu is open, Lodestar isn't in front): it keeps to the
+    /// picture, so it comes back in step.
+    Quiet,
+    Heard,
 }
 
 impl Default for ViewOpts {
@@ -271,6 +285,7 @@ impl Default for ViewOpts {
             videos: true,
             reduce_motion: false,
             game_background: crate::config::GameBackground::Theme,
+            video_sound: VideoSound::Off,
         }
     }
 }
@@ -296,6 +311,8 @@ impl ViewOpts {
             reduce_motion: c.reduce_motion.unwrap_or_else(desktop_reduces_motion),
             // Per theme: the caller sets it for the theme it draws.
             game_background: crate::config::GameBackground::Theme,
+            // Controller mode sets it for what is on screen.
+            video_sound: VideoSound::Off,
         }
     }
 }

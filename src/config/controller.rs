@@ -81,6 +81,13 @@ pub struct ControllerConfig {
     pub music_folder: Option<String>,
     /// Settings → Visuals: play theme videos (needs ffmpeg; otherwise the still picture shows).
     pub theme_videos: bool,
+    /// Settings → Visuals: the selected game's own video is heard while it plays (controller
+    /// mode, nothing else open). Off by default.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub video_sound: bool,
+    /// Its volume, percent (apart from the sounds' and music's).
+    #[serde(skip_serializing_if = "is_default_video_volume")]
+    pub video_volume: u8,
     /// The Random button (the right stick pressed in, R) asks "Pick a random game?" first.
     /// Off from that box's "Don't ask again"; Settings → Input turns it on again.
     pub random_asks: bool,
@@ -384,6 +391,13 @@ impl ControllerConfig {
     }
 }
 
+/// "Game video volume" until changed.
+pub const DEFAULT_VIDEO_VOLUME: u8 = 70;
+
+fn is_default_video_volume(v: &u8) -> bool {
+    *v == DEFAULT_VIDEO_VOLUME
+}
+
 impl Default for ControllerConfig {
     fn default() -> Self {
         ControllerConfig {
@@ -419,6 +433,8 @@ impl Default for ControllerConfig {
             volume: 70,
             music_folder: None,
             theme_videos: true,
+            video_sound: false,
+            video_volume: DEFAULT_VIDEO_VOLUME,
             random_asks: true,
             sort: None,
             sort_descending: false,

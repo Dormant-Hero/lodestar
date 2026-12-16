@@ -95,12 +95,19 @@ impl Renderer {
         let ctx = f.painter.ctx().clone();
         // While it waits, it starts and stays at its first frame, so it begins there at once.
         let left = f64::from(play.delay) - (f.now - since);
-        let tex = self.videos.frame_plays(&ctx, &file, px, play.plays, left > 0.0);
+        // The selected game's own video can be heard; a theme's own never is.
+        let sound = games && self.opts.video_sound != VideoSound::Off;
+        let tex = self.videos.frame_plays(&ctx, &file, px, play.plays, left > 0.0, sound);
         if left > 0.0 {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.min(f64::from(limits::VIDEO_DELAY.max))));
             return None;
         }
         let tex = tex?;
+        // Heard while it shows: once it waits, ends, leaves the screen or a menu opens, it
+        // fades out.
+        if sound {
+            self.videos.hear(&file, play.plays, self.opts.video_sound == VideoSound::Heard);
+        }
         let clock = self.state(f.scene.kind, idx).video.as_mut()?;
         let shown = *clock.shown.get_or_insert(f.now);
         let amount = faded_in(f.now - shown, play.fade);

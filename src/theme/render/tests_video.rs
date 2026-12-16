@@ -405,3 +405,142 @@ fn only_a_blurred_picture_of_the_games_background_makes_way() {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+// ------------------------------------------------------------------ the game video's sound
+
+/// What reached the mixer: the ways opened to it and the sample frames handed on.
+type Heard = std::sync::Arc<parking_lot::Mutex<(usize, usize)>>;
+/// Whether each decoder started was asked for its sound.
+type Asked = std::sync::Arc<parking_lot::Mutex<Vec<bool>>>;
+
+impl Harness {
+    /// Its videos' sounds go to a test mixer; "Game video sound" as `sound`.
+    fn listen(&mut self, sound: VideoSound) -> (Heard, Asked) {
+        let heard: Heard = Default::default();
+        let h = heard.clone();
+        self.r.videos.sink = Some(std::sync::Arc::new(move |rx: crossbeam_channel::Receiver<Vec<f32>>| {
+            h.lock().0 += 1;
+            let h = h.clone();
+            std::thread::spawn(move || {
+                for b in rx {
+                    h.lock().1 += b.len() / 2;
+                }
+            });
+        }));
+        let asked: Asked = Default::default();
+        let a = asked.clone();
+        let fake = crate::media::video::fake_starter();
+        self.r.videos.starter = Some(std::sync::Arc::new(move |f: &Path, size: [u32; 2], plays: u32, sound: bool| {
+            a.lock().push(sound);
+            fake(f, size, plays, sound)
+        }));
+        self.r.opts.video_sound = sound;
+        (heard, asked)
+    }
+
+    /// Sample frames handed on to the mixer while drawing `secs` of frames of game `sel`
+    /// (None: the view isn't drawn).
+    fn heard_over(&mut self, heard: &Heard, sel: Option<usize>, secs: f64) -> usize {
+        let before = heard.lock().1;
+        let start = Instant::now();
+        while start.elapsed().as_secs_f64() < secs {
+            self.frame(sel);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        heard.lock().1 - before
+    }
+}
+
+/// Draw until the video's sound reaches the mixer; false at the backstop.
+fn until_heard(h: &mut Harness, heard: &Heard, sel: usize) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < BACKSTOP {
+        h.frame(Some(sel));
+        if heard.lock().1 > 0 {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// A fifth of a second of sound: more than what fades out after it stops.
+const SOME: usize = crate::media::decode::RATE as usize / 5;
+
+#[test]
+fn the_games_own_video_is_heard_once_it_shows_and_until_it_has_played() {
+    let (_d, a, _) = own_videos();
+    let mut h = Harness::new(
+        "path = [\"video:{art.video}\", \"x.png\"]\nvideo_delay = 0.5\nvideo_plays = 1",
+        vec![game(1, Some(&a))],
+    );
+    let (heard, asked) = h.listen(VideoSound::Heard);
+    // While it waits, nothing is heard.
+    assert!(h.frame(Some(0)).video.is_none());
+    assert_eq!(h.heard_over(&heard, Some(0), 0.2), 0, "silent while the picture waits");
+    assert!(until_heard(&mut h, &heard, 0));
+    assert!(h.secs() >= 0.5, "not before the wait is over");
+    assert!(h.frame(Some(0)).video.is_some(), "heard with its picture");
+    assert!(h.heard_over(&heard, Some(0), 0.5) > SOME, "goes on while it plays");
+    // Played its one time: the still shows and nothing more is heard.
+    assert!(h.until(0, false).is_some());
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(h.heard_over(&heard, Some(0), 0.5), 0, "silent once it has played");
+    assert_eq!(heard.lock().0, 1, "one way to the mixer");
+    assert_eq!(*asked.lock(), [true], "its sound decoded by the one decoder");
+}
+
+#[test]
+fn moving_to_another_game_or_away_stops_its_sound() {
+    let (_d, a, b) = own_videos();
+    let mut h = Harness::new(
+        "path = [\"video:{art.video}\", \"x.png\"]",
+        vec![game(1, Some(&a)), game(2, Some(&b)), game(3, None)],
+    );
+    let (heard, _) = h.listen(VideoSound::Heard);
+    assert!(until_heard(&mut h, &heard, 0));
+    // A game without a video: what was handed on fades out, then nothing.
+    h.heard_over(&heard, Some(2), 0.6);
+    assert_eq!(h.heard_over(&heard, Some(2), 0.5), 0, "the last game's sound stopped");
+    // The next game's own: heard.
+    assert!(h.heard_over(&heard, Some(1), 1.0) > SOME);
+    // The view no longer drawn (desktop mode, the window hidden): it fades out by itself.
+    h.heard_over(&heard, None, 0.6);
+    assert_eq!(h.heard_over(&heard, None, 0.5), 0, "silent once nothing draws it");
+}
+
+#[test]
+fn a_quiet_moment_keeps_its_place_and_it_is_heard_again() {
+    let (_d, a, _) = own_videos();
+    let mut h = Harness::new("path = [\"video:{art.video}\", \"x.png\"]", vec![game(1, Some(&a))]);
+    let (heard, asked) = h.listen(VideoSound::Heard);
+    assert!(until_heard(&mut h, &heard, 0));
+    // A menu opens: it goes quiet (the picture plays on).
+    h.r.opts.video_sound = VideoSound::Quiet;
+    h.heard_over(&heard, Some(0), 0.4);
+    assert_eq!(h.heard_over(&heard, Some(0), 0.5), 0, "quiet while the menu is open");
+    assert!(h.frame(Some(0)).video.is_some(), "the picture plays on");
+    // Closed: heard again from where the picture is, by the same decoder.
+    h.r.opts.video_sound = VideoSound::Heard;
+    assert!(h.heard_over(&heard, Some(0), 0.6) > SOME);
+    assert_eq!(*asked.lock(), [true], "not started again");
+}
+
+#[test]
+fn a_themes_own_video_is_never_heard_and_off_decodes_no_sound() {
+    // The theme's video, the same for every game, standing in for a game without one.
+    let mut h =
+        Harness::new("path = [\"video:{art.video}\", \"video:videos/default.mp4\", \"x.png\"]", vec![game(1, None)]);
+    let (heard, asked) = h.listen(VideoSound::Heard);
+    assert!(h.until(0, true).is_some());
+    assert_eq!(h.heard_over(&heard, Some(0), 0.5), 0);
+    assert_eq!(*asked.lock(), [false], "its sound not even decoded");
+    // The setting off: the game's own video plays without its sound decoded.
+    let (_d, a, _) = own_videos();
+    let mut h = Harness::new("path = [\"video:{art.video}\", \"x.png\"]", vec![game(1, Some(&a))]);
+    let (heard, asked) = h.listen(VideoSound::Off);
+    assert!(h.until(0, true).is_some());
+    assert_eq!(h.heard_over(&heard, Some(0), 0.5), 0);
+    assert_eq!(heard.lock().0, 0, "no way to the mixer opened");
+    assert_eq!(*asked.lock(), [false]);
+}
