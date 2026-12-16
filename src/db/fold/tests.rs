@@ -227,3 +227,50 @@ fn always_use_this_keeps_starting_the_same_action() {
     assert_eq!(e.play_default, Some(choice(0, "Modded")));
     assert_eq!(e.actions[0].path, "/steam/mod.sh");
 }
+
+/// A logo's place and a background's crop move only with the picture they were made for: never
+/// onto the other copy's own picture.
+#[test]
+fn a_crop_moves_only_with_its_picture() {
+    use crate::model::{Art, BackgroundPlacement, LogoPlacement, UserEdits};
+    let crop = BackgroundPlacement { x: 0.25, y: 0.75, zoom: 2.0 };
+    let place = LogoPlacement { cx: 0.3, cy: 0.6, h: 0.2 };
+    let pic = |p: &str| Some(std::path::PathBuf::from(p));
+    let fold = |mine: Art, my_edits: UserEdits| {
+        let (db, steam, lutris) = two_copies();
+        db.set_user_art(steam, &mine).unwrap();
+        db.set_edits(steam, &my_edits).unwrap();
+        db.set_user_art(
+            lutris,
+            &Art { hero: pic("/art/user/2/hero.png"), logo: pic("/art/user/2/logo.png"), ..Default::default() },
+        )
+        .unwrap();
+        let theirs = UserEdits {
+            background_placement: Some(crop),
+            logo_placement: Some(place),
+            logo_hidden: true,
+            ..Default::default()
+        };
+        db.set_edits(lutris, &theirs).unwrap();
+        fold_into(&db.conn, lutris, steam).unwrap();
+        db.get(steam).unwrap().unwrap().edits
+    };
+    let notes = UserEdits { notes: "mine".into(), ..Default::default() };
+
+    // The Steam copy has a background and a logo of its own: the Lutris copy's crop and logo
+    // place stay with the Lutris copy's pictures.
+    let own = Art { hero: pic("/art/user/1/hero.png"), logo: pic("/art/user/1/logo.png"), ..Default::default() };
+    for my_edits in [notes.clone(), UserEdits::default()] {
+        let e = fold(own.clone(), my_edits);
+        assert_eq!((e.background_placement, e.logo_placement, e.logo_hidden), (None, None, false));
+    }
+
+    // Only a logo of its own: the crop moves with the background it was made for.
+    let e = fold(Art { logo: pic("/art/user/1/logo.png"), ..Default::default() }, notes.clone());
+    assert_eq!((e.background_placement, e.logo_placement, e.logo_hidden), (Some(crop), None, false));
+
+    // No pictures of its own: both move with theirs.
+    let e = fold(Art::default(), notes);
+    assert_eq!((e.background_placement, e.logo_placement, e.logo_hidden), (Some(crop), Some(place), true));
+    assert_eq!(e.notes, "mine");
+}

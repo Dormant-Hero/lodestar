@@ -15,7 +15,7 @@
 //! ([`fold_claimed`]): the row that came back was listed again on its own.
 //! Fetched artwork / metadata move only when the row that stays has none.
 
-use crate::model::{Art, sort_key};
+use crate::model::{Art, UserEdits, sort_key};
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -77,6 +77,8 @@ struct UserData {
     user_rating: Option<i64>,
     tags: Vec<String>,
     user_art: String,
+    /// The scanner's pictures.
+    art: String,
     launch_override: Option<String>,
     controller_override: Option<String>,
     edits: String,
@@ -91,7 +93,7 @@ fn read(conn: &Connection, id: i64) -> Result<UserData> {
     Ok(conn.query_row(
         "SELECT favorite, playtime_secs, play_count, last_played, user_name, user_rating, tags_json, user_art_json, \
          launch_override_json, controller_override, edits_json, fetched_at, fetched_art_json, fetched_meta_json, added, \
-         hidden FROM games WHERE id = ?1",
+         hidden, art_json FROM games WHERE id = ?1",
         [id],
         |r| {
             Ok(UserData {
@@ -111,6 +113,7 @@ fn read(conn: &Connection, id: i64) -> Result<UserData> {
                 fetched_meta: r.get(13)?,
                 added: r.get(14)?,
                 hidden: r.get::<_, i64>(15)? != 0,
+                art: r.get(16)?,
             })
         },
     )?)
@@ -123,6 +126,16 @@ fn log_kept(from: i64, to: i64, what: &str, kept: &[&str]) {
             "library: game {to} kept its own {what} ({}) over those of game {from}, folded into it",
             kept.join(", ")
         );
+    }
+}
+
+impl UserData {
+    /// The pictures the row shows: its own, else the scanner's, else fetched ones.
+    fn pictures(&self) -> Art {
+        let mut art: Art = super::json_or_default(&self.user_art);
+        art.fill_from(&super::json_or_default(&self.art));
+        art.fill_from(&super::json_or_default(&self.fetched_art));
+        art
     }
 }
 
@@ -151,6 +164,7 @@ pub(super) fn replace_in_collections(conn: &Connection, old: i64, new: Option<i6
 fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count, hidden: Hidden) -> Result<()> {
     let a = read(conn, from)?;
     let mut b = read(conn, to)?;
+    let their_pictures = a.pictures();
     b.favorite |= a.favorite;
     if hidden == Hidden::Both {
         b.hidden &= a.hidden;
@@ -182,18 +196,28 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count, hidden: H
     }
     b.launch_override = b.launch_override.or(a.launch_override);
     b.controller_override = b.controller_override.or(a.controller_override);
-    if empty_json(&b.edits) {
-        b.edits = a.edits;
-    } else if !empty_json(&a.edits) {
-        let mut edits = super::edits_from_json(&b.edits, to);
-        let kept = merge::edits(&mut edits, super::edits_from_json(&a.edits, from));
-        log_kept(from, to, "edits", &kept);
-        b.edits = serde_json::to_string(&edits)?;
-    }
     if b.fetched_at.is_none() && a.fetched_at.is_some() {
         b.fetched_at = a.fetched_at;
         b.fetched_art = a.fetched_art;
         b.fetched_meta = a.fetched_meta;
+    }
+    // A logo's place and a background's crop were made for one picture: they move only where the
+    // game that stays shows the same one.
+    let pictures = b.pictures();
+    let same = merge::SamePictures {
+        logo: pictures.logo == their_pictures.logo,
+        background: pictures.background() == their_pictures.background(),
+    };
+    if !empty_json(&a.edits) {
+        if empty_json(&b.edits) && same.logo && same.background {
+            b.edits = a.edits;
+        } else {
+            let mut edits =
+                if empty_json(&b.edits) { UserEdits::default() } else { super::edits_from_json(&b.edits, to) };
+            let kept = merge::edits(&mut edits, super::edits_from_json(&a.edits, from), same);
+            log_kept(from, to, "edits", &kept);
+            b.edits = serde_json::to_string(&edits)?;
+        }
     }
     b.added = match (b.added, a.added) {
         (Some(x), Some(y)) => Some(x.min(y)),

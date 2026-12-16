@@ -29,8 +29,17 @@ pub(super) fn art(to: &mut Art, from: &Art) -> Vec<&'static str> {
     kept
 }
 
-/// Merge the edits of the row that goes (`from`) into those of the row that stays (`to`).
-pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits) -> Vec<&'static str> {
+/// Whether the row that stays shows the same pictures as the row that goes did.
+#[derive(Clone, Copy)]
+pub(super) struct SamePictures {
+    pub logo: bool,
+    /// [`Art::background`].
+    pub background: bool,
+}
+
+/// Merge the edits of the row that goes (`from`) into those of the row that stays (`to`). Where
+/// the logo is and how the background is cropped move only with their picture (`same`).
+pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits, same: SamePictures) -> Vec<&'static str> {
     to.migrate();
     from.migrate();
     let mut kept = vec![];
@@ -117,10 +126,22 @@ pub(super) fn edits(to: &mut UserEdits, mut from: UserEdits) -> Vec<&'static str
     let their_actions = actions.clone();
     union(&mut to.actions, actions);
     merge_scripts(&mut to.scripts, scripts, k);
-    fill("logo_placement", &mut to.logo_placement, logo_placement, k);
-    fill("themed_logo_placement", &mut to.themed_logo_placement, themed_logo_placement, k);
-    to.logo_hidden |= logo_hidden;
-    fill("background_placement", &mut to.background_placement, background_placement, k);
+    if same.logo {
+        fill("logo_placement", &mut to.logo_placement, logo_placement, k);
+        fill("themed_logo_placement", &mut to.themed_logo_placement, themed_logo_placement, k);
+        to.logo_hidden |= logo_hidden;
+    } else {
+        leave("logo_placement", &to.logo_placement, logo_placement, k);
+        leave("themed_logo_placement", &to.themed_logo_placement, themed_logo_placement, k);
+        if logo_hidden && !to.logo_hidden {
+            k.push("logo_hidden");
+        }
+    }
+    if same.background {
+        fill("background_placement", &mut to.background_placement, background_placement, k);
+    } else {
+        leave("background_placement", &to.background_placement, background_placement, k);
+    }
     fill("emulator", &mut to.emulator, emulator, k);
     fill("emulator_profile", &mut to.emulator_profile, emulator_profile, k);
     merge_map("emulator_options", &mut to.emulator_options, emulator_options, k);
@@ -154,6 +175,13 @@ fn fill<T: PartialEq>(name: &'static str, to: &mut Option<T>, from: Option<T>, k
         None => *to = Some(from),
         Some(mine) if *mine != from => kept.push(name),
         Some(_) => {}
+    }
+}
+
+/// `from` is left behind (made for another picture): named when it differs from `to`.
+fn leave<T: PartialEq>(name: &'static str, to: &Option<T>, from: Option<T>, kept: &mut Vec<&'static str>) {
+    if from.is_some() && *to != from {
+        kept.push(name);
     }
 }
 
