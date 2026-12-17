@@ -1,0 +1,420 @@
+//! Restore safety: every failure and every interruption leaves the saves exactly as they were.
+
+use super::*;
+use crate::saves::archive::{GameRef, Plan, RootIn};
+use std::collections::BTreeMap;
+use std::fs;
+
+/// A made-up game's home: saves in `<home>/.local/share/madeup`, backups in `<home>/backups`.
+struct Fx {
+    _t: tempfile::TempDir,
+    home: PathBuf,
+    saves: PathBuf,
+    folder: PathBuf,
+    journal: PathBuf,
+    backup: PathBuf,
+}
+
+fn game() -> GameRef {
+    GameRef { source: "manual".into(), source_id: "7".into(), name: "Made-up Quest".into() }
+}
+
+fn put(p: &Path, b: &[u8]) {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, b).unwrap();
+}
+
+/// Every file and folder under `dir` (links as their target text), for exact before/after.
+fn snapshot(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = BTreeMap::new();
+    fn go(d: &Path, base: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        let Ok(rd) = fs::read_dir(d) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            let rel = p.strip_prefix(base).unwrap().to_path_buf();
+            let m = fs::symlink_metadata(&p).unwrap();
+            if m.file_type().is_symlink() {
+                out.insert(rel, format!("link:{}", fs::read_link(&p).unwrap().display()).into_bytes());
+            } else if m.is_dir() {
+                out.insert(rel.join(""), b"dir".to_vec());
+                go(&p, base, out);
+            } else {
+                out.insert(rel, fs::read(&p).unwrap());
+            }
+        }
+    }
+    go(dir, dir, &mut out);
+    out
+}
+
+/// The backup holds the "new" state; the saves are then put back to the "old" state, plus a
+/// file the backup doesn't have.
+fn fx() -> Fx {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let saves = home.join(".local/share/madeup");
+    let folder = home.join("backups");
+    let journal = home.join("data");
+    fs::create_dir_all(&journal).unwrap();
+    put(&saves.join("a.sav"), b"NEW slot A");
+    put(&saves.join("sub/b.sav"), b"NEW slot B");
+    put(&saves.join("c.sav"), b"NEW file C");
+    put(&saves.join("deep/new/d.sav"), b"NEW deep D");
+    put(&saves.join("same.sav"), b"unchanged");
+    let plan = Plan {
+        game: game(),
+        kind: archive::Kind::Manual,
+        created: 1_000,
+        roots: vec![RootIn {
+            path: saves.clone(),
+            portable: "<home>/.local/share/madeup".into(),
+            files: ["a.sav", "sub/b.sav", "c.sav", "deep/new/d.sav", "same.sav"].iter().map(PathBuf::from).collect(),
+        }],
+        skipped: vec![],
+    };
+    let dir = super::super::store::game_dir(&folder, &game());
+    let backup = super::super::store::new_path(&dir, 1_000);
+    archive::write(&backup, &plan).unwrap();
+    // Now the "old" saves.
+    fs::remove_dir_all(&saves).unwrap();
+    put(&saves.join("a.sav"), b"old slot A");
+    put(&saves.join("sub/b.sav"), b"old slot B");
+    put(&saves.join("same.sav"), b"unchanged");
+    put(&saves.join("extra.sav"), b"a newer slot the backup doesn't have");
+    Fx { _t: t, home, saves, folder, journal, backup }
+}
+
+/// Where the first zip entry's data starts.
+fn data_start(bytes: &[u8]) -> usize {
+    let at = bytes.windows(4).position(|w| w == b"PK\x03\x04").unwrap();
+    let n = u16::from_le_bytes([bytes[at + 26], bytes[at + 27]]) as usize;
+    let m = u16::from_le_bytes([bytes[at + 28], bytes[at + 29]]) as usize;
+    at + 30 + n + m
+}
+
+fn idle() -> Result<(), String> {
+    Ok(())
+}
+
+fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
+    Request {
+        backup: &f.backup,
+        folder: &f.folder,
+        journal_dir: &f.journal,
+        allowed: vec![f.home.clone()],
+        never: vec![f.folder.clone(), f.journal.clone()],
+        idle,
+        now: 2_000,
+    }
+}
+
+fn undo_backups(f: &Fx) -> Vec<archive::Index> {
+    super::super::store::list_game(&f.folder, &game())
+        .into_iter()
+        .filter(|b| b.kind == archive::Kind::BeforeRestore)
+        .map(|b| archive::verify(&b.path).unwrap())
+        .collect()
+}
+
+fn no_leftovers(f: &Fx) {
+    assert!(!journal_path(&f.journal).exists(), "journal left");
+    let stages: Vec<_> =
+        snapshot(&f.saves).into_keys().filter(|k| k.to_string_lossy().contains(STAGE_PREFIX)).collect();
+    assert!(stages.is_empty(), "staging left: {stages:?}");
+}
+
+#[test]
+fn restores_and_keeps_an_undo() {
+    let f = fx();
+    let r = restore(&req(&f, &idle), Faults::default()).unwrap();
+    assert_eq!(r.written, 4, "the unchanged file isn't touched");
+    assert_eq!(r.left_alone, 1);
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
+    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"NEW slot B");
+    assert_eq!(fs::read(f.saves.join("deep/new/d.sav")).unwrap(), b"NEW deep D");
+    assert_eq!(fs::read(f.saves.join("extra.sav")).unwrap(), b"a newer slot the backup doesn't have");
+    // The undo holds what was there.
+    let undo = undo_backups(&f);
+    assert_eq!(undo.len(), 1);
+    assert_eq!(undo[0].files.len(), 3, "the files the backup has too: a, b and the unchanged one");
+    assert!(undo[0].files.iter().any(|x| x.rel == "a.sav" && x.size == 10));
+    no_leftovers(&f);
+    // Restoring the undo brings the old saves back exactly (extra files from the backup stay).
+    let before_undo = r.undo.unwrap();
+    let f2 = Fx { backup: before_undo, ..f };
+    restore(&req(&f2, &idle), Faults::default()).unwrap();
+    assert_eq!(fs::read(f2.saves.join("a.sav")).unwrap(), b"old slot A");
+    assert_eq!(fs::read(f2.saves.join("c.sav")).unwrap(), b"NEW file C");
+}
+
+#[test]
+fn keeps_the_files_time() {
+    let f = fx();
+    let idx = archive::verify(&f.backup).unwrap();
+    restore(&req(&f, &idle), Faults::default()).unwrap();
+    let rec = idx.files.iter().find(|x| x.rel == "a.sav").unwrap();
+    let m = fs::metadata(f.saves.join("a.sav")).unwrap();
+    assert_eq!((m.mtime(), m.mtime_nsec() as u32), (rec.mtime, rec.mtime_nsec));
+}
+
+#[test]
+fn the_same_saves_are_left_alone() {
+    let f = fx();
+    restore(&req(&f, &idle), Faults::default()).unwrap();
+    let before = snapshot(&f.saves);
+    let r = restore(&req(&f, &idle), Faults::default()).unwrap();
+    assert!(r.same);
+    assert_eq!(snapshot(&f.saves), before);
+}
+
+#[test]
+fn refuses_while_the_game_runs() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    let running = || Err("Close Made-up Quest first.".to_string());
+    assert_eq!(
+        restore(&req(&f, &running), Faults::default()),
+        Err(Error::Running("Close Made-up Quest first.".into()))
+    );
+    assert_eq!(snapshot(&f.home), before, "not even an undo backup");
+}
+
+#[test]
+fn a_game_started_during_staging_stops_the_restore() {
+    let f = fx();
+    let before = snapshot(&f.saves);
+    let calls = std::cell::Cell::new(0);
+    let second_fails = || {
+        calls.set(calls.get() + 1);
+        if calls.get() > 1 { Err("It started.".to_string()) } else { Ok(()) }
+    };
+    assert!(matches!(restore(&req(&f, &second_fails), Faults::default()), Err(Error::Running(_))));
+    assert_eq!(snapshot(&f.saves), before);
+    no_leftovers(&f);
+}
+
+/// Every failure point: the saves are byte for byte what they were, nothing is left behind.
+#[test]
+fn any_failure_puts_everything_back() {
+    let points = [
+        Point::Stage(0),
+        Point::Stage(3),
+        Point::Aside(0),
+        Point::Place(0),
+        Point::Aside(1),
+        Point::Place(2),
+        Point::Place(3),
+        Point::Commit,
+    ];
+    for p in points {
+        let f = fx();
+        let before = snapshot(&f.saves);
+        let e = restore(&req(&f, &idle), Faults { fail: Some(p), crash: None }).unwrap_err();
+        match p {
+            Point::Stage(_) => assert!(matches!(e, Error::Stage(_)), "{p:?}: {e:?}"),
+            _ => assert_eq!(e, Error::Swap(std::io::Error::from_raw_os_error(libc::ENOSPC).to_string(), true), "{p:?}"),
+        }
+        assert_eq!(snapshot(&f.saves), before, "{p:?}");
+        no_leftovers(&f);
+        assert!(e.to_string().contains("as they were") || e.to_string().contains("Nothing was changed"), "{e}");
+    }
+}
+
+/// A power cut at any point: the next start puts the saves back as they were.
+#[test]
+fn an_interrupted_restore_is_put_back_at_start() {
+    let points = [Point::Stage(2), Point::Aside(0), Point::Place(0), Point::Aside(1), Point::Place(3), Point::Commit];
+    for p in points {
+        let f = fx();
+        let before = snapshot(&f.saves);
+        assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(p) }).is_err());
+        assert!(journal_path(&f.journal).exists(), "{p:?}: the journal says what to undo");
+        let r = recover(&f.journal).unwrap();
+        assert!(r.settled, "{p:?}");
+        assert!(r.unknown.is_empty());
+        assert_eq!(snapshot(&f.saves), before, "{p:?}");
+        no_leftovers(&f);
+        assert!(recover(&f.journal).is_none());
+        // And a restore afterwards works.
+        restore(&req(&f, &idle), Faults::default()).unwrap();
+        assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
+    }
+}
+
+#[test]
+fn a_file_changed_after_the_crash_is_left_alone() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(3)) }).is_err());
+    // The player ran the game outside Lodestar meanwhile and it wrote a.sav anew.
+    let j: Journal = serde_json::from_slice(&fs::read(journal_path(&f.journal)).unwrap()).unwrap();
+    let a = j.entries.iter().find(|e| e.dest.ends_with("a.sav")).unwrap();
+    fs::write(&a.dest, b"written after").unwrap();
+    let r = recover(&f.journal).unwrap();
+    let kept = f.saves.join("a.sav.before-restore");
+    assert_eq!(r.unknown, [kept.clone()]);
+    assert_eq!(fs::read(&a.dest).unwrap(), b"written after");
+    // Its original is kept beside it, never removed.
+    assert_eq!(fs::read(&kept).unwrap(), b"old slot A");
+    assert!(r.settled && !journal_path(&f.journal).exists());
+    assert!(r.message().contains(".before-restore"), "{}", r.message());
+    // The other files are back as they were.
+    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"old slot B");
+    assert!(!f.saves.join("c.sav").exists());
+    no_leftovers(&f);
+}
+
+#[test]
+fn a_finished_restore_only_tidies() {
+    let f = fx();
+    restore(&req(&f, &idle), Faults::default()).unwrap();
+    let after = snapshot(&f.saves);
+    let stage = f.saves.join(format!("{STAGE_PREFIX}1-1"));
+    put(&stage.join("0.old"), b"old");
+    let j = Journal {
+        game: "Made-up Quest".into(),
+        backup: f.backup.clone(),
+        state: State::Committed,
+        stages: vec![stage.clone()],
+        created: vec![],
+        entries: vec![Entry {
+            dest: f.saves.join("a.sav"),
+            staged: stage.join("0"),
+            aside: stage.join("0.old"),
+            new_sha: String::new(),
+            had_original: true,
+        }],
+    };
+    write_journal(&f.journal, &j).unwrap();
+    let r = recover(&f.journal).unwrap();
+    assert!(r.was_done && r.settled);
+    assert_eq!(snapshot(&f.saves), after);
+}
+
+#[test]
+fn never_through_a_link() {
+    let f = fx();
+    let outside = f.home.join("elsewhere");
+    fs::create_dir_all(&outside).unwrap();
+    // `sub` becomes a link to a folder outside the save folder.
+    fs::remove_dir_all(f.saves.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&outside, f.saves.join("sub")).unwrap();
+    let before = snapshot(&f.home);
+    assert_eq!(restore(&req(&f, &idle), Faults::default()), Err(Error::Link(f.saves.join("sub"))));
+    assert_eq!(snapshot(&f.home), before);
+    // A link as the save file itself.
+    let g = fx();
+    fs::remove_file(g.saves.join("a.sav")).unwrap();
+    std::os::unix::fs::symlink(g.home.join(".bashrc"), g.saves.join("a.sav")).unwrap();
+    assert_eq!(restore(&req(&g, &idle), Faults::default()), Err(Error::Link(g.saves.join("a.sav"))));
+    // The save folder itself a link.
+    let h = fx();
+    let real = h.home.join("real");
+    fs::rename(&h.saves, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &h.saves).unwrap();
+    assert!(matches!(restore(&req(&h, &idle), Faults::default()), Err(Error::Link(_))));
+}
+
+#[test]
+fn a_folder_where_a_file_goes_is_refused() {
+    let f = fx();
+    fs::remove_file(f.saves.join("a.sav")).unwrap();
+    fs::create_dir_all(f.saves.join("a.sav/inner")).unwrap();
+    let before = snapshot(&f.home);
+    assert_eq!(restore(&req(&f, &idle), Faults::default()), Err(Error::NotAFile(f.saves.join("a.sav"))));
+    assert_eq!(snapshot(&f.home), before);
+}
+
+#[test]
+fn only_inside_the_games_folders() {
+    let f = fx();
+    let mut r = req(&f, &idle);
+    r.allowed = vec![f.home.join("Games")];
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    let mut r = req(&f, &idle);
+    r.never.push(f.home.join(".local"));
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+}
+
+#[test]
+fn a_damaged_or_tampered_backup_is_refused() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    let mut bytes = fs::read(&f.backup).unwrap();
+    let at = data_start(&bytes) + 1;
+    bytes[at] ^= 0x55;
+    fs::write(&f.backup, &bytes).unwrap();
+    assert!(matches!(restore(&req(&f, &idle), Faults::default()), Err(Error::Unreadable(_))));
+    let after = snapshot(&f.home);
+    assert_eq!(after.len(), before.len());
+    // An index whose path climbs out of the save folder.
+    let g = fx();
+    let evil = g.folder.join("evil.zip");
+    let file = fs::File::create(&evil).unwrap();
+    let mut z = zip::ZipWriter::new(file);
+    let o = zip::write::SimpleFileOptions::default();
+    z.start_file("files/0/../../.bashrc", o).unwrap();
+    z.write_all(b"evil").unwrap();
+    let idx = Index {
+        format: 1,
+        game: game(),
+        roots: vec![archive::RootRec { path: g.saves.to_string_lossy().into(), portable: String::new() }],
+        files: vec![archive::FileRec {
+            root: 0,
+            rel: "../../.bashrc".into(),
+            size: 4,
+            sha256: archive::hex(&Sha256::digest(b"evil")),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    z.start_file(archive::INDEX_NAME, o).unwrap();
+    z.write_all(&serde_json::to_vec(&idx).unwrap()).unwrap();
+    z.finish().unwrap();
+    let mut r = req(&g, &idle);
+    r.backup = &evil;
+    assert!(matches!(restore(&r, Faults::default()), Err(Error::Unreadable(_))));
+    assert!(!g.home.join(".bashrc").exists() && !g.saves.parent().unwrap().parent().unwrap().join(".bashrc").exists());
+}
+
+#[test]
+fn a_newer_format_is_not_restored() {
+    let f = fx();
+    let mut idx = archive::verify(&f.backup).unwrap();
+    idx.format = archive::FORMAT + 1;
+    // Rewrite the zip with the newer index.
+    let mut r = Reader::open(&f.backup).unwrap();
+    let newer = f.folder.join("newer.zip");
+    let mut z = zip::ZipWriter::new(fs::File::create(&newer).unwrap());
+    let o = zip::write::SimpleFileOptions::default();
+    for rec in &idx.files {
+        let mut b = vec![];
+        r.extract(rec, &mut b).unwrap();
+        z.start_file(archive::entry_name(rec), o).unwrap();
+        z.write_all(&b).unwrap();
+    }
+    z.start_file(archive::INDEX_NAME, o).unwrap();
+    z.write_all(&serde_json::to_vec(&idx).unwrap()).unwrap();
+    z.finish().unwrap();
+    let mut q = req(&f, &idle);
+    q.backup = &newer;
+    assert_eq!(restore(&q, Faults::default()), Err(Error::Newer));
+}
+
+#[test]
+fn a_missing_save_folder_is_made_and_unmade() {
+    let f = fx();
+    fs::remove_dir_all(&f.saves).unwrap();
+    let before = snapshot(&f.home);
+    let e = restore(&req(&f, &idle), Faults { fail: Some(Point::Place(2)), crash: None }).unwrap_err();
+    assert!(matches!(e, Error::Swap(_, true)));
+    assert_eq!(snapshot(&f.home), before, "folders it made are gone again");
+    let r = restore(&req(&f, &idle), Faults::default()).unwrap();
+    assert!(r.undo.is_none(), "nothing was there to keep");
+    assert_eq!(fs::read(f.saves.join("deep/new/d.sav")).unwrap(), b"NEW deep D");
+}
+
+#[test]
+fn free_space_is_read_from_the_nearest_folder() {
+    assert!(free_space(Path::new("/")).is_some());
+    assert!(free_space(Path::new("/no/such/folder/at/all")).is_some(), "the nearest existing folder");
+}
