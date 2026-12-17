@@ -204,6 +204,14 @@ impl ControllerUi {
                         on(st.config.achievements.library_counts),
                         Act::Setting(Setting::AchievementCounts),
                     ));
+                    v.push(Item::value("Gamer card", on(st.config.gamer_card.show), Act::Setting(Setting::GamerCard)));
+                    if st.config.gamer_card.show {
+                        v.push(Item::value(
+                            "Level next to the clock",
+                            on(st.config.gamer_card.home_chip),
+                            Act::Setting(Setting::GamerCardChip),
+                        ));
+                    }
                 }
                 v.push(Item::value("Text size", c.text_size.label(), Act::Setting(Setting::TextSize)));
                 v.push(Item::value("Theme videos", on(c.theme_videos), Act::Setting(Setting::Videos)));
@@ -730,6 +738,8 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
+        Setting::GamerCard => cfg.gamer_card.show = !cfg.gamer_card.show,
+        Setting::GamerCardChip => cfg.gamer_card.home_chip = !cfg.gamer_card.home_chip,
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
         Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
@@ -906,6 +916,8 @@ text = "{system.battery}"
             Setting::MenuButton,
             Setting::Achievements,
             Setting::AchievementCounts,
+            Setting::GamerCard,
+            Setting::GamerCardChip,
             Setting::RandomAsks,
         ];
         for s in all {

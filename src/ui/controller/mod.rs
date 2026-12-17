@@ -8,6 +8,7 @@
 
 mod achievements;
 mod act;
+mod card;
 pub(crate) mod categories;
 pub(crate) mod combo;
 mod credits;
@@ -143,6 +144,10 @@ pub struct ControllerUi {
     achievements: Option<achievements::AchievementList>,
     /// A game's play sessions (the game menu's "Play history").
     history: Option<history::HistoryList>,
+    /// The gamer card (Library → Gamer card, or the level chip).
+    card: Option<card::CardView>,
+    /// Where the level chip was drawn (a click opens the card).
+    card_chip: Option<Rect>,
     /// Home page, navigation rail and section pages of rail themes (home.rs).
     home: home::HomeState,
     /// The menu button's in-game menu and screens, clock / battery, the mouse pointer
@@ -280,6 +285,8 @@ impl ControllerUi {
             viewer: None,
             achievements: None,
             history: None,
+            card: None,
+            card_chip: None,
             home: Default::default(),
             sys: Default::default(),
             welcome: Default::default(),
@@ -322,6 +329,8 @@ impl ControllerUi {
             Some("Achievements".to_string())
         } else if self.history.is_some() {
             Some("Play history".to_string())
+        } else if self.card.is_some() {
+            Some("Gamer card".to_string())
         } else {
             self.sys.menus.last().or(self.menus.last()).map(|m| match &m.kind {
                 MenuKind::Settings => format!("Settings:{}", m.title),
@@ -467,6 +476,12 @@ impl ControllerUi {
         if let Some(l) = &mut self.history {
             if !l.nav(nav) {
                 self.history = None;
+            }
+            return true;
+        }
+        if let Some(c) = &mut self.card {
+            if !c.nav(nav) {
+                self.card = None;
             }
             return true;
         }
@@ -681,6 +696,12 @@ impl ControllerUi {
         }
     }
 
+    /// The gamer card (starting it the first time).
+    fn open_card(&mut self, st: &mut AppState) {
+        crate::ui::gamer_card::open(st);
+        self.card = Some(card::CardView::default());
+    }
+
     /// The full list of `id`'s achievements, over the page it was opened from.
     fn open_achievements(&mut self, id: GameId) {
         self.achievements = Some(achievements::AchievementList::new(id));
@@ -867,6 +888,7 @@ impl ControllerUi {
         self.viewer = None;
         self.achievements = None;
         self.history = None;
+        self.card = None;
         self.stop_armed = None;
         st.switch_mode(Mode::Desktop);
     }
@@ -1085,6 +1107,7 @@ impl ControllerUi {
             || self.viewer.is_some()
             || self.achievements.is_some()
             || self.history.is_some()
+            || self.card.is_some()
             || !self.menus.is_empty()
             || self.overlay_shown()
             || switch_ask.is_some()
@@ -1130,6 +1153,9 @@ impl ControllerUi {
         }
         animating |= self.draw_achievements(ui, st, &look, screen, dt);
         animating |= self.draw_history(ui, st, &look, screen, dt);
+        if let Some(c) = &mut self.card {
+            animating |= c.draw(ui, st, screen, &look, dt);
+        }
         // An armed "Hide game" expires: clear its prompt then (and repaint at that moment).
         if let Some((_, t)) = self.hide_armed {
             let left = HIDE_CONFIRM_SECS - (now - t);
@@ -1168,10 +1194,20 @@ impl ControllerUi {
             && self.viewer.is_none()
             && self.achievements.is_none()
             && self.history.is_none()
+            && self.card.is_none()
             && self.menus.is_empty()
             && self.sys.menus.is_empty()
         {
             self.draw_status(ui.painter(), st, screen, &look, now);
+            // The level chip takes a click while nothing is open over the screen.
+            if let (Some(r), Some((pos, true))) = (self.card_chip, pointer)
+                && !overlay_open
+                && r.contains(pos)
+            {
+                self.open_card(st);
+            }
+        } else {
+            self.card_chip = None;
         }
         animating |= self.draw_sys(ui.painter(), st, screen, &look, now, pointer);
 

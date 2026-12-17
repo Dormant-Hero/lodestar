@@ -1510,7 +1510,7 @@ fn the_menu_is_short_and_nothing_is_lost() {
     assert_eq!(labels_of(&ui.quick_items(&st)), want);
     assert_eq!(
         labels_of(&ui.library_items(&st)),
-        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"]
+        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game", "Gamer card"]
     );
     // Every line of the menu before, in its new place.
     let mut offered: Vec<Act> = ui.quick_items(&st).into_iter().filter_map(|i| i.act).collect();

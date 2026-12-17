@@ -50,6 +50,7 @@ impl ControllerUi {
             || self.viewer.is_some()
             || self.achievements.is_some()
             || self.history.is_some()
+            || self.card.is_some()
             || !self.menus.is_empty()
             || !self.sys.menus.is_empty()
             || crate::ui::launching::prompt(st).is_some();
