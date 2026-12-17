@@ -5,6 +5,10 @@
 //! button press. A helper thread exists only while sounds or music are on: it decodes the
 //! sounds once, mixes, and feeds one long-running player process (player.rs). While Lodestar
 //! isn't in front, or a game runs, music fades out and the player is closed.
+//!
+//! The selected game's video can be heard too (`video_sound`, off by default): its decoder
+//! hands its sound over (`Audio::video_sound`) and the mixer plays it, the music stepping down
+//! under it. Nothing is opened for a video that is never heard or has no sound.
 
 use super::decode::{self, RATE};
 use super::mixer::{Mixer, Music, gain_for};
@@ -74,47 +78,47 @@ pub struct Wanted {
     pub sound_files: Vec<(Sound, PathBuf)>,
     /// Music files and folders (folders are searched).
     pub music_from: Vec<PathBuf>,
+    /// The selected game's video is heard (Settings → "Game video sound").
+    pub video_sound: bool,
+    /// Its volume, 0..=100.
+    pub video_volume: u8,
+    /// A song played once now, in any mode (Add music's preview), instead of the music; with
+    /// a number of its own, so the same song can be played again.
+    pub preview: Option<(u64, PathBuf)>,
 }
 
 impl Wanted {
     pub fn any(&self) -> bool {
-        self.sounds || self.music
+        self.sounds || self.music || self.video_sound || self.preview.is_some()
     }
 
-    /// From the controller settings and the theme. Music folder: the one chosen, else the
-    /// theme's music and ES-DE's music folder (`~/ES-DE/music`).
-    pub fn from(c: &crate::config::ControllerConfig, theme: &crate::theme::Theme, home: &Path) -> Wanted {
+    /// From the controller settings, the theme and the added songs. Music folder: the one
+    /// chosen, else what Automatic plays (`music::sources`).
+    pub fn from(
+        c: &crate::config::ControllerConfig,
+        theme: &crate::theme::Theme,
+        home: &Path,
+        own: &super::music::OwnMusic,
+    ) -> Wanted {
         let sound_files =
             theme.file.sounds.iter().filter_map(|(k, p)| Some((Sound::from_key(k)?, theme.resolve(p)?))).collect();
-        let music_from = match c.music_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let folder = c.chosen_music_folder();
+        let music_from = match folder {
             Some(f) => vec![PathBuf::from(f)],
-            None => auto_music(theme, home),
+            None => super::music::sources(c, theme, home, own),
         };
+        let yours = folder.is_none() && own.play_with(theme, &c.theme_music(&theme.key));
         Wanted {
             sounds: c.sounds_enabled(&theme.file),
-            music: c.music_enabled(&theme.file),
+            music: c.music_enabled(&theme.file, yours),
             volume: c.volume.min(100),
             sound_files,
             music_from,
+            video_sound: c.video_sound,
+            video_volume: c.video_volume.min(100),
+            preview: None,
         }
     }
-}
-
-/// Where "Automatic" looks for music.
-pub fn auto_music(theme: &crate::theme::Theme, home: &Path) -> Vec<PathBuf> {
-    // The theme's own music is listed from its folder's index: a link in a music folder of a
-    // shared theme can point anywhere. Only songs are counted towards the 5,000, or a folder of
-    // pictures would leave no room for them.
-    let mut v: Vec<PathBuf> = theme
-        .file
-        .music
-        .iter()
-        .flat_map(|p| theme.resolve_all(p))
-        .filter(|p| super::ext_in(&p.to_string_lossy(), &super::AUDIO_EXTS))
-        .take(5000)
-        .collect();
-    v.push(home.join("ES-DE/music"));
-    v
 }
 
 /// Music files under `from` (folders searched three levels deep), sorted; at most 5000.
@@ -157,10 +161,14 @@ pub struct Status {
     pub no_player: bool,
     /// Songs found for the music (once looked).
     pub songs: Option<usize>,
+    /// The number of the last song previewed that played to its end.
+    pub preview_ended: u64,
 }
 
 enum Cmd {
     Play(Sound),
+    /// A game video's sound to play (instead of the last one's).
+    Video(Receiver<Vec<f32>>),
     Wanted(Wanted),
     Active(bool),
     Quit,
@@ -183,13 +191,25 @@ pub struct Audio {
 pub fn sync_app(st: &crate::app::AppState, active: bool) {
     let c = &st.config.controller;
     let a = global();
-    if !c.sounds_enabled(&st.controller_theme.file) && !c.music_enabled(&st.controller_theme.file) {
+    if !c.sounds_enabled(&st.controller_theme.file)
+        && !st.music_enabled()
+        && !c.video_sound
+        && st.music_preview.is_none()
+    {
         if a.running() {
             a.sync(&Wanted::default(), active);
         }
         return;
     }
-    a.sync(&Wanted::from(c, &st.controller_theme, &st.paths.home), active);
+    let mut w = Wanted::from(c, &st.controller_theme, &st.paths.home, &st.own_music);
+    // Add music's preview plays in desktop mode only (its screen is there).
+    w.preview = st.music_preview.clone().filter(|_| st.mode == crate::app::Mode::Desktop);
+    a.sync(&w, active);
+}
+
+/// Where game videos' sounds go: the app's mixer.
+pub fn video_sink() -> super::video::sound::Sink {
+    Arc::new(|rx| global().video_sound(rx))
 }
 
 /// The app's audio.
@@ -257,6 +277,17 @@ impl Audio {
             && let Some(tx) = &g.tx
         {
             let _ = tx.send(Cmd::Play(s));
+        }
+    }
+
+    /// A game video's sound, handed over by its decoder (`video::sound`) once it is to be
+    /// heard. Dropped (and so never heard) unless "Game video sound" is on.
+    pub fn video_sound(&self, rx: Receiver<Vec<f32>>) {
+        let g = self.inner.lock();
+        if g.wanted.video_sound
+            && let Some(tx) = &g.tx
+        {
+            let _ = tx.send(Cmd::Video(rx));
         }
     }
 
@@ -341,6 +372,11 @@ impl Worker {
     fn apply(&mut self, c: Cmd) -> bool {
         match c {
             Cmd::Quit => return false,
+            Cmd::Video(rx) => {
+                if self.wanted.video_sound {
+                    self.mixer.video = Some(Music::new(rx));
+                }
+            }
             Cmd::Play(s) => {
                 if self.active && self.wanted.sounds {
                     self.mixer.play(s);
@@ -365,7 +401,11 @@ impl Worker {
                     self.last_sound = super::clock();
                 }
                 self.mixer.volume = gain_for(w.volume);
-                if w.music_from != self.wanted.music_from {
+                self.mixer.video_volume = gain_for(w.video_volume);
+                if !w.video_sound {
+                    self.mixer.video = None;
+                }
+                if w.music_from != self.wanted.music_from || w.preview != self.wanted.preview {
                     self.mixer.music = None;
                 }
                 self.wanted = w;
@@ -389,6 +429,8 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
     let mut songs: Vec<PathBuf> = vec![];
     let mut songs_for: Option<Vec<PathBuf>> = None;
     let mut bad_tracks = 0usize;
+    // The song previewed was started (it plays once).
+    let mut previewed: Option<u64> = None;
     let mut rng = Shuffle(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -409,10 +451,24 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
                 Err(crossbeam_channel::TryRecvError::Disconnected) => return,
             }
         }
-        // Music.
-        let music_on = wk.active && wk.wanted.music;
+        // Music, or the song previewed instead.
+        let preview = wk.wanted.preview.clone();
+        let music_on = preview.is_some() || wk.active && wk.wanted.music;
         wk.mixer.music_target = if music_on { 1.0 } else { 0.0 };
-        if music_on {
+        if let Some((n, p)) = preview {
+            if previewed != Some(n) {
+                wk.mixer.music = Some(start_track(p));
+                previewed = Some(n);
+            }
+            if wk.mixer.music.take_if(|m| m.ended).is_some() {
+                status.lock().preview_ended = n;
+            }
+        } else {
+            previewed = None;
+        }
+        if wk.wanted.preview.is_some() {
+            // The preview alone.
+        } else if music_on {
             if songs_for.as_ref() != Some(&wk.wanted.music_from) {
                 songs = find_music(&wk.wanted.music_from);
                 songs_for = Some(wk.wanted.music_from.clone());
@@ -430,11 +486,15 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
         } else if wk.mixer.music_silent() {
             wk.mixer.music = None;
         }
+        // A game video's sound only while Lodestar is in front (it fades out at once otherwise).
+        wk.mixer.video_on = wk.active && wk.wanted.video_sound;
         let recent = super::clock() - wk.last_sound < IDLE_CLOSE_SECS;
         let need = wk.mixer.busy() || wk.active && (music_on && !songs.is_empty() || wk.wanted.sounds && recent);
         if !need {
             out = None;
-            match rx.recv_timeout(Duration::from_millis(250)) {
+            // A game video's sound may start any moment: looked for more often.
+            let wait = if wk.mixer.video.is_some() && wk.mixer.video_on { 20 } else { 250 };
+            match rx.recv_timeout(Duration::from_millis(wait)) {
                 Ok(c) => {
                     if !wk.apply(c) {
                         return;
@@ -563,6 +623,109 @@ mod tests {
         assert!(!a.running());
     }
 
+    /// A player of its own for the video sound test (the other test's counts run alongside).
+    static V_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    static V_OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    struct VFake;
+    impl Output for VFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            V_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_micros(500));
+            Ok(())
+        }
+    }
+    struct VFakeOpener;
+    impl Opener for VFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            V_OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Box::new(VFake))
+        }
+    }
+
+    #[test]
+    fn a_game_videos_sound_opens_the_player_only_when_on_and_heard() {
+        let opened = || V_OPENED.load(std::sync::atomic::Ordering::Relaxed);
+        let a = Audio::with_opener(|| Box::new(VFakeOpener));
+        let stream = |blocks: usize| {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            for _ in 0..blocks {
+                tx.send(vec![0.5; 960]).unwrap();
+            }
+            (tx, rx)
+        };
+        // Off: handed-over sound goes nowhere, nothing runs.
+        a.sync(&Wanted::default(), true);
+        let (_t, rx) = stream(5);
+        a.video_sound(rx);
+        assert!(!a.running());
+        // On: the helper runs, but with nothing to hear no player is opened.
+        let w = Wanted { video_sound: true, video_volume: 100, ..Default::default() };
+        a.sync(&w, true);
+        assert!(a.running());
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(opened(), 0, "no player for a video not heard (or without sound)");
+        // A video's sound handed over: the player opens and plays it.
+        let (tx, rx) = stream(10);
+        a.video_sound(rx);
+        assert!(wait(|| V_WRITTEN.lock().iter().any(|s| *s > 8000)), "the video's sound reached the player");
+        assert_eq!(opened(), 1);
+        // Lodestar not in front (a game launched, another window): nothing more of it is heard.
+        a.sync(&w, false);
+        std::thread::sleep(Duration::from_millis(250));
+        V_WRITTEN.lock().clear();
+        for _ in 0..10 {
+            tx.send(vec![0.5; 960]).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(V_WRITTEN.lock().iter().all(|s| s.unsigned_abs() < 100), "silent while not in front");
+        a.sync(&Wanted::default(), true);
+        assert!(!a.running());
+    }
+
+    static P_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    struct PFake;
+    impl Output for PFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            P_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_micros(500));
+            Ok(())
+        }
+    }
+    struct PFakeOpener;
+    impl Opener for PFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            Some(Box::new(PFake))
+        }
+    }
+
+    #[test]
+    fn a_song_previewed_plays_once_in_desktop_mode_and_stops_when_let_go() {
+        let d = tempfile::tempdir().unwrap();
+        let song = d.path().join("song.wav");
+        decode::write_wav(&song, 48_000, 2, &[30000; 48_000 * 2 * 2]); // two seconds
+        let a = Audio::with_opener(|| Box::new(PFakeOpener));
+        // Not in front in controller mode (desktop mode), music off: the preview alone plays.
+        let w = Wanted { volume: 100, preview: Some((7, song.clone())), ..Default::default() };
+        a.sync(&w, false);
+        assert!(a.running());
+        assert!(wait(|| P_WRITTEN.lock().iter().any(|s| *s > 2000)), "the song reached the player");
+        assert!(wait(|| a.status().preview_ended == 7), "it plays to its end, once");
+        // Played again (a new number): it starts over; let go before its end, it stops.
+        P_WRITTEN.lock().clear();
+        let w = Wanted { volume: 100, preview: Some((8, song)), ..Default::default() };
+        a.sync(&w, false);
+        assert!(wait(|| P_WRITTEN.lock().iter().any(|s| *s > 2000)), "played again");
+        a.sync(&Wanted::default(), false);
+        assert!(!a.running(), "the screen closed: the helper stops");
+        assert_ne!(a.status().preview_ended, 8, "stopped before its end");
+    }
+
     #[test]
     fn theme_sounds_replace_the_built_in_ones() {
         let d = tempfile::tempdir().unwrap();
@@ -614,13 +777,13 @@ mod tests {
         let t =
             crate::theme::Theme::new("t", file, Some(crate::theme::paths::ThemeFolder::open(d.path().to_path_buf())));
         // Automatic: the theme brings sounds and music, so both play.
-        let w = Wanted::from(&c, &t, Path::new("/home/u"));
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default());
         assert!(w.sounds && w.music);
         let plain = crate::theme::Theme::new("p", Default::default(), None);
-        assert!(!Wanted::from(&c, &plain, Path::new("/home/u")).any(), "no theme audio: silent");
+        assert!(!Wanted::from(&c, &plain, Path::new("/home/u"), &Default::default()).any(), "no theme audio: silent");
         c.nav_sounds = crate::config::AudioMode::Off;
         c.music = crate::config::AudioMode::Off;
-        let w = Wanted::from(&c, &t, Path::new("/home/u"));
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default());
         assert!(!w.any());
         assert_eq!(w.sound_files, vec![(Sound::Scroll, d.path().join("snd/scroll.wav"))]);
         let music =
@@ -628,7 +791,7 @@ mod tests {
         assert_eq!(w.music_from, music);
         c.music_folder = Some("/m".into());
         c.music = crate::config::AudioMode::On;
-        let w = Wanted::from(&c, &t, Path::new("/home/u"));
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default());
         assert_eq!(w.music_from, vec![PathBuf::from("/m")]);
         assert!(w.any());
     }

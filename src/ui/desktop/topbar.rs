@@ -118,6 +118,9 @@ impl DesktopUi {
             if ui.button("Add videos…").on_hover_text("Give games their own clips or trailers").clicked() {
                 self.push(Action::AddVideos(vec![]));
             }
+            if ui.button("Add music…").on_hover_text("Songs for controller mode's background music").clicked() {
+                self.push(Action::AddMusic);
+            }
             if ui.button("Add-ons…").on_hover_text("Extra libraries, metadata sources and more").clicked() {
                 self.push(Action::Addons(super::addons::Section::All));
             }

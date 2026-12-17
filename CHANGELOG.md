@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-### Desktop and controller mode
-- Press **F11** to switch between desktop mode and controller mode.
-
 ### Screens (KDE Plasma)
 - A new **Display** page in Settings chooses the screen Lodestar opens on, separately for desktop mode and
   controller mode, and the screen games open on. Libraries and games can choose their own screen in their game
@@ -21,6 +18,41 @@
   yourself, that choice is kept.
 - These settings only work on KDE Plasma 6 or newer. On Plasma 5, GNOME and other desktops they are shown greyed
   out; set your primary display in your desktop's display settings instead.
+
+## 0.18.16 — 17 December 2026
+
+### Desktop and controller mode
+- Press **F11** to switch between desktop mode and controller mode.
+
+### Game videos
+- While a game's video plays in a controller theme, the blurred background behind it fades out, so a blurred
+  still picture no longer sits under the moving one. It fades back when the video stops or you move to another
+  game.
+- **Game video sound** (off by default; Settings → Visuals in controller mode, and Settings → Controller): hear
+  the selected game's own video while it plays, at a volume of its own. Background music steps down while it plays
+  and comes back after; navigation sounds stay. It stops when you move to another game, open a menu, start a game,
+  switch to desktop mode or leave Lodestar, and goes quiet after ten minutes without a press. Clips without sound
+  (such as Steam store clips) stay silent, and a theme's own background videos are never heard.
+
+### Music
+- **Add music** (menu → Add music…, Settings → Controller, or Settings → Audio in controller mode): give controller
+  mode your own background music. Choose songs or a folder (mp3, ogg, flac, wav), or drop them on the window;
+  Lodestar keeps its own copy, so your files stay where they are, and a song already there isn't added twice. The
+  list shows each song's length, lets you listen to one, and removes Lodestar's copy when you no longer want it.
+- With **Background music** on Automatic, a controller theme without music of its own now plays the songs you've
+  added. A theme with its own music keeps it; you can choose to hear your songs instead or as well, and for any
+  theme you can pick which of your songs it plays. Each theme keeps its own choice.
+- Settings → Audio in controller mode now says plainly where the music comes from: the theme's own music and the
+  songs you've added, or that no songs have been added yet.
+
+### Fixes
+- Steam games that Lutris also lists (Lutris's Steam source) show once, as the Steam game, instead of twice. What you
+  set on the Lutris copy moves to the Steam game. Where both copies have their own (a custom name, a picture, a
+  setting), the Steam game keeps its own; notes, tags and links from both are kept. A game you hid stays hidden; if
+  you had hidden only one of its two copies, the game stays in view.
+- Lodestar no longer shows "Now playing" for a game it didn't start. This happened when another copy of Lodestar
+  with a different library (a portable copy, the Flatpak next to the AppImage) started one of its own games; each
+  Lodestar now only picks up games started from its own library.
 
 ## 0.18.15 — 16 December 2026
 

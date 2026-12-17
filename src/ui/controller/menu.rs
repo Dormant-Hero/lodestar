@@ -18,6 +18,8 @@ pub enum Act {
     /// Switch to desktop mode onto Add videos (Settings → Visuals); true: with ES-DE's videos
     /// listed.
     AddVideosInDesktop(bool),
+    /// Switch to desktop mode onto Add music (Settings → Audio).
+    AddMusicInDesktop,
     /// Settings → Visuals: download the store clips now (`AppState::download_store_clips_now`).
     DownloadStoreClips,
     Rescan,
@@ -189,6 +191,10 @@ pub enum Setting {
     KeyboardPrompts,
     /// Settings → Visuals: theme videos.
     Videos,
+    /// Settings → Visuals: the selected game's video is heard.
+    VideoSound,
+    /// Its volume up (+1) / down (-1) a step.
+    VideoVolume(i8),
     /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
     GameBackground,
     /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).
@@ -203,6 +209,8 @@ pub enum Setting {
     /// Pick the music folder (a folder picker), or go back to the automatic one.
     MusicFolder,
     MusicAuto,
+    /// The controller theme's own music, your songs instead, or both (a theme with music).
+    ThemeMusic,
     /// Settings → Input: what opens Lodestar's menu (the button combination ↔ Home).
     MenuButton,
     /// Settings → Visuals: achievements on game pages.

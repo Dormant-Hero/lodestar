@@ -106,7 +106,9 @@ pub(crate) fn plan_adoptions(
                 };
                 (g.id, kind, track::Mode::Steam { appid: *appid }, String::new(), None, false)
             }
-            track::FoundKind::Tagged { id, tag, foreign } => {
+            // Another library's game: its id isn't one of this library's games.
+            track::FoundKind::Tagged { ours: false, .. } => continue,
+            track::FoundKind::Tagged { id, tag, foreign, .. } => {
                 let Some(g) = games.iter().find(|g| g.id == *id) else { continue };
                 let Some((kind, mode, folder)) = adopt_mode(g) else { continue };
                 if mode == track::Mode::GameFolder {

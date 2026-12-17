@@ -8,6 +8,7 @@
 mod actions;
 mod add;
 mod add_cloud;
+mod add_music;
 mod add_videos;
 mod addons;
 mod ambient;

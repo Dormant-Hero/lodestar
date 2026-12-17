@@ -131,6 +131,23 @@ impl Stream {
     }
 }
 
+/// A file's length in seconds from its header, without decoding it (None when unknown).
+pub fn length(path: &Path) -> Option<f64> {
+    let file = File::open(path).ok()?;
+    let mss = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(e) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(e);
+    }
+    let probed = symphonia::default::get_probe()
+        .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
+        .ok()?;
+    let track = probed.format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL)?;
+    let p = &track.codec_params;
+    let (frames, rate) = (p.n_frames?, p.sample_rate?);
+    (rate > 0).then(|| frames as f64 / f64::from(rate))
+}
+
 /// A whole (short) file, at most `max_secs` long. None when it can't be read.
 pub fn decode_file(path: &Path, max_secs: f32) -> Option<Vec<f32>> {
     let mut s = Stream::open(path)?;

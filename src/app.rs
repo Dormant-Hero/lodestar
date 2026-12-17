@@ -82,6 +82,9 @@ pub struct ScanSummary {
     pub total: usize,
     pub added: usize,
     pub per_source: Vec<(Source, usize, Option<String>)>,
+    /// Libraries whose games another library listed as well, and those libraries
+    /// (`SourceReport::elsewhere`: Lutris's Steam games are Steam's).
+    pub elsewhere: Vec<(Source, Vec<Source>)>,
     /// Parts of libraries that failed while the rest scanned (Epic's own launcher).
     pub part_errors: Vec<crate::scan::PartError>,
     pub elapsed: Duration,
@@ -101,6 +104,7 @@ enum BgMsg {
     /// timeout) are still running. The UI reloads so new games show without waiting for them.
     ScanPartial {
         per_source: Vec<(Source, usize, Option<String>)>,
+        elsewhere: Vec<(Source, Vec<Source>)>,
         part_errors: Vec<crate::scan::PartError>,
         total: usize,
         elapsed: Duration,
@@ -136,6 +140,8 @@ pub enum DesktopOpen {
     AddVideos,
     /// Add videos, with ES-DE's videos already listed.
     ReviewFoundVideos,
+    /// Add music.
+    AddMusic,
 }
 
 pub struct AppState {
@@ -232,6 +238,15 @@ pub struct AppState {
     pub switch_prompt: Option<(GameId, GameId)>,
     /// What desktop mode opens when it next shows (controller Settings → Visuals → Add videos).
     pub desktop_open: Option<DesktopOpen>,
+    /// The songs added in Add music (Lodestar's own music folder).
+    pub own_music: crate::media::music::OwnMusic,
+    /// The song Add music is playing, numbered (`media::audio::Wanted::preview`).
+    pub music_preview: Option<(u64, PathBuf)>,
+    /// Songs being copied into the music folder (`add_songs`), and what the last batch did.
+    pub(crate) music_copy: Option<crossbeam_channel::Receiver<crate::media::music::Added>>,
+    /// Songs chosen while a batch was being copied: copied next.
+    pub(crate) music_queue: Vec<PathBuf>,
+    pub music_note: Option<String>,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -289,6 +304,7 @@ impl AppState {
         };
         let (bg_tx, bg_rx) = unbounded();
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
+        let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
         let mut st = AppState {
             addons,
@@ -352,6 +368,11 @@ impl AppState {
             steam_names: Default::default(),
             switch_prompt: None,
             desktop_open: None,
+            own_music,
+            music_preview: None,
+            music_copy: None,
+            music_queue: Vec::new(),
+            music_note: None,
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),
@@ -654,6 +675,7 @@ impl AppState {
                     let (report, stats) = scan_into_library(&mut db, &scan_ctx, |report| {
                         let _ = tx.send(BgMsg::ScanPartial {
                             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
+                            elsewhere: elsewhere(report),
                             part_errors: report.part_errors.clone(),
                             total: report.total(),
                             elapsed: report.elapsed,
@@ -970,6 +992,7 @@ impl AppState {
         self.sync_achievement_counts();
         self.poll_art();
         self.poll_videos();
+        self.poll_music();
         self.poll_addgame();
         self.poll_store();
         self.poll_romm();
@@ -980,10 +1003,10 @@ impl AppState {
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),
-                BgMsg::ScanPartial { per_source, part_errors, total, elapsed } => {
+                BgMsg::ScanPartial { per_source, elsewhere, part_errors, total, elapsed } => {
                     self.reload_library();
                     self.scan.addons_pending = true;
-                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, part_errors, elapsed });
+                    self.scan.last = Some(ScanSummary { total, added: 0, per_source, elsewhere, part_errors, elapsed });
                 }
                 BgMsg::AddonAction(done) => self.addon_action_done(done),
                 BgMsg::ScanFailed(e) => {
@@ -1061,6 +1084,7 @@ impl AppState {
             total: report.total(),
             added,
             per_source: report.per_source.iter().map(|(s, r)| (*s, r.found, r.error.clone())).collect(),
+            elsewhere: elsewhere(report),
             part_errors: report.part_errors.clone(),
             elapsed: report.elapsed,
         };
@@ -1086,6 +1110,8 @@ impl AppState {
             let rescanned = |s: Source| summary.per_source.iter().any(|r| r.0 == s);
             let kept: Vec<_> = old.part_errors.iter().filter(|e| !rescanned(e.part.source())).cloned().collect();
             summary.part_errors.extend(kept);
+            let kept: Vec<_> = old.elsewhere.iter().filter(|e| !rescanned(e.0)).cloned().collect();
+            summary.elsewhere.extend(kept);
             summary.total = total;
             summary.per_source = rows;
             summary.elapsed = old.elapsed;
@@ -1347,6 +1373,11 @@ impl AppState {
 
 mod probe;
 
+/// [`ScanSummary::elsewhere`] of a scan.
+fn elsewhere(report: &ScanReport) -> Vec<(Source, Vec<Source>)> {
+    report.per_source.iter().filter(|(_, r)| !r.elsewhere.is_empty()).map(|(s, r)| (*s, r.elsewhere.clone())).collect()
+}
+
 /// Scan the libraries `scan_ctx` lets through and merge the result into `db` (the app's scan
 /// and `--scan`). Library add-ons run last, in a pass of their own: a slow or hanging one (up
 /// to its timeout) must not hold back the built-in libraries' games, which are in the library
@@ -1397,6 +1428,15 @@ pub(crate) fn scan_into_library(
     for (src, n) in &stats.held {
         if let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src) {
             r.found += n;
+        }
+    }
+    // So are the rows of entries left alone while the library whose game they are failed to scan
+    // (Lutris's copy of a Steam game): they show as their own library's games meanwhile.
+    for (src, id) in &report.left_alone {
+        if db.has_game(*src, id)
+            && let Some((_, r)) = report.per_source.iter_mut().find(|(s, _)| s == src)
+        {
+            r.found += 1;
         }
     }
     if addons_on {

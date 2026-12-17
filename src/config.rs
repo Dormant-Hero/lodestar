@@ -1243,6 +1243,22 @@ mod tests {
         );
     }
 
+    /// "Game video sound" is off and not written until changed, like its volume.
+    #[test]
+    fn game_video_sound_is_off_and_unwritten_until_changed() {
+        let c = Config::default();
+        assert!(!c.controller.video_sound);
+        assert_eq!(c.controller.video_volume, 70);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("video_sound") && !text.contains("video_volume"));
+        let (on, problems) = Config::parse_lenient("[controller]\nvideo_sound = true\nvideo_volume = 40\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(on.controller.video_sound);
+        assert_eq!(on.controller.video_volume, 40);
+        let text = toml::to_string_pretty(&on).unwrap();
+        assert!(text.contains("video_sound = true") && text.contains("video_volume = 40"));
+    }
+
     /// "Your choices for <theme>": kept by the theme's identity, nothing written for a theme
     /// left at its own, and a choice a later Lodestar writes loads as the theme's own.
     #[test]

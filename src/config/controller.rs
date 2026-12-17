@@ -79,8 +79,20 @@ pub struct ControllerConfig {
     pub volume: u8,
     /// Music folder chosen in Settings → Audio (None = automatic).
     pub music_folder: Option<String>,
+    /// The music each controller theme plays from the songs added in Add music (theme key →
+    /// choice). A theme left out keeps the default: a theme with its own music plays it, one
+    /// without plays all the added songs.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub theme_music: std::collections::BTreeMap<String, ThemeMusic>,
     /// Settings → Visuals: play theme videos (needs ffmpeg; otherwise the still picture shows).
     pub theme_videos: bool,
+    /// Settings → Visuals: the selected game's own video is heard while it plays (controller
+    /// mode, nothing else open). Off by default.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub video_sound: bool,
+    /// Its volume, percent (apart from the sounds' and music's).
+    #[serde(skip_serializing_if = "is_default_video_volume")]
+    pub video_volume: u8,
     /// The Random button (the right stick pressed in, R) asks "Pick a random game?" first.
     /// Off from that box's "Don't ask again"; Settings → Input turns it on again.
     pub random_asks: bool,
@@ -378,10 +390,88 @@ impl ControllerConfig {
         self.nav_sounds.enabled(!theme.sounds.is_empty())
     }
 
-    /// Background music plays with this theme.
-    pub fn music_enabled(&self, theme: &crate::theme::model::ThemeFile) -> bool {
-        self.music.enabled(!theme.music.is_empty())
+    /// Background music plays with this theme. `yours`: songs added in Add music play with it
+    /// (so Automatic plays them too).
+    pub fn music_enabled(&self, theme: &crate::theme::model::ThemeFile, yours: bool) -> bool {
+        self.music.enabled(!theme.music.is_empty() || yours)
     }
+
+    /// The music folder chosen in Settings → Audio, if one is.
+    pub fn chosen_music_folder(&self) -> Option<&str> {
+        self.music_folder.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// The music chosen for the controller theme `key` (the default when none was).
+    pub fn theme_music(&self, key: &str) -> ThemeMusic {
+        self.theme_music.get(key).cloned().unwrap_or_default()
+    }
+
+    /// Choose the music for the theme `key`; the default is left out of the settings file.
+    pub fn set_theme_music(&mut self, key: &str, m: ThemeMusic) {
+        if m == ThemeMusic::default() {
+            self.theme_music.remove(key);
+        } else {
+            self.theme_music.insert(key.to_string(), m);
+        }
+    }
+}
+
+/// For a theme with its own music: whether the songs added in Add music play too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum YourSongs {
+    /// Only the theme's own music.
+    #[default]
+    No,
+    /// Your songs instead of the theme's music.
+    Instead,
+    /// The theme's music and your songs.
+    AsWell,
+}
+
+/// The music a controller theme plays (Add music → "Music for the theme").
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ThemeMusic {
+    /// A theme with its own music: whether your songs play instead of it or as well.
+    #[serde(skip_serializing_if = "is_default_yours")]
+    pub yours: YourSongs,
+    /// The added songs it plays (their file names); absent = all of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub songs: Option<Vec<String>>,
+}
+
+impl YourSongs {
+    pub const ALL: [YourSongs; 3] = [YourSongs::No, YourSongs::Instead, YourSongs::AsWell];
+
+    /// "Music for this theme" (a theme with its own music).
+    pub fn label(self) -> &'static str {
+        match self {
+            YourSongs::No => "Its own music",
+            YourSongs::Instead => "Your songs instead",
+            YourSongs::AsWell => "Its music and your songs",
+        }
+    }
+
+    /// Settings: its own → yours instead → both → its own.
+    pub fn next(self) -> YourSongs {
+        match self {
+            YourSongs::No => YourSongs::Instead,
+            YourSongs::Instead => YourSongs::AsWell,
+            YourSongs::AsWell => YourSongs::No,
+        }
+    }
+}
+
+fn is_default_yours(y: &YourSongs) -> bool {
+    *y == YourSongs::No
+}
+
+/// "Game video volume" until changed.
+pub const DEFAULT_VIDEO_VOLUME: u8 = 70;
+
+fn is_default_video_volume(v: &u8) -> bool {
+    *v == DEFAULT_VIDEO_VOLUME
 }
 
 impl Default for ControllerConfig {
@@ -418,7 +508,10 @@ impl Default for ControllerConfig {
             music: AudioMode::Auto,
             volume: 70,
             music_folder: None,
+            theme_music: Default::default(),
             theme_videos: true,
+            video_sound: false,
+            video_volume: DEFAULT_VIDEO_VOLUME,
             random_asks: true,
             sort: None,
             sort_descending: false,
