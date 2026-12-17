@@ -82,7 +82,8 @@ pub struct ScreensState {
     /// windows passes through "none").
     unfocused_since: Option<Instant>,
     /// `LODESTAR_COVER_TEST` (screenshot runs only): covers on every made-up screen but the
-    /// first, all on monitor 0, to check they go with the process.
+    /// first (only the ticked ones under "Screens to black out"), all on monitor 0, to check
+    /// they go with the process.
     pub cover_test: bool,
 }
 
@@ -293,7 +294,8 @@ impl AppState {
         let wanted: Vec<String> = if ctx.embed_viewports() || !(s.available || s.cover_test) {
             vec![]
         } else if s.cover_test {
-            s.list.iter().skip(1).map(|x| x.output.clone()).collect()
+            let cfg = &self.config.screens;
+            s.list.iter().skip(1).filter(|x| cfg.blackout_covers(x, &s.list)).map(|x| x.output.clone()).collect()
         } else {
             let focused = s.cover_focused
                 || ctx.input(|i| {

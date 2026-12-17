@@ -75,7 +75,8 @@ ENVIRONMENT
   LODESTAR_FAKE_SCREENS=..  screenshot runs: these screens instead of the real ones, e.g.
                             DP-2:Dell U2723QE:2560x1440,HDMI-A-1:LG TV:3840x2160
   LODESTAR_COVER_TEST=1     screenshot runs: black covers on every made-up screen but the first
-                            (checking they go with the process)
+                            (the ticked ones only, when screens to black out are ticked;
+                            checking they go with the process)
   RUST_LOG=lodestar=debug   more logging
 ";
 
