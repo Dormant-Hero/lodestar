@@ -29,9 +29,12 @@ pub(crate) fn section(ui: &mut Ui, id: GameId, sessions: &[Session], pal: &Pal, 
     let all_id = show_all_id(id);
     let mut all = ui.data(|d| d.get_temp::<bool>(all_id)).unwrap_or(false);
     let shown = if all { sessions.len() } else { look.recent.min(sessions.len()) };
+    // The lengths end where the achievement dates above do, clear of the side panel's scroll bar.
+    let row_w = ui.available_width() - 12.0;
     for s in sessions.iter().rev().take(shown) {
         let (when, long) = row_text(s, now, tz);
         ui.horizontal(|ui| {
+            ui.set_max_width(row_w);
             ui.label(RichText::new(when).size(look.text_pt - 0.5).color(pal.text));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.label(RichText::new(long).size(look.text_pt - 0.5).color(pal.dim));
