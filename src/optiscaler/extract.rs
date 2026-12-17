@@ -9,9 +9,15 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-const MAX_ENTRIES: usize = 5_000;
-const MAX_TOTAL: u64 = 1024 * 1024 * 1024;
-const MAX_FILE: u64 = 512 * 1024 * 1024;
+/// How much an archive may hold.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    entries: usize,
+    total: u64,
+    file: u64,
+}
+
+const LIMITS: Limits = Limits { entries: 5_000, total: 1024 * 1024 * 1024, file: 512 * 1024 * 1024 };
 /// Memory a decoder may use (KiB): 7-Zip's "ultra" uses a 64 MiB dictionary.
 const MAX_MEMORY_KB: usize = 512 * 1024;
 const MARKER: &str = ".lodestar-staged.json";
@@ -45,7 +51,7 @@ pub fn stage(archive: &Path, sha256: &str, dir: &Path) -> Result<Payload, String
     if let Some(p) = reuse(dir, sha256) {
         return Ok(p);
     }
-    let part = dir.with_extension("part");
+    let part = part_of(dir);
     let _ = std::fs::remove_dir_all(&part);
     let _ = std::fs::remove_dir_all(dir);
     let r = unpack(archive, &part).and_then(|files| {
@@ -65,6 +71,13 @@ pub fn stage(archive: &Path, sha256: &str, dir: &Path) -> Result<Payload, String
     }
 }
 
+/// `<dir>.part`, where an unpack is written before it is complete.
+fn part_of(dir: &Path) -> PathBuf {
+    let mut name = dir.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    dir.with_file_name(name)
+}
+
 fn reuse(dir: &Path, sha256: &str) -> Option<Payload> {
     let m: Marker = serde_json::from_slice(&std::fs::read(dir.join(MARKER)).ok()?).ok()?;
     if m.archive_sha256 != sha256 {
@@ -80,6 +93,10 @@ fn reuse(dir: &Path, sha256: &str) -> Option<Payload> {
 
 /// Every file into `out` (a new folder); returns each unpacked file's hash.
 fn unpack(archive: &Path, out: &Path) -> Result<BTreeMap<PathBuf, String>, String> {
+    unpack_with(archive, out, LIMITS)
+}
+
+fn unpack_with(archive: &Path, out: &Path, lim: Limits) -> Result<BTreeMap<PathBuf, String>, String> {
     use sevenz_rust2::{ArchiveReader, Password};
     let bad = |e: &dyn std::fmt::Display| {
         log::warn!("optiscaler: unpacking {}: {e}", archive.display());
@@ -89,11 +106,11 @@ fn unpack(archive: &Path, out: &Path) -> Result<BTreeMap<PathBuf, String>, Strin
     let mut reader =
         ArchiveReader::new_with_memory_limit(file, Password::empty(), MAX_MEMORY_KB).map_err(|e| bad(&e))?;
     let entries = &reader.archive().files;
-    if entries.len() > MAX_ENTRIES {
+    if entries.len() > lim.entries {
         return Err("The OptiScaler archive has far more files than expected, so it wasn't used.".into());
     }
     let total: u64 = entries.iter().map(|e| e.size()).sum();
-    if total > MAX_TOTAL || entries.iter().any(|e| e.size() > MAX_FILE) {
+    if total > lim.total || entries.iter().any(|e| e.size() > lim.file) {
         return Err("The OptiScaler archive is far bigger than expected, so it wasn't used.".into());
     }
     // Check every path before writing anything.
@@ -128,7 +145,6 @@ fn unpack(archive: &Path, out: &Path) -> Result<BTreeMap<PathBuf, String>, Strin
             }
             let dest = out.join(&rel);
             let r = (|| -> std::io::Result<String> {
-                use sha2::{Digest, Sha256};
                 use std::os::unix::fs::OpenOptionsExt;
                 if let Some(p) = dest.parent() {
                     std::fs::create_dir_all(p)?;
@@ -139,24 +155,9 @@ fn unpack(archive: &Path, out: &Path) -> Result<BTreeMap<PathBuf, String>, Strin
                     .mode(0o644)
                     .custom_flags(libc::O_NOFOLLOW)
                     .open(&dest)?;
-                let mut h = Sha256::new();
-                let mut buf = vec![0u8; 256 * 1024];
-                let mut n_file = 0u64;
-                loop {
-                    let n = data.read(&mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    n_file += n as u64;
-                    written += n as u64;
-                    if n_file > MAX_FILE || written > MAX_TOTAL {
-                        return Err(std::io::Error::other("bigger than its header says"));
-                    }
-                    h.update(&buf[..n]);
-                    f.write_all(&buf[..n])?;
-                }
+                let sha = copy_capped(data, &mut f, &mut written, lim)?;
                 f.sync_all()?;
-                Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+                Ok(sha)
             })();
             match r {
                 Ok(sha) => {
@@ -174,6 +175,36 @@ fn unpack(archive: &Path, out: &Path) -> Result<BTreeMap<PathBuf, String>, Strin
         return Err(f);
     }
     Ok(hashes)
+}
+
+/// Copy one entry, hashing it, and stop as soon as it (or the archive so far, `written`) is
+/// bigger than allowed: a header can understate a size.
+fn copy_capped(
+    src: &mut dyn std::io::Read,
+    dst: &mut dyn Write,
+    written: &mut u64,
+    lim: Limits,
+) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut n_file = 0u64;
+    loop {
+        let n = match src.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        n_file += n as u64;
+        *written += n as u64;
+        if n_file > lim.file || *written > lim.total {
+            return Err(std::io::Error::other("bigger than its header says"));
+        }
+        h.update(&buf[..n]);
+        dst.write_all(&buf[..n])?;
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The payload of an unpacked archive: the one folder holding `OptiScaler.dll`.
@@ -307,7 +338,7 @@ pub(crate) mod tests {
             make_7z(&a, &[("OptiScaler.dll", b"d"), (bad, b"x")]);
             let out = dir.path().join("s");
             assert!(stage(&a, "x", &out).is_err(), "{bad}");
-            assert!(!out.exists() && !out.with_extension("part").exists());
+            assert!(!out.exists() && !part_of(&out).exists());
             assert!(!dir.path().join("evil.dll").exists());
         }
     }
@@ -320,6 +351,53 @@ pub(crate) mod tests {
         assert!(stage(&a, "x", &dir.path().join("s")).is_err());
         std::fs::write(&a, b"not an archive").unwrap();
         assert!(stage(&a, "x", &dir.path().join("s2")).is_err());
+    }
+
+    #[test]
+    fn a_link_in_the_archive_stops_the_unpack_with_nothing_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("o.7z");
+        let mut w = ArchiveWriter::create(&a).unwrap();
+        w.push_archive_entry(ArchiveEntry::new_file("OptiScaler.dll"), Some(&b"d"[..])).unwrap();
+        // A Unix symlink as 7-Zip stores it: its target as the content, the mode in the high half.
+        let mut link = ArchiveEntry::new_file("libxess.dll");
+        link.has_windows_attributes = true;
+        link.windows_attributes = 0x8000 | (0o120777 << 16);
+        w.push_archive_entry(link, Some(&b"/home/someone/.ssh/id_rsa"[..])).unwrap();
+        w.finish().unwrap();
+        let out = dir.path().join("s");
+        let e = stage(&a, "x", &out).unwrap_err();
+        assert!(e.contains("link"), "{e}");
+        assert!(!out.exists() && !part_of(&out).exists());
+    }
+
+    #[test]
+    fn an_archive_bigger_than_allowed_is_refused_before_anything_is_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("o.7z");
+        make_7z(&a, &[("OptiScaler.dll", &[7u8; 3000]), ("b.dll", &[8u8; 3000])]);
+        let out = dir.path().join("s");
+        let tight = |entries, total, file| Limits { entries, total, file };
+        assert!(unpack_with(&a, &out, tight(1, 1 << 20, 1 << 20)).unwrap_err().contains("more files"));
+        assert!(unpack_with(&a, &out, tight(10, 5000, 1 << 20)).unwrap_err().contains("bigger"));
+        assert!(unpack_with(&a, &out, tight(10, 1 << 20, 2000)).unwrap_err().contains("bigger"));
+        assert!(!out.exists());
+        assert!(unpack_with(&a, &out, tight(10, 1 << 20, 1 << 20)).is_ok());
+    }
+
+    #[test]
+    fn an_entry_longer_than_its_header_says_is_cut_off() {
+        let lim = Limits { entries: 10, total: 1000, file: 100 };
+        let mut out = vec![];
+        // Within the limits.
+        let mut written = 0;
+        assert!(copy_capped(&mut &[1u8; 100][..], &mut out, &mut written, lim).is_ok());
+        // One file too long.
+        let mut written = 0;
+        assert!(copy_capped(&mut &[1u8; 101][..], &mut out, &mut written, lim).is_err());
+        // The archive as a whole too long.
+        let mut written = 950;
+        assert!(copy_capped(&mut &[1u8; 60][..], &mut out, &mut written, lim).is_err());
     }
 
     #[test]
