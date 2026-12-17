@@ -275,16 +275,17 @@ impl App {
         self.st.background_look(sit.wants_background_look() || desktop_look, since);
         // Sounds and music (when turned on): controller mode, Lodestar in front, no game. With
         // another window in front the music waits, to come back from where it was.
+        use crate::media::audio::Presence;
         let audio = if self.st.mode != Mode::Controller
             || sit.game_up
             || self.st.launcher.running().is_some()
             || self.opts.screenshot.is_some()
         {
-            crate::media::audio::Presence::Off
+            Presence::Off
         } else if sit.is_focused() && !sit.hidden {
-            crate::media::audio::Presence::Front
+            Presence::Front
         } else {
-            crate::media::audio::Presence::Away
+            Presence::Away
         };
         // Add music's preview stops when desktop mode leaves the screen (controller mode, hidden).
         if self.st.music_preview.is_some() && (self.st.mode != Mode::Desktop || sit.hidden) {

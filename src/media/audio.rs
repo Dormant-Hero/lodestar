@@ -73,7 +73,7 @@ impl Sound {
 pub enum Presence {
     /// In front in controller mode without a game: sounds and music are heard.
     Front,
-    /// Controller mode with another window in front, or Lodestar minimised: the music fades
+    /// Controller mode with another window in front, or Lodestar minimised or hidden: the music fades
     /// out and waits, then comes back from where it was.
     Away,
     /// A game runs, or desktop mode: the music fades out and ends.
