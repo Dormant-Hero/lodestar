@@ -17,6 +17,7 @@ fn input(config: Config, logs_dir: &Path) -> Input {
         home: Some(PathBuf::from(HOME)),
         now: 1_765_981_800,
         offset: 0,
+        env_accounts: Default::default(),
     }
 }
 
@@ -218,4 +219,39 @@ fn the_header_is_never_masked() {
     let inp = input(Config::default(), dir.path());
     let text = build(&inp, &sys, &masker(&inp, &sys));
     assert!(text.contains(WHAT_IS_LEFT_OUT), "{text}");
+}
+
+/// Add-on settings that are ordinary words don't turn those words into placeholders; a name, an
+/// address or a long number does go.
+#[test]
+fn add_on_settings_mask_only_what_reads_like_a_name() {
+    let mut c = Config::default();
+    let s = c.addons.settings.entry("example".into()).or_default();
+    s.insert("platform".into(), "steam".into());
+    s.insert("mode".into(), "Desktop".into());
+    s.insert("label".into(), "Otter Den".into());
+    s.insert("pin".into(), "4815162342".into());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("lodestar.log"),
+        "INFO  lodestar::scan::steam: steam: library of account 12345678 in Desktop\nINFO  x: Otter Den 4815162342\n",
+    )
+    .unwrap();
+    let inp = input(c, dir.path());
+    let sys = system();
+    let text = build(&inp, &sys, &masker(&inp, &sys));
+    assert!(text.contains("lodestar::scan::steam: steam: library of account <steam-account> in Desktop"), "{text}");
+    assert!(text.contains("x: <addon-setting> <addon-setting>"), "{text}");
+}
+
+#[test]
+fn only_credential_environment_values_are_masked() {
+    use crate::logs::mask::credential_var;
+    assert!(credential_var("DISCORD_TOKEN", "abc123def456"));
+    assert!(credential_var("SERVER_PW", "hunter22"));
+    assert!(!credential_var("TOKENIZERS_PARALLELISM", "false"));
+    assert!(!credential_var("GNOME_KEYRING_PID", "1834"));
+    assert!(!credential_var("SSH_AUTH_SOCK", "/run/user/1000/ssh"));
+    assert!(!credential_var("USERNAME", "marko"));
+    assert!(!credential_var("HOTKEY_MODE", "something"));
 }

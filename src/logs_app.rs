@@ -71,13 +71,7 @@ impl AppState {
         secrets.extend(self.secrets.held.values().cloned());
         // Lodestar's own environment, only the values of variables named like credentials: a
         // game's command line can take them in as `$NAME`, and the log shows it expanded.
-        secrets.extend(
-            std::env::vars()
-                .filter(|(k, v)| {
-                    v.len() >= 4 && !matches!(k.as_str(), "PWD" | "OLDPWD") && crate::logs::mask::credential_var(k)
-                })
-                .map(|(_, v)| v),
-        );
+        secrets.extend(std::env::vars().filter(|(k, v)| crate::logs::mask::credential_var(k, v)).map(|(_, v)| v));
         report::Input {
             config: self.config.clone(),
             secrets,
@@ -93,6 +87,10 @@ impl AppState {
             home: Some(self.paths.home.clone()),
             now: crate::logs::now(),
             offset: crate::logs::utc_offset(),
+            env_accounts: ["SteamUser", "SteamAppUser"]
+                .into_iter()
+                .filter_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()).map(|v| (k.to_string(), v)))
+                .collect(),
         }
     }
 

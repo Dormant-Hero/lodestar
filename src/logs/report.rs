@@ -29,8 +29,9 @@ const SETTINGS_MAX: usize = 400;
 pub const WHAT_IS_IN_IT: &str = "Your system (Linux, desktop, graphics card, screens), the settings you changed, \
 Lodestar's log of its last 3 starts and the end of the last game's log.";
 pub const WHAT_IS_LEFT_OUT: &str = "Keys, tokens and passwords are replaced by ***, your home folder by ~, your \
-user and computer names by <user> and <host>, and account names and e-mail addresses are hidden. Your keyring, \
-store logins and cookies are never read.";
+user and computer names by <user> and <host>, and the account names Lodestar knows and e-mail addresses are \
+hidden. Your keyring, store logins and cookies are never read. Games and add-ons write their own lines too: have a \
+look before you share it.";
 
 /// Both in one short sentence (controller mode's help panel).
 pub const WHAT_IN_SHORT: &str =
@@ -54,6 +55,8 @@ pub struct Input {
     pub home: Option<PathBuf>,
     pub now: i64,
     pub offset: i64,
+    /// Steam's login name from Lodestar's environment (`SteamUser`, `SteamAppUser`), if set.
+    pub env_accounts: std::collections::BTreeMap<String, String>,
 }
 
 /// What [`System::probe`] found, as label / value lines.
@@ -109,14 +112,34 @@ pub fn masker(input: &Input, sys: &System) -> Masker {
         named.push((host.split(':').next().unwrap_or("").to_string(), "<romm-server>"));
     }
     // Add-on settings: text the user typed for an add-on (a name, an address, an id) that the
-    // add-on didn't mark secret. Only on / off, numbers and short words stay.
+    // add-on didn't mark secret. A setting named like an account or a place always; any other
+    // only when it reads like a name or an address (a digit, a capital inside, `.`, `@`, `:`, `/`
+    // or a space), so `steam` or `english` don't turn every such word in the file into a
+    // placeholder. Numbers of 5 digits or more (an account id, a PIN) too.
     for values in c.addons.settings.values() {
-        for v in values.values() {
+        for (k, v) in values {
             let v = v.trim();
-            let plain = v.len() < 4 || v.parse::<f64>().is_ok() || matches!(v, "true" | "false");
-            if !plain {
+            let digits = v.bytes().all(|c| c.is_ascii_digit());
+            let mask = if digits {
+                v.len() >= 5
+            } else if matches!(v, "true" | "false") || v.parse::<f64>().is_ok() {
+                false
+            } else if personal(k) || crate::secrets::looks_like_a_credential(k) {
+                true
+            } else {
+                v.len() >= 4
+                    && (v.bytes().any(|c| c.is_ascii_digit() || b".@:/ ".contains(&c))
+                        || v.bytes().skip(1).any(|c| c.is_ascii_uppercase()))
+            };
+            if mask {
                 named.push((v.to_string(), "<addon-setting>"));
             }
+        }
+    }
+    // Steam's login name, set for Lodestar when Steam started it (game mode, a shortcut).
+    for var in ["SteamUser", "SteamAppUser"] {
+        if let Some(v) = input.env_accounts.get(var) {
+            named.push((v.clone(), "<steam-account>"));
         }
     }
     named.extend(sys.accounts.iter().map(|a| (a.clone(), "<steam-account>")));
