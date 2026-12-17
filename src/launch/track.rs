@@ -1780,6 +1780,9 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(dir.path(), &link).unwrap();
         assert_eq!(library_id_of(&link), id, "a symlinked folder is the same library");
+        // Pinned: a game launched before an update is adopted after it only while the new
+        // Lodestar hashes the same folder to the same id. Never change this value.
+        assert_eq!(library_id_of(Path::new("/nonexistent/lodestar-golden")), "426990cb");
         assert!(library_id().starts_with("test"));
         let dir = tempfile::tempdir().unwrap();
         fake::boot(dir.path(), 1_700_000_000);
