@@ -24,6 +24,11 @@ pub(super) fn move_sessions(conn: &Connection, from: i64, to: i64) -> Result<()>
 }
 
 impl super::Db {
+    /// Game `from` is merged into `to` (`addgame::merge_in_db`): its sessions go with it.
+    pub fn move_sessions(&self, from: GameId, to: GameId) -> Result<()> {
+        move_sessions(&self.conn, from, to)
+    }
+
     /// A play session ended: keep it.
     pub fn add_session(&self, s: &Session) -> Result<()> {
         self.conn.execute(

@@ -943,6 +943,10 @@ fn merge_suggestions_and_merge_moves_user_data() {
     db.set_tags(steam_id, &["RPG".into()]).unwrap();
     db.set_rating(manual, Some(5)).unwrap();
     db.set_play_stats(manual, 3600, 3, Some(2_000_000_000)).unwrap();
+    let session =
+        |game, started| crate::history::Session { game, started, secs: 600, ended: crate::history::Ended::Closed };
+    db.add_session(&session(manual, 2_000_000_000)).unwrap();
+    db.add_session(&session(steam_id, 1_900_000_000)).unwrap();
     db.set_added(manual, 1_000).unwrap();
     db.set_controller_override(manual, Some(ControllerSupport::Full)).unwrap();
     db.set_launch_override(
@@ -975,6 +979,7 @@ fn merge_suggestions_and_merge_moves_user_data() {
     assert_eq!(g.playtime_secs, 4200);
     assert_eq!(g.play_count, 3);
     assert_eq!(g.last_played, Some(2_000_000_000));
+    assert_eq!(db.sessions().unwrap(), [session(steam_id, 1_900_000_000), session(steam_id, 2_000_000_000)]);
     assert_eq!(g.added, 1_000);
     assert_eq!(g.controller_override, Some(ControllerSupport::Full));
     assert_eq!(g.launch_override.as_ref().unwrap().options, "MANGOHUD=1 %command%");

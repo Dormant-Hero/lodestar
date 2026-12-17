@@ -411,8 +411,8 @@ fn merge_edits(into: &UserEdits, from: &UserEdits) -> UserEdits {
 /// Move the user data of hand-added `manual` into scanned `into` and delete `manual`.
 /// Favourite (either), hidden (the hand-added game's), tags (both), custom name, rating,
 /// controller setting and launch options (the hand-added game's when the scanned one has none),
-/// playtime and play count (summed), last played (latest), date added (earliest), hand edits and
-/// user art (filling what the scanned game doesn't have).
+/// playtime and play count (summed), play sessions, last played (latest), date added (earliest),
+/// hand edits and user art (filling what the scanned game doesn't have).
 pub(crate) fn merge_in_db(db: &Db, manual: &Game, into: &Game) -> anyhow::Result<()> {
     let id = into.id;
     db.set_favorite(id, into.favorite || manual.favorite)?;
@@ -450,6 +450,7 @@ pub(crate) fn merge_in_db(db: &Db, manual: &Game, into: &Game) -> anyhow::Result
         art.fill_from(&manual_art);
         db.set_user_art(id, &art)?;
     }
+    db.move_sessions(manual.id, id)?;
     crate::library::user::replace_game(db, manual.id, Some(id));
     db.delete(manual.id)?;
     Ok(())
