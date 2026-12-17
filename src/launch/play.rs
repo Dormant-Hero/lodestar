@@ -6,6 +6,7 @@ use super::{LaunchEvent, LaunchPlan, Launcher, ResolvedKind};
 use crate::config::{Config, Paths};
 use crate::db::Db;
 use crate::game_options::{self, Caps, LaunchEnv};
+use crate::history::Ended;
 use crate::model::*;
 use anyhow::anyhow;
 use std::sync::Arc;
@@ -121,7 +122,8 @@ pub fn play(
         say(&note);
     }
     l.launch_planned(id, &name, &r, &plan)?;
-    let prev = db.record_launch(id, now_unix())?;
+    let mut started_at = now_unix();
+    let prev = db.record_launch(id, started_at)?;
     if let Some(e) = auto_playing_edits(game, config) {
         db.set_edits(id, &e)?;
     }
@@ -131,6 +133,7 @@ pub fn play(
             match ev {
                 LaunchEvent::Started { .. } => {
                     report.started = true;
+                    started_at = now_unix();
                     say(&format!("{name} is running"));
                 }
                 LaunchEvent::Failed { error, .. } => {
@@ -145,6 +148,11 @@ pub fn play(
                     if records_own_playtime(kind) && report.failed.is_none() && secs > 0 {
                         db.add_playtime(id, secs)?;
                         report.recorded_secs = secs;
+                    }
+                    // Its play history, as the library window keeps it (`AppState::record_session`).
+                    if report.failed.is_none() && secs > 0 {
+                        let s = crate::history::Session { game: id, started: started_at, secs, ended: Ended::Closed };
+                        db.add_session(&s)?;
                     }
                     if matches!(kind, Some(ResolvedKind::Steam { .. })) {
                         say("Steam counts this session's play time (Lodestar picks it up on its next scan).");
@@ -241,6 +249,10 @@ mod tests {
         assert!(g.last_played.is_some());
         assert_eq!(g.playtime_secs, rep.recorded_secs);
         assert_eq!(g.completion(), Some(CompletionStatus::Playing), "auto Playing");
+        // Its play history: the same length, started with the launch.
+        let [s] = db.sessions().unwrap()[..] else { panic!("{:?}", db.sessions()) };
+        assert_eq!((s.game, s.secs, s.ended), (g.id, rep.recorded_secs, Ended::Closed));
+        assert!(s.started <= g.last_played.unwrap() + 1 && s.started >= g.last_played.unwrap(), "{s:?}");
     }
 
     #[test]
@@ -256,6 +268,7 @@ mod tests {
         assert!(rep.failed.as_deref().is_some_and(|e| e.contains("code 4") && e.contains("boom")), "{rep:?}");
         let g = db.get(g.id).unwrap().unwrap();
         assert_eq!((g.play_count, g.last_played, g.playtime_secs), (0, None, 0));
+        assert!(db.sessions().unwrap().is_empty(), "a failed start is no session");
         assert_eq!(g.completion(), Some(CompletionStatus::Beaten), "a set status isn't touched");
     }
 

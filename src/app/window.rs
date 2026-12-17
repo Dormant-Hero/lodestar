@@ -685,6 +685,7 @@ impl eframe::App for App {
         self.st.poll_screens(ctx, frame);
         self.st.poll_game_options(ctx);
         self.st.run_due_rescan();
+        self.st.run_due_history_reload();
         self.st.expire_toasts();
         self.st.poll_shell();
         crate::ui::theme_options::poll(&mut self.st);

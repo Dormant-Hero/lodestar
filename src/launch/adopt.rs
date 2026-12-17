@@ -104,7 +104,10 @@ pub(crate) fn plan_adoptions(
                     log::debug!("Steam AppId {appid} runs; not in the library");
                     continue;
                 };
-                (g.id, kind, track::Mode::Steam { appid: *appid }, String::new(), None, false)
+                // Started from a desktop shortcut: that `--play` follows the game, as it
+                // follows the ones it tags.
+                let foreign = track::played_by_shortcut(procs, proc_root, g.id);
+                (g.id, kind, track::Mode::Steam { appid: *appid }, String::new(), None, foreign)
             }
             // Another library's game: its id isn't one of this library's games.
             track::FoundKind::Tagged { ours: false, .. } => continue,
@@ -338,6 +341,7 @@ impl Launcher {
         self.script_started.remove(&id);
         self.prelaunch.remove(&id);
         self.hygiene_ids.remove(&id);
+        self.stop_asked.remove(&id);
         if a.foreign {
             self.foreign.insert(id);
         } else {
