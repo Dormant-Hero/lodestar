@@ -91,7 +91,8 @@ impl DesktopUi {
         let pal = self.pal;
         let lib_rows = choice::lib_rows(&self.counts, &st.config.desktop.sidebar);
         let mut clicked_lib = None;
-        let mut art_for: Option<(LibSel, &str)> = None;
+        let saves = st.config.save_backups.enabled;
+        let mut asked: Option<(RowPick, LibSel, &str)> = None;
         let mut hide = None;
         for (sel, label, n) in lib_rows {
             let foc = self.side_nav.is(|e| *e == Entry::Lib(sel));
@@ -121,14 +122,14 @@ impl DesktopUi {
                     back_hint(ui, &pal);
                 }
             };
-            if row_menu(&r, n, hide_item) {
-                art_for = Some((sel, label));
+            if let Some(k) = games_menu_with(&r, n, saves, hide_item) {
+                asked = Some((k, sel, label));
             }
         }
         if let Some(sel) = hide {
             self.push(Action::HideSidebarEntry(sel));
         }
-        if let Some((sel, label)) = art_for {
+        if let Some((k, sel, label)) = asked {
             let recent =
                 crate::library::Collection { kind: crate::library::CollectionKind::Recent, name: String::new() };
             let ids = section_games(st, |g| match sel {
@@ -141,7 +142,7 @@ impl DesktopUi {
                 LibSel::Favorites => g.favorite,
                 LibSel::Recent => recent.contains(g),
             });
-            self.bulk_art_for(label, ids);
+            self.for_section(k, label, ids);
         }
         if let Some(sel) = clicked_lib {
             self.set_lib_sel(sel);
@@ -152,7 +153,8 @@ impl DesktopUi {
     fn source_rows(&mut self, ui: &mut Ui, st: &AppState) {
         let pal = self.pal;
         let mut clicked: Option<(SrcKey, bool)> = None;
-        let mut art_for = None;
+        let saves = st.config.save_backups.enabled;
+        let mut asked = None;
         for &(s, n) in &self.counts.sources {
             let selected = self.src_sel.contains(&s);
             let foc = self.side_nav.is(|e| *e == Entry::Source(s));
@@ -164,13 +166,13 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((s, multi_key(ui)));
             }
-            if art_menu(&r, n) {
-                art_for = Some(s);
+            if let Some(k) = games_menu(&r, n, saves) {
+                asked = Some((k, s));
             }
         }
-        if let Some(s) = art_for {
+        if let Some((k, s)) = asked {
             let ids = section_games(st, |g| !g.hidden && s.matches(g));
-            self.bulk_art_for(s.label(), ids);
+            self.for_section(k, s.label(), ids);
         }
         if let Some((s, multi)) = clicked {
             self.pick_value(FilterValue::Source(s), multi);
@@ -188,7 +190,8 @@ impl DesktopUi {
             return;
         }
         let mut clicked: Option<(String, bool)> = None;
-        let mut art_for: Option<String> = None;
+        let saves = st.config.save_backups.enabled;
+        let mut asked: Option<(RowPick, String)> = None;
         for (t, n) in &self.counts.tags {
             let selected = self.filter.tags.contains(t);
             let foc = self.side_nav.is(|e| matches!(e, Entry::Tag(x) if x == t));
@@ -199,13 +202,13 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((t.clone(), multi_key(ui)));
             }
-            if art_menu(&r, *n) {
-                art_for = Some(t.clone());
+            if let Some(k) = games_menu(&r, *n, saves) {
+                asked = Some((k, t.clone()));
             }
         }
-        if let Some(t) = art_for {
+        if let Some((k, t)) = asked {
             let ids = section_games(st, |g| !g.hidden && g.tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()));
-            self.bulk_art_for(&t, ids);
+            self.for_section(k, &t, ids);
         }
         if let Some((t, multi)) = clicked {
             self.pick_value(FilterValue::Tag(t), multi);
@@ -217,7 +220,8 @@ impl DesktopUi {
         let pal = self.pal;
         let fi = f.index();
         let mut clicked: Option<(String, bool)> = None;
-        let mut art_for: Option<(String, String)> = None;
+        let saves = st.config.save_backups.enabled;
+        let mut asked: Option<(RowPick, String, String)> = None;
         for (key, label, n) in &self.counts.facets[fi] {
             let selected = self.facet_sel[fi].contains(key);
             let foc = self.side_nav.is(|e| matches!(e, Entry::Facet(i, k) if *i == fi && k == key));
@@ -228,23 +232,27 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some((key.clone(), multi_key(ui)));
             }
-            if art_menu(&r, *n) {
-                art_for = Some((key.clone(), label.clone()));
+            if let Some(k) = games_menu(&r, *n, saves) {
+                asked = Some((k, key.clone(), label.clone()));
             }
         }
-        if let Some((key, label)) = art_for {
+        if let Some((k, key, label)) = asked {
             let want = [key];
             let ids = section_games(st, |g| !g.hidden && f.matches(g, &want));
-            self.bulk_art_for(&label, ids);
+            self.for_section(k, &label, ids);
         }
         if let Some((k, multi)) = clicked {
             self.pick_value(FilterValue::Facet(f, k), multi);
         }
     }
 
-    /// A row's right-click → Download artwork…: the bulk dialog for the games under it.
-    fn bulk_art_for(&mut self, label: &str, ids: Vec<crate::model::GameId>) {
-        self.push(Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)));
+    /// A row's right-click → Download artwork… (the bulk dialog) or Back up saves of these
+    /// games, for the games under it.
+    fn for_section(&mut self, k: RowPick, label: &str, ids: Vec<crate::model::GameId>) {
+        self.push(match k {
+            RowPick::Art => Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)),
+            RowPick::Saves => Action::BackUpSaves(ids),
+        });
     }
 
     /// A click on a sidebar value (a source, tag, platform or other field): a plain click picks
@@ -543,7 +551,8 @@ impl DesktopUi {
             return;
         }
         let mut clicked: Option<String> = None;
-        let mut art_for: Option<(String, String)> = None;
+        let saves = st.config.save_backups.enabled;
+        let mut asked: Option<(RowPick, String, String)> = None;
         let has_pc = self.counts.facets[fi].first().is_some_and(|(k, _, _)| k == super::facets::PC_KEY);
         for (key, label, n) in &self.counts.facets[fi] {
             let selected = self.facet_sel[fi].contains(key);
@@ -579,14 +588,14 @@ impl DesktopUi {
             if r.clicked() {
                 clicked = Some(key.clone());
             }
-            if art_menu(&r, *n) {
-                art_for = Some((key.clone(), label.clone()));
+            if let Some(k) = games_menu(&r, *n, saves) {
+                asked = Some((k, key.clone(), label.clone()));
             }
         }
-        if let Some((key, label)) = art_for {
+        if let Some((k, key, label)) = asked {
             let want = [key];
             let ids = section_games(st, |g| !g.hidden && f.matches(g, &want));
-            self.push(super::Action::BulkArt(super::artwork::BulkScope::Section(format!("“{label}”"), ids)));
+            self.for_section(k, &label, ids);
         }
         if let Some(k) = clicked {
             self.pick_value(FilterValue::Facet(f, k), multi);
@@ -597,22 +606,44 @@ impl DesktopUi {
 /// How far Linux / Windows / macOS sit in under PLATFORMS → PC.
 const PC_INDENT: f32 = 12.0;
 
-/// Right-click menu on an explorer row; true when "Download artwork…" was chosen.
-fn art_menu(r: &Response, n: usize) -> bool {
-    row_menu(r, n, |_| {})
+/// What an explorer row's right-click menu was asked to do for the games under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowPick {
+    /// Download artwork…
+    Art,
+    /// Back up saves of these games (only while save backups are on).
+    Saves,
 }
 
-/// [`art_menu`] with `extra` items after Download artwork.
-fn row_menu(r: &Response, n: usize, extra: impl FnOnce(&mut Ui)) -> bool {
-    let mut chosen = false;
+/// Right-click menu on an explorer row: Download artwork…, and Back up saves of these games
+/// when `saves` (save backups are on).
+fn games_menu(r: &Response, n: usize, saves: bool) -> Option<RowPick> {
+    games_menu_with(r, n, saves, |_| {})
+}
+
+/// [`games_menu`] with `extra` items after its own.
+fn games_menu_with(r: &Response, n: usize, saves: bool, extra: impl FnOnce(&mut Ui)) -> Option<RowPick> {
+    let mut chosen = None;
     r.context_menu(|ui| {
         ui.set_min_width(220.0);
-        let label = format!("Download artwork for {n} game{}…", if n == 1 { "" } else { "s" });
-        if ui.button(label).clicked() {
-            chosen = true;
+        if let Some(k) = games_menu_items(ui, n, saves) {
+            chosen = Some(k);
         }
         extra(ui);
     });
+    chosen
+}
+
+/// The items of [`games_menu`] (a collection's menu has them too).
+pub(crate) fn games_menu_items(ui: &mut Ui, n: usize, saves: bool) -> Option<RowPick> {
+    let mut chosen = None;
+    let label = format!("Download artwork for {n} game{}…", if n == 1 { "" } else { "s" });
+    if ui.button(label).clicked() {
+        chosen = Some(RowPick::Art);
+    }
+    if saves && ui.button("Back up saves of these games").clicked() {
+        chosen = Some(RowPick::Saves);
+    }
     chosen
 }
 

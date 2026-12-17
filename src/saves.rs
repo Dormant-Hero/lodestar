@@ -25,6 +25,12 @@ pub mod walk;
 pub mod worker;
 
 /// Settings → Save backups (`[save_backups]` in config.toml).
+/// Words both modes use.
+pub const STEAM_CLOUD_NOTE: &str = "Steam Cloud also keeps this game's saves. After a restore, if Steam asks which \
+                                    saves to keep, choose the ones on this computer.";
+pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its saves. Add its save folder.";
+pub const RESTORE_NOTE: &str = "Your current saves are backed up first, so you can undo this.";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavesConfig {

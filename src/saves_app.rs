@@ -152,10 +152,15 @@ impl AppState {
         }
     }
 
+    /// A restore waits: this game, or any game started from Lodestar, runs.
+    pub fn restore_waits(&self, id: GameId) -> bool {
+        crate::ui::launching::is_active(self, id) || !self.launcher.active_games().is_empty()
+    }
+
     /// Restore one of a game's backups (refused while it runs).
     pub fn restore_saves(&mut self, id: GameId, backup: PathBuf) {
         let Some(g) = self.library.get(id) else { return };
-        if crate::ui::launching::is_active(self, id) || !self.launcher.active_games().is_empty() {
+        if self.restore_waits(id) {
             let why = format!("Close {} first: saves are never restored while a game runs.", g.display_name());
             self.saves.restored = Some((id, Err(why.clone())));
             self.notify_error(why);

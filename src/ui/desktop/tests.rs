@@ -2072,3 +2072,172 @@ fn add_on_menu_items_only_for_its_games_while_it_is_on() {
     st.config.addons.enabled.clear();
     assert!(labels(&st, 1).is_empty(), "switched off");
 }
+
+/// One frame of the whole window (1400 × 900) with these events; the texts drawn.
+fn frame_with(
+    ui: &mut DesktopUi,
+    st: &mut AppState,
+    events: Vec<egui::Event>,
+) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let ctx = st.ctx().clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+    out.textures_delta.clear();
+    texts(&out.shapes)
+}
+
+/// Where `text` was drawn in `shown`, if it was.
+fn drawn_at(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> Option<egui::Rect> {
+    shown.iter().find(|(_, g)| g.text() == text).map(|(r, _)| *r)
+}
+
+/// Click the middle of `at`, then draw a few frames; the texts of the last one.
+fn click_at(ui: &mut DesktopUi, st: &mut AppState, at: egui::Rect) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(ui, st, vec![egui::Event::PointerMoved(at.center())]);
+    frame_with(ui, st, vec![press(true)]);
+    frame_with(ui, st, vec![press(false)]);
+    frame_with(ui, st, vec![]);
+    frame_with(ui, st, vec![])
+}
+
+/// Save backups switched on in a test home whose save-location list was just checked (and not
+/// had), so the backup thread doesn't go online for it.
+fn saves_on_offline(st: &mut AppState, folder: std::path::PathBuf) {
+    let meta = crate::saves::manifest::Meta { checked: crate::model::now_unix(), failed: true, ..Default::default() };
+    let dir = crate::saves::manifest::dir(&st.paths.cache_dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.meta.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
+    st.config.save_backups.enabled = true;
+    st.config.save_backups.folder = Some(folder);
+}
+
+/// Wait for the save-backups thread to finish what it was sent.
+fn saves_settle(st: &mut AppState) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while st.saves.busy {
+        assert!(Instant::now() < until, "the save-backups thread didn't finish");
+        st.poll_saves();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Save backups add nothing anywhere until they are switched on: no game menu item, no sidebar
+/// item; once on, only games whose saves can be found get the game menu item.
+#[test]
+fn save_backups_appear_only_when_switched_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut emu = fake_game(2, "A ROM", Source::Emulator);
+    emu.emu = None;
+    st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam), emu]);
+    let menu_texts = |st: &AppState, id: GameId, saves_on: bool| {
+        let ctx = egui::Context::default();
+        let caps = StoreCaps::compute(st, id);
+        let g = st.library.get(id).unwrap().clone();
+        let mut acts = vec![];
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                menus::game_menu(ui, &g, false, Some(&caps), (&st.library, None), &DesktopUi::new().pal, &mut acts);
+                explorer::games_menu_items(ui, 2, saves_on);
+            });
+        });
+        out.textures_delta.clear();
+        texts(&out.shapes).into_iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>()
+    };
+    let off = menu_texts(&st, 1, st.config.save_backups.enabled);
+    assert!(!off.iter().any(|t| t == "Save backups…" || t == "Back up saves of these games"), "{off:?}");
+    st.config.save_backups.enabled = true;
+    let on = menu_texts(&st, 1, true);
+    assert!(on.iter().any(|t| t == "Save backups…"), "{on:?}");
+    assert!(on.iter().any(|t| t == "Back up saves of these games"), "{on:?}");
+    assert!(!StoreCaps::compute(&st, 2).save_backups, "emulated games come later");
+}
+
+/// Settings → Save backups shows only its switch while off; switched on, the folder, the
+/// totals and Back up all games now.
+#[test]
+fn the_save_backups_page_is_one_switch_until_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam)]);
+    let mut ui = DesktopUi::new();
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::SaveBackups));
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Back up game saves").is_some());
+    assert!(drawn_at(&shown, "Back up all games now").is_none());
+    assert!(drawn_at(&shown, "Backup folder").is_none());
+    assert!(!st.saves.busy, "nothing is asked of the save-backups thread while off");
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Back up after playing").is_some());
+    assert!(drawn_at(&shown, "Backup folder").is_some());
+    assert!(drawn_at(&shown, "Back up all games now").is_some());
+    assert!(drawn_at(&shown, "Advanced").is_some());
+    saves_settle(&mut st);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "No backups yet").is_some(), "the totals were asked when the page opened");
+}
+
+/// Restore… on a backup only asks; the saves change once Restore is clicked. While a game runs,
+/// the dialog says to close it first and Restore… does nothing.
+#[test]
+fn a_restore_asks_first_and_waits_for_a_running_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves.clone());
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+
+    let mut ui = DesktopUi::new();
+    ui.push(Action::SaveBackups(1));
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    for _ in 0..2 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "~/.local/share/madeup").is_some(), "its own folder is listed");
+    let restore = drawn_at(&shown, "Restore…").expect("a backup to restore");
+    let shown = click_at(&mut ui, &mut st, restore);
+    assert!(drawn_at(&shown, "Restore saves?").is_some(), "it asks first");
+    assert_eq!(st.saves.restoring, None);
+    let cancel = drawn_at(&shown, "Cancel").unwrap();
+    let shown = click_at(&mut ui, &mut st, cancel);
+    assert!(drawn_at(&shown, "Restore saves?").is_none());
+    assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"second", "Cancel restores nothing");
+
+    let shown = click_at(&mut ui, &mut st, restore);
+    let yes = drawn_at(&shown, "Restore").expect("the question's Restore");
+    click_at(&mut ui, &mut st, yes);
+    saves_settle(&mut st);
+    assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"first", "restored once answered");
+
+    st.launcher.pretend_running(1);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let note = "Close the game first: saves are never restored while a game runs.";
+    assert!(drawn_at(&shown, note).is_some(), "{:?}", shown.iter().map(|(_, g)| g.text()).collect::<Vec<_>>());
+    let restore = drawn_at(&shown, "Restore…").unwrap();
+    let shown = click_at(&mut ui, &mut st, restore);
+    assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
+}

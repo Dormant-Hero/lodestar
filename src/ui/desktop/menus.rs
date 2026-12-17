@@ -246,6 +246,9 @@ pub(crate) fn game_menu(
         actions.push(Action::BulkArt(artwork::BulkScope::Game(g.id)));
     }
     ui.separator();
+    if caps.is_some_and(|c| c.save_backups) && ui.button("Save backups…").clicked() {
+        actions.push(Action::SaveBackups(g.id));
+    }
     page_entries(ui, g, caps, actions);
     store_entries(ui, g, caps, actions);
     // Hand-added games, and games no longer in their library (missing_ui.rs).
