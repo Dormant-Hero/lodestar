@@ -265,6 +265,8 @@ pub struct AppState {
     pub(crate) shell: crate::tray_app::ShellState,
     /// The connected screens and placing windows on them (screens_app.rs).
     pub screens: crate::screens_app::ScreensState,
+    /// Save backups (saves_app.rs).
+    pub saves: crate::saves_app::SavesState,
     /// RomM server: sync, test, downloads (romm_app.rs).
     pub romm: crate::romm_app::RommState,
     /// Lodestar's own updates (update_app.rs).
@@ -382,6 +384,7 @@ impl AppState {
             running: Default::default(),
             shell: Default::default(),
             screens: Default::default(),
+            saves: Default::default(),
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
@@ -1004,6 +1007,7 @@ impl AppState {
         self.poll_steam_names();
         self.poll_updates();
         self.poll_secrets();
+        self.poll_saves();
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),
@@ -1197,6 +1201,7 @@ impl AppState {
             self.rescan_at = Some(Instant::now() + STEAM_FOLLOWUP_RESCAN);
             self.ctx.request_repaint_after(STEAM_FOLLOWUP_RESCAN);
         }
+        self.saves_after_play(id);
     }
 
     fn launch_failed(&mut self, id: GameId, error: &str) {

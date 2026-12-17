@@ -9,6 +9,7 @@
 //! * `store`: the backup folder's layout, listing, and the limits.
 //! * `restore`: putting a backup back without ever damaging the current saves (stage, verify,
 //!   journal, atomic swap, rollback, recovery after a crash).
+//! * `worker`: the one thread that does all of it, in turn.
 //!
 //! Off until the player switches it on (Settings → Save backups).
 
@@ -21,6 +22,7 @@ pub mod manifest;
 pub mod restore;
 pub mod store;
 pub mod walk;
+pub mod worker;
 
 /// Settings → Save backups (`[save_backups]` in config.toml).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
