@@ -121,6 +121,33 @@ fn only_this_librarys_launches_are_adopted() {
     assert_eq!(all[0].msg.known, [(FAKE + 11, 400)].into_iter().collect(), "only this library's processes");
 }
 
+/// The controller's safety check: another library's live launch is a game that runs (its presses
+/// mustn't drive this Lodestar too), named as that library's, not as this library's game 31. A
+/// test run's stand-in game isn't one.
+#[test]
+fn another_librarys_game_keeps_the_controller_waiting_but_a_test_runs_doesnt() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proc");
+    let games = vec![game(31, Source::Manual, "a", sh())];
+    fake::boot(&root, 1_700_000_000);
+    fake::add(&root, P::new(FAKE + 1, 5, &["/elsewhere/lodestar"]));
+    let test_run = format!("{}={}-31-1700000000000000000-test1f2e", track::TAG_VAR, FAKE + 1);
+    fake::add(&root, P::new(FAKE + 10, 300, &["/tmp/stand-in"]).env(&[&test_run]));
+    assert!(!others_seen_on(&root, &games), "a test run's stand-in");
+    let other = format!("{}={}-31-1700000000000000001-0123abcd", track::TAG_VAR, FAKE + 1);
+    fake::add(&root, P::new(FAKE + 11, 400, &["/elsewhere/game"]).env(&[&other]));
+    assert!(others_seen_on(&root, &games), "another library's game");
+    assert!(plan(&root, &games, |_, _| false).is_empty(), "and still never adopted");
+    let procs = track::read_procs_in(&root, true);
+    let found = track::find_running(&procs, &root, ME);
+    assert_eq!(
+        track::running_report(&found, &procs, &root, ME, &[], &games),
+        "Started elsewhere:\n  another library's game (started by another Lodestar that still runs), 1 process\n\
+         Controller: waits, this looks like a game: another library's game (started by another Lodestar that still \
+         runs)\n"
+    );
+}
+
 #[test]
 fn store_client_launch_counts_only_while_its_game_runs() {
     let dir = tempfile::tempdir().unwrap();
