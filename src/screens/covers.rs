@@ -188,7 +188,7 @@ mod tests {
         assert!(!rules_needed(&playing_only, true, three, true, false));
     }
 
-    /// Under "Screens to black out", the ticked ones: DP-3 only.
+    /// Under "Screens to black out", only the screens `ticked`.
     fn chosen(ticked: &[&str]) -> ScreensConfig {
         let list = screens();
         let mut cfg = both();
@@ -232,7 +232,8 @@ mod tests {
         // The game's screen.
         let playing = Situation { game: Some(Game { output: Some("HDMI-A-1") }), ..in_front(&list) };
         assert_eq!(wanted(&every, &playing), ["DP-2", "DP-3"]);
-        // Only Lodestar's own screen ticked: nothing to cover, no script for covers.
+        // Only Lodestar's own screen ticked: nothing to cover (the script's rules stay loaded:
+        // Lodestar may move to another screen).
         assert!(wanted(&chosen(&["DP-2"]), &in_front(&list)).is_empty());
     }
 
@@ -245,6 +246,10 @@ mod tests {
         assert_eq!(wanted(&cfg, &in_front(left)), ["DP-3"]);
         // DP-3 unplugged too: one screen left, nothing.
         assert!(wanted(&cfg, &in_front(&list[..1])).is_empty());
+        // Only a ticked screen that isn't connected: no rules for covers either.
+        let away = chosen(&["HDMI-A-1"]);
+        assert!(!rules_needed(&away, true, left, true, false));
+        assert!(rules_needed(&away, true, &list, true, false));
         // Plugged back in: covered again.
         assert_eq!(wanted(&cfg, &in_front(&list)), ["DP-3", "HDMI-A-1"]);
     }

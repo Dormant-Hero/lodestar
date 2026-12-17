@@ -414,3 +414,33 @@ fn ticking_the_screens_to_black_out() {
     assert_eq!(ticks(&cfg, &list), [true, true, false]);
     assert_eq!(cfg.blackout_choice_label(), BLACKOUT_CHOSEN);
 }
+
+/// Two identical monitors (the same EDID identifier, no serial): each tick stays with its own.
+#[test]
+fn identical_monitors_keep_their_own_ticks() {
+    let twin = |o: &str, n: u32| Screen {
+        output: o.to_string(),
+        model: "Twin".into(),
+        id: Some("TWN 1 0".into()),
+        number: n,
+        index: Some(n as usize - 1),
+        ..Default::default()
+    };
+    let both = vec![twin("DP-1", 1), twin("DP-2", 2)];
+    let mut cfg = ScreensConfig { blackout_chosen: true, ..Default::default() };
+    cfg.blackout_screens = vec![ScreenRef::of(&both[0])];
+    assert!(cfg.blackout_covers(&both[0], &both) && !cfg.blackout_covers(&both[1], &both));
+    // Moved to another port (it can't be told from its twin then, as for the screen pickers).
+    let moved = vec![twin("DP-3", 1)];
+    assert!(cfg.blackout_covers(&moved[0], &moved));
+    // Both moved: one tick, one screen covered.
+    let swapped = vec![twin("DP-3", 1), twin("DP-4", 2)];
+    let rows = cfg.blackout_rows(&swapped);
+    assert_eq!(rows.iter().map(|r| r.ticked).collect::<Vec<_>>(), [true, false]);
+    // Both ticked, DP-2 unplugged: unticking DP-1 keeps DP-2's tick.
+    cfg.blackout_screens = both.iter().map(ScreenRef::of).collect();
+    let only_first = vec![twin("DP-1", 1)];
+    cfg.toggle_blackout_row(0, &only_first);
+    assert_eq!(cfg.blackout_screens.iter().map(|r| r.output.as_str()).collect::<Vec<_>>(), ["DP-2"]);
+    assert!(!cfg.blackout_covers(&both[0], &both) && cfg.blackout_covers(&both[1], &both));
+}
