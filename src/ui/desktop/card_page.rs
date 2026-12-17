@@ -16,9 +16,9 @@ use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 pub(crate) struct CardPage {
     /// The card's picture being taken.
     shot: Option<gc::Shot>,
-    /// Save (false) or Copy (true) was clicked: the picture is taken once the whole card is in
-    /// view (scrolled there first), so nothing else is in it.
-    want_shot: Option<bool>,
+    /// Save (false) or Copy (true) was clicked, and how many frames it has waited: the picture
+    /// is taken once the whole card is in view (scrolled there first), so nothing else is in it.
+    want_shot: Option<(bool, u8)>,
     /// The last save / copy / picture answer.
     message: Option<String>,
     pick: Option<Pick>,
@@ -47,6 +47,11 @@ impl DesktopUi {
     pub(super) fn card_page(&mut self, ui: &mut Ui, st: &mut AppState) {
         let pal = self.pal;
         let ctx = ui.ctx().clone();
+        // Switched off meanwhile: back to the games.
+        if !gc::shown(&st.config.gamer_card, &st.config.achievements) {
+            self.card = None;
+            return;
+        }
         let card = gc::card(st);
         let model = gc::model(st);
         let Some(page) = self.card.as_mut() else { return };
@@ -89,12 +94,17 @@ impl DesktopUi {
                 if let Some(m) = &model {
                     paint_card(ui, st, rect, m, card.as_deref(), &fonts);
                 }
-                if let Some(copy) = page.want_shot {
-                    if ui.clip_rect().contains_rect(rect) {
+                if let Some((copy, waited)) = page.want_shot {
+                    let view = ui.clip_rect().expand(1.0);
+                    if view.contains_rect(rect) {
                         page.shot = Some(gc::Shot::take(&ctx, rect, copy));
                         page.want_shot = None;
+                    } else if rect.height() > view.height() || waited >= 10 {
+                        page.want_shot = None;
+                        page.message = Some("Make the window taller to take a picture of the whole card".into());
                     } else {
                         ui.scroll_to_rect(rect, Some(egui::Align::TOP));
+                        page.want_shot = Some((copy, waited + 1));
                         ctx.request_repaint();
                     }
                 }
@@ -105,6 +115,17 @@ impl DesktopUi {
                     lists(ui, st, &pal, &self.fonts.bold, c, w, &mut click);
                 }
                 ui.add_space(14.0);
+                let a = &st.config.achievements;
+                if a.retroachievements && a.ra_ready() && !a.library_counts {
+                    ui.label(
+                        RichText::new(
+                            "RetroAchievements games show here once \"Show counts in the library\" is on \
+                             (Settings → Achievements); until then only those whose page you opened.",
+                        )
+                        .size(12.5)
+                        .color(pal.text),
+                    );
+                }
                 ui.label(RichText::new(EXPLAIN).size(12.5).color(pal.dim));
                 ui.label(RichText::new(grade_lines()).size(12.5).color(pal.dim));
             });
@@ -113,7 +134,7 @@ impl DesktopUi {
             Some(Click::Close) => self.card = None,
             Some(Click::Save) | Some(Click::Copy) => {
                 if let Some(p) = self.card.as_mut() {
-                    p.want_shot = Some(matches!(click, Some(Click::Copy)));
+                    p.want_shot = Some((matches!(click, Some(Click::Copy)), 0));
                     p.message = None;
                 }
             }

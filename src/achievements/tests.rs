@@ -468,8 +468,18 @@ fn the_gamer_card_collects_nothing_until_it_is_opened() {
     hub.set_card_level_seen(5);
     hub.set_card_level_seen(3);
     assert_eq!(hub.card_level_seen(), 5);
-    // Switched off: the card and its pass stop.
+    // No game exited: a higher level now came from records filling in, not from playing.
+    assert!(!hub.card_played_lately());
+    // Another service switched on: records come in again before the level settles.
+    let no_ra = AchievementsConfig { retroachievements: false, ..other.clone() };
+    hub.sync(&[], 0, &no_ra);
+    assert!(!hub.card_settled());
+    // Switched off: the card and its pass stop; started again, its generations go on.
+    let g = hub.card_generation();
     hub.card_stop();
     assert!(!hub.card_started());
     assert_eq!(hub.card_records(), None);
+    hub.card_start();
+    assert!(hub.card_generation() > g, "a card worked out before isn't taken for the new one's");
+    hub.card_stop();
 }

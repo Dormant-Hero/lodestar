@@ -39,6 +39,9 @@ pub const AFTER_EXIT: Duration = Duration::from_secs(35);
 const RETRY_AFTER: Duration = Duration::from_secs(6 * 3600);
 /// After an answer the pass runs again this soon, once for several answers.
 const AFTER_ANSWER: Duration = Duration::from_secs(15);
+/// Which library games are which RetroAchievements games is worked out again at least this
+/// often (else only when the library or the ROM hashes change).
+const RA_IDS_EVERY: Duration = Duration::from_secs(30 * 60);
 
 /// Work for the card's thread.
 pub enum Cmd {
@@ -110,6 +113,10 @@ struct SteamBuilt {
     record: Record,
 }
 
+/// Library games' RetroAchievements ids, with the library, the ROM hashes file's stamp and the
+/// time they were worked out for.
+type RaIds = (Arc<Snapshot>, Option<Stamp>, Instant, Arc<Vec<(GameId, u32)>>);
+
 /// A RetroAchievements answer on disk, read: its stamp, when it was fetched, how many it says
 /// were earned, and its record.
 type RaBuilt = (Stamp, i64, u32, Option<Record>);
@@ -140,6 +147,10 @@ pub(crate) struct Worker {
     ra_built: HashMap<u32, RaBuilt>,
     /// RetroAchievements progress asked for: the completion count it was asked for, and when.
     ra_asked: HashMap<u32, (u32, Instant)>,
+    /// Library games' RetroAchievements ids, for this library and ROM hashes file, and when.
+    ra_ids: Option<RaIds>,
+    /// The saved completion list read, with its file's stamp.
+    completion: Option<(PathBuf, Stamp, Arc<ra_bulk::Completion>)>,
 }
 
 /// Same achievements, rarity and unlocks (the build time and names aside).
@@ -154,6 +165,11 @@ fn stamp(p: &Path) -> Option<Stamp> {
 
 fn now() -> i64 {
     crate::model::now_unix()
+}
+
+/// A saved answer with this stamp is under `MAX_AGE` old.
+fn fresh(file: Option<Stamp>) -> bool {
+    file.is_some_and(|(_, t)| t.elapsed().is_ok_and(|a| a.as_secs() < MAX_AGE as u64))
 }
 
 impl Worker {
@@ -176,6 +192,8 @@ impl Worker {
             steam_built: HashMap::new(),
             ra_built: HashMap::new(),
             ra_asked: HashMap::new(),
+            ra_ids: None,
+            completion: None,
         }
     }
 
@@ -305,8 +323,7 @@ impl Worker {
                 None
             } else {
                 let file = stamp(&w.dir.join("global.json"));
-                let fresh = file.is_some_and(|(_, t)| t.elapsed().is_ok_and(|a| a.as_secs() < MAX_AGE as u64));
-                if !fresh {
+                if !fresh(file) {
                     self.enqueue(Job::SteamRarity(appid));
                 }
                 self.global(appid, &w, file)
@@ -383,17 +400,10 @@ impl Worker {
         }
         let dir = self.cache_dir.join("ra");
         let user = cfg.ra_user().to_string();
-        let Some(done) = ra_bulk::saved_completion(&dir, &user) else { return vec![] };
-        // Only the lists the library counts already saved: the card never asks for them.
-        let ids = {
-            let mut lists = ra_bulk::Lists::saved(&dir);
-            let mut hashes = HashCache::load(&dir);
-            ra_bulk::library_ids(&self.snapshot.emu, &dir, &mut lists, &mut hashes)
-        };
+        let Some(done) = self.saved_completion(&dir, &user) else { return vec![] };
+        let ids = self.ra_ids(&dir);
         let mut out = vec![];
-        let mut ids: Vec<(GameId, u32)> = ids.into_iter().collect();
-        ids.sort();
-        for (id, ra) in ids {
+        for &(id, ra) in ids.iter() {
             let Some(&(got, _)) = done.games.get(&ra) else { continue };
             if got == 0 {
                 continue;
@@ -412,6 +422,43 @@ impl Worker {
             }
         }
         out
+    }
+
+    /// The completion list the library counts saved (read again only when it changed).
+    fn saved_completion(&mut self, dir: &Path, user: &str) -> Option<Arc<ra_bulk::Completion>> {
+        let file = ra_bulk::completion_file(dir, user);
+        let s = stamp(&file)?;
+        if let Some((f, k, c)) = &self.completion
+            && *f == file
+            && *k == s
+        {
+            return Some(c.clone());
+        }
+        let c = Arc::new(ra_bulk::saved_completion(dir, user)?);
+        self.completion = Some((file, s, c.clone()));
+        Some(c)
+    }
+
+    /// Which library games are which RetroAchievements games, from what the library counts
+    /// saved (game lists, ROM hashes): the card never asks for them. Worked out again when the
+    /// library or the hashes change, or after `RA_IDS_EVERY`.
+    fn ra_ids(&mut self, dir: &Path) -> Arc<Vec<(GameId, u32)>> {
+        let hashes = stamp(&dir.join("rom-hashes.json"));
+        if let Some((snap, h, at, ids)) = &self.ra_ids
+            && Arc::ptr_eq(snap, &self.snapshot)
+            && *h == hashes
+            && at.elapsed() < RA_IDS_EVERY
+        {
+            return ids.clone();
+        }
+        let mut lists = ra_bulk::Lists::saved(dir);
+        let mut cache = HashCache::load(dir);
+        let mut ids: Vec<(GameId, u32)> =
+            ra_bulk::library_ids(&self.snapshot.emu, dir, &mut lists, &mut cache).into_iter().collect();
+        ids.sort();
+        let ids = Arc::new(ids);
+        self.ra_ids = Some((self.snapshot.clone(), hashes, Instant::now(), ids.clone()));
+        ids
     }
 
     /// A game's saved RetroAchievements answer: (fetched, unlocked, record); read again only
@@ -449,6 +496,11 @@ impl Worker {
             Job::SteamRarity(appid) => {
                 let w = steam_web(self.net.as_ref(), &self.cache_dir, *appid, self.local_only, &cfg);
                 match web::global_percentages_aged(&w, MAX_AGE) {
+                    // Answered but not kept (the cache can't be written): not asked again at once.
+                    Ok(_) if !fresh(stamp(&w.dir.join("global.json"))) => {
+                        log::info!("gamer card: Steam game {appid}'s rarity couldn't be saved");
+                        self.failed.insert(job, Instant::now());
+                    }
                     // A pass soon builds the game's record with it (one pass for several answers).
                     Ok(_) => {
                         let at = Instant::now() + AFTER_ANSWER;

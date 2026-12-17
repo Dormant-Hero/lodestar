@@ -1097,8 +1097,9 @@ impl AppState {
     }
 
     /// The gamer card's level went up (a game was played): say so once. Nothing is said until
-    /// the card has gathered everything it had to (opening it the first time isn't a level-up),
-    /// and the level seen is only ever raised.
+    /// the card has gathered everything it had to, and only soon after a game exits: opening
+    /// the card, switching a service on or rarity filled in later raise the level quietly. The
+    /// level seen is only ever raised.
     fn card_level_up(&mut self) {
         let generation = self.achievements.card_generation();
         if generation == self.card_level_checked || !self.achievements.card_settled() {
@@ -1110,7 +1111,10 @@ impl AppState {
         if level <= seen {
             return;
         }
-        if seen > 0 && crate::ui::gamer_card::shown(&self.config.gamer_card, &self.config.achievements) {
+        if seen > 0
+            && self.achievements.card_played_lately()
+            && crate::ui::gamer_card::shown(&self.config.gamer_card, &self.config.achievements)
+        {
             self.notify(format!("Gamer card: you reached level {level}"));
         }
         self.achievements.set_card_level_seen(level);

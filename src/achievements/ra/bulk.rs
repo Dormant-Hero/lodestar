@@ -49,7 +49,7 @@ pub fn parse_page(v: &serde_json::Value) -> Option<(u64, Vec<PageGame>)> {
     Some((total, games))
 }
 
-fn completion_file(dir: &Path, user: &str) -> std::path::PathBuf {
+pub(crate) fn completion_file(dir: &Path, user: &str) -> std::path::PathBuf {
     dir.join("completion").join(format!("{}.json", super::progress::user_key(user)))
 }
 

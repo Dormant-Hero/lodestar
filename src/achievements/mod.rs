@@ -179,7 +179,12 @@ pub struct Hub {
     lib: Library,
     /// The gamer card's records, once the card was opened (None: it never was).
     card: Option<CardLib>,
+    /// The generation a card started after a stop goes on from.
+    card_generation_floor: u64,
 }
+
+/// A level reached this soon after a game exits is announced.
+const CARD_LEVEL_UP_AFTER_PLAY: Duration = Duration::from_secs(30 * 60);
 
 /// The gamer card's side of the hub (`card.rs`): the records, the card's background pass.
 #[derive(Default)]
@@ -192,9 +197,12 @@ struct CardLib {
     fake: bool,
     /// `card.json` was read (before that nothing is saved: it would lose the records).
     loaded: bool,
-    /// A pass ended with nothing left to ask: the level is the real one (before that it may
-    /// still climb as records come in, which isn't a level-up).
+    /// The last pass ended with nothing left to ask: the level is the real one (while records
+    /// still come in it may climb, which isn't a level-up).
     settled: bool,
+    /// When a game last exited (a level reached soon after is a level-up; one reached as
+    /// records were filled in otherwise isn't).
+    played_at: Option<Instant>,
     /// Library generation, snapshot and settings last sent to the pass.
     sent_generation: Option<u64>,
     sent_fingerprint: Option<u64>,
@@ -334,6 +342,7 @@ impl Hub {
             ra_check: None,
             lib: Library::default(),
             card: None,
+            card_generation_floor: 0,
         }
     }
 
@@ -513,8 +522,11 @@ impl Hub {
         if let Some((tx, _)) = &self.lib.worker {
             let _ = tx.send(cmd);
         }
-        if let Some((tx, _)) = self.card.as_ref().and_then(|c| c.worker.as_ref()) {
+        if let Some(c) = self.card.as_mut()
+            && let Some((tx, _)) = &c.worker
+        {
             let _ = tx.send(card::collect::Cmd::Refresh);
+            c.played_at = Some(Instant::now());
         }
     }
 
@@ -595,7 +607,9 @@ impl Hub {
             return;
         }
         let worker = card::collect::spawn(&self.ctx, self.cache_dir.clone(), self.net.clone());
-        self.card = Some(CardLib { worker, ..Default::default() });
+        // Generations go on from a card stopped before, so a card worked out then isn't taken
+        // for this one's.
+        self.card = Some(CardLib { worker, generation: self.card_generation_floor, ..Default::default() });
     }
 
     pub fn card_started(&self) -> bool {
@@ -604,13 +618,22 @@ impl Hub {
 
     /// Stop the gamer card (switched off): its pass ends, unsaved changes are saved now.
     pub fn card_stop(&mut self) {
-        if let Some(c) = self.card.take()
-            && c.save_at.is_some()
-            && c.loaded
-            && !c.fake
-        {
-            card::save(&self.cache_dir, &c.saved);
+        let Some(c) = self.card.take() else { return };
+        self.card_generation_floor = c.generation + 1;
+        if c.save_at.is_some() && c.loaded && !c.fake {
+            match &c.worker {
+                // After any save it still holds, so the newest one is written last.
+                Some((tx, _)) => {
+                    let _ = tx.send(card::collect::Cmd::Save(c.saved.clone()));
+                }
+                None => card::save(&self.cache_dir, &c.saved),
+            }
         }
+    }
+
+    /// A game exited lately (see `CardLib::played_at`).
+    pub fn card_played_lately(&self) -> bool {
+        self.card.as_ref().and_then(|c| c.played_at).is_some_and(|t| t.elapsed() < CARD_LEVEL_UP_AFTER_PLAY)
     }
 
     /// Screenshot runs' made-up card.
@@ -688,7 +711,7 @@ impl Hub {
                     c.loaded = true;
                     c.generation += 1;
                 }
-                card::collect::Out::PassDone { queued } => c.settled |= queued == 0,
+                card::collect::Out::PassDone { queued } => c.settled = queued == 0,
                 card::collect::Out::Records { ra_user, games } => {
                     for (id, r) in games {
                         if r.service == Service::RetroAchievements && ra_user != user {
@@ -707,6 +730,12 @@ impl Hub {
         }
         let Some((tx, _)) = &c.worker else { return };
         if c.sent_config.as_ref() != Some(config) {
+            // Another service or account: records come in again before the level settles.
+            let sources =
+                |a: &AchievementsConfig| (a.steam, a.retroachievements, summary::ra_user_key(a), a.ra_ready());
+            if c.sent_config.as_ref().is_some_and(|old| sources(old) != sources(config)) {
+                c.settled = false;
+            }
             c.sent_config = Some(config.clone());
             let _ = tx.send(card::collect::Cmd::Config(config.clone()));
         }

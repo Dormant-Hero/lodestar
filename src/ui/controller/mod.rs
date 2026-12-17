@@ -1153,6 +1153,10 @@ impl ControllerUi {
         }
         animating |= self.draw_achievements(ui, st, &look, screen, dt);
         animating |= self.draw_history(ui, st, &look, screen, dt);
+        // Switched off meanwhile: the card closes.
+        if self.card.is_some() && !crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
+            self.card = None;
+        }
         if let Some(c) = &mut self.card {
             animating |= c.draw(ui, st, screen, &look, dt);
         }
