@@ -2,7 +2,7 @@
 //! by default; what is taken off stays in the bar's More menu.
 
 use super::*;
-use crate::config::TopBarItem;
+use crate::config::{TopBarChoice, TopBarItem};
 
 pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     ui.add_space(8.0);
@@ -39,9 +39,38 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
             }
         }
     });
-    if !tb.is_empty() && ui.button("Show them all").clicked() {
-        tb.hidden.clear();
+    if any_hidden(tb) && ui.button("Show them all").clicked() {
+        show_all(tb);
         ch = true;
     }
     ch
+}
+
+/// Is one of this version's controls off the bar? (An id a newer Lodestar wrote doesn't count.)
+fn any_hidden(tb: &TopBarChoice) -> bool {
+    TopBarItem::ALL.iter().any(|&i| !tb.shows(i))
+}
+
+/// Every control of this version back on the bar; ids a newer Lodestar wrote stay as they are.
+fn show_all(tb: &mut TopBarChoice) {
+    TopBarItem::ALL.iter().for_each(|&i| tb.set(i, true));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "Show them all" is offered only when one of this version's controls is off, and leaves
+    /// a newer version's choices alone.
+    #[test]
+    fn show_them_all_keeps_a_newer_versions_choices() {
+        let mut tb = TopBarChoice { hidden: vec!["badges".into()] };
+        assert!(!any_hidden(&tb), "nothing this version knows is hidden");
+        tb.set(TopBarItem::Group, false);
+        tb.set(TopBarItem::Search, false);
+        assert!(any_hidden(&tb));
+        show_all(&mut tb);
+        assert!(!any_hidden(&tb));
+        assert_eq!(tb.hidden, ["badges"]);
+    }
 }

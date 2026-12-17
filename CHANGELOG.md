@@ -30,8 +30,9 @@
 ### Top bar
 - **Choose what the desktop top bar shows**: right-click the top bar and pick **Customise top bar…** (or go to
   Settings → Appearance → Top bar) and untick the controls you don't use, such as Random game, Group or the view
-  buttons. Anything you take off is still in the bar's More menu (the three dots), and Ctrl+F still opens the search.
-  Nothing changes until you untick something.
+  buttons. Anything you take off is still in the bar's More menu (the three dots), and Ctrl+F still opens the search
+  (the cover size is under Settings → Appearance → Grid). Nothing changes until you untick something.
+
 ## 0.18.18 — 17 December 2026
 
 ### Fixes
