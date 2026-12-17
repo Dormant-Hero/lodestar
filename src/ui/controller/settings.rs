@@ -551,7 +551,7 @@ impl ControllerUi {
 
     /// Settings → Lodestar: Detailed logging and Save logs (logs_app.rs).
     fn logs_items(st: &AppState) -> [Item; 2] {
-        use crate::logs::report::{WHAT_IS_IN_IT, WHAT_IS_LEFT_OUT};
+        use crate::logs::report::WHAT_IN_SHORT;
         use crate::logs_app::Saved;
         let until = st.detailed_logging();
         let detail_help = match until {
@@ -576,7 +576,7 @@ impl ControllerUi {
         [
             Item::value("Detailed logging", on(until.is_some()), Act::DetailedLogging).with_help(detail_help),
             Item::value("Save logs", value, Act::SaveLogs).with_help(format!(
-                "{help}Saves one text file in your Downloads folder for a bug report. {WHAT_IS_IN_IT} {WHAT_IS_LEFT_OUT}"
+                "{help}Saves one text file in your Downloads folder for a bug report. {WHAT_IN_SHORT}"
             )),
         ]
     }

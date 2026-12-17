@@ -117,6 +117,7 @@ impl Masker {
         s = flags(&s);
         s = userinfo(&s);
         s = emails(&s);
+        s = steam_ids(&s);
         for h in &self.homes {
             s = replace_path(&s, h, "~");
         }
@@ -325,6 +326,36 @@ fn userinfo(s: &str) -> String {
     out
 }
 
+/// Steam accounts, wherever Lodestar found them: a SteamID64 (`7656119…`, 17 digits) and
+/// "account 123456" → `<steam-account>`.
+fn steam_ids(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let (mut last, mut i) = (0, 0);
+    while i < b.len() {
+        if b[i].is_ascii_digit() && (i == 0 || !b[i - 1].is_ascii_alphanumeric()) {
+            let mut e = i;
+            while e < b.len() && b[e].is_ascii_digit() {
+                e += 1;
+            }
+            let digits = &s[i..e];
+            let whole = e >= b.len() || !b[e].is_ascii_alphanumeric();
+            let id64 = digits.len() == 17 && digits.starts_with("7656119");
+            let after_account = i >= 8 && b[i - 8..i].eq_ignore_ascii_case(b"account ") && digits.len() >= 5;
+            if whole && (id64 || after_account) {
+                out.push_str(&s[last..i]);
+                out.push_str("<steam-account>");
+                last = e;
+            }
+            i = e;
+            continue;
+        }
+        i += 1;
+    }
+    out.push_str(&s[last..]);
+    out
+}
+
 /// `someone@example.org` → `<email>`.
 fn emails(s: &str) -> String {
     let b = s.as_bytes();
@@ -426,6 +457,8 @@ mod tests {
             ("run --api-key \"k k\" --x", "run --api-key \"***\" --x"),
             ("https://bob:pw@romm.lan/api", "https://***@romm.lan/api"),
             ("mail me at a.b+c@mail.example.com.", "mail me at <email>."),
+            ("steam: library of account 141203195 (owns 75)", "steam: library of account <steam-account> (owns 75)"),
+            ("profile 76561198101468923/games", "profile <steam-account>/games"),
         ];
         for (text, want) in cases {
             assert_eq!(m.mask(text), want, "{text}");
@@ -444,9 +477,22 @@ mod tests {
             "time 12:30:01",
             "cmake --build . -j8",
             "addon@1.2 loaded",
+            "app 1086940 account 12 build 76561198101468923999",
         ] {
             assert_eq!(m.mask(text), text);
         }
+    }
+
+    /// A whole report's worth of log (3 MB) is masked quickly: every rule is one pass.
+    #[test]
+    fn a_big_log_is_masked_quickly() {
+        let m = Masker::new(&["sekret".into()], Some(Path::new("/home/marko")), Some("marko"), Some("pc"), &[]);
+        let line = "2026-12-17 15:30:00.000 INFO  lodestar::x: a=1 b: 2 id 76561198101468923 x@y.org /home/marko/x é\n";
+        let text = line.repeat(3_000_000 / line.len());
+        let t = std::time::Instant::now();
+        let out = m.mask(&text);
+        assert!(out.len() > 2_000_000);
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
     }
 
     #[test]

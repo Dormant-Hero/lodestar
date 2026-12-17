@@ -25,6 +25,7 @@ fn system() -> System {
         lines: vec![("Linux".into(), "Test OS".into())],
         user: Some("planteduser".into()),
         host: Some("planted-host".into()),
+        accounts: vec!["1412031950".into(), "76561199372297678".into()],
     }
 }
 
@@ -66,6 +67,8 @@ fn no_planted_secret_reaches_the_report() {
         "INFO  lodestar: on planted-host as planteduser, mail planted@example.org",
         r"INFO  lodestar: wine C:\users\PlantedUser\AppData",
         "INFO  lodestar::addon: example: user PlantedAddonUser",
+        "INFO  lodestar::scan::steam: steam: library of account 1412031950 (userdata/1412031950/config)",
+        "INFO  lodestar::ach: profile 76561199372297678 has 3 games",
     ] {
         log.push_str(line);
         log.push('\n');
@@ -79,9 +82,20 @@ fn no_planted_secret_reaches_the_report() {
     let text = build(&inp, &sys, &masker(&inp, &sys));
     for (i, line) in text.lines().enumerate() {
         assert!(!line.to_lowercase().contains("planted"), "line {i} leaks: {line}");
+        assert!(!line.contains("1412031950") && !line.contains("76561199372297678"), "line {i} leaks: {line}");
     }
     // What should be there, is.
-    for want in ["~/Games", "~/game.exe", "<ra-user>", "<romm-server>", "<user>", "<host>", "<email>", "Some Game"] {
+    for want in [
+        "~/Games",
+        "~/game.exe",
+        "<ra-user>",
+        "<romm-server>",
+        "<user>",
+        "<host>",
+        "<email>",
+        "<steam-account>",
+        "Some Game",
+    ] {
         assert!(text.contains(want), "no {want} in\n{text}");
     }
     assert!(text.contains("addons.settings = <set>") || text.contains("addons.settings.example = <set>"), "{text}");
@@ -139,7 +153,7 @@ fn newest_start_is_last_and_the_header_says_what_is_in_it() {
 
 #[test]
 fn names() {
-    assert_eq!(file_name(1_765_981_800, 3600), "lodestar-report-2025-12-17-1530.txt");
+    assert_eq!(file_name(1_765_981_800, 3600), "lodestar-logs-2025-12-17-1530.txt");
     let ids = "# c\n1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t744c  Navi 31 [Radeon RX 7900 XT]\n\t\t1 2  sub\n10de  NVIDIA\n";
     assert_eq!(
         pci_name(ids, 0x1002, 0x744c).unwrap(),

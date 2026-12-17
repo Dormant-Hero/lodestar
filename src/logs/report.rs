@@ -32,6 +32,10 @@ pub const WHAT_IS_LEFT_OUT: &str = "Keys, tokens and passwords are replaced by *
 user and computer names by <user> and <host>, and account names and e-mail addresses are hidden. Your keyring, \
 store logins and cookies are never read.";
 
+/// Both in one short sentence (controller mode's help panel).
+pub const WHAT_IN_SHORT: &str =
+    "Your system, the settings you changed and Lodestar's logs, with keys, passwords and personal details hidden.";
+
 /// What the report is made of, gathered on the UI thread (the rest is read by [`save`]).
 #[derive(Clone)]
 pub struct Input {
@@ -58,13 +62,16 @@ pub struct System {
     pub lines: Vec<(String, String)>,
     pub user: Option<String>,
     pub host: Option<String>,
+    /// Steam account ids on this machine (the folder names in `userdata`, and as SteamID64):
+    /// a profile can be looked up from them, so they are masked.
+    pub accounts: Vec<String>,
 }
 
-/// The report's file name: `lodestar-report-2026-12-17-1530.txt` (local time).
+/// The report's file name: `lodestar-logs-2026-12-17-1530.txt` (local time).
 pub fn file_name(now: i64, offset: i64) -> String {
     let s = super::stamp(now * 1000, offset);
     let (date, time) = s.split_once(' ').unwrap_or((&s, ""));
-    format!("lodestar-report-{date}-{}.txt", time.get(..5).unwrap_or("").replace(':', ""))
+    format!("lodestar-logs-{date}-{}.txt", time.get(..5).unwrap_or("").replace(':', ""))
 }
 
 /// Make the report and write it to `dest`. Blocking: run it off the UI thread.
@@ -105,6 +112,7 @@ pub fn masker(input: &Input, sys: &System) -> Masker {
             }
         }
     }
+    named.extend(sys.accounts.iter().map(|a| (a.clone(), "<steam-account>")));
     Masker::new(&input.secrets, input.home.as_deref(), sys.user.as_deref(), sys.host.as_deref(), &named)
 }
 
@@ -279,7 +287,6 @@ const HIDDEN: &[&str] = &[
     "keys_cleared",
     "keys_dismissed",
     "keys_lost",
-    "desktop.windows",
     "exclude",
     "skipped_update",
     "welcome_pending",
@@ -308,8 +315,11 @@ pub fn settings_lines(c: &Config) -> Vec<String> {
     out
 }
 
+/// Settings not shown at all: the report says them elsewhere, or they are only noise.
+const SKIPPED: &[&str] = &["troubleshooting", "desktop.windows"];
+
 fn diff(path: &str, cur: &toml::Value, def: Option<&toml::Value>, out: &mut Vec<String>) {
-    if def == Some(cur) {
+    if def == Some(cur) || SKIPPED.contains(&path) {
         return;
     }
     let hidden = HIDDEN.iter().any(|h| path == *h || path.starts_with(&format!("{h}.")));
@@ -409,7 +419,8 @@ impl System {
             let model = if s.model.is_empty() { String::new() } else { format!(" {}", s.model) };
             add("Screen", format!("{}{model}{size}", s.output));
         }
-        let protons = crate::addgame::proton_versions(&crate::scan::ScanContext::from_config(config));
+        let ctx = crate::scan::ScanContext::from_config(config);
+        let protons = crate::addgame::proton_versions(&ctx);
         let names: Vec<&str> = protons.iter().map(|p| p.name.as_str()).collect();
         add("Proton builds", if names.is_empty() { "none found".into() } else { names.join(", ") });
         let tools = ["wine", "umu-run", "gamescope", "mangohud", "gamemoderun", "flatpak", "steam"];
@@ -420,9 +431,33 @@ impl System {
             .or_else(|| std::env::var("LOGNAME").ok())
             .or_else(|| dirs::home_dir().and_then(|h| h.file_name().map(|n| n.to_string_lossy().into_owned())));
         let host = read_line("/proc/sys/kernel/hostname");
-        System { lines, user, host }
+        let accounts = steam_accounts(&ctx);
+        System { lines, user, host, accounts }
     }
 }
+
+/// Steam's account ids on this machine: the names of `userdata/<id>` folders (never a login
+/// file), each also as a SteamID64.
+fn steam_accounts(ctx: &crate::scan::ScanContext) -> Vec<String> {
+    let mut out = Vec::new();
+    for root in crate::scan::steam::find_roots(ctx) {
+        let Ok(dir) = std::fs::read_dir(root.path.join("userdata")) else { continue };
+        for e in dir.filter_map(Result::ok) {
+            let Some(id) = e.file_name().to_str().and_then(|n| n.parse::<u64>().ok()).filter(|n| *n > 0) else {
+                continue;
+            };
+            for v in [id.to_string(), (STEAM_ID64_BASE + id).to_string()] {
+                if !out.contains(&v) {
+                    out.push(v);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// SteamID64 = this + the 32-bit account id.
+const STEAM_ID64_BASE: u64 = 76_561_197_960_265_728;
 
 fn install_words() -> String {
     let exe = std::env::current_exe().ok();
