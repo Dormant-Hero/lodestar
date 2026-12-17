@@ -39,6 +39,10 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg
 toml = "1"
 ureq = { version = "3", features = ["json"] }
 x11rb = { version = "0.13", features = ["randr"] }
+# Save backups: the zipped backups (deflate through flate2's pure-Rust backend, already in the tree
+# through ureq) and Ludusavi's save-location list (YAML, read event by event).
+yaml-rust2 = { version = "0.13", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Keys and passwords in the desktop's keyring (the Secret Service API over the session bus). The
 # tray's ksni already brings zbus in; "blocking-api" only adds its blocking wrappers.
 zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"] }

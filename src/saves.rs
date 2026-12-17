@@ -2,12 +2,17 @@
 //! restoring one of them without ever damaging the saves that are there now.
 //!
 //! * `walk`: a save-location pattern → the files on disk, never following a link.
+//! * `archive`: one backup = one zip with an index (`lodestar-backup.json`: every file's size,
+//!   time and SHA-256); written as `.part`, read back and checked, then renamed.
+//! * `manifest`: Ludusavi's save-location list, fetched rarely and conditionally, cached.
 //!
 //! Off until the player switches it on (Settings → Save backups).
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod archive;
+pub mod manifest;
 pub mod walk;
 
 /// Settings → Save backups (`[save_backups]` in config.toml).
