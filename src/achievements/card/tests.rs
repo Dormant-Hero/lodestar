@@ -196,3 +196,183 @@ fn card_json_round_trips_and_a_broken_file_reads_as_empty() {
     std::fs::write(file(dir.path()), b"{ not json").unwrap();
     assert_eq!(load(dir.path()), Saved::default());
 }
+
+// ------------------------------------------------------------------ the card's background pass
+
+mod pass {
+    use super::super::collect::{Out, Worker};
+    use super::*;
+    use crate::achievements::summary::Snapshot;
+    use crate::art::net::{HttpResponse, Net};
+    use crate::config::AchievementsConfig;
+    use crate::scan::vdf::write as bw;
+    use crate::test_support::write_file;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    const APPID: u32 = 620;
+    const ACCOUNT: u32 = 101;
+
+    /// Answers Steam's global percentages for APPID; counts the requests.
+    #[derive(Default)]
+    struct Steam {
+        calls: parking_lot::Mutex<Vec<String>>,
+    }
+
+    impl Net for Steam {
+        fn get(&self, url: &str, _bearer: Option<&str>, _limit: u64) -> Result<HttpResponse, String> {
+            self.calls.lock().push(url.to_string());
+            let body = r#"{"achievementpercentages":{"achievements":[{"name":"A","percent":"62.5"},{"name":"B","percent":"0.4"},{"name":"C","percent":"7"}]}}"#;
+            Ok(HttpResponse { status: 200, body: body.as_bytes().to_vec(), ..Default::default() })
+        }
+        fn head(&self, _url: &str) -> Result<u16, String> {
+            Err("no".into())
+        }
+    }
+
+    /// A Steam folder with a game of three achievements (A, B, C); A and B earned.
+    fn steam_folder(dir: &std::path::Path, library_json: Option<&str>) -> PathBuf {
+        let root = dir.join("Steam");
+        std::fs::create_dir_all(root.join(format!("userdata/{ACCOUNT}/config"))).unwrap();
+        let mut b = Vec::new();
+        bw::obj(&mut b, &APPID.to_string());
+        bw::obj(&mut b, "stats");
+        bw::obj(&mut b, "1");
+        bw::str(&mut b, "type", "ACHIEVEMENTS");
+        bw::obj(&mut b, "bits");
+        for (bit, id) in ["A", "B", "C"].iter().enumerate() {
+            bw::obj(&mut b, &bit.to_string());
+            bw::str(&mut b, "name", id);
+            bw::obj(&mut b, "display");
+            bw::obj(&mut b, "name");
+            bw::str(&mut b, "english", &format!("Award {id}"));
+            bw::end(&mut b);
+            bw::end(&mut b);
+            bw::end(&mut b);
+        }
+        for _ in 0..5 {
+            bw::end(&mut b);
+        }
+        write_file(&root.join(format!("appcache/stats/UserGameStatsSchema_{APPID}.bin")), &b);
+        let mut u = Vec::new();
+        bw::obj(&mut u, "cache");
+        bw::obj(&mut u, "1");
+        bw::int(&mut u, "data", 0b011);
+        bw::obj(&mut u, "AchievementTimes");
+        bw::int(&mut u, "0", 1_000);
+        bw::int(&mut u, "1", 2_000);
+        bw::end(&mut u);
+        bw::end(&mut u);
+        bw::end(&mut u);
+        bw::end(&mut u);
+        write_file(&root.join(format!("appcache/stats/UserGameStats_{ACCOUNT}_{APPID}.bin")), &u);
+        if let Some(j) = library_json {
+            write_file(&root.join(format!("userdata/{ACCOUNT}/config/librarycache/{APPID}.json")), j);
+        }
+        root
+    }
+
+    fn snapshot() -> Snapshot {
+        Snapshot { steam: vec![(7, APPID, None)], emu: vec![] }
+    }
+
+    fn records(outs: &parking_lot::Mutex<Vec<Out>>) -> Vec<(GameId, Record)> {
+        outs.lock()
+            .drain(..)
+            .flat_map(|o| match o {
+                Out::Records { games, .. } => games,
+                Out::Loaded(_) | Out::PassDone { .. } => vec![],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn steam_rarity_comes_from_the_library_page_cache_without_going_online() {
+        let tmp = tempfile::tempdir().unwrap();
+        let json = r#"[["achievements",{"version":1,"data":{"vecHighlight":[{"strID":"A","flAchieved":50.0},{"strID":"B","flAchieved":0.5}],"vecUnachieved":[{"strID":"C","flAchieved":12.0}]}}]]"#;
+        let root = steam_folder(tmp.path(), Some(json));
+        let net = Arc::new(Steam::default());
+        let mut w = Worker::new(tmp.path().join("cache"), net.clone(), false);
+        w.set(snapshot(), AchievementsConfig::default(), vec![root]);
+        let outs = parking_lot::Mutex::new(vec![]);
+        assert!(w.pass(&|o| {
+            outs.lock().push(o);
+            true
+        }));
+        let got = records(&outs);
+        assert_eq!(got.len(), 1);
+        let (id, r) = &got[0];
+        assert_eq!(*id, 7);
+        assert_eq!(r.rarity, vec![Some(5_000), Some(50), Some(1_200)]);
+        assert_eq!(r.unlocked, vec![Some(1_000), Some(2_000), None]);
+        assert_eq!(r.shown[0].name, "Award B", "the rarest first");
+        assert_eq!(w.queued(), 0);
+        assert!(net.calls.lock().is_empty(), "everything was on this computer");
+        // Nothing changed: nothing sent again.
+        assert!(w.pass(&|o| {
+            outs.lock().push(o);
+            true
+        }));
+        assert!(records(&outs).is_empty());
+    }
+
+    #[test]
+    fn missing_steam_rarity_is_asked_once_and_kept_a_month() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = steam_folder(tmp.path(), None);
+        let net = Arc::new(Steam::default());
+        let cache = tmp.path().join("cache");
+        let mut w = Worker::new(cache.clone(), net.clone(), false);
+        w.set(snapshot(), AchievementsConfig::default(), vec![root.clone()]);
+        let outs = parking_lot::Mutex::new(vec![]);
+        let send = |o| {
+            outs.lock().push(o);
+            true
+        };
+        w.pass(&send);
+        let first = records(&outs);
+        assert_eq!(first[0].1.rarity, vec![None, None, None], "shown at once, scored as uncommon");
+        assert!(net.calls.lock().is_empty(), "the pass itself never asks");
+        assert_eq!(w.queued(), 1);
+        w.pass(&send);
+        assert_eq!(w.queued(), 1, "asked once, not once per pass");
+        w.drain(&send);
+        assert_eq!(net.calls.lock().len(), 1);
+        assert!(net.calls.lock()[0].contains(&format!("GetGlobalAchievementPercentagesForApp/v2/?gameid={APPID}")));
+        w.pass(&send);
+        let after = records(&outs);
+        assert_eq!(after[0].1.rarity, vec![Some(6_250), Some(40), Some(700)]);
+        // A new start (the next session): the saved answer is used, nothing asked.
+        let mut w = Worker::new(cache, net.clone(), false);
+        w.set(snapshot(), AchievementsConfig::default(), vec![root]);
+        w.pass(&send);
+        assert_eq!(w.queued(), 0);
+        assert_eq!(net.calls.lock().len(), 1);
+    }
+
+    #[test]
+    fn screenshot_runs_and_switched_off_services_never_ask() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = steam_folder(tmp.path(), None);
+        let net = Arc::new(Steam::default());
+        let mut w = Worker::new(tmp.path().join("cache"), net.clone(), true);
+        w.set(snapshot(), AchievementsConfig::default(), vec![root.clone()]);
+        let outs = parking_lot::Mutex::new(vec![]);
+        let send = |o| {
+            outs.lock().push(o);
+            true
+        };
+        w.pass(&send);
+        assert_eq!(records(&outs).len(), 1, "the files still count");
+        assert_eq!(w.queued(), 0, "but nothing is asked online");
+        let mut w = Worker::new(tmp.path().join("cache2"), net.clone(), false);
+        w.set(snapshot(), AchievementsConfig { steam: false, ..Default::default() }, vec![root.clone()]);
+        w.pass(&send);
+        assert!(records(&outs).is_empty());
+        let mut w = Worker::new(tmp.path().join("cache3"), net.clone(), false);
+        w.set(snapshot(), AchievementsConfig { show: false, ..Default::default() }, vec![root]);
+        w.pass(&send);
+        assert!(records(&outs).is_empty());
+        assert!(net.calls.lock().is_empty());
+    }
+}

@@ -384,3 +384,92 @@ fn a_steam_game_that_exits_is_asked_again_once_steam_has_written_its_files() {
     gate.release.send(State::None).unwrap();
     assert!(hub.lib.later.is_empty());
 }
+
+// ------------------------------------------------------------------ gamer card
+
+fn earned(service: Service, n: usize) -> State {
+    let list = (0..n)
+        .map(|i| Achievement {
+            id: format!("A{i}"),
+            name: format!("Award {i}"),
+            unlocked_at: (i % 2 == 0).then_some(1_000 + i as i64),
+            rarity: Some(10.0 + i as f32),
+            ..Default::default()
+        })
+        .collect();
+    State::Ready(Arc::new(Progress {
+        service,
+        unlocked: n.div_ceil(2) as u32,
+        total: n as u32,
+        list,
+        page_url: None,
+        note: None,
+        synced: true,
+        probable: false,
+    }))
+}
+
+fn answer(hub: &mut Hub, gate: &Gate, id: GameId, st: State, cfg: &AchievementsConfig) {
+    hub.request(&game(id), cfg);
+    gate.started.recv_timeout(Duration::from_secs(5)).unwrap();
+    gate.release.send(st).unwrap();
+    wait_answer(hub, id);
+}
+
+#[test]
+fn the_gamer_card_collects_nothing_until_it_is_opened() {
+    let (mut hub, gate) = gated_hub();
+    let cfg = AchievementsConfig { ra_username: "Tester".into(), ..AchievementsConfig::default() };
+    hub.lib.fake = true;
+    answer(&mut hub, &gate, 1, earned(Service::Steam, 4), &cfg);
+    hub.sync(&[], 0, &cfg);
+    assert!(!hub.card_started());
+    assert_eq!(hub.card_records(), None);
+    assert_eq!(hub.card_generation(), 0);
+
+    hub.card_start();
+    for _ in 0..1000 {
+        hub.sync(&[], 0, &cfg);
+        if hub.card_loaded() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(hub.card_loaded(), "the saved records were read");
+    // Game pages opened from now on feed the card.
+    answer(&mut hub, &gate, 2, earned(Service::Steam, 4), &cfg);
+    answer(&mut hub, &gate, 3, earned(Service::RetroAchievements, 3), &cfg);
+    answer(&mut hub, &gate, 4, progress_of(Service::Steam, 2, 10, false, false), &cfg);
+    hub.sync(&[], 0, &cfg);
+    let r = hub.card_records().unwrap();
+    let steam = &r[&2];
+    assert_eq!(steam.unlocked, vec![Some(1_000), None, Some(1_002), None]);
+    assert_eq!(steam.rarity, vec![Some(1_000), Some(1_100), Some(1_200), Some(1_300)]);
+    assert!(r.contains_key(&3));
+    assert!(!r.contains_key(&4), "the player's progress isn't known");
+    // Another RetroAchievements account: its records go, Steam's stay.
+    let g = hub.card_generation();
+    let other = AchievementsConfig { ra_username: "Someone".into(), ..cfg.clone() };
+    hub.sync(&[], 0, &other);
+    let r = hub.card_records().unwrap();
+    assert!(r.contains_key(&2) && !r.contains_key(&3));
+    assert_ne!(hub.card_generation(), g);
+
+    // The pass ends with nothing to ask (no games in this library): the level is the real one.
+    for _ in 0..1000 {
+        hub.sync(&[], 0, &other);
+        if hub.card_settled() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(hub.card_settled());
+    // The level seen only goes up: back down and up again isn't a new level.
+    hub.set_card_level_seen(5);
+    hub.set_card_level_seen(3);
+    assert_eq!(hub.card_level_seen(), 5);
+    // Switched off: the card and its pass stop.
+    hub.card_stop();
+    assert!(!hub.card_started());
+    assert_eq!(hub.card_records(), None);
+}

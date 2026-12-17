@@ -14,6 +14,7 @@
 //! * a game's tier is the share of that game's possible points the player holds; Grandmaster
 //!   only with every achievement.
 
+pub mod collect;
 
 use super::{Progress, Service};
 use crate::model::GameId;
