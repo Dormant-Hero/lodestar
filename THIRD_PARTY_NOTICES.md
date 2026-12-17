@@ -125,7 +125,7 @@ it. Their content belongs to them and their contributors.
 | GameTDB | covers for Wii / GameCube / DS / 3DS games | https://www.gametdb.com |
 | RomM | games on your own RomM server | https://romm.app |
 | Ludusavi Manifest (GitHub) | where games keep their saves, for save backups (MIT, by mtkennerly; compiled from PCGamingWiki, whose content is CC BY-NC-SA 3.0) | https://github.com/mtkennerly/ludusavi-manifest |
-| OptiScaler (GitHub) | its pinned release, downloaded only when you turn OptiScaler on for a game (GPL-3.0, by the OptiScaler team; a separate program, not part of Lodestar, and not made or supported by its team for Lodestar) | https://github.com/optiscaler/OptiScaler |
+| OptiScaler (GitHub) | its pinned release, downloaded only when you turn OptiScaler on for a game (GPL-3.0, by the OptiScaler team, with the components it bundles under their own licences; a separate program, not part of Lodestar, and not made or supported by its team for Lodestar) | https://github.com/optiscaler/OptiScaler |
 
 Game names, console names, store names and logos are trademarks of their owners. Lodestar is
 not affiliated with or endorsed by any of them.
