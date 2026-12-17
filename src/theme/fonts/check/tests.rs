@@ -616,9 +616,9 @@ fn cff_entry(operands: &[usize], operator: &[u8]) -> Vec<u8> {
     entry
 }
 
-/// An OpenType font of `n` glyphs drawn by the table `cff` (tagged `tag`), with Titillium Web's
-/// metrics and character map.
-fn cff_opentype(tag: [u8; 4], cff: Vec<u8>, n: u16) -> Vec<u8> {
+/// An OpenType font of `n` glyphs drawn by the CFF or CFF2 tables `cff` (tag and table), with
+/// Titillium Web's metrics and character map.
+fn cff_opentype(cff: Vec<([u8; 4], Vec<u8>)>, n: u16) -> Vec<u8> {
     let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
     let copy = |tag: &[u8; 4]| {
         let (at, len) = table(titillium, tag);
@@ -627,20 +627,21 @@ fn cff_opentype(tag: [u8; 4], cff: Vec<u8>, n: u16) -> Vec<u8> {
     let mut hhea = copy(b"hhea");
     hhea[34..36].copy_from_slice(&n.to_be_bytes());
     let maxp = [0x0000_5000u32.to_be_bytes().to_vec(), n.to_be_bytes().to_vec()].concat();
-    sfnt(vec![
-        (tag, cff),
+    let mut tables = vec![
         (*b"cmap", copy(b"cmap")),
         (*b"head", copy(b"head")),
         (*b"hhea", hhea),
         (*b"hmtx", [600u16.to_be_bytes(), [0, 0]].concat().repeat(n.into())),
         (*b"maxp", maxp),
-    ])
+    ];
+    tables.extend(cff);
+    sfnt(tables)
 }
 
 /// An OpenType font whose glyphs are drawn by the CFF `programs`, which may call the local
 /// subroutines `subrs` and the global ones `global_subrs`.
 fn cff_font(programs: &[Vec<u8>], subrs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
-    cff_opentype(*b"CFF ", cff_table(&[], programs, subrs, global_subrs), programs.len() as u16)
+    cff_opentype(vec![(*b"CFF ", cff_table(&[], programs, subrs, global_subrs))], programs.len() as u16)
 }
 
 /// The CFF table of `cff_font`, with the DICT entries `top_first` first in its Top DICT.
@@ -659,16 +660,33 @@ fn cff_table(top_first: &[u8], programs: &[Vec<u8>], subrs: &[Vec<u8>], global_s
 /// An OpenType font whose glyphs are drawn by the CFF2 `programs`, which may call the global
 /// subroutines `global_subrs`. Its one Font DICT has an empty Private DICT.
 fn cff2_font(programs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
+    cff_opentype(vec![(*b"CFF2", cff2_table(&[], programs, global_subrs, None))], programs.len() as u16)
+}
+
+/// The CFF2 table of `cff2_font`, with the DICT entries `top_first` first in its Top DICT and the
+/// variation store `var_store`, if any, at its end.
+fn cff2_table(top_first: &[u8], programs: &[Vec<u8>], global_subrs: &[Vec<u8>], var_store: Option<&[u8]>) -> Vec<u8> {
     const FONT_DICTS: [u8; 2] = [12, 36];
-    let top_len = [cff_entry(&[0], &[17]), cff_entry(&[0], &FONT_DICTS)].concat().len();
+    const VAR_STORE: u8 = 24;
+    let var_store_entry = |at| var_store.map_or(vec![], |_| cff_entry(&[at], &[VAR_STORE]));
+    let top_len =
+        [top_first, &cff_entry(&[0], &[17]), &cff_entry(&[0], &FONT_DICTS), &var_store_entry(0)].concat().len();
     let programs_at = 5 + top_len + cff2_index(global_subrs).len();
     let font_dicts_at = programs_at + cff2_index(programs).len();
+    // The empty Private DICT and the variation store both start at the end of the Font DICTs.
     let private_at = font_dicts_at + cff2_index(&[cff_entry(&[0, 0], &[18])]).len();
-    let top = [cff_entry(&[programs_at], &[17]), cff_entry(&[font_dicts_at], &FONT_DICTS)].concat();
+    let top = [
+        top_first,
+        &cff_entry(&[programs_at], &[17]),
+        &cff_entry(&[font_dicts_at], &FONT_DICTS),
+        &var_store_entry(private_at),
+    ]
+    .concat();
     let header = [vec![2, 0, 5], (top.len() as u16).to_be_bytes().to_vec()].concat();
     let font_dicts = cff2_index(&[cff_entry(&[0, private_at], &[18])]);
-    let cff2 = [header, top, cff2_index(global_subrs), cff2_index(programs), font_dicts].concat();
-    cff_opentype(*b"CFF2", cff2, programs.len() as u16)
+    // The variation store's length comes first.
+    let var_store = var_store.map_or(vec![], |store| [&(store.len() as u16).to_be_bytes(), store].concat());
+    [header, top, cff2_index(global_subrs), cff2_index(programs), font_dicts, var_store].concat()
 }
 
 const CALLSUBR: u8 = 10;
@@ -677,12 +695,16 @@ const CALLGSUBR: u8 = 29;
 /// A CFF font of one glyph that calls subroutine `levels` with `call`, which calls subroutine
 /// `levels` - 1 `times` times, and so on down to subroutine 0, which returns at once.
 fn cff_calling(call: u8, times: usize, levels: u8) -> Vec<u8> {
+    let (program, subrs) = calling(call, times, levels);
+    if call == CALLSUBR { cff_font(&[program], &subrs, &[]) } else { cff_font(&[program], &[], &subrs) }
+}
+
+/// The program and subroutines of `cff_calling`.
+fn calling(call: u8, times: usize, levels: u8) -> (Vec<u8>, Vec<Vec<u8>>) {
     // Subroutine k is written k + 32: k less the bias of a short list of subroutines (107), then
     // with 139 added. 11 is return, 14 endchar.
-    let subrs: Vec<_> =
-        (0..=levels).map(|k| [[k + 31, call].repeat(if k == 0 { 0 } else { times }), vec![11]].concat()).collect();
-    let program = vec![levels + 32, call, 14];
-    if call == CALLSUBR { cff_font(&[program], &subrs, &[]) } else { cff_font(&[program], &[], &subrs) }
+    let subrs = (0..=levels).map(|k| [[k + 31, call].repeat(if k == 0 { 0 } else { times }), vec![11]].concat());
+    (vec![levels + 32, call, 14], subrs.collect())
 }
 
 #[test]
@@ -714,13 +736,54 @@ fn a_cff2_glyph_that_runs_too_much_program_is_refused() {
 
 #[test]
 fn a_cff_font_whose_programs_cannot_be_measured_is_refused() {
-    let check = |cff| super::font(&FontData::from_owned(cff_opentype(*b"CFF ", cff, 1)));
+    let check = |cff| super::font(&FontData::from_owned(cff_opentype(vec![(*b"CFF ", cff)], 1)));
     let endchar = [vec![14]];
     assert!(check(cff_table(&[], &endchar, &[], &[])).is_ok());
     // A Top DICT that names a character collection (ROS) but no Font DICTs: the reader draws
     // the glyphs with the Top DICT's Private DICT, but the meter can't open the font.
     let ros = cff_entry(&[391, 392, 0], &[12, 30]);
     assert!(matches!(check(cff_table(&ros, &endchar, &[], &[])), Err(Refused::TooComplex)));
+}
+
+#[test]
+fn a_cff_glyph_whose_program_cannot_be_measured_refuses_its_font() {
+    let check = |cff| super::font(&FontData::from_owned(cff_opentype(vec![cff], 1)));
+    let (program, subrs) = calling(CALLSUBR, 1000, 2);
+    // An FDArray of no Font DICTs: to the meter a CID font with no Font DICT for the glyph, to
+    // the reader a font drawn with the Top DICT's Private DICT, whose subroutines run 2 MB of
+    // program here. The String INDEX and the global subroutines, both empty, come right before
+    // the programs.
+    let programs = [program];
+    let with_fd_array = |at| cff_table(&cff_entry(&[at], &[12, 36]), &programs, &subrs, &[]);
+    let index = cff_index(&programs);
+    let programs_at = with_fd_array(0).windows(index.len()).position(|w| w == index).unwrap();
+    let no_font_dicts = (*b"CFF ", with_fd_array(programs_at - 2));
+    assert!(drawn(&cff_opentype(vec![no_font_dicts.clone()], 1), 0));
+    assert!(matches!(check(no_font_dicts), Err(Refused::TooComplex)));
+    // Local subroutines whose INDEX, the table's last part, is cut short: a count of one, and
+    // nothing after it.
+    let mut cut = cff_table(&[], &[vec![14]], &[], &[]);
+    *cut.last_mut().unwrap() = 1;
+    assert!(matches!(check((*b"CFF ", cut)), Err(Refused::TooComplex)));
+    // A variation store with no variation data, so no blend for the glyph's program: format 1,
+    // its region list at 8, no data, then the region list of no axes and no regions.
+    let store = [vec![0, 1], 8u32.to_be_bytes().to_vec(), vec![0; 6]].concat();
+    let cff2 = cff2_table(&[], &[vec![]], &[], Some(&store));
+    assert!(matches!(check((*b"CFF2", cff2)), Err(Refused::TooComplex)));
+}
+
+#[test]
+fn the_cff_program_meter_reads_the_table_the_reader_draws() {
+    // A CFF2 table whose Top DICT starts with a blend, which has nothing to blend there: the
+    // reader gives up on that table and draws the CFF one, whose glyph runs 2 MB of program.
+    // The meter's reader skips the blend and could open either table.
+    const BLEND: u8 = 23;
+    let (program, subrs) = calling(CALLSUBR, 1000, 2);
+    let cff = cff_table(&[], &[program], &subrs, &[]);
+    let font = cff_opentype(vec![(*b"CFF ", cff), (*b"CFF2", cff2_table(&[BLEND], &[vec![]], &[], None))], 1);
+    let format = skrifa::FontRef::new(&font).unwrap().outline_glyphs().format();
+    assert_eq!(format, Some(skrifa::outline::OutlineGlyphFormat::Cff));
+    assert!(matches!(super::font(&FontData::from_owned(font)), Err(Refused::TooComplex)));
 }
 
 #[test]
