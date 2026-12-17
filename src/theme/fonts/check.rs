@@ -196,7 +196,11 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
         None => DrawSettings::unhinted(size, location),
     };
     let memory = if hinting.is_some() { Hinting::Embedded } else { Hinting::None };
-    let programs = (outlines.format() == Some(OutlineGlyphFormat::Cff)).then(|| CffPrograms::new(font)).flatten();
+    let programs = match outlines.format() {
+        Some(OutlineGlyphFormat::Cff) => CffPrograms::new(font, false),
+        Some(OutlineGlyphFormat::Cff2) => CffPrograms::new(font, true),
+        _ => None,
+    };
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
     let mut last = budget.check(0)?;
@@ -277,11 +281,15 @@ fn most_parts(font: &skrifa::FontRef) -> u32 {
 struct CffPrograms<'a>(CffFontRef<'a>);
 
 impl<'a> CffPrograms<'a> {
-    fn new(font: &skrifa::FontRef<'a>) -> Option<Self> {
+    /// The programs of the font's `CFF2` table, or of its `CFF ` table: the one the reader draws.
+    fn new(font: &skrifa::FontRef<'a>, cff2: bool) -> Option<Self> {
         let upem = font.head().ok().map(|h| i32::from(h.units_per_em()));
-        let cff2 = || CffFontRef::new_cff2(font.cff2().ok()?.offset_data().as_bytes(), upem).ok();
-        let cff = || CffFontRef::new_cff(font.cff().ok()?.offset_data().as_bytes(), 0, upem).ok();
-        cff2().or_else(cff).map(Self)
+        let cff = if cff2 {
+            CffFontRef::new_cff2(font.cff2().ok()?.offset_data().as_bytes(), upem)
+        } else {
+            CffFontRef::new_cff(font.cff().ok()?.offset_data().as_bytes(), 0, upem)
+        };
+        cff.ok().map(Self)
     }
 
     /// How many bytes of program drawing `glyph` runs, counted up to just past

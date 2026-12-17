@@ -571,42 +571,67 @@ fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
     index
 }
 
+/// A CFF2 INDEX of `items`: a CFF INDEX with a 32-bit count.
+fn cff2_index(items: &[Vec<u8>]) -> Vec<u8> {
+    [(items.len() as u32).to_be_bytes().to_vec(), cff_index(items)[2..].to_vec()].concat()
+}
+
 /// A CFF DICT entry: `operands`, each as a 32-bit number, then `operator`.
-fn cff_entry(operands: &[usize], operator: u8) -> Vec<u8> {
+fn cff_entry(operands: &[usize], operator: &[u8]) -> Vec<u8> {
     let mut entry: Vec<u8> = operands.iter().flat_map(|&n| [&[29][..], &(n as i32).to_be_bytes()].concat()).collect();
-    entry.push(operator);
+    entry.extend(operator);
     entry
 }
 
-/// An OpenType font whose glyphs are drawn by the CFF `programs`, which may call the local
-/// subroutines `subrs` and the global ones `global_subrs`.
-fn cff_font(programs: &[Vec<u8>], subrs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
+/// An OpenType font of `n` glyphs drawn by the table `cff` (tagged `tag`), with Titillium Web's
+/// metrics and character map.
+fn cff_opentype(tag: [u8; 4], cff: Vec<u8>, n: u16) -> Vec<u8> {
     let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
     let copy = |tag: &[u8; 4]| {
         let (at, len) = table(titillium, tag);
         titillium[at..at + len].to_vec()
     };
-    let n = programs.len() as u16;
-    // The local subroutines start right after the Private DICT, which is one entry long.
-    let private = cff_entry(&[cff_entry(&[0], 19).len()], 19);
-    let before = [vec![1, 0, 4, 4], cff_index(&[b"T".to_vec()])].concat();
-    let after_top = [cff_index(&[]), cff_index(global_subrs)].concat();
-    let top_len = cff_index(&[[cff_entry(&[0], 17), cff_entry(&[0, 0], 18)].concat()]).len();
-    let programs_at = before.len() + top_len + after_top.len();
-    let private_at = programs_at + cff_index(programs).len();
-    let top = [cff_entry(&[programs_at], 17), cff_entry(&[private.len(), private_at], 18)].concat();
-    let cff = [before, cff_index(&[top]), after_top, cff_index(programs), private, cff_index(subrs)].concat();
     let mut hhea = copy(b"hhea");
     hhea[34..36].copy_from_slice(&n.to_be_bytes());
     let maxp = [0x0000_5000u32.to_be_bytes().to_vec(), n.to_be_bytes().to_vec()].concat();
     sfnt(vec![
-        (*b"CFF ", cff),
+        (tag, cff),
         (*b"cmap", copy(b"cmap")),
         (*b"head", copy(b"head")),
         (*b"hhea", hhea),
         (*b"hmtx", [600u16.to_be_bytes(), [0, 0]].concat().repeat(n.into())),
         (*b"maxp", maxp),
     ])
+}
+
+/// An OpenType font whose glyphs are drawn by the CFF `programs`, which may call the local
+/// subroutines `subrs` and the global ones `global_subrs`.
+fn cff_font(programs: &[Vec<u8>], subrs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
+    // The local subroutines start right after the Private DICT, which is one entry long.
+    let private = cff_entry(&[cff_entry(&[0], &[19]).len()], &[19]);
+    let before = [vec![1, 0, 4, 4], cff_index(&[b"T".to_vec()])].concat();
+    let after_top = [cff_index(&[]), cff_index(global_subrs)].concat();
+    let top_len = cff_index(&[[cff_entry(&[0], &[17]), cff_entry(&[0, 0], &[18])].concat()]).len();
+    let programs_at = before.len() + top_len + after_top.len();
+    let private_at = programs_at + cff_index(programs).len();
+    let top = [cff_entry(&[programs_at], &[17]), cff_entry(&[private.len(), private_at], &[18])].concat();
+    let cff = [before, cff_index(&[top]), after_top, cff_index(programs), private, cff_index(subrs)].concat();
+    cff_opentype(*b"CFF ", cff, programs.len() as u16)
+}
+
+/// An OpenType font whose glyphs are drawn by the CFF2 `programs`, which may call the global
+/// subroutines `global_subrs`. Its one Font DICT has an empty Private DICT.
+fn cff2_font(programs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
+    const FONT_DICTS: [u8; 2] = [12, 36];
+    let top_len = [cff_entry(&[0], &[17]), cff_entry(&[0], &FONT_DICTS)].concat().len();
+    let programs_at = 5 + top_len + cff2_index(global_subrs).len();
+    let font_dicts_at = programs_at + cff2_index(programs).len();
+    let private_at = font_dicts_at + cff2_index(&[cff_entry(&[0, 0], &[18])]).len();
+    let top = [cff_entry(&[programs_at], &[17]), cff_entry(&[font_dicts_at], &FONT_DICTS)].concat();
+    let header = [vec![2, 0, 5], (top.len() as u16).to_be_bytes().to_vec()].concat();
+    let font_dicts = cff2_index(&[cff_entry(&[0, private_at], &[18])]);
+    let cff2 = [header, top, cff2_index(global_subrs), cff2_index(programs), font_dicts].concat();
+    cff_opentype(*b"CFF2", cff2, programs.len() as u16)
 }
 
 const CALLSUBR: u8 = 10;
@@ -633,6 +658,21 @@ fn a_cff_glyph_that_runs_too_much_program_is_refused() {
         assert!(matches!(check(1000, 2), Err(Refused::TooComplex)));
         assert!(matches!(check(1000, 4), Err(Refused::TooComplex)));
     }
+}
+
+/// `cff_calling` for a CFF2 font, with global subroutines: CFF2 programs end where their bytes
+/// do, with no return or endchar.
+fn cff2_calling(times: usize, levels: u8) -> Vec<u8> {
+    let subrs: Vec<_> = (0..=levels).map(|k| [k + 31, CALLGSUBR].repeat(if k == 0 { 0 } else { times })).collect();
+    cff2_font(&[vec![levels + 32, CALLGSUBR]], &subrs)
+}
+
+#[test]
+fn a_cff2_glyph_that_runs_too_much_program_is_refused() {
+    let check = |times, levels| super::font(&FontData::from_owned(cff2_calling(times, levels)));
+    assert!(check(1000, 1).is_ok());
+    assert!(matches!(check(1000, 2), Err(Refused::TooComplex)));
+    assert!(matches!(check(1000, 4), Err(Refused::TooComplex)));
 }
 
 #[test]
