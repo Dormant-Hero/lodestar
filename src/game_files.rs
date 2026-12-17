@@ -32,7 +32,7 @@ pub mod guard;
 #[cfg(test)]
 mod tests;
 
-pub use apply::{Faults, check, forget, install, preview, recover, revert};
+pub use apply::{Faults, check, install, preview, recover, revert};
 
 /// One file to put into the game's folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +41,10 @@ pub struct FileChange {
     pub rel: PathBuf,
     /// The staged file in Lodestar's own folders that is copied there.
     pub source: PathBuf,
+    /// A settings file the player (or the mod itself) may change while it is in place: a revert
+    /// takes it out whatever it holds, and the launch check only asks that it is there. The mod
+    /// saves it first if it wants to keep the player's changes.
+    pub editable: bool,
 }
 
 /// What an install asks for.
@@ -127,6 +131,9 @@ pub struct Entry {
     /// The backup of the original, relative to the store's `backups/` (Replaced only).
     #[serde(default)]
     pub backup: Option<PathBuf>,
+    /// See [`FileChange::editable`].
+    #[serde(default)]
+    pub editable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

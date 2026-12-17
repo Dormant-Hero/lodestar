@@ -84,6 +84,7 @@ fn plan(req: &Request) -> Result<(Preview, Planned), Error> {
             new: Stamp { sha256: new_sha, size, mode, mtime: None },
             original,
             backup,
+            editable: c.editable,
         });
         planned.sources.push(c.source.clone());
     }
@@ -247,7 +248,7 @@ pub fn recover(store: &Store) -> Option<Reverted> {
 
 /// Forget an install whose game is gone (its journal and backups only; the game's folder is
 /// never touched).
-pub fn forget(store: &Store) -> std::io::Result<()> {
+fn forget(store: &Store) -> std::io::Result<()> {
     match std::fs::remove_dir_all(&store.dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),
@@ -296,7 +297,7 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
         match e.action {
             Action::Added => match here {
                 None => {}
-                Some(sha) if sha == e.new.sha256 => match std::fs::remove_file(&dest) {
+                Some(sha) if sha == e.new.sha256 || e.editable => match std::fs::remove_file(&dest) {
                     Ok(()) => out.removed.push(e.rel.clone()),
                     Err(err) => out.left.push((e.rel.clone(), Left::Failed(err.to_string()))),
                 },
@@ -306,7 +307,7 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
                 let Some(orig) = &e.original else { continue };
                 match here {
                     Some(sha) if sha == orig.sha256 => out.restored.push(e.rel.clone()),
-                    Some(ref sha) if *sha != e.new.sha256 => {
+                    Some(ref sha) if *sha != e.new.sha256 && !e.editable => {
                         out.left.push((e.rel.clone(), Left::Changed));
                         keep_backups.push(i);
                     }
@@ -384,7 +385,9 @@ pub fn check(store: &Store) -> Check {
         };
         let same_stats =
             m.file_type().is_file() && m.len() == e.new.size && e.new.mtime == Some((m.mtime(), m.mtime_nsec() as u32));
-        if !same_stats && (!m.file_type().is_file() || sha_file(&p).as_deref() != Some(e.new.sha256.as_str())) {
+        let changed = !m.file_type().is_file()
+            || (!same_stats && !e.editable && sha_file(&p).as_deref() != Some(e.new.sha256.as_str()));
+        if changed {
             different.push(e.rel.clone());
         }
     }

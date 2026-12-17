@@ -41,7 +41,11 @@ fn fixture() -> Fixture {
 
 impl Fixture {
     fn changes(&self) -> Vec<FileChange> {
-        let c = |rel: &str, src: &str| FileChange { rel: rel.into(), source: self.stage.join(src) };
+        let c = |rel: &str, src: &str| FileChange {
+            rel: rel.into(),
+            source: self.stage.join(src),
+            editable: rel.ends_with(".ini"),
+        };
         vec![
             c("dxgi.dll", "OptiScaler.dll"),
             c("OptiScaler.ini", "OptiScaler.ini"),
@@ -196,11 +200,12 @@ fn files_changed_since_are_left_alone_and_named() {
     // A game update replaced the game's xess again, and the player edited the INI.
     std::fs::write(f.bin.join("libxess.dll"), b"xess from a game update").unwrap();
     std::fs::write(f.bin.join("OptiScaler.ini"), b"[Upscalers]\nDx12Upscaler=xess\n").unwrap();
-    assert!(matches!(check(&f.store), Check::Changed { ref different, .. } if different.len() == 2));
+    assert_eq!(check(&f.store), Check::Changed { missing: vec![], different: vec!["libxess.dll".into()] });
     let r = revert(&f.store, &Faults::default()).unwrap();
     assert!(!r.clean());
-    assert!(r.left.contains(&(PathBuf::from("libxess.dll"), Left::Changed)));
-    assert!(r.left.contains(&(PathBuf::from("OptiScaler.ini"), Left::Changed)));
+    assert_eq!(r.left, [(PathBuf::from("libxess.dll"), Left::Changed)]);
+    // The settings file the player edited is ours to take out.
+    assert!(!f.bin.join("OptiScaler.ini").exists());
     assert_eq!(std::fs::read(f.bin.join("libxess.dll")).unwrap(), b"xess from a game update");
     assert!(!f.bin.join("dxgi.dll").exists(), "unchanged files are still removed");
     // The original that couldn't go back is kept for the player.
@@ -260,7 +265,7 @@ fn refused(f: &Fixture, target: &Path, changes: &[FileChange]) -> Error {
 #[test]
 fn paths_outside_the_game_folder_are_refused() {
     let f = fixture();
-    let one = |rel: &str| vec![FileChange { rel: rel.into(), source: f.stage.join("OptiScaler.dll") }];
+    let one = |rel: &str| vec![FileChange { rel: rel.into(), source: f.stage.join("OptiScaler.dll"), editable: false }];
     // A target outside the game's folder, or reached through `..`.
     assert!(matches!(refused(&f, &f.stage, &one("dxgi.dll")), Error::Folder(_)));
     assert!(matches!(refused(&f, &f.bin.join("../../Other"), &one("dxgi.dll")), Error::Folder(_)));
@@ -279,7 +284,7 @@ fn links_are_never_written_through() {
     std::fs::create_dir_all(&outside).unwrap();
     std::os::unix::fs::symlink(&outside, f.bin.join("plugins")).unwrap();
     std::os::unix::fs::symlink(outside.join("victim.dll"), f.bin.join("dxgi.dll")).unwrap();
-    let one = |rel: &str| vec![FileChange { rel: rel.into(), source: f.stage.join("OptiScaler.dll") }];
+    let one = |rel: &str| vec![FileChange { rel: rel.into(), source: f.stage.join("OptiScaler.dll"), editable: false }];
     assert!(matches!(refused(&f, &f.bin, &one("plugins/x.asi")), Error::Unsafe(..)));
     assert!(matches!(refused(&f, &f.bin, &one("dxgi.dll")), Error::Unsafe(..)));
     // A target folder that is a link.
@@ -291,7 +296,7 @@ fn links_are_never_written_through() {
 fn a_name_in_other_letters_is_a_conflict() {
     let f = fixture();
     std::fs::write(f.bin.join("DXGI.DLL"), b"another mod").unwrap();
-    let one = vec![FileChange { rel: "dxgi.dll".into(), source: f.stage.join("OptiScaler.dll") }];
+    let one = vec![FileChange { rel: "dxgi.dll".into(), source: f.stage.join("OptiScaler.dll"), editable: false }];
     let e = refused(&f, &f.bin, &one);
     assert!(e.to_string().contains("DXGI.DLL"), "{e}");
 }
@@ -304,7 +309,7 @@ fn a_prefix_windows_folder_is_refused() {
     std::fs::create_dir_all(&sys).unwrap();
     std::fs::write(tmp.path().join("a.dll"), b"x").unwrap();
     let store = Store::new(&tmp.path().join("data"), "m", "1");
-    let changes = vec![FileChange { rel: "dxgi.dll".into(), source: tmp.path().join("a.dll") }];
+    let changes = vec![FileChange { rel: "dxgi.dll".into(), source: tmp.path().join("a.dll"), editable: false }];
     let req = Request { target: &sys, game_root: &root, changes: &changes, meta: BTreeMap::new() };
     assert!(matches!(install(&store, &req, &AtomicBool::new(false), &Faults::default()), Err(Error::Folder(_))));
 }
@@ -314,7 +319,7 @@ fn a_broad_game_folder_is_refused() {
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(tmp.path().join("a.dll"), b"x").unwrap();
     let store = Store::new(&tmp.path().join("data"), "m", "1");
-    let changes = vec![FileChange { rel: "dxgi.dll".into(), source: tmp.path().join("a.dll") }];
+    let changes = vec![FileChange { rel: "dxgi.dll".into(), source: tmp.path().join("a.dll"), editable: false }];
     let req =
         Request { target: Path::new("/tmp"), game_root: Path::new("/tmp"), changes: &changes, meta: BTreeMap::new() };
     assert!(matches!(install(&store, &req, &AtomicBool::new(false), &Faults::default()), Err(Error::Folder(_))));
