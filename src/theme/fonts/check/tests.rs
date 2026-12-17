@@ -713,16 +713,22 @@ fn a_cff2_glyph_that_runs_too_much_program_is_refused() {
 }
 
 #[test]
-fn a_cff_font_or_glyph_whose_program_cannot_be_measured_is_refused() {
-    let check = |cff, glyphs| super::font(&FontData::from_owned(cff_opentype(*b"CFF ", cff, glyphs)));
+fn a_cff_font_whose_programs_cannot_be_measured_is_refused() {
+    let check = |cff| super::font(&FontData::from_owned(cff_opentype(*b"CFF ", cff, 1)));
     let endchar = [vec![14]];
-    assert!(check(cff_table(&[], &endchar, &[], &[]), 1).is_ok());
+    assert!(check(cff_table(&[], &endchar, &[], &[])).is_ok());
     // A Top DICT that names a character collection (ROS) but no Font DICTs: the reader draws
     // the glyphs with the Top DICT's Private DICT, but the meter can't open the font.
     let ros = cff_entry(&[391, 392, 0], &[12, 30]);
-    assert!(matches!(check(cff_table(&ros, &endchar, &[], &[]), 1), Err(Refused::TooComplex)));
-    // A second glyph with no program.
-    assert!(matches!(check(cff_table(&[], &endchar, &[], &[]), 2), Err(Refused::TooComplex)));
+    assert!(matches!(check(cff_table(&ros, &endchar, &[], &[])), Err(Refused::TooComplex)));
+}
+
+#[test]
+fn a_cff_glyph_with_no_program_is_left_out_alone() {
+    // The font counts two glyphs but has a program for the first only.
+    let font = counting_glyphs(cff_font(&[vec![14]], &[], &[]), 2);
+    assert!(!drawn(&font, 1));
+    assert_eq!(super::font(&FontData::from_owned(font)).expect("only that glyph is left out").outline_errors, 1);
 }
 
 #[test]

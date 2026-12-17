@@ -315,10 +315,14 @@ impl<'a> CffPrograms<'a> {
     }
 
     /// How many bytes of program drawing `glyph` runs, counted up to just past
-    /// `MAX_GLYPH_PROGRAM`: the program is run here without drawing, and stopped there. None if
-    /// its program, Private DICT, subroutines or variation data can't be found.
+    /// `MAX_GLYPH_PROGRAM`: the program is run here without drawing, and stopped there. 0 if the
+    /// font has no program for it (the reader can't draw it either). None if its program,
+    /// Private DICT, subroutines or variation data can't be found.
     fn run(&self, glyph: GlyphId) -> Option<usize> {
         let cff = &self.0;
+        if glyph.to_u32() >= cff.charstrings().count() {
+            return Some(0);
+        }
         let subfont = cff.subfont(cff.subfont_index(glyph).unwrap_or(0), &[]).ok()?;
         let subrs = match subfont.subrs_offset() {
             0 => Index::Empty,
