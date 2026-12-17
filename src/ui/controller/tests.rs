@@ -1719,6 +1719,53 @@ fn screen_settings_in_controller_general() {
     assert_eq!(st.screens.identify.as_ref().map(|i| i.screens.len()), Some(2));
 }
 
+#[test]
+fn choosing_the_screens_to_black_out_in_controller_mode() {
+    use crate::screens::Screen;
+    use crate::ui::controller::menu::Setting;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    st.screens.available = true;
+    st.screens.list = ["DP-2", "DP-3", "HDMI-A-1"]
+        .iter()
+        .enumerate()
+        .map(|(i, o)| Screen { output: o.to_string(), number: i as u32 + 1, index: Some(i), ..Default::default() })
+        .collect();
+    let rows = |st: &AppState| -> Vec<(String, Option<String>)> {
+        let items = ControllerUi::settings_items(st, 0);
+        let at = items.iter().position(|i| i.label == "Screens (KDE Plasma)").unwrap();
+        items[at..]
+            .iter()
+            .take_while(|i| i.label != "Identify screens")
+            .filter(|i| i.act.is_some())
+            .map(|i| (i.label.clone(), i.value.clone()))
+            .collect()
+    };
+    let labels = |st: &AppState| rows(st).into_iter().map(|r| r.0).collect::<Vec<_>>();
+    // Both switches off: no choice to make.
+    assert!(!labels(&st).contains(&"Screens to black out".to_string()));
+    ui.menu_act(&mut st, Act::Setting(Setting::BlackoutController), 0.0);
+    let value = |st: &AppState, l: &str| rows(st).into_iter().find(|r| r.0 == l).and_then(|r| r.1).unwrap();
+    assert_eq!(value(&st, "Screens to black out"), "All other screens");
+    assert!(!labels(&st).contains(&"3 · HDMI-A-1".to_string()), "no ticks under all");
+    // A: only the ones ticked, every screen ticked to start with.
+    ui.menu_act(&mut st, Act::Setting(Setting::BlackoutChosen), 0.0);
+    assert_eq!(value(&st, "Screens to black out"), "Only the ones ticked");
+    assert_eq!(value(&st, "3 · HDMI-A-1"), "On");
+    // A on the touchscreen's row: off, and saved.
+    ui.menu_act(&mut st, Act::Setting(Setting::BlackoutScreen(2)), 0.0);
+    assert_eq!(value(&st, "3 · HDMI-A-1"), "Off");
+    assert_eq!(value(&st, "2 · DP-3"), "On");
+    let saved = crate::config::Config::load(&st.paths).screens;
+    assert!(saved.blackout_chosen);
+    assert_eq!(saved.blackout_screens.iter().map(|r| r.output.as_str()).collect::<Vec<_>>(), ["DP-2", "DP-3"]);
+    // Back to all: the ticks hide but are kept.
+    ui.menu_act(&mut st, Act::Setting(Setting::BlackoutChosen), 0.0);
+    assert_eq!(value(&st, "Screens to black out"), "All other screens");
+    assert_eq!(crate::config::Config::load(&st.paths).screens.blackout_screens.len(), 2);
+}
+
 fn saves_setup() -> (tempfile::TempDir, AppState, ControllerUi) {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());

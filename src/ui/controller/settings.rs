@@ -304,6 +304,21 @@ impl ControllerUi {
             )
             .with_help("They go away as soon as another program is in front, and when the game ends."),
         );
+        if c.blackout_controller || c.blackout_playing {
+            v.push(
+                Item::value("Screens to black out", c.blackout_choice_label(), Act::Setting(Setting::BlackoutChosen))
+                    .with_help(if c.blackout_chosen {
+                        crate::screens::BLACKOUT_CHOSEN_HELP
+                    } else {
+                        "Or choose them one by one, to leave a screen as it is (a touchscreen, say)."
+                    }),
+            );
+            if c.blackout_chosen {
+                for (i, row) in c.blackout_rows(list).into_iter().enumerate().take(u8::MAX as usize) {
+                    v.push(Item::value(row.label, on(row.ticked), Act::Setting(Setting::BlackoutScreen(i as u8))));
+                }
+            }
+        }
         if !list.is_empty() {
             v.push(Item::action("Identify screens", Act::Setting(Setting::IdentifyScreens)));
         }
@@ -576,6 +591,16 @@ impl ControllerUi {
                 st.identify_screens();
                 return;
             }
+            Setting::BlackoutChosen | Setting::BlackoutScreen(_) => {
+                let (c, list) = (&mut st.config.screens, &st.screens.list);
+                match s {
+                    Setting::BlackoutScreen(i) => c.toggle_blackout_row(i as usize, list),
+                    _ => c.set_blackout_chosen(!c.blackout_chosen, list),
+                }
+                st.save_config();
+                self.refresh_settings(st);
+                return;
+            }
             Setting::ControllerScreen => {
                 let next = crate::screens::next_choice(&st.config.screens.controller, &st.screens.list);
                 st.config.screens.controller = next;
@@ -736,7 +761,11 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
         Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
         // Per theme / with the screen list: `apply_setting` does them.
-        Setting::GameBackground | Setting::ControllerScreen | Setting::IdentifyScreens => {}
+        Setting::GameBackground
+        | Setting::ControllerScreen
+        | Setting::IdentifyScreens
+        | Setting::BlackoutChosen
+        | Setting::BlackoutScreen(_) => {}
     }
 }
 
