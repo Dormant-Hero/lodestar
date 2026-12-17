@@ -517,6 +517,25 @@ fn each_step_of_the_check_keeps_to_the_time_limit() {
 }
 
 #[test]
+fn a_glyph_drawn_from_too_many_glyphs_is_refused() {
+    let parts = |times, levels| super::most_parts(&skrifa::FontRef::new(&nested(dot(1), times, levels)).unwrap());
+    assert_eq!(parts(2, 3), 15);
+    assert_eq!(parts(255, 1), super::MAX_GLYPH_PARTS);
+    let check = |times, levels| super::font(&FontData::from_owned(nested(dot(1), times, levels)));
+    assert!(check(255, 1).is_ok());
+    assert!(matches!(check(256, 1), Err(Refused::TooComplex)));
+    // The reader would read the last glyph's parts a trillion times; the count reads each once.
+    assert!(matches!(check(1024, 4), Err(Refused::TooComplex)));
+}
+
+#[test]
+fn a_glyph_made_of_itself_is_refused() {
+    let font = truetype(&[dot(1), made_of(1, 1)]);
+    assert_eq!(super::most_parts(&skrifa::FontRef::new(&font).unwrap()), u32::MAX);
+    assert!(matches!(super::font(&FontData::from_owned(font)), Err(Refused::TooComplex)));
+}
+
+#[test]
 fn a_glyph_too_big_to_draw_is_refused_before_it_is_drawn() {
     // A glyph of 65,535 points used once, then 64 times: about 4 million points, which the
     // reader refuses only after it has set aside about 40 MB for them.

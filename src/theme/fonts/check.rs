@@ -13,6 +13,7 @@ use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::pen::ControlBoundsPen;
 use skrifa::outline::{DrawSettings, Hinting, HintingInstance};
 use skrifa::raw::TableProvider;
+use skrifa::raw::tables::glyf::Glyph;
 use skrifa::{GlyphId, MetadataProvider};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -44,7 +45,8 @@ pub(super) enum Refused {
     Panicked,
     /// Checking it took longer than its `Budget`.
     TooSlow,
-    /// Drawing a glyph means setting aside more than `MAX_GLYPH_MEMORY`.
+    /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs or setting aside more
+    /// than `MAX_GLYPH_MEMORY`.
     TooComplex,
 }
 
@@ -78,6 +80,12 @@ const CHECK_TIME: Duration = Duration::from_millis(500);
 /// fonts after it wait for it.
 const GLYPH_TIME: Duration = Duration::from_micros(100);
 
+/// The most glyphs drawing one glyph may read: the glyph itself, its parts, their parts and so
+/// on, a glyph counted each time it is used. Real fonts read a few dozen at most. The reader
+/// limits only how deep parts nest, so a glyph of 1,024 parts that are each 1,024 parts, and so
+/// on, could keep it busy for days.
+const MAX_GLYPH_PARTS: u32 = 256;
+
 /// The most memory drawing one glyph may take. The reader sets it aside before it refuses a
 /// glyph of more than 65,535 points, so a glyph of many big parts could ask for more memory
 /// than the computer has and end Lodestar. A glyph of 65,535 points needs a few megabytes.
@@ -95,6 +103,9 @@ pub(super) fn font(data: &FontData) -> Result<Checked, Refused> {
 fn within(data: &FontData, time: Duration, per_glyph: Duration) -> Result<Checked, Refused> {
     let budget = Budget { start: thread_time(), time, per_glyph };
     let font = skrifa::FontRef::from_index(data.bytes(), data.index).map_err(|e| Refused::Unreadable(e.to_string()))?;
+    if most_parts(&font) > MAX_GLYPH_PARTS {
+        return Err(Refused::TooComplex);
+    }
     let (glyphs, outline_errors) = outline_every_glyph(&font, &budget)?;
     let laid_out = lay_out_sample(data, &font, &budget, glyphs)?;
     Ok(Checked { laid_out, glyphs, outline_errors })
@@ -191,6 +202,47 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
         }
     }
     Ok((glyphs, errors))
+}
+
+/// The most glyphs drawing any one glyph of a TrueType font reads (see `MAX_GLYPH_PARTS`), or
+/// `u32::MAX` if a glyph is a part of itself. Each glyph's parts are read once.
+fn most_parts(font: &skrifa::FontRef) -> u32 {
+    let (Ok(loca), Ok(glyf)) = (font.loca(None), font.glyf()) else { return 0 };
+    let parts = |g: u16| -> Vec<u16> {
+        match loca.get_glyf(GlyphId::from(g), &glyf) {
+            Ok(Some(Glyph::Composite(c))) => c.component_glyphs_and_flags().map(|(id, _)| id.to_u16()).collect(),
+            _ => Vec::new(),
+        }
+    };
+    // Glyphs read to draw each glyph so far; 0 while its parts are being counted.
+    let mut counts: Vec<Option<u32>> = vec![None; 1 << 16];
+    let mut most = 0;
+    for root in (0..=u16::MAX).take(loca.len()) {
+        if counts[usize::from(root)].is_some() {
+            continue;
+        }
+        counts[usize::from(root)] = Some(0);
+        let mut stack = vec![(root, parts(root).into_iter(), 1u32)];
+        while let Some((_, rest, sum)) = stack.last_mut() {
+            if let Some(part) = rest.next() {
+                match counts[usize::from(part)] {
+                    Some(0) => *sum = u32::MAX,
+                    Some(n) => *sum = sum.saturating_add(n),
+                    None => {
+                        counts[usize::from(part)] = Some(0);
+                        stack.push((part, parts(part).into_iter(), 1));
+                    }
+                }
+            } else if let Some((glyph, _, n)) = stack.pop() {
+                counts[usize::from(glyph)] = Some(n);
+                most = most.max(n);
+                if let Some((_, _, sum)) = stack.last_mut() {
+                    *sum = sum.saturating_add(n);
+                }
+            }
+        }
+    }
+    most
 }
 
 /// Whether a theme loads one of its font files.
