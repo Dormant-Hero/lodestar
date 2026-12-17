@@ -489,8 +489,9 @@ fn a_check_has_time_for_each_glyph_it_outlines() {
 
 #[test]
 fn a_font_of_many_glyphs_quick_to_draw_passes() {
-    // 60,000 glyphs of about 16 us each: about a second in all, twice the time a check may take
-    // besides its glyphs, and a sixth of the time it may take for each glyph.
+    // 60,000 glyphs of about 16 us each in the release profile: about a second in all, twice the
+    // time a check may take besides its glyphs, and a sixth of the time it may take for each
+    // glyph. Built without link-time optimisation they take about 50 us each, half that time.
     let font = FontData::from_owned(truetype(&vec![hinted_triangle(1); 60_000]));
     assert!(super::font(&font).is_ok());
 }
