@@ -15,6 +15,8 @@ pub struct SavesState {
     worker: Option<Worker>,
     /// Jobs sent and not finished.
     pub busy: bool,
+    /// Jobs sent in all (busy until the thread has done as many).
+    sent: u64,
     /// "Back up all games now": (done, of, the game now).
     pub progress: Option<(usize, usize, String)>,
     /// The game whose save folders and backups are open, and what was found (None while it looks).
@@ -57,6 +59,7 @@ impl AppState {
         }
         if let Some(w) = &self.saves.worker {
             w.send(ctx, job);
+            self.saves.sent += 1;
         }
         self.saves.busy = true;
     }
@@ -252,7 +255,9 @@ impl AppState {
 
     fn saves_done(&mut self, d: Done) {
         match d {
-            Done::Idle => {
+            // An earlier job's "idle" can arrive after a new one was sent.
+            Done::Idle(done) if done < self.saves.sent => {}
+            Done::Idle(_) => {
                 self.saves.busy = false;
                 self.saves.progress = None;
             }

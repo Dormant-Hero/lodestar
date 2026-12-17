@@ -1805,7 +1805,7 @@ fn restoring_a_backup_asks_first() {
     let c = ui.menus.last().unwrap();
     assert_eq!(c.kind, MenuKind::RestoreSaves(1));
     assert!(c.centred);
-    assert_eq!(c.title, format!("Restore the backup from {when}?"));
+    assert_eq!(c.title, format!("Restore the backup from {}?", crate::saves::store::when_in_text(1_800_000_000)));
     assert!(c.items[0].value.as_deref().unwrap().starts_with(crate::saves::RESTORE_NOTE));
     assert_eq!(c.selected_act(), Some(&Act::CloseMenu), "a double press doesn't restore");
     ui.menu_nav(&mut st, Nav::Accept, 0.0);

@@ -152,8 +152,8 @@ pub enum Done {
         meta: Meta,
     },
     Recovered(Recovered),
-    /// The job queue is empty.
-    Idle,
+    /// The job queue is empty, after this many jobs in all.
+    Idle(u64),
 }
 
 pub struct Worker {
@@ -171,14 +171,16 @@ impl Worker {
         let run = running.clone();
         let spawned = std::thread::Builder::new().name("save-backups".into()).spawn(move || {
             let mut list: Option<(PathBuf, Manifest)> = None;
+            let mut done = 0;
             while let Ok((ctx, job)) = jobs.recv() {
                 let send = |d: Done| {
                     let _ = out.send(d);
                     repaint();
                 };
                 do_job(&ctx, job, &mut list, &run, &send);
+                done += 1;
                 if jobs.is_empty() {
-                    send(Done::Idle);
+                    send(Done::Idle(done));
                 }
             }
         });
