@@ -579,6 +579,29 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_added_game_with_optiscaler_on_isnt_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        let id = st
+            .db
+            .add_manual(
+                "By hand",
+                LaunchSpec::Command { program: "true".into(), args: vec![], cwd: None, env: vec![] },
+                Default::default(),
+            )
+            .unwrap();
+        st.reload_library();
+        let journal = os::store(&st.paths.data_dir, id).journal_path();
+        std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
+        std::fs::write(&journal, "{}").unwrap();
+        st.remove_game(id);
+        assert!(st.library.get(id).is_some(), "kept while OptiScaler's record is there");
+        std::fs::remove_file(&journal).unwrap();
+        st.remove_game(id);
+        assert!(st.library.get(id).is_none());
+    }
+
+    #[test]
     fn play_anyway_lets_exactly_one_launch_through() {
         let tmp = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(tmp.path());

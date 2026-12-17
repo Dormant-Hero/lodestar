@@ -628,6 +628,14 @@ impl AppState {
         let Some(g) = self.library.get(id) else { return };
         let name = g.display_name().to_string();
         if g.source == Source::Manual {
+            // Its row is its only way back to OptiScaler's record: once gone, nothing in Lodestar
+            // could take OptiScaler out of the game's folder again.
+            if crate::optiscaler::has_record(&self.paths.data_dir, id) {
+                self.notify_error(format!(
+                    "Turn OptiScaler off for {name} first (on its OptiScaler page): Lodestar put files in its folder."
+                ));
+                return;
+            }
             crate::library::user::replace_game(&self.db, id, None);
             match self.db.delete(id) {
                 Ok(()) => self.reload_library(),
