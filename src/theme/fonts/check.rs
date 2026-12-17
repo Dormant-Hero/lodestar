@@ -49,7 +49,8 @@ pub(super) enum Refused {
     TooBig(f32),
     /// Checking it crashed.
     Panicked,
-    /// Checking it took longer than its `Budget`.
+    /// Checking it took longer than its `Budget`, or one glyph took longer than
+    /// `MAX_GLYPH_TIME`.
     TooSlow,
     /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs, running more than
     /// `MAX_GLYPH_PROGRAM` bytes of program or setting aside more than `MAX_GLYPH_MEMORY`.
@@ -85,6 +86,10 @@ const CHECK_TIME: Duration = Duration::from_millis(500);
 /// slower still checks them. A font slower than that is as slow for egui to draw, and the theme
 /// fonts after it wait for it.
 const GLYPH_TIME: Duration = Duration::from_micros(100);
+
+/// The most processor time outlining one glyph may take. Real fonts take well under a
+/// millisecond; egui would take as long on the UI thread at each new size of that glyph.
+const MAX_GLYPH_TIME: Duration = Duration::from_millis(50);
 
 /// The most glyphs drawing one glyph may read: the glyph itself, its parts, their parts and so
 /// on, a glyph counted each time it is used. Real fonts read a few dozen at most. The reader
@@ -131,9 +136,11 @@ struct Budget {
 }
 
 impl Budget {
-    /// Refuse the font if the check has taken more than its time for `glyphs` glyphs.
-    fn check(&self, glyphs: u32) -> Result<(), Refused> {
-        if thread_time() - self.start > self.time + self.per_glyph * glyphs { Err(Refused::TooSlow) } else { Ok(()) }
+    /// Refuse the font if the check has taken more than its time for `glyphs` glyphs. Returns
+    /// the thread's processor time.
+    fn check(&self, glyphs: u32) -> Result<Duration, Refused> {
+        let now = thread_time();
+        if now - self.start > self.time + self.per_glyph * glyphs { Err(Refused::TooSlow) } else { Ok(now) }
     }
 }
 
@@ -192,8 +199,8 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
     let programs = (outlines.format() == Some(OutlineGlyphFormat::Cff)).then(|| CffPrograms::new(font)).flatten();
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
+    let mut last = budget.check(0)?;
     for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
-        budget.check(glyphs)?;
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
         if programs.as_ref().is_some_and(|p| p.run(id) > MAX_GLYPH_PROGRAM) {
@@ -216,6 +223,11 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
         if !drawn {
             errors += 1;
         }
+        let now = budget.check(glyphs)?;
+        if now - last > MAX_GLYPH_TIME {
+            return Err(Refused::TooSlow);
+        }
+        last = now;
     }
     Ok((glyphs, errors))
 }

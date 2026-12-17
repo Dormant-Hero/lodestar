@@ -517,6 +517,16 @@ fn each_step_of_the_check_keeps_to_the_time_limit() {
 }
 
 #[test]
+fn one_glyph_slow_to_draw_refuses_its_font() {
+    // After 20,000 empty glyphs, a glyph of 40 parts that take 4-10 ms each to hint: 0.2-0.4 s,
+    // well within the time the check may take, but egui would take as long again each time it
+    // draws that glyph at a new size.
+    let mut glyphs = vec![vec![]; 20_000];
+    glyphs.extend([hinted_triangle(0), made_of(20_000, 40)]);
+    assert!(matches!(super::font(&FontData::from_owned(truetype(&glyphs))), Err(Refused::TooSlow)));
+}
+
+#[test]
 fn a_glyph_drawn_from_too_many_glyphs_is_refused() {
     let parts = |times, levels| super::most_parts(&skrifa::FontRef::new(&nested(dot(1), times, levels)).unwrap());
     assert_eq!(parts(2, 3), 15);
