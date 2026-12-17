@@ -347,7 +347,8 @@ mod tests {
         assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
         assert!(t.contains("const keep = !stale && !(gameSeen && !playing) && front === true;"), "{t}");
         // Lodestar being asked about the window in front: nothing changes until it answers.
-        assert!(t.contains("if (front === null && !stale) {"), "{t}");
+        assert!(t.contains("waiting = front === null && !stale;"), "{t}");
+        assert!(t.contains("    if (waiting) {\n        coverRules();\n    }"), "and looks again without one");
         assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");

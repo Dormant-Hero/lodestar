@@ -2,6 +2,7 @@
 // (screens/kwin.rs `cover_rules`, which puts the values before it: coverTitle, staleAfter).
 let lastBeat = Date.now();
 let stale = false;
+let waiting = false;
 function isCover(w) {
     return w.pid === me && w.caption.startsWith(coverTitle);
 }
@@ -28,8 +29,10 @@ function gameOn(c) {
 function coverRules() {
     const a = workspace.activeWindow;
     const front = a === null ? false : a.pid === me || verdict(a);
-    if (front === null && !stale) {
-        // Lodestar is being asked about the window in front: the answer looks again.
+    waiting = front === null && !stale;
+    if (waiting) {
+        // Lodestar is being asked about the window in front: the answer looks again, or the
+        // heartbeat once no answer came in time.
         return;
     }
     const playing = gameShown();
@@ -134,6 +137,9 @@ workspace.windowRemoved.connect(onRemoved);
 const heartbeat = new QTimer();
 heartbeat.interval = 1000;
 heartbeat.timeout.connect(function () {
+    if (waiting) {
+        coverRules();
+    }
     if (!stale && Date.now() - lastBeat > staleAfter && workspace.windowList().some(isCover)) {
         stale = true;
         coverRules();
