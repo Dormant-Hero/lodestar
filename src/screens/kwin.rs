@@ -100,15 +100,16 @@ pub fn place_script(pid: u32, output: &str) -> String {
     )
 }
 
-/// What the long-lived session script is told (loaded while a game Lodestar started runs with a
-/// screen to open on; loaded again when the game's processes change).
+/// What the long-lived session script is told: loaded while a game Lodestar started runs with a
+/// screen to open on or covers to look after, and in controller mode for its covers; loaded again
+/// only when one of these changes, never for the game's new processes (it asks about those,
+/// `feed.rs`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Session {
     /// Lodestar's pid.
     pub me: u32,
-    /// The game's processes (real and pid-namespace pids: XWayland windows of containerised games
-    /// carry those).
-    pub pids: Vec<u32>,
+    /// The game (None: controller mode's covers only).
+    pub game: Option<crate::model::GameId>,
     /// Steam's window class for the game (`steam_app_<id>`), when it is a Steam game.
     pub class: Option<String>,
     /// The screen (connector) its new windows are sent to.
@@ -117,6 +118,23 @@ pub struct Session {
     /// nor Lodestar is in front.
     pub covers: bool,
 }
+
+/// What a load of the session script starts from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Load {
+    /// The game's first load: its windows already there are placed too (later loads leave every
+    /// window where it is, so a window the player moved isn't moved back).
+    pub place_existing: bool,
+    /// The game's processes Lodestar found so far (`feed::Shared::known`).
+    pub known: Vec<u32>,
+    /// The game's windows being held to their screen: KWin's id, ms left, tries used
+    /// (`feed::Shared::settling`).
+    pub settled: Vec<(String, u64, u32)>,
+}
+
+/// How long the session script waits for Lodestar's answer about a process before it counts as
+/// not the game's.
+pub const ASK_FOR_MS: u64 = 2000;
 
 /// The title of Lodestar's covers (ui/screen_windows.rs); the session script knows them by it.
 pub const COVER_TITLE: &str = "Lodestar screen cover";
@@ -140,11 +158,14 @@ pub const STALE_AFTER_MS: u64 = 5000;
 pub const SETTLE_MS: u64 = 10_000;
 pub const SETTLE_TRIES: u32 = 2;
 
-/// The session script: every window KWin adds from now on that belongs to the game (its pid is
-/// one of the game's, or its class is the game's Steam class) is sent to the session's screen.
-/// Windows already there are left where they are, except those of `new_pids` (processes the last
-/// script didn't know yet), so a window the player moved isn't moved back when the script is
-/// loaded again.
+/// The session script: every window KWin adds from now on that belongs to the game is sent to
+/// the session's screen. A window is the game's when its class is the game's Steam class, or
+/// when Lodestar says its process is the game's: the script asks (`IsGame` over D-Bus,
+/// `feed.rs`) the first time it sees a window of a process it doesn't know, and places the
+/// window on the answer, a few milliseconds later. So the script stays loaded for the whole
+/// game however many processes it starts. Without an answer within [`ASK_FOR_MS`] (Lodestar
+/// gone) the process isn't the game's. At the game's first load its windows already there are
+/// placed too ([`Load::place_existing`]).
 ///
 /// The screen is the session's, fixed when the game was started: never the screen in front or
 /// under the mouse when the window opens. Sending a window there doesn't activate it (KWin's
@@ -155,22 +176,35 @@ pub const SETTLE_TRIES: u32 = 2;
 /// A game that puts itself on another screen right after (an SDL display index, a remembered
 /// position) is sent back, at most [`SETTLE_TRIES`] times within [`SETTLE_MS`] of being placed:
 /// enough for a game that moves once as it starts, never a tug of war, and a window the player
-/// moves later stays where they put it.
-pub fn session_script(s: &Session, new_pids: &[u32]) -> String {
-    let list = |p: &[u32]| p.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+/// moves later stays where they put it. The script tells Lodestar which windows it holds
+/// (`Settling`, by KWin's `internalId`), and a script loaded after it in that time (a setting
+/// changed) is told them ([`Load::settled`]) and keeps holding them.
+pub fn session_script(s: &Session, load: &Load) -> String {
+    let feed = if s.game.is_some() { super::feed::bus_name(s.me) } else { String::new() };
+    let known = load.known.iter().map(u32::to_string).collect::<Vec<_>>().join(", ");
+    let settled: serde_json::Map<String, serde_json::Value> =
+        load.settled.iter().map(|(id, left, tries)| (id.clone(), serde_json::json!([left, tries]))).collect();
     let mut out = format!(
         "const me = {me};\n\
-         const gamePids = [{pids}];\n\
-         const newPids = [{new}];\n\
          const gameClass = {class};\n\
          const target = {target};\n\
+         const feed = {feed};\n\
+         const feedPath = {path};\n\
+         const feedIface = {iface};\n\
+         const knownPids = [{known}];\n\
+         const placeExisting = {place};\n\
+         const settled = {settled};\n\
          const settleMs = {SETTLE_MS};\n\
-         const settleTries = {SETTLE_TRIES};\n",
+         const settleTries = {SETTLE_TRIES};\n\
+         const askFor = {ASK_FOR_MS};\n",
         me = s.me,
-        pids = list(&s.pids),
-        new = list(new_pids),
         class = js_str(s.class.as_deref().unwrap_or("")),
         target = js_str(s.output.as_deref().unwrap_or("")),
+        feed = js_str(&feed),
+        path = js_str(super::feed::PATH),
+        iface = js_str(super::feed::IFACE),
+        place = load.place_existing && s.game.is_some(),
+        settled = serde_json::Value::Object(settled),
     );
     out.push_str(SESSION_JS);
     if s.covers {
@@ -241,45 +275,79 @@ mod tests {
         assert_eq!(js_str("a\nb\\"), r#""a\nb\\""#);
     }
 
-    #[test]
-    fn session_script_moves_the_games_new_windows() {
-        let s = Session {
+    fn game() -> Session {
+        Session {
             me: 10,
-            pids: vec![200, 201],
+            game: Some(7),
             class: Some("steam_app_570".into()),
             output: Some("HDMI-A-1".into()),
             covers: false,
-        };
-        let t = session_script(&s, &[201]);
+        }
+    }
+
+    #[test]
+    fn session_script_moves_the_games_new_windows() {
+        let load = Load { place_existing: true, known: vec![200, 201], settled: vec![] };
+        let t = session_script(&game(), &load);
         assert!(t.contains("const me = 10;"), "{t}");
-        assert!(t.contains("const gamePids = [200, 201];"), "{t}");
-        assert!(t.contains("const newPids = [201];"), "{t}");
+        assert!(t.contains("const knownPids = [200, 201];"), "{t}");
+        assert!(t.contains("const placeExisting = true;"), "{t}");
         assert!(t.contains("const gameClass = \"steam_app_570\";"), "{t}");
         assert!(t.contains("const target = \"HDMI-A-1\";"), "{t}");
-        assert!(t.contains("workspace.windowAdded.connect(place);"), "{t}");
+        assert!(t.contains("const settled = {};"), "{t}");
+        assert!(t.contains("workspace.windowAdded.connect(function (w) {\n    fresh.add(w);\n    place(w);"), "{t}");
         // A game moving itself off the screen as it starts is sent back, a few times at most.
         assert!(t.contains("const settleMs = 10000;"), "{t}");
         assert!(t.contains("const settleTries = 2;"), "{t}");
         assert!(t.contains("if (Date.now() - s.at > settleMs || s.tries >= settleTries)"), "{t}");
-        assert!(t.contains("settling.set(w, { at: Date.now(), tries: 0 });"), "{t}");
-        assert!(t.contains("if (newPids.includes(w.pid))"), "only new processes' windows already there");
-        assert!(t.contains("w.pid !== me &&"), "never Lodestar's own windows");
+        assert!(t.contains("if (w.pid === me) {\n        return false;"), "never Lodestar's own windows");
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
-        let none = session_script(&Session { me: 10, ..Default::default() }, &[]);
+        let none = session_script(&Session { me: 10, ..Default::default() }, &load);
         assert!(none.contains("const gameClass = \"\";") && none.contains("const target = \"\";"), "{none}");
-        assert!(none.contains("const gamePids = [];") && none.contains("const newPids = [];"), "{none}");
+        assert!(none.contains("const feed = \"\";"), "no game: nothing to ask");
+        assert!(none.contains("const placeExisting = false;"), "{none}");
         assert!(!t.contains("coverRules") && !none.contains("coverRules"), "no covers, no rules");
     }
 
     #[test]
+    fn the_script_asks_lodestar_about_new_processes_instead_of_being_loaded_again() {
+        let t = session_script(&game(), &Load::default());
+        assert!(t.contains("const feed = \"io.github.Dormant_Hero.Lodestar.Screens.p10\";"), "{t}");
+        assert!(t.contains("const feedPath = \"/io/github/Dormant_Hero/Lodestar/Screens\";"), "{t}");
+        assert!(t.contains("const feedIface = \"io.github.Dormant_Hero.Lodestar.Screens\";"), "{t}");
+        assert!(t.contains("callDBus(feed, feedPath, feedIface, \"IsGame\", String(pid), function (yes) {"), "{t}");
+        assert!(t.contains("const askFor = 2000;"), "{t}");
+        assert!(t.contains("if (Date.now() - since > askFor) {"), "{t}");
+        // A window whose process is being asked about is placed on the answer.
+        assert!(t.contains("if (v === null) {\n        return;"), "{t}");
+        assert!(t.contains(
+            "for (const w of workspace.windowList()) {\n        if (w.pid === pid) {\n            place(w);"
+        ));
+    }
+
+    #[test]
+    fn a_script_loaded_again_keeps_holding_the_windows_the_last_one_held() {
+        let load = Load { place_existing: false, known: vec![], settled: vec![("{ab-12}".into(), 9000, 1)] };
+        let t = session_script(&game(), &load);
+        assert!(t.contains("const settled = {\"{ab-12}\":[9000,1]};"), "{t}");
+        assert!(t.contains("const placeExisting = false;"), "{t}");
+        assert!(t.contains("const was = settled[String(w.internalId)];"), "{t}");
+        assert!(t.contains("hold(w, Date.now() - (settleMs - was[0]), was[1]);"), "{t}");
+        // Lodestar is told what is held.
+        assert!(t.contains("callDBus(feed, feedPath, feedIface, \"Settling\", String(w.internalId), String(tries));"));
+        // An id can't break out of its quotes.
+        let odd = Load { settled: vec![("\"};x();{\"".into(), 1, 0)], ..Load::default() };
+        assert!(session_script(&game(), &odd).contains(r#"const settled = {"\"};x();{\"":[1,0]};"#));
+    }
+
+    #[test]
     fn with_covers_the_script_hides_them_when_others_are_in_front() {
-        let s = Session { me: 10, pids: vec![200], covers: true, ..Default::default() };
-        let t = session_script(&s, &[]);
+        let s = Session { me: 10, game: Some(7), covers: true, ..Default::default() };
+        let t = session_script(&s, &Load::default());
         assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
-        assert!(
-            t.contains("const keep = !stale && !(gameSeen && !playing) && a !== null && (a.pid === me || isGame(a));"),
-            "{t}"
-        );
+        assert!(t.contains("const keep = !stale && !(gameSeen && !playing) && front === true;"), "{t}");
+        // Lodestar being asked about the window in front: nothing changes until it answers.
+        assert!(t.contains("if (front === null && !stale) {"), "{t}");
         assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");
@@ -291,9 +359,10 @@ mod tests {
 
     #[test]
     fn a_screen_with_a_game_window_is_never_covered() {
-        let t = session_script(&Session { me: 10, pids: vec![200], covers: true, ..Default::default() }, &[]);
+        let t =
+            session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
         // Any shown window of the game on the cover's screen, in front or not.
-        assert!(t.contains("if (isGame(g) && shown(g) && sameScreen(g, c))"), "{t}");
+        assert!(t.contains("if (shown(g) && sameScreen(g, c) && isGame(g))"), "{t}");
         assert!(t.contains("|| gameOn(w);"), "{t}");
         // Looked at again when a game window moves to another screen or is minimised.
         assert!(t.contains("w.outputChanged.connect(coverRules);"), "{t}");
@@ -305,7 +374,8 @@ mod tests {
 
     #[test]
     fn the_covers_go_as_soon_as_the_game_has_no_window_on_screen() {
-        let t = session_script(&Session { me: 10, pids: vec![200], covers: true, ..Default::default() }, &[]);
+        let t =
+            session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
         assert!(t.contains("let gameSeen = gameShown();"), "{t}");
         assert!(t.contains("gameSeen = gameSeen || playing;"), "{t}");
         assert!(t.contains("!(gameSeen && !playing)"), "{t}");
@@ -320,7 +390,7 @@ mod tests {
         assert_eq!(cover_title("DP-3", None), "Lodestar screen cover DP-3");
         assert_eq!(cover_title("DP-3", Some(12)), "Lodestar screen cover DP-3 · 12");
         assert!(cover_title("DP-3", Some(12)).starts_with(COVER_TITLE), "still known as a cover");
-        let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &[]);
+        let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &Load::default());
         assert!(t.contains("const staleAfter = 5000;"), "{t}");
         assert!(t.contains("w.captionChanged.connect(beat);"), "{t}");
         assert!(t.contains("const heartbeat = new QTimer();"), "{t}");
@@ -334,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_cover_made_active_hands_the_focus_back() {
-        let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &[]);
+        let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &Load::default());
         // Activated as it maps or by a click: the window in front before gets it back at once.
         assert!(t.contains("if (a !== null && isCover(a)) {"), "{t}");
         assert!(t.contains("workspace.activeWindow = b;"), "{t}");

@@ -13,13 +13,13 @@ function shown(w) {
 }
 function gameShown() {
     return workspace.windowList().some(function (g) {
-        return isGame(g) && shown(g);
+        return shown(g) && isGame(g);
     });
 }
 let gameSeen = gameShown();
 function gameOn(c) {
     for (const g of workspace.windowList()) {
-        if (isGame(g) && shown(g) && sameScreen(g, c)) {
+        if (shown(g) && sameScreen(g, c) && isGame(g)) {
             return true;
         }
     }
@@ -27,9 +27,14 @@ function gameOn(c) {
 }
 function coverRules() {
     const a = workspace.activeWindow;
+    const front = a === null ? false : a.pid === me || verdict(a);
+    if (front === null && !stale) {
+        // Lodestar is being asked about the window in front: the answer looks again.
+        return;
+    }
     const playing = gameShown();
     gameSeen = gameSeen || playing;
-    const keep = !stale && !(gameSeen && !playing) && a !== null && (a.pid === me || isGame(a));
+    const keep = !stale && !(gameSeen && !playing) && front === true;
     for (const w of workspace.windowList()) {
         if (!isCover(w)) {
             continue;
@@ -51,7 +56,7 @@ function candidates() {
         out.push(last);
     }
     for (const w of list) {
-        if (isGame(w) && shown(w) && !out.includes(w)) {
+        if (shown(w) && isGame(w) && !out.includes(w)) {
             out.push(w);
         }
     }
@@ -88,6 +93,7 @@ function onRemoved(w) {
     if (w === last) {
         last = null;
     }
+    adopted.delete(w);
     coverRules();
 }
 function beat() {
@@ -97,12 +103,15 @@ function beat() {
         coverRules();
     }
 }
+// The game's windows moving to another screen or being minimised look again.
+const adopted = new Set();
 function watch(w) {
     if (isCover(w)) {
         w.captionChanged.connect(beat);
         w.outputChanged.connect(coverRules);
         beat();
-    } else if (isGame(w)) {
+    } else if (!adopted.has(w) && w.normalWindow && isGame(w)) {
+        adopted.add(w);
         w.outputChanged.connect(coverRules);
         w.minimizedChanged.connect(coverRules);
     }
@@ -110,6 +119,14 @@ function watch(w) {
 for (const w of workspace.windowList()) {
     watch(w);
 }
+answerHooks.push(function () {
+    for (const w of workspace.windowList()) {
+        if (!isCover(w)) {
+            watch(w);
+        }
+    }
+    coverRules();
+});
 workspace.windowActivated.connect(onActivated);
 workspace.windowAdded.connect(watch);
 workspace.windowAdded.connect(coverRules);

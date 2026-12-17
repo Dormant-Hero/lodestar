@@ -23,6 +23,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod covers;
+pub mod feed;
 pub mod kwin;
 pub mod list;
 pub mod session;

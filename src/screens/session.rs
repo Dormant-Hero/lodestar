@@ -1,7 +1,8 @@
 //! The long-lived KWin script (`kwin::session_script`) is loaded, replaced and unloaded on a
 //! thread of its own, so the UI never waits for D-Bus. Only the latest wish counts; a new script
 //! is loaded before the one it replaces is unloaded, so the rules never lapse in between.
-//! Dropping the worker, or `finish`, unloads whatever is loaded.
+//! Dropping the worker, or `finish`, unloads whatever is loaded. The real worker's thread also
+//! serves Lodestar's answers to the script (`feed.rs`), from before the first script is loaded.
 
 use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
@@ -17,10 +18,17 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// The real worker: KWin over D-Bus; `wake` is called after each change.
-    pub fn start(wake: impl Fn() + Send + 'static) -> Option<Worker> {
+    /// The real worker: KWin over D-Bus, answering the script from `feed`; `wake` is called
+    /// after each change.
+    pub fn start(feed: super::feed::Handle, wake: impl Fn() + Send + 'static) -> Option<Worker> {
         use crate::launch::winhide_wayland::{load_kwin_script, unload_kwin_script};
-        Worker::start_with(move |s| load_kwin_script("screens", s), unload_kwin_script, wake)
+        let served = std::cell::OnceCell::new();
+        let load = move |s: &str| {
+            // On the worker's thread, before the first script that may ask.
+            served.get_or_init(|| super::feed::Feed::start(feed.clone()));
+            load_kwin_script("screens", s)
+        };
+        Worker::start_with(load, unload_kwin_script, wake)
     }
 
     /// With the given load / unload calls (tests).
@@ -73,6 +81,12 @@ impl Worker {
         if let Some(tx) = &self.tx {
             let _ = tx.send((self.asked, script));
         }
+        self.asked
+    }
+
+    /// The number of the last `set`.
+    #[cfg(test)]
+    pub fn asked(&self) -> u64 {
         self.asked
     }
 

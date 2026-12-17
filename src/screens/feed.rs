@@ -1,0 +1,208 @@
+//! Lodestar's answers to the session script (`kwin::session_script`) over D-Bus, so one script
+//! can stay loaded for the whole game: KWin scripts can't look at processes, and a script loaded
+//! again for every new process of a starting game forgot what it was doing.
+//!
+//! * `IsGame(pid)`: whether a window's process is the running game's. The script asks when a
+//!   window of a process it doesn't know yet opens, and places the window on the answer.
+//! * `Settling(window, tries)`: a window of the game the script placed is being held to its
+//!   screen for a few seconds (`kwin::SETTLE_MS`). If the script is loaded again in that time (a
+//!   setting changed), the next one is told and keeps holding it ([`Shared::settling`]).
+//!
+//! Answered on a session-bus connection of Lodestar's own under a name with its pid
+//! ([`bus_name`]), from zbus's threads: a stuck UI thread doesn't stop the answers (the covers'
+//! own sign of life is their titles). Numbers come as text: a script's numbers can reach D-Bus
+//! as integers or doubles.
+
+use crate::model::GameId;
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub const PATH: &str = "/io/github/Dormant_Hero/Lodestar/Screens";
+pub const IFACE: &str = "io.github.Dormant_Hero.Lodestar.Screens";
+
+/// The bus name Lodestar (process `pid`) answers under.
+pub fn bus_name(pid: u32) -> String {
+    format!("{IFACE}.p{pid}")
+}
+
+/// A lookup this recent answers "no" without looking again (a script loaded asks about every
+/// window's process at once).
+const FRESH: Duration = Duration::from_millis(50);
+
+/// What the answers are given from. The UI thread sets the game; the answers fill the rest.
+#[derive(Debug, Default)]
+pub struct Shared {
+    /// The running game and its Steam app id, while the session script may ask.
+    game: Option<(GameId, Option<u32>)>,
+    /// Its windows' processes as last looked up, and when.
+    looked: Option<(Instant, Vec<u32>)>,
+    /// The game's windows being held to their screen: KWin's id for each, since when, and how
+    /// often it was sent back.
+    settling: HashMap<String, (Instant, u32)>,
+}
+
+pub type Handle = Arc<Mutex<Shared>>;
+
+impl Shared {
+    /// The running game (None: none); a new one starts with nothing known.
+    pub fn set_game(&mut self, game: Option<(GameId, Option<u32>)>) {
+        if self.game != game {
+            *self = Shared { game, ..Default::default() };
+        }
+    }
+
+    /// The game's windows' processes found so far.
+    pub fn known(&self) -> Vec<u32> {
+        self.looked.as_ref().map(|(_, p)| p.clone()).unwrap_or_default()
+    }
+
+    /// The windows still held at `now`: KWin's id, the time left (ms) and the tries used.
+    pub fn settling(&mut self, now: Instant) -> Vec<(String, u64, u32)> {
+        let all = Duration::from_millis(super::kwin::SETTLE_MS);
+        self.settling.retain(|_, (at, _)| now.saturating_duration_since(*at) < all);
+        let mut out: Vec<(String, u64, u32)> = self
+            .settling
+            .iter()
+            .map(|(id, (at, tries))| {
+                let left = all.saturating_sub(now.saturating_duration_since(*at));
+                (id.clone(), left.as_millis() as u64, *tries)
+            })
+            .collect();
+        out.sort();
+        out
+    }
+}
+
+struct Answers {
+    shared: Handle,
+    proc_root: PathBuf,
+}
+
+#[zbus::interface(name = "io.github.Dormant_Hero.Lodestar.Screens")]
+impl Answers {
+    /// Whether process `pid` is the running game's (`launch::game_pids`).
+    fn is_game(&self, pid: &str) -> bool {
+        let Ok(pid) = pid.trim().parse::<f64>().map(|p| p as u32) else { return false };
+        let Some((id, appid)) = self.shared.lock().game else { return false };
+        if let Some((at, pids)) = &self.shared.lock().looked {
+            if pids.contains(&pid) {
+                return true;
+            }
+            if at.elapsed() < FRESH {
+                return false;
+            }
+        }
+        let pids = crate::launch::game_pids::game_pids(&self.proc_root, id, appid);
+        let yes = pids.contains(&pid);
+        let mut s = self.shared.lock();
+        if s.game == Some((id, appid)) {
+            s.looked = Some((Instant::now(), pids));
+        }
+        yes
+    }
+
+    /// Window `window` (KWin's id) of the game is held to its screen, sent back `tries` times.
+    fn settling(&self, window: &str, tries: &str) {
+        let tries = tries.trim().parse::<f64>().map_or(0, |t| t as u32);
+        let mut s = self.shared.lock();
+        if s.game.is_some() && !window.is_empty() && (s.settling.len() < 256 || s.settling.contains_key(window)) {
+            s.settling.entry(window.to_string()).or_insert((Instant::now(), 0)).1 = tries;
+        }
+    }
+}
+
+/// The connection the answers are served on; dropping it stops them.
+pub struct Feed {
+    _conn: zbus::blocking::Connection,
+}
+
+impl Feed {
+    /// Answer on the session bus under [`bus_name`] (None when that fails). Never in tests.
+    pub fn start(shared: Handle) -> Option<Feed> {
+        if cfg!(test) {
+            return None;
+        }
+        let builder = zbus::blocking::connection::Builder::session().ok()?;
+        Feed::start_on(builder, shared, "/proc".into(), &bus_name(std::process::id()))
+            .inspect_err(|e| log::warn!("screens: no answers for KWin's script on D-Bus ({e})"))
+            .ok()
+    }
+
+    /// On the bus `builder` connects to, with processes from `proc_root` (tests).
+    pub(crate) fn start_on(
+        builder: zbus::blocking::connection::Builder<'static>,
+        shared: Handle,
+        proc_root: PathBuf,
+        name: &str,
+    ) -> zbus::Result<Feed> {
+        let conn = builder.name(name.to_string())?.serve_at(PATH, Answers { shared, proc_root })?.build()?;
+        Ok(Feed { _conn: conn })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_windows_held_are_kept_for_their_time_only() {
+        let mut s = Shared::default();
+        s.set_game(Some((7, None)));
+        let t = Instant::now();
+        s.settling.insert("{a}".into(), (t, 1));
+        s.settling.insert("{b}".into(), (t + Duration::from_secs(4), 0));
+        let at = t + Duration::from_secs(6);
+        assert_eq!(s.settling(at), [("{a}".to_string(), 4000, 1), ("{b}".to_string(), 8000, 0)]);
+        assert_eq!(s.settling(t + Duration::from_secs(12)), [("{b}".to_string(), 2000, 0)]);
+        // Another game: nothing known.
+        s.set_game(Some((8, None)));
+        assert!(s.settling(t).is_empty() && s.known().is_empty());
+    }
+
+    #[test]
+    fn the_script_gets_its_answers_over_d_bus() {
+        use crate::procfs::fake::{self, P};
+        let Some(bus) = crate::test_support::PrivateBus::start() else {
+            eprintln!("dbus-daemon not available; skipping");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        const F: i32 = 4_300_000;
+        let tag = format!("{}={}-7-1700000000000000000", crate::launch::track::TAG_VAR, F + 99);
+        fake::boot(root, 1_700_000_000);
+        fake::add(root, P::new(F + 1, 10, &["/g/launcher"]).env(&[&tag]));
+        fake::add(root, P::new(F + 2, 11, &["/g/game.exe"]).parent(F + 1, F + 1, F + 1));
+        fake::add(root, P::new(F + 3, 12, &["/usr/bin/kate"]));
+        let shared = Handle::default();
+        let builder = zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap();
+        let name = bus_name(4242);
+        let _feed = Feed::start_on(builder, shared.clone(), root.to_path_buf(), &name).unwrap();
+        let conn = zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap().build().unwrap();
+        let proxy = zbus::blocking::Proxy::new(&conn, name.as_str(), PATH, IFACE).unwrap();
+        let is_game = |pid: &str| -> bool { proxy.call("IsGame", &(pid,)).unwrap() };
+        // No game running: nothing is.
+        assert!(!is_game(&(F + 1).to_string()));
+        shared.lock().set_game(Some((7, None)));
+        assert!(is_game(&(F + 2).to_string()), "a child of the tagged launcher");
+        // As a script's number may come (a double): still the same process.
+        assert!(is_game(&format!("{}.0", F + 1)));
+        assert!(!is_game(&(F + 3).to_string()), "the player's own program");
+        assert!(!is_game("not a pid"));
+        // A process that starts later is found when asked about (the last lookup is too old).
+        std::thread::sleep(FRESH * 2);
+        fake::add(root, P::new(F + 4, 13, &["/g/helper.exe"]).parent(F + 2, F + 1, F + 1));
+        assert!(is_game(&(F + 4).to_string()));
+        assert_eq!(shared.lock().known().len(), 3, "{:?}", shared.lock().known());
+        // The windows held to their screen.
+        let () = proxy.call("Settling", &("{w-1}", "0")).unwrap();
+        let () = proxy.call("Settling", &("{w-1}", "1")).unwrap();
+        let held = shared.lock().settling(Instant::now());
+        assert_eq!(held.len(), 1);
+        assert_eq!((held[0].0.as_str(), held[0].2), ("{w-1}", 1));
+        assert!(held[0].1 > 9000, "{held:?}");
+    }
+}
