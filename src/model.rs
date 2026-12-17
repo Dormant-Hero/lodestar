@@ -1446,6 +1446,18 @@ pub fn format_last_played(ts: Option<i64>) -> String {
     }
 }
 
+/// (year, month 1-12, day 1-31) -> days since 1970-01-01; the inverse of [`civil_from_days`].
+#[cfg(test)]
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Days since 1970-01-01 -> (year, month 1-12, day 1-31). Howard Hinnant's algorithm.
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
@@ -1476,6 +1488,10 @@ mod tests {
     fn civil() {
         assert_eq!(civil_from_days(0), (1970, 1, 1));
         assert_eq!(civil_from_days(20_000), (2024, 10, 4));
+        for day in [-800_000, -1, 0, 59, 60, 20_000, 20_804, 2_000_000] {
+            let (y, m, d) = civil_from_days(day);
+            assert_eq!(days_from_civil(y, m, d), day);
+        }
     }
 
     #[test]

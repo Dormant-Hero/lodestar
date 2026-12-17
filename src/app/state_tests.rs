@@ -267,6 +267,7 @@ fn play_sessions_are_kept_with_how_they_ended() {
     let generation = st.history.generation;
     st.reload_library();
     assert!(st.history.generation > generation);
+    assert_eq!(st.history.of_game(long), kept(&st, long).as_slice());
 }
 
 #[test]
