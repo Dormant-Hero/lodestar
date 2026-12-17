@@ -795,6 +795,20 @@ fn a_cff_glyph_with_no_program_is_left_out_alone() {
 }
 
 #[test]
+fn a_cff_glyph_whose_program_cannot_be_read_is_left_out_alone() {
+    // Three programs whose middle two offsets are swapped, so the second program ends before
+    // it starts.
+    let programs = vec![vec![14]; 3];
+    let mut font = cff_font(&programs, &[], &[]);
+    let index = cff_index(&programs);
+    let at = font.windows(index.len()).position(|w| w == index).unwrap();
+    font[at + 7..at + 15].copy_from_slice(&[0, 0, 0, 3, 0, 0, 0, 2]);
+    assert!(drawn(&font, 0) && drawn(&font, 2));
+    assert!(!drawn(&font, 1));
+    assert_eq!(super::font(&FontData::from_owned(font)).expect("only that glyph is left out").outline_errors, 1);
+}
+
+#[test]
 fn a_cff_glyph_with_an_accent_runs_the_programs_of_both() {
     // Glyphs 34 and 35 ('A' and 'B' in the standard character set) draw `lines` lines, 3 bytes
     // each; glyph 36 draws 'A' with 'B' as its accent.

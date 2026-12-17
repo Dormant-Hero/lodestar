@@ -317,19 +317,17 @@ impl<'a> CffPrograms<'a> {
 
     /// How many bytes of program drawing `glyph` runs, counted up to just past
     /// `MAX_GLYPH_PROGRAM`: the program is run here without drawing, and stopped there. 0 if the
-    /// font has no program for it (the reader can't draw it either). None if its program,
-    /// Private DICT, subroutines or variation data can't be found.
+    /// font's program for it can't be read: the reader reads it from the same place before it
+    /// runs anything, so it can't draw the glyph either. None if its Private DICT, subroutines or
+    /// variation data can't be found.
     fn run(&self, glyph: GlyphId) -> Option<usize> {
         let cff = &self.0;
-        if glyph.to_u32() >= cff.charstrings().count() {
-            return Some(0);
-        }
+        let Ok(program) = cff.charstrings().get(glyph.to_u32() as usize) else { return Some(0) };
         let subfont = cff.subfont(cff.subfont_index(glyph).unwrap_or(0), &[]).ok()?;
         let subrs = match subfont.subrs_offset() {
             0 => Index::Empty,
             at => Index::new(cff.data().get(at as usize..)?, cff.version() == 2).ok()?,
         };
-        let program = cff.charstrings().get(glyph.to_u32() as usize).ok()?;
         let blend =
             cff.var_store().map(|store| BlendState::new(store.clone(), &[], subfont.vs_index())).transpose().ok()?;
         let metered = Metered { cff: (cff.data(), cff.charstrings(), cff.global_subrs(), &subrs), run: Cell::new(0) };
