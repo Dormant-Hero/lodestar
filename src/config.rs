@@ -553,6 +553,10 @@ pub struct Config {
     /// The release the user chose to skip ("Skip this version"): automatic checks don't announce
     /// it; a newer one is announced again.
     pub skipped_update: Option<String>,
+    /// Settings → General → Troubleshooting (logs.rs). Left out of config.toml while it holds
+    /// nothing.
+    #[serde(skip_serializing_if = "TroubleshootingConfig::is_default")]
+    pub troubleshooting: TroubleshootingConfig,
     /// The first start's welcome step (a SteamGridDB key for artwork, welcome_app.rs) still waits
     /// for an answer. Only a fresh install sets it (`Config::load` without a config file), so
     /// configs from before it existed never show the step.
@@ -590,6 +594,37 @@ pub struct Config {
     /// (secrets.rs), for Settings to ask for until they are typed again. Names only.
     #[serde(skip_serializing_if = "crate::secrets::KeysLost::is_empty")]
     pub keys_lost: crate::secrets::KeysLost,
+}
+
+/// Settings → General → Troubleshooting: detailed logging (logs.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TroubleshootingConfig {
+    /// Detailed logging is on until this time (unix seconds); it switches itself off then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detailed_logging_until: Option<i64>,
+}
+
+impl TroubleshootingConfig {
+    pub fn is_default(&self) -> bool {
+        *self == TroubleshootingConfig::default()
+    }
+    /// Is detailed logging on at `now`?
+    pub fn detailed_on(&self, now: i64) -> bool {
+        self.detailed_logging_until.is_some_and(|t| t > now)
+    }
+    /// Switch detailed logging on (for [`crate::logs::DETAILED_DAYS`] from `now`) or off.
+    pub fn set_detailed(&mut self, on: bool, now: i64) {
+        self.detailed_logging_until = on.then(|| now + crate::logs::DETAILED_DAYS * 86_400);
+    }
+    /// Forget a time that has passed (at start), so config.toml goes back to saying nothing.
+    pub fn expire(&mut self, now: i64) -> bool {
+        let gone = self.detailed_logging_until.is_some_and(|t| t <= now);
+        if gone {
+            self.detailed_logging_until = None;
+        }
+        gone
+    }
 }
 
 /// Achievements (achievements/mod.rs). Keys are kept like the other secrets (secrets.rs), never
@@ -941,6 +976,7 @@ impl Default for Config {
             save_backups: Default::default(),
             check_updates: true,
             skipped_update: None,
+            troubleshooting: TroubleshootingConfig::default(),
             welcome_pending: false,
             keys_in_keyring: Default::default(),
             keys_cleared: Default::default(),

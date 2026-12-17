@@ -152,6 +152,10 @@ pub enum Act {
     /// Settings → Lodestar → Go back to <version>: the version the last update replaced goes
     /// back in place.
     GoBack,
+    /// Settings → Lodestar → Detailed logging (logs_app.rs): on for a week, or off.
+    DetailedLogging,
+    /// Settings → Lodestar → Save logs: one file in Downloads for a bug report.
+    SaveLogs,
     /// A text block of a reading page (About): selectable so ↑ / ↓ scroll, does nothing.
     Read,
     /// Copy this text to the clipboard (an install command).

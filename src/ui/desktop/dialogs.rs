@@ -1146,10 +1146,11 @@ fn remove_dialog(ctx: &egui::Context, st: &mut AppState, id: GameId, pal: &Pal, 
 }
 
 /// (keep it open, Credits clicked, the update line clicked).
-fn about_dialog(ctx: &egui::Context, st: &AppState, pal: &Pal, fam: &egui::FontFamily) -> (bool, bool, bool) {
+fn about_dialog(ctx: &egui::Context, st: &mut AppState, pal: &Pal, fam: &egui::FontFamily) -> (bool, bool, bool) {
     let mut keep = true;
     let mut credits = false;
     let mut update = false;
+    let mut logs = false;
     let (_, close) = modal(ctx, "ls_about_dlg", pal, 400.0, |ui| {
         ui.vertical_centered(|ui| {
             ui.label(RichText::new("Lodestar").family(fam.clone()).size(26.0).strong().color(pal.text));
@@ -1171,16 +1172,39 @@ fn about_dialog(ctx: &egui::Context, st: &AppState, pal: &Pal, fam: &egui::FontF
             );
             ui.label(RichText::new(format!("Config: {}", st.paths.config_file().display())).size(11.5).color(pal.dim));
             ui.label(RichText::new(format!("Library: {}", st.paths.db_file().display())).size(11.5).color(pal.dim));
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Having a problem? Save logs… makes one file for your bug report, with keys and private details hidden.")
+                    .size(11.5)
+                    .color(pal.dim),
+            );
+            super::settings::saved_line(ui, st, pal);
         });
+        let saving = st.logs.saving();
         let f = footer(ui, pal, Buttons::default().cancel("Close"), |ui| {
             if plain_button(ui, "Credits").on_hover_text("Thanks, data sources and open-source licences").clicked() {
                 credits = true;
+            }
+            let label = if saving { "Saving…" } else { "Save logs…" };
+            if ui
+                .add_enabled(!saving, egui::Button::new(label).min_size(vec2(80.0, 30.0)))
+                .on_hover_text(format!(
+                    "One text file for a bug report. {} {}",
+                    crate::logs::report::WHAT_IS_IN_IT,
+                    crate::logs::report::WHAT_IS_LEFT_OUT
+                ))
+                .clicked()
+            {
+                logs = true;
             }
         });
         if f.cancel {
             keep = false;
         }
     });
+    if logs {
+        st.save_logs(true);
+    }
     (keep && !close, credits, update)
 }
 

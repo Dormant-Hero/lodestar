@@ -242,6 +242,7 @@ impl ControllerUi {
             5 => {
                 v.push(Self::update_item(st));
                 v.extend(Self::go_back_item(st));
+                v.extend(Self::logs_items(st));
                 v.push(Item::action("About Lodestar", Act::Credits));
             }
             _ => {
@@ -546,6 +547,38 @@ impl ControllerUi {
             on(c.guide_opens_controller_mode),
             Act::Setting(Setting::GuideDesktop),
         ));
+    }
+
+    /// Settings → Lodestar: Detailed logging and Save logs (logs_app.rs).
+    fn logs_items(st: &AppState) -> [Item; 2] {
+        use crate::logs::report::{WHAT_IS_IN_IT, WHAT_IS_LEFT_OUT};
+        use crate::logs_app::Saved;
+        let until = st.detailed_logging();
+        let detail_help = match until {
+            Some(t) => format!(
+                "Lodestar writes more about what it does, until {}: then it switches itself off. Make the problem \
+                 happen again, then Save logs.",
+                crate::logs_app::until_words(t)
+            ),
+            None => "Something not working? Turn this on, make it happen again, then Save logs. It switches \
+                     itself off after a week."
+                .to_string(),
+        };
+        let (value, help) = match (&st.logs.last, st.logs.saving()) {
+            (_, true) => ("Saving…".to_string(), String::new()),
+            (Some(Saved::Done(p)), false) => (
+                "Saved".to_string(),
+                format!("Saved to {}. Attach it to your bug report or Discord message.\n\n", st.tilde(p)),
+            ),
+            (Some(Saved::Failed(e)), false) => ("Didn't save".to_string(), format!("{e}\n\n")),
+            (None, false) => (String::new(), String::new()),
+        };
+        [
+            Item::value("Detailed logging", on(until.is_some()), Act::DetailedLogging).with_help(detail_help),
+            Item::value("Save logs", value, Act::SaveLogs).with_help(format!(
+                "{help}Saves one text file in your Downloads folder for a bug report. {WHAT_IS_IN_IT} {WHAT_IS_LEFT_OUT}"
+            )),
+        ]
     }
 
     /// Rebuild an open settings menu (after a value changed).

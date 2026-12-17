@@ -112,7 +112,67 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     if let Some(t) = test {
         st.test_script(&t);
     }
+    ui.add_space(8.0);
+    troubleshooting(ui, st, pal);
     ch
+}
+
+/// Troubleshooting: Detailed logging and Save logs… (logs_app.rs). Saves the config itself.
+pub(crate) fn troubleshooting(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
+    heading(ui, "Troubleshooting", pal);
+    hint_text(
+        ui,
+        "Something not working? Turn on detailed logging, make it happen again, then save the logs and \
+         attach the file to your bug report or Discord message.",
+        pal,
+    );
+    let until = st.detailed_logging();
+    let mut on = until.is_some();
+    if ui
+        .checkbox(&mut on, "Detailed logging")
+        .on_hover_text("Lodestar writes more about what it does. It switches itself off after a week.")
+        .changed()
+    {
+        st.set_detailed_logging(on);
+    }
+    if let Some(t) = until {
+        hint_text(ui, &format!("On until {}, then it switches itself off.", crate::logs_app::until_words(t)), pal);
+    }
+    ui.add_space(4.0);
+    let saving = st.logs.saving();
+    let label = if saving { "Saving…" } else { "Save logs…" };
+    if ui.add_enabled(!saving, egui::Button::new(label)).clicked() {
+        st.save_logs(true);
+    }
+    hint_text(ui, &format!("One text file. {}", crate::logs::report::WHAT_IS_IN_IT), pal);
+    hint_text(ui, crate::logs::report::WHAT_IS_LEFT_OUT, pal);
+    saved_line(ui, st, pal);
+}
+
+/// Where the last logs went, with Open folder / Open file (or why it failed).
+pub(crate) fn saved_line(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
+    use crate::logs_app::Saved;
+    match st.logs.last.clone() {
+        Some(Saved::Done(p)) => {
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("Saved to {}", st.tilde(&p))).color(pal.text));
+            ui.horizontal(|ui| {
+                if ui.button("Open folder").clicked()
+                    && let Some(dir) = p.parent()
+                {
+                    st.open_path(dir);
+                }
+                if ui.button("Open file").on_hover_text("Read it before you send it").clicked() {
+                    st.open_path(&p);
+                }
+            });
+        }
+        Some(Saved::Failed(e)) => {
+            ui.add_space(4.0);
+            ui.label(RichText::new(e).color(pal.danger));
+        }
+        None => {}
+    }
 }
 
 /// Startup → "Start Lodestar when you log in", and how it opens then (autostart.rs). Saved in

@@ -26,6 +26,7 @@ mod your_choices;
 
 pub(crate) use achievements::AchPage;
 pub(crate) use appearance::theme_choice_label;
+pub(crate) use general::saved_line;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum Tab {
