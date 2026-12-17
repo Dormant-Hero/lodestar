@@ -89,6 +89,10 @@ pub struct ScreensState {
 pub struct Cover {
     pub output: String,
     pub id: egui::ViewportId,
+    /// Its window was made (the UI drew it once). Commands go only to a cover with a window: one
+    /// sent before would make egui's state for it ahead of the window, and eframe then fails to
+    /// make the window (GLXBadWindow on X11).
+    pub drawn: bool,
 }
 
 /// How long Lodestar may be out of the front before the covers close (focus passing between its
@@ -134,11 +138,11 @@ impl ScreensState {
             let kept = old.iter().position(|c| !renew && c.output == *output).map(|i| old.remove(i));
             let cover = kept.unwrap_or_else(|| {
                 self.cover_serial += 1;
-                Cover { output: output.clone(), id: cover_id(output, self.cover_serial) }
+                Cover { output: output.clone(), id: cover_id(output, self.cover_serial), drawn: false }
             });
             self.covers.push(cover);
         }
-        for gone in old {
+        for gone in old.into_iter().filter(|c| c.drawn) {
             ctx.send_viewport_cmd_to(gone.id, egui::ViewportCommand::Minimized(true));
         }
     }
@@ -316,7 +320,7 @@ impl AppState {
         }
         s.beat_at = Some(now);
         s.beat += 1;
-        for c in &s.covers {
+        for c in s.covers.iter().filter(|c| c.drawn) {
             ctx.send_viewport_cmd_to(c.id, egui::ViewportCommand::Title(kwin::cover_title(&c.output, Some(s.beat))));
         }
         ctx.request_repaint_after(BEAT_EVERY);
@@ -657,14 +661,21 @@ mod tests {
                 st.cover_heartbeat(ctx);
             })
         };
-        let out = logic_only(&mut st);
-        let covers = st.screens.covers.clone();
-        assert_eq!(covers.iter().map(|c| c.output.as_str()).collect::<Vec<_>>(), ["DP-2", "DP-3"]);
         let titled = |out: &egui::LogicOutput, c: &Cover| {
             out.viewport_commands
                 .get(&c.id)
                 .is_some_and(|v| v.iter().any(|x| matches!(x, egui::ViewportCommand::Title(_))))
         };
+        let out = logic_only(&mut st);
+        assert_eq!(st.screens.covers.iter().map(|c| c.output.as_str()).collect::<Vec<_>>(), ["DP-2", "DP-3"]);
+        assert!(out.viewport_commands.is_empty(), "nothing for covers without a window yet");
+        // The UI drew them (before Lodestar was hidden): renamed from then on.
+        for c in &mut st.screens.covers {
+            c.drawn = true;
+        }
+        st.screens.beat_at = None;
+        let out = logic_only(&mut st);
+        let covers = st.screens.covers.clone();
         assert!(covers.iter().all(|c| titled(&out, c)), "a sign of life for KWin's script");
         // The game ends, Lodestar still hidden: the covers are minimised by that same kind of pass.
         st.screens.game = None;
@@ -688,6 +699,9 @@ mod tests {
         ctx.set_embed_viewports(false);
         let pass = |st: &mut AppState| ctx.run_logic(&egui::RawInput::default(), |ctx| st.decide_covers(ctx));
         pass(&mut st);
+        for c in &mut st.screens.covers {
+            c.drawn = true; // as the UI does
+        }
         let first = st.screens.covers.clone();
         // Lodestar's window moves to DP-3: DP-2's cover stays, DP-3's goes, nothing else changes.
         st.screens.game.as_mut().unwrap().output = None;

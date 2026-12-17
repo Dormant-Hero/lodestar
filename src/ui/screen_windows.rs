@@ -26,7 +26,7 @@ pub(crate) fn show(ctx: &egui::Context, st: &mut AppState) {
 /// game on X11).
 fn covers(ctx: &egui::Context, st: &mut AppState) {
     let mut cover_focused = false;
-    for c in st.screens.covers.clone() {
+    for (i, c) in st.screens.covers.clone().into_iter().enumerate() {
         let monitor = st.screens.list.iter().find(|s| s.output == c.output).and_then(|s| s.index);
         let Some(monitor) = monitor.or(st.screens.cover_test.then_some(0)) else { continue };
         // The title changes every second from `AppState::cover_heartbeat`, not here.
@@ -39,6 +39,7 @@ fn covers(ctx: &egui::Context, st: &mut AppState) {
             ui.painter().rect_filled(ui.max_rect(), 0.0, egui::Color32::BLACK);
             cover_focused |= ui.input(|i| i.viewport().focused == Some(true));
         });
+        st.screens.covers[i].drawn = true;
     }
     st.screens.cover_focused = cover_focused;
 }
