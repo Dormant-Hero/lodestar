@@ -209,6 +209,13 @@ fn wanted_session(game: Option<&GameRun>, me: u32, covers: bool) -> Option<kwin:
     Some(kwin::Session { me, game: Some(g.id), class, output: g.output.clone(), covers })
 }
 
+/// Whether something done every `every`, last at `last`, is due at `now`. A pass that comes a
+/// little early counts: the wake-up asked for with `request_repaint_after(every)` can come a few
+/// milliseconds before it, and waiting for those would cost a second pass.
+fn due(last: Option<Instant>, every: Duration, now: Instant) -> bool {
+    last.is_none_or(|t| now.saturating_duration_since(t) + every / 8 >= every)
+}
+
 /// The window of the cover on `output` numbered `n`.
 fn cover_id(output: &str, n: u64) -> egui::ViewportId {
     egui::ViewportId::from_hash_of(("ls_cover", output, n))
@@ -301,8 +308,10 @@ impl AppState {
             return;
         }
         let now = Instant::now();
-        if let Some(due) = s.beat_at.map(|t| t + BEAT_EVERY).filter(|due| *due > now) {
-            ctx.request_repaint_after(due - now);
+        if let Some(t) = s.beat_at.filter(|t| !due(Some(*t), BEAT_EVERY, now)) {
+            // A pass in between (input, an animation): the beat's own pass is asked for again
+            // (each pass starts with none asked for).
+            ctx.request_repaint_after((t + BEAT_EVERY).saturating_duration_since(now));
             return;
         }
         s.beat_at = Some(now);
@@ -422,7 +431,7 @@ impl AppState {
     fn look_at_screens(&mut self, frame: &eframe::Frame) {
         let s = &mut self.screens;
         let every = if s.covers.is_empty() { LOOK_EVERY } else { BEAT_EVERY };
-        if s.looked.is_some_and(|t| t.elapsed() < every) {
+        if !due(s.looked, every, Instant::now()) {
             return;
         }
         s.looked = Some(Instant::now());
@@ -520,6 +529,33 @@ mod tests {
         pass(&mut st);
         assert_eq!(st.screens.worker.as_ref().unwrap().asked(), first + 1);
         assert_eq!(st.screens.sent.as_ref().map(|s| s.covers), Some(false));
+    }
+
+    #[test]
+    fn the_covers_heartbeat_takes_one_pass_a_second() {
+        let t = Instant::now();
+        assert!(due(None, BEAT_EVERY, t));
+        assert!(!due(Some(t), BEAT_EVERY, t + Duration::from_millis(500)), "a pass in between");
+        // The wake-up asked for a second on comes a few ms early: the beat is done in it.
+        assert!(due(Some(t), BEAT_EVERY, t + Duration::from_millis(990)));
+        assert!(due(Some(t), BEAT_EVERY, t + Duration::from_millis(1300)));
+        // The screens are looked at in that same pass.
+        assert!(due(Some(t), LOOK_EVERY, t + Duration::from_millis(1990)));
+        // Another pass soon after (input) doesn't rename the covers again.
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = playing(dir.path());
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let pass = |st: &mut AppState| {
+            ctx.run_logic(&egui::RawInput::default(), |ctx| {
+                st.decide_covers(ctx);
+                st.cover_heartbeat(ctx);
+            })
+        };
+        pass(&mut st);
+        let beat = st.screens.beat;
+        let _ = pass(&mut st);
+        assert_eq!(st.screens.beat, beat, "not twice in one second");
     }
 
     #[test]
