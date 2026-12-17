@@ -194,6 +194,11 @@ impl ControllerUi {
         if let Some(count) = crate::ui::achievements::menu_value(st, id) {
             items.push(Item::value("Achievements", count, Act::Achievements(id)));
         }
+        // Only for games played since play history began.
+        let sessions = st.history.of_game(id).len();
+        if sessions > 0 {
+            items.push(Item::value("Play history", sessions.to_string(), Act::PlayHistory(id)));
+        }
         items.push(Item::action(
             if g.favorite { "Remove from favourites" } else { "Add to favourites" },
             Act::ToggleFavorite(id),

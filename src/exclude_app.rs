@@ -47,6 +47,11 @@ impl AppState {
         self.library.replace(shown);
         // The user's collections as stored (a delete / merge may have changed them).
         self.library.user = crate::library::user::load(&self.db);
+        // Folds move sessions with the rows they fold.
+        match self.db.sessions() {
+            Ok(all) => self.history.replace(all),
+            Err(e) => log::warn!("reading the play history: {e:#}"),
+        }
         self.excl.games = out;
         self.excl.generation += 1;
     }

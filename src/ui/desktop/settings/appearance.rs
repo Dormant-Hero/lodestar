@@ -133,6 +133,13 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         "To hide the logo or name for one game only, use Hide logo in Arrange mode on that game's page.",
         pal,
     );
+    ch |= ui.checkbox(&mut st.config.desktop.show_sessions, "Show play sessions").changed();
+    hint_text(
+        ui,
+        "When you played the game and for how long, on its page and in the details panel. Only games played \
+         since this was added have sessions.",
+        pal,
+    );
 
     ui.add_space(8.0);
     heading(ui, "Details panel", pal);

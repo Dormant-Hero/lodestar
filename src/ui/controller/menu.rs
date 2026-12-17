@@ -108,6 +108,8 @@ pub enum Act {
     ViewArt(GameId),
     /// Every achievement of the game (achievements.rs).
     Achievements(GameId),
+    /// The game's play sessions (history.rs).
+    PlayHistory(GameId),
     /// Run `edits.actions[index]` of the game ("Play: Settings" …).
     LaunchAction(GameId, usize),
     CompletionMenu(GameId),

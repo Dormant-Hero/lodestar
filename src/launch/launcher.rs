@@ -142,6 +142,7 @@ impl Launcher {
             adopted_tags: HashMap::new(),
             ended_tags: Default::default(),
             adopted_at: HashMap::new(),
+            stop_asked: Default::default(),
             running_scan: None,
             others_look: None,
         }
@@ -304,6 +305,7 @@ impl Launcher {
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);
         self.adopted_at.remove(&id);
+        self.stop_asked.remove(&id);
         self.script_started.remove(&id);
         self.session_scripts.remove(&id);
         self.prelaunch.remove(&id);
@@ -503,8 +505,15 @@ impl Launcher {
             return;
         }
         if let Some(tx) = &self.monitor {
+            self.stop_asked.insert(id);
             let _ = tx.send(track::Msg::Stop { id });
         }
+    }
+
+    /// The player asked Lodestar to stop `id` since it was launched (or picked up). Still
+    /// answers after its `Exited` event.
+    pub fn stop_asked(&self, id: GameId) -> bool {
+        self.stop_asked.contains(&id)
     }
 
     /// Games being launched or running, oldest first.

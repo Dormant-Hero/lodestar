@@ -46,6 +46,14 @@
 - These settings only work on KDE Plasma 6 or newer. On Plasma 5, GNOME and other desktops they are shown greyed
   out; set your primary display in your desktop's display settings instead.
 
+### Play history
+- Lodestar now keeps a record of each time you play: when you started, how long you played (time the PC was asleep
+  doesn't count) and whether you stopped the game from Lodestar. It starts with the games you play from this version
+  on; the play time from before stays in each game's total.
+- A game's page can list its **Sessions**, newest first, with **Show all** for the rest: turn on **Show play
+  sessions** in Settings → Appearance. In controller mode, the game's menu has **Play history**.
+- **Statistics** shows your play time per day or per week, and this month's play time, sessions and games.
+
 ### Music
 - **A song for a game, a category or everywhere**: pick one of your songs for a game (its page plays it), for a
   category such as a console, a store or one of your collections (it plays while you're in it), or for everywhere.

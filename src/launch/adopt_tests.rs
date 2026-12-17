@@ -49,6 +49,8 @@ fn adoption_plan() {
     let (t11, t12, t13, t15, t99) = (tag(dead, 11), tag(live, 12), tag(dead, 13), tag(dead, 15), tag(dead, 99));
     fake::boot(&root, 1_700_000_000);
     fake::add(&root, P::new(live, 5, &["/usr/bin/lodestar", "--play", "12"]));
+    // Game 14 started from its desktop shortcut: that `--play` follows it through Steam.
+    fake::add(&root, P::new(FAKE + 3, 6, &["/opt/Lodestar.AppImage", "--play", "14"]));
     // Game 11, launched by a Lodestar that was closed: its launcher and the game.
     fake::add(&root, P::new(FAKE + 10, 300, &["/g/launcher"]).env(&[&t11]));
     fake::add(&root, P::new(FAKE + 11, 320, &["/g/game"]).env(&[&t11]).parent(FAKE + 10, FAKE + 10, FAKE + 10));
@@ -83,6 +85,7 @@ fn adoption_plan() {
     assert_eq!(a13.msg.known, [(FAKE + 21, 500)].into_iter().collect());
     assert_eq!((a13.msg.since, a13.msg.age), (500, Duration::from_secs(500)));
     assert_eq!(all[1].kind, ResolvedKind::SteamShortcut { appid: osrs_shortcut });
+    assert!(all[1].foreign && !a13.foreign, "the shortcut's `--play` follows game 14");
     let a11 = &all[2];
     assert_eq!((a11.kind, a11.msg.mode, a11.foreign), (ResolvedKind::Process, track::Mode::Session, false));
     assert_eq!(a11.msg.known, [(FAKE + 10, 300), (FAKE + 11, 320)].into_iter().collect());
@@ -247,7 +250,10 @@ fn app_records_playtime_of_adopted_games_but_not_of_foreign_ones() {
     };
     let mine = add(&mut st, "Mine");
     let theirs = add(&mut st, "Theirs");
-    st.launcher.adopt(&adoption(mine, 600, false));
+    // Stopped in an earlier run: picked up again, it no longer counts as stopped.
+    st.launcher.stop_asked.insert(mine);
+    // Started half an hour ago, the PC asleep for 20 minutes of it: 10 minutes played.
+    st.launcher.adopt(&Adoption { wall_age: Duration::from_secs(1800), ..adoption(mine, 600, false) });
     st.launcher.adopt(&adoption(theirs, 600, true));
     // Only the one this Lodestar follows keeps the window from closing.
     assert_eq!(st.close_guard_game(), Some(mine));
@@ -256,6 +262,13 @@ fn app_records_playtime_of_adopted_games_but_not_of_foreign_ones() {
     assert!((600..615).contains(&p(&st, mine)), "{}", p(&st, mine));
     assert_eq!(p(&st, theirs), 0, "the other Lodestar records that one");
     assert_eq!(st.library.get(mine).unwrap().playtime_secs, p(&st, mine));
+    // Its play history starts when the game did, not when this Lodestar picked it up.
+    let [s] = st.db.sessions().unwrap()[..] else { panic!("{:?}", st.db.sessions()) };
+    assert_eq!((s.game, s.secs, s.ended), (mine, p(&st, mine), crate::history::Ended::Closed));
+    let ago = now_unix() - s.started;
+    assert!((1800..1815).contains(&ago), "{ago}");
+    // The other Lodestar keeps its session: the history is read again to show it.
+    assert!(st.history_reload_at.is_some());
 }
 
 #[test]

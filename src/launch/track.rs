@@ -1089,6 +1089,16 @@ fn is_lodestar(procs: &[ProcInfo], proc_root: &Path, pid: i32) -> bool {
         || p.cmdline.as_ref().and_then(|c| c.first()).is_some_and(|a| named(Path::new(a)))
 }
 
+/// A live Lodestar runs `--play <id>` (a desktop shortcut): it follows game `id` and keeps its
+/// session. `procs` must come with command lines.
+pub fn played_by_shortcut(procs: &[ProcInfo], proc_root: &Path, id: GameId) -> bool {
+    let id = id.to_string();
+    procs.iter().any(|p| {
+        p.cmdline.as_ref().is_some_and(|c| c.windows(2).any(|w| w[0] == "--play" && w[1] == id))
+            && is_lodestar(procs, proc_root, p.pid)
+    })
+}
+
 /// Games running that this Lodestar (pid `me`) didn't start this run: processes tagged by an
 /// earlier (or another) Lodestar run, and Steam reapers. `procs` must come with command lines.
 /// Launches from another library are marked (`ours: false`: its game ids aren't this one's), and
