@@ -242,10 +242,6 @@ struct Journal {
     /// Folders the restore made, in the order made.
     created: Vec<PathBuf>,
     entries: Vec<Entry>,
-    /// Every other file in the save folders as the swap began: one changed, added or gone since
-    /// means the game was played.
-    #[serde(default)]
-    seen: Option<Vec<Seen>>,
     /// The game's own folders and Steam app id, for the running check.
     #[serde(default)]
     watch_dirs: Vec<PathBuf>,
@@ -254,22 +250,6 @@ struct Journal {
     roots: Vec<PathBuf>,
     #[serde(default)]
     steam_appid: Option<u64>,
-}
-
-/// A file as it was when the swap began.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Seen {
-    path: PathBuf,
-    ino: u64,
-    size: u64,
-    mtime: i64,
-    mtime_nsec: i64,
-}
-
-impl Seen {
-    fn of(path: PathBuf, m: &std::fs::Metadata) -> Seen {
-        Seen { path, ino: m.ino(), size: m.size(), mtime: m.mtime(), mtime_nsec: m.mtime_nsec() }
-    }
 }
 
 fn journal_path(dir: &Path) -> PathBuf {
@@ -339,14 +319,19 @@ impl Recovered {
                 "{g}: a restore was interrupted and not every file could be put back yet; Lodestar tries again next time."
             );
         }
-        if self.was_done {
-            return format!("{g}: the last restore had finished; leftover files were tidied.");
-        }
         let kept = |n: usize| format!(" The earlier version of {n} file(s) is kept beside it as \".before-restore\".");
+        if self.was_done {
+            let mut s = format!("{g}: the last restore had finished; leftover files were tidied.");
+            if !self.unknown.is_empty() {
+                s = format!("{g}: the last restore had finished, but some files changed meanwhile.");
+                s.push_str(&kept(self.unknown.len()));
+            }
+            return s;
+        }
         if self.played_since {
             let mut s = format!(
-                "{g}: a restore was interrupted (Lodestar closed or the power went) and the game was played since, so \
-                 your saves were left as the game last saved them."
+                "{g}: a restore was interrupted (Lodestar closed or the power went) and the game wrote its saves \
+                 since, so they were left as the game last saved them."
             );
             if !self.unknown.is_empty() {
                 s.push_str(&kept(self.unknown.len()));
@@ -399,7 +384,10 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
             true
         }
         State::Swapping => {
-            // Look first, change nothing: is every file the old one, the restored one, or gone?
+            // Look first, change nothing: is every file the restore swaps the old one, the restored
+            // one, or gone? Then none of them was written since, and the whole set goes back as it
+            // was before the restore. Other files in the save folders are never judged: the restore
+            // never changed them, and whatever wrote them (the game, Steam, a sync tool) stays.
             let played = j.entries.iter().any(|e| {
                 let dest = walk::kind_of(&e.dest);
                 if dest == FsKind::Missing {
@@ -407,7 +395,7 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
                 }
                 let sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
                 sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
-            }) || others_changed(&roots, j.seen.as_deref(), &j.entries);
+            });
             let mut ok = true;
             if played {
                 // Nothing put back: the saves stay one set, as the game left them.
@@ -415,11 +403,12 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
                 for e in &j.entries {
                     match walk::kind_of(&e.aside) {
                         FsKind::Missing => {}
-                        _ if walk::kind_of(&e.dest) == FsKind::Missing => match put_back(&e.aside, &e.dest, &roots) {
-                            Ok(()) => r.put_back += 1,
-                            Err(_) => ok = false,
-                        },
-                        _ => match keep_aside(e) {
+                        _ if walk::kind_of(&e.dest) == FsKind::Missing
+                            && put_back(&e.aside, &e.dest, &roots).is_ok() =>
+                        {
+                            r.put_back += 1
+                        }
+                        _ => match keep_aside(e, &roots) {
                             Some(kept) => r.unknown.push(kept),
                             None => ok = false,
                         },
@@ -430,7 +419,7 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
                     match undo_entry(e, &roots) {
                         Ok(true) => r.put_back += 1,
                         Ok(false) => {}
-                        Err(Undone::Unknown) => match keep_aside(e) {
+                        Err(Undone::Unknown) => match keep_aside(e, &roots) {
                             Some(kept) => r.unknown.push(kept),
                             None => ok = false,
                         },
@@ -460,54 +449,13 @@ fn journal_roots(j: &Journal) -> Vec<PathBuf> {
     }
 }
 
-/// The other files in the save folders: not the ones the restore swaps (recovery checks those by
-/// hash), nor Lodestar's staging folders or kept originals.
-fn others(roots: &[PathBuf], entries: &[Entry]) -> Vec<Seen> {
-    let swapped: std::collections::HashSet<&Path> = entries.iter().map(|e| e.dest.as_path()).collect();
-    let mut found = walk::Found::default();
-    for r in roots {
-        if walk::kind_of(r) == FsKind::Dir {
-            walk::walk(&walk::Pattern { base: r.clone(), rest: vec![], ci: false }, &[], &mut found);
-        }
-    }
-    let mut out = vec![];
-    for (root, files) in &found.roots {
-        for f in files {
-            let ours = f.components().next().is_some_and(|c| c.as_os_str().to_string_lossy().starts_with(STAGE_PREFIX))
-                || f.to_string_lossy().contains(".before-restore");
-            let p = root.join(f);
-            if ours || swapped.contains(p.as_path()) {
-                continue;
-            }
-            if let Ok(m) = std::fs::symlink_metadata(&p) {
-                out.push(Seen::of(p, &m));
-            }
-        }
-    }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    out.dedup_by(|a, b| a.path == b.path);
-    out
-}
-
-/// Whether any of those files changed, appeared or went since the swap began (`seen`): the game
-/// ran since. Compared file by file with what was there, never with the clock, so a clock that
-/// steps, a drive with coarse times or a file time ahead never counts as play. An older journal
-/// without the list: false (its own files are still checked by hash).
-fn others_changed(roots: &[PathBuf], seen: Option<&[Seen]>, entries: &[Entry]) -> bool {
-    seen.is_some_and(|seen| others(roots, entries) != seen)
-}
-
 /// Put `from` back at `dest`, never replacing anything and never through a link: the folders
 /// from its save folder down are checked one by one (lstat), and those gone since are made again.
 fn put_back(from: &Path, dest: &Path, roots: &[PathBuf]) -> std::io::Result<()> {
     let refused = || std::io::Error::other(format!("{} isn't in a plain folder any more", dest.display()));
-    let root =
-        roots.iter().filter(|r| dest.starts_with(r)).max_by_key(|r| r.components().count()).ok_or_else(refused)?;
-    if check_root(root).is_err() {
-        return Err(refused());
-    }
+    let (root, Place::Plain | Place::Missing) = place_of(dest, roots) else { return Err(refused()) };
     let rel = dest.parent().and_then(|p| p.strip_prefix(root).ok()).ok_or_else(refused)?;
-    let mut p = root.clone();
+    let mut p = root.to_path_buf();
     for c in rel.components() {
         p.push(c);
         match walk::kind_of(&p) {
@@ -519,6 +467,39 @@ fn put_back(from: &Path, dest: &Path, roots: &[PathBuf]) -> std::io::Result<()> 
     rename_noreplace(from, dest)?;
     archive::sync_dir(dest.parent());
     Ok(())
+}
+
+/// Where a file of the restore stands now: its folders from its save folder down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    /// All plain folders.
+    Plain,
+    /// Plain as far as they go, the rest gone (made again to put a file back).
+    Missing,
+    /// A link, a file or another thing where a folder was, or no save folder of the restore.
+    Other,
+}
+
+/// `dest`'s save folder (the deepest of `roots` it is in) and how its folders stand, by lstat
+/// from the save folder down, never following a link.
+fn place_of<'a>(dest: &Path, roots: &'a [PathBuf]) -> (&'a Path, Place) {
+    let Some(root) = roots.iter().filter(|r| dest.starts_with(r)).max_by_key(|r| r.components().count()) else {
+        return (Path::new("/"), Place::Other);
+    };
+    let Some(rel) = dest.parent().and_then(|p| p.strip_prefix(root).ok()) else { return (root, Place::Other) };
+    if check_root(root).is_err() || walk::kind_of(root) != FsKind::Dir {
+        return (root, Place::Other);
+    }
+    let mut p = root.to_path_buf();
+    for c in rel.components() {
+        p.push(c);
+        match walk::kind_of(&p) {
+            FsKind::Dir => {}
+            FsKind::Missing => return (root, Place::Missing),
+            _ => return (root, Place::Other),
+        }
+    }
+    (root, Place::Plain)
 }
 
 enum Undone {
@@ -533,6 +514,11 @@ enum Undone {
 /// its hash checked, and goes back where it was when it isn't the restored one after all.
 fn undo_entry(e: &Entry, roots: &[PathBuf]) -> Result<bool, Undone> {
     let aside = walk::kind_of(&e.aside);
+    if place_of(&e.dest, roots).1 == Place::Other {
+        // Its folder is a link (or not a folder) now: nothing is moved through it. The original
+        // is kept in its save folder instead (see `keep_aside`); a file the restore added stays.
+        return if aside == FsKind::Missing { Ok(false) } else { Err(Undone::Unknown) };
+    }
     let dest = walk::kind_of(&e.dest);
     let dest_sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
     let dest_is_new = dest_sha.as_deref() == Some(e.new_sha.as_str());
@@ -549,7 +535,8 @@ fn undo_entry(e: &Entry, roots: &[PathBuf]) -> Result<bool, Undone> {
     if aside != FsKind::Missing {
         if dest == FsKind::Missing {
             // Its folder may have gone since (the game or the player removed it): made again.
-            put_back(&e.aside, &e.dest, roots).map_err(|_| Undone::Failed)?;
+            // Refused: kept instead (`keep_aside`).
+            put_back(&e.aside, &e.dest, roots).map_err(|_| Undone::Unknown)?;
             return Ok(true);
         }
         if dest_is_new {
@@ -586,14 +573,25 @@ fn undo_entry(e: &Entry, roots: &[PathBuf]) -> Result<bool, Undone> {
 /// A file changed since the interrupted restore (neither the old nor the restored one): it stays,
 /// and the set-aside original is kept beside it as `<name>.before-restore` (never replacing
 /// anything). Its path, or None when it couldn't be kept (the journal then stays).
-fn keep_aside(e: &Entry) -> Option<PathBuf> {
-    keep_beside(&e.aside, &e.dest)
+fn keep_aside(e: &Entry, roots: &[PathBuf]) -> Option<PathBuf> {
+    keep_beside(&e.aside, &e.dest, roots)
 }
 
 /// Move `file` beside `dest` as `<name>.before-restore` (or `-2` …), never replacing anything.
-fn keep_beside(file: &Path, dest: &Path) -> Option<PathBuf> {
-    let name = dest.file_name()?.to_string_lossy().into_owned();
-    let dir = dest.parent()?;
+/// When `dest`'s folder isn't a plain folder any more (a link made since), never through it: kept
+/// in its save folder instead, named after its whole path there (`sub_b.sav.before-restore`).
+fn keep_beside(file: &Path, dest: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    let (root, place) = place_of(dest, roots);
+    let (dir, name) = match place {
+        Place::Plain => (dest.parent()?.to_path_buf(), dest.file_name()?.to_string_lossy().into_owned()),
+        _ if place_of(&root.join("x"), roots).1 == Place::Plain => {
+            let rel = dest.strip_prefix(root).ok()?;
+            let flat: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+            (root.to_path_buf(), flat.join("_"))
+        }
+        _ => return None,
+    };
+    let dir = dir.as_path();
     for n in 1..100 {
         let kept = if n == 1 {
             dir.join(format!("{name}.before-restore"))
@@ -630,7 +628,7 @@ fn tidy_after(j: &Journal) -> (bool, Vec<PathBuf>) {
         if held {
             let _ = std::fs::remove_file(&e.aside);
         } else {
-            match keep_aside(e) {
+            match keep_aside(e, &roots) {
                 Some(k) => kept.push(k),
                 None => ok = false,
             }
@@ -648,7 +646,7 @@ fn tidy_after(j: &Journal) -> (bool, Vec<PathBuf>) {
             _ => {
                 let back = walk::kind_of(&e.dest) == FsKind::Missing && put_back(&placed, &e.dest, &roots).is_ok();
                 if !back {
-                    match keep_beside(&placed, &e.dest) {
+                    match keep_beside(&placed, &e.dest, &roots) {
                         Some(k) => kept.push(k),
                         None => ok = false,
                     }
@@ -991,7 +989,6 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         stages: need.keys().map(|r| roots[*r].join(&token)).collect(),
         created: vec![],
         entries: vec![],
-        seen: None,
         watch_dirs: req.watch_dirs.clone(),
         roots: roots.clone(),
         steam_appid: req.steam_appid,
@@ -1088,7 +1085,6 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
 
     // 4. Swap, journal first.
     j.state = State::Swapping;
-    j.seen = Some(others(&roots, &j.entries));
     write_journal(req.journal_dir, &j).map_err(|e| fail_stage(&j, e.to_string()))?;
     for d in &to_make {
         if walk::kind_of(d) == FsKind::Missing
@@ -1119,7 +1115,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
                 };
                 let moved = std::fs::symlink_metadata(&e.aside).ok();
                 if !matches!((&moved, &before), (Some(a), Some(b)) if same_file(a, b)) {
-                    if rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e).is_some() {
+                    if rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e, &roots).is_some() {
                         run.kept.set(run.kept.get() + 1);
                     }
                     return Err(Ok(changed()));
@@ -1128,7 +1124,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             faults.at(Point::Place(n))?;
             if let Err(err) = rename_noreplace(&e.staged, &e.dest) {
                 // Put this one back at once (never over something new).
-                if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e).is_some() {
+                if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() && keep_aside(e, &roots).is_some() {
                     run.kept.set(run.kept.get() + 1);
                 }
                 return Err(Ok(err));
@@ -1140,11 +1136,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             Err(Err(Stop)) => return Err(Error::Swap("stopped".into(), false)),
             Err(Ok(err)) => {
                 let back = rollback(&j, n + 1, req.journal_dir, run);
-                let mut why = err.to_string();
-                if run.kept.get() > 0 {
-                    why.push_str("; a file that changed meanwhile is kept beside it as \".before-restore\"");
-                }
-                return Err(Error::Swap(why, back));
+                return Err(swap_error(err, back, run));
             }
         }
     }
@@ -1160,14 +1152,14 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         Err(Err(Stop)) => return Err(Error::Swap("stopped".into(), false)),
         Err(Ok(err)) => {
             let back = rollback(&j, j.entries.len(), req.journal_dir, run);
-            return Err(Error::Swap(err.to_string(), back));
+            return Err(swap_error(err, back, run));
         }
         Ok(()) => {}
     }
     j.state = State::Committed;
     if let Err(err) = write_journal(req.journal_dir, &j) {
         let back = rollback(&j, j.entries.len(), req.journal_dir, run);
-        return Err(Error::Swap(err.to_string(), back));
+        return Err(swap_error(err, back, run));
     }
     // The set-aside originals are in the undo backup (checked by hash); then the journal goes.
     let (tidied, kept) = tidy_after(&j);
@@ -1180,13 +1172,23 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
 
 /// Undo the first `done` entries in reverse, then tidy. true when everything is back (the
 /// journal is then removed; otherwise it stays for [`recover`]).
+/// A swap that failed and was rolled back (`back`: everything as it was), saying when a file
+/// that changed meanwhile was kept beside its place.
+fn swap_error(err: std::io::Error, back: bool, run: &Run) -> Error {
+    let mut why = err.to_string();
+    if run.kept.get() > 0 {
+        why.push_str("; a file that changed meanwhile is kept beside it as \".before-restore\"");
+    }
+    Error::Swap(why, back)
+}
+
 fn rollback(j: &Journal, done: usize, journal_dir: &Path, run: &Run) -> bool {
     let mut ok = true;
     let roots = journal_roots(j);
     for e in j.entries[..done.min(j.entries.len())].iter().rev() {
         match undo_entry(e, &roots) {
             Ok(_) => {}
-            Err(Undone::Unknown) => match keep_aside(e) {
+            Err(Undone::Unknown) => match keep_aside(e, &roots) {
                 Some(_) => run.kept.set(run.kept.get() + 1),
                 None => ok = false,
             },

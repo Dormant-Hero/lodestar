@@ -264,7 +264,11 @@ fn after_the_game_was_played_nothing_is_put_back() {
     assert_eq!(r.unknown, [kept_a.clone(), kept_b.clone()]);
     assert_eq!(fs::read(&kept_a).unwrap(), b"old slot A");
     assert_eq!(fs::read(&kept_b).unwrap(), b"old slot B");
-    assert!(r.message().contains("played since") && r.message().contains(".before-restore"), "{}", r.message());
+    assert!(
+        r.message().contains("wrote its saves since") && r.message().contains(".before-restore"),
+        "{}",
+        r.message()
+    );
     no_leftovers(&f);
 }
 
@@ -458,7 +462,6 @@ fn a_finished_restore_only_tidies() {
             old_sha: Some(archive::hex(&Sha256::digest(b"old"))),
             had_original: true,
         }],
-        seen: None,
         watch_dirs: vec![],
         roots: vec![],
         steam_appid: None,
@@ -626,12 +629,32 @@ fn a_damaged_earlier_undo_is_never_reused() {
     assert!(held.files.iter().any(|x| x.rel == "a.sav" && x.sha256 == archive::hex(&Sha256::digest(b"old slot A"))));
 }
 
-/// Play that wrote only files the restore didn't touch still counts: nothing is put back.
+/// Something else in the save folders written after a cut-off restore (the game on a new slot,
+/// Steam, a sync tool) never leaves a half-restored set: none of the restore's own files was
+/// written, so they all go back as they were, and the other file stays as written.
 #[test]
-fn play_in_other_files_counts_as_played() {
+fn other_files_written_since_never_leave_a_half_restored_set() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) }).is_err());
+    fs::write(f.saves.join("extra.sav"), b"written by the game since").unwrap();
+    fs::write(f.saves.join("slot9.sav"), b"a new slot").unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(!r.played_since && r.settled, "{r:?}");
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"old slot A");
+    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"old slot B");
+    assert!(!f.saves.join("c.sav").exists());
+    assert_eq!(fs::read(f.saves.join("extra.sav")).unwrap(), b"written by the game since");
+    assert_eq!(fs::read(f.saves.join("slot9.sav")).unwrap(), b"a new slot");
+    no_leftovers(&f);
+}
+
+/// The game writing one of the restore's own files since: played, so nothing is put back and
+/// the earlier version is kept beside it.
+#[test]
+fn a_restored_file_written_since_counts_as_play() {
     let f = fx();
     assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
-    fs::write(f.saves.join("extra.sav"), b"written by the game since").unwrap();
+    fs::write(f.saves.join("c.sav"), b"written by the game since").unwrap();
     let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.played_since && r.settled, "{r:?}");
     assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
@@ -735,18 +758,6 @@ fn a_hard_linked_save_never_counts_as_play() {
     assert_eq!(snapshot(&f.saves), before);
 }
 
-/// A new file where there were no others counts as play too.
-#[test]
-fn a_new_file_counts_as_play() {
-    let f = fx();
-    fs::remove_file(f.saves.join("extra.sav")).unwrap();
-    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
-    fs::write(f.saves.join("slot9.sav"), b"a new slot").unwrap();
-    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
-    assert!(r.played_since && r.settled, "{r:?}");
-    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
-}
-
 /// After play, a save folder the game removed is made again for the original kept aside; the
 /// journal never blocks restores for good.
 #[test]
@@ -754,15 +765,16 @@ fn after_play_a_removed_folder_never_blocks_restores() {
     let f = fx();
     assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
     fs::remove_dir_all(f.saves.join("sub")).unwrap();
-    fs::write(f.saves.join("extra.sav"), b"written by the game since").unwrap();
+    fs::write(f.saves.join("c.sav"), b"written by the game since").unwrap();
     let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.played_since && r.settled, "{r:?}");
     assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"old slot B");
     restore(&req(&f, &idle), Faults::default()).unwrap();
 }
 
-/// A folder turned into a link after an interrupted restore is never followed to put a file
-/// back: the original stays in Lodestar's staging folder and the journal stays.
+/// A folder turned into a link after an interrupted restore is never followed: nothing lands
+/// in (or is moved out of) the link's target, the original is kept in the save folder itself,
+/// and the restore settles.
 #[test]
 fn putting_back_never_follows_a_link_made_since() {
     let f = fx();
@@ -771,7 +783,12 @@ fn putting_back_never_follows_a_link_made_since() {
     assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
     fs::remove_dir_all(f.saves.join("sub")).unwrap();
     std::os::unix::fs::symlink(&elsewhere, f.saves.join("sub")).unwrap();
+    fs::write(elsewhere.join("b.sav"), b"NEW slot B").unwrap();
     let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
-    assert!(!r.settled, "{r:?}");
-    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing lands through the link");
+    assert!(r.settled, "{r:?}");
+    let there: Vec<_> = fs::read_dir(&elsewhere).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(there, vec![std::ffi::OsString::from("b.sav")], "nothing through the link");
+    assert_eq!(fs::read(elsewhere.join("b.sav")).unwrap(), b"NEW slot B");
+    assert_eq!(fs::read(f.saves.join("sub_b.sav.before-restore")).unwrap(), b"old slot B");
+    assert!(r.message().contains(".before-restore"), "{}", r.message());
 }
