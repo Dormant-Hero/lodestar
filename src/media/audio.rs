@@ -404,9 +404,10 @@ impl Worker {
         self.presence == Presence::Front
     }
 
-    /// The song playing waits, faded out, for Lodestar to come back in front.
+    /// The song playing waits, faded out, for Lodestar to come back in front. If the music
+    /// changed to another place's meanwhile, coming back settles whether the song goes on.
     fn paused(&self) -> bool {
-        self.presence == Presence::Away && self.wanted.music && !self.switching
+        self.presence == Presence::Away && self.wanted.music
     }
 
     /// False: quit.
@@ -858,7 +859,7 @@ mod tests {
     impl Output for RFake {
         fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
             R_WRITTEN.lock().extend_from_slice(pcm);
-            std::thread::sleep(Duration::from_micros(500));
+            std::thread::sleep(Duration::from_millis(2));
             Ok(())
         }
     }
@@ -876,41 +877,64 @@ mod tests {
     #[test]
     fn music_waits_in_the_background_and_comes_back_where_it_was() {
         let d = tempfile::tempdir().unwrap();
-        // A song whose first half second is low and the rest high: what is heard tells whether
-        // it started over.
-        let song = d.path().join("song.wav");
+        // Songs whose first half second is low and the rest high: what is heard tells whether
+        // one started over.
+        let (song, other) = (d.path().join("song.wav"), d.path().join("other.wav"));
         let mut pcm = vec![-30000i16; 48_000 * 2 / 2];
-        pcm.resize(48_000 * 2 * 10, 30000);
+        pcm.resize(48_000 * 2 * 20, 30000);
         decode::write_wav(&song, 48_000, 2, &pcm);
+        decode::write_wav(&other, 48_000, 2, &pcm);
         let a = Audio::with_opener(|| Box::new(RFakeOpener));
         let opened = || R_OPENED.load(std::sync::atomic::Ordering::Relaxed);
         let written = |f: fn(&i16) -> bool| R_WRITTEN.lock().iter().any(f);
-        let w = Wanted { music: true, volume: 100, music_from: vec![song.clone()], ..Default::default() };
-        a.sync(&w, Presence::Front);
-        assert!(wait(|| written(|s| *s > 2000)), "past the song's start");
-        // Another window in front: the music fades out and the player is closed.
-        a.sync(&w, Presence::Away);
+        let started = || a.status().songs_started;
         let still = || {
             let n = R_WRITTEN.lock().len();
             std::thread::sleep(Duration::from_millis(150));
             R_WRITTEN.lock().len() == n
         };
-        assert!(wait(still), "nothing more is written: the player is closed");
-        assert_eq!(opened(), 1);
-        // Back in front: the same song, from where it was (never its low start again).
-        R_WRITTEN.lock().clear();
+        // Away and back: did the music come back, and from its start?
+        let away_and_back = |w: &Wanted, meanwhile: Option<&Wanted>| {
+            a.sync(w, Presence::Away);
+            assert!(wait(still), "nothing more is written: the player is closed");
+            let w = meanwhile.unwrap_or(w);
+            a.sync(w, Presence::Away);
+            std::thread::sleep(Duration::from_millis(300)); // the helper takes it while away
+            R_WRITTEN.lock().clear();
+            a.sync(w, Presence::Front);
+            assert!(wait(|| written(|s| s.abs() > 2000)), "the music comes back");
+            wait(|| written(|s| *s > 2000));
+            written(|s| *s < -2000)
+        };
+        let music = |from: Vec<PathBuf>, place_song: bool| Wanted {
+            music: true,
+            volume: 100,
+            music_from: from,
+            place_song,
+            ..Default::default()
+        };
+        let w = music(vec![song.clone()], false);
         a.sync(&w, Presence::Front);
-        assert!(wait(|| written(|s| *s > 2000)), "the music comes back");
-        assert!(!written(|s| *s < -2000), "it went on where it was instead of starting over");
-        assert_eq!((a.status().song, a.status().songs_started), (Some(song.clone()), 1));
+        assert!(wait(|| written(|s| *s > 2000)), "past the song's start");
+        // Another window in front, then back: the same song, from where it was.
+        assert!(!away_and_back(&w, None), "it went on where it was instead of starting over");
+        assert_eq!((a.status().song, started()), (Some(song.clone()), 1));
         assert_eq!(opened(), 2, "the player was opened again");
+        // A place whose music has that song too, reached just before leaving: it goes on.
+        let place = music(vec![song.clone(), other.clone()], true);
+        assert!(!away_and_back(&w, Some(&place)), "the shared song went on");
+        assert_eq!(started(), 1);
+        // Other music chosen meanwhile: it starts anew.
+        let w = music(vec![other.clone()], false);
+        assert!(away_and_back(&place, Some(&w)), "the new music starts at its beginning");
+        assert_eq!((a.status().song, started()), (Some(other), 2));
         // A game starts: the song ends; afterwards a song starts anew, as before.
         a.sync(&w, Presence::Off);
-        std::thread::sleep(Duration::from_millis(1200));
+        assert!(wait(still));
         R_WRITTEN.lock().clear();
         a.sync(&w, Presence::Front);
         assert!(wait(|| written(|s| *s < -2000)), "started over after the game");
-        assert_eq!(a.status().songs_started, 2);
+        assert_eq!(started(), 3);
         a.sync(&Wanted::default(), Presence::Off);
     }
 
@@ -927,8 +951,7 @@ mod tests {
         };
         assert!(wk.paused());
         wk.switching = true;
-        assert!(!wk.paused(), "the music changed meanwhile: the old song ends");
-        wk.switching = false;
+        assert!(wk.paused(), "the music changed meanwhile: settled on coming back");
         wk.presence = Presence::Off;
         assert!(!wk.paused(), "a game or desktop mode ends it");
         wk.presence = Presence::Away;
