@@ -785,11 +785,13 @@ fn a_game_the_helper_starts_keeps_the_launchs_tag() {
     let wine = dir.path().join("wine");
     std::fs::write(&wine, format!("#!/bin/sh\nenv > \"$0.part\" && mv \"$0.part\" '{}'\n", out.display())).unwrap();
     std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The test binary's own library: no real Lodestar takes this stand-in for one of its games.
+    let tag = format!("123-590-1700000000-{}", crate::launch::track::library_id());
     let run = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "client_launch::tests::cold_start_environment_helper", "--test-threads=1"])
         .env("LODESTAR_TEST_COLD_START", dir.path())
         .env("LODESTAR_HOME", dir.path())
-        .env(crate::launch::track::TAG_VAR, "123-590-1700000000")
+        .env(crate::launch::track::TAG_VAR, &tag)
         .env(crate::awake::LAUNCH_VAR, "42")
         .env("APPDIR", "/tmp/.mount_LodestXYZ")
         .output()
@@ -801,7 +803,7 @@ fn a_game_the_helper_starts_keeps_the_launchs_tag() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let env = std::fs::read_to_string(&out).unwrap();
-    assert!(env.lines().any(|l| l == "LODESTAR_GAME_TAG=123-590-1700000000"), "tag lost:\n{env}");
+    assert!(env.lines().any(|l| l == format!("LODESTAR_GAME_TAG={tag}")), "tag lost:\n{env}");
     assert!(env.lines().any(|l| l == "LODESTAR_LAUNCH_AWAKE_MS=42"), "awake clock lost:\n{env}");
     let names: Vec<&str> = env.lines().filter_map(|l| l.split_once('=').map(|(k, _)| k)).collect();
     for gone in ["APPDIR", "LODESTAR_HOME", "LODESTAR_TEST_COLD_START"] {
