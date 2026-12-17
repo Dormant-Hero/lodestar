@@ -243,7 +243,9 @@ impl Reverted {
                 .into();
         }
         if self.clean() {
-            return "The game's folder is back to how it was.".into();
+            // Only what Lodestar recorded: a file the mod wrote by itself while the game ran (a
+            // log) isn't known, so the words don't promise more.
+            return "Lodestar's files are out of the game's folder and its original files are back.".into();
         }
         let mut s = String::from("Most of it was put back, but not everything:");
         for (p, why) in &self.left {

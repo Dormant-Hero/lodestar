@@ -451,7 +451,9 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
         let e = &journal.entries[i];
         let Some(b) = &e.backup else { continue };
         let name = e.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let kept = store.dir.join(format!("kept-{}", journal.at)).join(format!("{i}-{name}"));
+        // Named after the backup, unique in this install (indexes change when a record of
+        // what is left is saved).
+        let kept = store.dir.join(format!("kept-{}", journal.at)).join(format!("{}-{name}", b.display()));
         let from = backups.join(b);
         // Moved by an earlier try of this revert.
         let moved = kind_of(&from) == Kind::Missing && kind_of(&kept) == Kind::File;
