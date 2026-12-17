@@ -2241,3 +2241,39 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
 }
+
+/// The top bar's texts in a 1400 px window after a few frames.
+fn top_bar_texts(ui: &mut DesktopUi, st: &mut AppState) -> Vec<String> {
+    let mut shown = vec![];
+    for _ in 0..4 {
+        shown = frame_with(ui, st, vec![]);
+    }
+    shown.into_iter().filter(|(r, _)| r.center().y < 40.0).map(|(_, g)| g.text().to_owned()).collect()
+}
+
+/// By default every control is on the top bar; one taken off in Settings → Appearance → Top
+/// bar is no longer drawn there.
+#[test]
+fn a_control_taken_off_the_top_bar_is_not_drawn() {
+    use crate::config::TopBarItem;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    let all = top_bar_texts(&mut ui, &mut st);
+    for t in ["Grid", "Sort: Name", "Group: None", "Show: All", "Search library  (Ctrl+F)"] {
+        assert!(all.iter().any(|s| s == t), "{t} by default: {all:?}");
+    }
+    for item in [TopBarItem::Views, TopBarItem::Sort, TopBarItem::Group, TopBarItem::Show, TopBarItem::Search] {
+        st.config.desktop.topbar.set(item, false);
+    }
+    let fewer = top_bar_texts(&mut ui, &mut st);
+    for t in ["Grid", "Sort: Name", "Group: None", "Show: All", "Search library  (Ctrl+F)"] {
+        assert!(!fewer.iter().any(|s| s == t), "{t} taken off: {fewer:?}");
+    }
+    // Ctrl+F still opens the search box, which stays while a search is on.
+    ui.focus_search = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("al".into())]);
+    assert_eq!(ui.filter.search, "al");
+    let searching = top_bar_texts(&mut ui, &mut st);
+    assert!(searching.iter().any(|s| s == "al"), "{searching:?}");
+}
