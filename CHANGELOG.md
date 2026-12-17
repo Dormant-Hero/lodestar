@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.18 — 17 December 2026
 
 ### Fixes
 - Updating Lodestar right after starting it no longer fails the first time with "Couldn't make the update

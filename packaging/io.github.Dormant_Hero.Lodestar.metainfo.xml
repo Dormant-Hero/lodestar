@@ -80,6 +80,12 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.18" date="2026-12-17" type="stable">
+      <description>
+        <p>Updating Lodestar right after starting it no longer fails the first time, and the Display page lists
+          each screen once, numbered as in KDE's Display Configuration.</p>
+      </description>
+    </release>
     <release version="0.18.17" date="2026-12-17" type="stable">
       <description>
         <p>On KDE Plasma 6, a new Display page chooses the screen Lodestar and your games open on, and can black out
