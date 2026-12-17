@@ -54,8 +54,8 @@ pub(super) enum Refused {
     TooSlow,
     /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs, running more than
     /// `MAX_GLYPH_PROGRAM` bytes of program or setting aside more than `MAX_GLYPH_MEMORY`, or
-    /// a CFF glyph's program can't be measured (see `CffPrograms`), or the font's glyphs are
-    /// variable composites (a `VARC` table).
+    /// a CFF glyph's program can't be measured (see `CffPrograms`), or the font has glyphs
+    /// past the number it counts, or its glyphs are variable composites (a `VARC` table).
     TooComplex,
 }
 
@@ -122,10 +122,11 @@ pub(super) fn font(data: &FontData) -> Result<Checked, Refused> {
 fn within(data: &FontData, time: Duration, per_glyph: Duration) -> Result<Checked, Refused> {
     let budget = Budget { start: thread_time(), time, per_glyph };
     let font = skrifa::FontRef::from_index(data.bytes(), data.index).map_err(|e| Refused::Unreadable(e.to_string()))?;
-    if most_parts(&font) > MAX_GLYPH_PARTS {
+    let count = glyph_count(&font)?;
+    if most_parts(&font, count) > MAX_GLYPH_PARTS {
         return Err(Refused::TooComplex);
     }
-    let (glyphs, outline_errors) = outline_every_glyph(&font, &budget)?;
+    let (glyphs, outline_errors) = outline_every_glyph(&font, count, &budget)?;
     let laid_out = lay_out_sample(data, &font, &budget, glyphs)?;
     Ok(Checked { laid_out, glyphs, outline_errors })
 }
@@ -185,10 +186,21 @@ fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, budget: &Budget, glyp
     Ok(laid_out)
 }
 
+/// The number of glyphs the font counts (in its `maxp` table): every glyph the check measures.
+/// The reader draws any glyph a TrueType font's `loca` table locates, so a font that locates
+/// more is refused. (A CFF font's programs are counted against it in `CffPrograms::new`.)
+fn glyph_count(font: &skrifa::FontRef) -> Result<u16, Refused> {
+    let count = font.maxp().map_or(0, |m| m.num_glyphs());
+    match font.loca(None) {
+        Ok(loca) if loca.len() > usize::from(count) => Err(Refused::TooComplex),
+        _ => Ok(count),
+    }
+}
+
 /// Outline every glyph as egui draws it, and read its advance. egui hints the glyphs it draws
 /// (Lodestar never turns hinting off) and draws them unhinted only when the font's hinting
 /// can't be set up. Returns (glyphs outlined, glyphs that couldn't be).
-fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, u32), Refused> {
+fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> Result<(u32, u32), Refused> {
     let outlines = font.outline_glyphs();
     let (size, location) = (Size::new(SIZE), LocationRef::default());
     let target: skrifa::outline::Target = egui::FontTweak::default().hinting_target.into();
@@ -200,15 +212,15 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
     let memory = if hinting.is_some() { Hinting::Embedded } else { Hinting::None };
     let programs = match outlines.format() {
         Some(OutlineGlyphFormat::Glyf) | None => None,
-        Some(OutlineGlyphFormat::Cff) => Some(CffPrograms::new(font, false).ok_or(Refused::TooComplex)?),
-        Some(OutlineGlyphFormat::Cff2) => Some(CffPrograms::new(font, true).ok_or(Refused::TooComplex)?),
+        Some(OutlineGlyphFormat::Cff) => Some(CffPrograms::new(font, false, count).ok_or(Refused::TooComplex)?),
+        Some(OutlineGlyphFormat::Cff2) => Some(CffPrograms::new(font, true, count).ok_or(Refused::TooComplex)?),
         // Variable composites nest parts as TrueType glyphs do, but their parts aren't counted.
         Some(OutlineGlyphFormat::Varc) => return Err(Refused::TooComplex),
     };
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
     let mut last = budget.check(0)?;
-    for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
+    for g in 0..count {
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
         if programs.as_ref().is_some_and(|p| p.run(id).is_none_or(|run| run > MAX_GLYPH_PROGRAM)) {
@@ -240,9 +252,9 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
     Ok((glyphs, errors))
 }
 
-/// The most glyphs drawing any one glyph of a TrueType font reads (see `MAX_GLYPH_PARTS`). Each
-/// glyph's parts are read once.
-fn most_parts(font: &skrifa::FontRef) -> u32 {
+/// The most glyphs drawing any one of the font's `count` glyphs reads, if it is a TrueType font
+/// (see `MAX_GLYPH_PARTS`). Each glyph's parts are read once.
+fn most_parts(font: &skrifa::FontRef, count: u16) -> u32 {
     let (Ok(loca), Ok(glyf)) = (font.loca(None), font.glyf()) else { return 0 };
     let parts = |g: u16| -> Vec<u16> {
         match loca.get_glyf(GlyphId::from(g), &glyf) {
@@ -253,7 +265,7 @@ fn most_parts(font: &skrifa::FontRef) -> u32 {
     // Glyphs read to draw each glyph so far; 0 while its parts are being counted.
     let mut counts: Vec<Option<u32>> = vec![None; 1 << 16];
     let mut most = 0;
-    for root in (0..=u16::MAX).take(loca.len()) {
+    for root in 0..count {
         if counts[usize::from(root)].is_some() {
             continue;
         }
@@ -290,14 +302,16 @@ struct CffPrograms<'a>(CffFontRef<'a>);
 
 impl<'a> CffPrograms<'a> {
     /// The programs of the font's `CFF2` table, or of its `CFF ` table: the one the reader draws.
-    fn new(font: &skrifa::FontRef<'a>, cff2: bool) -> Option<Self> {
+    /// None if it has more programs than the font's `count` of glyphs: the reader would draw
+    /// those too.
+    fn new(font: &skrifa::FontRef<'a>, cff2: bool, count: u16) -> Option<Self> {
         let upem = font.head().ok().map(|h| i32::from(h.units_per_em()));
         let cff = if cff2 {
             CffFontRef::new_cff2(font.cff2().ok()?.offset_data().as_bytes(), upem)
         } else {
             CffFontRef::new_cff(font.cff().ok()?.offset_data().as_bytes(), 0, upem)
         };
-        cff.ok().map(Self)
+        cff.ok().filter(|cff| cff.charstrings().count() <= u32::from(count)).map(Self)
     }
 
     /// How many bytes of program drawing `glyph` runs, counted up to just past

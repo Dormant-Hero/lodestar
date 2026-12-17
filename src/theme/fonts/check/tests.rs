@@ -518,7 +518,8 @@ fn each_step_of_the_check_keeps_to_the_time_limit() {
     let font = skrifa::FontRef::new(titillium).unwrap();
     let start = busy_for(Duration::from_millis(1));
     let spent = super::Budget { start, time: Duration::ZERO, per_glyph: Duration::ZERO };
-    assert!(matches!(super::outline_every_glyph(&font, &spent), Err(Refused::TooSlow)));
+    let count = super::glyph_count(&font).unwrap();
+    assert!(matches!(super::outline_every_glyph(&font, count, &spent), Err(Refused::TooSlow)));
     let laid_out = super::lay_out_sample(&FontData::from_static(titillium), &font, &spent, 0);
     assert!(matches!(laid_out, Err(Refused::TooSlow)));
 }
@@ -533,9 +534,15 @@ fn one_glyph_slow_to_draw_refuses_its_font() {
     assert!(matches!(super::font(&FontData::from_owned(truetype(&glyphs))), Err(Refused::TooSlow)));
 }
 
+/// The most glyphs drawing any one glyph of `font` reads.
+fn most_parts(font: &[u8]) -> u32 {
+    let font = skrifa::FontRef::new(font).unwrap();
+    super::most_parts(&font, super::glyph_count(&font).unwrap())
+}
+
 #[test]
 fn a_glyph_drawn_from_too_many_glyphs_is_refused() {
-    let parts = |times, levels| super::most_parts(&skrifa::FontRef::new(&nested(dot(1), times, levels)).unwrap());
+    let parts = |times, levels| most_parts(&nested(dot(1), times, levels));
     assert_eq!(parts(2, 3), 15);
     assert_eq!(parts(255, 1), super::MAX_GLYPH_PARTS);
     let check = |times, levels| super::font(&FontData::from_owned(nested(dot(1), times, levels)));
@@ -552,7 +559,7 @@ fn a_glyph_made_of_itself_is_left_out_alone() {
     let around_itself = [vec![0; 200], vec![1]].concat();
     for (glyph, parts) in [(made_of(&[1]), 1), (made_of(&around_itself), 201)] {
         let font = truetype(&[dot(1), glyph]);
-        assert_eq!(super::most_parts(&skrifa::FontRef::new(&font).unwrap()), parts);
+        assert_eq!(most_parts(&font), parts);
         let checked = super::font(&FontData::from_owned(font)).expect("only that glyph is left out");
         assert_eq!(checked.outline_errors, 1);
     }
@@ -732,6 +739,40 @@ fn a_cff_glyph_with_an_accent_runs_the_programs_of_both() {
     };
     assert!(accented(100_000).is_ok());
     assert!(matches!(accented(200_000), Err(Refused::TooComplex)), "1.2 MB for glyph 36");
+}
+
+/// `font` with its `maxp` table counting `count` glyphs.
+fn counting_glyphs(mut font: Vec<u8>, count: u16) -> Vec<u8> {
+    let at = table(&font, b"maxp").0 + 4;
+    font[at..at + 2].copy_from_slice(&count.to_be_bytes());
+    font
+}
+
+/// Whether the reader draws `glyph` of `font`.
+fn drawn(font: &[u8], glyph: u32) -> bool {
+    use skrifa::instance::{LocationRef, Size};
+    let font = skrifa::FontRef::new(font).unwrap();
+    let settings = skrifa::outline::DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+    let mut pen = skrifa::outline::pen::ControlBoundsPen::default();
+    font.outline_glyphs().get(skrifa::GlyphId::new(glyph)).is_some_and(|o| o.draw(settings, &mut pen).is_ok())
+}
+
+#[test]
+fn a_font_with_glyphs_past_its_count_is_refused() {
+    // Two glyphs, of which the font counts one: the reader draws the other all the same, and
+    // egui asks for it when the character map names it, so the check has to measure it.
+    let endchar = vec![14];
+    let fonts = [
+        truetype(&[dot(1), dot(1)]),
+        cff_font(&[endchar.clone(), endchar], &[], &[]),
+        cff2_font(&[vec![], vec![]], &[]),
+    ];
+    for font in fonts {
+        assert!(super::font(&FontData::from_owned(font.clone())).is_ok());
+        let past = counting_glyphs(font, 1);
+        assert!(drawn(&past, 1));
+        assert!(matches!(super::font(&FontData::from_owned(past)), Err(Refused::TooComplex)));
+    }
 }
 
 #[test]
