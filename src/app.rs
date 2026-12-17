@@ -238,7 +238,7 @@ pub struct AppState {
     pub history: crate::history::History,
     /// When to read the play history again: a game another Lodestar followed (a desktop
     /// shortcut's `--play`) ended, and that one keeps its session.
-    history_reload_at: Option<Instant>,
+    pub(crate) history_reload_at: Option<Instant>,
     /// Background work of Edit Game Details (install size …), see edit_app.rs.
     pub(crate) edit_bg: crate::edit_app::EditBg,
     /// External add-ons in `<data_dir>/addons` (addons/mod.rs). `refresh_addons()` re-reads them.
@@ -731,7 +731,9 @@ impl AppState {
             if self.launcher.stop_asked(id) { crate::history::Ended::Stopped } else { crate::history::Ended::Closed };
         let s = crate::history::Session { game: id, started, secs, ended };
         match self.db.add_session(&s) {
-            Ok(()) => self.history.push(s),
+            Ok(true) => self.history.push(s),
+            // Another Lodestar kept this play already: show its session.
+            Ok(false) => self.history_reload_at = Some(Instant::now()),
             Err(e) => log::warn!("keeping the play session of game {id}: {e:#}"),
         }
     }

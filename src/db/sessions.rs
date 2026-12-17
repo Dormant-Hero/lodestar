@@ -17,6 +17,11 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sessions (
     );
     CREATE INDEX IF NOT EXISTS sessions_game ON sessions (game_id, started);";
 
+/// A session starts when its game is seen running (up to a monitor poll after the launch) while
+/// its length counts from the launch, so a quick relaunch can seem to share a second or two with
+/// the run before it. More than this is the same play.
+const SAME_PLAY_SECS: i64 = 10;
+
 /// Row `from` folds into row `to`: its sessions go with its playtime.
 pub(super) fn move_sessions(conn: &Connection, from: i64, to: i64) -> Result<()> {
     conn.execute("UPDATE sessions SET game_id = ?2 WHERE game_id = ?1", params![from, to])?;
@@ -29,13 +34,18 @@ impl super::Db {
         move_sessions(&self.conn, from, to)
     }
 
-    /// A play session ended: keep it.
-    pub fn add_session(&self, s: &Session) -> Result<()> {
-        self.conn.execute(
-            "INSERT INTO sessions (game_id, started, secs, ended) VALUES (?1, ?2, ?3, ?4)",
-            params![s.game, s.started, s.secs.min(i64::MAX as u64) as i64, s.ended.key()],
+    /// A play session ended: keep it, unless one kept already shares more than
+    /// [`SAME_PLAY_SECS`] with it. A game runs once at a time, so that is the same play seen by
+    /// two Lodestars (a desktop shortcut's `--play` and the library window). False: not kept.
+    pub fn add_session(&self, s: &Session) -> Result<bool> {
+        let secs = s.secs.min(i64::MAX as u64) as i64;
+        let added = self.conn.execute(
+            "INSERT INTO sessions (game_id, started, secs, ended) SELECT ?1, ?2, ?3, ?4
+             WHERE NOT EXISTS (SELECT 1 FROM sessions
+                 WHERE game_id = ?1 AND MIN(?2 + ?3, started + secs) - MAX(?2, started) > ?5)",
+            params![s.game, s.started, secs, s.ended.key(), SAME_PLAY_SECS],
         )?;
-        Ok(())
+        Ok(added > 0)
     }
 
     /// Every session kept. A library without the table (opened read-only, from before play
@@ -67,6 +77,19 @@ mod tests {
 
     fn session(game: i64, started: i64, secs: u64, ended: Ended) -> Session {
         Session { game, started, secs, ended }
+    }
+
+    /// One play seen by two Lodestars is kept once; plays one after the other are all kept.
+    #[test]
+    fn a_session_overlapping_a_kept_one_is_the_same_play() {
+        let db = Db::open_memory().unwrap();
+        assert!(db.add_session(&session(7, 1_000, 600, Ended::Closed)).unwrap());
+        assert!(!db.add_session(&session(7, 1_003, 597, Ended::Closed)).unwrap(), "the same play");
+        assert!(!db.add_session(&session(7, 900, 120, Ended::Closed)).unwrap(), "20 s of it");
+        assert!(db.add_session(&session(7, 1_598, 60, Ended::Closed)).unwrap(), "a quick relaunch");
+        assert!(db.add_session(&session(7, 900, 100, Ended::Closed)).unwrap(), "right before it");
+        assert!(db.add_session(&session(8, 1_000, 600, Ended::Closed)).unwrap(), "another game");
+        assert_eq!(db.sessions().unwrap().len(), 4);
     }
 
     #[test]
