@@ -233,6 +233,15 @@ impl DesktopUi {
     }
 }
 
+/// A switch in a settings card: title, a sub-line, the switch at the right.
+fn switch_row(ui: &mut Ui, title: &str, sub: &str, on: &mut bool, pal: &Pal) -> bool {
+    let mut changed = false;
+    super::emulation_ui::row(ui, pal, title, &[(sub.to_string(), pal.dim)], |ui| {
+        changed = crate::ui::widgets::toggle_switch(ui, on, 20.0, pal.accent).changed();
+    });
+    changed
+}
+
 fn heading(ui: &mut Ui, text: &str, pal: &Pal) {
     ui.add_space(4.0);
     ui.label(RichText::new(text).size(15.0).strong().color(pal.text));
