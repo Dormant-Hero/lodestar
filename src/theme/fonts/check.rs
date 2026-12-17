@@ -187,14 +187,15 @@ fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, budget: &Budget, glyp
 }
 
 /// The number of glyphs the font counts (in its `maxp` table): every glyph the check measures.
-/// The reader draws any glyph a TrueType font's `loca` table locates, so a font that locates
-/// more is refused. (A CFF font's programs are counted against it in `CffPrograms::new`.)
+/// The reader draws any glyph a TrueType font's `loca` table gives some data, so a font that
+/// gives data to a glyph past the count is refused. Entries past the count that give none, as
+/// when the table's length is padded, are let through. (A CFF font's programs are counted
+/// against it in `CffPrograms::new`.)
 fn glyph_count(font: &skrifa::FontRef) -> Result<u16, Refused> {
     let count = font.maxp().map_or(0, |m| m.num_glyphs());
-    match font.loca(None) {
-        Ok(loca) if loca.len() > usize::from(count) => Err(Refused::TooComplex),
-        _ => Ok(count),
-    }
+    let Ok(loca) = font.loca(None) else { return Ok(count) };
+    let has_data = |g: usize| matches!((loca.get_raw(g), loca.get_raw(g + 1)), (Some(start), Some(end)) if start < end);
+    if (usize::from(count)..loca.len()).any(has_data) { Err(Refused::TooComplex) } else { Ok(count) }
 }
 
 /// Outline every glyph as egui draws it, and read its advance. egui hints the glyphs it draws

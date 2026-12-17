@@ -845,6 +845,20 @@ fn a_font_with_glyphs_past_its_count_is_refused() {
 }
 
 #[test]
+fn a_loca_table_padded_past_the_glyph_count_is_let_through() {
+    // Titillium's short `loca` table, its length in the table directory padded by one entry: an
+    // entry past the count that gives no glyph data, so the reader draws nothing more.
+    let mut font = bundled::data("titillium-web").expect("this build bundles Titillium Web").to_vec();
+    let (_, len) = table(&font, b"loca");
+    assert_eq!(len, 2 * (num_glyphs(&font) as usize + 1), "one entry for each glyph, and its end");
+    let record = (0..be_u16(&font, 4).unwrap() as usize).map(|i| 12 + 16 * i).find(|r| &font[*r..r + 4] == b"loca");
+    let record = record.unwrap();
+    font[record + 12..record + 16].copy_from_slice(&(len as u32 + 2).to_be_bytes());
+    assert!(!drawn(&font, num_glyphs(&font)));
+    assert!(super::font(&FontData::from_owned(font)).is_ok());
+}
+
+#[test]
 fn a_font_with_one_broken_outline_still_loads() {
     let mut font = egui_font();
     let at = ampersand(&font);
