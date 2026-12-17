@@ -334,7 +334,7 @@ impl ControllerUi {
         let flag = self.sys.resumed_minimised.clone();
         // Reading every process' environment takes a moment: not on the UI thread.
         let _ = std::thread::Builder::new().name("resume".into()).spawn(move || {
-            let pids = sys::game_pids(std::path::Path::new("/proc"), id, appid);
+            let pids = crate::launch::game_pids::game_pids(std::path::Path::new("/proc"), id, appid);
             crate::winctl::activate_pids(crate::winctl::Platform::detect(), pids, move || {
                 flag.store(true, Ordering::SeqCst);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));

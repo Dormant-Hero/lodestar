@@ -529,6 +529,12 @@ impl Launcher {
         self.kinds.get(&id).copied()
     }
 
+    /// Tests: `id` counts as running (`running()`) without anything being started.
+    #[cfg(test)]
+    pub fn pretend_running(&mut self, id: GameId) {
+        self.active.push(id);
+    }
+
     /// Log file (stdout/stderr) of the last launch of `id` this session.
     #[cfg(test)]
     pub fn last_log(&self, id: GameId) -> Option<&Path> {

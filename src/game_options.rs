@@ -129,6 +129,19 @@ pub enum Nvapi {
     Force,
 }
 
+/// The screen a game opens on (KDE Plasma; screens.rs). Not part of the command: KWin moves the
+/// game's windows there, whatever starts the game.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameScreen {
+    /// The game (or the desktop) decides, as without this option.
+    #[default]
+    Automatic,
+    /// The screen Lodestar's window is on when the game starts.
+    Lodestar,
+    Screen(crate::screens::ScreenRef),
+}
+
 /// One extra gamescope flag ("More Gamescope options"): switched on, given a value, or — per
 /// game / library — switched off again when a broader level turned it on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +176,8 @@ pub struct GameOptions {
     pub gs_extra_args: Option<String>,
     /// More Gamescope options by long flag (`--hdr-itm-enabled`, `--rt` …); merged per flag.
     pub gs_more: BTreeMap<String, FlagSetting>,
+    /// The screen the game opens on.
+    pub screen: Option<GameScreen>,
     // Performance
     pub gamemode: Tri,
     pub performance_profile: Tri,
@@ -369,6 +384,7 @@ pub struct Effective {
     pub gs_extra_args: Option<String>,
     /// More Gamescope options in effect: (flag, value) in flag order.
     pub gs_more: Vec<(String, Option<String>)>,
+    pub screen: GameScreen,
     pub gamemode: Tri,
     pub performance_profile: Tri,
     pub keep_awake: Tri,
@@ -439,6 +455,7 @@ pub fn effective(global: &GameOptions, game: &GameOptions) -> Effective {
             .or_else(|| global.gs_extra_args.clone())
             .filter(|s| !s.trim().is_empty()),
         gs_more,
+        screen: game.screen.clone().or_else(|| global.screen.clone()).unwrap_or_default(),
         gamemode: game.gamemode.or(global.gamemode),
         performance_profile: game.performance_profile.or(global.performance_profile),
         keep_awake: game.keep_awake.or(global.keep_awake),
@@ -488,6 +505,7 @@ pub enum OptionId {
     GsDisableWsi,
     GsMore,
     GsExtraArgs,
+    Screen,
     Gamemode,
     PerformanceProfile,
     KeepAwake,
@@ -562,6 +580,8 @@ pub enum Kind {
     LsfgProfile,
     /// The "More Gamescope options" picker.
     GsMore,
+    /// A screen picker (Automatic, Lodestar's screen, the connected screens).
+    Screen,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -729,6 +749,15 @@ pub const OPTIONS: &[OptionMeta] = &[
         Kind::Text,
         true,
         Some(O::Gamescope),
+    ),
+    m(
+        O::Screen,
+        G::Display,
+        "Screen",
+        "The screen the game opens on (KDE Plasma). Some games pick their own screen when they start; with Gamescope they stay where Lodestar puts them.",
+        Kind::Screen,
+        false,
+        None,
     ),
     m(
         O::Gamemode,

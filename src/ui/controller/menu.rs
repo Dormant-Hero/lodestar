@@ -225,6 +225,13 @@ pub enum Setting {
     AchievementCounts,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
+    /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).
+    ControllerScreen,
+    /// Black out the other screens in controller mode / while playing.
+    BlackoutController,
+    BlackoutPlaying,
+    /// Show each screen's number on it.
+    IdentifyScreens,
 }
 
 #[derive(Clone, Debug)]

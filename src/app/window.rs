@@ -117,6 +117,12 @@ impl App {
         st.no_minimize = opts.no_minimize;
         st.no_launch = scripted;
         st.window_restorable = !is_wayland(|k| std::env::var_os(k));
+        st.screens = crate::screens_app::ScreensState::new(crate::launch::winhide_wayland::detect(), scripted);
+        if scripted {
+            crate::screens::kwin::set_off();
+        } else if st.screens.available {
+            crate::screens::kwin::clean_up_soon();
+        }
         let had_games = !games.is_empty();
         st.set_games(games);
         // The scan on start waits for the keys (the Steam owned-games list, RomM, lookups after
@@ -188,7 +194,14 @@ impl App {
             }
             self.st.mode = m;
             let fs = m == Mode::Controller && self.st.wants_fullscreen();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fs));
+            ctx.send_viewport_cmd(if fs {
+                self.st.controller_fullscreen()
+            } else {
+                egui::ViewportCommand::Fullscreen(false)
+            });
+            // Checked again once the compositor has applied the change (a window that isn't
+            // fullscreen is moved then).
+            self.st.screens.place_after(std::time::Duration::from_millis(400));
             self.st.style_generation += 1;
         }
     }
@@ -660,8 +673,9 @@ impl eframe::App for App {
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.st.poll_background();
+        self.st.poll_screens(ctx, frame);
         self.st.poll_game_options(ctx);
         self.st.run_due_rescan();
         self.st.expire_toasts();
@@ -693,6 +707,7 @@ impl eframe::App for App {
                 self.save_window_state();
             }
             self.st.on_closing();
+            self.st.screens_quit();
         }
     }
 
@@ -768,6 +783,7 @@ impl App {
         // The dialog windows were drawn just now, with their up-to-date focus: a window that
         // lost the focus (to a game) narrows the gate at once, not a pass later.
         self.regate(&ctx);
+        crate::ui::screen_windows::show(&ctx, &mut self.st);
         self.draw_toasts(&ctx);
         self.handle_screenshot(&ctx);
     }

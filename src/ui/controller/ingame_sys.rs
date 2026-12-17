@@ -1,73 +1,10 @@
-//! What the in-game menu and the status corner ask the system: the running game's processes
-//! (to bring its window back), a screenshot tool (spectacle, grim, gnome-screenshot), the
-//! volume (wpctl, else pactl) and the battery (/sys/class/power_supply). Commands and parsing
+//! What the in-game menu and the status corner ask the system: a screenshot tool (spectacle,
+//! grim, gnome-screenshot), the volume (wpctl, else pactl) and the battery
+//! (/sys/class/power_supply). Commands and parsing
 //! are pure functions (tested); running them happens on short-lived threads.
 
 use crate::launch::winhide_wayland::Compositor;
-use crate::model::GameId;
-use crate::procfs;
 use std::path::{Path, PathBuf};
-
-// ------------------------------------------------------------------ the game's processes
-
-/// Pids (real and pid-namespace ones, for `_NET_WM_PID` of containerised games) of the processes
-/// of game `id`: those whose environment carries a launch tag for it from this library (another
-/// library's game `id` is another game), Steam's reaper for
-/// `steam_appid`, and all their descendants.
-pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<u32> {
-    let procs = procfs::read_procs_in(proc_root, true);
-    let tag_key = crate::launch::track::TAG_VAR.as_bytes();
-    let mut roots: Vec<i32> = vec![];
-    for p in &procs {
-        if p.zombie {
-            continue;
-        }
-        let steam =
-            steam_appid.is_some() && p.cmdline.as_deref().and_then(crate::launch::track::reaper_appid) == steam_appid;
-        let tagged = procfs::read_environ(proc_root, p.pid).is_some_and(|env| {
-            procfs::env_entries(&env).any(|(k, v)| {
-                k == tag_key
-                    && crate::launch::track::parse_own_tag(&String::from_utf8_lossy(v)).is_some_and(|t| t.id == id)
-            })
-        });
-        if steam || tagged {
-            roots.push(p.pid);
-        }
-    }
-    // Descendants (a launcher's child is the game; Steam's reaper runs it).
-    let mut all: Vec<i32> = roots.clone();
-    let mut i = 0;
-    while i < all.len() {
-        let parent = all[i];
-        for p in &procs {
-            if p.ppid == parent && !all.contains(&p.pid) && !p.zombie {
-                all.push(p.pid);
-            }
-        }
-        i += 1;
-    }
-    let mut out: Vec<u32> = vec![];
-    for pid in all {
-        for x in std::iter::once(pid).chain(nspids(proc_root, pid)) {
-            if x > 1 && !out.contains(&(x as u32)) {
-                out.push(x as u32);
-            }
-        }
-    }
-    out
-}
-
-/// A process' pids in nested pid namespaces (`NSpid:` beyond the first).
-fn nspids(proc_root: &Path, pid: i32) -> Vec<i32> {
-    std::fs::read_to_string(proc_root.join(pid.to_string()).join("status"))
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("NSpid:"))
-                .map(|l| l.split_whitespace().skip(2).filter_map(|x| x.parse().ok()).collect())
-        })
-        .unwrap_or_default()
-}
 
 // ------------------------------------------------------------------ screenshots
 
@@ -404,40 +341,5 @@ mod tests {
         assert_eq!(battery(dir.path()), Some((83, true)), "plugged in");
         add("BAT0", &[("type", "Battery"), ("capacity", "100"), ("status", "Full")]);
         assert_eq!(battery(dir.path()), Some((100, false)));
-    }
-
-    #[test]
-    fn game_processes_by_tag_and_steam_reaper() {
-        use crate::procfs::fake::{self, P};
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        const F: i32 = 4_200_000;
-        let tag7 = format!("{}={}-7-1700000000000000000", crate::launch::track::TAG_VAR, F + 99);
-        let tag8 = format!("{}={}-8-1700000000000000000", crate::launch::track::TAG_VAR, F + 99);
-        fake::boot(root, 1_700_000_000);
-        fake::add(root, P::new(F + 1, 10, &["/g/launcher"]).env(&[&tag7]));
-        fake::add(root, P::new(F + 2, 11, &["/g/game.exe"]).parent(F + 1, F + 1, F + 1));
-        fake::add(root, P::new(F + 3, 12, &["/other"]).env(&[&tag8]));
-        fake::add(root, P::new(F + 4, 13, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"]));
-        fake::add(root, P::new(F + 5, 14, &["/g/dota2"]).parent(F + 4, F + 4, F + 4));
-        std::fs::write(root.join((F + 2).to_string()).join("status"), "Name:\tgame\nNSpid:\t4200002\t12\n").unwrap();
-        // Game 7 of this library launched by today's Lodestar (the tag names the library) …
-        let own = format!("{}={}", crate::launch::track::TAG_VAR, crate::launch::track::new_tag(7));
-        fake::add(root, P::new(F + 6, 15, &["/g/again"]).env(&[&own]));
-        // … and game 7 of another library (another Lodestar's, a test run's): another game.
-        let other = format!("{}={}-7-1700000000000000000-0123abcd", crate::launch::track::TAG_VAR, F + 98);
-        fake::add(root, P::new(F + 7, 16, &["/elsewhere/game"]).env(&[&other]));
-        fake::add(root, P::new(F + 8, 17, &["/elsewhere/child"]).parent(F + 7, F + 7, F + 7));
-        let mut got = game_pids(root, 7, None);
-        got.sort();
-        assert_eq!(
-            got,
-            vec![12, (F + 1) as u32, (F + 2) as u32, (F + 6) as u32],
-            "another library's game 7 is left out"
-        );
-        let mut got = game_pids(root, 99, Some(570));
-        got.sort();
-        assert_eq!(got, vec![(F + 4) as u32, (F + 5) as u32]);
-        assert!(game_pids(root, 99, None).is_empty());
     }
 }

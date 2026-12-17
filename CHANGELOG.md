@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Screens (KDE Plasma)
+- A new **Display** page in Settings chooses the screen Lodestar opens on, separately for desktop mode and
+  controller mode, and the screen games open on. Libraries and games can choose their own screen in their game
+  options, including "Same screen as Lodestar". Everything stays on Automatic until you choose, which leaves it to
+  your desktop as before.
+- Screens are listed by number, model and port, such as "1 · Dell U2723QE (DP-2), 2560×1440", numbered the way KDE's
+  Display Configuration numbers them. **Identify screens** shows each screen's number on it for a few seconds.
+- **Black out the other screens**, in controller mode and while playing (both off until you turn them on). The
+  black screens go away as soon as another program is in front, when the game ends, when you leave controller mode
+  and when Lodestar closes. They never take the keyboard from Lodestar or the game, a screen showing the game is
+  never blacked out, and if Lodestar stops responding they go away by themselves after a few seconds.
+- A screen you chose that isn't connected is skipped (Automatic is used) until it is back. Some games pick their
+  own screen when they start; with Gamescope they stay where Lodestar puts them. If you give Gamescope a screen
+  yourself, that choice is kept.
+- These settings only work on KDE Plasma 6 or newer. On Plasma 5, GNOME and other desktops they are shown greyed
+  out; set your primary display in your desktop's display settings instead.
+
 ### Music
 - **A song for a game, a category or everywhere**: pick one of your songs for a game (its page plays it), for a
   category such as a console, a store or one of your collections (it plays while you're in it), or for everywhere.

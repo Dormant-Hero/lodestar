@@ -416,6 +416,9 @@ fn is_set(o: &Effective, id: OptionId) -> bool {
         I::GsDisableWsi => o.gs_disable_wsi != Tri::Default,
         I::GsMore => !o.gs_more.is_empty(),
         I::GsExtraArgs => o.gs_extra_args.is_some(),
+        // KWin moves the game's windows, whatever starts the game (screens.rs): never in the
+        // "not applied" lists.
+        I::Screen => false,
         I::Gamemode => o.gamemode != Tri::Default,
         I::PerformanceProfile => o.performance_profile != Tri::Default,
         I::KeepAwake => o.keep_awake != Tri::Default,

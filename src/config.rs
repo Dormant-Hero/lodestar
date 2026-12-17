@@ -536,6 +536,9 @@ pub struct Config {
         deserialize_with = "crate::game_options::deserialize_lenient_map"
     )]
     pub game_options_by_source: std::collections::BTreeMap<String, crate::game_options::GameOptions>,
+    /// Which screen Lodestar and controller mode open on (Settings → Display; KDE Plasma only).
+    #[serde(skip_serializing_if = "crate::screens::ScreensConfig::is_default")]
+    pub screens: crate::screens::ScreensConfig,
     /// Emulation (Settings → Emulation).
     pub emulation: EmulationConfig,
     /// The user's RomM server (Settings → Libraries → RomM server).
@@ -928,6 +931,7 @@ impl Default for Config {
             exclude: ExcludeConfig::default(),
             game_options: Default::default(),
             game_options_by_source: Default::default(),
+            screens: Default::default(),
             emulation: EmulationConfig::default(),
             romm: RommConfig::default(),
             achievements: AchievementsConfig::default(),

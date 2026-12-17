@@ -263,6 +263,8 @@ pub struct AppState {
     pub excl: crate::exclude_app::ExclState,
     /// The system tray, hiding the window, later starts of the GUI (tray_app.rs).
     pub(crate) shell: crate::tray_app::ShellState,
+    /// The connected screens and placing windows on them (screens_app.rs).
+    pub screens: crate::screens_app::ScreensState,
     /// RomM server: sync, test, downloads (romm_app.rs).
     pub romm: crate::romm_app::RommState,
     /// Lodestar's own updates (update_app.rs).
@@ -379,6 +381,7 @@ impl AppState {
             game_opts: Default::default(),
             running: Default::default(),
             shell: Default::default(),
+            screens: Default::default(),
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
@@ -493,8 +496,14 @@ impl AppState {
         let mut plan = crate::launch::LaunchPlan::for_game(&game, act, &self.config.scripts, play);
         // Cloud games opening in a browser tab / an app or browser already open: not followed.
         let cloud_note = if play { crate::cloud::launch_note(&game, act, &mut plan) } else { None };
+        let picks_screen = resolved.as_ref().is_ok_and(|r| crate::screens::user_picks_output(&r.program, &r.args));
         match resolved.and_then(|r| self.launcher.launch_planned(id, game.display_name(), &r, &plan)) {
             Ok(()) => {
+                // The game's screen and the covers while playing: Play only, not a game's
+                // other actions (a settings tool, a mod manager).
+                if play {
+                    self.screens_game_launched(id, picks_screen);
+                }
                 if !play {
                     self.non_play_sessions.insert(id);
                     self.launch_undo.remove(&id);

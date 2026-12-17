@@ -146,6 +146,8 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
                 global: None,
                 report: &[],
                 salt: "global",
+                screens: &st.screens.list,
+                screens_on: st.screens.available,
             };
             changed |= crate::ui::desktop::game_options_ui::options_editor(ui, &mut st.config.game_options, &cx, pal);
         }
@@ -157,6 +159,8 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
                 global: Some(&global),
                 report: &[],
                 salt: "library",
+                screens: &st.screens.list,
+                screens_on: st.screens.available,
             };
             if crate::ui::desktop::game_options_ui::options_editor(ui, &mut lib, &cx, pal) {
                 if lib.is_default() {
