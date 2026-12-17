@@ -393,13 +393,8 @@ impl AppState {
             s.game = None;
             s.renew_covers = true;
         }
-        let covers = screens::covers::rules_needed(
-            &self.config.screens,
-            s.available,
-            s.list.len(),
-            controller,
-            s.game.is_some(),
-        );
+        let covers =
+            screens::covers::rules_needed(&self.config.screens, s.available, &s.list, controller, s.game.is_some());
         s.feed.lock().set_game(s.game.as_ref().map(|g| screens::feed::Game {
             id: g.id,
             steam_appid: g.steam_appid,

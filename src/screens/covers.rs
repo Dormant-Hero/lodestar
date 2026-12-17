@@ -14,6 +14,9 @@
 //!   closes them;
 //! * the screen in use is known (Lodestar's own, or the game's chosen screen); unknown: none.
 //!
+//! Which screens: every other one, or under "Screens to black out" only the ticked ones
+//! (`ScreensConfig::blackout_covers`); the screen in use never.
+//!
 //! They are windows of Lodestar's process, so they go with it when it quits or crashes.
 
 use super::{Screen, ScreensConfig};
@@ -45,14 +48,16 @@ pub struct Game<'a> {
 /// Whether covers may be wanted now, so the session script with their rules should be loaded
 /// (before the covers come, and until they can't come back without a mode change or the game
 /// ending): KDE Plasma, two screens or more, and a running game with the "while playing" switch
-/// or controller mode with its switch and no game. Lodestar's focus doesn't count here, so
-/// Alt+Tab away and back doesn't load the script again.
-pub fn rules_needed(cfg: &ScreensConfig, on: bool, screens: usize, controller: bool, game: bool) -> bool {
-    on && screens > 1 && if game { cfg.blackout_playing } else { controller && cfg.blackout_controller }
+/// or controller mode with its switch and no game; with screens ticked, one of them connected.
+/// Lodestar's focus doesn't count here, so Alt+Tab away and back doesn't load the script again.
+pub fn rules_needed(cfg: &ScreensConfig, on: bool, screens: &[Screen], controller: bool, game: bool) -> bool {
+    on && screens.len() > 1
+        && screens.iter().any(|x| cfg.blackout_covers(x, screens))
+        && if game { cfg.blackout_playing } else { controller && cfg.blackout_controller }
 }
 
 /// The screens (connectors) to cover: every screen winit can open a window on but the one in
-/// use; empty when any condition above fails.
+/// use, and only the ticked ones when screens are ticked; empty when any condition above fails.
 pub fn wanted(cfg: &ScreensConfig, s: &Situation) -> Vec<String> {
     if !s.on || s.quitting || s.screens.len() < 2 || !s.rules {
         return vec![];
@@ -67,7 +72,11 @@ pub fn wanted(cfg: &ScreensConfig, s: &Situation) -> Vec<String> {
     if !s.screens.iter().any(|x| x.output == keep) {
         return vec![];
     }
-    s.screens.iter().filter(|x| x.output != keep && x.index.is_some()).map(|x| x.output.clone()).collect()
+    s.screens
+        .iter()
+        .filter(|x| x.output != keep && x.index.is_some() && cfg.blackout_covers(x, s.screens))
+        .map(|x| x.output.clone())
+        .collect()
 }
 
 #[cfg(test)]
@@ -159,20 +168,101 @@ mod tests {
     #[test]
     fn the_rules_are_loaded_whenever_covers_may_come() {
         let cfg = both();
+        let three = screens();
+        let three = three.as_slice();
+        let one = &three[..1];
         // Controller mode, no game: loaded whether Lodestar is in front or not.
-        assert!(rules_needed(&cfg, true, 3, true, false));
+        assert!(rules_needed(&cfg, true, three, true, false));
         // Desktop mode without a game: no covers, no script.
-        assert!(!rules_needed(&cfg, true, 3, false, false));
+        assert!(!rules_needed(&cfg, true, three, false, false));
         // A game running, in either mode.
-        assert!(rules_needed(&cfg, true, 3, false, true));
-        assert!(rules_needed(&cfg, true, 3, true, true));
+        assert!(rules_needed(&cfg, true, three, false, true));
+        assert!(rules_needed(&cfg, true, three, true, true));
         // One screen, not KDE Plasma, or the switches off.
-        assert!(!rules_needed(&cfg, true, 1, true, false));
-        assert!(!rules_needed(&cfg, false, 3, true, true));
-        assert!(!rules_needed(&ScreensConfig::default(), true, 3, true, true));
+        assert!(!rules_needed(&cfg, true, one, true, false));
+        assert!(!rules_needed(&cfg, false, three, true, true));
+        assert!(!rules_needed(&ScreensConfig::default(), true, three, true, true));
         let controller_only = ScreensConfig { blackout_controller: true, ..Default::default() };
-        assert!(!rules_needed(&controller_only, true, 3, true, true), "a game running closes them");
+        assert!(!rules_needed(&controller_only, true, three, true, true), "a game running closes them");
         let playing_only = ScreensConfig { blackout_playing: true, ..Default::default() };
-        assert!(!rules_needed(&playing_only, true, 3, true, false));
+        assert!(!rules_needed(&playing_only, true, three, true, false));
+    }
+
+    /// Under "Screens to black out", the ticked ones: DP-3 only.
+    fn chosen(ticked: &[&str]) -> ScreensConfig {
+        let list = screens();
+        let mut cfg = both();
+        cfg.blackout_chosen = true;
+        cfg.blackout_screens =
+            list.iter().filter(|s| ticked.contains(&s.output.as_str())).map(super::super::ScreenRef::of).collect();
+        cfg
+    }
+
+    #[test]
+    fn an_old_config_covers_all_the_other_screens() {
+        // A config.toml from before "Screens to black out": the switches alone.
+        let text = "[screens]\nblackout_controller = true\nblackout_playing = true\n";
+        let cfg: ScreensConfig = toml::from_str::<toml::Table>(text).unwrap()["screens"].clone().try_into().unwrap();
+        assert!(!cfg.blackout_chosen && cfg.blackout_screens.is_empty());
+        let list = screens();
+        assert_eq!(wanted(&cfg, &in_front(&list)), ["DP-3", "HDMI-A-1"]);
+    }
+
+    #[test]
+    fn only_the_ticked_screens_are_covered() {
+        let list = screens();
+        assert_eq!(wanted(&chosen(&["DP-3"]), &in_front(&list)), ["DP-3"]);
+        let playing = Situation { game: Some(Game { output: Some("DP-3") }), ..in_front(&list) };
+        assert_eq!(wanted(&chosen(&["DP-2", "HDMI-A-1"]), &playing), ["DP-2", "HDMI-A-1"]);
+        // Nothing ticked: nothing covered, and no session script for covers.
+        assert!(wanted(&chosen(&[]), &in_front(&list)).is_empty());
+        assert!(!rules_needed(&chosen(&[]), true, &list, true, false));
+        assert!(rules_needed(&chosen(&["DP-3"]), true, &list, true, false));
+        // Back to "All other screens": the ticks are kept but every other screen is covered.
+        let all = ScreensConfig { blackout_chosen: false, ..chosen(&["DP-3"]) };
+        assert_eq!(wanted(&all, &in_front(&list)), ["DP-3", "HDMI-A-1"]);
+    }
+
+    #[test]
+    fn the_screen_in_use_is_never_covered_even_when_ticked() {
+        let list = screens();
+        let every = chosen(&["DP-2", "DP-3", "HDMI-A-1"]);
+        // Controller mode on DP-2.
+        assert_eq!(wanted(&every, &in_front(&list)), ["DP-3", "HDMI-A-1"]);
+        // The game's screen.
+        let playing = Situation { game: Some(Game { output: Some("HDMI-A-1") }), ..in_front(&list) };
+        assert_eq!(wanted(&every, &playing), ["DP-2", "DP-3"]);
+        // Only Lodestar's own screen ticked: nothing to cover, no script for covers.
+        assert!(wanted(&chosen(&["DP-2"]), &in_front(&list)).is_empty());
+    }
+
+    #[test]
+    fn a_ticked_screen_that_isnt_connected_is_skipped() {
+        let list = screens();
+        let cfg = chosen(&["DP-3", "HDMI-A-1"]);
+        // HDMI-A-1 unplugged.
+        let left = &list[..2];
+        assert_eq!(wanted(&cfg, &in_front(left)), ["DP-3"]);
+        // DP-3 unplugged too: one screen left, nothing.
+        assert!(wanted(&cfg, &in_front(&list[..1])).is_empty());
+        // Plugged back in: covered again.
+        assert_eq!(wanted(&cfg, &in_front(&list)), ["DP-3", "HDMI-A-1"]);
+    }
+
+    #[test]
+    fn a_new_screen_stays_uncovered_unless_all_are_chosen() {
+        let mut list = screens();
+        list.push(Screen {
+            output: "DP-4".into(),
+            id: Some("NEW 1".into()),
+            number: 4,
+            index: Some(3),
+            ..Default::default()
+        });
+        // Ticked before DP-4 was connected.
+        let cfg = chosen(&["DP-3"]);
+        assert_eq!(wanted(&cfg, &in_front(&list)), ["DP-3"]);
+        // Under "All other screens", it is covered with the rest.
+        assert_eq!(wanted(&both(), &in_front(&list)), ["DP-3", "HDMI-A-1", "DP-4"]);
     }
 }

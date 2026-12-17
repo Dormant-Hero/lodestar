@@ -330,3 +330,87 @@ fn a_controller_row_steps_through_the_screens() {
     assert_eq!(choice_label(&None, &s), "Automatic");
     assert_eq!(next_choice(&None, &[]), None, "no screens: Automatic stays");
 }
+
+/// Three connected screens with EDID identifiers.
+fn three() -> Vec<Screen> {
+    [("DP-2", "ASUS XG27AQDMG"), ("DP-3", "AOC Q27G3XMN"), ("HDMI-A-1", "HDMI")]
+        .iter()
+        .enumerate()
+        .map(|(i, (o, m))| Screen {
+            output: o.to_string(),
+            model: m.to_string(),
+            id: Some(format!("ID {i}")),
+            number: i as u32 + 1,
+            index: Some(i),
+            ..Default::default()
+        })
+        .collect()
+}
+
+#[test]
+fn the_screens_to_black_out_round_trip() {
+    use crate::config::Config;
+    let list = three();
+    let mut c = Config::default();
+    c.screens.controller = Some(ScreenRef::of(&list[0]));
+    c.screens.blackout_controller = true;
+    c.screens.set_blackout_chosen(true, &list);
+    c.screens.toggle_blackout_row(2, &list);
+    let text = toml::to_string(&c).unwrap();
+    assert!(text.contains("blackout_chosen = true"), "{text}");
+    let (back, problems) = Config::parse_lenient(&text);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(back.screens, c.screens);
+    assert_eq!(back.screens.blackout_screens.len(), 2);
+    // "All other screens" again: the ticks are kept.
+    c.screens.set_blackout_chosen(false, &list);
+    let (back, _) = Config::parse_lenient(&toml::to_string(&c).unwrap());
+    assert!(!back.screens.blackout_chosen);
+    assert_eq!(back.screens.blackout_screens, c.screens.blackout_screens);
+    // Never chosen: nothing new written, so an older Lodestar reads the same file.
+    let mut plain = Config::default();
+    plain.screens.blackout_playing = true;
+    let text = toml::to_string(&plain).unwrap();
+    assert!(!text.contains("blackout_chosen") && !text.contains("blackout_screens"), "{text}");
+    assert!(text.contains("[screens]\nblackout_playing = true\n"), "{text}");
+}
+
+#[test]
+fn ticking_the_screens_to_black_out() {
+    let list = three();
+    let mut cfg = ScreensConfig::default();
+    // Choosing the ticks starts with every connected screen ticked: nothing changes yet.
+    cfg.set_blackout_chosen(true, &list);
+    let ticks = |cfg: &ScreensConfig, list: &[Screen]| -> Vec<bool> {
+        cfg.blackout_rows(list).iter().map(|r| r.ticked).collect()
+    };
+    assert_eq!(ticks(&cfg, &list), [true, true, true]);
+    assert_eq!(cfg.blackout_rows(&list)[0].label, "1 · ASUS XG27AQDMG (DP-2)");
+    // Untick the touchscreen (HDMI-A-1).
+    cfg.toggle_blackout_row(2, &list);
+    assert_eq!(ticks(&cfg, &list), [true, true, false]);
+    assert!(!cfg.blackout_covers(&list[2], &list));
+    // The same monitor on another port is still ticked (EDID identity, not the list's order).
+    let mut moved = list.clone();
+    moved[1].output = "DP-1".into();
+    moved.swap(0, 1);
+    assert!(cfg.blackout_covers(&moved[0], &moved), "AOC on DP-1");
+    // DP-3 unplugged: it is listed last as not connected, still ticked; unticking forgets it.
+    let left = vec![list[0].clone(), list[2].clone()];
+    let rows = cfg.blackout_rows(&left);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2].label, "AOC Q27G3XMN (DP-3) (not connected)");
+    assert!(rows[2].ticked && !rows[2].connected);
+    cfg.toggle_blackout_row(2, &left);
+    assert_eq!(cfg.blackout_screens.len(), 1);
+    assert_eq!(ticks(&cfg, &list), [true, false, false]);
+    // Tick it again.
+    cfg.toggle_blackout_row(1, &list);
+    assert_eq!(ticks(&cfg, &list), [true, true, false]);
+    // Back to all and to the ticks again: they are as they were.
+    cfg.set_blackout_chosen(false, &list);
+    assert!(cfg.blackout_covers(&list[2], &list));
+    cfg.set_blackout_chosen(true, &list);
+    assert_eq!(ticks(&cfg, &list), [true, true, false]);
+    assert_eq!(cfg.blackout_choice_label(), BLACKOUT_CHOSEN);
+}
