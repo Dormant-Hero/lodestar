@@ -71,7 +71,9 @@ pub fn read_exe(path: &Path) -> Option<ExeInfo> {
     let dd = if magic == 0x20b { 112 } else { 96 };
     let rd = |o: usize| opt.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     let import_rva = rd(dd + 8).unwrap_or(0);
-    // Section table, to turn addresses into file offsets.
+    // Section table, to turn addresses into file offsets: right after the whole optional header
+    // (which may be longer than the part read above).
+    f.seek(SeekFrom::Start(pe + 24 + opt_size as u64)).ok()?;
     let mut secs = vec![];
     for _ in 0..sections.min(MAX_SECTIONS) {
         let mut s = [0u8; 40];
