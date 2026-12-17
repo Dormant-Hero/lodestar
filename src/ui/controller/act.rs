@@ -70,6 +70,8 @@ impl ControllerUi {
                 st.desktop_open = Some(crate::app::DesktopOpen::AddMusic);
                 st.switch_mode(Mode::Desktop);
             }
+            Act::SongMenu(place, what) => self.open_song_menu(st, place, what, now),
+            Act::SetSong(place, song) => self.set_song(st, &place, song),
             Act::Rescan => {
                 st.rescan();
                 st.notify("Rescanning library…");

@@ -66,6 +66,9 @@ pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button s
 /// Settings → Visuals: the games' own videos are added in desktop mode.
 pub(crate) const ADD_VIDEOS: &str = "Add videos (opens desktop mode)";
 pub(crate) const ADD_MUSIC: &str = "Add music (opens desktop mode)";
+/// Settings → Audio: the song chosen for everywhere, and which song wins when they overlap.
+pub(crate) const SONG_EVERYWHERE: &str = "Song for everywhere";
+pub(crate) const SONG_PRIORITY: &str = "When songs overlap";
 pub(crate) const THEME_MUSIC: &str = "Music for this theme";
 pub(crate) const REVIEW_ESDE_VIDEOS: &str = "Review videos found in ES-DE (opens desktop mode)";
 /// Steam store clips as the games' videos (also desktop Settings → Metadata).
@@ -352,8 +355,10 @@ impl ControllerUi {
         let c = &st.config.controller;
         let theme = &st.controller_theme.file;
         let (sounds_on, music_on) = (c.sounds_enabled(theme), st.music_enabled());
-        let yours = st.own_songs_play();
-        if !sounds_on && !music_on {
+        let yours = st.own_songs_play() || st.place_song_here();
+        // Songs chosen for other places play there, even when none plays here.
+        let places_note = places_text(&c.place_songs, &st.own_music);
+        if !sounds_on && !music_on && places_note.is_none() {
             v.push(Item::info(
                 "Sounds and music are off",
                 "Automatic plays them when the controller theme brings its own, and music once you've \
@@ -382,6 +387,18 @@ impl ControllerUi {
         if folder.is_none() && !theme.music.is_empty() && !st.own_music.songs.is_empty() {
             v.push(Item::value(THEME_MUSIC, choice.yours.label(), Act::Setting(Setting::ThemeMusic)));
         }
+        let places = &c.place_songs;
+        if places.everywhere.is_some() || !st.own_music.songs.is_empty() {
+            let song = places.everywhere.clone().unwrap_or_else(|| "None".into());
+            v.push(Item::value(
+                SONG_EVERYWHERE,
+                song,
+                Act::SongMenu(crate::config::SongFor::Everywhere, "Everywhere".into()),
+            ));
+        }
+        if places.everywhere.is_some() && (!places.categories.is_empty() || !places.games.is_empty()) {
+            v.push(Item::value(SONG_PRIORITY, places.priority.label(), Act::Setting(Setting::SongPriority)));
+        }
         v.push(Item::action(ADD_MUSIC, Act::AddMusicInDesktop));
         let status = crate::media::audio::global().status();
         if sounds_on {
@@ -393,6 +410,9 @@ impl ControllerUi {
                     "This theme has no sounds of its own, so Lodestar plays its soft built-in clicks."
                 },
             ));
+        }
+        if !music_on && let Some(p) = &places_note {
+            v.push(Item::info("Where the music comes from", p.clone()));
         }
         if music_on {
             let text = match folder {
@@ -407,8 +427,13 @@ impl ControllerUi {
                 }
                 None => {
                     let added = !st.own_music.songs.is_empty();
-                    music_text(!theme.music.is_empty(), &choice, yours, added, status.songs)
+                    music_text(!theme.music.is_empty(), &choice, st.own_songs_play(), added, status.songs)
                 }
+            };
+            let text = match places_note {
+                Some(p) if places.everywhere.as_ref().is_some_and(|s| st.own_music.song(s).is_some()) => p,
+                Some(p) => format!("{text} {p}"),
+                None => text,
             };
             v.push(Item::info("Where the music comes from", text));
         }
@@ -629,6 +654,31 @@ pub(crate) fn music_text(
     t
 }
 
+/// "Where the music comes from" for the songs chosen per place: the ones still in the music
+/// folder (None: none).
+pub(crate) fn places_text(p: &crate::config::PlaceSongs, own: &crate::media::music::OwnMusic) -> Option<String> {
+    use crate::config::SongPriority;
+    let there = |m: &std::collections::BTreeMap<String, String>| m.values().filter(|s| own.song(s).is_some()).count();
+    let (cats, games) = (there(&p.categories), there(&p.games));
+    let everywhere = p.everywhere.as_ref().filter(|s| own.song(s).is_some());
+    let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+    let theirs = match (cats, games) {
+        (0, 0) => None,
+        (c, 0) => Some(plural(c, "category", "categories")),
+        (0, g) => Some(plural(g, "game", "games")),
+        (c, g) => Some(format!("{} and {}", plural(c, "category", "categories"), plural(g, "game", "games"))),
+    };
+    Some(match (everywhere, theirs) {
+        (Some(s), _) if p.priority == SongPriority::Everywhere => format!("“{s}” plays everywhere."),
+        (Some(s), Some(o)) => {
+            format!("“{s}” plays everywhere, except where a game or category has a song of its own ({o}).")
+        }
+        (Some(s), None) => format!("“{s}” plays everywhere."),
+        (None, Some(o)) => format!("Songs of their own for {o} play there."),
+        (None, None) => return None,
+    })
+}
+
 /// Change one setting in the config (pure; saved by the caller).
 pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
     let c = &mut cfg.controller;
@@ -671,6 +721,7 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::MusicAuto => c.music_folder = None,
         // Per theme: `apply_setting` sets it.
         Setting::ThemeMusic => {}
+        Setting::SongPriority => c.place_songs.priority = c.place_songs.priority.next(),
         // Chosen here: "Which button opens Lodestar's menu?" has nothing left to ask.
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,

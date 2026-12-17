@@ -113,3 +113,31 @@ fn the_note_says_what_adding_did() {
     assert_eq!(added_text(&a), "No new songs (2 already there)");
     assert_eq!(added_text(&Default::default()), "No songs (mp3, ogg, flac, wav) found there");
 }
+
+#[test]
+fn a_games_song_opens_add_music_ready_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let g = crate::model::Game {
+        id: 7,
+        source: crate::model::Source::Gog,
+        source_id: "42".into(),
+        ..crate::model::Game::blank("Celeste")
+    };
+    st.library = crate::library::Library::new(vec![g]);
+    write_file(&st.own_music.dir.join("tune.ogg"), b"x");
+    st.own_music.refresh();
+    let mut ui = DesktopUi::new();
+    let ctx = egui::Context::default();
+    ui.actions.push(super::super::actions::Action::GameSong(7));
+    ui.apply_actions(&ctx, &mut st);
+    let d = ui.dlg.add_music.as_mut().expect("Add music open");
+    let place = crate::config::SongFor::Game("gog:42".into());
+    assert_eq!(d.pending, std::slice::from_ref(&place));
+    assert_eq!(d.names.get("gog:42").map(String::as_str), Some("Celeste"));
+    // Drawn with its row waiting for a song; choosing one keeps it.
+    assert!(matches!(frame(&ctx, &mut st, d, false), Outcome::Keep));
+    st.choose_song(&place, Some("tune.ogg".into()));
+    assert!(matches!(frame(&ctx, &mut st, d, false), Outcome::Keep));
+    assert_eq!(crate::config::Config::load(&st.paths).controller.place_songs.get(&place), Some("tune.ogg"));
+}

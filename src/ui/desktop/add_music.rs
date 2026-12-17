@@ -3,7 +3,8 @@
 //! in a folder) are copied into Lodestar's music folder on a background thread (`media::music`);
 //! the user's own files stay where they are. The list shows each song's length, plays one to
 //! listen (through the app's mixer, stopped when the screen closes) and removes Lodestar's
-//! copy. Below the list: which songs the controller theme in use plays.
+//! copy. Below the list: which songs the controller theme in use plays, and songs for games,
+//! categories and everywhere (places.rs).
 
 use super::dialogs::{Buttons, body_height, footer, hint_text, modal, title};
 use super::{DesktopUi, Pal};
@@ -32,6 +33,15 @@ pub(crate) struct AddMusicDlg {
     lengths_for: u64,
     /// What removing a song did.
     note: Option<String>,
+    /// Places waiting for a song (a game's Song…, a category just added), and those games'
+    /// names by key.
+    pending: Vec<crate::config::SongFor>,
+    names: HashMap<String, String>,
+    /// Unfold "Songs for games and categories" on the next frame.
+    open_places: Option<bool>,
+    place_names: places::Names,
+    /// "Songs for games and categories" was open last frame (the song list leaves it room).
+    places_open: bool,
 }
 
 /// What the screen wants after this frame.
@@ -147,9 +157,14 @@ pub(crate) fn add_music_dialog(
         drop_area(ui, st, d, pal);
         ui.add_space(10.0);
         let body_h = (body_height(ui, in_main) - 8.0).max(160.0);
-        songs_list(ui, st, d, body_h * 0.62, pal);
+        let top = ui.cursor().top();
+        songs_list(ui, st, d, body_h * if d.places_open { 0.4 } else { 0.62 }, pal);
         ui.add_space(8.0);
         theme_choice(ui, st, pal);
+        ui.add_space(4.0);
+        // Songs per place get what is left of the body (less their heading); they scroll.
+        let left = top + body_h - ui.cursor().top() - 30.0;
+        places::places(ui, st, d, left.max(90.0), pal);
         let n = st.own_music.songs.len();
         // Done waits for an open file picker, so the songs chosen there aren't lost.
         let clicked = footer(ui, pal, Buttons::primary("Done", d.picker.is_none()), |ui| {
@@ -339,7 +354,23 @@ impl DesktopUi {
             self.dlg.add_music = Some(AddMusicDlg::default());
         }
     }
+
+    /// A game's right-click menu → Song…: Add music, with the game's row ready for a song.
+    pub(super) fn open_game_song(&mut self, st: &mut AppState, id: crate::model::GameId) {
+        let Some(g) = st.library.get(id) else { return };
+        let (key, name) = (music::game_key(g), g.display_name().to_string());
+        self.open_add_music(st);
+        if let Some(d) = self.dlg.add_music.as_mut() {
+            let place = crate::config::SongFor::Game(key.clone());
+            if !d.pending.contains(&place) {
+                d.pending.push(place);
+            }
+            d.names.insert(key, name);
+            d.open_places = Some(true);
+        }
+    }
 }
 
+mod places;
 #[cfg(test)]
 mod tests;

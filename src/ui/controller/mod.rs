@@ -22,6 +22,7 @@ mod items;
 mod lists;
 mod look;
 mod menu;
+mod music_place;
 mod osk;
 mod power;
 mod prompt;
@@ -147,6 +148,8 @@ pub struct ControllerUi {
     welcome: welcome::Card,
     /// When the selected game's video is heard (video_sound.rs).
     hearing: video_sound::Hearing,
+    /// Where the player is for the songs chosen per place (music_place.rs).
+    music_place: music_place::Settle,
 }
 
 /// Presses of A right after a launch (a double-tap on Play) must not arm "Quit game".
@@ -274,6 +277,7 @@ impl ControllerUi {
             sys: Default::default(),
             welcome: Default::default(),
             hearing: Default::default(),
+            music_place: Default::default(),
         }
     }
 
@@ -1178,6 +1182,7 @@ impl ControllerUi {
         self.refresh_collections(&st.library);
         self.refresh_list(&st.library);
         self.home_sync(st, now);
+        self.settle_music_place(st, now);
         self.track_running(st, now);
         self.sys_tick(st, now);
         self.poll_music_folder(st);
