@@ -19,6 +19,14 @@
   2 GB per game. The oldest go first, a game's newest backup always stays, and Lodestar always tells you when it
   removes one.
 
+## 0.18.18 — 17 December 2026
+
+### Fixes
+- Updating Lodestar right after starting it no longer fails the first time with "Couldn't make the update
+  executable".
+- Settings → Display no longer lists each screen twice on some setups, and the screens are numbered as in
+  KDE's Display Configuration again.
+
 ## 0.18.17 — 17 December 2026
 
 ### Screens (KDE Plasma)
