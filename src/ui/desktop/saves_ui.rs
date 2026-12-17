@@ -231,13 +231,14 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
 }
 
 /// Advanced: the player's own save folders for this game, with Remove, and Add folder…. Open by
-/// itself when no saves were found.
+/// itself only when the player's own folders hold no saves (Add folder… is by the message when
+/// none were found at all).
 fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, asked: &mut Asked) {
     let home = &st.paths.home;
     let prefix = v.prefix.as_deref();
     egui::CollapsingHeader::new(RichText::new("Advanced").strong().color(pal.text))
         .id_salt(("ls_save_backups_advanced", d.id))
-        .default_open(v.folders.is_empty())
+        .default_open(v.folders.is_empty() && !d.own.is_empty())
         .show(ui, |ui| {
             if !d.own.is_empty() {
                 card(ui, pal, |ui| {
