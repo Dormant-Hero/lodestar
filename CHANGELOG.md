@@ -9,8 +9,9 @@
   session (a backup is only kept when the saves changed).
 - A game's right-click menu → **Save backups…** (or its menu in controller mode) lists its backups with their dates
   and sizes and restores the one you pick. Your current saves are always backed up first, so a restore can be
-  undone, and a restore never runs while the game does. If anything goes wrong part-way, even a power cut, your
-  saves are put back exactly as they were.
+  undone, and a restore never runs while the game does. If a restore is cut off part-way, even by a power cut,
+  your saves are put back as they were (or, if the game has saved since, left as it saved them, with the earlier
+  files kept beside them).
 - Lodestar finds saves with the community's save-location list (Ludusavi's, built from PCGamingWiki), checked at
   most once a week, and looks for Windows games' saves inside their Proton or Wine prefix. For a game it doesn't
   know, add its save folder yourself.
