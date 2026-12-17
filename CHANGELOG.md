@@ -8,6 +8,12 @@
   buttons. Anything you take off is still in the bar's More menu (the three dots), and Ctrl+F still opens the search
   (the cover size is under Settings → Appearance → Grid). Nothing changes until you untick something.
 
+### Screens
+- **Screens to black out** (KDE Plasma, Settings → Display, and Settings → General in controller mode): black out
+  all the other screens as before, or tick only the ones you want covered, so a touchscreen, say, stays visible.
+  The screen showing Lodestar or the game is never covered, and a screen you connect later stays as it is until you
+  tick it.
+
 ## 0.18.19 — 17 December 2026
 
 ### Save backups
@@ -34,12 +40,6 @@
 - A game's page can list its **Sessions**, newest first, with **Show all** for the rest: turn on **Show play
   sessions** in Settings → Appearance. In controller mode, the game's menu has **Play history**.
 - **Statistics** shows your play time per day or per week, and this month's play time, sessions and games.
-
-### Screens
-- **Screens to black out** (KDE Plasma, Settings → Display, and Settings → General in controller mode): black out
-  all the other screens as before, or tick only the ones you want covered, so a touchscreen, say, stays visible.
-  The screen showing Lodestar or the game is never covered, and a screen you connect later stays as it is until you
-  tick it.
 
 ## 0.18.18 — 17 December 2026
 
