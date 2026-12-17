@@ -35,6 +35,12 @@
   sessions** in Settings → Appearance. In controller mode, the game's menu has **Play history**.
 - **Statistics** shows your play time per day or per week, and this month's play time, sessions and games.
 
+### Screens
+- **Screens to black out** (KDE Plasma, Settings → Display, and Settings → General in controller mode): black out
+  all the other screens as before, or tick only the ones you want covered, so a touchscreen, say, stays visible.
+  The screen showing Lodestar or the game is never covered, and a screen you connect later stays as it is until you
+  tick it.
+
 ## 0.18.18 — 17 December 2026
 
 ### Fixes
