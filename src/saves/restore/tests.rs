@@ -459,6 +459,7 @@ fn a_finished_restore_only_tidies() {
         }],
         swap_at: 0,
         watch_dirs: vec![],
+        roots: vec![],
         steam_appid: None,
     };
     write_journal(&f.journal, &j).unwrap();
@@ -661,4 +662,61 @@ fn a_failed_restore_keeps_no_extra_undo() {
     let r = restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) });
     assert!(matches!(r, Err(Error::Swap(_, false))), "{r:?}");
     assert_eq!(undo_backups(&f).len(), 1);
+}
+
+/// A file time ahead of the clock (a backup or a sync from a computer whose clock was ahead) is
+/// never taken for play: cut off half-way with nothing played, everything goes back.
+#[test]
+fn file_times_ahead_never_count_as_play() {
+    let f = fx();
+    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    let extra = fs::OpenOptions::new().write(true).open(f.saves.join("extra.sav")).unwrap();
+    extra.set_times(fs::FileTimes::new().set_modified(ahead)).unwrap();
+    drop(extra);
+    let before = snapshot(&f.saves);
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) }).is_err());
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(!r.played_since && r.settled, "{r:?}");
+    assert_eq!(snapshot(&f.saves), before);
+}
+
+/// A save folder removed after an interrupted restore is made again to put its file back; the
+/// journal never blocks restores for good.
+#[test]
+fn a_removed_folder_is_made_again_on_recovery() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    fs::remove_dir_all(f.saves.join("sub")).unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(r.settled, "{r:?}");
+    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"old slot B");
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"old slot A");
+    no_leftovers(&f);
+}
+
+/// A restore that had to keep a changed file beside its place keeps its undo backup too, and
+/// says so.
+#[test]
+fn a_failed_restore_that_kept_a_file_keeps_its_undo() {
+    let f = fx();
+    let calls = std::cell::Cell::new(0);
+    let idle = || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            // Right before the swap: a placed file's staged copy and a later file both change.
+            let stage = f.saves.join(format!("{STAGE_PREFIX}{}-2000", std::process::id()));
+            fs::write(stage.join("0"), b"a: written after it was placed").unwrap();
+            fs::write(f.saves.join("c.sav"), b"c: appeared meanwhile").unwrap();
+        }
+        Ok(())
+    };
+    let r = restore(&req(&f, &idle), Faults::default());
+    assert!(r.is_err(), "{r:?}");
+    let a = fs::read(f.saves.join("a.sav")).unwrap();
+    if a != b"old slot A" {
+        assert_eq!(fs::read(f.saves.join("a.sav.before-restore")).unwrap(), b"old slot A");
+        assert_eq!(undo_backups(&f).len(), 1, "the undo stays");
+        assert!(r.unwrap_err().to_string().contains(".before-restore"));
+    }
+    assert_eq!(fs::read(f.saves.join("c.sav")).unwrap(), b"c: appeared meanwhile");
 }
