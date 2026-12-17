@@ -220,6 +220,55 @@ fn steam_game_with_custom_command_records_playtime_and_failed_launch_is_not_a_pl
     assert!(st.toasts.iter().any(|t| t.error), "failure toast");
 }
 
+/// Every play session is kept in the play history: when it started, how long, how it ended.
+/// A launch that fails at once and a game's other actions are not play.
+#[test]
+fn play_sessions_are_kept_with_how_they_ended() {
+    use crate::history::Ended;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    scanned(
+        &mut st,
+        &[
+            ScannedGame::new(Source::Steam, "42", "Short"),
+            ScannedGame::new(Source::Steam, "43", "Broken"),
+            ScannedGame::new(Source::Steam, "44", "Long"),
+        ],
+        &[Source::Steam],
+    );
+    let cmd = |st: &mut AppState, id, c: &str| {
+        st.set_launch_override(id, Some(LaunchOverride { command: Some(c.into()), ..Default::default() }))
+    };
+    let (short, bad, long) = (id_of(&st, "Short"), id_of(&st, "Broken"), id_of(&st, "Long"));
+    let kept = |st: &AppState, id| st.db.sessions().unwrap().into_iter().filter(|s| s.game == id).collect::<Vec<_>>();
+    cmd(&mut st, short, "/bin/sleep 1");
+    cmd(&mut st, bad, "sh -c 'sleep 1.2; exit 3'");
+    cmd(&mut st, long, "/bin/sleep 30");
+    let before = now_unix();
+    st.launch(short);
+    assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.running().is_none()), "game never exited");
+    let [s] = kept(&st, short)[..] else { panic!("{:?}", kept(&st, short)) };
+    assert!(s.secs >= 1 && s.ended == Ended::Closed, "{s:?}");
+    assert!((before..=before + 2).contains(&s.started), "{s:?} launched at {before}");
+
+    st.launch(bad);
+    assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.running().is_none()), "never exited");
+    assert!(kept(&st, bad).is_empty(), "a failed start is not play");
+
+    st.launch(long);
+    std::thread::sleep(Duration::from_millis(1200));
+    st.launcher.stop_game(long);
+    assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.running().is_none()), "never stopped");
+    let [s] = kept(&st, long)[..] else { panic!("{:?}", kept(&st, long)) };
+    assert_eq!(s.ended, Ended::Stopped);
+
+    assert_eq!(st.db.sessions().unwrap().len(), 2);
+    // Read again with the library (a fold may have moved some).
+    let generation = st.history.generation;
+    st.reload_library();
+    assert!(st.history.generation > generation);
+}
+
 #[test]
 fn playtime_is_counted_by_how_the_game_ran() {
     assert!(records_own_playtime(Some(ResolvedKind::Process)));

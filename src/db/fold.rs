@@ -5,7 +5,7 @@
 //! play count (added up; playtime the larger of the two where both rows count the same hours),
 //! last played (the later one), tags (both sets), custom name, rating, launch / controller
 //! overrides (each only where the row that stays has none of its own), own artwork and edits
-//! (field by field, [`merge`]), and its places in the user's collections.
+//! (field by field, [`merge`]), its play sessions, and its places in the user's collections.
 //!
 //! Whether the game that stays is hidden depends on the fold. A shortcut or a Lutris copy of
 //! another library's game ([`fold_shortcut`], [`fold_same_hours`]) leaves the game hidden only
@@ -69,6 +69,7 @@ enum Hidden {
 
 fn fold_rows(conn: &Connection, from: i64, to: i64, count: Count, hidden: Hidden) -> Result<()> {
     move_user_data(conn, from, to, count, hidden)?;
+    super::sessions::move_sessions(conn, from, to)?;
     replace_in_collections(conn, from, Some(to))?;
     conn.execute("DELETE FROM games WHERE id = ?1", [from])?;
     Ok(())

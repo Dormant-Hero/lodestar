@@ -24,6 +24,7 @@ mod fsutil;
 mod game_options;
 mod game_options_app;
 mod game_options_bulk;
+mod history;
 mod icon;
 mod igdb;
 mod images;

@@ -113,10 +113,7 @@ fn only_this_librarys_launches_are_adopted() {
     let older = tag(FAKE + 2, 32);
     fake::add(&root, P::new(FAKE + 11, 400, &["/g31/run"]).env(&[&ours]));
     fake::add(&root, P::new(FAKE + 12, 500, &["/g32/run"]).env(&[&older]));
-    // By game: the plan's own order follows the tags, and today's tag starts with this test's
-    // real pid.
-    let mut all = plan(&root, &games, |_, _| false);
-    all.sort_by_key(|a| a.id);
+    let all = plan(&root, &games, |_, _| false);
     assert_eq!(
         all.iter().map(|a| (a.id, a.msg.tag.as_str())).collect::<Vec<_>>(),
         [(31, &ours[track::TAG_VAR.len() + 1..]), (32, &older[track::TAG_VAR.len() + 1..])]

@@ -229,6 +229,11 @@ pub struct AppState {
     failed_launches: std::collections::HashSet<GameId>,
     /// Games running an action that isn't Play (no playtime for those sessions).
     non_play_sessions: std::collections::HashSet<GameId>,
+    /// When each game started this session (unix seconds): its launch, or the moment it was
+    /// seen running when that came later (a Steam update first). For its play history.
+    session_starts: std::collections::HashMap<GameId, i64>,
+    /// Every play session kept (`history.rs`), read with the library.
+    pub history: crate::history::History,
     /// Background work of Edit Game Details (install size …), see edit_app.rs.
     pub(crate) edit_bg: crate::edit_app::EditBg,
     /// External add-ons in `<data_dir>/addons` (addons/mod.rs). `refresh_addons()` re-reads them.
@@ -367,6 +372,8 @@ impl AppState {
             rescan_at: None,
             failed_launches: Default::default(),
             non_play_sessions: Default::default(),
+            session_starts: Default::default(),
+            history: Default::default(),
             edit_bg: Default::default(),
             steam_names: Default::default(),
             switch_prompt: None,
@@ -506,12 +513,14 @@ impl AppState {
                 }
                 if !play {
                     self.non_play_sessions.insert(id);
+                    self.session_starts.remove(&id);
                     self.launch_undo.remove(&id);
                     self.notify(format!("Starting {what}"));
                     return;
                 }
                 self.non_play_sessions.remove(&id);
                 let now = now_unix();
+                self.session_starts.insert(id, now);
                 match self.db.record_launch(id, now) {
                     Ok(prev) => {
                         self.launch_undo.insert(id, (prev, game.last_played));
@@ -700,6 +709,25 @@ impl AppState {
                 ctx.request_repaint();
             })
             .ok();
+    }
+
+    /// A play session of `id` ended after `secs` of play: keep it in the play history. Steam
+    /// games started through the Steam client too (Steam counts their playtime, Lodestar keeps
+    /// when they were played). `launched`: when this run started it (`session_starts`).
+    fn record_session(&mut self, id: GameId, secs: u64, launched: Option<i64>) {
+        let started = self
+            .launcher
+            .adopted_start(id)
+            .map(|s| s.unix)
+            .or(launched)
+            .unwrap_or_else(|| now_unix() - secs.min(i64::MAX as u64) as i64);
+        let ended =
+            if self.launcher.stop_asked(id) { crate::history::Ended::Stopped } else { crate::history::Ended::Closed };
+        let s = crate::history::Session { game: id, started, secs, ended };
+        match self.db.add_session(&s) {
+            Ok(()) => self.history.push(s),
+            Err(e) => log::warn!("keeping the play session of game {id}: {e:#}"),
+        }
     }
 
     pub(crate) fn reload_library(&mut self) {
@@ -1140,6 +1168,9 @@ impl AppState {
 
     fn game_started(&mut self, id: GameId) {
         log::info!("game {id} started");
+        if let Some(at) = self.session_starts.get_mut(&id) {
+            *at = now_unix();
+        }
         if self.config.minimize_on_launch && !self.no_minimize && self.window_restorable && self.mode == Mode::Desktop {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             self.minimized_for_game = true;
@@ -1173,6 +1204,10 @@ impl AppState {
             && self.db.add_playtime(id, secs).is_ok()
         {
             self.library.update(id, |g| g.playtime_secs += secs);
+        }
+        let started = self.session_starts.remove(&id);
+        if play && !foreign && !failed && secs > 0 {
+            self.record_session(id, secs, started);
         }
         // Hidden to the tray meanwhile: it stays there.
         if std::mem::take(&mut self.minimized_for_game) && !self.shell.hidden {

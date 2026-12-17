@@ -1,14 +1,6 @@
 # Lodestar changelog
 
-## 0.18.18 — 17 December 2026
-
-### Fixes
-- Updating Lodestar right after starting it no longer fails the first time with "Couldn't make the update
-  executable".
-- Settings → Display no longer lists each screen twice on some setups, and the screens are numbered as in
-  KDE's Display Configuration again.
-
-## 0.18.17 — 17 December 2026
+## Unreleased
 
 ### Screens (KDE Plasma)
 - A new **Display** page in Settings chooses the screen Lodestar opens on, separately for desktop mode and
@@ -35,11 +27,6 @@
   category's, and that over the one for everywhere; "When songs overlap" can let the one for everywhere win
   instead. The music waits until you stay a moment before changing, fades between songs, and plays on when the next
   place has the same song.
-
-### Fixes
-- Background music in controller mode no longer starts over when you switch to another window and come back: it
-  fades out while you're away and carries on from where it was. Starting a game or going to desktop mode still
-  ends it, as before.
 
 ## 0.18.16 — 17 December 2026
 

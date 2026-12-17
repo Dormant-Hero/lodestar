@@ -208,6 +208,8 @@ impl Db {
                 PRIMARY KEY (source, source_id)
             );",
         )?;
+        // 0.19: play history (`history.rs`).
+        conn.execute_batch(sessions::CREATE)?;
         Ok(Db { conn })
     }
 
@@ -1501,6 +1503,7 @@ pub fn fnv1a(bytes: &[u8]) -> u64 {
 mod emu_dupes;
 mod emu_roms;
 mod fold;
+mod sessions;
 
 #[cfg(test)]
 mod tests;

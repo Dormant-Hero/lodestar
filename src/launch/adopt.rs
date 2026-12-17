@@ -338,6 +338,7 @@ impl Launcher {
         self.script_started.remove(&id);
         self.prelaunch.remove(&id);
         self.hygiene_ids.remove(&id);
+        self.stop_asked.remove(&id);
         if a.foreign {
             self.foreign.insert(id);
         } else {
