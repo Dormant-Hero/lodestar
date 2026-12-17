@@ -244,6 +244,8 @@ fn app_records_playtime_of_adopted_games_but_not_of_foreign_ones() {
     };
     let mine = add(&mut st, "Mine");
     let theirs = add(&mut st, "Theirs");
+    // Stopped in an earlier run: picked up again, it no longer counts as stopped.
+    st.launcher.stop_asked.insert(mine);
     st.launcher.adopt(&adoption(mine, 600, false));
     st.launcher.adopt(&adoption(theirs, 600, true));
     // Only the one this Lodestar follows keeps the window from closing.
@@ -253,6 +255,11 @@ fn app_records_playtime_of_adopted_games_but_not_of_foreign_ones() {
     assert!((600..615).contains(&p(&st, mine)), "{}", p(&st, mine));
     assert_eq!(p(&st, theirs), 0, "the other Lodestar records that one");
     assert_eq!(st.library.get(mine).unwrap().playtime_secs, p(&st, mine));
+    // Its play history starts when the game did, not when this Lodestar picked it up.
+    let [s] = st.db.sessions().unwrap()[..] else { panic!("{:?}", st.db.sessions()) };
+    assert_eq!((s.game, s.secs, s.ended), (mine, p(&st, mine), crate::history::Ended::Closed));
+    let ago = now_unix() - s.started;
+    assert!((600..615).contains(&ago), "{ago}");
 }
 
 #[test]

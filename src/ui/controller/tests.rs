@@ -1279,6 +1279,25 @@ fn the_game_menu_opens_the_achievement_list_and_b_comes_back() {
     assert_eq!((ui.screen, ui.details.as_ref().map(|d| d.focus)), (Screen::Details, Some(3)));
 }
 
+/// "Play history" is in a game's menu only once it has sessions: the menu of a game never
+/// played since play history began stays as it was.
+#[test]
+fn the_game_menu_offers_play_history_only_for_played_games() {
+    let (_dir, mut st, mut ui) = tabs_setup("");
+    let entry = |ui: &ControllerUi, st: &AppState, id| {
+        ui.game_option_items(st, id).into_iter().find(|i| i.label == "Play history").map(|i| (i.value, i.act))
+    };
+    assert_eq!(entry(&ui, &st, 1), None);
+    let s = |started| crate::history::Session { game: 1, started, secs: 60, ended: crate::history::Ended::Closed };
+    st.history.push(s(1_000));
+    st.history.push(s(2_000));
+    assert_eq!(entry(&ui, &st, 2), None, "only the game played");
+    let (value, act) = entry(&ui, &st, 1).expect("Alpha was played");
+    assert_eq!(value.as_deref(), Some("2"));
+    ui.menu_act(&mut st, act.unwrap(), 0.0);
+    assert!(ui.menus.is_empty() && ui.history.is_some());
+}
+
 #[test]
 fn right_past_options_focuses_the_achievements_and_a_opens_them() {
     let (_dir, mut st, mut ui) = achievements_setup();
@@ -1604,10 +1623,12 @@ fn the_mode_key_puts_away_what_is_open_and_goes_to_desktop_mode() {
         ui.menu_nav(&mut st, Nav::Down, 1.0);
     }
     ui.open_achievements(1);
+    ui.history = Some(history::HistoryList::new(1));
     ui.stop_armed = Some(1.0);
     ui.leave_for_desktop(&mut st, 2.0);
     assert!(ui.osk.is_none() && ui.menus.is_empty() && ui.theme_preview.is_none());
     assert!(ui.achievements.is_none() && ui.viewer.is_none() && ui.stop_armed.is_none());
+    assert!(ui.history.is_none());
     assert_eq!(ui.search, "alp");
     assert_eq!(st.controller_theme.key, theme, "the previewed theme isn't kept");
     assert_eq!(st.pending_mode_for_test(), Some(Mode::Desktop));

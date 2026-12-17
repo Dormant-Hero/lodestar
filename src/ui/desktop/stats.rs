@@ -708,6 +708,27 @@ mod tests {
         g
     }
 
+    /// The numbers are kept while nothing they count changed, and worked out again on a new
+    /// day: the play time bars move on at midnight.
+    #[test]
+    fn the_numbers_are_worked_out_again_on_a_new_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.library = Library::new(vec![game(1, Source::Steam, true)]);
+        let mut ui = DesktopUi::new();
+        ui.stats = Some(StatsPage::default());
+        fn marked(ui: &mut DesktopUi) -> &mut Key {
+            let (key, s) = ui.stats.as_mut().unwrap().cache.as_mut().unwrap();
+            s.play.sessions = 99;
+            key
+        }
+        assert_eq!(ui.stats_numbers(&st).play.sessions, 0);
+        marked(&mut ui);
+        assert_eq!(ui.stats_numbers(&st).play.sessions, 99, "kept");
+        marked(&mut ui).5 -= 1;
+        assert_eq!(ui.stats_numbers(&st).play.sessions, 0, "yesterday's numbers");
+    }
+
     #[test]
     fn clicks_show_the_games_they_stand_for() {
         let dir = tempfile::tempdir().unwrap();

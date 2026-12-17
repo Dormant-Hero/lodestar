@@ -707,6 +707,20 @@ mod tests {
         assert_eq!(crate::ui::launching::running(&st), Some(id), "the game still runs");
     }
 
+    /// The in-game menu is what's in front once it opens: lists over the library close.
+    #[test]
+    fn the_in_game_menu_closes_the_lists_over_the_library() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        let mut ui = ControllerUi::new();
+        ui.history = Some(super::super::history::HistoryList::new(id));
+        ui.open_ingame(&mut st, id, 0.0);
+        assert!(ui.history.is_none() && ui.achievements.is_none());
+        assert_eq!(ui.sys.menus.last().map(|m| m.kind.clone()), Some(MenuKind::InGame));
+    }
+
     #[test]
     fn guide_opens_the_in_game_menu_while_a_game_runs() {
         let dir = tempfile::tempdir().unwrap();

@@ -261,13 +261,45 @@ fn play_sessions_are_kept_with_how_they_ended() {
     assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.running().is_none()), "never stopped");
     let [s] = kept(&st, long)[..] else { panic!("{:?}", kept(&st, long)) };
     assert_eq!(s.ended, Ended::Stopped);
+    // Stopped once is not stopped for good: the next run that closes by itself reads closed.
+    cmd(&mut st, long, "/bin/sleep 1");
+    st.launch(long);
+    assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.running().is_none()), "never exited");
+    let ended: Vec<Ended> = kept(&st, long).iter().map(|s| s.ended).collect();
+    assert_eq!(ended, [Ended::Stopped, Ended::Closed]);
 
-    assert_eq!(st.db.sessions().unwrap().len(), 2);
+    assert_eq!(st.db.sessions().unwrap().len(), 3);
     // Read again with the library (a fold may have moved some).
     let generation = st.history.generation;
     st.reload_library();
     assert!(st.history.generation > generation);
     assert_eq!(st.history.of_game(long), kept(&st, long).as_slice());
+}
+
+/// A session starts when the game does: a later `Started` (a Steam update first, say) moves its
+/// start. A game's other actions (a settings tool) are no play and keep no session.
+#[test]
+fn a_session_starts_with_the_game_and_other_actions_keep_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    scanned(&mut st, &[ScannedGame::new(Source::Steam, "42", "Updated")], &[Source::Steam]);
+    let id = id_of(&st, "Updated");
+    st.game_started(id);
+    assert!(st.session_starts.is_empty(), "nothing launched: no start to move");
+    st.session_starts.insert(id, 1_000);
+    let before = now_unix();
+    st.game_started(id);
+    assert!(st.session_starts[&id] >= before, "{:?}", st.session_starts);
+    st.game_exited(id, 60);
+    let [s] = st.db.sessions().unwrap()[..] else { panic!("{:?}", st.db.sessions()) };
+    assert!(s.started >= before && s.secs == 60, "{s:?}");
+    assert_eq!(st.history.of_game(id), [s]);
+    // Another action's run.
+    st.session_starts.insert(id, before);
+    st.non_play_sessions.insert(id);
+    st.game_exited(id, 60);
+    assert_eq!(st.db.sessions().unwrap().len(), 1, "not play");
+    assert!(st.session_starts.is_empty());
 }
 
 /// A game another Lodestar followed (a desktop shortcut's `--play`) ended: that one keeps the
