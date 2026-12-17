@@ -35,9 +35,8 @@
 use super::archive::{self, Index, Kind, Reader};
 use super::walk::{self, Kind as FsKind};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::ffi::CString;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -677,18 +676,7 @@ fn tidy_after(j: &Journal) -> (bool, Vec<PathBuf>) {
 }
 
 fn sha_of(p: &Path) -> Option<String> {
-    let mut f = archive::open_nofollow(p).ok()?;
-    let mut h = Sha256::new();
-    let mut buf = vec![0u8; 256 * 1024];
-    loop {
-        match f.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => h.update(&buf[..n]),
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(_) => return None,
-        }
-    }
-    Some(archive::hex(&h.finalize()))
+    archive::sha_file(p)
 }
 
 // ---- checks ----------------------------------------------------------------------------------

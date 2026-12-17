@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::saves::archive::{GameRef, Plan, RootIn};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 

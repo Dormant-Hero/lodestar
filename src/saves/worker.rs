@@ -90,6 +90,9 @@ pub enum Outcome {
         known: bool,
     },
     Failed(String),
+    /// A save file changed while it was read (the game still writing): tried once more, then
+    /// reported as failed.
+    Changing(String),
 }
 
 /// A game's save folders as the dialog shows them.
@@ -115,6 +118,8 @@ pub struct View {
     pub skipped: usize,
     /// The list was there to look in.
     pub have_list: bool,
+    /// Another Lodestar was busy with save backups: nothing was looked at.
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -122,6 +127,8 @@ pub struct Totals {
     pub bytes: u64,
     pub backups: usize,
     pub games: usize,
+    /// By game (`GameRef::key`): how many backups, and when the newest was made.
+    pub per_game: std::collections::HashMap<String, (usize, i64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -211,7 +218,9 @@ fn the_list<'a>(ctx: &Ctx, list: &'a mut Option<(PathBuf, Manifest)>) -> Option<
 /// The save-backups lock (`<data>/save-backups/lock`): held for every job that reads or writes
 /// saves or backups, so a second Lodestar never works on them at the same time. Released when
 /// dropped.
-struct Lock(#[allow(dead_code)] std::fs::File);
+struct Lock {
+    _file: std::fs::File,
+}
 
 /// How long a job waits for another Lodestar's.
 const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
@@ -224,7 +233,7 @@ fn lock(dir: &Path) -> Option<Lock> {
     loop {
         // SAFETY: flock on a file this function owns.
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-            return Some(Lock(f));
+            return Some(Lock { _file: f });
         }
         if start.elapsed() > LOCK_WAIT {
             return None;
@@ -315,10 +324,13 @@ fn do_job(
                 }
                 let m = the_list(ctx, list);
                 let mut r = back_up(g, &env, m, &ctx.folder, kind, now());
-                if matches!(&r, Outcome::Failed(why) if why.contains("changed while")) {
+                if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
                     std::thread::sleep(std::time::Duration::from_secs(3));
                     r = back_up(g, &env, the_list(ctx, list), &ctx.folder, kind, now());
+                }
+                if let Outcome::Changing(why) = r {
+                    r = Outcome::Failed(why);
                 }
                 results.push((g.id, g.game.name.clone(), r));
             }
@@ -386,17 +398,25 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             result: Err(format!("Nothing was changed: {LOCKED}.")),
             tidy: Tidy::default(),
         }),
-        Job::Look { game } => send(Done::Looked { id: game.id, view: View::default() }),
+        Job::Look { game } => send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() } }),
         _ => {}
     }
 }
 
 fn totals(folder: &Path) -> Totals {
     let all = store::list_all(folder);
+    let per_game = all
+        .iter()
+        .filter_map(|v| {
+            let newest = v.iter().map(|b| b.created).max()?;
+            Some((v[0].game.key(), (v.len(), newest)))
+        })
+        .collect();
     Totals {
         bytes: all.iter().flatten().map(|b| b.size).sum(),
         backups: all.iter().map(Vec::len).sum(),
         games: all.len(),
+        per_game,
     }
 }
 
@@ -421,6 +441,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         own_missing: l.own_missing,
         skipped: l.found.skipped.len(),
         have_list,
+        locked: false,
     }
 }
 
@@ -465,6 +486,12 @@ pub fn back_up(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, kin
     };
     let dir = store::game_dir(folder, &g.game);
     let newest = store::list_game(folder, &g.game).into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    // Nothing changed since the newest: found by hashing the files, before writing anything.
+    if let Some(n) = &newest
+        && archive::read_index(&n.path).is_ok_and(|old| plan.same_as(&old))
+    {
+        return Outcome::Same;
+    }
     let path = store::new_path(&dir, now);
     match archive::write(&path, &plan) {
         Ok(idx) => {
@@ -477,6 +504,7 @@ pub fn back_up(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, kin
             }
             Outcome::Made(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0))
         }
+        Err(e @ archive::Error::Changing(_)) => Outcome::Changing(e.to_string()),
         Err(e) => Outcome::Failed(e.to_string()),
     }
 }
@@ -657,13 +685,35 @@ mod tests {
         let env = env_at(&home);
         let folder = home.join("backups");
         assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 100), Outcome::Made(_)));
+        let dir = store::game_dir(&folder, &g.game);
+        let names = |d: &Path| {
+            let mut v: Vec<_> = fs::read_dir(d).unwrap().flatten().map(|e| e.file_name()).collect();
+            v.sort();
+            v
+        };
+        let before = names(&dir);
         assert_eq!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 200), Outcome::Same);
+        assert_eq!(names(&dir), before, "nothing written, not even for a moment's check");
+        // A file added, or the same file with other bytes: a change.
+        fs::write(saves.join("b.sav"), b"new").unwrap();
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 250), Outcome::Made(_)));
+        fs::remove_file(saves.join("b.sav")).unwrap();
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 260), Outcome::Made(_)));
         fs::write(saves.join("a.sav"), b"two").unwrap();
         assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 300), Outcome::Made(_)));
-        assert_eq!(store::list_game(&folder, &g.game).len(), 2);
+        assert_eq!(store::list_game(&folder, &g.game).len(), 4);
         let nothing = GameInfo { game: g.game.clone(), ..Default::default() };
         assert_eq!(back_up(&nothing, &env, None, &folder, Kind::Manual, 400), Outcome::NoSaves { known: false });
         // The game's files are as they were.
         assert_eq!(fs::read(saves.join("a.sav")).unwrap(), b"two");
+    }
+
+    /// A look while another Lodestar holds the lock says so, never "unknown game, no backups".
+    #[test]
+    fn a_refused_look_says_another_lodestar_is_busy() {
+        let got = std::cell::RefCell::new(vec![]);
+        let g = GameInfo::default();
+        refuse(Job::Look { game: g }, &|d| got.borrow_mut().push(d));
+        assert!(matches!(&got.borrow()[..], [Done::Looked { view, .. }] if view.locked));
     }
 }

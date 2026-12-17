@@ -232,12 +232,10 @@ impl EventReceiver for Reader {
             Event::Scalar(s, ..) if self.stack.is_empty() => {
                 if !self.depth_top {
                     self.error = Some("the list isn't a mapping of games".into());
-                } else if let Some(name) = self.pending_top.take() {
-                    // A game with a plain value: nothing to keep.
-                    let _ = (name, s);
-                } else {
+                } else if self.pending_top.take().is_none() {
                     self.pending_top = Some(s);
                 }
+                // Otherwise a game with a plain value: nothing to keep.
             }
             Event::MappingStart(..) => self.stack.push((Node::Map(vec![]), None)),
             Event::SequenceStart(..) => self.stack.push((Node::Seq(vec![]), None)),

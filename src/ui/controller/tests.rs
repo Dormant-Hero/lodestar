@@ -1742,6 +1742,14 @@ fn save_backups_show_nothing_until_switched_on() {
     }
     let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").expect("the line");
     assert_eq!((line.value.as_deref(), line.act), (Some(""), Some(Act::SaveBackupsMenu(1))), "none yet");
+    // The count comes from the backup thread's last count, never from the folder on the spot.
+    let key = st.library.get(1).map(|g| format!("{}-{}", g.source.key(), g.source_id)).unwrap();
+    let mut totals = crate::saves::worker::Totals::default();
+    totals.per_game.insert(key, (3, 1_800_000_000));
+    st.saves.totals = Some(totals);
+    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").unwrap();
+    let want = format!("3 · {}", crate::saves::store::day_label(1_800_000_000));
+    assert_eq!(line.value.as_deref(), Some(want.as_str()));
     assert!(!has(ui.game_option_items(&st, 3), "Save backups"), "an emulated game: not yet");
     let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
     assert_eq!(cat.label, "Back up saves");

@@ -359,6 +359,65 @@ fn add_file<W: Write + Seek>(
     Ok(rec)
 }
 
+/// A file's SHA-256 (lower-case hex), never through a link; None when it can't be read.
+pub fn sha_file(p: &Path) -> Option<String> {
+    let mut f = open_nofollow(p).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    Some(hex(&h.finalize()))
+}
+
+impl Plan {
+    /// Whether the files this plan would store hold, as they are now, the same saves as `idx`
+    /// (the same folders, files and contents). Read and hashed, nothing written; a file that
+    /// can't be read counts as a change (writing the backup then says why).
+    pub fn same_as(&self, idx: &Index) -> bool {
+        let mut roots: Vec<String> = self.roots.iter().map(|r| r.path.to_string_lossy().into_owned()).collect();
+        let mut theirs: Vec<String> = idx.roots.iter().map(|r| r.path.clone()).collect();
+        roots.sort();
+        theirs.sort();
+        if roots != theirs {
+            return false;
+        }
+        // The files `write_zip` would store: plain names only.
+        let files: Vec<(&str, &str, PathBuf)> = self
+            .roots
+            .iter()
+            .filter_map(|r| r.path.to_str().map(|root| (r, root)))
+            .flat_map(|(r, root)| {
+                r.files.iter().filter_map(move |f| {
+                    let rel = f.to_str().filter(|s| plain_rel(s).is_some())?;
+                    Some((root, rel, r.path.join(f)))
+                })
+            })
+            .collect();
+        if files.len() != idx.files.len() {
+            return false;
+        }
+        let mut want: Vec<(&str, &str, &str)> = idx
+            .files
+            .iter()
+            .map(|f| (idx.roots.get(f.root).map_or("", |r| r.path.as_str()), f.rel.as_str(), f.sha256.as_str()))
+            .collect();
+        want.sort();
+        let mut have = vec![];
+        for (root, rel, path) in &files {
+            let Some(sha) = sha_file(path) else { return false };
+            have.push((*root, *rel, sha));
+        }
+        have.sort();
+        have.iter().map(|(a, b, c)| (*a, *b, c.as_str())).eq(want.iter().copied())
+    }
+}
+
 pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }

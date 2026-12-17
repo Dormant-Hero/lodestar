@@ -117,6 +117,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                 ui.set_width(ui.available_width() - 12.0);
                 match &view {
                     None => card(ui, pal, |ui| empty_row(ui, "Looking for its saves…", true, pal)),
+                    Some(v) if v.locked => card(ui, pal, |ui| empty_row(ui, crate::saves::LOCKED_NOTE, false, pal)),
                     Some(v) => {
                         folders(ui, st, d, v, pal, &mut asked.add_folder);
                         backups(ui, st, d.id, v, blocked, pal, &mut asked);
@@ -215,7 +216,11 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     });
     if !v.known && !v.have_list {
         ui.add_space(4.0);
-        hint_text(ui, "The list of save locations isn't downloaded yet: Lodestar gets it while backups are on.", pal);
+        hint_text(
+            ui,
+            "Lodestar hasn't downloaded the list of save locations yet: Settings → Save backups → Advanced → Check now.",
+            pal,
+        );
     }
     if v.skipped > 0 {
         ui.add_space(4.0);
@@ -302,6 +307,8 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
         ui.add_space(4.0);
     }
     let restoring = st.saves.restoring == Some(id);
+    // One restore at a time, of any game.
+    let any_restoring = st.saves.restoring.is_some();
     card(ui, pal, |ui| {
         if v.backups.is_empty() {
             empty_row(ui, "No backups yet. Back up now makes the first one.", false, pal);
@@ -321,7 +328,7 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
                     return;
                 }
                 let r = ui
-                    .add_enabled(!blocked && !restoring, egui::Button::new("Restore…"))
+                    .add_enabled(!blocked && !any_restoring, egui::Button::new("Restore…"))
                     .on_disabled_hover_text(if blocked { CLOSE_GAME_FIRST } else { "Restoring…" });
                 if r.clicked() {
                     asked.confirm = Some(b.clone());
@@ -356,7 +363,7 @@ fn confirm_restore(ctx: &egui::Context, b: &Backup, blocked: bool, pal: &Pal, fa
         title(ui, "Restore saves?", None, pal, fam);
         let text = format!("Restore the backup from {}? {RESTORE_NOTE}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
-        let buttons = Buttons::primary("Restore", !blocked).disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
+        let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
         if f.primary {
             answer = Some(true);

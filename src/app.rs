@@ -1201,7 +1201,9 @@ impl AppState {
             self.rescan_at = Some(Instant::now() + STEAM_FOLLOWUP_RESCAN);
             self.ctx.request_repaint_after(STEAM_FOLLOWUP_RESCAN);
         }
-        self.saves_after_play(id);
+        if !failed {
+            self.saves_after_play(id);
+        }
     }
 
     fn launch_failed(&mut self, id: GameId, error: &str) {

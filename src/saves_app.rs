@@ -31,6 +31,8 @@ pub struct SavesState {
     pub restoring: Option<GameId>,
     /// The last restore's outcome for the open view (Ok = done, Err = why not).
     pub restored: Option<(GameId, Result<String, String>)>,
+    /// "Over your total limit" was said this session (it is said once).
+    told_over: bool,
     started: bool,
 }
 
@@ -74,6 +76,7 @@ impl AppState {
         }
         if self.config.save_backups.enabled {
             self.saves_send(Job::CheckList { force: false });
+            self.count_saves();
         }
     }
 
@@ -131,8 +134,12 @@ impl AppState {
             .collect();
         if games.is_empty() {
             if kind == Kind::Manual {
-                self.notify("These games' saves can't be backed up yet (emulated and streamed games come later).");
+                self.notify("Emulated, streamed and cloud games' saves can't be backed up.");
             }
+            return;
+        }
+        if games.len() > 1 && self.saves.progress.is_some() {
+            self.notify("Already backing up games' saves…");
             return;
         }
         if games.len() > 1 {
@@ -163,6 +170,10 @@ impl AppState {
     /// Restore one of a game's backups (refused while it runs).
     pub fn restore_saves(&mut self, id: GameId, backup: PathBuf) {
         let Some(g) = self.library.get(id) else { return };
+        if self.saves.restoring.is_some() {
+            self.notify("One restore at a time: wait for the one running.");
+            return;
+        }
         if self.restore_waits(id) {
             let why = format!("Close {} first: saves are never restored while a game runs.", g.display_name());
             self.saves.restored = Some((id, Err(why.clone())));
@@ -338,8 +349,8 @@ impl AppState {
                             format!("No saves of {name} were found on this computer.")
                         } else {
                             format!(
-                                "Lodestar doesn't know where {name} keeps its saves. Add its save folder in its Save \
-                                 backups."
+                                "Lodestar doesn't know where {name} keeps its saves. Add its save folder in desktop \
+                                 mode: right-click it → Save backups…"
                             )
                         }),
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
@@ -349,7 +360,9 @@ impl AppState {
                         self.look_at_saves(*id);
                     }
                 }
-                if !one {
+                if !one && made == 0 && failed.is_empty() {
+                    self.notify("Save backups: no changes since the last backups.");
+                } else if !one {
                     self.notify_long(format!(
                         "Save backups: {made} game{} backed up ({}){}.",
                         if made == 1 { "" } else { "s" },
@@ -366,7 +379,15 @@ impl AppState {
         }
     }
 
-    fn saves_tidied(&mut self, tidy: crate::saves::store::Tidy) {
+    fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy) {
+        // Still over the total after removing all it may: said once a session (the backups left
+        // are the newest of each game and those made before a restore).
+        if tidy.over_total.is_some() && tidy.removed.is_empty() && tidy.over_game.is_empty() {
+            if self.saves.told_over {
+                tidy.over_total = None;
+            }
+            self.saves.told_over = true;
+        }
         if let Some(s) = tidy.summary() {
             self.notify_long(s.clone());
             let day = crate::saves::store::day_label(
@@ -416,6 +437,19 @@ mod tests {
         st.back_up_saves(&[id]);
         assert!(st.saves.worker.is_none(), "no thread, no list check, no backup");
         assert!(!st.config.save_backups.enabled);
+    }
+
+    /// "Back up all" (or a category) while one runs: said, not queued again.
+    #[test]
+    fn a_second_back_up_of_many_waits_for_the_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        st.config.save_backups.enabled = true;
+        st.saves.progress = Some((3, 50, "Made-up Quest".into()));
+        st.back_up_saves(&[id, id]);
+        assert!(st.saves.worker.is_none(), "nothing queued");
+        assert_eq!(st.saves.progress, Some((3, 50, "Made-up Quest".into())));
     }
 
     #[test]

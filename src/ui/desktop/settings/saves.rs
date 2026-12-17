@@ -43,7 +43,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             ch |= switch_row(
                 ui,
                 "Back up after playing",
-                "A game's saves are backed up when it closes",
+                "A game's saves are backed up when it closes.",
                 &mut c.after_play,
                 pal,
             );
@@ -100,7 +100,10 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         row(ui, pal, "Backup folder", &[(shown, pal.dim)], |ui| {
             change = ui
                 .add_enabled(!picking, egui::Button::new("Change…"))
-                .on_hover_text("Backups made from now on go to the folder you choose; older ones stay where they are")
+                .on_hover_text(
+                    "Backups made from now on go to the folder you choose. Older ones stay where they are: to \
+                     restore one of them, change the folder back.",
+                )
                 .clicked();
             open = ui.button("Open").clicked();
         });
@@ -152,10 +155,11 @@ fn uses_line(st: &AppState) -> (String, String) {
     if t.backups == 0 {
         return ("No backups yet".into(), "Play a game, or back up all games now".into());
     }
-    (
-        format!("Backups use {}", size_label(t.bytes)),
-        format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game", "games")),
-    )
+    let mut sub = format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game", "games"));
+    if st.config.save_backups.total_limit_mb.is_some_and(|mb| t.bytes > mb.saturating_mul(1024 * 1024)) {
+        sub.push_str(" · Over the space you set: the oldest go at the next backup");
+    }
+    (format!("Backups use {}", size_label(t.bytes)), sub)
 }
 
 /// Advanced: the limits, the save-location list and where it comes from.
@@ -194,7 +198,16 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         };
         ui.label(RichText::new(when).size(13.0).color(pal.text));
         ui.label(RichText::new("·").color(pal.dim));
-        check = ui.small_button("Check now").on_hover_text("Asks for a newer list (once a week on its own)").clicked();
+        // Not again within a few minutes, nor while a check runs: no hammering the server.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+        let recent = now.saturating_sub(meta.checked) < 5 * 60;
+        check = ui
+            .add_enabled(!recent && !st.saves.busy, egui::Button::new("Check now").small())
+            .on_hover_text("Asks for a newer list (once a week on its own)")
+            .on_disabled_hover_text("Checked a moment ago")
+            .clicked();
     });
     if meta.failed {
         ui.label(
@@ -242,7 +255,7 @@ fn keep_label(n: u64) -> String {
 
 /// "512 MB", "2 GB".
 fn mb_label(mb: u64) -> String {
-    if mb >= 1024 && mb.is_multiple_of(1024) { format!("{} GB", mb / 1024) } else { format!("{mb} MB") }
+    crate::saves::mb_label(mb)
 }
 
 #[cfg(test)]

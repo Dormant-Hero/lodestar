@@ -5,42 +5,17 @@
 
 use super::*;
 use crate::saves::{RESTORE_NOTE, STEAM_CLOUD_NOTE, UNKNOWN_GAME, size_label, store};
-use std::path::{Path, PathBuf};
-
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+use std::path::PathBuf;
 
 /// The game menu's value: how many backups the game has and the newest one's day ("3 · 17 Dec";
-/// "" without any). Read from the file names in its backup folder, so opening the menu never
-/// opens a zip.
+/// "" without any). From what the backup thread last counted, so opening the menu never reads the
+/// backup folder (it may be on a slow or sleeping drive).
 pub(super) fn menu_value(st: &AppState, g: &Game) -> String {
-    let game = crate::saves::archive::GameRef {
-        source: g.source.key().to_string(),
-        source_id: g.source_id.clone(),
-        name: g.display_name().to_string(),
-    };
-    let folder = st.config.save_backups.folder(&st.paths);
-    match summary(&store::game_dir(&folder, &game)) {
-        (0, _) => String::new(),
-        (n, Some(day)) => format!("{n} · {day}"),
-        (n, None) => n.to_string(),
+    let key = format!("{}-{}", g.source.key(), g.source_id);
+    match st.saves.totals.as_ref().and_then(|t| t.per_game.get(&key)) {
+        Some(&(n, newest)) if n > 0 => format!("{n} · {}", store::day_label(newest)),
+        _ => String::new(),
     }
-}
-
-/// The backups in a game's folder: how many, and the newest one's day ("17 Dec"), from their
-/// names (`YYYY-MM-DD_HH-MM-SS.zip`, see `store::new_path`).
-fn summary(dir: &Path) -> (usize, Option<String>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return (0, None) };
-    let stems: Vec<String> = rd
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter_map(|n| n.strip_suffix(".zip").map(str::to_string))
-        .collect();
-    let day = stems.iter().max().and_then(|s| {
-        let month: usize = s.get(5..7)?.parse().ok()?;
-        let day: u32 = s.get(8..10)?.parse().ok()?;
-        Some(format!("{day} {}", MONTHS.get(month.checked_sub(1)?)?))
-    });
-    (stems.len(), day)
 }
 
 impl ControllerUi {
@@ -82,6 +57,10 @@ impl ControllerUi {
                 Err(t) => v.push(Item::info("Not restored", t.clone())),
             }
         }
+        if view.locked {
+            v.push(Item::info("Backups", crate::saves::LOCKED_NOTE));
+            return v;
+        }
         if !view.known && view.folders.is_empty() {
             v.push(Item::info(
                 "Where are its saves?",
@@ -101,11 +80,9 @@ impl ControllerUi {
                     continue;
                 }
                 let value = format!("{} · {}", size_label(b.size), b.kind.label());
-                let mut it = Item::value(label, value, Act::AskRestoreSaves(id, b.path.clone()));
-                if s.restoring.is_some() {
-                    it.act = None; // one restore at a time
-                }
-                v.push(it);
+                // Each row keeps its act while a restore runs (one at a time: A then says so),
+                // so the selection stays on the same backup.
+                v.push(Item::value(label, value, Act::AskRestoreSaves(id, b.path.clone())));
             }
         }
         if view.steam_cloud {
@@ -128,7 +105,7 @@ impl ControllerUi {
     /// A on a backup: a centred question first (Cancel selected). While a game runs it is
     /// refused at once, with the reason (`restore_saves` says it).
     pub(super) fn ask_restore_saves(&mut self, st: &mut AppState, id: GameId, path: PathBuf, now: f64) {
-        if st.restore_waits(id) {
+        if st.restore_waits(id) || st.saves.restoring.is_some() {
             st.restore_saves(id, path);
             self.refresh_save_backups(st);
             return;
@@ -192,13 +169,13 @@ impl ControllerUi {
             .with_help("A game's saves are backed up when it closes."),
         );
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
-        let value = progress.map(|(done, of, _)| format!("{done} of {of}")).unwrap_or_default();
+        let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all games now", value, Act::BackUpAllSaves));
         let mut text = String::new();
         if let Some(t) = &st.saves.totals {
             text = format!("Backups use {}", size_label(t.bytes));
             if let Some(mb) = c.total_limit_mb {
-                text.push_str(&format!(" (of {})", size_label(mb * 1024 * 1024)));
+                text.push_str(&format!(" (of {})", crate::saves::mb_label(mb)));
             }
             text.push_str(". ");
         }
@@ -277,21 +254,5 @@ impl ControllerUi {
             self.refresh_game_options(st, id);
         }
         self.refresh_quick(st);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_menu_value_counts_backups_by_their_names() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(summary(&dir.path().join("none")), (0, None));
-        for n in ["2026-12-03_10-00-00.zip", "2026-12-17_20-15-03.zip", "2026-12-17_20-15-03-2.zip", "notes.txt"] {
-            std::fs::write(dir.path().join(n), b"").unwrap();
-        }
-        std::fs::write(dir.path().join("2026-12-18_10-00-00.zip.part"), b"").unwrap();
-        assert_eq!(summary(dir.path()), (3, Some("17 Dec".to_string())), "half-written ones don't count");
     }
 }

@@ -24,13 +24,14 @@ pub mod store;
 pub mod walk;
 pub mod worker;
 
-/// Settings → Save backups (`[save_backups]` in config.toml).
 /// Words both modes use.
 pub const STEAM_CLOUD_NOTE: &str = "Steam Cloud also keeps this game's saves. After a restore, if Steam asks which \
                                     saves to keep, choose the ones on this computer.";
 pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its saves. Add its save folder.";
+pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
 pub const RESTORE_NOTE: &str = "Your current saves are backed up first, so you can undo this.";
 
+/// Settings → Save backups (`[save_backups]` in config.toml).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavesConfig {
@@ -89,6 +90,11 @@ pub fn default_folder(paths: &crate::config::Paths) -> PathBuf {
 }
 
 /// "12.4 MB", "980 KB", "2.1 GB".
+/// A limit in MB as the settings show it: "20 GB", "500 MB".
+pub fn mb_label(mb: u64) -> String {
+    if mb >= 1024 && mb.is_multiple_of(1024) { format!("{} GB", mb / 1024) } else { format!("{mb} MB") }
+}
+
 pub fn size_label(bytes: u64) -> String {
     const K: f64 = 1024.0;
     let b = bytes as f64;
