@@ -296,6 +296,8 @@ pub struct Recovered {
     pub broken: bool,
     /// Everything is settled (the journal is gone).
     pub settled: bool,
+    /// Restored files left in place because their folder is a link now (never followed).
+    pub behind_link: usize,
 }
 
 impl Recovered {
@@ -341,6 +343,15 @@ impl Recovered {
         let mut s = format!(
             "{g}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they were."
         );
+        if self.behind_link > 0 {
+            s = format!(
+                "{g}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they \
+                 were, except {} file(s) in a folder that is a link now, which Lodestar never follows: those stay as \
+                 restored, and their earlier versions are kept in the save folder as \".before-restore\".",
+                self.behind_link
+            );
+            return s;
+        }
         if !self.unknown.is_empty() {
             s.push_str(&kept(self.unknown.len()));
         }
@@ -416,6 +427,9 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
                 }
             } else {
                 for e in j.entries.iter().rev() {
+                    if place_of(&e.dest, &roots).1 == Place::Other && walk::kind_of(&e.dest) != FsKind::Missing {
+                        r.behind_link += 1;
+                    }
                     match undo_entry(e, &roots) {
                         Ok(true) => r.put_back += 1,
                         Ok(false) => {}
@@ -455,6 +469,12 @@ fn put_back(from: &Path, dest: &Path, roots: &[PathBuf]) -> std::io::Result<()> 
     let refused = || std::io::Error::other(format!("{} isn't in a plain folder any more", dest.display()));
     let (root, Place::Plain | Place::Missing) = place_of(dest, roots) else { return Err(refused()) };
     let rel = dest.parent().and_then(|p| p.strip_prefix(root).ok()).ok_or_else(refused)?;
+    if walk::kind_of(root) == FsKind::Missing {
+        std::fs::create_dir_all(root)?;
+        if check_root(root).is_err() {
+            return Err(refused());
+        }
+    }
     let mut p = root.to_path_buf();
     for c in rel.components() {
         p.push(c);
@@ -487,8 +507,14 @@ fn place_of<'a>(dest: &Path, roots: &'a [PathBuf]) -> (&'a Path, Place) {
         return (Path::new("/"), Place::Other);
     };
     let Some(rel) = dest.parent().and_then(|p| p.strip_prefix(root).ok()) else { return (root, Place::Other) };
-    if check_root(root).is_err() || walk::kind_of(root) != FsKind::Dir {
+    if check_root(root).is_err() {
         return (root, Place::Other);
+    }
+    match walk::kind_of(root) {
+        FsKind::Dir => {}
+        // Removed since (its nearest folder there is a plain one, `check_root`): made again.
+        FsKind::Missing => return (root, Place::Missing),
+        _ => return (root, Place::Other),
     }
     let mut p = root.to_path_buf();
     for c in rel.components() {
@@ -591,6 +617,7 @@ fn keep_beside(file: &Path, dest: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
         }
         _ => return None,
     };
+    let name = short_name(&name);
     let dir = dir.as_path();
     for n in 1..100 {
         let kept = if n == 1 {
@@ -608,6 +635,21 @@ fn keep_beside(file: &Path, dest: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// A name with room for ".before-restore-99" within a file name's 255 bytes: a longer one is cut
+/// and given a short hash of the whole name, so two never meet.
+fn short_name(name: &str) -> String {
+    const MAX: usize = 200;
+    if name.len() <= MAX {
+        return name.to_string();
+    }
+    let mut cut = MAX - 13;
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let hash = archive::hex(&<sha2::Sha256 as sha2::Digest>::digest(name.as_bytes()));
+    format!("{}-{}", &name[..cut], &hash[..12])
 }
 
 /// Tidy after a restore (finished, rolled back or recovered). Nothing is removed by folder: the
@@ -1170,8 +1212,6 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     Ok(Restored { written: j.entries.len(), same: false, undo, left_alone, kept })
 }
 
-/// Undo the first `done` entries in reverse, then tidy. true when everything is back (the
-/// journal is then removed; otherwise it stays for [`recover`]).
 /// A swap that failed and was rolled back (`back`: everything as it was), saying when a file
 /// that changed meanwhile was kept beside its place.
 fn swap_error(err: std::io::Error, back: bool, run: &Run) -> Error {
@@ -1182,6 +1222,8 @@ fn swap_error(err: std::io::Error, back: bool, run: &Run) -> Error {
     Error::Swap(why, back)
 }
 
+/// Undo the first `done` entries in reverse, then tidy. true when everything is back (the
+/// journal is then removed; otherwise it stays for [`recover`]).
 fn rollback(j: &Journal, done: usize, journal_dir: &Path, run: &Run) -> bool {
     let mut ok = true;
     let roots = journal_roots(j);
@@ -1241,3 +1283,6 @@ pub fn peek(backup: &Path) -> std::io::Result<Index> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod edge_tests;
