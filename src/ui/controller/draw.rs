@@ -266,28 +266,6 @@ impl ControllerUi {
         list.draw(ui, screen, look, &mut st.images, &game, state.as_ref(), dt, pointer)
     }
 
-    /// The open play history list, over everything but the menus. True while it glides.
-    pub(super) fn draw_history(
-        &mut self,
-        ui: &egui::Ui,
-        st: &mut AppState,
-        look: &Look,
-        screen: Rect,
-        dt: f32,
-    ) -> bool {
-        let Some(id) = self.history.as_ref().map(|l| l.game) else {
-            return false;
-        };
-        let Some(game) = st.library.get(id).cloned() else {
-            self.history = None;
-            return false;
-        };
-        let Some(list) = self.history.as_mut() else {
-            return false;
-        };
-        list.draw(ui, screen, look, &mut st.images, &game, st.history.of_game(id), dt)
-    }
-
     pub(super) fn draw_empty(
         &mut self,
         ui: &mut egui::Ui,

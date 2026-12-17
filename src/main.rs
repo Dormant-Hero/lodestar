@@ -21,10 +21,11 @@ mod emulation;
 mod exclude;
 mod exclude_app;
 mod fsutil;
+#[allow(dead_code, unused_imports)] // Its first user (OptiScaler) comes in the following commits.
+mod game_files;
 mod game_options;
 mod game_options_app;
 mod game_options_bulk;
-mod history;
 mod icon;
 mod igdb;
 mod images;

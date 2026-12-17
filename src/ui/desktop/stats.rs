@@ -24,26 +24,17 @@ pub(crate) struct StatsPage {
     pub hidden: bool,
     /// Source / platform bars by play time (else by number of games).
     pub by_time: bool,
-    /// The play time chart by week (else by day).
-    pub weekly: bool,
     cache: Option<(Key, Stats)>,
 }
 
-/// What the numbers were computed for: library generation, filter fingerprint, switches, play
-/// history generation, today.
-type Key = (u64, u64, bool, bool, u64, i64);
+/// What the numbers were computed for: library generation, filter fingerprint, switches.
+type Key = (u64, u64, bool, bool);
 
 impl StatsPage {
     /// Testing hook (`LODESTAR_DESKTOP_OPEN=stats[-filter][-hidden][-time]`).
     pub(crate) fn debug(rest: &str) -> StatsPage {
         let has = |w: &str| rest.split('-').any(|x| x == w);
-        StatsPage {
-            filtered: has("filter"),
-            hidden: has("hidden"),
-            by_time: has("time"),
-            weekly: has("weekly"),
-            cache: None,
-        }
+        StatsPage { filtered: has("filter"), hidden: has("hidden"), by_time: has("time"), cache: None }
     }
 }
 
@@ -117,9 +108,7 @@ impl DesktopUi {
         // On the Hidden entry every game is hidden: counting them is the point.
         let hidden = self.stats.as_ref().is_some_and(|p| p.hidden) || (filtered && self.lib_sel == LibSel::Hidden);
         let fp = if filtered { self.filter_fingerprint() } else { 0 };
-        let now = crate::model::now_unix();
-        let today = crate::history::day_of(now, crate::history::local);
-        let key: Key = (st.library.generation, fp, filtered, hidden, st.history.generation, today);
+        let key: Key = (st.library.generation, fp, filtered, hidden);
         if let Some(p) = &self.stats
             && let Some((k, s)) = &p.cache
             && *k == key
@@ -128,8 +117,7 @@ impl DesktopUi {
         }
         let scope: Vec<usize> =
             if filtered { self.filtered_indices(&st.library, true) } else { (0..st.library.games.len()).collect() };
-        let mut s = Stats::compute(&st.library, &scope, hidden);
-        s.play = data::play_time(&st.library, &scope, hidden, &st.history, now, crate::history::local);
+        let s = Stats::compute(&st.library, &scope, hidden);
         if let Some(p) = &mut self.stats {
             p.cache = Some((key, s.clone()));
         }
@@ -200,8 +188,6 @@ impl DesktopUi {
                 }
 
                 tiles(ui, &s, page.hidden, &pal);
-                ui.add_space(16.0);
-                play_card(ui, &s.play, &mut page.weekly, w, &pal);
                 ui.add_space(16.0);
 
                 let two = w >= 860.0;
@@ -410,104 +396,6 @@ fn tiles(ui: &mut Ui, s: &Stats, with_hidden: bool, pal: &Pal) {
     });
 }
 
-/// "Play time per day / week": this month's numbers and a bar chart of the play history.
-fn play_card(ui: &mut Ui, p: &crate::history::PlayTime, weekly: &mut bool, w: f32, pal: &Pal) {
-    egui::Frame::new()
-        .fill(pal.surface)
-        .stroke(egui::Stroke::new(1.0, with_alpha(pal.border, 140)))
-        .corner_radius(8)
-        .inner_margin(egui::Margin::same(14))
-        .show(ui, |ui| {
-            ui.set_width(w - 28.0);
-            ui.horizontal(|ui| {
-                let title = if *weekly { "Play time per week" } else { "Play time per day" };
-                ui.label(RichText::new(title).size(15.0).strong().color(pal.text));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(v) = segmented(ui, "ls_stats_play_by", &["Days", "Weeks"], *weekly as usize, pal) {
-                        *weekly = v == 1;
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            if p.sessions == 0 {
-                ui.label(
-                    RichText::new("Lodestar keeps your play time per day from now on: play a game and it shows here.")
-                        .size(13.0)
-                        .color(pal.dim),
-                );
-                return;
-            }
-            let m = p.month;
-            let month = if m.sessions == 0 {
-                "Nothing played this month".to_string()
-            } else {
-                format!(
-                    "{}  ·  {} session{}  ·  {}",
-                    hours(m.secs),
-                    m.sessions,
-                    if m.sessions == 1 { "" } else { "s" },
-                    games(m.games)
-                )
-            };
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("THIS MONTH").size(10.5).color(pal.dim).extra_letter_spacing(0.8));
-                ui.add_space(6.0);
-                ui.label(RichText::new(month).size(13.0).color(pal.text));
-            });
-            ui.add_space(10.0);
-            let bars = if *weekly { &p.weeks } else { &p.days };
-            play_bars(ui, bars, *weekly, pal);
-        });
-}
-
-/// The bars of `play_card`, oldest first: (day or week's Monday, seconds). Every seventh day
-/// (every other week) is named under its bar; hovering one says its day and time.
-fn play_bars(ui: &mut Ui, bars: &[(i64, u64)], weekly: bool, pal: &Pal) {
-    let (chart_h, label_h) = (120.0, 18.0);
-    let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, chart_h + label_h), Sense::hover());
-    let max = bars.iter().map(|b| b.1).max().unwrap_or(0).max(60);
-    let p = ui.painter();
-    let font = egui::FontId::proportional(11.5);
-    let top_label = p.layout_no_wrap(hours(max), font.clone(), pal.dim);
-    let left = rect.left() + top_label.size().x + 8.0;
-    p.galley(pos2(rect.left(), rect.top() - 2.0), top_label, pal.dim);
-    let base = rect.top() + chart_h;
-    let line = egui::Stroke::new(1.0, with_alpha(pal.border, 120));
-    p.line_segment([pos2(left, rect.top() + 4.0), pos2(rect.right(), rect.top() + 4.0)], line);
-    p.line_segment([pos2(left, base), pos2(rect.right(), base)], line);
-    let n = bars.len().max(1);
-    let slot = (rect.right() - left) / n as f32;
-    let bw = (slot * 0.7).clamp(2.0, 40.0);
-    let hovered = resp.hover_pos().filter(|h| h.x >= left).map(|h| (((h.x - left) / slot) as usize).min(n - 1));
-    let every = if weekly { 2 } else { 7 };
-    for (i, &(day, secs)) in bars.iter().enumerate() {
-        let cx = left + slot * (i as f32 + 0.5);
-        let bh = (secs as f32 / max as f32 * (chart_h - 6.0)).max(if secs > 0 { 2.0 } else { 0.0 });
-        let last = i + 1 == bars.len();
-        let colour = if hovered == Some(i) || last { pal.accent } else { mix(pal.accent, pal.surface, 0.3) };
-        if bh > 0.0 {
-            p.rect_filled(Rect::from_min_max(pos2(cx - bw / 2.0, base - bh), pos2(cx + bw / 2.0, base)), 2.0, colour);
-        }
-        if (bars.len() - 1 - i).is_multiple_of(every) {
-            let g = p.layout_no_wrap(crate::history::day_text(day), font.clone(), pal.dim);
-            let x = (cx - g.size().x / 2.0).clamp(left, rect.right() - g.size().x);
-            p.galley(pos2(x, base + 4.0), g, pal.dim);
-        }
-    }
-    if let Some(i) = hovered
-        && let Some(&(day, secs)) = bars.get(i)
-    {
-        let when = if weekly {
-            format!("Week of {}", crate::history::day_text(day))
-        } else {
-            crate::history::weekday_text(day)
-        };
-        let time = if secs == 0 { "Not played".to_string() } else { hours(secs) };
-        resp.on_hover_text_at_pointer(format!("{when}: {time}"));
-    }
-}
-
 /// A titled card of width `w`. `toggle`: a "Games | Play time" switch in the header (the
 /// clicked choice goes into the `Option<bool>`).
 fn card(
@@ -706,28 +594,6 @@ mod tests {
         g.installed = installed;
         g.playtime_secs = 3600 * id as u64;
         g
-    }
-
-    /// The numbers are kept while nothing they count changed, and worked out again on a new
-    /// day: the play time bars move on at midnight.
-    #[test]
-    fn the_numbers_are_worked_out_again_on_a_new_day() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        st.library = Library::new(vec![game(1, Source::Steam, true)]);
-        let mut ui = DesktopUi::new();
-        ui.stats = Some(StatsPage::default());
-        fn marked(ui: &mut DesktopUi) -> &mut Key {
-            let (key, s) = ui.stats.as_mut().unwrap().cache.as_mut().unwrap();
-            s.play.sessions = 99;
-            key
-        }
-        assert_eq!(ui.stats_numbers(&st).play.sessions, 0);
-        let today = crate::history::day_of(crate::model::now_unix(), crate::history::local);
-        assert_eq!(marked(&mut ui).5, today);
-        assert_eq!(ui.stats_numbers(&st).play.sessions, 99, "kept");
-        marked(&mut ui).5 -= 1;
-        assert_eq!(ui.stats_numbers(&st).play.sessions, 0, "yesterday's numbers");
     }
 
     #[test]

@@ -15,7 +15,6 @@ mod details;
 mod draw;
 mod dump;
 mod emu;
-mod history;
 mod home;
 mod ingame;
 mod ingame_sys;
@@ -141,8 +140,6 @@ pub struct ControllerUi {
     viewer: Option<viewer::CtlViewer>,
     /// A game's full list of achievements (the game menu's "Achievements").
     achievements: Option<achievements::AchievementList>,
-    /// A game's play sessions (the game menu's "Play history").
-    history: Option<history::HistoryList>,
     /// Home page, navigation rail and section pages of rail themes (home.rs).
     home: home::HomeState,
     /// The menu button's in-game menu and screens, clock / battery, the mouse pointer
@@ -279,7 +276,6 @@ impl ControllerUi {
             update_gen: 0,
             viewer: None,
             achievements: None,
-            history: None,
             home: Default::default(),
             sys: Default::default(),
             welcome: Default::default(),
@@ -320,8 +316,6 @@ impl ControllerUi {
             Some("Viewer".to_string())
         } else if self.achievements.is_some() {
             Some("Achievements".to_string())
-        } else if self.history.is_some() {
-            Some("Play history".to_string())
         } else {
             self.sys.menus.last().or(self.menus.last()).map(|m| match &m.kind {
                 MenuKind::Settings => format!("Settings:{}", m.title),
@@ -461,12 +455,6 @@ impl ControllerUi {
         if let Some(l) = &mut self.achievements {
             if !l.nav(nav) {
                 self.achievements = None;
-            }
-            return true;
-        }
-        if let Some(l) = &mut self.history {
-            if !l.nav(nav) {
-                self.history = None;
             }
             return true;
         }
@@ -866,7 +854,6 @@ impl ControllerUi {
         self.close_menus(st);
         self.viewer = None;
         self.achievements = None;
-        self.history = None;
         self.stop_armed = None;
         st.switch_mode(Mode::Desktop);
     }
@@ -1084,7 +1071,6 @@ impl ControllerUi {
             || st.welcome.open
             || self.viewer.is_some()
             || self.achievements.is_some()
-            || self.history.is_some()
             || !self.menus.is_empty()
             || self.overlay_shown()
             || switch_ask.is_some()
@@ -1129,7 +1115,6 @@ impl ControllerUi {
             }
         }
         animating |= self.draw_achievements(ui, st, &look, screen, dt);
-        animating |= self.draw_history(ui, st, &look, screen, dt);
         // An armed "Hide game" expires: clear its prompt then (and repaint at that moment).
         if let Some((_, t)) = self.hide_armed {
             let left = HIDE_CONFIRM_SECS - (now - t);
@@ -1167,7 +1152,6 @@ impl ControllerUi {
         if self.osk.is_none()
             && self.viewer.is_none()
             && self.achievements.is_none()
-            && self.history.is_none()
             && self.menus.is_empty()
             && self.sys.menus.is_empty()
         {

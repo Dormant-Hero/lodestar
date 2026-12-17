@@ -775,9 +775,6 @@ pub struct Launcher {
     ended_tags: std::collections::HashSet<String>,
     /// When adopted games really started (unix seconds).
     adopted_at: HashMap<GameId, crate::awake::Since>,
-    /// Games the player asked Lodestar to stop (`stop_game`) since their launch: their session
-    /// ended by a Stop, not in the game (play history).
-    stop_asked: std::collections::HashSet<GameId>,
     /// A scan for running games in progress (`start_running_scan`).
     running_scan: Option<Receiver<RunningScan>>,
     /// When the last scan for running games finished, and whether it saw something that looks

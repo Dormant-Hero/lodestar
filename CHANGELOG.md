@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## 0.18.19 — 17 December 2026
+## Unreleased
 
 ### Save backups
 - **Save backups**, built in (Settings → Save backups; off until you switch it on): Lodestar keeps zipped copies
@@ -18,14 +18,6 @@
 - Limits keep the backups in check: 20 GB in all to start with, and under Advanced the last 5 backups and 2 GB
   per game. The oldest go first, a game's newest backup always stays, and Lodestar always tells you when it
   removes one.
-
-### Play history
-- Lodestar now keeps a record of each time you play: when you started, how long you played (time the PC was asleep
-  doesn't count) and whether you stopped the game from Lodestar. It starts with the games you play from this version
-  on; the play time from before stays in each game's total.
-- A game's page can list its **Sessions**, newest first, with **Show all** for the rest: turn on **Show play
-  sessions** in Settings → Appearance. In controller mode, the game's menu has **Play history**.
-- **Statistics** shows your play time per day or per week, and this month's play time, sessions and games.
 
 ## 0.18.18 — 17 December 2026
 

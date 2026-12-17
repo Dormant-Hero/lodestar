@@ -16,8 +16,6 @@ pub(super) struct Snap {
     overlays: usize,
     /// The achievement list's row, filter, order and how many hidden ones it shows.
     achievements: Option<(usize, usize, usize, usize)>,
-    /// The play history list's row.
-    history: Option<usize>,
     home: (usize, Option<usize>, bool, usize, bool),
     details_focus: Option<usize>,
     library_gen: u64,
@@ -36,10 +34,8 @@ impl Snap {
             overlays: ui.osk.is_some() as usize
                 + ui.viewer.is_some() as usize
                 + ui.achievements.is_some() as usize
-                + ui.history.is_some() as usize
                 + ui.sys.menus.len(),
             achievements: ui.achievements.as_ref().map(|l| l.position()),
-            history: ui.history.as_ref().map(|l| l.position()),
             home: (h.row, h.cols.get(h.row).copied(), h.rail_focus, h.rail_sel, h.group.is_some()),
             details_focus: ui.details.as_ref().map(|d| d.focus),
             library_gen: st.library.generation,
@@ -107,7 +103,6 @@ mod tests {
             menu: None,
             overlays: 0,
             achievements: None,
-            history: None,
             home: (0, None, false, 0, false),
             details_focus: None,
             library_gen: 1,

@@ -227,7 +227,6 @@ impl ControllerUi {
         self.close_osk(st);
         self.viewer = None;
         self.achievements = None;
-        self.history = None;
         if self.sys.mixer.is_none() {
             self.sys.mixer = Some(if st.no_launch { None } else { sys::mixer(super::power::has_tool) });
         }
@@ -496,7 +495,6 @@ impl ControllerUi {
                 && self.osk.is_none()
                 && self.viewer.is_none()
                 && self.achievements.is_none()
-                && self.history.is_none()
                 && let Some(id) = crate::ui::launching::running(st)
             {
                 self.open_ingame(st, id, now);
@@ -705,20 +703,6 @@ mod tests {
             assert!(ui.overlay_shown(), "the Playing overlay stays after {nav:?}");
         }
         assert_eq!(crate::ui::launching::running(&st), Some(id), "the game still runs");
-    }
-
-    /// The in-game menu is what's in front once it opens: lists over the library close.
-    #[test]
-    fn the_in_game_menu_closes_the_lists_over_the_library() {
-        let dir = tempfile::tempdir().unwrap();
-        let (mut st, id) = st_with_game(dir.path());
-        st.no_launch = true;
-        st.mode = Mode::Controller;
-        let mut ui = ControllerUi::new();
-        ui.history = Some(super::super::history::HistoryList::new(id));
-        ui.open_ingame(&mut st, id, 0.0);
-        assert!(ui.history.is_none() && ui.achievements.is_none());
-        assert_eq!(ui.sys.menus.last().map(|m| m.kind.clone()), Some(MenuKind::InGame));
     }
 
     #[test]

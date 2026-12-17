@@ -62,7 +62,6 @@ fn fold_into(conn: &Connection, from: i64, to: i64) -> Result<()> {
             serde_json::to_string(&tags)?
         ],
     )?;
-    super::sessions::move_sessions(conn, from, to)?;
     super::fold::replace_in_collections(conn, from, Some(to))?;
     conn.execute("DELETE FROM games WHERE id = ?1", [from])?;
     Ok(())
@@ -150,9 +149,6 @@ mod tests {
         let blue = all.iter().find(|g| g.name == "Pokemon Blue").unwrap().clone();
         let azul = all.iter().find(|g| g.name == "Pokemon Azul").unwrap().clone();
         db.set_favorite(azul.id, true).unwrap();
-        let played =
-            crate::history::Session { game: azul.id, started: 5, secs: 60, ended: crate::history::Ended::Closed };
-        db.add_session(&played).unwrap();
         let mut e = blue.edits.clone();
         e.roms = vec![
             GameRom::default(),
@@ -163,7 +159,6 @@ mod tests {
         let all = db.load_all().unwrap();
         assert_eq!(all.len(), 1, "the duplicate is gone");
         assert!(all[0].favorite, "its favourite moved along");
-        assert_eq!(db.sessions().unwrap(), [crate::history::Session { game: blue.id, ..played }], "and its sessions");
         // A rescan lists both files again: Azul stays inside Blue, Blue keeps its list.
         db.merge_scan(&[rom("Pokemon Blue"), rom("Pokemon Azul")], &[Source::Emulator]).unwrap();
         let all = db.load_all().unwrap();
