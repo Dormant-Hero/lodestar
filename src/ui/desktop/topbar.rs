@@ -30,6 +30,11 @@ const VIEWS: [(DesktopView, Icon, &str); 3] = [
 impl DesktopUi {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, st: &mut AppState) {
         ui.set_height(BAR_H);
+        // The whole bar, its margins too: a right-click anywhere on it, on a control as well,
+        // offers "Customise top bar…".
+        let bar = ui.max_rect().expand2(vec2(8.0, 6.0));
+        // Hover only: it takes no click or keyboard focus from anything.
+        let bg = ui.interact(bar, egui::Id::unique("ls_topbar_bg"), Sense::hover());
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let fit = BarFit::for_width(ui.available_width());
@@ -104,6 +109,19 @@ impl DesktopUi {
                     self.search_box(ui);
                 }
             });
+        });
+        self.top_bar_menu(ui, &bg);
+    }
+
+    /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar).
+    fn top_bar_menu(&mut self, ui: &mut Ui, bg: &Response) {
+        let right = ui.input(|i| i.pointer.secondary_clicked()) && ui.rect_contains_pointer(bg.rect);
+        let open = right.then_some(egui::SetOpenCommand::Bool(true));
+        egui::Popup::menu(bg).at_pointer_fixed().open_memory(open).show(|ui| {
+            ui.set_min_width(200.0);
+            if ui.button("Customise top bar…").clicked() {
+                self.push(Action::TopBarSettings);
+            }
         });
     }
 

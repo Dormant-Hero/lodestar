@@ -2277,3 +2277,30 @@ fn a_control_taken_off_the_top_bar_is_not_drawn() {
     let searching = top_bar_texts(&mut ui, &mut st);
     assert!(searching.iter().any(|s| s == "al"), "{searching:?}");
 }
+
+/// A right-click on the top bar, on an empty part or on a control, offers "Customise top
+/// bar…", which opens Settings → Appearance at the Top bar block.
+#[test]
+fn a_right_click_on_the_top_bar_opens_its_settings() {
+    // Between the view buttons and the search box; on the ☰ menu button.
+    for at in [egui::pos2(420.0, 18.0), egui::pos2(20.0, 18.0)] {
+        let mut st = sort_lib();
+        let mut ui = DesktopUi::new();
+        top_bar_texts(&mut ui, &mut st);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+        frame_with(&mut ui, &mut st, vec![press(true)]);
+        frame_with(&mut ui, &mut st, vec![press(false)]);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let item = drawn_at(&shown, "Customise top bar…").unwrap_or_else(|| panic!("menu at {at:?}"));
+        assert!(ui.dlg.settings.is_none());
+        click_at(&mut ui, &mut st, item);
+        let d = ui.dlg.settings.as_ref().expect("Settings opened");
+        assert_eq!(d.tab, settings::Tab::Appearance);
+    }
+}
