@@ -270,6 +270,27 @@ fn play_sessions_are_kept_with_how_they_ended() {
     assert_eq!(st.history.of_game(long), kept(&st, long).as_slice());
 }
 
+/// A game another Lodestar followed (a desktop shortcut's `--play`) ended: that one keeps the
+/// session, and this one reads the history again a moment later to show it.
+#[test]
+fn the_history_is_read_again_after_another_lodestars_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    scanned(&mut st, &[ScannedGame::new(Source::Steam, "42", "Elsewhere")], &[Source::Steam]);
+    let id = id_of(&st, "Elsewhere");
+    let s = crate::history::Session { game: id, started: 1_000, secs: 60, ended: crate::history::Ended::Closed };
+    st.db.add_session(&s).unwrap();
+    st.run_due_history_reload();
+    assert!(st.history.of_game(id).is_empty(), "nothing due");
+    st.history_reload_at = Some(Instant::now() + Duration::from_secs(60));
+    st.run_due_history_reload();
+    assert!(st.history.of_game(id).is_empty(), "not yet");
+    st.history_reload_at = Some(Instant::now());
+    st.run_due_history_reload();
+    assert_eq!(st.history.of_game(id), [s]);
+    assert!(st.history_reload_at.is_none());
+}
+
 #[test]
 fn playtime_is_counted_by_how_the_game_ran() {
     assert!(records_own_playtime(Some(ResolvedKind::Process)));

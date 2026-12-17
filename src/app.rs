@@ -34,6 +34,8 @@ use window::{desktop_key_frames, desktop_pad_log, focus_left_for_game, just_ende
 
 /// See `AppState::rescan_at`.
 const STEAM_FOLLOWUP_RESCAN: Duration = Duration::from_secs(20);
+/// See `AppState::history_reload_at`: time for the other Lodestar to write the session.
+const HISTORY_RELOAD_AFTER_FOREIGN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -234,6 +236,9 @@ pub struct AppState {
     session_starts: std::collections::HashMap<GameId, i64>,
     /// Every play session kept (`history.rs`), read with the library.
     pub history: crate::history::History,
+    /// When to read the play history again: a game another Lodestar followed (a desktop
+    /// shortcut's `--play`) ended, and that one keeps its session.
+    history_reload_at: Option<Instant>,
     /// Background work of Edit Game Details (install size …), see edit_app.rs.
     pub(crate) edit_bg: crate::edit_app::EditBg,
     /// External add-ons in `<data_dir>/addons` (addons/mod.rs). `refresh_addons()` re-reads them.
@@ -374,6 +379,7 @@ impl AppState {
             non_play_sessions: Default::default(),
             session_starts: Default::default(),
             history: Default::default(),
+            history_reload_at: None,
             edit_bg: Default::default(),
             steam_names: Default::default(),
             switch_prompt: None,
@@ -1209,6 +1215,10 @@ impl AppState {
         if play && !foreign && !failed && secs > 0 {
             self.record_session(id, secs, started);
         }
+        if foreign {
+            self.history_reload_at = Some(Instant::now() + HISTORY_RELOAD_AFTER_FOREIGN);
+            self.ctx.request_repaint_after(HISTORY_RELOAD_AFTER_FOREIGN);
+        }
         // Hidden to the tray meanwhile: it stays there.
         if std::mem::take(&mut self.minimized_for_game) && !self.shell.hidden {
             self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
@@ -1278,6 +1288,21 @@ impl AppState {
             {
                 self.library.update(r.id, |old| *old = g);
             }
+        }
+    }
+
+    /// Read the play history again once `history_reload_at` is due.
+    pub(crate) fn run_due_history_reload(&mut self) {
+        let Some(at) = self.history_reload_at else { return };
+        let now = Instant::now();
+        if now < at {
+            self.ctx.request_repaint_after(at - now);
+            return;
+        }
+        self.history_reload_at = None;
+        match self.db.sessions() {
+            Ok(all) => self.history.replace(all),
+            Err(e) => log::warn!("reading the play history: {e:#}"),
         }
     }
 
