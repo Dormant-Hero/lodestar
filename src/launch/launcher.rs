@@ -276,7 +276,7 @@ impl Launcher {
             || (mode == track::Mode::Folder && r.kind == ResolvedKind::Process);
         let log_path = self.log_dir.join(log_file_name(id, name));
         // Every process of this launch inherits the tag (see SpawnJob::spawn).
-        let tag = format!("{}-{id}-{}", std::process::id(), now_unix_nanos());
+        let tag = track::new_tag(id);
         if quiet.is_some() {
             steam::note_cold_start(&r.program, &tag);
         }
