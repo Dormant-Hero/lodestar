@@ -334,6 +334,11 @@ fn sfnt(mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
 /// A TrueType font of `glyphs`, with Titillium Web's metrics and character map and with
 /// `hinting_functions`.
 fn truetype(glyphs: &[Vec<u8>]) -> Vec<u8> {
+    sfnt(truetype_tables(glyphs))
+}
+
+/// The tables of `truetype`.
+fn truetype_tables(glyphs: &[Vec<u8>]) -> Vec<([u8; 4], Vec<u8>)> {
     let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
     let copy = |tag: &[u8; 4]| {
         let (at, len) = table(titillium, tag);
@@ -356,7 +361,7 @@ fn truetype(glyphs: &[Vec<u8>]) -> Vec<u8> {
         glyf.resize(glyf.len().next_multiple_of(4), 0);
     }
     loca.extend((glyf.len() as u32).to_be_bytes());
-    sfnt(vec![
+    vec![
         (*b"cmap", copy(b"cmap")),
         (*b"fpgm", hinting_functions()),
         (*b"glyf", glyf),
@@ -365,7 +370,7 @@ fn truetype(glyphs: &[Vec<u8>]) -> Vec<u8> {
         (*b"hmtx", [600u16.to_be_bytes(), [0, 0]].concat().repeat(n.into())),
         (*b"loca", loca),
         (*b"maxp", maxp),
-    ])
+    ]
 }
 
 /// The hinting program of a glyph that calls function 0 or 1 of `hinting_functions`.
@@ -559,6 +564,19 @@ fn a_glyph_too_big_to_draw_is_refused_before_it_is_drawn() {
     let check = |times| super::font(&FontData::from_owned(nested(dot(u16::MAX), times, 1)));
     assert!(check(1).is_ok());
     assert!(matches!(check(64), Err(Refused::TooComplex)));
+}
+
+#[test]
+fn a_font_of_variable_composites_is_refused() {
+    let mut tables = truetype_tables(&[dot(1)]);
+    assert!(super::font(&FontData::from_owned(sfnt(tables.clone()))).is_ok());
+    // A VARC table of no glyphs: its coverage, right after the header, is empty.
+    let varc = [[0, 1, 0, 0], 24u32.to_be_bytes(), [0; 4], [0; 4], [0; 4], [0; 4], [0, 1, 0, 0]].concat();
+    tables.push((*b"VARC", varc));
+    let font = sfnt(tables);
+    let format = skrifa::FontRef::new(&font).unwrap().outline_glyphs().format();
+    assert_eq!(format, Some(skrifa::outline::OutlineGlyphFormat::Varc), "the reader draws it from VARC");
+    assert!(matches!(super::font(&FontData::from_owned(font)), Err(Refused::TooComplex)));
 }
 
 /// A CFF INDEX of `items`.

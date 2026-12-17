@@ -54,7 +54,8 @@ pub(super) enum Refused {
     TooSlow,
     /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs, running more than
     /// `MAX_GLYPH_PROGRAM` bytes of program or setting aside more than `MAX_GLYPH_MEMORY`, or
-    /// a CFF glyph's program can't be measured (see `CffPrograms`).
+    /// a CFF glyph's program can't be measured (see `CffPrograms`), or the font's glyphs are
+    /// variable composites (a `VARC` table).
     TooComplex,
 }
 
@@ -198,9 +199,11 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
     };
     let memory = if hinting.is_some() { Hinting::Embedded } else { Hinting::None };
     let programs = match outlines.format() {
+        Some(OutlineGlyphFormat::Glyf) | None => None,
         Some(OutlineGlyphFormat::Cff) => Some(CffPrograms::new(font, false).ok_or(Refused::TooComplex)?),
         Some(OutlineGlyphFormat::Cff2) => Some(CffPrograms::new(font, true).ok_or(Refused::TooComplex)?),
-        _ => None,
+        // Variable composites nest parts as TrueType glyphs do, but their parts aren't counted.
+        Some(OutlineGlyphFormat::Varc) => return Err(Refused::TooComplex),
     };
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
