@@ -64,14 +64,15 @@ const SIZE: f32 = 16.0;
 /// under it (wide Arabic ligatures reach about 12).
 const MAX_GLYPH_SIZE: f32 = 64.0;
 
-/// The processor time the check of a font may take besides its glyphs (opening the font,
-/// setting up its hinting, laying out a line of text),
+/// The processor time the check of a font may take besides its glyphs: opening the font,
+/// setting up its hinting and laying out a line of text.
 const CHECK_TIME: Duration = Duration::from_millis(500);
-/// and per glyph it has outlined. The slowest real fonts (Chinese fonts of 65,535 glyphs, 0.6 s
-/// in all on a fast computer) use under a tenth of that at every point of their check, so a
-/// computer ten times slower still checks them. A font slower than that is as slow for egui to
-/// draw, and the theme fonts after it wait for it. A font has at most 65,535 glyphs, so no
-/// check takes much more than 7 seconds.
+
+/// The processor time the check of a font may take for each glyph it has outlined, on top of
+/// `CHECK_TIME`. The slowest real fonts (Chinese fonts of 65,535 glyphs, 0.6 s in all on a fast
+/// computer) use under a tenth of that at every point of their check, so a computer ten times
+/// slower still checks them. A font slower than that is as slow for egui to draw, and the theme
+/// fonts after it wait for it.
 const GLYPH_TIME: Duration = Duration::from_micros(100);
 
 /// Check a font the way egui will use it: open it, outline every glyph, then lay a line of text
