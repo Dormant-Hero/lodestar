@@ -259,7 +259,8 @@ fn resolve_game(
     env: &LaunchEnv,
 ) -> anyhow::Result<Resolved> {
     let defaults = crate::game_options::defaults_for(env, game.source.key());
-    let opts = crate::game_options::effective(&defaults, &game.edits.game_options);
+    let mut opts = crate::game_options::effective(&defaults, &game.edits.game_options);
+    opts.optiscaler = crate::optiscaler::launch_info(game.id);
     let t =
         Toggles { opts: &opts, env, play: action.is_none_or(|a| a.play), name: game.display_name(), game_id: game.id };
     // Emulated games: the command is rebuilt from the published emulation registry (the

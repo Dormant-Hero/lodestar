@@ -193,7 +193,9 @@ impl Case {
         self.run_in(g, &fixture())
     }
     fn run_in(&self, g: &GameOptions, env: &LaunchEnv) -> ComposeOutput {
-        let opts = effective(&env.defaults, g);
+        self.run_eff(&effective(&env.defaults, g), env)
+    }
+    fn run_eff(&self, opts: &Effective, env: &LaunchEnv) -> ComposeOutput {
         compose::apply(ComposeInput {
             program: self.program.clone(),
             args: self.args.clone(),
@@ -210,7 +212,7 @@ impl Case {
             self_exe: Some("/usr/bin/lodestar"),
             probe_runner: self.probe,
             probe_wine: self.wine,
-            opts: &opts,
+            opts,
             env,
         })
     }
@@ -1679,4 +1681,37 @@ fn a_games_screen_changes_no_command_and_is_never_listed_as_not_applied() {
     let both = GameOptions { screen: Some(GameScreen::Lodestar), mangohud: on(), ..Default::default() };
     let c = Case { kind: LaunchKind::Steam, ..cmd("steam", &["-applaunch", "570"]) };
     assert!(!c.run(&both).notes.iter().any(|n| n.contains("Screen")), "{:?}", c.run(&both).notes);
+}
+
+/// A launch of a game with OptiScaler in its folder.
+fn with_optiscaler(c: &Case, fsr4: bool) -> ComposeOutput {
+    let env = fixture();
+    let mut opts = effective(&env.defaults, &GameOptions::default());
+    opts.optiscaler = Some(OptiLaunch { dll: "DXGI.dll".into(), fsr4 });
+    c.run_eff(&opts, &env)
+}
+
+#[test]
+fn optiscaler_is_loaded_through_a_dll_override_merged_into_the_games_own() {
+    let out = with_optiscaler(&umu(), false);
+    assert_eq!(get(&out, "WINEDLLOVERRIDES"), Some("dxgi=n,b"));
+    assert_eq!(get(&out, "PROTON_FSR4_UPGRADE"), None, "FSR 4 wasn't asked for");
+    // The game's own overrides stay, ours is added.
+    let mut c = umu();
+    c.env.push(("WINEDLLOVERRIDES".into(), "d3d11=n".into()));
+    assert_eq!(get(&with_optiscaler(&c, false), "WINEDLLOVERRIDES"), Some("d3d11=n;dxgi=n,b"));
+    // One the player typed for the same library wins.
+    let c = umu().opts("WINEDLLOVERRIDES=dxgi=b %command%");
+    assert_eq!(get(&with_optiscaler(&c, false), "WINEDLLOVERRIDES"), Some("dxgi=b"));
+    // A native game has no Wine to tell.
+    assert_eq!(get(&with_optiscaler(&cmd("/g/game", &[]), true), "WINEDLLOVERRIDES"), None);
+}
+
+#[test]
+fn optiscaler_goes_into_steams_launch_options_text() {
+    let c = Case { kind: LaunchKind::Steam, ..cmd("steam", &["-applaunch", "570"]) };
+    // Nothing else is switched on: OptiScaler alone still needs the text.
+    let out = with_optiscaler(&c, false);
+    assert_eq!(out.steam_string.as_deref(), Some("WINEDLLOVERRIDES=dxgi=n,b %command%"));
+    assert!(has_note(&out, "OptiScaler"), "{:?}", out.notes);
 }
