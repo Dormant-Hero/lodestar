@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.19 — 17 December 2026
 
 ### Save backups
 - **Save backups**, built in (Settings → Save backups; off until you switch it on): Lodestar keeps zipped copies
