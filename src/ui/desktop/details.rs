@@ -230,7 +230,7 @@ impl DesktopUi {
                 }
                 let space = 18.0;
                 acts.extend(achievements::section(ui, &mut st.images, id, ach.as_ref(), &pal, &ach_look, space));
-                sessions::section(ui, id, st.history.of_game(id), &pal, &ach_look, space);
+                sessions::section(ui, id, sessions::shown(&st.config.desktop, &st.history, id), &pal, &ach_look, space);
             });
             self.actions.extend(acts);
         });
@@ -523,7 +523,7 @@ impl DesktopUi {
         let images = std::cell::RefCell::new(&mut st.images);
         let videos = &mut self.desc_videos;
         let ach_open = std::cell::RefCell::new(None);
-        let played = st.history.of_game(g.id);
+        let played = sessions::shown(&st.config.desktop, &st.history, g.id);
         let achievements = |ui: &mut Ui| {
             let mut images = images.borrow_mut();
             *ach_open.borrow_mut() = achievements::section(ui, &mut images, g.id, ach.as_ref(), &pal, &ach_look, 26.0);
