@@ -28,6 +28,11 @@
   instead. The music waits until you stay a moment before changing, fades between songs, and plays on when the next
   place has the same song.
 
+### Fixes
+- Background music in controller mode no longer starts over when you switch to another window and come back: it
+  fades out while you're away and carries on from where it was. Starting a game or going to desktop mode still
+  ends it, as before.
+
 ## 0.18.16 — 17 December 2026
 
 ### Desktop and controller mode
