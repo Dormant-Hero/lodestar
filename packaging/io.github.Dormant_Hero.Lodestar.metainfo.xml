@@ -80,13 +80,6 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.18.19" date="2026-12-17" type="stable">
-      <description>
-        <p>Save backups are built in: Lodestar can keep zipped copies of your games' saves, after playing or
-          whenever you like, and restore an earlier one with undo (off until you switch it on). Lodestar also keeps
-          a play history, and Statistics shows play time per day and week.</p>
-      </description>
-    </release>
     <release version="0.18.18" date="2026-12-17" type="stable">
       <description>
         <p>Updating Lodestar right after starting it no longer fails the first time, and the Display page lists
