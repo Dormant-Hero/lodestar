@@ -101,6 +101,8 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         backup: &f.backup,
         game: game(),
         fits: &|_| true,
+        watch_dirs: vec![],
+        steam_appid: None,
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
@@ -231,12 +233,12 @@ fn an_interrupted_restore_is_put_back_at_start() {
         let before = snapshot(&f.saves);
         assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(p) }).is_err());
         assert!(journal_path(&f.journal).exists(), "{p:?}: the journal says what to undo");
-        let r = recover(&f.journal, &|_| Ok(())).unwrap();
+        let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
         assert!(r.settled, "{p:?}");
         assert!(r.unknown.is_empty());
         assert_eq!(snapshot(&f.saves), before, "{p:?}");
         no_leftovers(&f);
-        assert!(recover(&f.journal, &|_| Ok(())).is_none());
+        assert!(recover(&f.journal, &|_: &Watched| Ok(())).is_none());
         // And a restore afterwards works.
         restore(&req(&f, &idle), Faults::default()).unwrap();
         assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
@@ -249,7 +251,7 @@ fn after_the_game_was_played_nothing_is_put_back() {
     assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(3)) }).is_err());
     // The player ran the game outside Lodestar meanwhile and it wrote a.sav anew.
     fs::write(f.saves.join("a.sav"), b"written after").unwrap();
-    let r = recover(&f.journal, &|_| Ok(())).unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.played_since && r.settled && !journal_path(&f.journal).exists());
     // The saves stay one set, as the game left them: nothing put back, nothing removed.
     assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"written after");
@@ -270,8 +272,8 @@ fn recovery_waits_while_the_game_runs() {
     let f = fx();
     assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) }).is_err());
     let before = snapshot(&f.saves);
-    let busy = |roots: &[PathBuf]| -> Result<(), String> {
-        assert_eq!(roots, std::slice::from_ref(&f.saves));
+    let busy = |w: &Watched| -> Result<(), String> {
+        assert_eq!(w.roots, std::slice::from_ref(&f.saves));
         Err("Made-up Quest runs".into())
     };
     let r = recover(&f.journal, &busy).unwrap();
@@ -281,7 +283,7 @@ fn recovery_waits_while_the_game_runs() {
     // A restore meanwhile is refused.
     let busy_idle = || Err("Made-up Quest runs".to_string());
     assert!(matches!(restore(&req(&f, &busy_idle), Faults::default()), Err(Error::Pending(_))));
-    assert!(recover(&f.journal, &|_| Ok(())).unwrap().settled);
+    assert!(recover(&f.journal, &|_: &Watched| Ok(())).unwrap().settled);
 }
 
 #[test]
@@ -292,17 +294,17 @@ fn a_journal_from_another_computer_or_unreadable_is_set_aside() {
     let mut j: Journal = serde_json::from_slice(&fs::read(journal_path(&f.journal)).unwrap()).unwrap();
     j.machine = "another-computer".into();
     write_journal(&f.journal, &j).unwrap();
-    let r = recover(&f.journal, &|_| Ok(())).unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.other_computer && r.settled);
     assert_eq!(snapshot(&f.saves), before);
     assert!(!journal_path(&f.journal).exists());
     // Unreadable: set aside too, and restores go on.
     fs::write(journal_path(&f.journal), b"{ not json").unwrap();
-    let r = recover(&f.journal, &|_| Ok(())).unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.broken && r.settled);
     let kept: Vec<_> = fs::read_dir(&f.journal).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(kept.len(), 2, "both set aside, never removed: {kept:?}");
-    assert!(recover(&f.journal, &|_| Ok(())).is_none());
+    assert!(recover(&f.journal, &|_: &Watched| Ok(())).is_none());
 }
 
 /// A save written after the undo backup (by something the running check missed) is never
@@ -455,9 +457,12 @@ fn a_finished_restore_only_tidies() {
             old_sha: Some(archive::hex(&Sha256::digest(b"old"))),
             had_original: true,
         }],
+        swap_at: 0,
+        watch_dirs: vec![],
+        steam_appid: None,
     };
     write_journal(&f.journal, &j).unwrap();
-    let r = recover(&f.journal, &|_| Ok(())).unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
     assert!(r.was_done && r.settled);
     assert_eq!(snapshot(&f.saves), after);
 }
@@ -589,4 +594,71 @@ fn a_missing_save_folder_is_made_and_unmade() {
 fn free_space_is_read_from_the_nearest_folder() {
     assert!(free_space(Path::new("/")).is_some());
     assert!(free_space(Path::new("/no/such/folder/at/all")).is_some(), "the nearest existing folder");
+}
+
+/// An undo is only reused when it reads back whole: a damaged earlier one never stands in for
+/// the copy just made.
+#[test]
+fn a_damaged_earlier_undo_is_never_reused() {
+    let f = fx();
+    let r1 = restore(&req(&f, &idle), Faults::default()).unwrap();
+    let u1 = r1.undo.unwrap();
+    // The saves become what they were; U1 then gets damaged (its index still reads).
+    fs::write(f.saves.join("a.sav"), b"old slot A").unwrap();
+    fs::write(f.saves.join("sub/b.sav"), b"old slot B").unwrap();
+    fs::remove_file(f.saves.join("c.sav")).unwrap();
+    fs::remove_file(f.saves.join("deep/new/d.sav")).unwrap();
+    let mut bytes = fs::read(&u1).unwrap();
+    let at = data_start(&bytes);
+    for b in &mut bytes[at..at + 4] {
+        *b ^= 0xff;
+    }
+    fs::write(&u1, &bytes).unwrap();
+    assert!(archive::read_index(&u1).is_ok() && archive::verify(&u1).is_err());
+    let mut again = req(&f, &idle);
+    again.now = 3_000;
+    let r = restore(&again, Faults::default()).unwrap();
+    let undo = r.undo.unwrap();
+    assert_ne!(undo, u1);
+    let held = archive::verify(&undo).unwrap();
+    assert!(held.files.iter().any(|x| x.rel == "a.sav" && x.sha256 == archive::hex(&Sha256::digest(b"old slot A"))));
+}
+
+/// Play that wrote only files the restore didn't touch still counts: nothing is put back.
+#[test]
+fn play_in_other_files_counts_as_played() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    fs::write(f.saves.join("extra.sav"), b"written by the game since").unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(r.played_since && r.settled, "{r:?}");
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
+    assert_eq!(fs::read(f.saves.join("a.sav.before-restore")).unwrap(), b"old slot A");
+    no_leftovers(&f);
+}
+
+/// A restore never settles an interrupted one itself: that waits for `recover` and its own
+/// running check.
+#[test]
+fn a_restore_waits_for_an_interrupted_one() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    let before = snapshot(&f.saves);
+    assert!(matches!(restore(&req(&f, &idle), Faults::default()), Err(Error::Pending(_))));
+    assert_eq!(snapshot(&f.saves), before);
+    assert!(recover(&f.journal, &|_: &Watched| Ok(())).unwrap().settled);
+    restore(&req(&f, &idle), Faults::default()).unwrap();
+}
+
+/// A restore that fails with the saves as they were keeps no undo backup.
+#[test]
+fn a_failed_restore_keeps_no_extra_undo() {
+    let f = fx();
+    let r = restore(&req(&f, &idle), Faults { fail: Some(Point::Place(1)), crash: None });
+    assert!(matches!(r, Err(Error::Swap(_, true))), "{r:?}");
+    assert!(undo_backups(&f).is_empty());
+    // Cut off half-way, the undo stays (the saves are only in it until recovery).
+    let r = restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) });
+    assert!(matches!(r, Err(Error::Swap(_, false))), "{r:?}");
+    assert_eq!(undo_backups(&f).len(), 1);
 }

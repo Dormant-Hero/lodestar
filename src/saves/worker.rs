@@ -270,8 +270,8 @@ fn do_job(
     // An interrupted restore is settled before anything else reads or writes saves (never while
     // anything may write them).
     if needs_lock
-        && let Some(r) = restore::recover(&ctx.journal_dir(), &|roots: &[PathBuf]| {
-            busy_check(running, &Watch::of(roots, vec![], None, &ctx.paths.home))
+        && let Some(r) = restore::recover(&ctx.journal_dir(), &|w: &restore::Watched| {
+            busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
         })
     {
         match &r.held {
@@ -338,7 +338,7 @@ fn do_job(
             let roots: Vec<PathBuf> = restore::peek(&backup)
                 .map(|i| i.roots.iter().map(|r| PathBuf::from(&r.path)).collect())
                 .unwrap_or_default();
-            let watch = Watch::of(&roots, dirs, game.steam_appid, &env.home);
+            let watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
             let idle = || -> Result<(), String> {
                 if running.lock().contains(&game.id) {
                     return Err(format!(
@@ -353,6 +353,8 @@ fn do_job(
                 backup: &backup,
                 game: game.game.clone(),
                 fits: &fits,
+                watch_dirs: dirs,
+                steam_appid: game.steam_appid,
                 folder: &ctx.folder,
                 journal_dir: &ctx.journal_dir(),
                 allowed,
