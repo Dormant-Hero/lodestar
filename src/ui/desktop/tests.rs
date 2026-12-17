@@ -2164,7 +2164,7 @@ fn save_backups_appear_only_when_switched_on() {
 }
 
 /// Settings → Save backups shows only its switch while off; switched on, the folder, the
-/// totals and Back up all games now.
+/// totals and Back up all saves now.
 #[test]
 fn the_save_backups_page_is_one_switch_until_on() {
     let dir = tempfile::tempdir().unwrap();
@@ -2177,15 +2177,15 @@ fn the_save_backups_page_is_one_switch_until_on() {
     }
     let shown = frame_with(&mut ui, &mut st, vec![]);
     assert!(drawn_at(&shown, "Back up game saves").is_some());
-    assert!(drawn_at(&shown, "Back up all games now").is_none());
+    assert!(drawn_at(&shown, "Back up all saves now").is_none());
     assert!(drawn_at(&shown, "Backup folder").is_none());
     assert!(!st.saves.busy, "nothing is asked of the save-backups thread while off");
     saves_on_offline(&mut st, dir.path().join("backups"));
     frame_with(&mut ui, &mut st, vec![]);
     let shown = frame_with(&mut ui, &mut st, vec![]);
-    assert!(drawn_at(&shown, "Back up after playing").is_some());
+    assert!(drawn_at(&shown, "Back up saves after playing").is_some());
     assert!(drawn_at(&shown, "Backup folder").is_some());
-    assert!(drawn_at(&shown, "Back up all games now").is_some());
+    assert!(drawn_at(&shown, "Back up all saves now").is_some());
     assert!(drawn_at(&shown, "Advanced").is_some());
     saves_settle(&mut st);
     let shown = frame_with(&mut ui, &mut st, vec![]);

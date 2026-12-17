@@ -5,8 +5,8 @@
 ### Save backups
 - **Save backups**, built in (Settings → Save backups; off until you switch it on): Lodestar keeps zipped copies
   of your games' saves in a folder you choose (`~/Lodestar Save Backups` to start with), so you can go back to an
-  earlier one. Back up one game, a category or everything at any time, and, once switched on, after every play
-  session (a backup is only kept when the saves changed).
+  earlier one. Back up the saves of one game, a category or all games at any time, and, once switched on, after
+  every play session (a backup is only kept when the saves changed).
 - A game's right-click menu → **Save backups…** (or its menu in controller mode) lists its backups with their dates
   and sizes and restores the one you pick. Your current saves are always backed up first, so a restore can be
   undone, and a restore never runs while the game does. If a restore is cut off part-way, even by a power cut,
@@ -15,8 +15,8 @@
 - Lodestar finds saves with the community's save-location list (Ludusavi's, built from PCGamingWiki), checked at
   most once a week, and looks for Windows games' saves inside their Proton or Wine prefix. For a game it doesn't
   know, add its save folder yourself.
-- Limits keep the backups in check: 20 GB in all to start with, and under Advanced the last 5 of each game and
-  2 GB per game. The oldest go first, a game's newest backup always stays, and Lodestar always tells you when it
+- Limits keep the backups in check: 20 GB in all to start with, and under Advanced the last 5 backups and 2 GB
+  per game. The oldest go first, a game's newest backup always stays, and Lodestar always tells you when it
   removes one.
 
 ## 0.18.18 — 17 December 2026

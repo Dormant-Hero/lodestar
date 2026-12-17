@@ -29,7 +29,7 @@ const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Kind {
     /// When the game closed.
     AfterPlay,
-    /// Back up now (a game, a category or everything).
+    /// Back up saves now (a game, a category or everything).
     #[default]
     Manual,
     /// The saves that were there when a backup was restored (the restore's undo).

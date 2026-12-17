@@ -1732,12 +1732,12 @@ fn save_backups_show_nothing_until_switched_on() {
     assert!(!ui.library_items(&st).iter().any(|i| i.act == Some(Act::BackUpCategorySaves)));
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
     assert!(general.iter().any(|l| l == "Back up game saves"));
-    assert!(!general.iter().any(|l| l == "Back up after playing" || l == "Back up all games now"), "{general:?}");
+    assert!(!general.iter().any(|l| l == "Back up saves after playing" || l == "Back up all saves now"), "{general:?}");
     // Switched on (the switch's own step; `saves_switched` would also check the list online).
     settings::apply(&mut st.config, menu::Setting::SaveBackups);
     assert!(st.config.save_backups.enabled);
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
-    for l in ["Back up game saves", "Back up after playing", "Back up all games now"] {
+    for l in ["Back up game saves", "Back up saves after playing", "Back up all saves now"] {
         assert!(general.iter().any(|g| g == l), "{l}: {general:?}");
     }
     let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").expect("the line");
@@ -1791,7 +1791,7 @@ fn restoring_a_backup_asks_first() {
     st.saves.view = Some((1, None));
     ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", ControllerUi::save_backup_items(&st, 1), 0.0));
     let items = ControllerUi::save_backup_items(&st, 1);
-    assert_eq!(labels_of(&items), ["Back up now", "Backups"]);
+    assert_eq!(labels_of(&items), ["Back up saves now", "Backups"]);
     assert_eq!(items[1].value.as_deref(), Some("Looking…"));
     let view = View {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false), a_backup("/b/newer-format.zip", 1, true)],

@@ -275,7 +275,7 @@ impl Tidy {
             let mut games: Vec<&str> = self.removed.iter().map(|r| r.0.as_str()).collect();
             games.dedup();
             let n = self.removed.len();
-            let what = if n == 1 { "1 old backup".to_string() } else { format!("{n} old backups") };
+            let what = if n == 1 { "1 old save backup".to_string() } else { format!("{n} old save backups") };
             let of = if games.len() == 1 { format!(" of {}", games[0]) } else { String::new() };
             parts.push(format!(
                 "Removed {what}{of} ({}) to stay within your limits.",
@@ -290,7 +290,7 @@ impl Tidy {
         }
         if let Some(b) = self.over_total {
             parts.push(format!(
-                "Your backups ({}) are over your total limit; each game's newest backup is kept.",
+                "Your save backups ({}) are over your total limit; each game's newest backup is kept.",
                 super::size_label(b)
             ));
         }
@@ -457,7 +457,7 @@ mod tests {
         assert_eq!(t.removed.len(), 2);
         assert!(!made[0].exists() && !made[1].exists() && made[2].exists());
         assert!(undo.exists() && undo2.exists() && undo3.exists(), "a restore's undo is never removed");
-        assert!(t.summary().unwrap().starts_with("Removed 2 old backups of Game 1"));
+        assert!(t.summary().unwrap().starts_with("Removed 2 old save backups of Game 1"));
     }
 
     #[test]

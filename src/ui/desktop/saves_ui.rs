@@ -1,5 +1,5 @@
 //! A game's Save backups dialog (right-click → Save backups…): where its saves are, its backups
-//! newest first, Back up now, and Restore…, which always asks first and is refused while a game
+//! newest first, Back up saves now, and Restore…, which always asks first and is refused while a game
 //! runs; the player's own save folders for it under Advanced (open by itself when no saves were
 //! found, so adding one is never hidden).
 
@@ -27,7 +27,7 @@ pub(crate) struct SavesDlg {
     confirm: Option<Backup>,
     /// "Add folder…": the folder picker.
     pick: Option<Pick>,
-    /// Back up now was clicked and the backup thread hasn't finished yet.
+    /// Back up saves now was clicked and the backup thread hasn't finished yet.
     backing_up: bool,
     /// Testing hook (`save-backups-confirm`): ask about the newest backup once it is listed.
     pub debug_confirm: bool,
@@ -129,7 +129,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         let busy = st.saves.progress.is_some() || st.saves.restoring.is_some();
         let f = footer(ui, pal, Buttons::primary("Close", true), |ui| {
             asked.back_up = ui
-                .add_enabled(!busy && !d.backing_up, egui::Button::new("Back up now").min_size(vec2(100.0, 30.0)))
+                .add_enabled(!busy && !d.backing_up, egui::Button::new("Back up saves now").min_size(vec2(100.0, 30.0)))
                 .clicked();
             asked.open_folder = ui.add(egui::Button::new("Open folder").min_size(vec2(90.0, 30.0))).clicked();
         });
@@ -312,7 +312,7 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
     let any_restoring = st.saves.restoring.is_some();
     card(ui, pal, |ui| {
         if v.backups.is_empty() {
-            empty_row(ui, "No backups yet. Back up now makes the first one.", false, pal);
+            empty_row(ui, "No backups yet. Back up saves now makes the first one.", false, pal);
             return;
         }
         for (i, b) in v.backups.iter().enumerate() {

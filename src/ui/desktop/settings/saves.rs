@@ -7,7 +7,7 @@ use crate::saves::{short_path, size_label};
 use crate::ui::desktop::add::{Pick, PickKind};
 use crate::ui::desktop::emulation_ui::{card, empty_row, plural, row, row_separator, tone};
 
-/// Choices for "Keep the last … backups of each game" (0 = no limit).
+/// Choices for "Keep the last … backups per game" (0 = no limit).
 const KEEP_CHOICES: [u64; 5] = [3, 5, 10, 20, 0];
 /// Choices for the limit per game and in total, in MB.
 const GAME_LIMITS_MB: [u64; 5] = [512, 1024, 2048, 5 * 1024, 10 * 1024];
@@ -42,7 +42,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             row_separator(ui, pal);
             ch |= switch_row(
                 ui,
-                "Back up after playing",
+                "Back up saves after playing",
                 "A game's saves are backed up when it closes.",
                 &mut c.after_play,
                 pal,
@@ -119,14 +119,14 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         }
         row_separator(ui, pal);
         row(ui, pal, &uses, &[(sub, pal.dim)], |ui| {
-            all = ui.add_enabled(progress.is_none(), egui::Button::new("Back up all games now")).clicked();
+            all = ui.add_enabled(progress.is_none(), egui::Button::new("Back up all saves now")).clicked();
         });
         if let Some((done, of, name)) = &progress {
             row_separator(ui, pal);
             let text = if name.is_empty() {
                 "Getting ready…".to_string()
             } else {
-                format!("{name}… {} of {of}", (done + 1).min(*of))
+                format!("Backing up saves: {name}… {} of {of}", (done + 1).min(*of))
             };
             empty_row(ui, &text, true, pal);
         }
@@ -147,15 +147,16 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     ch
 }
 
-/// "Backups use 1.2 GB" and "12 backups of 3 games" (the space for them is the row above).
+/// "Backups use 1.2 GB" and "12 backups of 3 games' saves" (the space for them is the row above).
 fn uses_line(st: &AppState) -> (String, String) {
     let Some(t) = &st.saves.totals else {
         return ("Adding up your backups…".into(), String::new());
     };
     if t.backups == 0 {
-        return ("No backups yet".into(), "Play a game, or back up all games now".into());
+        return ("No backups yet".into(), "Play a game, or back up all saves now".into());
     }
-    let mut sub = format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game", "games"));
+    let mut sub =
+        format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game's saves", "games' saves"));
     if st.config.save_backups.total_limit_mb.is_some_and(|mb| t.bytes > mb.saturating_mul(1024 * 1024)) {
         sub.push_str(" · Over the space you set: the oldest go at the next backup");
     }
@@ -250,7 +251,7 @@ fn limit_combo(
 }
 
 fn keep_label(n: u64) -> String {
-    format!("{n} backups of each game")
+    format!("{n} backups per game")
 }
 
 /// "512 MB", "2 GB".

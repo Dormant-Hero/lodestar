@@ -1,5 +1,5 @@
 //! Save backups in controller mode (the work is `saves_app.rs`'s): the game menu's "Save backups"
-//! line and its side menu (Back up now, the backups newest first, A on one asks before
+//! line and its side menu (Back up saves now, the backups newest first, A on one asks before
 //! restoring), Settings → General's block and the Library menu's "Back up saves of this
 //! category". Nothing shows while save backups are off, except the switch in Settings.
 
@@ -28,7 +28,7 @@ impl ControllerUi {
         self.menus.push(m);
     }
 
-    /// The Save backups menu's lines: Back up now, then the backups newest first, then notes.
+    /// The Save backups menu's lines: Back up saves now, then the backups newest first, then notes.
     pub(super) fn save_backup_items(st: &AppState, id: GameId) -> Vec<Item> {
         let s = &st.saves;
         let mut v = vec![];
@@ -43,7 +43,7 @@ impl ControllerUi {
                 ),
             ));
         }
-        v.push(Item::action("Back up now", Act::BackUpSaves(id)));
+        v.push(Item::action("Back up saves now", Act::BackUpSaves(id)));
         let view = s.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(view) = view else {
             v.push(Item::info("Backups", "Looking…"));
@@ -149,7 +149,7 @@ impl ControllerUi {
         }
     }
 
-    /// Settings → General: the switch, and once on, after playing and "Back up all games now".
+    /// Settings → General: the switch, and once on, after playing and "Back up all saves now".
     pub(super) fn saves_settings_items(st: &AppState, v: &mut Vec<Item>) {
         let c = &st.config.save_backups;
         v.push(Item::heading("Save backups"));
@@ -162,7 +162,7 @@ impl ControllerUi {
         }
         v.push(
             Item::value(
-                "Back up after playing",
+                "Back up saves after playing",
                 settings::on(c.after_play),
                 Act::Setting(menu::Setting::SavesAfterPlay),
             )
@@ -170,7 +170,7 @@ impl ControllerUi {
         );
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
-        v.push(Item::value("Back up all games now", value, Act::BackUpAllSaves));
+        v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
         let mut text = String::new();
         if let Some(t) = &st.saves.totals {
             text = format!("Backups use {}", size_label(t.bytes));

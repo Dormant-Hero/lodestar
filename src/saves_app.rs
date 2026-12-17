@@ -17,7 +17,7 @@ pub struct SavesState {
     pub busy: bool,
     /// Jobs sent in all (busy until the thread has done as many).
     sent: u64,
-    /// "Back up all games now": (done, of, the game now).
+    /// "Back up all saves now": (done, of, the game now).
     pub progress: Option<(usize, usize, String)>,
     /// The game whose save folders and backups are open, and what was found (None while it looks).
     pub view: Option<(GameId, Option<View>)>,
@@ -139,7 +139,7 @@ impl AppState {
             return;
         }
         if games.len() > 1 && self.saves.progress.is_some() {
-            self.notify("Already backing up games' saves…");
+            self.notify("Already backing up saves…");
             return;
         }
         if games.len() > 1 {
@@ -364,7 +364,7 @@ impl AppState {
                     self.notify("Save backups: no changes since the last backups.");
                 } else if !one {
                     self.notify_long(format!(
-                        "Save backups: {made} game{} backed up ({}){}.",
+                        "Save backups: saves of {made} game{} backed up ({}){}.",
                         if made == 1 { "" } else { "s" },
                         crate::saves::size_label(bytes),
                         if failed.is_empty() { String::new() } else { format!(", {} couldn't be", failed.len()) }
