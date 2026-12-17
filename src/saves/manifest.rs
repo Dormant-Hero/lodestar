@@ -101,10 +101,6 @@ impl Manifest {
         m
     }
 
-    pub fn len(&self) -> usize {
-        self.data.games.len()
-    }
-
     /// The game by Steam id, else GOG id, else by name (case, punctuation and ™ ignored).
     pub fn find(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<&Entry> {
         let i = steam
@@ -334,6 +330,10 @@ pub struct Http;
 
 impl Fetch for Http {
     fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+        if cfg!(test) {
+            // Tests never go online; they pass their own fetcher.
+            return Err("tests stay offline".into());
+        }
         crate::art::net::check_allowed(url)?;
         let cfg = ureq::Agent::config_builder()
             .timeout_connect(Some(std::time::Duration::from_secs(10)))
@@ -533,7 +533,7 @@ No Saves Game:
             ok(SAMPLE, "\"v3\""),
         ]);
         assert_eq!(refresh(c, &net, 1000, false), Checked::Updated(2));
-        assert_eq!(load(c).unwrap().len(), 2);
+        assert_eq!(load(c).unwrap().data.games.len(), 2);
         // Within the week: not asked at all, however often backups run.
         for d in 1..7 {
             assert_eq!(refresh(c, &net, 1000 + d * day, false), Checked::NotDue);
@@ -548,7 +548,7 @@ No Saves Game:
         assert_eq!(refresh(c, &net, t2 + day / 2, false), Checked::NotDue);
         // A list that doesn't read never replaces the cached one.
         assert!(matches!(refresh(c, &net, t2 + day, false), Checked::Failed(_)));
-        assert_eq!(load(c).unwrap().len(), 2);
+        assert_eq!(load(c).unwrap().data.games.len(), 2);
         assert_eq!(read_meta(c).etag.as_deref(), Some("\"v1\""));
         // "Check now" asks at once.
         assert_eq!(refresh(c, &net, t2 + day + 10, true), Checked::Updated(2));
