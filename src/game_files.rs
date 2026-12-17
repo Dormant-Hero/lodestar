@@ -158,6 +158,10 @@ pub struct Journal {
     /// player turns it off again (or reinstalls).
     #[serde(default)]
     pub unfinished: bool,
+    /// The drive the target folder was on (`st_dev`), to tell it from an empty folder of
+    /// another drive at the same path.
+    #[serde(default)]
+    pub dev: Option<u64>,
 }
 
 pub const JOURNAL_VERSION: u32 = 1;
@@ -226,9 +230,16 @@ impl Reverted {
     }
     /// The result in plain words.
     pub fn summary(&self) -> String {
+        if self.folder_gone && (self.removed.is_empty() && self.restored.is_empty()) {
+            return "The game's folder isn't there, can't be read, or isn't the folder the files went into (the game \
+                    moved, its drive isn't mounted, or it was uninstalled), so nothing was changed. Lodestar keeps its \
+                    copies of the game's original files."
+                .into();
+        }
         if self.folder_gone {
-            return "The game's folder isn't there or can't be read (the game moved, its drive isn't mounted, or it \
-                    was uninstalled), so nothing was changed. Lodestar keeps its copies of the game's original files."
+            return "The game's folder went away partway through (a drive unplugged?), so this wasn't finished. \
+                    Lodestar keeps its record and its copies of the game's original files, and finishes it when the \
+                    folder is back."
                 .into();
         }
         if self.clean() {

@@ -520,3 +520,85 @@ fn the_journal_keeps_the_mods_own_notes() {
     install(&f.store, &req, &AtomicBool::new(false), &Faults::default()).unwrap();
     assert_eq!(f.store.installed().unwrap().meta["version"], "0.9.5");
 }
+
+#[test]
+fn an_empty_folder_in_the_games_place_never_takes_its_originals() {
+    // The game's folder is itself a mount point whose drive isn't mounted yet: an empty folder
+    // of the system drive stands in its place.
+    let f = fixture();
+    let before = snapshot(&f.root);
+    f.install(&Faults::default()).unwrap();
+    let journal = std::fs::read(f.store.journal_path()).unwrap();
+    let real = f.root.join("Bin.on-the-drive");
+    std::fs::rename(&f.bin, &real).unwrap();
+    std::fs::create_dir(&f.bin).unwrap();
+    assert_eq!(check(&f.store), Check::FolderGone);
+    let r = revert(&f.store, &Faults::default()).unwrap();
+    assert!(r.folder_gone && !r.settled(), "{r:?}");
+    assert_eq!(walk_files(&f.bin), Vec::<PathBuf>::new(), "nothing was written into the stand-in");
+    assert_eq!(std::fs::read(f.store.journal_path()).unwrap(), journal);
+    assert_eq!(std::fs::read(f.store.backups_dir().join("2")).unwrap(), b"the game's own xess");
+    // The drive is back: Off works.
+    std::fs::remove_dir(&f.bin).unwrap();
+    std::fs::rename(&real, &f.bin).unwrap();
+    assert!(revert(&f.store, &Faults::default()).unwrap().clean());
+    assert_eq!(snapshot(&f.root), before);
+}
+
+#[test]
+fn another_drive_at_the_games_place_counts_only_with_every_file_the_same() {
+    let f = fixture();
+    f.install(&Faults::default()).unwrap();
+    // As if the folder were on another drive now (a drive renumbered after a restart, or
+    // another one mounted at the same place).
+    let mut j = f.store.journal().unwrap().unwrap();
+    j.dev = j.dev.map(|d| d + 1);
+    std::fs::write(f.store.journal_path(), serde_json::to_vec(&j).unwrap()).unwrap();
+    assert_eq!(check(&f.store), Check::Intact, "the same files: the same folder");
+    std::fs::write(f.bin.join("libxess.dll"), b"a file of another game").unwrap();
+    assert_eq!(check(&f.store), Check::FolderGone);
+    let r = revert(&f.store, &Faults::default()).unwrap();
+    assert!(r.folder_gone, "{r:?}");
+    assert!(f.bin.join("dxgi.dll").exists() && f.store.backups_dir().join("2").exists());
+}
+
+#[test]
+fn a_folder_that_goes_away_during_off_keeps_the_record_and_every_original() {
+    for n in 1..=3 {
+        let f = fixture();
+        let before = snapshot(&f.root);
+        f.install(&Faults::default()).unwrap();
+        let r = revert(&f.store, &Faults { vanish_revert_after: Some(n), ..Default::default() }).unwrap();
+        assert!(r.folder_gone && !r.settled() && !r.clean(), "after {n}: {r:?}");
+        assert!(r.summary().contains("went away partway"), "{}", r.summary());
+        assert_eq!(f.store.journal().unwrap().unwrap().state, State::Reverting, "after {n}");
+        assert!(f.store.backups_dir().join("2").exists(), "after {n}");
+        // The drive is back: the next start finishes it.
+        std::fs::rename(f.bin.with_extension("away"), &f.bin).unwrap();
+        assert!(recover(&f.store).unwrap().clean(), "after {n}");
+        assert_eq!(snapshot(&f.root), before, "after {n}");
+        assert!(!f.store.dir.exists(), "after {n}");
+    }
+}
+
+#[test]
+fn a_file_that_cant_be_read_is_never_taken_for_gone() {
+    if root() {
+        return;
+    }
+    let f = fixture();
+    let before = snapshot(&f.root);
+    f.install(&Faults::default()).unwrap();
+    let dxgi = f.bin.join("dxgi.dll");
+    let mode = std::fs::metadata(&dxgi).unwrap().permissions().mode();
+    // A read error (a failing disk), stood in for by no read permission.
+    set_mode(&dxgi, 0o000);
+    let r = revert(&f.store, &Faults::default()).unwrap();
+    set_mode(&dxgi, mode);
+    assert!(r.left.iter().any(|(p, why)| p == Path::new("dxgi.dll") && matches!(why, Left::Failed(_))), "{r:?}");
+    assert!(r.record_kept && !r.clean());
+    let j = f.store.journal().unwrap().unwrap();
+    assert_eq!(j.entries.iter().map(|e| e.rel.clone()).collect::<Vec<_>>(), [PathBuf::from("dxgi.dll")]);
+    assert!(revert(&f.store, &Faults::default()).unwrap().clean());
+    assert_eq!(snapshot(&f.root), before);
+}

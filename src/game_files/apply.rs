@@ -30,6 +30,9 @@ pub struct Faults {
     pub tamper_source_at: Option<usize>,
     /// The game's own file at the place of file number N changes just before it is replaced.
     pub change_original_at: Option<usize>,
+    /// During a revert, the game's folder goes away (a drive unplugged) once this many files
+    /// were settled: it is renamed to `<folder>.away`.
+    pub vanish_revert_after: Option<usize>,
 }
 
 /// What an install would do, without changing anything.
@@ -156,6 +159,7 @@ pub fn install(store: &Store, req: &Request, cancel: &AtomicBool, faults: &Fault
         meta: req.meta.clone(),
         at: now(),
         unfinished: false,
+        dev: std::fs::metadata(&target).ok().map(|m| m.dev()),
     };
     if let Err(e) = save_journal(store, &journal) {
         let _ = std::fs::remove_dir_all(&backups);
@@ -317,6 +321,7 @@ pub fn relocate(store: &Store, new_target: &Path, new_root: &Path) -> Result<(),
             return Err(format!("{} there isn't the file Lodestar put in", e.rel.display()));
         }
     }
+    j.dev = std::fs::metadata(&target).ok().map(|m| m.dev());
     j.target = target;
     j.game_root = new_root.to_path_buf();
     save_journal(store, &j).map_err(|e| e.to_string())
@@ -325,12 +330,13 @@ pub fn relocate(store: &Store, new_target: &Path, new_root: &Path) -> Result<(),
 fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
     let mut out = Reverted::default();
     let target = &journal.target;
-    // Not there, or can't be read: maybe moved, or a drive not mounted yet. Nothing is
-    // changed and nothing is forgotten; the originals stay with the record.
-    if kind_of(target) != Kind::Dir || std::fs::read_dir(target).is_err() {
+    // Not there, can't be read, or not the folder the files went into (maybe moved, or a drive
+    // not mounted yet). Nothing is changed and nothing is forgotten; the originals stay with
+    // the record.
+    let Some(dev) = folder_dev(target).filter(|_| same_folder(journal, sha_file)) else {
         out.folder_gone = true;
         return out;
-    }
+    };
     if journal.state != State::Reverting {
         let mut j = journal.clone();
         j.state = State::Reverting;
@@ -351,6 +357,9 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
         if faults.crash_revert_after == Some(journal.entries.len() - 1 - i) {
             return out;
         }
+        if faults.vanish_revert_after == Some(journal.entries.len() - 1 - i) {
+            let _ = std::fs::rename(target, target.with_extension("away"));
+        }
         let dest = target.join(&e.rel);
         // A leftover temporary file of ours (a write cut off halfway).
         let tmp = temp_of(&dest);
@@ -358,7 +367,15 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
             let _ = std::fs::remove_file(&tmp);
         }
         let here = match guard::check_dest(target, &e.rel) {
-            Ok(true) => sha_file(&dest),
+            Ok(true) => match sha_file(&dest) {
+                Some(sha) => Some(sha),
+                // There but unreadable (a failing disk): never taken for already gone.
+                None => {
+                    out.left.push((e.rel.clone(), Left::Failed("it couldn't be read".into())));
+                    unsettled.push(i);
+                    continue;
+                }
+            },
             Ok(false) => None,
             Err(err) => {
                 out.left.push((e.rel.clone(), Left::Failed(err.to_string())));
@@ -419,6 +436,13 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
             Kind::Dir if std::fs::remove_dir(&p).is_ok() => {}
             _ => out.kept_dirs.push(d.clone()),
         }
+    }
+    // A file found missing may only have been on a drive that went away meanwhile: nothing is
+    // forgotten unless the folder is still the same one. The record (still "reverting") and
+    // every original stay for the next try.
+    if folder_dev(target) != Some(dev) {
+        out.folder_gone = true;
+        return out;
     }
     sync_dirs(target, journal);
     // Keep the originals of files changed since, out of the way of a later install. One that
@@ -489,14 +513,16 @@ pub fn check(store: &Store) -> Check {
         Ok(Some(j)) => j,
         Err(e) => return Check::Unreadable(e),
     };
+    // First: whatever the record says, nothing can be done in a folder that isn't the one.
+    let remembered = |p: &Path| std::fs::symlink_metadata(p).ok().and_then(|m| sha_remembered(p, &m));
+    if folder_dev(&j.target).is_none() || !same_folder(&j, remembered) {
+        return Check::FolderGone;
+    }
     if j.state != State::Installed {
         return Check::Unfinished;
     }
     if j.unfinished {
         return Check::Partial;
-    }
-    if kind_of(&j.target) != Kind::Dir {
-        return Check::FolderGone;
     }
     let (mut missing, mut different) = (vec![], vec![]);
     for e in &j.entries {
@@ -517,6 +543,42 @@ pub fn check(store: &Store) -> Check {
 }
 
 // ---- helpers ---------------------------------------------------------------------------------
+
+/// The drive of `target` when it is a folder that can be listed.
+fn folder_dev(target: &Path) -> Option<u64> {
+    let m = std::fs::symlink_metadata(target).ok()?;
+    (m.file_type().is_dir() && std::fs::read_dir(target).is_ok()).then(|| m.dev())
+}
+
+/// Whether `j.target` is provably the folder the files went into, so it is safe to put
+/// originals back and forget them. A drive mounted at the game's folder itself, not mounted
+/// yet, leaves an empty folder of the system drive in its place: an original put back there
+/// would be hidden once the drive mounts, with OptiScaler still beside the game. So: the same
+/// drive, and once installed at least one recorded file there as Lodestar wrote it or as the
+/// original was. On another drive (one renumbered after a restart) only when every file is
+/// exactly what Lodestar wrote.
+fn same_folder(j: &Journal, sha: impl Fn(&Path) -> Option<String>) -> bool {
+    let Some(dev) = folder_dev(&j.target) else { return false };
+    let is = |e: &Entry, f: &dyn Fn(&str) -> bool| {
+        let p = j.target.join(&e.rel);
+        kind_of(&p) == Kind::File && sha(&p).is_some_and(|s| f(&s))
+    };
+    if j.dev.is_some_and(|d| d != dev) {
+        return j.state == State::Installed
+            && !j.entries.is_empty()
+            && j.entries.iter().all(|e| {
+                if e.editable { kind_of(&j.target.join(&e.rel)) == Kind::File } else { is(e, &|s| s == e.new.sha256) }
+            });
+    }
+    // An install or revert cut off may have left none of them: the drive decides.
+    if j.state != State::Installed {
+        return true;
+    }
+    j.entries
+        .iter()
+        .filter(|e| !e.editable)
+        .any(|e| is(e, &|s| s == e.new.sha256 || e.original.as_ref().is_some_and(|o| o.sha256 == s)))
+}
 
 fn save_journal(store: &Store, j: &Journal) -> std::io::Result<()> {
     let bytes = serde_json::to_vec_pretty(j).map_err(std::io::Error::other)?;

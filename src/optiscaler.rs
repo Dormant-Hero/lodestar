@@ -334,7 +334,7 @@ pub enum Trouble {
     CutOff,
     /// Turning it off couldn't finish; part of it is still in the folder.
     Partial,
-    /// The folder isn't there or can't be read; nothing was changed.
+    /// The folder isn't there, can't be read or isn't the same one; nothing was changed.
     FolderGone,
     /// Lodestar's record can't be read; nothing was changed.
     Unreadable,
@@ -382,8 +382,8 @@ pub fn problem(data: &Path, id: GameId) -> Option<Problem> {
         ),
         Check::FolderGone => (
             Trouble::FolderGone,
-            "The folder Lodestar put OptiScaler in isn't there or can't be read (the game moved, its drive isn't \
-             mounted, or it was uninstalled), so nothing was changed. If the game is uninstalled, open its \
+            "The folder Lodestar put OptiScaler in isn't there, can't be read, or isn't the same folder any more \
+             (the game moved, its drive isn't mounted, or it was uninstalled), so nothing was changed. If the game is uninstalled, open its \
              OptiScaler page to forget it."
                 .into(),
         ),
