@@ -76,6 +76,20 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     for n in &r.notes {
         println!("note:     {n}");
     }
+    // The same OptiScaler check as Play (and its launch table filled, for the DLL override).
+    let paths = crate::config::Paths::detect();
+    // A dry run only reads (before_launch may re-point a moved game's record).
+    let problem = if o.dry_run {
+        crate::optiscaler::problem(&paths.data_dir, game.id)
+    } else {
+        crate::optiscaler::before_launch(&paths.data_dir, game.id, game.install_dir.as_deref())
+    };
+    if let Some(p) = problem {
+        println!("optiscaler: {}", p.why);
+        if !o.dry_run {
+            anyhow::bail!("not launched: open Lodestar to choose what to do");
+        }
+    }
     if o.dry_run {
         return Ok(());
     }
