@@ -14,7 +14,7 @@
 //!
 //! Font references (values in `[fonts]` or an element's `font`):
 //!   * a name from `[fonts]` (`regular`, `bold`, `title`, extra names),
-//!   * a path to a file of the theme's folder, relative to it (ttf/otf/ttc),
+//!   * a path relative to the theme directory, or an absolute path (ttf/otf/ttc),
 //!   * `system:<alias>` — the first matching font installed on the host, e.g. `system:sans`,
 //!     `system:sans-light`, `system:sans-bold`, `system:sans-semibold`, `system:display`,
 //!     `system:mono`, `system:serif`. Never required: when nothing matches, egui's built-in font
@@ -22,22 +22,17 @@
 //!   * `builtin:<name>` — a font compiled into Lodestar (`bundled.rs`: Playnite's Titillium Web);
 //!     a build without it uses the matching `system:` alias instead.
 //!
-//! Files are read on a background thread. Every file passes `sfnt_looks_valid`, and a file from
-//! a theme's folder also passes `check::font` (egui panics on font data it can't open). A theme
-//! loads at most `MAX_THEME_FONT_FILES` files of its folder and `MAX_THEME_FONT_BYTES` of them
-//! together (`check::caps`), counting `regular`, `bold` and `title` first. A font that is missing,
-//! fails a check or is past the limits falls back as `family()` says: a named face to the theme's
-//! `regular`, anything else to the default font. Until a font is ready (and active in egui, i.e.
-//! from the pass after `set_fonts`), `family()` returns `Proportional`, so text never references
-//! a family egui does not know (egui panics on unknown families).
+//! Files are read and validated on a background thread; until a font is ready (and active in
+//! egui, i.e. from the pass after `set_fonts`), `family()` returns `Proportional`, so text never
+//! references a family egui does not know (egui panics on unknown families and on unparsable
+//! font data — hence `sfnt_looks_valid`).
 
 pub mod bundled;
-mod check;
 
 use super::{DeskPart, Element, TextStyle, Theme, View};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{FontData, FontDefinitions, FontFamily};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -58,47 +53,12 @@ impl FontSource {
             FontSource::Bundled(n) => format!("builtin:{n}"),
         }
     }
-
-    /// The key is of a file from a theme's folder.
-    fn is_file_key(key: &str) -> bool {
-        key.starts_with("file:")
-    }
 }
 
 struct Loaded {
     key: String,
     data: Option<Arc<FontData>>,
 }
-
-/// What the loader threads send back.
-enum Msg {
-    Font(Loaded),
-    /// The files of a job's theme within the font limits, with the sizes they were counted at,
-    /// sent before the job's fonts.
-    Kept {
-        theme: String,
-        serial: u64,
-        sizes: HashMap<String, u64>,
-    },
-    /// The worker has sent every font of this job.
-    Done {
-        theme: String,
-        serial: u64,
-    },
-}
-
-/// A theme's fonts, in the order the theme names them, for the worker (`load_theme_fonts`).
-struct Job {
-    theme: String,
-    /// The theme's folder (to name its files in the log).
-    folder: Option<PathBuf>,
-    serial: u64,
-    sources: VecDeque<(String, FontSource)>,
-}
-
-/// Checks a font file from a theme's folder before egui gets it: `check::font` (tests count
-/// the calls or fail instead).
-type Checker = Arc<dyn Fn(&FontData) -> Result<check::Checked, check::Refused> + Send + Sync>;
 
 /// Host fonts appended to every family (after egui's built-in fonts) so glyphs that neither the
 /// theme's font nor egui's cover (★ ▶ ● ✓ arrows, …) do not render as boxes.
@@ -142,21 +102,9 @@ pub struct FontRegistry {
     fallbacks: Vec<String>,
     /// The symbol fallbacks were queued (once, on the first `ensure`).
     symbols_requested: bool,
-    /// Source keys of the host fallbacks queued for loading.
     requested: HashSet<String>,
-    tx: Sender<Msg>,
-    rx: Receiver<Msg>,
-    /// The theme font worker, started with the first job.
-    worker: Option<Sender<Job>>,
-    /// theme key -> (serial, source keys) of the last job made for it.
-    sent: HashMap<String, (u64, Vec<String>)>,
-    serial: u64,
-    /// theme key -> serial of its last job, until the worker has done it.
-    outstanding: HashMap<String, u64>,
-    /// theme key -> (serial, the files within the font limits with their sizes) of its newest
-    /// job the worker has answered. A theme uses no file of its folder before that answer
-    /// (`usable_files`).
-    kept: HashMap<String, (u64, HashMap<String, u64>)>,
+    tx: Sender<Loaded>,
+    rx: Receiver<Loaded>,
     /// (theme key, theme pointer) of the last `ensure` call.
     last_sig: Vec<(String, usize)>,
     dirty: bool,
@@ -164,7 +112,6 @@ pub struct FontRegistry {
     marker: Option<FontFamily>,
     /// Goes up whenever the fonts text is drawn in change (`generation`).
     generation: u64,
-    check: Checker,
 }
 
 impl Default for FontRegistry {
@@ -180,16 +127,10 @@ impl Default for FontRegistry {
             requested: HashSet::new(),
             tx,
             rx,
-            worker: None,
-            sent: HashMap::new(),
-            serial: 0,
-            outstanding: HashMap::new(),
-            kept: HashMap::new(),
             last_sig: vec![],
             dirty: false,
             marker: None,
             generation: 0,
-            check: Arc::new(check::font),
         }
     }
 }
@@ -221,29 +162,12 @@ impl FontRegistry {
             self.dirty = true;
             self.request_fallbacks(&[SYMBOL_FALLBACK, SYMBOL_FALLBACK2]);
         }
-        while let Ok(m) = self.rx.try_recv() {
-            match m {
-                Msg::Font(l) => {
-                    // The worker names the theme files it doesn't use itself.
-                    if l.data.is_none() && !FontSource::is_file_key(&l.key) {
-                        log::info!("font {} unavailable; using the built-in font", l.key);
-                    }
-                    self.ready.insert(l.key, l.data);
-                    self.dirty = true;
-                }
-                Msg::Kept { theme, serial, sizes } => {
-                    let before = self.usable_files(&theme);
-                    self.kept.insert(theme.clone(), (serial, sizes));
-                    if self.usable_files(&theme) != before {
-                        self.dirty = true;
-                    }
-                }
-                Msg::Done { theme, serial } => {
-                    if self.outstanding.get(&theme) == Some(&serial) {
-                        self.outstanding.remove(&theme);
-                    }
-                }
+        while let Ok(l) = self.rx.try_recv() {
+            if l.data.is_none() {
+                log::info!("font {} unavailable; using the built-in font", l.key);
             }
+            self.ready.insert(l.key, l.data);
+            self.dirty = true;
         }
         let sig: Vec<(String, usize)> = themes.iter().map(|t| (t.key.clone(), *t as *const Theme as usize)).collect();
         if sig != self.last_sig {
@@ -266,10 +190,7 @@ impl FontRegistry {
     /// count layouts).
     #[cfg(test)]
     pub fn settled(&self) -> bool {
-        self.pending.is_none()
-            && !self.dirty
-            && self.outstanding.is_empty()
-            && self.requested.iter().all(|k| self.ready.contains_key(k))
+        self.pending.is_none() && !self.dirty && self.requested.iter().all(|k| self.ready.contains_key(k))
     }
 
     /// Make sure glyphs of `text` can be drawn: loads the CJK fallback font (once, in the
@@ -312,7 +233,7 @@ impl FontRegistry {
         let spawned = std::thread::Builder::new().name("fonts".into()).spawn(move || {
             for (key, src) in to_load {
                 let data = load_source(&src).map(Arc::new);
-                if tx.send(Msg::Font(Loaded { key, data })).is_err() {
+                if tx.send(Loaded { key, data }).is_err() {
                     return;
                 }
             }
@@ -342,73 +263,31 @@ impl FontRegistry {
     }
 
     fn collect(&mut self, themes: &[&Theme]) {
+        let mut to_load: Vec<(String, FontSource)> = vec![];
         for t in themes {
+            let mut refs: Vec<String> = vec!["regular".into(), "bold".into(), "title".into()];
+            refs.extend(t.file.fonts.extra.keys().cloned());
+            theme_element_fonts(t, &mut refs);
+            refs.sort();
+            refs.dedup();
             let mut map = HashMap::new();
-            let mut sources = vec![];
-            for r in theme_refs(t) {
+            for r in refs {
                 let Some(src) = resolve_ref(t, &r) else {
                     continue;
                 };
                 let key = src.key();
-                sources.push((key.clone(), src));
+                if self.requested.insert(key.clone()) {
+                    to_load.push((key.clone(), src));
+                }
                 map.insert(r, key);
             }
-            self.send_job(t, sources);
             if self.wanted.get(&t.key) != Some(&map) {
                 self.wanted.insert(t.key.clone(), map);
                 self.dirty = true;
             }
         }
-    }
-
-    /// Ask the worker for a theme's fonts, unless they are the ones last asked for that theme
-    /// (the creator hands over a new theme value with every edit).
-    fn send_job(&mut self, t: &Theme, sources: Vec<(String, FontSource)>) {
-        let theme = t.key.as_str();
-        let keys: Vec<String> = sources.iter().map(|(k, _)| k.clone()).collect();
-        if self.sent.get(theme).is_some_and(|(_, last)| *last == keys) {
-            return;
-        }
-        self.serial += 1;
-        let serial = self.serial;
-        self.sent.insert(theme.into(), (serial, keys));
-        if sources.is_empty() {
-            return;
-        }
-        if self.worker.is_none() {
-            let (jobs, rx) = unbounded();
-            let (tx, check) = (self.tx.clone(), self.check.clone());
-            match std::thread::Builder::new().name("fonts".into()).spawn(move || load_theme_fonts(rx, tx, check)) {
-                Ok(_) => self.worker = Some(jobs),
-                Err(e) => log::warn!("font loader thread: {e}"),
-            }
-        }
-        if let Some(w) = &self.worker
-            && w.send(Job {
-                theme: theme.into(),
-                folder: t.dir().map(Path::to_path_buf),
-                serial,
-                sources: sources.into(),
-            })
-            .is_ok()
-        {
-            self.outstanding.insert(theme.into(), serial);
-        }
-    }
-
-    /// The files of its folder a theme may use now: those the worker's answer to its newest job
-    /// kept within the font limits. Until that answer comes, the files an older answer kept that
-    /// the newest list of fonts can't push past the limits.
-    fn usable_files(&self, theme: &str) -> HashSet<String> {
-        let Some((serial, sizes)) = self.kept.get(theme) else {
-            return HashSet::new();
-        };
-        match self.sent.get(theme) {
-            Some((newest, keys)) if newest != serial => {
-                let files: Vec<&String> = keys.iter().filter(|k| FontSource::is_file_key(k)).collect();
-                check::still_kept(&files, sizes)
-            }
-            _ => sizes.keys().cloned().collect(),
+        if !to_load.is_empty() {
+            self.spawn_loader(to_load);
         }
     }
 
@@ -431,15 +310,10 @@ impl FontRegistry {
         let mut next: HashMap<String, HashMap<String, Arc<str>>> = HashMap::new();
         let mut used: HashSet<&str> = host.iter().map(String::as_str).collect();
         for (theme, refs) in &self.wanted {
-            let usable = self.usable_files(theme);
             for (r, src_key) in refs {
                 let Some(Some(_)) = self.ready.get(src_key) else {
                     continue;
                 };
-                // A file may be loaded for another theme and still be past this one's limits.
-                if FontSource::is_file_key(src_key) && !usable.contains(src_key) {
-                    continue;
-                }
                 let fam: Arc<str> = format!("{theme}:{r}").into();
                 let mut chain = vec![src_key.clone()];
                 chain.extend(fallback.iter().filter(|k| *k != src_key).cloned());
@@ -471,18 +345,6 @@ impl FontRegistry {
 }
 
 const MARKER: &str = "lodestar:fallback";
-
-/// A theme's font references in the order the font limits count them: `regular`, `bold`,
-/// `title`, then every other one (`[fonts]` names, element fonts) in name order.
-fn theme_refs(t: &Theme) -> Vec<String> {
-    const FIRST: [&str; 3] = ["regular", "bold", "title"];
-    let mut rest: Vec<String> = t.file.fonts.extra.keys().cloned().collect();
-    theme_element_fonts(t, &mut rest);
-    rest.retain(|r| !FIRST.contains(&r.as_str()));
-    rest.sort();
-    rest.dedup();
-    FIRST.iter().map(|r| r.to_string()).chain(rest).collect()
-}
 
 fn theme_has_name(t: &Theme, r: &str) -> bool {
     matches!(r, "bold" | "title") || t.file.fonts.extra.contains_key(r)
@@ -587,12 +449,7 @@ fn theme_element_fonts(t: &Theme, out: &mut Vec<String>) {
 
 // ---------------------------------------------------------------- loading
 
-/// A font file bigger than this isn't loaded.
 const MAX_FONT_BYTES: u64 = 40 * 1024 * 1024;
-/// A theme loads at most this many font files of its folder (`check::caps`),
-const MAX_THEME_FONT_FILES: usize = 60;
-/// and at most this many bytes of them together.
-const MAX_THEME_FONT_BYTES: u64 = 100 * 1024 * 1024;
 
 /// The font a `system:` / `builtin:` font value draws with (the Playnite importer measures
 /// text with it); None for other values or when nothing on this machine matches.
@@ -617,131 +474,6 @@ pub(crate) fn builtin_symbols() -> &'static [u8] {
 pub(crate) fn cjk_fallback() -> Option<&'static FontData> {
     static CJK: std::sync::OnceLock<Option<FontData>> = std::sync::OnceLock::new();
     CJK.get_or_init(|| load_source(&FontSource::System(CJK_FALLBACK.into()))).as_ref()
-}
-
-/// The theme font worker. It answers each job at once with the files of its theme within the
-/// font limits, then loads the fonts of its jobs a font of each job in turn, so one theme's slow
-/// fonts don't hold up another theme's. It leaves out files past the limits and fonts it has
-/// loaded already, and reports a job done after its last font. Ends when the registry drops
-/// its end of `jobs`.
-fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
-    let mut loaded = HashSet::new();
-    // (theme, file key) pairs already named in the log as past the limits.
-    let mut told = HashSet::new();
-    let mut turns = VecDeque::new();
-    loop {
-        // With no turn left, wait for a job.
-        let Some((mut job, sizes)) = turns.pop_front().or_else(|| answer(jobs.recv().ok()?, &mut told, &tx)) else {
-            return;
-        };
-        if let Some((key, src)) = job.sources.pop_front()
-            && loaded.insert(key.clone())
-            && tx.send(Msg::Font(Loaded { data: load(&src, sizes.get(&key).copied(), &check), key })).is_err()
-        {
-            return;
-        }
-        // Jobs sent meanwhile come before this one's next turn.
-        for new in jobs.try_iter() {
-            let Some(new) = answer(new, &mut told, &tx) else {
-                return;
-            };
-            turns.push_back(new);
-        }
-        if !job.sources.is_empty() {
-            turns.push_back((job, sizes));
-        } else if tx.send(Msg::Done { theme: job.theme, serial: job.serial }).is_err() {
-            return;
-        }
-    }
-}
-
-/// Send which files of a job's theme are within the font limits (`check::caps`), naming each
-/// file past them in the log once per theme, and return the job without those files, with the
-/// sizes counted for the files within them. None when the registry is gone.
-fn answer(mut job: Job, told: &mut HashSet<(String, String)>, tx: &Sender<Msg>) -> Option<(Job, HashMap<String, u64>)> {
-    let files: Vec<(&String, &Path)> = job
-        .sources
-        .iter()
-        .filter_map(|(k, s)| match s {
-            FontSource::File(p) => Some((k, p.as_path())),
-            _ => None,
-        })
-        .collect();
-    let mut sizes = HashMap::new();
-    let fits = check::caps(&files, |&(k, p)| {
-        let size = std::fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
-        if let Some(n) = size {
-            sizes.insert(k.clone(), n);
-        }
-        size
-    });
-    let mut past = vec![];
-    for (&(key, path), fit) in files.iter().zip(fits) {
-        if fit == check::Fit::Past {
-            past.push((key, path));
-        }
-        if fit != check::Fit::Kept {
-            sizes.remove(key);
-        }
-    }
-    for line in past_lines(told, &job.theme, job.folder.as_deref(), &past) {
-        log::warn!("{line}");
-    }
-    let past: HashSet<String> = past.into_iter().map(|(key, _)| key.clone()).collect();
-    tx.send(Msg::Kept { theme: job.theme.clone(), serial: job.serial, sizes: sizes.clone() }).ok()?;
-    job.sources.retain(|(key, _)| !past.contains(key));
-    Some((job, sizes))
-}
-
-/// A log line for each of a theme's files past the font limits that the log hasn't named for
-/// that theme yet (`told` holds the (theme, file key) pairs it has named).
-fn past_lines(
-    told: &mut HashSet<(String, String)>,
-    theme: &str,
-    folder: Option<&Path>,
-    past: &[(&String, &Path)],
-) -> Vec<String> {
-    let mb = MAX_THEME_FONT_BYTES / (1024 * 1024);
-    past.iter()
-        .filter(|(key, _)| told.insert((theme.to_string(), key.to_string())))
-        .map(|(_, path)| {
-            let rel = folder.and_then(|f| path.strip_prefix(f).ok()).unwrap_or(path);
-            format!(
-                "theme {theme}: font {} not loaded (a theme loads at most {MAX_THEME_FONT_FILES} font files and {mb} MB \
-                 of fonts); its text uses a fallback font",
-                rel.display()
-            )
-        })
-        .collect()
-}
-
-/// Load a font. A file from a theme's folder is read only when the font limits kept it, and at
-/// most the `size` they counted (never past `MAX_FONT_BYTES`), and it must also pass `check`
-/// before egui gets it.
-fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<Arc<FontData>> {
-    let FontSource::File(p) = src else {
-        return load_source(src).map(Arc::new);
-    };
-    let Some(bytes) = size.and_then(|n| read_font_within(p, n.min(MAX_FONT_BYTES))) else {
-        log::info!("font {} unavailable; using the built-in font", src.key());
-        return None;
-    };
-    let data = FontData::from_owned(bytes);
-    let started = std::time::Instant::now();
-    match check::guarded(&data, |d| check(d)) {
-        Ok(c) => {
-            let (took, file) = (started.elapsed(), p.display());
-            log::debug!("font {file} checked in {took:?}: {} glyphs outlined, {} laid out", c.glyphs, c.laid_out);
-            if c.outline_errors > 0 {
-                log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
-            }
-            Some(Arc::new(data))
-        }
-        Err(why) => {
-            log::warn!("font {} not used: {why}", p.display());
-            None
-        }
-    }
 }
 
 fn load_source(src: &FontSource) -> Option<FontData> {
@@ -789,28 +521,12 @@ fn load_source(src: &FontSource) -> Option<FontData> {
     }
 }
 
-/// Read a font file of at most `MAX_FONT_BYTES`. A bigger one is refused by its size before it
-/// is read.
 fn read_font(p: &Path) -> Option<Vec<u8>> {
-    if std::fs::metadata(p).ok()?.len() > MAX_FONT_BYTES {
-        return None;
-    }
-    read_font_within(p, MAX_FONT_BYTES)
-}
-
-/// Read a font file of at most `max` bytes. A longer file is refused by what was read, not by
-/// the size it had before, so one that grows while it is read is refused too, not read in full.
-fn read_font_within(p: &Path, max: u64) -> Option<Vec<u8>> {
-    use std::io::Read;
     let meta = std::fs::metadata(p).ok()?;
-    if !meta.is_file() {
+    if !meta.is_file() || meta.len() > MAX_FONT_BYTES {
         return None;
     }
-    let mut bytes = Vec::with_capacity(meta.len().min(max + 1) as usize);
-    std::fs::File::open(p).ok()?.take(max + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() as u64 > max {
-        return None;
-    }
+    let bytes = std::fs::read(p).ok()?;
     if sfnt_looks_valid(&bytes) {
         Some(bytes)
     } else {

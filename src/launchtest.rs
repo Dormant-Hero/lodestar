@@ -55,8 +55,6 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     // The library window's game options (Settings → Games, per library, detected tools), so
     // this prints and runs what the UI would.
     launch::play::publish_headless(&crate::config::Paths::detect(), config);
-    // OptiScaler's launch table (only read from its record), so "will run" shows its override.
-    crate::optiscaler::refresh(&crate::config::Paths::detect().data_dir, game.id);
     // "Choose what to play": the remembered line, else the first (what Play does without a UI).
     let entries = crate::emu_app::play_entries_now(&game);
     if entries.len() > 1 {
@@ -72,32 +70,11 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     let r = launch::resolve(&game)?;
     println!("kind:     {:?}", r.kind);
     println!("will run: {}", r.display);
-    if crate::launch::epic::goes_through_helper(&r) {
-        println!(
-            "through:  {} (starts the Epic Games Launcher first when it isn't running: in the tray when Lodestar \
-             follows the game, else with its window; then hands it the link over D-Bus)",
-            crate::launch::epic::FLAG
-        );
-    }
     if let Some(cwd) = &r.cwd {
         println!("in:       {}", cwd.display());
     }
     for n in &r.notes {
         println!("note:     {n}");
-    }
-    // The same OptiScaler check as Play (and its launch table filled, for the DLL override).
-    let paths = crate::config::Paths::detect();
-    // A dry run only reads (before_launch may re-point a moved game's record).
-    let problem = if o.dry_run {
-        crate::optiscaler::problem(&paths.data_dir, game.id)
-    } else {
-        crate::optiscaler::before_launch(&paths.data_dir, game.id, game.install_dir.as_deref())
-    };
-    if let Some(p) = problem {
-        println!("optiscaler: {}", p.why);
-        if !o.dry_run {
-            anyhow::bail!("not launched: open Lodestar to choose what to do");
-        }
     }
     if o.dry_run {
         return Ok(());

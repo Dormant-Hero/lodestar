@@ -321,7 +321,7 @@ impl Keyring {
                     log::info!("keyring: an older copy of {name} stays (removing it would ask the user)")
                 }
                 Ok(_) => {}
-                Err(e) => log::warn!("keyring: removing an older copy of {name} failed ({e:#})"),
+                Err(e) => log::warn!("keyring: removing an older copy of {name}: {e:#}"),
             }
         }
     }

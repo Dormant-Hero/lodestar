@@ -154,7 +154,6 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         "end" => Key::End,
         "f" => Key::F,
         "a" => Key::A,
-        "q" => Key::Q,
         "tab" => Key::Tab,
         "plus" => Key::Plus,
         "minus" => Key::Minus,
@@ -177,45 +176,7 @@ impl DesktopUi {
         }
         self.debug_bulk_cancel = std::env::var("LODESTAR_DESKTOP_BULK_CANCEL_AT").ok().and_then(|v| v.parse().ok());
         if let Ok(keys) = std::env::var("LODESTAR_DESKTOP_KEYS") {
-            self.script_keys(&keys);
-        }
-        self.debug_scan_hold = std::env::var("LODESTAR_DESKTOP_SCAN").is_ok_and(|v| v == "hold");
-        if let Some(path) = std::env::var_os("LODESTAR_DESKTOP_HOMES").filter(|p| !p.is_empty()) {
-            self.debug_homes = Some((path.into(), String::new()));
-            self.targets.on = true;
-        }
-    }
-
-    /// Queue the comma-separated `LODESTAR_DESKTOP_KEYS` and record where things are drawn,
-    /// so that keys can name them.
-    pub(super) fn script_keys(&mut self, keys: &str) {
-        self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
-        self.targets.on = true;
-    }
-
-    /// `LODESTAR_DESKTOP_HOMES=<file>` in a scripted run: where this frame drew the top bar's
-    /// features and actions, written whenever it changed.
-    pub(super) fn write_homes(&mut self, st: &AppState) {
-        let Some((path, written)) = &mut self.debug_homes else { return };
-        if !st.no_launch {
-            return;
-        }
-        let homes = self.targets.homes_json();
-        if *written != homes {
-            if let Err(e) = std::fs::write(&*path, &homes) {
-                log::warn!("could not write {}: {e}", path.display());
-            }
-            *written = homes;
-        }
-    }
-
-    /// `LODESTAR_DESKTOP_SCAN=hold` in a scripted run: a scan shows as running (no scan is
-    /// started), and the pass's clock is rounded down to whole seconds, so that the spinner
-    /// keeps one step while animations still finish.
-    pub(super) fn hold_scan(&self, ctx: &egui::Context, st: &mut AppState) {
-        if self.debug_scan_hold && st.no_launch {
-            st.scan.running = true;
-            ctx.input_mut(|i| i.time = i.time.floor());
+            self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
         }
     }
 
@@ -238,15 +199,7 @@ impl DesktopUi {
                 self.debug_open_now = true;
             }
             None if self.pad_script_key(st, &k) => ctx.request_repaint(),
-            // "click:slot:<name>", "click:action:<action>", "hover:item:<n>": at the centre of
-            // where that was drawn in the last frame.
-            None => match targets::named(&k) {
-                Some((kind, target)) => match self.targets.centre(target) {
-                    Some(at) => inject_debug_key(ctx, &format!("{kind}:{}:{}", at.x, at.y)),
-                    None => log::warn!("screenshot key {k}: not drawn in the last frame"),
-                },
-                None => inject_debug_key(ctx, &k),
-            },
+            None => inject_debug_key(ctx, &k),
         }
     }
 
@@ -301,8 +254,7 @@ impl DesktopUi {
     /// achievements-all (the page's Achievements with Show all open; made-up progress with
     /// LODESTAR_FAKE_ACHIEVEMENTS), settings-achievements[-checking|-signedin|-error],
     /// settings-save-backups[-advanced], save-backups[-confirm][:<game name>] (a game's Save
-    /// backups; -confirm: the restore question for its newest backup), optiscaler[-accept] (a
-    /// game's OptiScaler dialog; -accept: its warning ticked),
+    /// backups; -confirm: the restore question for its newest backup),
     /// theme-creator[:<theme>[:<option>…]] (the theme creator; a built-in theme is copied first),
     /// update (Lodestar's own "What's new in <version>", made up with LODESTAR_FAKE_UPDATE),
     /// update-check (menu → Check for updates…, answered by LODESTAR_FAKE_UPDATE).
@@ -316,12 +268,6 @@ impl DesktopUi {
             self.stats = Some(stats::StatsPage::debug(rest));
         } else if let Some(rest) = what.strip_prefix("save-backups") {
             self.debug_open_saves(st, rest, id);
-        } else if let Some(rest) = what.strip_prefix("optiscaler") {
-            // optiscaler[-accept]: the game's OptiScaler dialog (-accept: the warning ticked).
-            self.dlg.optiscaler = optiscaler_ui::OptiDlg::open(st, id);
-            if let Some(d) = &mut self.dlg.optiscaler {
-                d.debug_accept = rest == "-accept";
-            }
         } else if what == "edit-video" {
             self.actions.push(Action::EditVideo(id));
         } else if let Some(rest) = what.strip_prefix("add-videos") {
@@ -426,7 +372,6 @@ impl DesktopUi {
                 "settings-appearance" => Action::Settings(settings::Tab::Appearance),
                 "settings-display" => Action::Settings(settings::Tab::Display),
                 "settings-sidebar" => Action::SidebarSettings,
-                "settings-topbar" => Action::TopBarSettings,
                 "settings-controller" => Action::Settings(settings::Tab::Controller),
                 "settings-metadata" => Action::Settings(settings::Tab::Metadata),
                 _ => Action::Settings(settings::Tab::General),

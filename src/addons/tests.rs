@@ -950,14 +950,9 @@ fn scanner_maps_list_replies() {
     assert_eq!(a.meta.developer.as_deref(), Some("Dev A"));
     assert_eq!(a.meta.release_year, Some(2024));
     assert_eq!(a.platform.as_deref(), Some("linux"));
-    // Its time to beat, in hours, credited to the add-on.
-    let t = a.meta.time_to_beat.as_ref().unwrap();
-    assert_eq!((t.main, t.extra, t.complete), (Some(9000), None, Some(36000)));
-    assert_eq!(t.source.as_deref(), Some("Fixture Library"));
 
     let n = &games[1];
     assert_eq!(n.source_id, "fixture-library:42");
-    assert_eq!(n.meta.time_to_beat.as_ref().and_then(|t| t.source.as_deref()), Some("HowLongToBeat"));
     assert!(!n.installed);
     assert_eq!(n.launch, Some(LaunchSpec::Url("fixture://launch/42".into())));
 
@@ -1186,36 +1181,10 @@ fn contract_2_reply_fields() {
     });
     let m = metadata::meta_from(&many);
     assert_eq!((m.tags.len(), m.links.len(), m.extra.len()), (64, 8, 32));
-    // A time to beat in hours; nonsense times drop only themselves, and none left is none.
-    let m = metadata::meta_from(&serde_json::json!({
-        "time_to_beat": {"main": "1.5", "extra": -2, "complete": 20000, "source": "  Big\u{7}Data "}
-    }));
-    let t = m.time_to_beat.unwrap();
-    assert_eq!(
-        (t.main, t.extra, t.complete, t.source),
-        (Some(5400), None, None, None),
-        "a control character: no credit"
-    );
-    for none in [
-        serde_json::json!({"time_to_beat": {"main": 0, "extra": "soon"}}),
-        serde_json::json!({"time_to_beat": 12}),
-        serde_json::json!({"time_to_beat": {"main": f64::MAX}}),
-    ] {
-        assert_eq!(metadata::meta_from(&none).time_to_beat, None, "{none}");
-    }
-    let mut m = metadata::meta_from(&serde_json::json!({"time_to_beat": {"main": 2}}));
-    metadata::credit(&mut m, "My Add-on");
-    assert_eq!(m.time_to_beat.unwrap().source.as_deref(), Some("My Add-on"));
-    // IGDB's credit (and its link) is only Lodestar's own lookup's: an add-on gets "add-on".
-    let mut m = metadata::meta_from(&serde_json::json!({"time_to_beat": {"main": 2, "source": "igdb"}}));
-    assert_eq!(m.time_to_beat.as_ref().unwrap().source, None);
-    metadata::credit(&mut m, " IGDB ");
-    assert_eq!(m.time_to_beat.unwrap().source, None);
     // A contract 1 reply: nothing new is set.
     let m = metadata::meta_from(&serde_json::json!({"description": "x"}));
     assert!(m.tags.is_empty() && m.store_url.is_none() && m.links.is_empty() && m.extra.is_empty());
     assert!(m.age_rating.is_none() && m.can_install.is_none() && m.release_date.is_none());
-    assert!(m.time_to_beat.is_none());
 }
 
 #[test]

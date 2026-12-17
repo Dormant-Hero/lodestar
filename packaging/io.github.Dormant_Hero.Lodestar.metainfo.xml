@@ -80,29 +80,6 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.18.21" date="2026-12-20" type="stable">
-      <description>
-        <p>Save backups now find many more saves (Lutris, Wine and Bottles prefixes, Steam's cloud folders,
-          Minecraft launchers), and games whose saves are kept in their store's cloud can be backed up too, by
-          store. Games now show how long they take to finish. Epic Games Launcher games no longer open again by
-          themselves, and blacked-out screens stay black.</p>
-      </description>
-    </release>
-    <release version="0.18.20" date="2026-12-18" type="stable">
-      <description>
-        <p>Lodestar can turn on OptiScaler for a Windows game (experimental, off until you turn it on for a game):
-          it swaps the game's upscaler for FSR 3.1 or FSR 4 and puts the game's own files back when you turn it
-          off. You can also choose which controls the desktop top bar shows and which screens to black out, and
-          Save logs makes one file to attach to a bug report.</p>
-      </description>
-    </release>
-    <release version="0.18.19" date="2026-12-17" type="stable">
-      <description>
-        <p>Save backups are built in: Lodestar can keep zipped copies of your games' saves, after playing or
-          whenever you like, and restore an earlier one with undo (off until you switch it on). Lodestar also keeps
-          a play history, and Statistics shows play time per day and week.</p>
-      </description>
-    </release>
     <release version="0.18.18" date="2026-12-17" type="stable">
       <description>
         <p>Updating Lodestar right after starting it no longer fails the first time, and the Display page lists

@@ -411,19 +411,6 @@ pub struct Effective {
     pub proton_log: Tri,
     pub hdr_wsi_layer: Tri,
     pub layers: BTreeMap<String, Tri>,
-    /// OptiScaler is in this game's folder (per game only, set by `launch` from what
-    /// `optiscaler` installed; never a setting of its own).
-    pub optiscaler: Option<OptiLaunch>,
-}
-
-/// What a launch needs to know about a game's OptiScaler.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OptiLaunch {
-    /// The name OptiScaler was put in under (`dxgi.dll`): Wine must load that file from the
-    /// game's folder instead of its own.
-    pub dll: String,
-    /// The player asked for FSR 4.
-    pub fsr4: bool,
 }
 
 /// Merge a game's overrides over the global defaults (spec §5).
@@ -494,7 +481,6 @@ pub fn effective(global: &GameOptions, game: &GameOptions) -> Effective {
         proton_log: game.proton_log.or(global.proton_log),
         hdr_wsi_layer: game.hdr_wsi_layer.or(global.hdr_wsi_layer),
         layers,
-        optiscaler: None,
     }
 }
 
@@ -546,8 +532,6 @@ pub enum OptionId {
     HdrWsiLayer,
     /// One detected Vulkan layer (by `layer.name`).
     Layer,
-    /// OptiScaler's DLL override (per game, from its own page: not a row of [`OPTIONS`]).
-    OptiScaler,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

@@ -11,6 +11,7 @@
 //! never the emulators' login (`dorequest.php`), and send a descriptive User-Agent. Lodestar never
 //! asks for the RetroAchievements password and never reads or writes emulators' login tokens.
 
+pub mod card;
 pub mod ra;
 pub mod steam;
 pub mod summary;

@@ -339,7 +339,6 @@ mod tests {
             ],
             angle,
             radial: None,
-            unread: Default::default(),
         }
     }
 

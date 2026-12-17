@@ -247,7 +247,7 @@ padding = [7, 8]
     // A patch is upgraded too, whether or not it reaches an element.
     assert_eq!(pad(&t["variants"]["Big"]["games"]["title"]), ints(7, 8));
     let f = ThemeFile::parse(src).unwrap();
-    assert_eq!(f.games.elements[0].common().padding, Some(Box::new(crate::theme::model::Sides::symmetric(0.02, 0.01))));
+    assert_eq!(f.games.elements[0].common().padding, Some(crate::theme::model::Sides::symmetric(0.02, 0.01)));
     assert_eq!(f.desktop.controls.looks["button"].padding, Some(crate::theme::model::Sides::symmetric(10.0, 4.0)));
 }
 
@@ -359,9 +359,7 @@ fn every_older_spelling_of_an_easing_curve_has_one_name() {
     let src = format!(
         "[theme]\nformat = {FORMAT}\n[[games.elements]]\ntype = \"grid\"\ntransitions = {{ focus = {{ easing = \"ease\" }} }}\n"
     );
-    let f = ThemeFile::parse(&src).unwrap();
-    let focus = f.games.elements[0].common().transitions.as_ref().and_then(|t| t.focus.as_ref()).expect("focus");
-    assert!(focus.unread.contains("easing"));
+    assert!(ThemeFile::parse(&src).unwrap().games.elements[0].common().unread.contains("transitions"));
 }
 
 #[test]

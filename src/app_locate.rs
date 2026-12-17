@@ -217,12 +217,6 @@ fn app_dirs(home: &Path) -> Vec<PathBuf> {
 /// Some installed desktop entry handles `scheme` links and its program exists (a handler whose
 /// AppImage was moved or deleted doesn't count).
 pub fn scheme_handled(home: &Path, scheme: &str) -> bool {
-    scheme_handler(home, scheme).is_some()
-}
-
-/// The command line of the first installed desktop entry that handles `scheme` links and whose
-/// program exists (user entries first): its `Exec=` split into words, field codes removed.
-pub fn scheme_handler(home: &Path, scheme: &str) -> Option<Vec<String>> {
     let mime = format!("x-scheme-handler/{}", scheme.to_ascii_lowercase());
     for dir in app_dirs(home) {
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
@@ -238,14 +232,17 @@ pub fn scheme_handler(home: &Path, scheme: &str) -> Option<Vec<String>> {
             if !handles {
                 continue;
             }
-            let Some(exec) = text.lines().find_map(|l| l.strip_prefix("Exec=")) else { continue };
-            let runnable = exec_program(exec).is_some_and(|prog| crate::launch::find_in_path(&prog).is_some());
+            let runnable = text
+                .lines()
+                .find_map(|l| l.strip_prefix("Exec="))
+                .and_then(exec_program)
+                .is_some_and(|prog| crate::launch::find_in_path(&prog).is_some());
             if runnable {
-                return Some(crate::scan::desktop::parse_exec(exec));
+                return true;
             }
         }
     }
-    None
+    false
 }
 
 /// For a link nobody handles: the app's own command with the link appended.
@@ -340,7 +337,5 @@ mod tests {
         .unwrap();
         assert!(scheme_handled(home, "heroic"));
         assert!(direct_url_command(home, "heroic://launch?appName=x").is_none());
-        // Its command line (user entries come first), without the link's field code.
-        assert_eq!(scheme_handler(home, "heroic"), Some(vec![ai.display().to_string()]));
     }
 }

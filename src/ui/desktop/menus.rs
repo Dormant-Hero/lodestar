@@ -249,10 +249,6 @@ pub(crate) fn game_menu(
     if caps.is_some_and(|c| c.save_backups) && ui.button("Save backups…").clicked() {
         actions.push(Action::SaveBackups(g.id));
     }
-    if crate::optiscaler_app::can_offer(g) && ui.button("OptiScaler…").on_hover_text(crate::optiscaler::WHAT).clicked()
-    {
-        actions.push(Action::OptiScaler(g.id));
-    }
     page_entries(ui, g, caps, actions);
     store_entries(ui, g, caps, actions);
     // Hand-added games, and games no longer in their library (missing_ui.rs).

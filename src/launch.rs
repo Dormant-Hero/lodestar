@@ -42,7 +42,6 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 pub(crate) mod detached;
-pub(crate) mod epic;
 pub(crate) mod game_pids;
 pub(crate) mod scope;
 pub(crate) mod track;
@@ -260,8 +259,7 @@ fn resolve_game(
     env: &LaunchEnv,
 ) -> anyhow::Result<Resolved> {
     let defaults = crate::game_options::defaults_for(env, game.source.key());
-    let mut opts = crate::game_options::effective(&defaults, &game.edits.game_options);
-    opts.optiscaler = crate::optiscaler::launch_info(game.id);
+    let opts = crate::game_options::effective(&defaults, &game.edits.game_options);
     let t =
         Toggles { opts: &opts, env, play: action.is_none_or(|a| a.play), name: game.display_name(), game_id: game.id };
     // Emulated games: the command is rebuilt from the published emulation registry (the
@@ -786,10 +784,6 @@ pub struct Launcher {
     /// like a game this run may not follow (`track::other_game`): the background
     /// controller's safety check.
     others_look: Option<(std::time::Instant, bool)>,
-    /// Epic launcher games on their way: the helper's note file (`epic::Note`), and the last
-    /// note read with when (read at most once a second).
-    epic_notes: HashMap<GameId, PathBuf>,
-    epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,
 }
 
 /// What a launch went through, for status lines.
@@ -805,20 +799,6 @@ pub enum Via {
     Steam,
     /// Lodestar started the game itself (or handed a URL to the desktop).
     Direct,
-}
-
-/// What Play says instead of launching a game Lodestar launched and still follows (None: go
-/// ahead). Once it runs: no second instance. While a Steam launch is still pending, asking
-/// Steam again is harmless and can nudge a stuck client; while Epic's launcher is being got
-/// ready, or the game awaited, a second link would start the game twice.
-pub fn second_play(started: bool, via: Option<Via>) -> Option<&'static str> {
-    if started {
-        Some("is already running")
-    } else if via == Some(Via::EpicLauncher) {
-        Some("is already starting")
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

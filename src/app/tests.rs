@@ -192,17 +192,3 @@ fn the_mode_key_waits_for_questions() {
     mode_key(&mut st, &mut controller, &ctx);
     assert_eq!(st.pending_mode, Some(Mode::Desktop), "answered: F11 works again");
 }
-
-/// A game's time-to-beat lookups end only on an answer that settles them: a time, or a
-/// time-to-beat-only lookup that found none. A metadata lookup without one (its time request may
-/// have failed) and anything while the Twitch app is rejected leave the game to be asked again.
-#[test]
-fn time_to_beat_lookups_end_only_when_settled() {
-    use crate::metadata::OnlySource::{Igdb, IgdbTimeToBeat};
-    assert!(time_to_beat_settled(Some(Igdb), true, false));
-    assert!(!time_to_beat_settled(Some(Igdb), false, false), "the time request may have failed");
-    assert!(time_to_beat_settled(Some(IgdbTimeToBeat), false, false), "IGDB has none");
-    assert!(time_to_beat_settled(Some(IgdbTimeToBeat), true, false));
-    assert!(!time_to_beat_settled(Some(IgdbTimeToBeat), false, true), "rejected: nothing was asked");
-    assert!(!time_to_beat_settled(Some(Igdb), true, true));
-}

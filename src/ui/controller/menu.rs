@@ -152,10 +152,6 @@ pub enum Act {
     /// Settings → Lodestar → Go back to <version>: the version the last update replaced goes
     /// back in place.
     GoBack,
-    /// Settings → Lodestar → Detailed logging (logs_app.rs): on for a week, or off.
-    DetailedLogging,
-    /// Settings → Lodestar → Save logs: one file in Downloads for a bug report.
-    SaveLogs,
     /// A text block of a reading page (About): selectable so ↑ / ↓ scroll, does nothing.
     Read,
     /// Copy this text to the clipboard (an install command).
@@ -179,14 +175,6 @@ pub enum Act {
     RecordComboAgain,
     /// The game menu's "Save backups" (saves.rs): its side menu.
     SaveBackupsMenu(GameId),
-    /// The game menu's "OptiScaler" (optiscaler.rs): its side menu.
-    OptiScalerMenu(GameId),
-    /// Its Turn off: ask first (a centred confirm).
-    AskOptiOff(GameId),
-    /// The confirm's Turn off.
-    OptiOff(GameId),
-    /// The answer to "OptiScaler changed" before a launch.
-    OptiAnswer(crate::optiscaler_app::Answer),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
     /// A on one of its backups: ask first (a centred confirm).
@@ -256,17 +244,11 @@ pub enum Setting {
     /// Black out the other screens in controller mode / while playing.
     BlackoutController,
     BlackoutPlaying,
-    /// "Screens to black out": all the other screens ↔ only the ones ticked.
-    BlackoutChosen,
-    /// Tick or untick a row under it (`ScreensConfig::blackout_rows`).
-    BlackoutScreen(u8),
     /// Show each screen's number on it.
     IdentifyScreens,
     /// Settings → General: save backups on / off, and backing up after playing.
     SaveBackups,
     SavesAfterPlay,
-    /// Back up this cloud source's games with the others too, or not.
-    SavesCloud(crate::saves::CloudSource),
 }
 
 #[derive(Clone, Debug)]
@@ -353,12 +335,6 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
-    /// A game's OptiScaler (optiscaler.rs).
-    OptiScaler(GameId),
-    /// "Turn OptiScaler off?" over it.
-    OptiOff(GameId),
-    /// "OptiScaler changed": the question before a launch.
-    OptiAsk(GameId),
 }
 
 pub struct Menu {

@@ -128,7 +128,6 @@ mod tests {
         g.edits.completion = Some(CompletionStatus::Playing);
         g.user_rating = Some(4);
         g.size_bytes = Some(3 << 30);
-        g.meta.time_to_beat = Some(crate::model::TimeToBeat { main: Some(3600), ..Default::default() });
         st.library = crate::library::Library::new(vec![g]);
         st
     }

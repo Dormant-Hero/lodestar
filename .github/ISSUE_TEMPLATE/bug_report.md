@@ -20,6 +20,4 @@ labels: bug
 - Distro and desktop (e.g. Fedora 41, KDE Plasma, Wayland):
 - Desktop or controller mode, and which theme:
 
-**Logs** (Settings → General → Troubleshooting → Save logs…, or in controller mode Settings → Lodestar → Save logs; attach the file)
-
 **Screenshots** (if you can)

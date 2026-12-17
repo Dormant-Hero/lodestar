@@ -13,9 +13,8 @@ pub enum DesktopView {
 }
 
 /// Sort order of game lists. The normal (not reversed, `descending = false`) direction is the
-/// useful one for each: A→Z for `Name`, `Source`, `InstallFolder` and `RomPath`, shortest first
-/// for `TimeToBeat`, newest / most / biggest / best first for the others, `Completion` in its
-/// status order (see `Library::sort`).
+/// useful one for each: A→Z for `Name`, `Source`, `InstallFolder` and `RomPath`, newest / most /
+/// biggest / best first for the others, `Completion` in its status order (see `Library::sort`).
 /// Games without the value (no size, no score …) stay at the end in both directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -40,14 +39,11 @@ pub enum SortBy {
     RomPath,
     /// Share of achievements unlocked (games without any last).
     Achievements,
-    /// How long the main story takes (`TimeToBeat::typical`), shortest first: what can I finish
-    /// this weekend. Games without one last.
-    TimeToBeat,
 }
 
 impl SortBy {
     /// In menu order.
-    pub const ALL: [SortBy; 15] = [
+    pub const ALL: [SortBy; 14] = [
         SortBy::Name,
         SortBy::LastPlayed,
         SortBy::Playtime,
@@ -58,7 +54,6 @@ impl SortBy {
         SortBy::UserScore,
         SortBy::Completion,
         SortBy::Achievements,
-        SortBy::TimeToBeat,
         SortBy::InstallSize,
         SortBy::Source,
         SortBy::InstallFolder,
@@ -80,7 +75,6 @@ impl SortBy {
             SortBy::InstallFolder => "Install folder",
             SortBy::RomPath => "ROM file",
             SortBy::Achievements => "Achievements",
-            SortBy::TimeToBeat => "Time to beat",
         }
     }
 }
@@ -254,9 +248,6 @@ pub struct DesktopConfig {
     /// What the sidebar leaves out (Settings → Appearance → Sidebar).
     #[serde(skip_serializing_if = "SidebarChoice::is_empty")]
     pub sidebar: SidebarChoice,
-    /// What the top bar leaves out (Settings → Appearance → Top bar).
-    #[serde(skip_serializing_if = "TopBarChoice::is_empty")]
-    pub topbar: TopBarChoice,
 }
 
 /// What shows over a game's background on its page or in the side panel.
@@ -365,106 +356,6 @@ fn set_listed(list: &mut Vec<String>, id: &str, listed: bool) {
     }
 }
 
-/// A control of the desktop top bar that can be taken off it (Settings → Appearance → Top
-/// bar). The ☰ menu always stays: it is the way to Settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TopBarItem {
-    /// The LODESTAR name at the left (only in a wide window).
-    Name,
-    /// Details / Grid / List.
-    Views,
-    /// The Grid view's cover size slider.
-    CoverSize,
-    Search,
-    /// The Show: choice (quick presets).
-    Show,
-    Random,
-    Group,
-    Sort,
-    /// The sort direction button.
-    Reverse,
-    /// The button showing or hiding the sidebar.
-    Sidebar,
-    /// The button showing or hiding the details panel.
-    Details,
-}
-
-impl TopBarItem {
-    /// Left to right, as the bar draws them.
-    pub const ALL: [TopBarItem; 11] = [
-        TopBarItem::Name,
-        TopBarItem::Views,
-        TopBarItem::CoverSize,
-        TopBarItem::Search,
-        TopBarItem::Show,
-        TopBarItem::Random,
-        TopBarItem::Group,
-        TopBarItem::Sort,
-        TopBarItem::Reverse,
-        TopBarItem::Sidebar,
-        TopBarItem::Details,
-    ];
-
-    /// The id kept in config.toml.
-    pub fn key(self) -> &'static str {
-        match self {
-            TopBarItem::Name => "name",
-            TopBarItem::Views => "views",
-            TopBarItem::CoverSize => "cover_size",
-            TopBarItem::Search => "search",
-            TopBarItem::Show => "show",
-            TopBarItem::Random => "random",
-            TopBarItem::Group => "group",
-            TopBarItem::Sort => "sort",
-            TopBarItem::Reverse => "reverse",
-            TopBarItem::Sidebar => "sidebar",
-            TopBarItem::Details => "details",
-        }
-    }
-
-    /// Its tick-box in Settings.
-    pub fn label(self) -> &'static str {
-        match self {
-            TopBarItem::Name => "Lodestar name",
-            TopBarItem::Views => "View buttons",
-            TopBarItem::CoverSize => "Cover size",
-            TopBarItem::Search => "Search",
-            TopBarItem::Show => "Show: choice",
-            TopBarItem::Random => "Random game",
-            TopBarItem::Group => "Group",
-            TopBarItem::Sort => "Sort",
-            TopBarItem::Reverse => "Reverse order",
-            TopBarItem::Sidebar => "Sidebar button",
-            TopBarItem::Details => "Details panel button",
-        }
-    }
-}
-
-/// Settings → Appearance → Top bar: the controls the user took off the desktop top bar. Only
-/// what was taken out is kept, so everything shows by default, including controls added later.
-/// An id this version doesn't know is kept and ignored.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TopBarChoice {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub hidden: Vec<String>,
-}
-
-impl TopBarChoice {
-    pub fn is_empty(&self) -> bool {
-        self.hidden.is_empty()
-    }
-
-    /// Does the top bar show `item`?
-    pub fn shows(&self, item: TopBarItem) -> bool {
-        !self.hidden.iter().any(|x| x == item.key())
-    }
-
-    pub fn set(&mut self, item: TopBarItem, shown: bool) {
-        set_listed(&mut self.hidden, item.key(), !shown);
-    }
-}
-
 /// A window's size (logical px) and, where the session tells (X11), its position.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowGeom {
@@ -506,7 +397,6 @@ impl Default for DesktopConfig {
             own_windows: true,
             windows: Default::default(),
             sidebar: SidebarChoice::default(),
-            topbar: TopBarChoice::default(),
         }
     }
 }

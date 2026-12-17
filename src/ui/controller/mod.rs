@@ -24,7 +24,6 @@ mod lists;
 mod look;
 mod menu;
 mod music_place;
-mod optiscaler;
 mod osk;
 mod power;
 mod prompt;
@@ -134,8 +133,6 @@ pub struct ControllerUi {
     overlay_hidden: bool,
     /// Button prompt style drawn last frame: the quick menu's "Automatic (…)" follows a change.
     prompt_style: Option<crate::input::ButtonStyle>,
-    /// The screens (connector, EDID identifier) Settings' screen rows were last built for.
-    screens_seen: Vec<(String, Option<String>)>,
     /// Prompts drawn last frame (the pad's or the keys): text naming buttons follows a switch.
     shown_prompts: Option<crate::input::Prompts>,
     /// `st.update.generation` the menus were last refreshed for (update.rs).
@@ -159,8 +156,6 @@ pub struct ControllerUi {
     music_place: music_place::Settle,
     /// The save backups' state the menus were last built for (saves.rs).
     saves_sig: u64,
-    /// What the OptiScaler menus last showed (optiscaler.rs).
-    opti_sig: u64,
 }
 
 /// Presses of A right after a launch (a double-tap on Play) must not arm "Quit game".
@@ -280,7 +275,6 @@ impl ControllerUi {
             debug_launch: std::env::var("LODESTAR_CONTROLLER_OPEN").ok().filter(|v| !v.is_empty()),
             overlay_hidden: false,
             prompt_style: None,
-            screens_seen: Vec::new(),
             shown_prompts: None,
             update_gen: 0,
             viewer: None,
@@ -292,7 +286,6 @@ impl ControllerUi {
             hearing: Default::default(),
             music_place: Default::default(),
             saves_sig: 0,
-            opti_sig: 0,
         }
     }
 
@@ -1066,10 +1059,6 @@ impl ControllerUi {
             l.hold_ends(ui.input(|i| (i.keys_down.contains(&egui::Key::Home), i.keys_down.contains(&egui::Key::End))));
         }
         self.frame_start(ui, st, !navs.is_empty(), now);
-        // A logs save started or finished: Settings → Lodestar shows it.
-        if st.logs.take_changed() {
-            self.refresh_settings(st);
-        }
         for &nav in navs {
             log::debug!("controller nav {nav:?} on {:?}", self.screen);
             let before =
@@ -1227,8 +1216,6 @@ impl ControllerUi {
         self.follow_prompts(st);
         self.refresh_update(st, now);
         self.refresh_saves(st);
-        self.refresh_optiscaler(st, now);
-        self.follow_screens(st);
     }
 
     /// The hints switched between the pad's buttons and the keys: the theme menu's line naming

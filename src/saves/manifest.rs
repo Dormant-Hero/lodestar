@@ -61,25 +61,7 @@ pub struct Entry {
     /// Steam Cloud keeps its saves too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steam_cloud: bool,
-    /// The stores whose cloud keeps its saves (the list's names: steam, gog, epic, origin,
-    /// uplay …). Lists cached before this was read have only [`Entry::steam_cloud`].
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cloud: Vec<String>,
 }
-
-impl Entry {
-    /// Whether the cloud of one of `stores` (the list's names) keeps its saves: that store.
-    pub fn cloud_of(&self, stores: &[&str]) -> Option<&'static str> {
-        let has = |s: &str| self.cloud.iter().any(|c| c == s) || (s == "steam" && self.steam_cloud);
-        stores.iter().find(|s| has(s)).map(|s| CLOUDS.iter().find(|c| c == &s).copied().unwrap_or("other"))
-    }
-}
-
-/// The stores with a cloud the list names.
-const CLOUDS: &[&str] = &["steam", "gog", "gogGalaxy", "epic", "legendary", "origin", "ea", "uplay", "prime"];
-
-/// The cache's format: lists cached in an older one are fetched again in full, once.
-pub const FORMAT: u32 = 2;
 
 /// The compact cache.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -121,35 +103,11 @@ impl Manifest {
 
     /// The game by Steam id, else GOG id, else by name (case, punctuation and ™ ignored).
     pub fn find(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<&Entry> {
-        self.find_how(steam, gog, names).map(|(e, _)| e)
-    }
-
-    /// [`Manifest::find`], and what matched.
-    pub fn find_how(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<(&Entry, Match)> {
-        let (i, how) = steam
+        let i = steam
             .and_then(|id| self.by_steam.get(&id))
-            .map(|i| (i, Match::SteamId))
-            .or_else(|| gog.and_then(|id| self.by_gog.get(&id)).map(|i| (i, Match::GogId)))
-            .or_else(|| names.iter().filter_map(|n| self.by_name.get(&fold(n))).next().map(|i| (i, Match::Title)))?;
-        Some((self.data.games.get(*i)?, how))
-    }
-}
-
-/// How a game was matched with the list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Match {
-    SteamId,
-    GogId,
-    Title,
-}
-
-impl Match {
-    pub fn label(self) -> &'static str {
-        match self {
-            Match::SteamId => "Steam id",
-            Match::GogId => "GOG id",
-            Match::Title => "title",
-        }
+            .or_else(|| gog.and_then(|id| self.by_gog.get(&id)))
+            .or_else(|| names.iter().filter_map(|n| self.by_name.get(&fold(n))).next())?;
+        self.data.games.get(*i)
     }
 }
 
@@ -256,14 +214,6 @@ impl Reader {
         e.gog = n.get("gog").and_then(|s| s.get("id")).and_then(Node::num).into_iter().collect();
         e.gog.extend(ids.and_then(|i| i.get("gogExtra")).map(Node::items).unwrap_or(&[]).iter().filter_map(Node::num));
         e.steam_cloud = n.get("cloud").and_then(|c| c.get("steam")).and_then(Node::str) == Some("true");
-        e.cloud = n
-            .get("cloud")
-            .map(Node::pairs)
-            .unwrap_or(&[])
-            .iter()
-            .filter(|(_, v)| v.str() == Some("true"))
-            .map(|(k, _)| k.clone())
-            .collect();
         self.out.games.push(e);
     }
 }
@@ -332,9 +282,6 @@ pub struct Meta {
     /// The last check failed (shown in Advanced).
     #[serde(default)]
     pub failed: bool,
-    /// The cache's format ([`FORMAT`]; 0 before it was written).
-    #[serde(default)]
-    pub format: u32,
 }
 
 pub fn dir(cache_dir: &Path) -> PathBuf {
@@ -427,8 +374,7 @@ pub enum Checked {
 /// list that reads.
 pub fn refresh(cache_dir: &Path, net: &dyn Fetch, now: i64, force: bool) -> Checked {
     let mut meta = read_meta(cache_dir);
-    // A list cached in an older format is fetched again in full (once), as if there were none.
-    let have = data_path(cache_dir).is_file() && meta.format >= FORMAT;
+    let have = data_path(cache_dir).is_file();
     let wait = if meta.failed { RETRY_AFTER } else { CHECK_EVERY };
     if have && !force && now - meta.checked < wait && now >= meta.checked {
         return Checked::NotDue;
@@ -473,7 +419,7 @@ pub fn refresh(cache_dir: &Path, net: &dyn Fetch, now: i64, force: bool) -> Chec
             if let Err(e) = crate::fsutil::write_atomic(&data_path(cache_dir), &bytes) {
                 return fail(&mut meta, e.to_string());
             }
-            meta = Meta { etag: got.etag, checked: now, updated: now, games: n, failed: false, format: FORMAT };
+            meta = Meta { etag: got.etag, checked: now, updated: now, games: n, failed: false };
             write_meta(cache_dir, &meta);
             Checked::Updated(n)
         }
@@ -489,8 +435,6 @@ mod tests {
     pub const SAMPLE: &str = r#"---
 "Made-up Quest":
   cloud:
-    epic: true
-    gog: false
     steam: true
   files:
     "<winAppData>/MadeUp/Saves":
@@ -536,10 +480,6 @@ No Saves Game:
         assert_eq!(g.steam, [123, 999]);
         assert_eq!(g.install_dirs, ["Made-up Quest"]);
         assert!(g.steam_cloud);
-        assert_eq!(g.cloud, ["epic", "steam"]);
-        assert_eq!(g.cloud_of(&["gog", "gogGalaxy"]), None);
-        assert_eq!(g.cloud_of(&["epic", "legendary"]), Some("epic"));
-        assert_eq!(d.games[1].cloud_of(&["steam"]), None);
         assert_eq!(g.files[0].path, "<winAppData>/MadeUp/Saves");
         assert_eq!(g.files[0].tags, ["save"]);
         assert_eq!(g.files[0].when, [When { os: Some("windows".into()), store: None }]);
@@ -614,30 +554,6 @@ No Saves Game:
         assert_eq!(net.asked.borrow().len(), 5);
     }
 
-    /// A list cached before every store's cloud was read is fetched again in full, once; a cache
-    /// from then on still reads, with its Steam Cloud flag.
-    #[test]
-    fn a_list_cached_in_an_older_format_is_fetched_again_once() {
-        let t = tempfile::tempdir().unwrap();
-        let c = t.path();
-        let old =
-            r#"{"games":[{"name":"Made-up Quest","files":[{"path":"<base>/s"}],"steam":[123],"steam_cloud":true}]}"#;
-        std::fs::create_dir_all(dir(c)).unwrap();
-        std::fs::write(data_path(c), old).unwrap();
-        write_meta(
-            c,
-            &Meta { etag: Some("\"v1\"".into()), checked: 1000, updated: 1000, games: 1, ..Default::default() },
-        );
-        let m = load(c).unwrap();
-        assert_eq!(m.find(Some(123), None, &[]).unwrap().cloud_of(&["steam"]), Some("steam"));
-        let net = Fake::new(vec![ok(SAMPLE, "\"v2\""), Ok(Fetched { status: 304, etag: None, body: vec![] })]);
-        assert_eq!(refresh(c, &net, 1010, false), Checked::Updated(2), "due at once");
-        assert_eq!(net.asked.borrow()[0], None, "in full, without the old ETag");
-        assert_eq!(read_meta(c).format, FORMAT);
-        assert_eq!(refresh(c, &net, 1020, false), Checked::NotDue);
-        assert_eq!(net.asked.borrow().len(), 1);
-    }
-
     #[test]
     fn the_real_list_reads_when_there_is_a_copy() {
         // A one-off copy for checking the reader against the real format (not in the repo).
@@ -647,16 +563,5 @@ No Saves Game:
         let d = parse(&text).unwrap();
         eprintln!("{} games with saves, {} aliases, {:?}", d.games.len(), d.aliases.len(), t.elapsed());
         assert!(d.games.len() > 10_000);
-        // And a cache of it, as a download would write it, for a test home (LODESTAR_TEST_MANIFEST_OUT:
-        // its cache folder), so checks there use this reader without going online.
-        let Some(out) = std::env::var_os("LODESTAR_TEST_MANIFEST_OUT") else { return };
-        struct Local(String);
-        impl Fetch for Local {
-            fn fetch(&self, _url: &str, _etag: Option<&str>) -> Result<Fetched, String> {
-                Ok(Fetched { status: 200, etag: None, body: self.0.clone().into_bytes() })
-            }
-        }
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
-        assert!(matches!(refresh(Path::new(&out), &Local(text), now, true), Checked::Updated(_)));
     }
 }

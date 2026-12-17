@@ -242,7 +242,6 @@ impl ControllerUi {
             5 => {
                 v.push(Self::update_item(st));
                 v.extend(Self::go_back_item(st));
-                v.extend(Self::logs_items(st));
                 v.push(Item::action("About Lodestar", Act::Credits));
             }
             _ => {
@@ -305,21 +304,6 @@ impl ControllerUi {
             )
             .with_help("They go away as soon as another program is in front, and when the game ends."),
         );
-        if c.blackout_controller || c.blackout_playing {
-            v.push(
-                Item::value("Screens to black out", c.blackout_choice_label(), Act::Setting(Setting::BlackoutChosen))
-                    .with_help(if c.blackout_chosen {
-                        crate::screens::BLACKOUT_CHOSEN_HELP
-                    } else {
-                        "Or choose them one by one, to leave a screen as it is (a touchscreen, say)."
-                    }),
-            );
-            if c.blackout_chosen {
-                for (i, row) in c.blackout_rows(list).into_iter().enumerate().take(u8::MAX as usize) {
-                    v.push(Item::value(row.label, on(row.ticked), Act::Setting(Setting::BlackoutScreen(i as u8))));
-                }
-            }
-        }
         if !list.is_empty() {
             v.push(Item::action("Identify screens", Act::Setting(Setting::IdentifyScreens)));
         }
@@ -549,56 +533,12 @@ impl ControllerUi {
         ));
     }
 
-    /// Settings → Lodestar: Detailed logging and Save logs (logs_app.rs).
-    fn logs_items(st: &AppState) -> [Item; 2] {
-        use crate::logs::report::WHAT_IN_SHORT;
-        use crate::logs_app::Saved;
-        let until = st.detailed_logging();
-        let detail_help = match until {
-            Some(t) => format!(
-                "Lodestar writes more about what it does, until {}: then it switches itself off. Make the problem \
-                 happen again, then Save logs.",
-                crate::logs_app::until_words(t)
-            ),
-            None => "Something not working? Turn this on, make it happen again, then Save logs. It switches \
-                     itself off after a week."
-                .to_string(),
-        };
-        let (value, help) = match (&st.logs.last, st.logs.saving()) {
-            (_, true) => ("Saving…".to_string(), String::new()),
-            (Some(Saved::Done(p)), false) => (
-                "Saved".to_string(),
-                format!("Saved to {}. Attach it to your bug report or Discord message.\n\n", st.tilde(p)),
-            ),
-            (Some(Saved::Failed(e)), false) => ("Didn't save".to_string(), format!("{e}\n\n")),
-            (None, false) => (String::new(), String::new()),
-        };
-        [
-            Item::value("Detailed logging", on(until.is_some()), Act::DetailedLogging).with_help(detail_help),
-            Item::value("Save logs", value, Act::SaveLogs).with_help(format!(
-                "{help}Saves one text file in your Downloads folder for a bug report. {WHAT_IN_SHORT}"
-            )),
-        ]
-    }
-
     /// Rebuild an open settings menu (after a value changed).
     pub(super) fn refresh_settings(&mut self, st: &AppState) {
         if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == MenuKind::Settings) {
             let items = Self::settings_items(st, m.tab);
             m.replace_items(items);
         }
-    }
-
-    /// Per frame: Settings' screen rows follow a screen plugged in or out, so A on a "Screens to
-    /// black out" row (which names its row by number) always changes the screen it shows.
-    pub(super) fn follow_screens(&mut self, st: &AppState) {
-        let list = &st.screens.list;
-        let seen = &self.screens_seen;
-        if seen.len() == list.len() && seen.iter().zip(list).all(|((o, id), s)| *o == s.output && *id == s.id) {
-            return;
-        }
-        self.screens_seen = list.iter().map(|s| (s.output.clone(), s.id.clone())).collect();
-        self.refresh_settings(st);
     }
 
     /// LB / RB or a click on a tab.
@@ -634,16 +574,6 @@ impl ControllerUi {
         match s {
             Setting::IdentifyScreens => {
                 st.identify_screens();
-                return;
-            }
-            Setting::BlackoutChosen | Setting::BlackoutScreen(_) => {
-                let (c, list) = (&mut st.config.screens, &st.screens.list);
-                match s {
-                    Setting::BlackoutScreen(i) => c.toggle_blackout_row(i as usize, list),
-                    _ => c.set_blackout_chosen(!c.blackout_chosen, list),
-                }
-                st.save_config();
-                self.refresh_settings(st);
                 return;
             }
             Setting::ControllerScreen => {
@@ -803,18 +733,10 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
         Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
-        Setting::SavesCloud(s) => {
-            let on = cfg.save_backups.cloud_backed().contains(&s);
-            cfg.save_backups.set_cloud(s, !on);
-        }
         Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
         Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
         // Per theme / with the screen list: `apply_setting` does them.
-        Setting::GameBackground
-        | Setting::ControllerScreen
-        | Setting::IdentifyScreens
-        | Setting::BlackoutChosen
-        | Setting::BlackoutScreen(_) => {}
+        Setting::GameBackground | Setting::ControllerScreen | Setting::IdentifyScreens => {}
     }
 }
 

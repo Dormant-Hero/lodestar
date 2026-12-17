@@ -266,7 +266,7 @@ impl<'de> de::VariantAccess<'de> for Fill<'_> {
 
 /// A `T` with every field filled, below `path`, and every field path met. Fields that can't be
 /// filled keep their defaults, and are returned too.
-pub(crate) fn fill<T: serde::de::DeserializeOwned>(path: &str) -> (T, BTreeSet<String>, BTreeMap<String, String>) {
+fn fill<T: serde::de::DeserializeOwned>(path: &str) -> (T, BTreeSet<String>, BTreeMap<String, String>) {
     let mut skip: BTreeMap<String, String> = BTreeMap::new();
     loop {
         let run = Run { skip: skip.keys().cloned().collect(), ..Default::default() };

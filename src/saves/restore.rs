@@ -54,20 +54,12 @@ pub struct Request<'a> {
     /// Whether a save folder is one of this game's (its list paths, its own folders, its prefix
     /// or install folder).
     pub fits: &'a dyn Fn(&Path) -> bool,
-    /// Whether a save folder is one others share (the home folder, `.config` …): then it needn't
-    /// [`fits`](Self::fits), but every file the backup puts there must [`fits_file`](Self::fits_file),
-    /// and only those files are watched and counted.
-    pub shared: &'a dyn Fn(&Path) -> bool,
-    pub fits_file: &'a dyn Fn(&Path) -> bool,
     /// The backup folder (the undo backup goes into the game's folder there).
     pub folder: &'a Path,
     /// Where the journal is kept (`<data>/save-backups`).
     pub journal_dir: &'a Path,
     /// Save folders must be inside one of these.
     pub allowed: Vec<PathBuf>,
-    /// … or be one of these: the game's own folders (its install folder, a Lutris game's .exe
-    /// folder), whose saves may be right in them (`<base>/save.sv`), wherever they are.
-    pub exact: Vec<PathBuf>,
     /// … and never inside one of these (the backup folder, Lodestar's folders).
     pub never: Vec<PathBuf>,
     /// Err(why) while the game (or anything that may write its saves) runs. Asked before the
@@ -256,10 +248,6 @@ struct Journal {
     /// Every save folder of the backup (older journals: the staging folders' parents).
     #[serde(default)]
     roots: Vec<PathBuf>,
-    /// What to watch for a program with a file open: the save folders, but in a shared one only
-    /// the restore's files (older journals: [`Journal::roots`]).
-    #[serde(default)]
-    watch: Vec<PathBuf>,
     #[serde(default)]
     steam_appid: Option<u64>,
 }
@@ -395,8 +383,7 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
         return Some(r);
     }
     let roots = journal_roots(&j);
-    let watch = if j.watch.is_empty() { roots.clone() } else { j.watch.clone() };
-    let watched = Watched { roots: watch, dirs: j.watch_dirs.clone(), steam_appid: j.steam_appid };
+    let watched = Watched { roots: roots.clone(), dirs: j.watch_dirs.clone(), steam_appid: j.steam_appid };
     if let Err(why) = idle(&watched) {
         r.held = Some(why);
         return Some(r);
@@ -732,46 +719,6 @@ fn sha_of(p: &Path) -> Option<String> {
     archive::sha_file(p)
 }
 
-/// Lodestar 0.18.19 and 0.18.20 found a Proton game's save folders twice: once more through the
-/// links Proton makes for the Windows XP names (`My Documents` → `Documents`). Such a folder, whose
-/// real path is another folder of the same backup with exactly the same files, is left out: those
-/// files are restored once, through the real folder. Any other folder with a link on its way is
-/// still refused ([`check_root`]).
-fn without_link_twins(mut index: archive::Index) -> archive::Index {
-    let files_of = |i: usize| -> std::collections::BTreeSet<(&str, &str)> {
-        index.files.iter().filter(|f| f.root == i).map(|f| (f.rel.as_str(), f.sha256.as_str())).collect()
-    };
-    let mut twins = vec![];
-    for (i, r) in index.roots.iter().enumerate() {
-        let path = Path::new(&r.path);
-        let Ok(real) = std::fs::canonicalize(path) else { continue };
-        if real == path {
-            continue;
-        }
-        let other = index.roots.iter().position(|o| Path::new(&o.path) == real);
-        if let Some(j) = other
-            && j != i
-            && !twins.contains(&j)
-            && files_of(i) == files_of(j)
-        {
-            twins.push(i);
-        }
-    }
-    if twins.is_empty() {
-        return index;
-    }
-    let keep: Vec<usize> = (0..index.roots.len()).filter(|i| !twins.contains(i)).collect();
-    index.files = std::mem::take(&mut index.files)
-        .into_iter()
-        .filter_map(|mut f| {
-            f.root = keep.iter().position(|k| *k == f.root)?;
-            Some(f)
-        })
-        .collect();
-    index.roots = keep.iter().map(|k| index.roots[*k].clone()).collect();
-    index
-}
-
 // ---- checks ----------------------------------------------------------------------------------
 
 /// A plain absolute path (no `.`/`..` parts).
@@ -940,35 +887,19 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if index.game.key() != req.game.key() {
         return Err(Error::OtherGame(index.game.name.clone()));
     }
-    let index = without_link_twins(index);
     let canon = |v: &[PathBuf]| -> Vec<PathBuf> {
         v.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect()
     };
     let allowed = canon(&req.allowed);
-    let exact = canon(&req.exact);
     let never = canon(&req.never);
     let mut roots: Vec<PathBuf> = vec![];
-    let mut shared: Vec<bool> = vec![];
-    for (i, r) in index.roots.iter().enumerate() {
+    for r in &index.roots {
         let root = PathBuf::from(&r.path);
-        let is_shared = (req.shared)(&root);
-        // A shared one may be one of these itself (the home folder): its files are checked.
-        let inside = allowed.iter().any(|a| root.starts_with(a) && (&root != a || is_shared)) || exact.contains(&root);
-        // A save folder holding one of these (`~/.config`) is fine: no file may go into it (below).
-        let barred = never.iter().any(|n| root.starts_with(n));
-        let fits = if is_shared {
-            index
-                .files
-                .iter()
-                .filter(|f| f.root == i)
-                .all(|f| archive::plain_rel(&f.rel).is_some_and(|rel| (req.fits_file)(&root.join(rel))))
-        } else {
-            (req.fits)(&root)
-        };
-        if !plain_abs(&root) || !inside || barred || !fits {
+        let inside = allowed.iter().any(|a| root.starts_with(a) && &root != a);
+        let barred = never.iter().any(|n| root.starts_with(n) || n.starts_with(&root));
+        if !plain_abs(&root) || !inside || barred || !(req.fits)(&root) {
             return Err(Error::NotAllowed(root));
         }
-        shared.push(is_shared);
         let root = resolve_ci(&root)?;
         check_root(&root)?;
         roots.push(root);
@@ -986,9 +917,6 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             .filter(|_| f.root < roots.len())
             .ok_or_else(|| Error::Unreadable(format!("{} isn't a plain path", f.rel)))?;
         let dest = resolve_ci(&roots[f.root].join(rel))?;
-        if never.iter().any(|n| dest.starts_with(n)) {
-            return Err(Error::NotAllowed(dest));
-        }
         if !seen.insert(dest.clone()) {
             return Err(Error::Ambiguous(dest));
         }
@@ -1057,8 +985,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     }
     let left_alone = {
         let mut there = walk::Found::default();
-        // Not in a shared folder: everything else there is other programs'.
-        for root in roots.iter().zip(&shared).filter(|(_, s)| !**s).map(|(r, _)| r) {
+        for root in &roots {
             if walk::kind_of(root) == FsKind::Dir {
                 walk::walk(&walk::Pattern { base: root.clone(), rest: vec![], ci: false }, &[], &mut there);
             }
@@ -1106,17 +1033,6 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         entries: vec![],
         watch_dirs: req.watch_dirs.clone(),
         roots: roots.clone(),
-        watch: roots
-            .iter()
-            .enumerate()
-            .flat_map(|(i, r)| {
-                if shared[i] {
-                    todo.iter().filter(|t| t.root == i).map(|t| t.dest.clone()).collect()
-                } else {
-                    vec![r.clone()]
-                }
-            })
-            .collect(),
         steam_appid: req.steam_appid,
     };
     j.stages.sort();

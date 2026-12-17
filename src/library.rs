@@ -262,8 +262,6 @@ impl Library {
                 let (unlocked, total) = self.achievements.get(&g[i].id).copied().filter(|c| c.1 > 0)?;
                 Some(Reverse((Share(unlocked, total), unlocked)))
             }),
-            // Shortest first in the normal direction.
-            SortBy::TimeToBeat => sort_by_value(v, descending, |i| g[i].meta.time_to_beat.as_ref()?.typical()),
             // In their own order (A to Z, the status order) in the normal direction.
             SortBy::Source => {
                 sort_by_value(v, descending, |i| Some(crate::names::folded(g[i].source_name()).collect::<String>()))
@@ -792,34 +790,6 @@ mod tests {
         assert_eq!(names(&v), ["Gamma", "Delta", "Beta", "Epsilon", "Alpha", "Zeta"]);
         l.sort(&mut v, SortBy::Achievements, true);
         assert_eq!(names(&v), ["Epsilon", "Beta", "Delta", "Gamma", "Alpha", "Zeta"], "without a count: still last");
-    }
-
-    #[test]
-    fn sorting_by_time_to_beat_puts_the_shortest_first_and_games_without_last() {
-        let h = 3600;
-        let mut games = vec![];
-        // Main story, or the next time known when it is missing.
-        let times = [
-            None,
-            Some((Some(10 * h), None)),
-            Some((None, Some(3 * h))),
-            Some((Some(3 * h), None)),
-            Some((Some(50 * h), None)),
-        ];
-        for (i, (name, t)) in ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"].into_iter().zip(times).enumerate() {
-            let mut g = Game::blank(name);
-            g.id = i as GameId + 1;
-            g.sort_name = name.to_lowercase();
-            g.meta.time_to_beat = t.map(|(main, extra)| crate::model::TimeToBeat { main, extra, ..Default::default() });
-            games.push(g);
-        }
-        let l = Library::new(games);
-        let names = |v: &[usize]| v.iter().map(|&i| l.games[i].name.clone()).collect::<Vec<_>>();
-        let mut v: Vec<usize> = (0..l.games.len()).collect();
-        l.sort(&mut v, SortBy::TimeToBeat, false);
-        assert_eq!(names(&v), ["Delta", "Gamma", "Beta", "Epsilon", "Alpha"], "same time: by name");
-        l.sort(&mut v, SortBy::TimeToBeat, true);
-        assert_eq!(names(&v), ["Epsilon", "Beta", "Delta", "Gamma", "Alpha"], "without one: still last");
     }
 
     /// `all_tags`: one entry per tag whatever its case, in case-insensitive order; the spelling

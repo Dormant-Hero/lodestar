@@ -82,8 +82,7 @@ pub struct ScreensState {
     /// windows passes through "none").
     unfocused_since: Option<Instant>,
     /// `LODESTAR_COVER_TEST` (screenshot runs only): covers on every made-up screen but the
-    /// first (only the ticked ones under "Screens to black out"), all on monitor 0, to check
-    /// they go with the process.
+    /// first, all on monitor 0, to check they go with the process.
     pub cover_test: bool,
 }
 
@@ -291,14 +290,10 @@ impl AppState {
     /// even when no `ui` pass comes to close its window; the next pass that draws closes it.
     pub(crate) fn decide_covers(&mut self, ctx: &egui::Context) {
         let s = &self.screens;
-        // "Identify screens" shows a number on every screen, the covered ones too: the covers
-        // (above other windows) would hide it, so they go for those few seconds.
-        let identifying = s.identify.as_ref().is_some_and(|i| i.left(Instant::now()).is_some());
-        let wanted: Vec<String> = if ctx.embed_viewports() || !(s.available || s.cover_test) || identifying {
+        let wanted: Vec<String> = if ctx.embed_viewports() || !(s.available || s.cover_test) {
             vec![]
         } else if s.cover_test {
-            let cfg = &self.config.screens;
-            s.list.iter().skip(1).filter(|x| cfg.blackout_covers(x, &s.list)).map(|x| x.output.clone()).collect()
+            s.list.iter().skip(1).map(|x| x.output.clone()).collect()
         } else {
             let focused = s.cover_focused
                 || ctx.input(|i| {
@@ -398,8 +393,13 @@ impl AppState {
             s.game = None;
             s.renew_covers = true;
         }
-        let covers =
-            screens::covers::rules_needed(&self.config.screens, s.available, &s.list, controller, s.game.is_some());
+        let covers = screens::covers::rules_needed(
+            &self.config.screens,
+            s.available,
+            s.list.len(),
+            controller,
+            s.game.is_some(),
+        );
         s.feed.lock().set_game(s.game.as_ref().map(|g| screens::feed::Game {
             id: g.id,
             steam_appid: g.steam_appid,
@@ -776,25 +776,6 @@ mod tests {
             before.iter().map(|c| &c.output).collect::<Vec<_>>()
         );
         assert!(after.iter().zip(&before).all(|(a, b)| a.id != b.id));
-    }
-
-    #[test]
-    fn no_covers_while_the_screens_show_their_numbers() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = playing(dir.path());
-        let ctx = egui::Context::default();
-        ctx.set_embed_viewports(false);
-        let pass = |st: &mut AppState| ctx.run_logic(&egui::RawInput::default(), |ctx| st.decide_covers(ctx));
-        pass(&mut st);
-        assert!(!st.screens.covers.is_empty());
-        let screens = st.screens.list.clone();
-        st.screens.identify = Some(Identify { since: Instant::now(), screens });
-        pass(&mut st);
-        assert!(st.screens.covers.is_empty(), "Identify: the numbers aren't hidden");
-        // Its time over (even before a UI pass clears it): back.
-        st.screens.identify.as_mut().unwrap().since = Instant::now() - IDENTIFY_FOR;
-        pass(&mut st);
-        assert!(!st.screens.covers.is_empty());
     }
 
     #[test]

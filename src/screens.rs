@@ -98,125 +98,12 @@ pub struct ScreensConfig {
     /// Black out the other screens while a game Lodestar started is in front.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub blackout_playing: bool,
-    /// "Screens to black out", for both switches: only the screens in `blackout_screens`
-    /// (false: all the other screens, as before this choice existed).
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub blackout_chosen: bool,
-    /// The screens ticked there, by the same identity as the screen pickers. Kept while "All other
-    /// screens" is chosen, so going back to the ticks finds them as they were.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub blackout_screens: Vec<ScreenRef>,
 }
 
 impl ScreensConfig {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
-
-    /// Whether the black-out may cover the connected screen `s` (`list`: the connected screens):
-    /// any of them under "All other screens", else only a ticked one. A screen never ticked
-    /// (one plugged in later too) stays uncovered then. The screen in use is left out by
-    /// `covers::wanted`, whatever this says.
-    pub fn blackout_covers(&self, s: &Screen, list: &[Screen]) -> bool {
-        !self.blackout_chosen || self.blackout_ticked(s, list)
-    }
-
-    /// `s` is ticked under "Screens to black out".
-    fn blackout_ticked(&self, s: &Screen, list: &[Screen]) -> bool {
-        self.blackout_match(list).iter().flatten().any(|&i| list[i].output == s.output)
-    }
-
-    /// The connected screen (index in `list`) each ticked screen names, None: not connected now.
-    /// Like [`ScreenRef::resolve`], but as a set: ticks that name a screen exactly (its EDID
-    /// identifier on its port; its port when it has none) claim it first, then a tick whose
-    /// monitor moved port takes a screen with its identifier that no tick has claimed. So of two
-    /// identical monitors, unplugging the ticked one doesn't tick the other.
-    fn blackout_match(&self, list: &[Screen]) -> Vec<Option<usize>> {
-        let exact = |r: &ScreenRef| list.iter().position(|s| s.output == r.output && (r.id.is_none() || s.id == r.id));
-        let mut found: Vec<Option<usize>> = self.blackout_screens.iter().map(exact).collect();
-        for at in 0..found.len() {
-            let Some(id) = self.blackout_screens[at].id.as_ref().filter(|_| found[at].is_none()) else { continue };
-            found[at] = (0..list.len()).find(|&i| list[i].id.as_ref() == Some(id) && !found.contains(&Some(i)));
-        }
-        found
-    }
-
-    /// The tick-boxes under "Screens to black out": every connected screen in number order, then
-    /// any ticked screen that isn't connected now (so it can be unticked).
-    pub fn blackout_rows(&self, list: &[Screen]) -> Vec<BlackoutRow> {
-        let found = self.blackout_match(list);
-        let mut rows: Vec<BlackoutRow> = list
-            .iter()
-            .enumerate()
-            .map(|(i, s)| BlackoutRow { label: s.label(), ticked: found.contains(&Some(i)), connected: true })
-            .collect();
-        rows.extend(self.blackout_screens.iter().zip(&found).filter(|(_, f)| f.is_none()).map(|(r, _)| BlackoutRow {
-            label: format!("{} (not connected)", r.short_name()),
-            ticked: true,
-            connected: false,
-        }));
-        rows
-    }
-
-    /// Tick or untick row `i` of [`Self::blackout_rows`]. Unticking a screen that isn't connected
-    /// forgets it.
-    pub fn toggle_blackout_row(&mut self, i: usize, list: &[Screen]) {
-        let found = self.blackout_match(list);
-        let keep: Vec<bool> = if let Some(s) = list.get(i) {
-            if !found.contains(&Some(i)) {
-                self.blackout_screens.push(ScreenRef::of(s));
-                return;
-            }
-            found.iter().map(|f| *f != Some(i)).collect()
-        } else {
-            let missing = i - list.len();
-            let mut n = 0;
-            found
-                .iter()
-                .map(|f| {
-                    if f.is_some() {
-                        return true;
-                    }
-                    n += 1;
-                    n - 1 != missing
-                })
-                .collect()
-        };
-        let mut keep = keep.into_iter();
-        self.blackout_screens.retain(|_| keep.next().unwrap_or(true));
-    }
-
-    /// Choose "All other screens" (false) or the ticked ones (true). With no screen ticked yet
-    /// (the first time, or every tick taken off before), every connected screen starts ticked,
-    /// so nothing changes until one is unticked.
-    pub fn set_blackout_chosen(&mut self, chosen: bool, list: &[Screen]) {
-        if chosen && self.blackout_screens.is_empty() {
-            self.blackout_screens = list.iter().map(ScreenRef::of).collect();
-        }
-        self.blackout_chosen = chosen;
-    }
-
-    /// What "Screens to black out" reads as.
-    pub fn blackout_choice_label(&self) -> &'static str {
-        if self.blackout_chosen { BLACKOUT_CHOSEN } else { BLACKOUT_ALL }
-    }
-}
-
-/// The two answers to "Screens to black out".
-pub const BLACKOUT_ALL: &str = "All other screens";
-pub const BLACKOUT_CHOSEN: &str = "Only the ones ticked";
-
-/// What Settings says under "Screens to black out" while screens are ticked.
-pub const BLACKOUT_CHOSEN_HELP: &str = "The screen showing Lodestar or the game is never blacked out, ticked \
-                                        or not. A screen you connect later stays as it is until you tick it.";
-
-/// One tick-box under "Screens to black out".
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BlackoutRow {
-    /// "1 · ASUS XG27AQDMG (DP-2), 2560×1440", or "<name> (not connected)".
-    pub label: String,
-    pub ticked: bool,
-    pub connected: bool,
 }
 
 /// What to do with Lodestar's main window.

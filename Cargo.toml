@@ -1,6 +1,6 @@
 [package]
 name = "lodestar"
-version = "0.18.21"
+version = "0.18.18"
 edition = "2024"
 description = "Fast game library and controller-mode frontend for Linux"
 license = "MIT"
@@ -39,9 +39,6 @@ symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg
 toml = "1"
 ureq = { version = "3", features = ["json"] }
 x11rb = { version = "0.13", features = ["randr"] }
-# OptiScaler per game: its releases come only as .7z (LZMA2 / BCJ in pure Rust; no encryption
-# or other codecs).
-sevenz-rust2 = { version = "0.28.0", default-features = false }
 # Save backups: the zipped backups (deflate through flate2's pure-Rust backend, already in the tree
 # through ureq) and Ludusavi's save-location list (YAML, read event by event).
 yaml-rust2 = { version = "0.13", default-features = false }
@@ -51,8 +48,6 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"] }
 
 [dev-dependencies]
-# Writing small .7z archives for the OptiScaler unpacking tests.
-sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["compress"] }
 tempfile = "3.27.0"
 # The tray's D-Bus check (tray_tests.rs): a fake StatusNotifierWatcher on a private bus.
 tokio = { version = "1", features = ["rt", "time"] }

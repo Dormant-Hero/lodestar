@@ -817,4 +817,4 @@ mod tests;
 mod service_tests;
 
 #[cfg(test)]
-pub(crate) mod guard_tests;
+mod guard_tests;

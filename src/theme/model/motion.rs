@@ -18,7 +18,6 @@
 //!   * Settings: reduced motion (`[controller] reduce_motion`, or the desktop's own "no
 //!     animations" setting) shows every end state at once.
 
-use super::Unread;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -166,10 +165,9 @@ pub enum Replay {
     Select,
 }
 
-/// One animation (see the module notes for what the values mean per trigger). Read key by
-/// key (lenient.rs), as `Transitions` is.
+/// One animation (see the module notes for what the values mean per trigger).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Transition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f32>,
@@ -183,10 +181,7 @@ pub struct Transition {
     pub easing: Easing,
     #[serde(skip_serializing_if = "is_never")]
     pub replay: Replay,
-    #[serde(skip)]
-    pub unread: Unread,
 }
-super::lenient_section!(Transition);
 
 fn is_zero_u32(v: &u32) -> bool {
     *v == 0
@@ -205,7 +200,6 @@ impl Default for Transition {
             delay_ms: 0,
             easing: Easing::QuadOut,
             replay: Replay::Never,
-            unread: Unread::default(),
         }
     }
 }
@@ -268,10 +262,9 @@ impl Fx {
     }
 }
 
-/// An element's transitions, read key by key (lenient.rs): a key it doesn't know or can't
-/// read costs that key only.
+/// An element's transitions.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(remote = "Self", default, deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Transitions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub focus: Option<Transition>,
@@ -281,18 +274,7 @@ pub struct Transitions {
     pub appear: Option<Transition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disappear: Option<Transition>,
-    #[serde(skip)]
-    pub unread: Unread,
 }
-super::lenient_section!(Transitions, ["focus", "unfocus", "appear", "disappear"] => |t: &mut Transitions, key, v| {
-    let slot = match key {
-        "focus" => &mut t.focus,
-        "unfocus" => &mut t.unfocus,
-        "appear" => &mut t.appear,
-        _ => &mut t.disappear,
-    };
-    super::lenient::set_read(slot, v)
-});
 
 impl Transitions {
     /// Timing of the way back from focus: `unfocus`, else the focus transition's own.
@@ -408,7 +390,6 @@ mod tests {
             delay_ms: 100,
             easing: Easing::Linear,
             replay: Replay::Never,
-            unread: Unread::default(),
         };
         assert_eq!(t.progress(0.05), 0.0);
         assert!((t.progress(0.3) - 0.5).abs() < 1e-6);

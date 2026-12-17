@@ -145,8 +145,6 @@ impl Launcher {
             stop_asked: Default::default(),
             running_scan: None,
             others_look: None,
-            epic_notes: HashMap::new(),
-            epic_seen: Default::default(),
         }
     }
 
@@ -263,20 +261,6 @@ impl Launcher {
     /// when it ended. Errors that are known at once (missing program / folder) are returned;
     /// a spawn that fails after the before-start scripts arrives as `Failed` + `Exited`.
     pub fn launch_planned(&mut self, id: GameId, name: &str, r: &Resolved, plan: &LaunchPlan) -> anyhow::Result<()> {
-        // Epic's own launcher: started bare and hidden first when it doesn't run, so the link
-        // never sits in its command line, and shown when it needs the player (launch/epic.rs).
-        self.forget_epic_note(id);
-        let note = self.log_dir.join(format!("{id}.epic-status"));
-        // One left by an earlier run (Lodestar quit while it waited) isn't this launch's.
-        let _ = std::fs::remove_file(&note);
-        // Followed by the game's folder: the helper watches it too, and stops with this Lodestar.
-        let followed =
-            (launch_mode(r, plan) == track::Mode::GameFolder).then_some(plan.install_dir.as_deref()).flatten();
-        let epic = epic::through_helper(r, followed, &note);
-        if epic.is_some() {
-            self.epic_notes.insert(id, note);
-        }
-        let r = epic.as_ref().unwrap_or(r);
         let direct = direct_url(r);
         let r = direct.as_ref().unwrap_or(r);
         // Steam isn't running: start it quietly (no library window), and remember that Lodestar did.
@@ -443,7 +427,6 @@ impl Launcher {
             }
             match ev {
                 LaunchEvent::Exited { id, .. } => {
-                    self.forget_epic_note(*id);
                     if let Some(tag) = self.adopted_tags.remove(id) {
                         self.ended_tags.insert(tag);
                     }
@@ -546,38 +529,6 @@ impl Launcher {
     /// What `id` was last started through this session.
     pub fn launched_via(&self, id: GameId) -> Option<Via> {
         self.via.get(&id).copied()
-    }
-
-    /// What the Epic launcher helper of `id` is doing (None: not such a launch, or nothing
-    /// said yet). Read from its note at most once a second; asks for a frame a second later
-    /// meanwhile, so the Starting line follows it.
-    pub fn epic_note(&self, id: GameId) -> Option<epic::Note> {
-        let path = self.epic_notes.get(&id)?;
-        self.ctx.request_repaint_after(Duration::from_secs(1));
-        let mut seen = self.epic_seen.lock();
-        if let Some((at, n)) = seen.get(&id)
-            && at.elapsed() < Duration::from_secs(1)
-        {
-            return *n;
-        }
-        let n = epic::read_note(path);
-        seen.insert(id, (std::time::Instant::now(), n));
-        n
-    }
-
-    /// An Epic launcher helper of `id` hasn't yet said the link is out or that it gave up
-    /// (false: no such launch). `--play` waits for that on a launch it doesn't follow: the
-    /// helper stops when the Lodestar that started it is gone.
-    pub fn epic_handing_over(&self, id: GameId) -> bool {
-        self.epic_notes.contains_key(&id) && !matches!(self.epic_note(id), Some(epic::Note::Sent | epic::Note::Failed))
-    }
-
-    /// The launch of `id` is over or starts again: its Epic note goes.
-    fn forget_epic_note(&mut self, id: GameId) {
-        if let Some(p) = self.epic_notes.remove(&id) {
-            let _ = std::fs::remove_file(p);
-        }
-        self.epic_seen.lock().remove(&id);
     }
 
     /// How `id` was last launched this session (None: not launched). Still answers after its

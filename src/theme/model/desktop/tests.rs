@@ -167,16 +167,6 @@ fn a_wrongly_typed_value_or_a_controller_kind_breaks_only_its_part() {
 }
 
 #[test]
-fn a_key_a_parts_gradient_cant_read_is_named_and_the_part_is_drawn() {
-    let part = "[[desktop.views.tile.elements]]\ntype = \"rect\"\nid = \"e\"\n\
-                color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }\n";
-    let (t, notes) = ThemeFile::load(&format!("[theme]\nformat = {FORMAT}\n{part}")).unwrap();
-    assert!(matches!(&t.desktop.views.parts[&DeskPart::Tile], DeskView::Ok(_)));
-    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
-    assert_eq!(keys, ["[desktop.views.tile] e.color.zzkey"]);
-}
-
-#[test]
 fn boxes_stay_out_of_controller_screens_for_now() {
     let src = format!(
         "[theme]\nformat = {FORMAT}\n[[games.elements]]\ntype = \"box\"\nid = \"b\"\n[[games.elements]]\ntype = \"text\"\n"

@@ -192,7 +192,7 @@ fn stack_parses_and_round_trips() {
     );
     assert_eq!(children.len(), 6);
     assert!(matches!(background, Some(Brush::Solid(_))));
-    assert_eq!(children[3].common().margin, Some(Box::new(Sides::new([0.0, 0.01, 0.0, 0.0]))));
+    assert_eq!(children[3].common().margin, Some(Sides::new([0.0, 0.01, 0.0, 0.0])));
     assert!(matches!(&children[4], Element::Stack { direction: Direction::Horizontal, align: StackAlign::Center, .. }));
     let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);

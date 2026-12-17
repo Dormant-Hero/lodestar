@@ -455,12 +455,6 @@ fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
         ),
         ("Last played", format_last_played(game.last_played), None),
     ];
-    // How long the main story takes (IGDB's or an add-on's), when known. Next to the play time,
-    // as on the desktop page: the row is cut where the screen ends, and a stat at its end is
-    // gone on a game with many (the size gives way instead).
-    if let Some(t) = game.meta.time_to_beat.as_ref().and_then(|t| t.typical()) {
-        stats.push(("Time to beat", crate::model::format_time_to_beat(t), None));
-    }
     // The user's own verdicts, only when set.
     if let Some(c) = game.completion() {
         stats.push(("Completion", c.label().into(), None));
@@ -841,20 +835,6 @@ mod tests {
         };
         // Blurred when it was decoded and drawn as one picture, not as copies of the plain one.
         assert_eq!(crate::ui::controller::look::blurred_picture_draws(BLURRED, paint), (1, 0));
-    }
-
-    #[test]
-    fn the_stats_name_the_time_to_beat_only_when_known() {
-        let mut game = Game::blank("Celeste");
-        assert!(!stats(&game).iter().any(|(l, _, _)| *l == "Time to beat"));
-        game.meta.time_to_beat = Some(crate::model::TimeToBeat { extra: Some(12 * 3600), ..Default::default() });
-        let s = stats(&game);
-        let t = s.iter().find(|(l, _, _)| *l == "Time to beat").unwrap();
-        assert_eq!(t.1, "12h", "no main story: the next time known");
-        game.play_count = 3;
-        game.installed = true;
-        game.meta.deck = Some(DeckRating::Verified);
-        assert_eq!(stats(&game)[2].0, "Time to beat", "next to the play time, never cut off at the end");
     }
 
     #[test]

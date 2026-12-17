@@ -94,34 +94,6 @@ fn release(v: &Value) -> (Option<String>, Option<i32>) {
     }
 }
 
-/// A `time_to_beat` of a `list` entry or a `fetch` reply: `{"main", "extra", "complete"}` in
-/// hours (numbers, or numbers in strings; any may be left out), and an optional `source` to
-/// credit ("HowLongToBeat"). Times out of range drop only themselves; none left is no time.
-fn time_to_beat(v: &Value) -> Option<crate::model::TimeToBeat> {
-    let t = v.get("time_to_beat")?;
-    let secs = |k: &str| {
-        let x = t.get(k)?;
-        let h = x.as_f64().or_else(|| x.as_str()?.trim().parse::<f64>().ok())?;
-        (h.is_finite() && h > 0.0).then(|| (h * 3600.0).round().min(u64::MAX as f64) as u64)
-    };
-    let mut out = crate::model::TimeToBeat::checked(secs("main"), secs("extra"), secs("complete"))?;
-    out.source = str_field(t, "source", 40).filter(|s| creditable(s));
-    Some(out)
-}
-
-/// A source an add-on's time to beat may be credited to: plain text, and never IGDB (whose
-/// credit links to the game's IGDB page: only Lodestar's own IGDB lookup earns it).
-fn creditable(s: &str) -> bool {
-    !s.is_empty() && !s.chars().any(char::is_control) && !s.eq_ignore_ascii_case("igdb")
-}
-
-/// Credit an add-on's time to beat that names no source to the add-on itself.
-pub fn credit(meta: &mut Metadata, addon_name: &str) {
-    if let Some(t) = meta.time_to_beat.as_mut().filter(|t| t.source.is_none()) {
-        t.source = Some(super::run::clip(addon_name.trim(), 40)).filter(|s| creditable(s));
-    }
-}
-
 /// Metadata fields of a `list` entry or a `fetch` reply. The contract 2 fields (`tags`,
 /// `release_date`, `series`, `store_url`, `links`, `extra`, `age_rating`, `can_install`) are read
 /// for every add-on: a contract 1 add-on doesn't send them, and unknown fields were always ignored.
@@ -170,7 +142,6 @@ pub fn meta_from(v: &Value) -> Metadata {
         extra,
         age_rating: str_field(v, "age_rating", 40),
         can_install: v.get("can_install").and_then(|c| c.as_bool()),
-        time_to_beat: time_to_beat(v),
         ..Default::default()
     }
 }
@@ -299,8 +270,7 @@ pub fn fetch_own(
             Err(_) => return Err(OwnError::Failed),
         }
     };
-    let mut meta = meta_from(&found);
-    credit(&mut meta, &info.manifest.name);
+    let meta = meta_from(&found);
     let art = art_from(&found, &info.dir);
     Ok((meta != Metadata::default() || art != ArtRefs::default()).then(|| AddonMetadata {
         addon: addon.to_string(),
@@ -373,9 +343,7 @@ pub fn lookup(
         let Ok(found) = mgr.call(id, "fetch", serde_json::json!({ "id": best, "name": name }), cfg) else {
             continue;
         };
-        let mut meta = meta_from(&found);
-        credit(&mut meta, &info.manifest.name);
-        return Some(AddonMetadata { addon: id.clone(), meta, art: art_from(&found, &info.dir) });
+        return Some(AddonMetadata { addon: id.clone(), meta: meta_from(&found), art: art_from(&found, &info.dir) });
     }
     None
 }

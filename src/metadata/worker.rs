@@ -233,7 +233,6 @@ impl<H: Http> Worker<H> {
                     res.meta.fill_from(&m);
                 }
             }
-            Some(OnlySource::IgdbTimeToBeat) => res.meta.time_to_beat = self.igdb_time_to_beat(job, cfg)?,
             Some(OnlySource::Wikipedia) => {
                 if let Some((text, url)) = self.wikipedia(job)? {
                     res.meta.description = Some(text);
@@ -386,68 +385,13 @@ impl<H: Http> Worker<H> {
     }
 
     /// `igdb`; for a lookup the user asked for, the game they picked, and an ambiguous name
-    /// search fills `candidates` instead of guessing. The game's time to beat comes with it
-    /// (one more request); trouble there costs only the time to beat, asked again later
-    /// (`OnlySource::IgdbTimeToBeat`).
+    /// search fills `candidates` instead of guessing.
     pub(super) fn igdb_with(
         &mut self,
         job: &Job,
         cfg: &MetadataConfig,
         candidates: &mut Vec<Candidate>,
     ) -> R<Option<Metadata>> {
-        let Some(g) = self.igdb_game(job, cfg, candidates)? else {
-            return Ok(None);
-        };
-        let mut m = crate::igdb::to_metadata(&g);
-        match self.igdb_time_to_beat_of(g.id, cfg) {
-            Ok(t) => m.time_to_beat = t,
-            Err(Transient(e)) => log::info!("IGDB time to beat: {} ({}): {e}", job.name, job.id),
-        }
-        Ok(Some(m))
-    }
-
-    /// Only the game's time to beat, for a game looked up before (`OnlySource::IgdbTimeToBeat`).
-    /// The game is the one its metadata came from: by its stored IGDB page when it has one (the
-    /// game the user picked in Download metadata… included); one without is found the way `igdb`
-    /// finds it. Trouble fails the job, so it is asked again another time.
-    pub(super) fn igdb_time_to_beat(&mut self, job: &Job, cfg: &MetadataConfig) -> R<Option<TimeToBeat>> {
-        use crate::igdb::*;
-        let known = job.known.as_deref();
-        let id = match known.and_then(|k| k.igdb_url.as_deref()).and_then(slug_of) {
-            Some(slug) => match self.igdb_post(&games_url(), &by_slug_body(slug), cfg)? {
-                Some(b) => parse_ids(&b).ok_or_else(|| Transient("IGDB: unexpected response".into()))?.first().copied(),
-                // No answer at all isn't "IGDB doesn't know the page": asked again another time.
-                None => return Err(Transient("IGDB: no answer for the game's page".into())),
-            },
-            None => self.igdb_game(job, cfg, &mut vec![])?.map(|g| g.id),
-        };
-        match id {
-            // No answer at all (a refused request, rejected credentials) isn't "IGDB has none":
-            // the job fails and the game is asked again another time.
-            Some(id) => match self.igdb_post(&time_to_beat_url(), &time_to_beat_body(id), cfg)? {
-                Some(b) => parse_time_to_beat(&b).ok_or_else(|| Transient("IGDB: unexpected response".into())),
-                None => Err(Transient("IGDB: no time-to-beat answer".into())),
-            },
-            None => Ok(None),
-        }
-    }
-
-    /// IGDB's time to beat of the IGDB game `id` (None: IGDB has none).
-    fn igdb_time_to_beat_of(&mut self, id: u64, cfg: &MetadataConfig) -> R<Option<TimeToBeat>> {
-        use crate::igdb::*;
-        match self.igdb_post(&time_to_beat_url(), &time_to_beat_body(id), cfg)? {
-            Some(b) => parse_time_to_beat(&b).ok_or_else(|| Transient("IGDB: unexpected response".into())),
-            None => Ok(None),
-        }
-    }
-
-    /// The IGDB game `igdb_with` describes (see there).
-    fn igdb_game(
-        &mut self,
-        job: &Job,
-        cfg: &MetadataConfig,
-        candidates: &mut Vec<Candidate>,
-    ) -> R<Option<crate::igdb::IgdbGame>> {
         use crate::igdb::*;
         let bad = || Transient("IGDB: unexpected response".into());
         let lookup = job.lookup.as_ref();
@@ -455,7 +399,7 @@ impl<H: Http> Worker<H> {
             let Some(b) = self.igdb_post(&games_url(), &by_ids_body(&[*id]), cfg)? else {
                 return Ok(None);
             };
-            return Ok(parse_games(&b).ok_or_else(bad)?.into_iter().next());
+            return Ok(parse_games(&b).ok_or_else(bad)?.first().map(to_metadata));
         }
         if let Some(appid) = job.steam_appid {
             let ids = match self.igdb_post(&external_games_url(), &steam_body(appid), cfg)? {
@@ -464,9 +408,9 @@ impl<H: Http> Worker<H> {
             };
             if !ids.is_empty()
                 && let Some(b) = self.igdb_post(&games_url(), &by_ids_body(&ids), cfg)?
-                && let Some(g) = parse_games(&b).ok_or_else(bad)?.into_iter().next()
+                && let Some(g) = parse_games(&b).ok_or_else(bad)?.first()
             {
-                return Ok(Some(g));
+                return Ok(Some(to_metadata(g)));
             }
         }
         let name = parse::search_name(&job.name);
@@ -478,7 +422,7 @@ impl<H: Http> Worker<H> {
         };
         let games = parse_games(&b).ok_or_else(bad)?;
         if lookup.is_none_or(|l| l.pick.is_some()) {
-            return Ok(confident(&job.name, &games).cloned());
+            return Ok(confident(&job.name, &games).map(to_metadata));
         }
         // The user asked: one game of that name is the answer; several (or only other names)
         // are offered to pick from.
@@ -493,7 +437,7 @@ impl<H: Http> Worker<H> {
             }
         }
         if same.len() == 1 {
-            return Ok(Some(same[0].clone()));
+            return Ok(Some(to_metadata(same[0])));
         }
         let offer: Vec<&IgdbGame> = if same.is_empty() { games.iter().collect() } else { same };
         candidates.extend(offer.into_iter().take(MAX_CANDIDATES).map(|g| Candidate {

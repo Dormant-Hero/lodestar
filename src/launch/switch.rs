@@ -170,10 +170,6 @@ impl AppState {
             return None;
         }
         let source = self.library.get(id).map(|g| g.source);
-        // Epic's launcher: what its helper is doing (starting it, waiting, it needs you).
-        if let Some(n) = self.launcher.epic_note(id) {
-            return Some(n.line(&self.game_name(id)));
-        }
         Some(starting_line(&self.game_name(id), self.launcher.launched_via(id), source))
     }
 }
@@ -184,8 +180,7 @@ fn starting_line(name: &str, via: Option<crate::launch::Via>, source: Option<Sou
     let client = match via {
         Some(Via::StoreClient) => source.map(client_name),
         Some(Via::Heroic) => Some("Heroic"),
-        // Kept in the tray while all goes well: shown, and said so, when it needs the player.
-        Some(Via::EpicLauncher) => return crate::launch::epic::Note::Sent.line(name),
+        Some(Via::EpicLauncher) => Some("Epic Games Launcher"),
         Some(Via::Steam) => return format!("Starting {name} via Steam…"),
         _ => None,
     };
@@ -339,7 +334,7 @@ mod tests {
         assert_eq!(via, Via::EpicLauncher);
         assert_eq!(
             starting_line("S'Morge", Some(via), Some(Source::Epic)),
-            "Starting S'Morge via the Epic Games Launcher…"
+            "Starting S'Morge via Epic Games Launcher… sign in there if asked"
         );
         let m = sleeper(&mut st, "Plain", "30");
         assert_eq!(st.launch_status(m), None, "not launched");
