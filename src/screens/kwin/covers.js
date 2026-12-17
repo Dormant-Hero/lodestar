@@ -1,6 +1,8 @@
 // The covers' rules, added to the session script when Lodestar blacks out screens
 // (screens/kwin.rs `cover_rules`, which puts the values before it: coverTitle, staleAfter).
-let lastBeat = Date.now();
+// The heartbeat's ticks since Lodestar last renamed a cover: counted, not measured with the
+// clock, so a clock set back doesn't hide a stall and a suspend doesn't look like one.
+let quiet = 0;
 let stale = false;
 let waiting = false;
 function isCover(w) {
@@ -100,7 +102,7 @@ function onRemoved(w) {
     coverRules();
 }
 function beat() {
-    lastBeat = Date.now();
+    quiet = 0;
     if (stale) {
         stale = false;
         coverRules();
@@ -140,7 +142,8 @@ heartbeat.timeout.connect(function () {
     if (waiting) {
         coverRules();
     }
-    if (!stale && Date.now() - lastBeat > staleAfter && workspace.windowList().some(isCover)) {
+    quiet += 1;
+    if (!stale && quiet * heartbeat.interval > staleAfter && workspace.windowList().some(isCover)) {
         stale = true;
         coverRules();
     }

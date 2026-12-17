@@ -150,7 +150,8 @@ pub fn cover_title(output: &str, beat: Option<u64>) -> String {
 }
 
 /// How long the covers may go without a new title before the session script takes Lodestar for
-/// stuck and hides them (until a title changes again).
+/// stuck and hides them (until a title changes again). Counted in the script's timer ticks, so
+/// time the computer slept doesn't count.
 pub const STALE_AFTER_MS: u64 = 5000;
 
 /// How long after a game window is placed a move of its own to another screen is undone, and how
@@ -397,9 +398,10 @@ mod tests {
         assert!(t.contains("const staleAfter = 5000;"), "{t}");
         assert!(t.contains("w.captionChanged.connect(beat);"), "{t}");
         assert!(t.contains("const heartbeat = new QTimer();"), "{t}");
-        assert!(
-            t.contains("if (!stale && Date.now() - lastBeat > staleAfter && workspace.windowList().some(isCover))")
-        );
+        // Ticks counted, not the clock (set back, or a suspend in between).
+        assert!(t.contains("    quiet += 1;\n    if (!stale && quiet * heartbeat.interval > staleAfter && "), "{t}");
+        assert!(t.contains("function beat() {\n    quiet = 0;"), "{t}");
+        assert!(!t.contains("lastBeat"), "{t}");
         assert!(t.contains("heartbeat.start();"), "{t}");
         // Lodestar renames them several times within the time allowed.
         assert!(crate::screens_app::BEAT_EVERY.as_millis() * 3 < u128::from(STALE_AFTER_MS));
