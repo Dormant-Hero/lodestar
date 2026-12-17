@@ -247,6 +247,9 @@ pub struct AppState {
     /// Songs chosen while a batch was being copied: copied next.
     pub(crate) music_queue: Vec<PathBuf>,
     pub music_note: Option<String>,
+    /// Where controller mode is, for the songs chosen per place (set by the controller once
+    /// the player stays a moment).
+    pub music_place: crate::media::music::Place,
     /// One game at a time: a launch waiting for the running game to close (launch/switch.rs).
     pub(crate) switch: crate::launch::switch::SwitchState,
     /// Game options: detected capabilities and the probe (game_options_app.rs).
@@ -371,6 +374,7 @@ impl AppState {
             music_copy: None,
             music_queue: Vec::new(),
             music_note: None,
+            music_place: Default::default(),
             switch: Default::default(),
             game_opts: Default::default(),
             running: Default::default(),

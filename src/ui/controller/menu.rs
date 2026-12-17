@@ -20,6 +20,10 @@ pub enum Act {
     AddVideosInDesktop(bool),
     /// Switch to desktop mode onto Add music (Settings → Audio).
     AddMusicInDesktop,
+    /// The "Song" menu of a game, a category or everywhere (with the place's name), and a song
+    /// chosen there (None: no song of its own).
+    SongMenu(crate::config::SongFor, String),
+    SetSong(crate::config::SongFor, Option<String>),
     /// Settings → Visuals: download the store clips now (`AppState::download_store_clips_now`).
     DownloadStoreClips,
     Rescan,
@@ -211,6 +215,8 @@ pub enum Setting {
     MusicAuto,
     /// The controller theme's own music, your songs instead, or both (a theme with music).
     ThemeMusic,
+    /// When songs chosen for places overlap: the game's or category's, or the one for everywhere.
+    SongPriority,
     /// Settings → Input: what opens Lodestar's menu (the button combination ↔ Home).
     MenuButton,
     /// Settings → Visuals: achievements on game pages.
@@ -299,6 +305,8 @@ pub enum MenuKind {
     MenuComboPick,
     /// "Record a combination": the pad's buttons are recorded, not acted on.
     MenuComboRecord,
+    /// A place's "Song" (music_place.rs).
+    Songs,
 }
 
 pub struct Menu {

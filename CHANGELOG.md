@@ -1,5 +1,16 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Music
+- **A song for a game, a category or everywhere**: pick one of your songs for a game (its page plays it), for a
+  category such as a console, a store or one of your collections (it plays while you're in it), or for everywhere.
+  Choose them in Add music → Songs for games and categories, from a game's right-click menu → Song…, or in
+  controller mode from a game's menu, the Library menu and Settings → Audio. The game's song wins over its
+  category's, and that over the one for everywhere; "When songs overlap" can let the one for everywhere win
+  instead. The music waits until you stay a moment before changing, fades between songs, and plays on when the next
+  place has the same song.
+
 ## 0.18.16 — 17 December 2026
 
 ### Desktop and controller mode

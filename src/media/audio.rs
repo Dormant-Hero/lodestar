@@ -82,6 +82,9 @@ pub struct Wanted {
     pub video_sound: bool,
     /// Its volume, 0..=100.
     pub video_volume: u8,
+    /// `music_from` is the song chosen for where controller mode is (`music::place_song`): going
+    /// to or from such a song fades between them; any other change cuts to the new music.
+    pub place_song: bool,
     /// A song played once now, in any mode (Add music's preview), instead of the music; with
     /// a number of its own, so the same song can be played again.
     pub preview: Option<(u64, PathBuf)>,
@@ -92,28 +95,34 @@ impl Wanted {
         self.sounds || self.music || self.video_sound || self.preview.is_some()
     }
 
-    /// From the controller settings, the theme and the added songs. Music folder: the one
-    /// chosen, else what Automatic plays (`music::sources`).
+    /// From the controller settings, the theme, the added songs and where controller mode is.
+    /// Music: the song chosen for the place, else the music folder chosen, else what
+    /// Automatic plays (`music::sources`).
     pub fn from(
         c: &crate::config::ControllerConfig,
         theme: &crate::theme::Theme,
         home: &Path,
         own: &super::music::OwnMusic,
+        place: &super::music::Place,
     ) -> Wanted {
         let sound_files =
             theme.file.sounds.iter().filter_map(|(k, p)| Some((Sound::from_key(k)?, theme.resolve(p)?))).collect();
         let folder = c.chosen_music_folder();
-        let music_from = match folder {
-            Some(f) => vec![PathBuf::from(f)],
-            None => super::music::sources(c, theme, home, own),
+        let song = super::music::place_song(&c.place_songs, own, place);
+        let place_song = song.is_some();
+        let music_from = match (song, folder) {
+            (Some(song), _) => vec![song],
+            (None, Some(f)) => vec![PathBuf::from(f)],
+            (None, None) => super::music::sources(c, theme, home, own),
         };
-        let yours = folder.is_none() && own.play_with(theme, &c.theme_music(&theme.key));
+        let yours = place_song || folder.is_none() && own.play_with(theme, &c.theme_music(&theme.key));
         Wanted {
             sounds: c.sounds_enabled(&theme.file),
             music: c.music_enabled(&theme.file, yours),
             volume: c.volume.min(100),
             sound_files,
             music_from,
+            place_song,
             video_sound: c.video_sound,
             video_volume: c.video_volume.min(100),
             preview: None,
@@ -163,6 +172,9 @@ pub struct Status {
     pub songs: Option<usize>,
     /// The number of the last song previewed that played to its end.
     pub preview_ended: u64,
+    /// The song the music last started (not a preview), and how many songs it has started.
+    pub song: Option<PathBuf>,
+    pub songs_started: u64,
 }
 
 enum Cmd {
@@ -201,7 +213,7 @@ pub fn sync_app(st: &crate::app::AppState, active: bool) {
         }
         return;
     }
-    let mut w = Wanted::from(c, &st.controller_theme, &st.paths.home, &st.own_music);
+    let mut w = Wanted::from(c, &st.controller_theme, &st.paths.home, &st.own_music, &st.music_place);
     // Add music's preview plays in desktop mode only (its screen is there).
     w.preview = st.music_preview.clone().filter(|_| st.mode == crate::app::Mode::Desktop);
     a.sync(&w, active);
@@ -365,6 +377,11 @@ struct Worker {
     /// The sound files the mixer has loaded (None: not loaded yet).
     loaded: Option<Vec<(Sound, PathBuf)>>,
     last_sound: f64,
+    /// The song the music plays (not a preview).
+    playing: Option<PathBuf>,
+    /// The music to play changed (another place's song): the song playing fades out first,
+    /// unless the new music has it too.
+    switching: bool,
 }
 
 impl Worker {
@@ -405,8 +422,19 @@ impl Worker {
                 if !w.video_sound {
                     self.mixer.video = None;
                 }
-                if w.music_from != self.wanted.music_from || w.preview != self.wanted.preview {
+                if w.preview != self.wanted.preview {
                     self.mixer.music = None;
+                    self.playing = None;
+                    self.switching = false;
+                } else if w.music_from != self.wanted.music_from {
+                    if w.place_song || self.wanted.place_song {
+                        self.switching = true;
+                    } else {
+                        // Another theme or music folder: its music at once, as always.
+                        self.mixer.music = None;
+                        self.playing = None;
+                        self.switching = false;
+                    }
                 }
                 self.wanted = w;
             }
@@ -422,6 +450,8 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
         active: false,
         loaded: None,
         last_sound: f64::NEG_INFINITY,
+        playing: None,
+        switching: false,
     };
     let mut out: Option<Box<dyn super::player::Output>> = None;
     let mut retry_at = 0.0f64;
@@ -474,17 +504,34 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
                 songs_for = Some(wk.wanted.music_from.clone());
                 bad_tracks = 0;
                 status.lock().songs = Some(songs.len());
+                // The song playing goes on when the new music has it too.
+                wk.switching &= !wk.playing.as_ref().is_some_and(|p| songs.contains(p));
+            }
+            if wk.switching {
+                wk.mixer.music_target = 0.0;
+                if wk.mixer.music.is_none() || wk.mixer.music_silent() {
+                    wk.mixer.music = None;
+                    wk.playing = None;
+                    wk.switching = false;
+                }
             }
             if let Some(m) = wk.mixer.music.take_if(|m| m.ended) {
                 bad_tracks = if m.played == 0 { bad_tracks + 1 } else { 0 };
+                wk.playing = None;
             }
-            if wk.mixer.music.is_none() && !songs.is_empty() && bad_tracks < songs.len().min(20) {
+            if wk.mixer.music.is_none() && !wk.switching && !songs.is_empty() && bad_tracks < songs.len().min(20) {
                 let pick = songs[rng.next(songs.len())].clone();
                 log::debug!("music: {}", pick.display());
-                wk.mixer.music = Some(start_track(pick));
+                wk.mixer.music = Some(start_track(pick.clone()));
+                let mut st = status.lock();
+                st.song = Some(pick.clone());
+                st.songs_started += 1;
+                wk.playing = Some(pick);
             }
         } else if wk.mixer.music_silent() {
             wk.mixer.music = None;
+            wk.playing = None;
+            wk.switching = false;
         }
         // A game video's sound only while Lodestar is in front (it fades out at once otherwise).
         wk.mixer.video_on = wk.active && wk.wanted.video_sound;
@@ -726,6 +773,91 @@ mod tests {
         assert_ne!(a.status().preview_ended, 8, "stopped before its end");
     }
 
+    static S_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    struct SFake;
+    impl Output for SFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            S_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_micros(500));
+            Ok(())
+        }
+    }
+    struct SFakeOpener;
+    impl Opener for SFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            Some(Box::new(SFake))
+        }
+    }
+
+    #[test]
+    fn another_places_song_fades_in_and_a_shared_one_plays_on() {
+        let d = tempfile::tempdir().unwrap();
+        // Two long songs told apart by their samples: one high, one low.
+        let (high, low) = (d.path().join("high.wav"), d.path().join("low.wav"));
+        decode::write_wav(&high, 48_000, 2, &[30000; 48_000 * 2 * 20]);
+        decode::write_wav(&low, 48_000, 2, &[-30000; 48_000 * 2 * 20]);
+        let a = Audio::with_opener(|| Box::new(SFakeOpener));
+        let music = |from: Vec<PathBuf>| Wanted {
+            music: true,
+            volume: 100,
+            music_from: from,
+            place_song: true,
+            ..Default::default()
+        };
+        let written = |f: fn(&i16) -> bool| S_WRITTEN.lock().iter().any(f);
+        a.sync(&music(vec![high.clone()]), true);
+        assert!(wait(|| written(|s| *s > 2000)), "the first place's song plays");
+        assert_eq!((a.status().song, a.status().songs_started), (Some(high.clone()), 1));
+        // The next place's music has that song too: it plays on, not started again.
+        a.sync(&music(vec![high.clone(), low.clone()]), true);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!((a.status().song, a.status().songs_started), (Some(high.clone()), 1), "plays on");
+        // A place with another song: the first fades out, then the other comes in.
+        S_WRITTEN.lock().clear();
+        a.sync(&music(vec![low]), true);
+        assert!(wait(|| written(|s| *s < -2000)), "the other song plays");
+        assert_eq!(a.status().song, Some(d.path().join("low.wav")));
+        let v = S_WRITTEN.lock().clone();
+        let first_low = v.iter().position(|s| *s < -2000).unwrap();
+        assert!(v[..first_low].iter().any(|s| s.abs() < 500), "a fade between the two");
+        a.sync(&Wanted::default(), false);
+    }
+
+    #[test]
+    fn only_a_places_song_fades_other_changes_cut_as_before() {
+        let mut wk = Worker {
+            mixer: Mixer::default(),
+            wanted: Wanted::default(),
+            active: true,
+            loaded: None,
+            last_sound: 0.0,
+            playing: None,
+            switching: false,
+        };
+        let (_tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(1);
+        let playing = |wk: &mut Worker| {
+            wk.mixer.music = Some(Music::new(rx.clone()));
+            wk.playing = Some(PathBuf::from("a.mp3"));
+        };
+        let to = |from: &str, place_song: bool| {
+            Cmd::Wanted(Wanted { music: true, music_from: vec![PathBuf::from(from)], place_song, ..Default::default() })
+        };
+        // Another theme or music folder: cut at once.
+        playing(&mut wk);
+        wk.apply(to("theme", false));
+        assert!(wk.mixer.music.is_none() && !wk.switching);
+        // To a place's song, and from it: a fade.
+        playing(&mut wk);
+        wk.apply(to("game.mp3", true));
+        assert!(wk.mixer.music.is_some() && wk.switching);
+        wk.switching = false;
+        wk.apply(to("theme", false));
+        assert!(wk.mixer.music.is_some() && wk.switching);
+    }
+
     #[test]
     fn theme_sounds_replace_the_built_in_ones() {
         let d = tempfile::tempdir().unwrap();
@@ -777,13 +909,16 @@ mod tests {
         let t =
             crate::theme::Theme::new("t", file, Some(crate::theme::paths::ThemeFolder::open(d.path().to_path_buf())));
         // Automatic: the theme brings sounds and music, so both play.
-        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default());
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default(), &Default::default());
         assert!(w.sounds && w.music);
         let plain = crate::theme::Theme::new("p", Default::default(), None);
-        assert!(!Wanted::from(&c, &plain, Path::new("/home/u"), &Default::default()).any(), "no theme audio: silent");
+        assert!(
+            !Wanted::from(&c, &plain, Path::new("/home/u"), &Default::default(), &Default::default()).any(),
+            "no theme audio: silent"
+        );
         c.nav_sounds = crate::config::AudioMode::Off;
         c.music = crate::config::AudioMode::Off;
-        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default());
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default(), &Default::default());
         assert!(!w.any());
         assert_eq!(w.sound_files, vec![(Sound::Scroll, d.path().join("snd/scroll.wav"))]);
         let music =
@@ -791,7 +926,7 @@ mod tests {
         assert_eq!(w.music_from, music);
         c.music_folder = Some("/m".into());
         c.music = crate::config::AudioMode::On;
-        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default());
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default(), &Default::default());
         assert_eq!(w.music_from, vec![PathBuf::from("/m")]);
         assert!(w.any());
     }
