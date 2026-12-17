@@ -10,11 +10,58 @@ use std::path::Path;
 /// of game `id`: those whose environment carries Lodestar's launch tag for it, Steam's reaper for
 /// `steam_appid`, and all their descendants.
 pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<u32> {
+    pids(proc_root, id, steam_appid, false)
+}
+
+/// The processes whose windows are the game's (to put them on the game's screen): as
+/// [`game_pids`], but a web browser among them and its children are left out. A launcher's login
+/// or store page, or a link the game opens, can start the player's browser as the game's child
+/// (or with Lodestar's launch tag); its windows are the player's, not the game's.
+pub fn window_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<u32> {
+    pids(proc_root, id, steam_appid, true)
+}
+
+/// Web browsers, by the file name of the program (`cmdline[0]`).
+const BROWSERS: &[&str] = &[
+    "firefox",
+    "firefox-bin",
+    "firefox-esr",
+    "librewolf",
+    "waterfox",
+    "floorp",
+    "zen",
+    "zen-bin",
+    "chrome",
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+    "brave",
+    "brave-browser",
+    "vivaldi",
+    "vivaldi-bin",
+    "opera",
+    "msedge",
+    "microsoft-edge",
+    "thorium",
+    "falkon",
+    "epiphany",
+    "konqueror",
+];
+
+fn is_browser(p: &procfs::ProcInfo) -> bool {
+    let Some(prog) = p.cmdline.as_ref().and_then(|c| c.first()) else { return false };
+    let name = prog.rsplit('/').next().unwrap_or(prog);
+    BROWSERS.contains(&name)
+}
+
+fn pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>, skip_browsers: bool) -> Vec<u32> {
     let procs = procfs::read_procs_in(proc_root, true);
+    let skip = |p: &procfs::ProcInfo| skip_browsers && is_browser(p);
     let tag_key = crate::launch::track::TAG_VAR.as_bytes();
     let mut roots: Vec<i32> = vec![];
     for p in &procs {
-        if p.zombie {
+        if p.zombie || skip(p) {
             continue;
         }
         let steam =
@@ -35,7 +82,7 @@ pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<
     while i < all.len() {
         let parent = all[i];
         for p in &procs {
-            if p.ppid == parent && !all.contains(&p.pid) && !p.zombie {
+            if p.ppid == parent && !all.contains(&p.pid) && !p.zombie && !skip(p) {
                 all.push(p.pid);
             }
         }
@@ -90,5 +137,27 @@ mod tests {
         got.sort();
         assert_eq!(got, vec![(F + 4) as u32, (F + 5) as u32]);
         assert!(game_pids(root, 99, None).is_empty());
+    }
+
+    #[test]
+    fn a_browser_the_game_starts_isnt_the_games_window() {
+        use crate::procfs::fake::{self, P};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        const F: i32 = 4_400_000;
+        let tag = format!("{}={}-7-1700000000000000000", crate::launch::track::TAG_VAR, F + 99);
+        fake::boot(root, 1_700_000_000);
+        fake::add(root, P::new(F + 1, 10, &["/g/launcher"]).env(&[&tag]));
+        // The launcher's login page in the player's browser, and the browser's own children.
+        fake::add(root, P::new(F + 2, 11, &["/usr/lib/firefox/firefox", "https://login"]).parent(F + 1, F + 1, F + 1));
+        fake::add(root, P::new(F + 3, 12, &["/usr/lib/firefox/firefox", "-contentproc"]).parent(F + 2, F + 2, F + 2));
+        fake::add(root, P::new(F + 4, 13, &["/opt/google/chrome/chrome"]).env(&[&tag]));
+        fake::add(root, P::new(F + 5, 14, &["/g/game.exe"]).parent(F + 1, F + 1, F + 1));
+        let mut all = game_pids(root, 7, None);
+        all.sort();
+        assert_eq!(all.len(), 5, "the game's processes all the same (to bring it back, to end it)");
+        let mut windows = window_pids(root, 7, None);
+        windows.sort();
+        assert_eq!(windows, vec![(F + 1) as u32, (F + 5) as u32]);
     }
 }

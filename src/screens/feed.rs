@@ -83,7 +83,8 @@ struct Answers {
 
 #[zbus::interface(name = "io.github.Dormant_Hero.Lodestar.Screens")]
 impl Answers {
-    /// Whether process `pid` is the running game's (`launch::game_pids`).
+    /// Whether process `pid` is the running game's, a browser it started left out
+    /// (`launch::game_pids::window_pids`).
     fn is_game(&self, pid: &str) -> bool {
         let Ok(pid) = pid.trim().parse::<f64>().map(|p| p as u32) else { return false };
         let Some((id, appid)) = self.shared.lock().game else { return false };
@@ -95,7 +96,7 @@ impl Answers {
                 return false;
             }
         }
-        let pids = crate::launch::game_pids::game_pids(&self.proc_root, id, appid);
+        let pids = crate::launch::game_pids::window_pids(&self.proc_root, id, appid);
         let yes = pids.contains(&pid);
         let mut s = self.shared.lock();
         if s.game == Some((id, appid)) {
@@ -177,6 +178,8 @@ mod tests {
         fake::add(root, P::new(F + 1, 10, &["/g/launcher"]).env(&[&tag]));
         fake::add(root, P::new(F + 2, 11, &["/g/game.exe"]).parent(F + 1, F + 1, F + 1));
         fake::add(root, P::new(F + 3, 12, &["/usr/bin/kate"]));
+        // The launcher's login page in the player's browser.
+        fake::add(root, P::new(F + 5, 14, &["/usr/lib/firefox/firefox"]).parent(F + 1, F + 1, F + 1));
         let shared = Handle::default();
         let builder = zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap();
         let name = bus_name(4242);
@@ -191,6 +194,7 @@ mod tests {
         // As a script's number may come (a double): still the same process.
         assert!(is_game(&format!("{}.0", F + 1)));
         assert!(!is_game(&(F + 3).to_string()), "the player's own program");
+        assert!(!is_game(&(F + 5).to_string()), "a browser the game started");
         assert!(!is_game("not a pid"));
         // A process that starts later is found when asked about (the last lookup is too old).
         std::thread::sleep(FRESH * 2);
