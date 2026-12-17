@@ -73,7 +73,9 @@ impl AppState {
         // game's command line can take them in as `$NAME`, and the log shows it expanded.
         secrets.extend(
             std::env::vars()
-                .filter(|(k, v)| v.len() >= 4 && !matches!(k.as_str(), "PWD" | "OLDPWD") && crate::logs::mask::credential_var(k))
+                .filter(|(k, v)| {
+                    v.len() >= 4 && !matches!(k.as_str(), "PWD" | "OLDPWD") && crate::logs::mask::credential_var(k)
+                })
                 .map(|(_, v)| v),
         );
         report::Input {

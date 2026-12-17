@@ -76,7 +76,10 @@ fn home_user_and_host_are_masked() {
     assert_eq!(m.mask("on markos-pc as marko_1"), "on <host> as <user>_1");
     assert_eq!(m.mask("avahi: markos-pc.fritz.box"), "avahi: <host>");
     assert_eq!(m.mask("Markov chains"), "Markov chains");
-    assert_eq!(m.mask("file:%2Fhome%2Fmarko%2FGames {\"p\":\"\\/home\\/marko\\/x\"}"), "file:~%2FGames {\"p\":\"~\\/x\"}");
+    assert_eq!(
+        m.mask("file:%2Fhome%2Fmarko%2FGames {\"p\":\"\\/home\\/marko\\/x\"}"),
+        "file:~%2FGames {\"p\":\"~\\/x\"}"
+    );
 }
 
 #[test]
@@ -84,7 +87,10 @@ fn short_and_common_names_stay_words_but_not_in_user_folders() {
     let m = Masker::new(&[], Some(Path::new("/home/deck")), Some("deck"), Some("ab"), &[]);
     assert_eq!(m.mask("Steam Deck at /home/deck/x on ab"), "Steam Deck at ~/x on ab");
     let m = Masker::new(&[], Some(Path::new("/home/mk")), Some("mk"), None, &[]);
-    assert_eq!(m.mask(r"C:\users\mk\AppData and /run/media/mk/Disk"), r"C:\users\<user>\AppData and /run/media/<user>/Disk");
+    assert_eq!(
+        m.mask(r"C:\users\mk\AppData and /run/media/mk/Disk"),
+        r"C:\users\<user>\AppData and /run/media/<user>/Disk"
+    );
 }
 
 #[test]
@@ -123,7 +129,19 @@ fn a_big_log_is_masked_quickly() {
     let out = m.mask(&text);
     assert!(out.len() > 2_000_000);
     assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
-    for odd in ["@@@@==::--''\"\"", "password=", "Authorization:", "-", "--password", "x@", "://", "a://@", "basic ", "\u{feff}password=x", "é@é.com ü:password: ключ"] {
+    for odd in [
+        "@@@@==::--''\"\"",
+        "password=",
+        "Authorization:",
+        "-",
+        "--password",
+        "x@",
+        "://",
+        "a://@",
+        "basic ",
+        "\u{feff}password=x",
+        "é@é.com ü:password: ключ",
+    ] {
         let _ = m.mask(odd);
     }
 }

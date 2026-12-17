@@ -24,8 +24,28 @@ const MIN_SECRET: usize = 3;
 /// User and host names this short, or this common, aren't masked as words (user folders are).
 const MIN_WORD: usize = 3;
 const COMMON_NAMES: &[&str] = &[
-    "deck", "steamdeck", "user", "root", "admin", "game", "games", "gamer", "steam", "linux", "home", "test",
-    "localhost", "archlinux", "fedora", "ubuntu", "debian", "cachyos", "bazzite", "nobara", "manjaro", "lodestar",
+    "deck",
+    "steamdeck",
+    "user",
+    "root",
+    "admin",
+    "game",
+    "games",
+    "gamer",
+    "steam",
+    "linux",
+    "home",
+    "test",
+    "localhost",
+    "archlinux",
+    "fedora",
+    "ubuntu",
+    "debian",
+    "cachyos",
+    "bazzite",
+    "nobara",
+    "manjaro",
+    "lodestar",
 ];
 
 #[derive(Clone, Debug, Default)]
@@ -465,9 +485,9 @@ fn emails(s: &str) -> String {
             }
             let dom = s[i + at_len..e].trim_end_matches('.');
             let e = i + at_len + dom.len();
-            let tld_ok = dom.rsplit_once('.').is_some_and(|(h, t)| {
-                !h.is_empty() && t.len() >= 2 && t.bytes().all(|c| c.is_ascii_alphabetic())
-            });
+            let tld_ok = dom
+                .rsplit_once('.')
+                .is_some_and(|(h, t)| !h.is_empty() && t.len() >= 2 && t.bytes().all(|c| c.is_ascii_alphabetic()));
             if a < i && a >= last && tld_ok {
                 out.push_str(&s[last..a]);
                 out.push_str("<email>");
