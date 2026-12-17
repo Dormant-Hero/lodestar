@@ -76,6 +76,8 @@ pub struct ScreensState {
     /// The covers' last sign of life (`cover_heartbeat`): its number and time.
     beat: u64,
     beat_at: Option<Instant>,
+    /// When the UI last drew the covers.
+    covers_drawn_at: Option<Instant>,
     /// Lodestar left the front at this time (a moment's grace: focus moving between its own
     /// windows passes through "none").
     unfocused_since: Option<Instant>,
@@ -145,6 +147,17 @@ impl ScreensState {
         for gone in old.into_iter().filter(|c| c.drawn) {
             ctx.send_viewport_cmd_to(gone.id, egui::ViewportCommand::Minimized(true));
         }
+    }
+
+    /// The title cover `c` has now: its screen and the heartbeat's count.
+    pub(crate) fn cover_title_now(&self, c: &Cover) -> String {
+        kwin::cover_title(&c.output, (self.beat > 0).then_some(self.beat))
+    }
+
+    /// The UI drew cover `i` (its window exists).
+    pub(crate) fn cover_drawn(&mut self, i: usize) {
+        self.covers[i].drawn = true;
+        self.covers_drawn_at = Some(Instant::now());
     }
 
     /// At start: whether the settings work in this session, and (screenshot runs only) a made-up
@@ -320,8 +333,14 @@ impl AppState {
         }
         s.beat_at = Some(now);
         s.beat += 1;
-        for c in s.covers.iter().filter(|c| c.drawn) {
-            ctx.send_viewport_cmd_to(c.id, egui::ViewportCommand::Title(kwin::cover_title(&c.output, Some(s.beat))));
+        // While the UI draws the covers, it gives them the new title in their builder
+        // (`cover_title_now`). A title sent as a command also asks for a pass of its own, a second
+        // pass each second; it is sent only while no UI pass comes (Lodestar hidden).
+        let ui_draws = s.covers_drawn_at.is_some_and(|t| now.saturating_duration_since(t) < BEAT_EVERY * 2);
+        if !ui_draws {
+            for c in s.covers.iter().filter(|c| c.drawn) {
+                ctx.send_viewport_cmd_to(c.id, egui::ViewportCommand::Title(s.cover_title_now(c)));
+            }
         }
         ctx.request_repaint_after(BEAT_EVERY);
     }
@@ -560,6 +579,22 @@ mod tests {
         let beat = st.screens.beat;
         let _ = pass(&mut st);
         assert_eq!(st.screens.beat, beat, "not twice in one second");
+        // While the UI draws the covers, the new title goes in their builder: no command, which
+        // would ask for a pass of its own.
+        for c in &mut st.screens.covers {
+            c.drawn = true;
+        }
+        st.screens.covers_drawn_at = Some(Instant::now());
+        st.screens.beat_at = None;
+        let out = pass(&mut st);
+        assert_eq!(st.screens.beat, beat + 1);
+        assert!(out.viewport_commands.is_empty(), "{:?}", out.viewport_commands);
+        assert!(st.screens.cover_title_now(&st.screens.covers[0]).ends_with(&format!(" · {}", beat + 1)));
+        // Lodestar hidden (no UI pass for a while): sent as commands.
+        st.screens.covers_drawn_at = None;
+        st.screens.beat_at = None;
+        let out = pass(&mut st);
+        assert!(st.screens.covers.iter().all(|c| out.viewport_commands.contains_key(&c.id)));
     }
 
     #[test]
