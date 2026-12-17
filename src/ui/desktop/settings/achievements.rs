@@ -109,7 +109,30 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             &mut c.retroachievements,
             pal,
         );
+        row_separator(ui, pal);
+        let show = c.show;
+        let g = &mut st.config.gamer_card;
+        ui.add_enabled_ui(show, |ui| {
+            ch |= switch_row(
+                ui,
+                "Gamer card (menu → Gamer card)",
+                "A level and a tier per game from the achievements you earned, rarer ones worth more",
+                &mut g.show,
+                pal,
+            );
+            if g.show {
+                row_separator(ui, pal);
+                ch |= switch_row(
+                    ui,
+                    "Controller mode: show my level next to the clock",
+                    "Click it to open the card",
+                    &mut g.home_chip,
+                    pal,
+                );
+            }
+        });
     });
+    let c = &mut st.config.achievements;
 
     ui.add_space(14.0);
     heading(ui, "Steam Web API key (optional)", pal);
