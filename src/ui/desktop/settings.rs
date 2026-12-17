@@ -21,6 +21,7 @@ mod metadata;
 mod saves;
 mod sidebar;
 mod theme_options;
+mod topbar;
 mod your_choices;
 
 pub(crate) use achievements::AchPage;
@@ -111,6 +112,8 @@ pub(crate) struct SettingsDlg {
     pub(super) saves: saves::SavesPage,
     /// Appearance: scroll to the Sidebar block once (opened from the sidebar's right-click menu).
     pub(super) to_sidebar: bool,
+    /// Appearance: scroll to the Top bar block once (opened from the top bar's right-click menu).
+    pub(super) to_topbar: bool,
 }
 
 impl SettingsDlg {
@@ -137,6 +140,7 @@ impl SettingsDlg {
             ach: Default::default(),
             saves: Default::default(),
             to_sidebar: false,
+            to_topbar: false,
         }
     }
 }

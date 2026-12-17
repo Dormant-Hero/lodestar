@@ -1363,6 +1363,52 @@ mod tests {
         assert!(s.is_empty());
     }
 
+    /// The top bar shows every control by default, and nothing about it is written then.
+    #[test]
+    fn desktop_topbar_shows_everything_by_default() {
+        let c = Config::default();
+        assert!(TopBarItem::ALL.iter().all(|&i| c.desktop.topbar.shows(i)));
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("topbar"), "{text}");
+    }
+
+    /// Hidden top-bar controls survive a save and a load; a file from before the choice reads
+    /// as everything shown; an id this version doesn't know is kept and ignored.
+    #[test]
+    fn desktop_topbar_choice_round_trip() {
+        let mut c = Config::default();
+        c.desktop.topbar.set(TopBarItem::Random, false);
+        c.desktop.topbar.set(TopBarItem::Group, false);
+        let text = toml::to_string_pretty(&c).unwrap();
+        let (back, problems) = Config::parse_lenient(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.desktop.topbar, c.desktop.topbar);
+        assert!(!back.desktop.topbar.shows(TopBarItem::Random) && !back.desktop.topbar.shows(TopBarItem::Group));
+        assert!(back.desktop.topbar.shows(TopBarItem::Search));
+
+        let (old, problems) = Config::parse_lenient("[desktop]\nview = \"list\"\nshow_sidebar = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(old.desktop.topbar.is_empty());
+        assert!(TopBarItem::ALL.iter().all(|&i| old.desktop.topbar.shows(i)));
+
+        let future = "[desktop.topbar]\nhidden = [\"sort\", \"badges\"]\nsomething_new = 1\n";
+        let (f, problems) = Config::parse_lenient(future);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!f.desktop.topbar.shows(TopBarItem::Sort) && f.desktop.topbar.shows(TopBarItem::Reverse));
+        assert_eq!(f.desktop.topbar.hidden, ["sort", "badges"]);
+    }
+
+    /// Hiding twice keeps one id; showing again leaves no trace.
+    #[test]
+    fn desktop_topbar_choice_set() {
+        let mut t = TopBarChoice::default();
+        t.set(TopBarItem::Search, false);
+        t.set(TopBarItem::Search, false);
+        assert_eq!(t.hidden, ["search"]);
+        t.set(TopBarItem::Search, true);
+        assert!(t.is_empty());
+    }
+
     /// Settings → Categories round trip: nothing is written while nothing was chosen; a wrong
     /// value drops only itself.
     #[test]
