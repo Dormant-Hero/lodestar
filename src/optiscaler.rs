@@ -28,7 +28,7 @@ pub mod fetch;
 pub mod ini;
 pub mod prereq;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use ini::{Choices, Upscaler};
 

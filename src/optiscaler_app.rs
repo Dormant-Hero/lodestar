@@ -412,7 +412,7 @@ fn run(
         }
         Job::Off { id, then_play } => send(Done::Off(id, os::turn_off(data, id), then_play)),
         Job::Reinstall { id, root, named, then_play } => {
-            let r = reinstall(data, cache, id, root, named, progress, cancel, send);
+            let r = reinstall(data, cache, id, root, named, cancel, &|| payload(cache, progress, cancel), send);
             send(Done::Reinstalled(id, r, then_play));
         }
     }
@@ -449,8 +449,8 @@ fn reinstall(
     id: GameId,
     root: Option<PathBuf>,
     named: Option<PathBuf>,
-    progress: &(AtomicU64, AtomicU64),
     cancel: &AtomicBool,
+    payload: &dyn Fn() -> Result<extract::Payload, String>,
     send: &dyn Fn(Done),
 ) -> Result<(), String> {
     send(Done::Busy(id, Busy::Removing));
@@ -463,7 +463,7 @@ fn reinstall(
     let settings = os::load_settings(data, id);
     let survey = os::survey(root.as_deref(), named.as_deref(), settings.exe.as_deref(), &os::targets_in_use(data, id));
     send(Done::Busy(id, Busy::Downloading));
-    let p = payload(cache, progress, cancel)?;
+    let p = payload()?;
     let prepared = os::prepare(&p, &survey, &settings.choices, Some(&os::saved_ini(data, id)), &work_dir(cache, id))?;
     send(Done::Busy(id, Busy::Installing));
     os::install(data, id, &prepared, fetch::PINNED.version, cancel)
@@ -512,6 +512,70 @@ mod tests {
         refused(&st, 2, "busy with");
         assert_eq!(st.optiscaler.busy, Some((1, Busy::Installing)));
         assert!(st.optiscaler.worker.is_none());
+    }
+
+    #[test]
+    fn reinstall_stops_when_the_old_one_isnt_out() {
+        // The game moved: Off can't take OptiScaler out of the old place, so a second one is
+        // never put in.
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, _, data) = os::tests::turned_on(tmp.path(), 31);
+        let away = tmp.path().join("moved");
+        std::fs::rename(&root, &away).unwrap();
+        let asked = std::cell::Cell::new(false);
+        let r = reinstall(
+            &data,
+            &tmp.path().join("cache"),
+            31,
+            Some(away.clone()),
+            None,
+            &AtomicBool::new(false),
+            &|| {
+                asked.set(true);
+                Err("no download in tests".into())
+            },
+            &|_| {},
+        );
+        assert!(r.as_ref().is_err_and(|e| e.contains("nothing was changed")), "{r:?}");
+        assert!(!asked.get(), "no new copy was fetched");
+        assert!(os::store(&data, 31).journal_path().exists(), "the record stays");
+    }
+
+    fn sh_game(st: &mut AppState, name: &str, marker: &std::path::Path) -> GameId {
+        let mut g = crate::model::ScannedGame::new(crate::model::Source::Desktop, format!("{name}.desktop"), name);
+        g.launch = Some(crate::model::LaunchSpec::Command {
+            program: "sh".into(),
+            args: vec!["-c".into(), format!("touch '{}'", marker.display())],
+            cwd: None,
+            env: vec![],
+        });
+        let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+        db.merge_scan(&[g], &[crate::model::Source::Desktop]).unwrap();
+        st.reload_library();
+        st.library.games.iter().find(|g| g.name == name).unwrap().id
+    }
+
+    #[test]
+    fn play_without_it_starts_the_game_after_files_an_update_changed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        let marker = tmp.path().join("launched");
+        let id = sh_game(&mut st, "Updated", &marker);
+        // Off left one file a game update replaced (its original kept): settled, not clean.
+        let r = Reverted { left: vec![("libxess.dll".into(), crate::game_files::Left::Changed)], ..Default::default() };
+        assert!(r.settled() && !r.clean());
+        st.opti_done(Done::Off(id, Ok(r), true));
+        let t = std::time::Instant::now();
+        while !marker.exists() && t.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(marker.exists(), "the game started");
+        // A folder that isn't there: no launch.
+        let marker2 = tmp.path().join("launched2");
+        let id2 = sh_game(&mut st, "Gone", &marker2);
+        st.opti_done(Done::Off(id2, Ok(Reverted { folder_gone: true, ..Default::default() }), true));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!marker2.exists());
     }
 
     #[test]

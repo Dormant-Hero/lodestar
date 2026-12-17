@@ -279,7 +279,7 @@ fn start_undoes_an_install_a_crash_cut_off() {
 }
 
 /// OptiScaler on for game `id` in a fake game under `dir`; returns (root, bin, data).
-fn turned_on(dir: &Path, id: GameId) -> (PathBuf, PathBuf, PathBuf) {
+pub(crate) fn turned_on(dir: &Path, id: GameId) -> (PathBuf, PathBuf, PathBuf) {
     let (root, bin) = fake_game(dir);
     let data = dir.join("data");
     let bytes = release_bytes(dir);

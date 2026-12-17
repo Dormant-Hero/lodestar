@@ -278,6 +278,29 @@ mod tests {
     }
 
     #[test]
+    fn a_desktop_shortcut_launch_checks_optiscaler_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+        };
+        paths.ensure();
+        let marker = dir.path().join("launched");
+        let mut db = Db::open(&paths.db_file()).unwrap();
+        let g = sh_game(&mut db, "Upscaled", &format!("touch '{}'", marker.display()));
+        drop(db);
+        let (_, bin, _) = crate::optiscaler::tests::turned_on(dir.path(), g.id);
+        // A game update replaced one of OptiScaler's files.
+        std::fs::write(bin.join("libxess.dll"), b"xess from an update").unwrap();
+        let e = run(&paths, &Config::default(), &g.id.to_string()).unwrap_err().to_string();
+        assert!(e.contains("changed") && e.contains("Open Lodestar"), "{e}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "the game wasn't started");
+    }
+
+    #[test]
     fn unknown_or_bad_ids_are_refused() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths {
