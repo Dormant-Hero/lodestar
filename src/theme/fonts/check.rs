@@ -237,8 +237,8 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
     Ok((glyphs, errors))
 }
 
-/// The most glyphs drawing any one glyph of a TrueType font reads (see `MAX_GLYPH_PARTS`), or
-/// `u32::MAX` if a glyph is a part of itself. Each glyph's parts are read once.
+/// The most glyphs drawing any one glyph of a TrueType font reads (see `MAX_GLYPH_PARTS`). Each
+/// glyph's parts are read once.
 fn most_parts(font: &skrifa::FontRef) -> u32 {
     let (Ok(loca), Ok(glyf)) = (font.loca(None), font.glyf()) else { return 0 };
     let parts = |g: u16| -> Vec<u16> {
@@ -259,7 +259,9 @@ fn most_parts(font: &skrifa::FontRef) -> u32 {
         while let Some((_, rest, sum)) = stack.last_mut() {
             if let Some(part) = rest.next() {
                 match counts[usize::from(part)] {
-                    Some(0) => *sum = u32::MAX,
+                    // A part of itself. The reader gives up on such a glyph where parts nest 32
+                    // deep, so it reads the glyphs counted here at most 32 times.
+                    Some(0) => {}
                     Some(n) => *sum = sum.saturating_add(n),
                     None => {
                         counts[usize::from(part)] = Some(0);

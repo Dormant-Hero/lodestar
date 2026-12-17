@@ -424,14 +424,14 @@ fn dot(points: u16) -> Vec<u8> {
     glyph
 }
 
-/// A glyph made of glyph `part` used `times` times.
-fn made_of(part: u16, times: u16) -> Vec<u8> {
+/// A glyph made of the glyphs `parts`.
+fn made_of(parts: &[u16]) -> Vec<u8> {
     let mut glyph = vec![];
     for word in [-1i16, 0, 0, 0, 0] {
         glyph.extend(word.to_be_bytes());
     }
-    for i in 1..=times {
-        let more_follow = if i < times { 0x20 } else { 0 };
+    for (i, part) in parts.iter().enumerate() {
+        let more_follow = if i + 1 < parts.len() { 0x20 } else { 0 };
         glyph.extend((0x02u16 | more_follow).to_be_bytes());
         glyph.extend(part.to_be_bytes());
         glyph.extend([0, 0]);
@@ -441,7 +441,8 @@ fn made_of(part: u16, times: u16) -> Vec<u8> {
 
 /// `leaf` followed by `levels` glyphs, each made of the glyph before it used `times` times.
 fn nested(leaf: Vec<u8>, times: u16, levels: u16) -> Vec<u8> {
-    let glyphs: Vec<_> = std::iter::once(leaf).chain((0..levels).map(|level| made_of(level, times))).collect();
+    let glyphs: Vec<_> =
+        std::iter::once(leaf).chain((0..levels).map(|level| made_of(&vec![level; times.into()]))).collect();
     truetype(&glyphs)
 }
 
@@ -522,7 +523,7 @@ fn one_glyph_slow_to_draw_refuses_its_font() {
     // well within the time the check may take, but egui would take as long again each time it
     // draws that glyph at a new size.
     let mut glyphs = vec![vec![]; 20_000];
-    glyphs.extend([hinted_triangle(0), made_of(20_000, 40)]);
+    glyphs.extend([hinted_triangle(0), made_of(&[20_000; 40])]);
     assert!(matches!(super::font(&FontData::from_owned(truetype(&glyphs))), Err(Refused::TooSlow)));
 }
 
@@ -539,10 +540,16 @@ fn a_glyph_drawn_from_too_many_glyphs_is_refused() {
 }
 
 #[test]
-fn a_glyph_made_of_itself_is_refused() {
-    let font = truetype(&[dot(1), made_of(1, 1)]);
-    assert_eq!(super::most_parts(&skrifa::FontRef::new(&font).unwrap()), u32::MAX);
-    assert!(matches!(super::font(&FontData::from_owned(font)), Err(Refused::TooComplex)));
+fn a_glyph_made_of_itself_is_left_out_alone() {
+    // The reader gives up on such a glyph once its parts nest 32 deep, having read the parts
+    // before it again at each level: 32 times 200 glyphs for the second one here.
+    let around_itself = [vec![0; 200], vec![1]].concat();
+    for (glyph, parts) in [(made_of(&[1]), 1), (made_of(&around_itself), 201)] {
+        let font = truetype(&[dot(1), glyph]);
+        assert_eq!(super::most_parts(&skrifa::FontRef::new(&font).unwrap()), parts);
+        let checked = super::font(&FontData::from_owned(font)).expect("only that glyph is left out");
+        assert_eq!(checked.outline_errors, 1);
+    }
 }
 
 #[test]
