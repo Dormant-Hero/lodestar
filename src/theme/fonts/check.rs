@@ -11,10 +11,16 @@ use egui::epaint::text::{Fonts, TextOptions};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::pen::ControlBoundsPen;
-use skrifa::outline::{DrawSettings, Hinting, HintingInstance};
+use skrifa::outline::{DrawSettings, Hinting, HintingInstance, OutlineGlyphFormat};
 use skrifa::raw::TableProvider;
+use skrifa::raw::ps::cff::blend::BlendState;
+use skrifa::raw::ps::cff::{CffFontRef, index::Index};
+use skrifa::raw::ps::cs::{self, CharstringContext, CharstringKind, CommandSink};
+use skrifa::raw::ps::error::Error as PsError;
 use skrifa::raw::tables::glyf::Glyph;
+use skrifa::raw::types::Fixed;
 use skrifa::{GlyphId, MetadataProvider};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
@@ -45,8 +51,8 @@ pub(super) enum Refused {
     Panicked,
     /// Checking it took longer than its `Budget`.
     TooSlow,
-    /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs or setting aside more
-    /// than `MAX_GLYPH_MEMORY`.
+    /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs, running more than
+    /// `MAX_GLYPH_PROGRAM` bytes of program or setting aside more than `MAX_GLYPH_MEMORY`.
     TooComplex,
 }
 
@@ -90,6 +96,12 @@ const MAX_GLYPH_PARTS: u32 = 256;
 /// glyph of more than 65,535 points, so a glyph of many big parts could ask for more memory
 /// than the computer has and end Lodestar. A glyph of 65,535 points needs a few megabytes.
 const MAX_GLYPH_MEMORY: usize = 16 << 20;
+
+/// The most bytes of drawing program drawing one glyph of a CFF font may run, a subroutine
+/// counted each time it is called. Real fonts run a few kilobytes at most. The reader limits only
+/// how deep calls nest, so a glyph whose subroutines each call the next a thousand times could
+/// keep it busy for days.
+const MAX_GLYPH_PROGRAM: usize = 1 << 20;
 
 /// Check a font the way egui will use it: open it, outline every glyph, then lay a line of text
 /// out in egui. The outlines come first, so a glyph too big to draw is refused before egui
@@ -177,12 +189,16 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
         None => DrawSettings::unhinted(size, location),
     };
     let memory = if hinting.is_some() { Hinting::Embedded } else { Hinting::None };
+    let programs = (outlines.format() == Some(OutlineGlyphFormat::Cff)).then(|| CffPrograms::new(font)).flatten();
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
     for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
         budget.check(glyphs)?;
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
+        if programs.as_ref().is_some_and(|p| p.run(id) > MAX_GLYPH_PROGRAM) {
+            return Err(Refused::TooComplex);
+        }
         let mut bounds = ControlBoundsPen::default();
         let drawn = match outlines.get(id) {
             Some(o) if o.draw_memory_size(memory) > MAX_GLYPH_MEMORY => return Err(Refused::TooComplex),
@@ -243,6 +259,80 @@ fn most_parts(font: &skrifa::FontRef) -> u32 {
         }
     }
     most
+}
+
+/// The drawing programs of a CFF font's glyphs, found as the reader finds them.
+struct CffPrograms<'a>(CffFontRef<'a>);
+
+impl<'a> CffPrograms<'a> {
+    fn new(font: &skrifa::FontRef<'a>) -> Option<Self> {
+        let upem = font.head().ok().map(|h| i32::from(h.units_per_em()));
+        let cff2 = || CffFontRef::new_cff2(font.cff2().ok()?.offset_data().as_bytes(), upem).ok();
+        let cff = || CffFontRef::new_cff(font.cff().ok()?.offset_data().as_bytes(), 0, upem).ok();
+        cff2().or_else(cff).map(Self)
+    }
+
+    /// How many bytes of program drawing `glyph` runs, counted up to just past
+    /// `MAX_GLYPH_PROGRAM`: the program is run here without drawing, and stopped there.
+    fn run(&self, glyph: GlyphId) -> usize {
+        let cff = &self.0;
+        let Ok(subfont) = cff.subfont(cff.subfont_index(glyph).unwrap_or(0), &[]) else { return 0 };
+        let subrs = match subfont.subrs_offset() {
+            0 => Index::Empty,
+            at => match cff.data().get(at as usize..).map(|data| Index::new(data, cff.version() == 2)) {
+                Some(Ok(subrs)) => subrs,
+                _ => return 0,
+            },
+        };
+        let Ok(program) = cff.charstrings().get(glyph.to_u32() as usize) else { return 0 };
+        let blend = cff.var_store().and_then(|store| BlendState::new(store.clone(), &[], subfont.vs_index()).ok());
+        let metered = Metered { cff: (cff.data(), cff.charstrings(), cff.global_subrs(), &subrs), run: Cell::new(0) };
+        let _ = metered.enter(program).and_then(|program| cs::evaluate(&metered, blend, program, &mut NoPath));
+        metered.run.get()
+    }
+}
+
+/// A CFF font's lookups for a glyph's program, counting the bytes of program they hand out.
+struct Metered<'a> {
+    cff: (&'a [u8], &'a Index<'a>, &'a Index<'a>, &'a Index<'a>),
+    run: Cell<usize>,
+}
+
+impl Metered<'_> {
+    /// Count `program`; past `MAX_GLYPH_PROGRAM`, an error stops the run.
+    fn enter<'p>(&self, program: &'p [u8]) -> Result<&'p [u8], PsError> {
+        self.run.set(self.run.get() + program.len() + 1);
+        if self.run.get() > MAX_GLYPH_PROGRAM { Err(PsError::CharstringNestingDepthLimitExceeded) } else { Ok(program) }
+    }
+}
+
+impl CharstringContext for Metered<'_> {
+    fn kind(&self) -> CharstringKind {
+        CharstringKind::Type2
+    }
+
+    fn seac_components(&self, base: i32, accent: i32) -> Result<[&[u8]; 2], PsError> {
+        let [base, accent] = self.cff.seac_components(base, accent)?;
+        Ok([self.enter(base)?, self.enter(accent)?])
+    }
+
+    fn global_subr(&self, index: i32) -> Result<&[u8], PsError> {
+        self.enter(self.cff.global_subr(index)?)
+    }
+
+    fn subr(&self, index: i32) -> Result<&[u8], PsError> {
+        self.enter(self.cff.subr(index)?)
+    }
+}
+
+/// Where a metered program's path goes: nowhere.
+struct NoPath;
+
+impl CommandSink for NoPath {
+    fn move_to(&mut self, _: Fixed, _: Fixed) {}
+    fn line_to(&mut self, _: Fixed, _: Fixed) {}
+    fn curve_to(&mut self, _: Fixed, _: Fixed, _: Fixed, _: Fixed, _: Fixed, _: Fixed) {}
+    fn close(&mut self) {}
 }
 
 /// Whether a theme loads one of its font files.

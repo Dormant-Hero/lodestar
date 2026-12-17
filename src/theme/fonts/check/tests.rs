@@ -544,6 +544,103 @@ fn a_glyph_too_big_to_draw_is_refused_before_it_is_drawn() {
     assert!(matches!(check(64), Err(Refused::TooComplex)));
 }
 
+/// A CFF INDEX of `items`.
+fn cff_index(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut index = (items.len() as u16).to_be_bytes().to_vec();
+    if items.is_empty() {
+        return index;
+    }
+    index.push(4);
+    let mut end = 1u32;
+    index.extend(end.to_be_bytes());
+    for item in items {
+        end += item.len() as u32;
+        index.extend(end.to_be_bytes());
+    }
+    index.extend(items.concat());
+    index
+}
+
+/// A CFF DICT entry: `operands`, each as a 32-bit number, then `operator`.
+fn cff_entry(operands: &[usize], operator: u8) -> Vec<u8> {
+    let mut entry: Vec<u8> = operands.iter().flat_map(|&n| [&[29][..], &(n as i32).to_be_bytes()].concat()).collect();
+    entry.push(operator);
+    entry
+}
+
+/// An OpenType font whose glyphs are drawn by the CFF `programs`, which may call the local
+/// subroutines `subrs` and the global ones `global_subrs`.
+fn cff_font(programs: &[Vec<u8>], subrs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
+    let copy = |tag: &[u8; 4]| {
+        let (at, len) = table(titillium, tag);
+        titillium[at..at + len].to_vec()
+    };
+    let n = programs.len() as u16;
+    // The local subroutines start right after the Private DICT, which is one entry long.
+    let private = cff_entry(&[cff_entry(&[0], 19).len()], 19);
+    let before = [vec![1, 0, 4, 4], cff_index(&[b"T".to_vec()])].concat();
+    let after_top = [cff_index(&[]), cff_index(global_subrs)].concat();
+    let top_len = cff_index(&[[cff_entry(&[0], 17), cff_entry(&[0, 0], 18)].concat()]).len();
+    let programs_at = before.len() + top_len + after_top.len();
+    let private_at = programs_at + cff_index(programs).len();
+    let top = [cff_entry(&[programs_at], 17), cff_entry(&[private.len(), private_at], 18)].concat();
+    let cff = [before, cff_index(&[top]), after_top, cff_index(programs), private, cff_index(subrs)].concat();
+    let mut hhea = copy(b"hhea");
+    hhea[34..36].copy_from_slice(&n.to_be_bytes());
+    let maxp = [0x0000_5000u32.to_be_bytes().to_vec(), n.to_be_bytes().to_vec()].concat();
+    sfnt(vec![
+        (*b"CFF ", cff),
+        (*b"cmap", copy(b"cmap")),
+        (*b"head", copy(b"head")),
+        (*b"hhea", hhea),
+        (*b"hmtx", [600u16.to_be_bytes(), [0, 0]].concat().repeat(n.into())),
+        (*b"maxp", maxp),
+    ])
+}
+
+const CALLSUBR: u8 = 10;
+const CALLGSUBR: u8 = 29;
+
+/// A CFF font of one glyph that calls subroutine `levels` with `call`, which calls subroutine
+/// `levels` - 1 `times` times, and so on down to subroutine 0, which returns at once.
+fn cff_calling(call: u8, times: usize, levels: u8) -> Vec<u8> {
+    // Subroutine k is written k + 32: k less the bias of a short list of subroutines (107), then
+    // with 139 added. 11 is return, 14 endchar.
+    let subrs: Vec<_> =
+        (0..=levels).map(|k| [[k + 31, call].repeat(if k == 0 { 0 } else { times }), vec![11]].concat()).collect();
+    let program = vec![levels + 32, call, 14];
+    if call == CALLSUBR { cff_font(&[program], &subrs, &[]) } else { cff_font(&[program], &[], &subrs) }
+}
+
+#[test]
+fn a_cff_glyph_that_runs_too_much_program_is_refused() {
+    for call in [CALLSUBR, CALLGSUBR] {
+        let check = |times, levels| super::font(&FontData::from_owned(cff_calling(call, times, levels)));
+        assert!(check(1000, 1).is_ok());
+        // Subroutine 2 runs subroutine 1, 2 KB, a thousand times: refused once a megabyte has
+        // run. Four levels would run for days.
+        assert!(matches!(check(1000, 2), Err(Refused::TooComplex)));
+        assert!(matches!(check(1000, 4), Err(Refused::TooComplex)));
+    }
+}
+
+#[test]
+fn a_cff_glyph_with_an_accent_runs_the_programs_of_both() {
+    // Glyphs 34 and 35 ('A' and 'B' in the standard character set) draw `lines` lines, 3 bytes
+    // each; glyph 36 draws 'A' with 'B' as its accent.
+    let accented = |lines| {
+        let mut glyphs = vec![vec![14]; 34];
+        // rmoveto 0 0, then rlineto 0 0 `lines` times, then endchar.
+        let letter = [vec![139, 139, 21], [139, 139, 5].repeat(lines), vec![14]].concat();
+        // endchar 0 0 'A' 'B'.
+        glyphs.extend([letter.clone(), letter, vec![139, 139, 65 + 139, 66 + 139, 14]]);
+        super::font(&FontData::from_owned(cff_font(&glyphs, &[], &[])))
+    };
+    assert!(accented(100_000).is_ok());
+    assert!(matches!(accented(200_000), Err(Refused::TooComplex)), "1.2 MB for glyph 36");
+}
+
 #[test]
 fn a_font_with_one_broken_outline_still_loads() {
     let mut font = egui_font();
