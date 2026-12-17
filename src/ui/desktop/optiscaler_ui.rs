@@ -165,7 +165,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut OptiDlg, pal: &Pal, fam:
                 "Tick the anti-cheat box first"
             };
             footer(ui, pal, Buttons::primary("Continue", ready).cancel("Cancel").disabled_hint(why), |ui| {
-                let size = if fetch::cached(&st.paths.cache_dir, &fetch::PINNED).is_some() {
+                let size = if fetch::looks_cached(&st.paths.cache_dir, &fetch::PINNED) {
                     "already downloaded".to_string()
                 } else {
                     format!("{}, downloaded from GitHub", crate::game_files::size_text(fetch::PINNED.size))

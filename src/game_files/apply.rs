@@ -508,7 +508,7 @@ pub fn check(store: &Store) -> Check {
         let same_stats =
             m.file_type().is_file() && m.len() == e.new.size && e.new.mtime == Some((m.mtime(), m.mtime_nsec() as u32));
         let changed = !m.file_type().is_file()
-            || (!same_stats && !e.editable && sha_file(&p).as_deref() != Some(e.new.sha256.as_str()));
+            || (!same_stats && !e.editable && sha_remembered(&p, &m).as_deref() != Some(e.new.sha256.as_str()));
         if changed {
             different.push(e.rel.clone());
         }
@@ -535,6 +535,29 @@ fn temp_of(dest: &Path) -> PathBuf {
 
 pub(super) fn sha_file(p: &Path) -> Option<String> {
     crate::saves::archive::sha_file(p)
+}
+
+/// [`sha_file`], remembered while the file's size, modified time and inode stay the same: the
+/// launch check runs each frame a page shows it, and a file a game update replaced would be
+/// hashed every time. Only for that check; installs and reverts always hash.
+fn sha_remembered(p: &Path, m: &std::fs::Metadata) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Key = (PathBuf, u64, i64, u32, u64);
+    static SEEN: Mutex<Option<HashMap<Key, String>>> = Mutex::new(None);
+    let key = (p.to_path_buf(), m.len(), m.mtime(), m.mtime_nsec() as u32, m.ino());
+    if let Some(sha) = SEEN.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.get(&key).cloned())) {
+        return Some(sha);
+    }
+    let sha = sha_file(p)?;
+    if let Ok(mut s) = SEEN.lock() {
+        let map = s.get_or_insert_with(HashMap::new);
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(key, sha.clone());
+    }
+    Some(sha)
 }
 
 fn stamp_of(p: &Path) -> Option<Stamp> {

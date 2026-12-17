@@ -37,6 +37,12 @@ pub fn cache_dir(cache: &Path) -> PathBuf {
     cache.join("optiscaler")
 }
 
+/// The pinned archive looks downloaded (its size only: cheap enough for a dialog's every
+/// frame). The download step checks its hash before it is used.
+pub fn looks_cached(cache: &Path, pin: &Pinned) -> bool {
+    std::fs::symlink_metadata(cache_dir(cache).join(pin.name)).is_ok_and(|m| m.is_file() && m.len() == pin.size)
+}
+
 /// The pinned archive in the cache, when it is there and whole (checked by hash).
 pub fn cached(cache: &Path, pin: &Pinned) -> Option<PathBuf> {
     let p = cache_dir(cache).join(pin.name);
