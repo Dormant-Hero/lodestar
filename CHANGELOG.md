@@ -16,9 +16,9 @@
   (such as Steam store clips) stay silent, and a theme's own background videos are never heard.
 
 ### Fixes
-- "Now playing" no longer shows a game that isn't running when another copy of Lodestar with a different library
-  (a portable copy, the Flatpak next to the AppImage) starts one of its own games. Each Lodestar now only picks up
-  games started from its own library.
+- Lodestar no longer shows "Now playing" for a game it didn't start. This happened when another copy of Lodestar
+  with a different library (a portable copy, the Flatpak next to the AppImage) started one of its own games; each
+  Lodestar now only picks up games started from its own library.
 
 ## 0.18.15 — 16 December 2026
 
