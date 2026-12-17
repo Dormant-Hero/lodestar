@@ -41,6 +41,8 @@ mod missing_app;
 mod model;
 mod music_app;
 mod names;
+#[allow(dead_code, unused_imports)] // Its first users come in the following commits.
+mod optiscaler;
 mod procfs;
 mod romm;
 mod romm_app;

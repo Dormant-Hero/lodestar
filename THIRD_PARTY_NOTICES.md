@@ -125,13 +125,14 @@ it. Their content belongs to them and their contributors.
 | GameTDB | covers for Wii / GameCube / DS / 3DS games | https://www.gametdb.com |
 | RomM | games on your own RomM server | https://romm.app |
 | Ludusavi Manifest (GitHub) | where games keep their saves, for save backups (MIT, by mtkennerly; compiled from PCGamingWiki, whose content is CC BY-NC-SA 3.0) | https://github.com/mtkennerly/ludusavi-manifest |
+| OptiScaler (GitHub) | its pinned release, downloaded only when you turn OptiScaler on for a game (GPL-3.0, by the OptiScaler team; a separate program, not part of Lodestar, and not made or supported by its team for Lodestar) | https://github.com/optiscaler/OptiScaler |
 
 Game names, console names, store names and logos are trademarks of their owners. Lodestar is
 not affiliated with or endorsed by any of them.
 
 ## Rust libraries built into Lodestar
 
-279 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
+281 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
 offered licences may be used; Lodestar takes the permissive ones (for self_cell: Apache-2.0,
 not GPL-2.0).
 
@@ -385,12 +386,14 @@ not GPL-2.0).
 - **zune-core** 0.5.3 — Copyright (c) zune-image developers — https://github.com/etemesi254/zune-image
 - **zune-jpeg** 0.5.15 — Copyright (c) zune-image developers — https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg
 
-### Apache-2.0 (6)
+### Apache-2.0 (8)
 
 - **gethostname** 1.1.0 — Copyright (c) Sebastian Wiesner — https://codeberg.org/swsnr/gethostname.rs.git
 - **glutin** 0.32.3 — Copyright 2022 Kirill Chibisov — https://github.com/rust-windowing/glutin
 - **glutin_egl_sys** 0.7.1 — Copyright 2022 Kirill Chibisov — https://github.com/rust-windowing/glutin
 - **glutin_glx_sys** 0.6.1 — Copyright 2022 Kirill Chibisov — https://github.com/rust-windowing/glutin
+- **lzma-rust2** 0.26.1 — Copyright (c) the lzma-rust2 developers — https://github.com/hasenbanck/lzma-rust2/
+- **sevenz-rust2** 0.28.0 — Copyright (c) the sevenz-rust2 developers — https://github.com/hasenbanck/sevenz-rust
 - **unicode-general-category** 1.1.0 — Copyright (c) YesLogic Pty. Ltd. — https://github.com/yeslogic/unicode-general-category
 - **winit** 0.30.13 — Copyright (c) The winit contributors, Pierre Krieger — https://github.com/rust-windowing/winit
 
@@ -2374,11 +2377,11 @@ o:jni-sys@0.4.1 o:jni-sys-macros@0.4.1 o:jobserver@0.1.35 o:js-sys@0.3.107 b:khr
 s:kurbo@0.13.1 s:lazy_static@1.5.1 s:libc@0.2.191 s:libloading@0.8.9 o:libm@0.2.16 o:libredox@0.1.25
 s:libsqlite3-sys@0.40.0 s:libudev-sys@0.1.4 s:linebender_resource_handle@0.1.1 s:linux-raw-sys@0.12.1
 s:linux-raw-sys@0.4.15 o:litemap@0.8.3 b:litrs@1.0.1 s:lock_api@0.4.14 s:lock_api@0.5.0 s:log@0.4.35
-s:md-5@0.10.6 s:memchr@2.8.3 s:memmap2@0.9.12 o:memoffset@0.9.1 s:miniz_oxide@0.8.9 s:miniz_oxide@0.9.1
-s:mio@1.2.5 s:moxcms@0.8.1 b:multiversion_no_op@1.0.0 o:naga@30.0.2 o:naga-types@30.0.2 o:ndk@0.9.0
-o:ndk-context@0.1.1 o:ndk-sys@0.6.0+11769913 s:nix@0.31.4 s:nohash-hasher@0.2.0 s:nom@8.0.0 o:num-conv@0.2.2
-s:num-traits@0.2.19 o:num_enum@0.7.6 o:num_enum_derive@0.7.6 o:objc-sys@0.3.5 o:objc2@0.5.3 o:objc2@0.6.5
-o:objc2-app-kit@0.2.2 o:objc2-app-kit@0.3.2 o:objc2-cloud-kit@0.2.2 o:objc2-contacts@0.2.2
+s:lzma-rust2@0.26.1 s:md-5@0.10.6 s:memchr@2.8.3 s:memmap2@0.9.12 o:memoffset@0.9.1 s:miniz_oxide@0.8.9
+s:miniz_oxide@0.9.1 s:mio@1.2.5 s:moxcms@0.8.1 b:multiversion_no_op@1.0.0 o:naga@30.0.2 o:naga-types@30.0.2
+o:ndk@0.9.0 o:ndk-context@0.1.1 o:ndk-sys@0.6.0+11769913 s:nix@0.31.4 s:nohash-hasher@0.2.0 s:nom@8.0.0
+o:num-conv@0.2.2 s:num-traits@0.2.19 o:num_enum@0.7.6 o:num_enum_derive@0.7.6 o:objc-sys@0.3.5 o:objc2@0.5.3
+o:objc2@0.6.5 o:objc2-app-kit@0.2.2 o:objc2-app-kit@0.3.2 o:objc2-cloud-kit@0.2.2 o:objc2-contacts@0.2.2
 o:objc2-core-data@0.2.2 o:objc2-core-foundation@0.3.2 o:objc2-core-graphics@0.3.2 o:objc2-core-image@0.2.2
 o:objc2-core-location@0.2.2 o:objc2-encode@4.1.0 o:objc2-foundation@0.2.2 o:objc2-foundation@0.3.2
 o:objc2-io-kit@0.3.2 o:objc2-io-surface@0.3.2 o:objc2-link-presentation@0.2.2 o:objc2-metal@0.2.2
@@ -2398,43 +2401,44 @@ s:ring@0.17.14 s:roxmltree@0.21.2 o:rsqlite-vfs@0.2.0 s:rusqlite@0.43.0 o:rustc-
 o:rustc_version@0.4.1 s:rustix@0.38.44 s:rustix@1.1.6 s:rustls@0.23.46 s:rustls-pki-types@1.16.0
 s:rustls-webpki@0.103.17 b:rustversion@1.0.23 o:same-file@1.0.6 s:scoped-tls@1.0.1 s:scopeguard@1.2.0
 s:self_cell@1.3.0 o:semver@1.0.28 o:send_wrapper@0.6.0 s:serde@1.0.229 s:serde_core@1.0.229
-b:serde_derive@1.0.229 s:serde_json@1.0.154 b:serde_repr@0.1.21 s:serde_spanned@1.1.3 s:sha2@0.10.9
-b:shlex@2.0.1 s:signal-hook-registry@1.4.8 s:simd-adler32@0.3.10 o:simd_cesu8@1.2.0 s:simdutf8@0.1.5
-s:simplecss@0.2.2 s:siphasher@1.0.4 s:skrifa@0.44.0 s:slab@0.4.12 o:slotmap@1.1.1 s:smallvec@1.16.6
-s:smithay-client-toolkit@0.19.2 s:smithay-client-toolkit@0.20.0 s:smithay-clipboard@0.7.3 s:smol_str@0.2.2
-s:socket2@0.6.5 o:sqlite-wasm-rs@0.6.3 o:stable_deref_trait@1.2.1 s:static_assertions@1.1.0 s:strict-num@0.1.1
-s:subtle@2.6.1 s:svgtypes@0.16.2 s:symphonia@0.5.5 s:symphonia-bundle-flac@0.5.5 s:symphonia-bundle-mp3@0.5.5
-s:symphonia-codec-adpcm@0.5.5 s:symphonia-codec-pcm@0.5.5 s:symphonia-codec-vorbis@0.5.5 s:symphonia-core@0.5.5
-s:symphonia-format-ogg@0.5.5 s:symphonia-format-riff@0.5.5 s:symphonia-metadata@0.5.5
-s:symphonia-utils-xiph@0.5.5 b:syn@2.0.119 s:syn@3.0.10 o:synstructure@0.14.0 o:tempfile@3.27.0
-s:thiserror@1.0.69 s:thiserror@2.0.21 b:thiserror-impl@1.0.69 b:thiserror-impl@2.0.21 o:tiff@0.11.3
-o:time@0.3.55 o:time-core@0.1.9 o:time-macros@0.2.32 s:tiny-skia@0.12.0 s:tiny-skia-path@0.12.0 o:tinystr@0.8.5
-s:tokio@1.54.1 b:tokio-macros@2.7.2 s:toml@1.2.2+spec-1.1.0 s:toml_datetime@1.1.3+spec-1.1.0
-b:toml_edit@0.25.20+spec-1.1.0 s:toml_parser@1.1.6+spec-1.1.0 s:toml_writer@1.2.0+spec-1.1.0 s:tracing@0.1.44
-b:tracing-attributes@0.1.31 s:tracing-core@0.1.36 s:tree_magic_mini@3.2.2 o:type-map@0.5.1 s:typed-path@0.13.0
-s:typenum@1.20.1 o:uds_windows@1.2.1 s:unicode-general-category@1.1.0 s:unicode-ident@1.0.27
-s:unicode-properties@0.1.5 s:unicode-segmentation@1.13.3 o:unicode-width@0.2.3 s:untrusted@0.9.0 s:ureq@3.5.2
-s:ureq-proto@0.7.1 o:url@2.5.9 s:usvg@0.50.0 s:utf8-zero@0.8.1 o:utf8_iter@1.1.0 s:utf8parse@0.2.2
-o:utf_types@1.0.0 s:uuid@1.29.3 b:vcpkg@0.2.15 s:vec_map@0.8.2 s:vello_common@0.2.0 s:vello_cpu@0.2.0
-b:version_check@0.9.5 o:walkdir@2.5.1 o:wasi@0.11.1+wasi-snapshot-preview1 o:wasip2@1.0.4+wasi-0.2.12
-o:wasm-bindgen@0.2.130 o:wasm-bindgen-futures@0.4.80 o:wasm-bindgen-macro@0.2.130
-o:wasm-bindgen-macro-support@0.2.130 o:wasm-bindgen-shared@0.2.130 s:wayland-backend@0.3.17
-s:wayland-client@0.31.15 s:wayland-csd-frame@0.3.0 s:wayland-cursor@0.31.14 s:wayland-protocols@0.32.13
-s:wayland-protocols-experimental@20250721.0.1 s:wayland-protocols-misc@0.3.12 s:wayland-protocols-plasma@0.3.12
-s:wayland-protocols-wlr@0.3.12 b:wayland-scanner@0.31.11 s:wayland-sys@0.31.11 o:web-sys@0.3.107
-s:web-time@1.1.0 s:webpki-roots@1.0.12 s:weezl@0.1.12 o:wgpu@30.0.2 o:wgpu-core@30.0.2
-o:wgpu-core-deps-windows-linux-android@30.0.2 o:wgpu-hal@30.0.2 o:wgpu-naga-bridge@30.0.2 o:wgpu-types@30.0.2
-o:winapi-util@0.1.11 o:windows@0.62.2 o:windows-collections@0.3.2 o:windows-core@0.62.2 o:windows-future@0.3.2
-o:windows-implement@0.60.2 o:windows-interface@0.59.3 o:windows-link@0.2.1 o:windows-numerics@0.3.1
-o:windows-result@0.4.1 o:windows-strings@0.5.1 o:windows-sys@0.52.0 o:windows-sys@0.59.0 o:windows-sys@0.61.2
-o:windows-targets@0.52.6 o:windows-threading@0.2.1 o:windows_aarch64_gnullvm@0.52.6
-o:windows_aarch64_msvc@0.52.6 o:windows_i686_gnu@0.52.6 o:windows_i686_gnullvm@0.52.6
-o:windows_i686_msvc@0.52.6 o:windows_x86_64_gnu@0.52.6 o:windows_x86_64_gnullvm@0.52.6
-o:windows_x86_64_msvc@0.52.6 s:winit@0.30.13 s:winnow@1.0.5 o:wit-bindgen@0.57.1 s:wl-clipboard-rs@0.9.5
-o:writeable@0.6.4 s:x11-dl@2.21.0 s:x11rb@0.13.2 s:x11rb-protocol@0.13.2 s:xcursor@0.3.11 s:xkbcommon-dl@0.4.2
-s:xkeysym@0.2.1 b:xml-rs@0.8.29 s:yaml-rust2@0.13.2 o:yoke@0.8.4 o:yoke-derive@0.8.4 s:zbus@5.19.0
-b:zbus_macros@5.19.0 s:zbus_names@4.3.5 s:zcheapstr@1.4.0 s:zerocopy@0.8.64 o:zerocopy-derive@0.8.64
-o:zerofrom@0.1.8 o:zerofrom-derive@0.1.8 s:zeroize@1.9.2 b:zeroize_derive@1.5.0 o:zerotrie@0.2.5
-o:zerovec@0.11.9 o:zerovec-derive@0.11.7 s:zip@9.9.0 o:zlib-rs@0.6.8 s:zmij@1.0.23 s:zune-core@0.5.3
-s:zune-jpeg@0.5.15 s:zvariant@5.15.1 b:zvariant_derive@5.15.1 s:zvariant_utils@4.2.0
+b:serde_derive@1.0.229 s:serde_json@1.0.154 b:serde_repr@0.1.21 s:serde_spanned@1.1.3 s:sevenz-rust2@0.28.0
+s:sha2@0.10.9 b:shlex@2.0.1 s:signal-hook-registry@1.4.8 s:simd-adler32@0.3.10 o:simd_cesu8@1.2.0
+s:simdutf8@0.1.5 s:simplecss@0.2.2 s:siphasher@1.0.4 s:skrifa@0.44.0 s:slab@0.4.12 o:slotmap@1.1.1
+s:smallvec@1.16.6 s:smithay-client-toolkit@0.19.2 s:smithay-client-toolkit@0.20.0 s:smithay-clipboard@0.7.3
+s:smol_str@0.2.2 s:socket2@0.6.5 o:sqlite-wasm-rs@0.6.3 o:stable_deref_trait@1.2.1 s:static_assertions@1.1.0
+s:strict-num@0.1.1 s:subtle@2.6.1 s:svgtypes@0.16.2 s:symphonia@0.5.5 s:symphonia-bundle-flac@0.5.5
+s:symphonia-bundle-mp3@0.5.5 s:symphonia-codec-adpcm@0.5.5 s:symphonia-codec-pcm@0.5.5
+s:symphonia-codec-vorbis@0.5.5 s:symphonia-core@0.5.5 s:symphonia-format-ogg@0.5.5
+s:symphonia-format-riff@0.5.5 s:symphonia-metadata@0.5.5 s:symphonia-utils-xiph@0.5.5 b:syn@2.0.119
+s:syn@3.0.10 o:synstructure@0.14.0 o:tempfile@3.27.0 s:thiserror@1.0.69 s:thiserror@2.0.21
+b:thiserror-impl@1.0.69 b:thiserror-impl@2.0.21 o:tiff@0.11.3 o:time@0.3.55 o:time-core@0.1.9
+o:time-macros@0.2.32 s:tiny-skia@0.12.0 s:tiny-skia-path@0.12.0 o:tinystr@0.8.5 s:tokio@1.54.1
+b:tokio-macros@2.7.2 s:toml@1.2.2+spec-1.1.0 s:toml_datetime@1.1.3+spec-1.1.0 b:toml_edit@0.25.20+spec-1.1.0
+s:toml_parser@1.1.6+spec-1.1.0 s:toml_writer@1.2.0+spec-1.1.0 s:tracing@0.1.44 b:tracing-attributes@0.1.31
+s:tracing-core@0.1.36 s:tree_magic_mini@3.2.2 o:type-map@0.5.1 s:typed-path@0.13.0 s:typenum@1.20.1
+o:uds_windows@1.2.1 s:unicode-general-category@1.1.0 s:unicode-ident@1.0.27 s:unicode-properties@0.1.5
+s:unicode-segmentation@1.13.3 o:unicode-width@0.2.3 s:untrusted@0.9.0 s:ureq@3.5.2 s:ureq-proto@0.7.1
+o:url@2.5.9 s:usvg@0.50.0 s:utf8-zero@0.8.1 o:utf8_iter@1.1.0 s:utf8parse@0.2.2 o:utf_types@1.0.0 s:uuid@1.29.3
+b:vcpkg@0.2.15 s:vec_map@0.8.2 s:vello_common@0.2.0 s:vello_cpu@0.2.0 b:version_check@0.9.5 o:walkdir@2.5.1
+o:wasi@0.11.1+wasi-snapshot-preview1 o:wasip2@1.0.4+wasi-0.2.12 o:wasm-bindgen@0.2.130
+o:wasm-bindgen-futures@0.4.80 o:wasm-bindgen-macro@0.2.130 o:wasm-bindgen-macro-support@0.2.130
+o:wasm-bindgen-shared@0.2.130 s:wayland-backend@0.3.17 s:wayland-client@0.31.15 s:wayland-csd-frame@0.3.0
+s:wayland-cursor@0.31.14 s:wayland-protocols@0.32.13 s:wayland-protocols-experimental@20250721.0.1
+s:wayland-protocols-misc@0.3.12 s:wayland-protocols-plasma@0.3.12 s:wayland-protocols-wlr@0.3.12
+b:wayland-scanner@0.31.11 s:wayland-sys@0.31.11 o:web-sys@0.3.107 s:web-time@1.1.0 s:webpki-roots@1.0.12
+s:weezl@0.1.12 o:wgpu@30.0.2 o:wgpu-core@30.0.2 o:wgpu-core-deps-windows-linux-android@30.0.2 o:wgpu-hal@30.0.2
+o:wgpu-naga-bridge@30.0.2 o:wgpu-types@30.0.2 o:winapi-util@0.1.11 o:windows@0.62.2 o:windows-collections@0.3.2
+o:windows-core@0.62.2 o:windows-future@0.3.2 o:windows-implement@0.60.2 o:windows-interface@0.59.3
+o:windows-link@0.2.1 o:windows-numerics@0.3.1 o:windows-result@0.4.1 o:windows-strings@0.5.1
+o:windows-sys@0.52.0 o:windows-sys@0.59.0 o:windows-sys@0.61.2 o:windows-targets@0.52.6
+o:windows-threading@0.2.1 o:windows_aarch64_gnullvm@0.52.6 o:windows_aarch64_msvc@0.52.6
+o:windows_i686_gnu@0.52.6 o:windows_i686_gnullvm@0.52.6 o:windows_i686_msvc@0.52.6 o:windows_x86_64_gnu@0.52.6
+o:windows_x86_64_gnullvm@0.52.6 o:windows_x86_64_msvc@0.52.6 s:winit@0.30.13 s:winnow@1.0.5
+o:wit-bindgen@0.57.1 s:wl-clipboard-rs@0.9.5 o:writeable@0.6.4 s:x11-dl@2.21.0 s:x11rb@0.13.2
+s:x11rb-protocol@0.13.2 s:xcursor@0.3.11 s:xkbcommon-dl@0.4.2 s:xkeysym@0.2.1 b:xml-rs@0.8.29
+s:yaml-rust2@0.13.2 o:yoke@0.8.4 o:yoke-derive@0.8.4 s:zbus@5.19.0 b:zbus_macros@5.19.0 s:zbus_names@4.3.5
+s:zcheapstr@1.4.0 s:zerocopy@0.8.64 o:zerocopy-derive@0.8.64 o:zerofrom@0.1.8 o:zerofrom-derive@0.1.8
+s:zeroize@1.9.2 b:zeroize_derive@1.5.0 o:zerotrie@0.2.5 o:zerovec@0.11.9 o:zerovec-derive@0.11.7 s:zip@9.9.0
+o:zlib-rs@0.6.8 s:zmij@1.0.23 s:zune-core@0.5.3 s:zune-jpeg@0.5.15 s:zvariant@5.15.1 b:zvariant_derive@5.15.1
+s:zvariant_utils@4.2.0
 -->
