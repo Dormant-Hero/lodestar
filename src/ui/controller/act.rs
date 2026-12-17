@@ -297,7 +297,12 @@ impl ControllerUi {
                     Menu::new(MenuKind::Power, "Power", Self::power_items(st), now).with_subtitle("This computer"),
                 );
             }
-            Act::SettingsMenu => self.open_settings(st, now),
+            Act::SettingsMenu => {
+                if st.config.save_backups.enabled {
+                    st.count_saves(); // "Backups use …" in General
+                }
+                self.open_settings(st, now)
+            }
             Act::Setting(s) => self.apply_setting(st, s),
             Act::PowerAsk(p) => self.ask_power(st, p, now),
             Act::PowerDo(p) => {
@@ -328,6 +333,12 @@ impl ControllerUi {
                 st.notify("Copied. Paste it in a terminal.");
             }
             Act::Read => {}
+            Act::SaveBackupsMenu(id) => self.open_save_backups(st, id, now),
+            Act::BackUpSaves(id) => st.back_up_saves(&[id]),
+            Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
+            Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
+            Act::BackUpAllSaves => st.back_up_all_saves(),
+            Act::BackUpCategorySaves => self.back_up_category_saves(st),
             // Settings → Input → Combination: its own panel on top (combo.rs).
             Act::PickMenuCombo => self.open_combo_picker(st, now),
             // In-game menu / menu button screen entries live in their own panels (ingame.rs,

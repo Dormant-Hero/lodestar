@@ -151,6 +151,7 @@ impl ControllerUi {
                 Self::autostart_items(st, &mut v);
                 v.push(Item::action("Launchers", Act::LaunchersMenu));
                 v.push(Item::value("Categories", Self::categories_summary(st), Act::CategoriesMenu));
+                Self::saves_settings_items(st, &mut v);
             }
             1 => {
                 v.push(Item::value("Theme", st.controller_theme.file.theme.name.clone(), Act::ThemeMenu));
@@ -607,6 +608,9 @@ impl ControllerUi {
             st.achievements.clear();
         }
         st.save_config();
+        if s == Setting::SaveBackups {
+            st.saves_switched();
+        }
         self.refresh_settings(st);
         self.refresh_quick(st);
     }
@@ -727,6 +731,8 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
         Setting::RandomAsks => c.random_asks = !c.random_asks,
+        Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
+        Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
         Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
         Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
         // Per theme / with the screen list: `apply_setting` does them.

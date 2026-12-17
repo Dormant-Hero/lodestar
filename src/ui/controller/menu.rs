@@ -171,6 +171,18 @@ pub enum Act {
     /// The recording screen: use the take, or record again.
     RecordedComboUse(crate::config::MenuCombo),
     RecordComboAgain,
+    /// The game menu's "Save backups" (saves.rs): its side menu.
+    SaveBackupsMenu(GameId),
+    /// Back up this game's saves now.
+    BackUpSaves(GameId),
+    /// A on one of its backups: ask first (a centred confirm).
+    AskRestoreSaves(GameId, std::path::PathBuf),
+    /// The confirm's Restore.
+    RestoreSaves(GameId, std::path::PathBuf),
+    /// Settings → General: back up every game's saves now.
+    BackUpAllSaves,
+    /// Menu → Library: back up the saves of the category the player is in.
+    BackUpCategorySaves,
 }
 
 /// The controller settings' switches and choices.
@@ -232,6 +244,9 @@ pub enum Setting {
     BlackoutPlaying,
     /// Show each screen's number on it.
     IdentifyScreens,
+    /// Settings → General: save backups on / off, and backing up after playing.
+    SaveBackups,
+    SavesAfterPlay,
 }
 
 #[derive(Clone, Debug)]
@@ -314,6 +329,10 @@ pub enum MenuKind {
     MenuComboRecord,
     /// A place's "Song" (music_place.rs).
     Songs,
+    /// A game's save backups (saves.rs).
+    SaveBackups(GameId),
+    /// "Restore the backup from …?" over them.
+    RestoreSaves(GameId),
 }
 
 pub struct Menu {
@@ -327,6 +346,8 @@ pub struct Menu {
     pub opened: f64,
     /// A centred panel (confirmations, in-game menu) instead of one sliding in from the right.
     pub centred: bool,
+    /// As wide as a menu with tabs: rows with long values (a game's save backups).
+    pub wide: bool,
     /// Tabs under the title (LB / RB or a click switch them; the owner swaps the items).
     pub tabs: Vec<String>,
     pub tab: usize,
@@ -361,6 +382,7 @@ impl Menu {
             sel,
             opened: now,
             centred: false,
+            wide: false,
             tabs: vec![],
             tab: 0,
             hints: None,
@@ -372,6 +394,11 @@ impl Menu {
 
     pub fn centred(mut self) -> Menu {
         self.centred = true;
+        self
+    }
+
+    pub fn wide(mut self) -> Menu {
+        self.wide = true;
         self
     }
 
@@ -450,7 +477,7 @@ impl Menu {
     fn panel_width(&self, screen: Rect, look: &Look) -> f32 {
         let frac = if self.centred {
             0.42
-        } else if self.tabs.is_empty() {
+        } else if self.tabs.is_empty() && !self.wide {
             0.36
         } else {
             0.56

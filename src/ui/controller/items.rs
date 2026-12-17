@@ -56,6 +56,11 @@ impl ControllerUi {
                 v.push(Item::value(format!("Song for {name}"), song.unwrap_or_default(), Act::SongMenu(place, name)));
             }
         }
+        if st.config.save_backups.enabled
+            && let Some((name, _)) = self.saves_category(st)
+        {
+            v.push(Item::value("Back up saves of this category", name, Act::BackUpCategorySaves));
+        }
         let hidden = st.library.games.iter().filter(|g| g.hidden).count();
         if hidden > 0 || self.show_hidden {
             v.push(Item::value(format!("Show hidden games ({hidden})"), on(self.show_hidden), Act::ToggleShowHidden));
@@ -211,6 +216,11 @@ impl ControllerUi {
             _ => "",
         };
         items.push(Item::value("Launch options", lo, Act::LaunchOptions(id)));
+        // Only once save backups are switched on (Settings), and for games whose saves can be
+        // found (not emulated, streamed or cloud games yet).
+        if st.config.save_backups.enabled && crate::saves_app::can_back_up(g) {
+            items.push(Item::value("Save backups", super::saves::menu_value(st, g), Act::SaveBackupsMenu(id)));
+        }
         if self.sorts_a_list() {
             items.push(Item::value("Sort by", self.sort_label(), Act::SortMenu));
         }

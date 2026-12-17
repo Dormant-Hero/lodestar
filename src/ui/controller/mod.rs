@@ -27,6 +27,7 @@ mod osk;
 mod power;
 mod prompt;
 mod random;
+mod saves;
 pub(crate) mod settings;
 mod sounds;
 mod update;
@@ -150,6 +151,8 @@ pub struct ControllerUi {
     hearing: video_sound::Hearing,
     /// Where the player is for the songs chosen per place (music_place.rs).
     music_place: music_place::Settle,
+    /// The save backups' state the menus were last built for (saves.rs).
+    saves_sig: u64,
 }
 
 /// Presses of A right after a launch (a double-tap on Play) must not arm "Quit game".
@@ -278,6 +281,7 @@ impl ControllerUi {
             welcome: Default::default(),
             hearing: Default::default(),
             music_place: Default::default(),
+            saves_sig: 0,
         }
     }
 
@@ -819,10 +823,11 @@ impl ControllerUi {
     }
 
     fn pop_menu(&mut self, st: &mut AppState) {
-        if let Some(m) = self.menus.pop()
-            && m.kind == MenuKind::Themes
-        {
-            self.end_theme_preview(st, false);
+        let Some(m) = self.menus.pop() else { return };
+        match m.kind {
+            MenuKind::Themes => self.end_theme_preview(st, false),
+            MenuKind::SaveBackups(_) => st.close_saves_view(),
+            _ => {}
         }
     }
 
@@ -1194,6 +1199,7 @@ impl ControllerUi {
         }
         self.follow_prompts(st);
         self.refresh_update(st, now);
+        self.refresh_saves(st);
     }
 
     /// The hints switched between the pad's buttons and the keys: the theme menu's line naming
