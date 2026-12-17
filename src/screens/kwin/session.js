@@ -104,8 +104,10 @@ function hold(w, at, tries) {
         settle(w);
     });
 }
+// The game's own windows, its splash screen and its dialogs that belong to no other window (a
+// launcher's profile picker); not its menus, tooltips or a dialog on top of its window.
 function placeable(w) {
-    return w.normalWindow;
+    return w.normalWindow || w.splash || ((w.dialog || w.utility) && !w.transient);
 }
 // Windows not placed yet: those KWin adds from now on, and at the game's first load those
 // already there (a window the player moved isn't moved back when the script is loaded again).

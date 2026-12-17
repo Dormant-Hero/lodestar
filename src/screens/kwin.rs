@@ -301,6 +301,8 @@ mod tests {
         assert!(t.contains("const settleTries = 2;"), "{t}");
         assert!(t.contains("if (Date.now() - s.at > settleMs || s.tries >= settleTries)"), "{t}");
         assert!(t.contains("if (w.pid === me) {\n        return false;"), "never Lodestar's own windows");
+        // Its splash and its dialogs of their own go too.
+        assert!(t.contains("return w.normalWindow || w.splash || ((w.dialog || w.utility) && !w.transient);"));
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
         let none = session_script(&Session { me: 10, ..Default::default() }, &load);
         assert!(none.contains("const gameClass = \"\";") && none.contains("const target = \"\";"), "{none}");
