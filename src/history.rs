@@ -129,6 +129,89 @@ pub fn row_text(s: &Session, now: i64, tz: LocalTime) -> (String, String) {
     (when, crate::model::format_playtime(s.secs))
 }
 
+/// How many days and weeks the Statistics page's chart shows.
+pub const DAYS: usize = 30;
+pub const WEEKS: usize = 12;
+
+/// The local calendar day of `ts`, as days since 1 Jan 1970.
+pub fn day_of(ts: i64, tz: LocalTime) -> i64 {
+    let (y, m, d, ..) = tz(ts);
+    crate::model::days_from_civil(y, m, d)
+}
+
+/// The Monday that starts the week of `day` (weeks run Monday to Sunday).
+pub fn monday_of(day: i64) -> i64 {
+    // 1 Jan 1970 was a Thursday: day 0 is three days after a Monday.
+    day - (day + 3).rem_euclid(7)
+}
+
+/// "16 Dec" for a day number.
+pub fn day_text(day: i64) -> String {
+    let (_, m, d) = crate::model::civil_from_days(day);
+    format!("{d} {}", MONTHS[(m - 1) as usize])
+}
+
+/// "Tue 16 Dec" for a day number.
+pub fn weekday_text(day: i64) -> String {
+    format!("{} {}", WEEKDAYS[(day + 4).rem_euclid(7) as usize], day_text(day))
+}
+
+/// This calendar month's play.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Month {
+    pub secs: u64,
+    pub sessions: usize,
+    pub games: usize,
+}
+
+/// Play time by day and by week, and this month's, of some sessions (the Statistics page's
+/// games). A session counts on the day it started.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlayTime {
+    /// The last [`DAYS`] days, oldest first, today last: (day, seconds).
+    pub days: Vec<(i64, u64)>,
+    /// The last [`WEEKS`] weeks, this week last: (its Monday, seconds).
+    pub weeks: Vec<(i64, u64)>,
+    pub month: Month,
+    /// Sessions counted (any day).
+    pub sessions: usize,
+}
+
+impl PlayTime {
+    pub fn compute<'a>(sessions: impl IntoIterator<Item = &'a Session>, now: i64, tz: LocalTime) -> PlayTime {
+        let today = day_of(now, tz);
+        let first_day = today - (DAYS as i64 - 1);
+        let this_week = monday_of(today);
+        let first_week = this_week - 7 * (WEEKS as i64 - 1);
+        let (year, month, ..) = tz(now);
+        let mut p = PlayTime {
+            days: (first_day..=today).map(|d| (d, 0)).collect(),
+            weeks: (0..WEEKS as i64).map(|w| (first_week + 7 * w, 0)).collect(),
+            ..Default::default()
+        };
+        let mut games = std::collections::HashSet::new();
+        for s in sessions {
+            p.sessions += 1;
+            let (y, m, d, ..) = tz(s.started);
+            let day = crate::model::days_from_civil(y, m, d);
+            if (first_day..=today).contains(&day) {
+                p.days[(day - first_day) as usize].1 += s.secs;
+            }
+            let week = monday_of(day);
+            if (first_week..=this_week).contains(&week) {
+                p.weeks[((week - first_week) / 7) as usize].1 += s.secs;
+            }
+            if (y, m) == (year, month) {
+                p.month.secs += s.secs;
+                p.month.sessions += 1;
+                games.insert(s.game);
+            }
+        }
+        p.month.games = games.len();
+        p
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -190,5 +273,44 @@ mod tests {
         assert_eq!(row_text(&stopped, t, utc).1, "<1m");
         assert_eq!(count_line(&[s], utc), "1 session since 16 Dec 2026");
         assert_eq!(count_line(&[s, stopped], utc), "2 sessions since 16 Dec 2026");
+    }
+    #[test]
+    fn days_and_weeks_read_plainly() {
+        let today = day_of(at(2026, 12, 17, 23, 59), utc);
+        assert_eq!(today, crate::model::days_from_civil(2026, 12, 17));
+        assert_eq!(weekday_text(today), "Thu 17 Dec");
+        assert_eq!(monday_of(today), crate::model::days_from_civil(2026, 12, 14));
+        assert_eq!(monday_of(monday_of(today)), monday_of(today));
+        assert_eq!(day_text(monday_of(today) - 1), "13 Dec");
+    }
+
+    #[test]
+    fn play_time_by_day_week_and_month() {
+        // Thursday 17 Dec 2026, 12:00.
+        let now = at(2026, 12, 17, 12, 0);
+        let sessions = [
+            s(1, at(2026, 12, 17, 9, 0), 3600),
+            s(2, at(2026, 12, 17, 10, 0), 600),
+            // Tuesday this week, late: counts on the day it started.
+            s(1, at(2026, 12, 15, 23, 30), 7200),
+            // Last month, within the 30 days and the 12 weeks.
+            s(3, at(2026, 11, 30, 20, 0), 1800),
+            // Long ago: only in the session count.
+            s(1, at(2025, 12, 17, 20, 0), 99),
+        ];
+        let p = PlayTime::compute(&sessions, now, utc);
+        assert_eq!(p.days.len(), DAYS);
+        assert_eq!(p.days.last(), Some(&(day_of(now, utc), 4200)));
+        assert_eq!(p.days[DAYS - 3].1, 7200);
+        assert_eq!(p.days[DAYS - 18], (crate::model::days_from_civil(2026, 11, 30), 1800));
+        assert_eq!(p.days.iter().map(|d| d.1).sum::<u64>(), 4200 + 7200 + 1800);
+        assert_eq!(p.weeks.len(), WEEKS);
+        let (monday, secs) = *p.weeks.last().unwrap();
+        assert_eq!((day_text(monday), secs), ("14 Dec".to_string(), 4200 + 7200));
+        // 30 Nov 2026 is a Monday: that week's first day.
+        assert_eq!(p.weeks[WEEKS - 3], (crate::model::days_from_civil(2026, 11, 30), 1800));
+        assert_eq!(p.month, Month { secs: 4200 + 7200, sessions: 3, games: 2 });
+        assert_eq!(p.sessions, 5);
+        assert_eq!(PlayTime::compute(&[], now, utc).days.iter().map(|d| d.1).sum::<u64>(), 0);
     }
 }
