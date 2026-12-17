@@ -267,6 +267,8 @@ pub struct AppState {
     pub screens: crate::screens_app::ScreensState,
     /// Save backups (saves_app.rs).
     pub saves: crate::saves_app::SavesState,
+    /// OptiScaler per game (optiscaler_app.rs).
+    pub optiscaler: crate::optiscaler_app::OptiState,
     /// RomM server: sync, test, downloads (romm_app.rs).
     pub romm: crate::romm_app::RommState,
     /// Lodestar's own updates (update_app.rs).
@@ -385,6 +387,7 @@ impl AppState {
             shell: Default::default(),
             screens: Default::default(),
             saves: Default::default(),
+            optiscaler: Default::default(),
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
@@ -468,6 +471,11 @@ impl AppState {
             Some(a) if !a.name.trim().is_empty() => format!("{} ({})", game.display_name(), a.name.trim()),
             _ => game.display_name().to_string(),
         };
+        // OptiScaler's files changed since they were put in place: ask before starting
+        // (screenshot runs too: it starts nothing).
+        if play && !self.opti_launch_gate(id) {
+            return;
+        }
         if self.no_launch {
             log::warn!("screenshot run: not launching {what}");
             self.notify(format!("Launch skipped (screenshot run): {what}"));
@@ -1008,6 +1016,7 @@ impl AppState {
         self.poll_updates();
         self.poll_secrets();
         self.poll_saves();
+        self.poll_optiscaler();
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),

@@ -66,6 +66,8 @@ pub(crate) enum Action {
     CalcSize(GameId),
     /// Right-click → Save backups…: the game's save folders and backups.
     SaveBackups(GameId),
+    /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
+    OptiScaler(GameId),
     /// A sidebar entry's right-click → Back up saves of these games.
     BackUpSaves(Vec<GameId>),
     Settings(settings::Tab),
@@ -301,6 +303,7 @@ impl DesktopUi {
             Action::CreateShortcut(id) => st.create_desktop_shortcut(id),
             Action::CalcSize(id) => st.calc_install_size(id),
             Action::SaveBackups(id) => self.dlg.saves = saves_ui::SavesDlg::open(st, id),
+            Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),
             Action::HideSidebarSection(key) => {
                 st.config.desktop.sidebar.set_section(key, false);

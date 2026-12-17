@@ -254,7 +254,8 @@ impl DesktopUi {
     /// achievements-all (the page's Achievements with Show all open; made-up progress with
     /// LODESTAR_FAKE_ACHIEVEMENTS), settings-achievements[-checking|-signedin|-error],
     /// settings-save-backups[-advanced], save-backups[-confirm][:<game name>] (a game's Save
-    /// backups; -confirm: the restore question for its newest backup),
+    /// backups; -confirm: the restore question for its newest backup), optiscaler[-accept] (a
+    /// game's OptiScaler dialog; -accept: its warning ticked),
     /// theme-creator[:<theme>[:<option>…]] (the theme creator; a built-in theme is copied first),
     /// update (Lodestar's own "What's new in <version>", made up with LODESTAR_FAKE_UPDATE),
     /// update-check (menu → Check for updates…, answered by LODESTAR_FAKE_UPDATE).
@@ -268,6 +269,12 @@ impl DesktopUi {
             self.stats = Some(stats::StatsPage::debug(rest));
         } else if let Some(rest) = what.strip_prefix("save-backups") {
             self.debug_open_saves(st, rest, id);
+        } else if let Some(rest) = what.strip_prefix("optiscaler") {
+            // optiscaler[-accept]: the game's OptiScaler dialog (-accept: the warning ticked).
+            self.dlg.optiscaler = optiscaler_ui::OptiDlg::open(st, id);
+            if let Some(d) = &mut self.dlg.optiscaler {
+                d.debug_accept = rest == "-accept";
+            }
         } else if what == "edit-video" {
             self.actions.push(Action::EditVideo(id));
         } else if let Some(rest) = what.strip_prefix("add-videos") {

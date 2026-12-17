@@ -21,7 +21,6 @@ mod emulation;
 mod exclude;
 mod exclude_app;
 mod fsutil;
-#[allow(dead_code, unused_imports)] // Its first user (OptiScaler) comes in the following commits.
 mod game_files;
 mod game_options;
 mod game_options_app;
@@ -41,8 +40,8 @@ mod missing_app;
 mod model;
 mod music_app;
 mod names;
-#[allow(dead_code, unused_imports)] // Its first users come in the following commits.
 mod optiscaler;
+mod optiscaler_app;
 mod procfs;
 mod romm;
 mod romm_app;
