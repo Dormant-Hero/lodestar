@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.16 — 17 December 2026
 
 ### Desktop and controller mode
 - Press **F11** to switch between desktop mode and controller mode.
