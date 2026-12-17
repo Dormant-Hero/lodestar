@@ -95,6 +95,10 @@ pub fn masker(input: &Input, sys: &System) -> Masker {
     let c = &input.config;
     let mut named: Vec<(String, &str)> = Vec::new();
     named.push((c.achievements.ra_username.clone(), "<ra-user>"));
+    // The RetroAchievements account id, which requests send as `u=` once it is known.
+    if let Some(id) = &c.achievements.ra_ulid {
+        named.push((id.clone(), "<ra-user>"));
+    }
     let url = c.romm.url.trim().trim_end_matches('/');
     if !url.is_empty() {
         named.push((url.to_string(), "<romm-server>"));
@@ -104,11 +108,14 @@ pub fn masker(input: &Input, sys: &System) -> Masker {
         named.push((host.to_string(), "<romm-server>"));
         named.push((host.split(':').next().unwrap_or("").to_string(), "<romm-server>"));
     }
-    // Add-on settings that name an account or a place (an add-on that doesn't mark them secret).
+    // Add-on settings: text the user typed for an add-on (a name, an address, an id) that the
+    // add-on didn't mark secret. Only on / off, numbers and short words stay.
     for values in c.addons.settings.values() {
-        for (k, v) in values {
-            if personal(k) || crate::secrets::looks_like_a_credential(k) {
-                named.push((v.clone(), "<addon-setting>"));
+        for v in values.values() {
+            let v = v.trim();
+            let plain = v.len() < 4 || v.parse::<f64>().is_ok() || matches!(v, "true" | "false");
+            if !plain {
+                named.push((v.to_string(), "<addon-setting>"));
             }
         }
     }
@@ -116,17 +123,18 @@ pub fn masker(input: &Input, sys: &System) -> Masker {
     Masker::new(&input.secrets, input.home.as_deref(), sys.user.as_deref(), sys.host.as_deref(), &named)
 }
 
-/// The whole report, masked.
+/// The whole report: its header, then everything else masked.
 pub fn build(input: &Input, sys: &System, m: &Masker) -> String {
-    let mut out = String::new();
+    let mut head = String::new();
     let made = super::stamp(input.now * 1000, input.offset);
-    let _ = writeln!(out, "Lodestar logs report");
-    let _ = writeln!(out, "====================");
-    let _ = writeln!(out, "Made {} by Lodestar {}.", made.get(..16).unwrap_or(&made), env!("CARGO_PKG_VERSION"));
-    let _ = writeln!(out, "In it: {WHAT_IS_IN_IT}");
-    let _ = writeln!(out, "Left out: {WHAT_IS_LEFT_OUT}");
+    let _ = writeln!(head, "Lodestar logs report");
+    let _ = writeln!(head, "====================");
+    let _ = writeln!(head, "Made {} by Lodestar {}.", made.get(..16).unwrap_or(&made), env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(head, "In it: {WHAT_IS_IN_IT}");
+    let _ = writeln!(head, "Left out: {WHAT_IS_LEFT_OUT}");
     let detailed = if input.config.troubleshooting.detailed_on(input.now) { "on" } else { "off" };
-    let _ = writeln!(out, "Detailed logging: {detailed}.");
+    let _ = writeln!(head, "Detailed logging: {detailed}.");
+    let mut out = String::new();
 
     section(&mut out, "System");
     let mut lines = sys.lines.clone();
@@ -141,7 +149,7 @@ pub fn build(input: &Input, sys: &System, m: &Masker) -> String {
     lib.extend(input.counts.iter().map(|(k, n)| (format!("  {k}"), n.to_string())));
     let addons = if input.addons.is_empty() { "none".to_string() } else { input.addons.join(", ") };
     lib.push(("Add-ons".into(), addons));
-    let emus: Vec<&str> = input.config.emulation.emulators.keys().map(String::as_str).collect();
+    let emus: Vec<String> = input.config.emulation.emulators.keys().map(|k| key_word(k)).collect();
     lib.push(("Emulators set up".into(), if emus.is_empty() { "none".into() } else { emus.join(", ") }));
     table(&mut out, &lib);
 
@@ -195,15 +203,17 @@ pub fn build(input: &Input, sys: &System, m: &Masker) -> String {
             let text = read_lossy(&f);
             let lines: Vec<&str> = text.lines().collect();
             let from = lines.len().saturating_sub(GAME_LINES);
+            // Each line masked before it is cut, so a cut can't leave half a key behind.
+            let shown = |l: &str| cut_line(&m.mask(l)).to_string();
             if from > 0 {
                 // Its first lines say what was started.
                 for l in lines.iter().take(4.min(from)) {
-                    let _ = writeln!(out, "{}", cut_line(l));
+                    let _ = writeln!(out, "{}", shown(l));
                 }
                 let _ = writeln!(out, "(… {from} lines left out)");
             }
             for l in &lines[from..] {
-                let _ = writeln!(out, "{}", cut_line(l));
+                let _ = writeln!(out, "{}", shown(l));
             }
         }
         None => {
@@ -211,7 +221,7 @@ pub fn build(input: &Input, sys: &System, m: &Masker) -> String {
             out.push_str("No game started yet.\n");
         }
     }
-    m.mask(&out)
+    head + &m.mask(&out)
 }
 
 fn section(out: &mut String, title: &str) {
@@ -230,6 +240,7 @@ fn read_lossy(p: &Path) -> String {
 }
 
 fn cut_line(l: &str) -> &str {
+    // (Called on masked lines only.)
     if l.len() <= LINE_MAX {
         return l;
     }

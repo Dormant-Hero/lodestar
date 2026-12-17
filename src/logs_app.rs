@@ -67,6 +67,15 @@ impl AppState {
         let mut secrets: Vec<String> = crate::secrets::in_config(&self.config).into_values().collect();
         secrets.extend(self.config.secrets_in_file.values().values().cloned());
         secrets.extend(self.config.achievements.secrets());
+        // Keys the store holds that this config doesn't (yet): an older log may name them.
+        secrets.extend(self.secrets.held.values().cloned());
+        // Lodestar's own environment, only the values of variables named like credentials: a
+        // game's command line can take them in as `$NAME`, and the log shows it expanded.
+        secrets.extend(
+            std::env::vars()
+                .filter(|(k, v)| v.len() >= 4 && !matches!(k.as_str(), "PWD" | "OLDPWD") && crate::logs::mask::credential_var(k))
+                .map(|(_, v)| v),
+        );
         report::Input {
             config: self.config.clone(),
             secrets,

@@ -44,7 +44,9 @@ fn no_planted_secret_reaches_the_report() {
     c.addons.secrets.entry("example".into()).or_default().insert("api_key".into(), "PlantedAddonKey77".into());
     c.addons.settings.entry("example".into()).or_default().insert("username".into(), "PlantedAddonUser".into());
     c.addons.settings.entry("example".into()).or_default().insert("region".into(), "eu".into());
+    c.addons.settings.entry("example".into()).or_default().insert("server_label".into(), "PlantedAddonLabel".into());
     c.achievements.ra_username = "PlantedRaUser".into();
+    c.achievements.ra_ulid = Some("00003PLANTEDULID0000000000".into());
     c.romm.url = "https://planted-romm.example.net:8443/".into();
     c.scripts.before_start = "export PLANTED_SCRIPT=1".into();
     c.scan.extra_desktop_dirs = vec![PathBuf::from(format!("{HOME}/Games"))];
@@ -69,6 +71,31 @@ fn no_planted_secret_reaches_the_report() {
         "INFO  lodestar::addon: example: user PlantedAddonUser",
         "INFO  lodestar::scan::steam: steam: library of account 1412031950 (userdata/1412031950/config)",
         "INFO  lodestar::ach: profile 76561199372297678 has 3 games",
+        // What the privacy check found getting through, once.
+        "INFO  lodestar::ach: RetroAchievements: https://ra.org/API/x.php?g=1&u=00003PLANTEDULID0000000000&a=1: HTTP 500",
+        "INFO  lodestar::ach: RetroAchievements: https://ra.org/API/x.php?g=1&u=PlantedOldName: HTTP 500",
+        "DEBUG lodestar::x: Request { url: \"x\", password: Some(\"PlantedDebugOption\") }",
+        "DEBUG lodestar::x:   3 | api_key = \"PlantedTomlKey\"",
+        "INFO  lodestar::launch: hl2_linux +connect 1.2.3.4 +password PlantedPlusFlag",
+        "INFO  lodestar::launch: steamcmd +login planted_login PlantedLoginPass +quit",
+        "INFO  lodestar::launch: game --pass=PlantedPass1 -pwd=PlantedPwd1 -pass PlantedPass2",
+        "INFO  lodestar::launch: DB_PASS=PlantedDbPass MYSQL_PWD=PlantedMyPwd SSHPASS=PlantedSsh ROMM_PW=PlantedPw ./x",
+        "INFO  lodestar::launch: setup.exe /password:PlantedSlash /quiet {password:PlantedBrace}",
+        "INFO  lodestar::net: GET https://x.org/a?sessionid=PlantedSession&sig=PlantedSig",
+        "INFO  lodestar::net: got eyJhbGciOiJIUzI1NiJ9.eyJwbGFudGVkIjoxfQ.PlantedJwtSig_x",
+        "INFO  lodestar::launch: game '--password=Planted two words' -x",
+        "INFO  lodestar::launch: game --password=abc#PlantedHash password=p4ss;PlantedSemi",
+        "INFO  lodestar::net: {\"password\":\"ab\\\"PlantedEscaped\"}",
+        "INFO  lodestar::net: Cookie: a=b; session=\"PlantedCookie\"",
+        "INFO  lodestar::net: X-Api-Key:PlantedHeaderKey",
+        "INFO  lodestar::net: redirect https://x.org/login?next=%2Fapi%3Fkey%3DPlantedEncodedKey%26a%3D1",
+        "INFO  lodestar::launch: -epicusername=\"Planted Name\" -epicuserid=PlantedEpicId -epiclocale=en",
+        "INFO  lodestar::steam: user [U:1:1412031950] signed in",
+        "INFO  lodestar::net: GET https://x.org/a?email=planted%40example.org file:%2Fhome%2Fplanteduser%2FGames",
+        "INFO  lodestar::net: {\"path\":\"\\/home\\/planteduser\\/Games\"}",
+        "INFO  lodestar::addon: example: PlantedAddonLabel",
+        "INFO  lodestar::ach: RetroAchievements: signed in as PlantedRaUser",
+        "INFO  lodestar::launch: launch 7 (Desktop): moonlight stream 203.0.113.5 Desktop",
     ] {
         log.push_str(line);
         log.push('\n');
@@ -83,6 +110,7 @@ fn no_planted_secret_reaches_the_report() {
     for (i, line) in text.lines().enumerate() {
         assert!(!line.to_lowercase().contains("planted"), "line {i} leaks: {line}");
         assert!(!line.contains("1412031950") && !line.contains("76561199372297678"), "line {i} leaks: {line}");
+        assert!(!line.contains("00003") && !line.contains("203.0.113.5"), "line {i} leaks: {line}");
     }
     // What should be there, is.
     for want in [
@@ -162,4 +190,32 @@ fn names() {
     assert_eq!(pci_name(ids, 0x1002, 0x1111).unwrap(), "Advanced Micro Devices, Inc. [AMD/ATI]");
     assert_eq!(pci_name(ids, 0x8086, 1), None);
     assert_eq!(os_value("NAME=x\nPRETTY_NAME=\"CachyOS Linux\"\n", "PRETTY_NAME").unwrap(), "CachyOS Linux");
+}
+
+/// A game log line longer than the cut keeps no part of a key the cut would have split.
+#[test]
+fn a_cut_line_keeps_no_half_key() {
+    let key = "abcdef0123456789abcdef0123456789".to_string();
+    let mut c = Config::default();
+    c.metadata.steamgriddb_key = Some(key.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let line = format!("{}{key} tail", "x".repeat(LINE_MAX - 12));
+    std::fs::write(dir.path().join("7-game.log"), format!("# Lodestar: Game\n{line}\n")).unwrap();
+    let mut inp = input(c, dir.path());
+    inp.secrets = vec![key.clone()];
+    let sys = system();
+    let text = build(&inp, &sys, &masker(&inp, &sys));
+    assert!(!text.contains(&key[..8]), "{text}");
+}
+
+/// The header says what is in the file in its own words, whatever the user and host are called.
+#[test]
+fn the_header_is_never_masked() {
+    let mut sys = system();
+    sys.user = Some("names".into());
+    sys.host = Some("computer".into());
+    let dir = tempfile::tempdir().unwrap();
+    let inp = input(Config::default(), dir.path());
+    let text = build(&inp, &sys, &masker(&inp, &sys));
+    assert!(text.contains(WHAT_IS_LEFT_OUT), "{text}");
 }
