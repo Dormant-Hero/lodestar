@@ -431,9 +431,10 @@ fn a_font_slow_to_draw_is_refused() {
 
 #[test]
 fn a_font_slow_for_its_number_of_glyphs_is_refused() {
-    // 100 glyphs that take about 10 ms each to hint, a second in all: egui takes up to a second
-    // to draw one line in it.
-    assert!(matches!(super::font(&FontData::from_owned(slow_to_hint(100))), Err(Refused::TooSlow)));
+    // 200 glyphs that take 4-10 ms each to hint, about two seconds in all: nearly four times the
+    // 0.52 s they are allowed, so a computer up to four times faster still refuses them. egui
+    // would take up to two seconds to draw one line in it.
+    assert!(matches!(super::font(&FontData::from_owned(slow_to_hint(200))), Err(Refused::TooSlow)));
 }
 
 #[test]
