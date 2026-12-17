@@ -326,7 +326,8 @@ struct Metered<'a> {
 }
 
 impl Metered<'_> {
-    /// Count `program`; past `MAX_GLYPH_PROGRAM`, an error stops the run.
+    /// Count `program`; past `MAX_GLYPH_PROGRAM`, an error stops the run. Any error stops it
+    /// and the error is dropped: the count says why the run stopped.
     fn enter<'p>(&self, program: &'p [u8]) -> Result<&'p [u8], PsError> {
         self.run.set(self.run.get() + program.len() + 1);
         if self.run.get() > MAX_GLYPH_PROGRAM { Err(PsError::CharstringNestingDepthLimitExceeded) } else { Ok(program) }
