@@ -260,6 +260,53 @@ fn a_glyph_too_big_to_draw_at_the_tallest_text_is_refused() {
     assert!(matches!(check(8_100), Err(Refused::TooBig(n)) if n < 9.0));
 }
 
+/// A glyph of one contour of `points` points going round the corners of a square `side` units
+/// across, corner to opposite corner, so its outline is about `points` times `side` long.
+fn zigzag(points: u16, side: i16) -> Vec<u8> {
+    let mut glyph = vec![];
+    for word in [1, 0, 0, side, side, points as i16 - 1, 0] {
+        glyph.extend(word.to_be_bytes());
+    }
+    let mut left = points;
+    while left > 0 {
+        let run = left.min(256);
+        // On the curve, x and y as 16-bit steps from the point before, repeated.
+        glyph.extend(if run == 1 { vec![0x01] } else { vec![0x09, (run - 1) as u8] });
+        left -= run;
+    }
+    let corners = [(0, 0), (side, side), (0, side), (side, 0)];
+    let steps = |coordinate: fn((i16, i16)) -> i16| -> Vec<u8> {
+        let mut at = 0;
+        (0..usize::from(points))
+            .flat_map(|i| {
+                let to = coordinate(corners[i % 4]);
+                let step = to - at;
+                at = to;
+                step.to_be_bytes()
+            })
+            .collect()
+    };
+    glyph.extend(steps(|(x, _)| x));
+    glyph.extend(steps(|(_, y)| y));
+    glyph
+}
+
+#[test]
+fn a_glyph_with_an_outline_too_long_to_fill_is_refused() {
+    // The glyph of a character the check's line of text doesn't reach, a zigzag inside one em.
+    let titillium = skrifa::FontRef::new(bundled::data("titillium-web").unwrap()).unwrap();
+    let mut mapped = titillium.charmap().mappings().filter_map(|(c, _)| char::from_u32(c)).filter(|c| !c.is_control());
+    assert!(!mapped.by_ref().take(256).any(|c| c == 'Ň'));
+    let glyph = titillium.charmap().map('Ň').unwrap().to_u32() as usize;
+    let check = |points| {
+        let mut glyphs = vec![vec![]; glyph + 1];
+        glyphs[glyph] = zigzag(points, 1_000);
+        super::font(&FontData::from_owned(truetype(&glyphs)))
+    };
+    assert!(check(1_000).is_ok());
+    assert!(matches!(check(4_000), Err(Refused::TooComplex)));
+}
+
 #[test]
 fn the_check_lays_a_line_out_in_egui() {
     let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");

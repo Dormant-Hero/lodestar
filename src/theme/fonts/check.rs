@@ -12,7 +12,7 @@ use egui::epaint::text::{Fonts, TextOptions};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::pen::ControlBoundsPen;
-use skrifa::outline::{DrawSettings, Hinting, HintingInstance, OutlineGlyphFormat};
+use skrifa::outline::{DrawSettings, Hinting, HintingInstance, OutlineGlyphFormat, OutlinePen};
 use skrifa::raw::TableProvider;
 use skrifa::raw::ps::cff::blend::BlendState;
 use skrifa::raw::ps::cff::{CffFontRef, index::Index};
@@ -55,8 +55,9 @@ pub(super) enum Refused {
     TooSlow,
     /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs, running more than
     /// `MAX_GLYPH_PROGRAM` bytes of program or setting aside more than `MAX_GLYPH_MEMORY`, or
-    /// a CFF glyph's program can't be measured (see `CffPrograms`), or the font has glyphs
-    /// past the number it counts, or its glyphs are variable composites (a `VARC` table).
+    /// its outline is longer than `MAX_GLYPH_OUTLINE`, or a CFF glyph's program can't be
+    /// measured (see `CffPrograms`), or the font has glyphs past the number it counts, or its
+    /// glyphs are variable composites (a `VARC` table).
     TooComplex,
 }
 
@@ -85,6 +86,13 @@ const MAX_GLYPH_SIZE: f32 = 64.0;
 /// biggest glyphs of real fonts, wide Arabic ligatures, cover about 21 times the square of the
 /// size of their text.
 const MAX_GLYPH_PIXELS: f32 = 64.0 * FONT_PX * FONT_PX;
+
+/// The longest a glyph's outline may be, in pixels in text of the tallest size drawn
+/// (`FONT_PX`): 2,048 times that size. egui's time to fill a glyph grows with the length of its
+/// outline, and this takes it about 20 ms at each size it draws the glyph at. The longest
+/// outlines of real fonts, wide Arabic ligatures again, are about 63 times the size of their
+/// text.
+const MAX_GLYPH_OUTLINE: f32 = 2048.0 * FONT_PX;
 
 /// The processor time the check of a font may take besides its glyphs: opening the font,
 /// setting up its hinting and laying out a line of text.
@@ -235,13 +243,13 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
         if programs.as_ref().is_some_and(|p| p.run(id).is_none_or(|run| run > MAX_GLYPH_PROGRAM)) {
             return Err(Refused::TooComplex);
         }
-        let mut bounds = ControlBoundsPen::default();
+        let mut extent = Extent::default();
         let drawn = match outlines.get(id) {
             Some(o) if o.draw_memory_size(memory) > MAX_GLYPH_MEMORY => return Err(Refused::TooComplex),
-            Some(o) => o.draw(settings(), &mut bounds).is_ok(),
+            Some(o) => o.draw(settings(), &mut extent).is_ok(),
             None => false,
         };
-        if let Some(b) = bounds.bounding_box() {
+        if let Some(b) = extent.bounds.bounding_box() {
             let (across, down) = ((b.x_max - b.x_min) / SIZE, (b.y_max - b.y_min) / SIZE);
             let times = across.max(down);
             // A size that isn't a number is refused too.
@@ -250,6 +258,9 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
             {
                 return Err(Refused::TooBig(times));
             }
+        }
+        if !(..=MAX_GLYPH_OUTLINE).contains(&(extent.length / SIZE * FONT_PX)) {
+            return Err(Refused::TooComplex);
         }
         glyphs += 1;
         if !drawn {
@@ -262,6 +273,55 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
         last = now;
     }
     Ok((glyphs, errors))
+}
+
+/// A glyph's outline as egui fills it: the box around it, and its length. A curve is measured
+/// along the lines between its control points, which are never shorter than the curve.
+#[derive(Default)]
+struct Extent {
+    bounds: ControlBoundsPen,
+    start: (f32, f32),
+    at: (f32, f32),
+    length: f32,
+}
+
+impl Extent {
+    fn to(&mut self, x: f32, y: f32) {
+        self.length += (x - self.at.0).hypot(y - self.at.1);
+        self.at = (x, y);
+    }
+}
+
+impl OutlinePen for Extent {
+    fn move_to(&mut self, x: f32, y: f32) {
+        OutlinePen::move_to(&mut self.bounds, x, y);
+        (self.start, self.at) = ((x, y), (x, y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        OutlinePen::line_to(&mut self.bounds, x, y);
+        self.to(x, y);
+    }
+
+    fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+        OutlinePen::quad_to(&mut self.bounds, cx0, cy0, x, y);
+        self.to(cx0, cy0);
+        self.to(x, y);
+    }
+
+    fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+        OutlinePen::curve_to(&mut self.bounds, cx0, cy0, cx1, cy1, x, y);
+        self.to(cx0, cy0);
+        self.to(cx1, cy1);
+        self.to(x, y);
+    }
+
+    /// egui fills each contour as if closed by a line back to its start.
+    fn close(&mut self) {
+        OutlinePen::close(&mut self.bounds);
+        let (x, y) = self.start;
+        self.to(x, y);
+    }
 }
 
 /// The most glyphs drawing any one of the font's `count` glyphs reads, if it is a TrueType font
