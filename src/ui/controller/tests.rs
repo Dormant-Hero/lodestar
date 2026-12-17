@@ -1766,6 +1766,47 @@ fn choosing_the_screens_to_black_out_in_controller_mode() {
     assert_eq!(crate::config::Config::load(&st.paths).screens.blackout_screens.len(), 2);
 }
 
+/// A screen plugged in while Settings is open: the rows are rebuilt, so A on a row changes the
+/// screen it names, not the one now at its place in the list.
+#[test]
+fn the_screen_rows_follow_a_screen_plugged_in_while_settings_is_open() {
+    use crate::screens::Screen;
+    use crate::ui::controller::menu::{MenuKind, Setting};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    st.screens.available = true;
+    let screen = |o: &str, n: u32| Screen {
+        output: o.to_string(),
+        id: Some(format!("ID {o}")),
+        number: n,
+        index: Some(n as usize - 1),
+        ..Default::default()
+    };
+    st.screens.list = vec![screen("DP-2", 1), screen("HDMI-A-1", 2)];
+    st.config.screens.blackout_controller = true;
+    st.config.screens.set_blackout_chosen(true, &st.screens.list);
+    ui.open_settings(&st, 0.0);
+    ui.follow_screens(&st);
+    let act_of = |ui: &ControllerUi, label: &str| {
+        let m = ui.menus.iter().rev().find(|m| m.kind == MenuKind::Settings).unwrap();
+        m.items.iter().find(|i| i.label == label).and_then(|i| i.act.clone())
+    };
+    assert_eq!(act_of(&ui, "2 · HDMI-A-1"), Some(Act::Setting(Setting::BlackoutScreen(1))));
+    // DP-3 comes in as KDE's number 2; HDMI-A-1 becomes 3.
+    st.screens.list = vec![screen("DP-2", 1), screen("DP-3", 2), screen("HDMI-A-1", 3)];
+    ui.follow_screens(&st);
+    let Some(Act::Setting(Setting::BlackoutScreen(i))) = act_of(&ui, "3 · HDMI-A-1") else { panic!("no row") };
+    assert_eq!(i, 2);
+    ui.menu_act(&mut st, Act::Setting(Setting::BlackoutScreen(i)), 0.0);
+    let rows = st.config.screens.blackout_rows(&st.screens.list);
+    assert_eq!(
+        rows.iter().map(|r| r.ticked).collect::<Vec<_>>(),
+        [true, false, false],
+        "HDMI-A-1 unticked, DP-3 never ticked"
+    );
+}
+
 fn saves_setup() -> (tempfile::TempDir, AppState, ControllerUi) {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());

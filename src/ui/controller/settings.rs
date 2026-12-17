@@ -556,6 +556,18 @@ impl ControllerUi {
         }
     }
 
+    /// Per frame: Settings' screen rows follow a screen plugged in or out, so A on a "Screens to
+    /// black out" row (which names its row by number) always changes the screen it shows.
+    pub(super) fn follow_screens(&mut self, st: &AppState) {
+        let list = &st.screens.list;
+        let seen = &self.screens_seen;
+        if seen.len() == list.len() && seen.iter().zip(list).all(|((o, id), s)| *o == s.output && *id == s.id) {
+            return;
+        }
+        self.screens_seen = list.iter().map(|s| (s.output.clone(), s.id.clone())).collect();
+        self.refresh_settings(st);
+    }
+
     /// LB / RB or a click on a tab.
     pub(super) fn settings_tab(&mut self, st: &AppState, tab: usize) {
         if let Some(m) = self.menus.last_mut().filter(|m| m.kind == MenuKind::Settings) {
