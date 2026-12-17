@@ -221,6 +221,9 @@ impl ControllerUi {
         if st.config.save_backups.enabled && crate::saves_app::can_back_up(g) {
             items.push(Item::value("Save backups", super::saves::menu_value(st, g), Act::SaveBackupsMenu(id)));
         }
+        if crate::optiscaler_app::can_offer(g) {
+            items.push(Item::value("OptiScaler", super::optiscaler::menu_value(st, id), Act::OptiScalerMenu(id)));
+        }
         if self.sorts_a_list() {
             items.push(Item::value("Sort by", self.sort_label(), Act::SortMenu));
         }
