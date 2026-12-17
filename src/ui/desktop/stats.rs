@@ -723,7 +723,8 @@ mod tests {
             key
         }
         assert_eq!(ui.stats_numbers(&st).play.sessions, 0);
-        marked(&mut ui);
+        let today = crate::history::day_of(crate::model::now_unix(), crate::history::local);
+        assert_eq!(marked(&mut ui).5, today);
         assert_eq!(ui.stats_numbers(&st).play.sessions, 99, "kept");
         marked(&mut ui).5 -= 1;
         assert_eq!(ui.stats_numbers(&st).play.sessions, 0, "yesterday's numbers");
