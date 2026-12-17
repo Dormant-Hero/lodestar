@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.17 — 17 December 2026
 
 ### Screens (KDE Plasma)
 - A new **Display** page in Settings chooses the screen Lodestar opens on, separately for desktop mode and

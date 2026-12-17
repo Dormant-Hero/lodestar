@@ -80,6 +80,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.17" date="2026-12-17" type="stable">
+      <description>
+        <p>On KDE Plasma 6, a new Display page chooses the screen Lodestar and your games open on, and can black out
+          the other screens in controller mode and while playing (both off until you choose). You can pick a song
+          for a game, a category or everywhere. Controller mode's music now carries on where it was after you switch
+          to another window and back.</p>
+      </description>
+    </release>
     <release version="0.18.16" date="2026-12-17" type="stable">
       <description>
         <p>Press F11 to switch between desktop mode and controller mode. A game's video can play with its own sound
