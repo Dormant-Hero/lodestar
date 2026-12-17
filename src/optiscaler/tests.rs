@@ -362,3 +362,25 @@ fn other_games_folders_in_use_are_listed() {
     assert_eq!(targets_in_use(&data, 25), [std::fs::canonicalize(&bin).unwrap()]);
     assert!(targets_in_use(&data, 24).is_empty());
 }
+
+#[test]
+fn nothing_changes_while_a_program_uses_the_games_folder() {
+    // The game started from Steam or a desktop shortcut: Lodestar didn't launch it, but its
+    // files are open.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, bin, data) = turned_on(dir.path(), 26);
+    let mut game = std::process::Command::new("sleep")
+        .arg("30")
+        .stdin(std::fs::File::open(bin.join("FakeGame-Win64-Shipping.exe")).unwrap())
+        .spawn()
+        .unwrap();
+    assert_eq!(folder_in_use(Path::new("/proc"), &bin).map(|(pid, _)| pid), Some(game.id() as i32));
+    let e = turn_off(&data, 26).unwrap_err();
+    assert!(e.contains("is using the game's folder"), "{e}");
+    assert!(bin.join("dxgi.dll").exists() && store(&data, 26).journal_path().exists(), "nothing changed");
+    game.kill().unwrap();
+    game.wait().unwrap();
+    assert_eq!(folder_in_use(Path::new("/proc"), &bin), None);
+    assert!(turn_off(&data, 26).unwrap().settled());
+    assert!(!bin.join("dxgi.dll").exists());
+}

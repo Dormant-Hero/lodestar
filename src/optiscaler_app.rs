@@ -236,7 +236,7 @@ impl AppState {
             } else {
                 format!("OptiScaler is busy with {}. Try again when that is done.", crate::ui::game_name(self, other))
             }
-        } else if writes && self.running_game() == Some(id) {
+        } else if writes && self.launcher.active_games().contains(&id) {
             format!(
                 "Close {} first: Lodestar doesn't change a game's files while it runs.",
                 crate::ui::game_name(self, id)
@@ -484,6 +484,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(tmp.path());
         st.launcher.pretend_running(5);
+        // Another game started after it ("Allow several"): 5 still runs.
+        st.launcher.pretend_running(6);
         st.optiscaler.prepared = Some((5, Err("not needed".into())));
         st.opti_turn_off(5);
         refused(&st, 5, "Close");

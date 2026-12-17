@@ -296,9 +296,56 @@ pub fn install(data: &Path, id: GameId, p: &Prepared, version: &str, cancel: &At
         meta,
         expect: Some(&p.preview),
     };
+    not_in_use(&p.target)?;
     let r = game_files::install(&store(data, id), &req, cancel, &game_files::Faults::default());
     refresh(data, id);
     r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// Refuses when a program has a file of `folder` open or loaded: the game started outside
+/// Lodestar (from Steam, a desktop shortcut, or while another game runs), whose files must not
+/// change under it.
+fn not_in_use(folder: &Path) -> Result<(), String> {
+    match folder_in_use(Path::new("/proc"), folder) {
+        Some((pid, name)) => Err(format!(
+            "{name} (process {pid}) is using the game's folder, so nothing was changed. Close the game first."
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The first process (pid, program name) with a file in `folder` open (`fd/`) or mapped
+/// (`maps`: Wine loads the game's .exe and DLLs that way). Other users' processes can't be read
+/// and are left out; so is Lodestar itself.
+pub fn folder_in_use(proc_root: &Path, folder: &Path) -> Option<(i32, String)> {
+    let folder = std::fs::canonicalize(folder).ok()?;
+    let me = std::process::id() as i32;
+    let inside = |p: &Path| p.starts_with(&folder);
+    for ent in std::fs::read_dir(proc_root).ok()?.flatten() {
+        let Some(pid) = ent.file_name().to_str().and_then(|s| s.parse::<i32>().ok()) else { continue };
+        if pid == me {
+            continue;
+        }
+        let dir = ent.path();
+        let open = std::fs::read_dir(dir.join("fd"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| inside(&t)));
+        let mapped = || {
+            std::fs::read_to_string(dir.join("maps")).is_ok_and(|maps| {
+                maps.lines().any(|l| {
+                    // address perms offset dev inode path: the path is everything from the first '/'.
+                    l.find(" /").is_some_and(|i| inside(Path::new(l[i + 1..].trim_end_matches(" (deleted)"))))
+                })
+            })
+        };
+        if open || mapped() {
+            let name = std::fs::read_to_string(dir.join("comm")).map(|s| s.trim().to_string()).unwrap_or_default();
+            return Some((pid, name));
+        }
+    }
+    None
 }
 
 // ---- turning it off --------------------------------------------------------------------------
@@ -308,6 +355,7 @@ pub fn install(data: &Path, id: GameId, p: &Prepared, version: &str, cancel: &At
 pub fn turn_off(data: &Path, id: GameId) -> Result<Reverted, String> {
     let st = store(data, id);
     if let Ok(Some(j)) = st.journal() {
+        not_in_use(&j.target)?;
         let ini = j.target.join("OptiScaler.ini");
         if j.entries.iter().any(|e| e.editable && e.rel == Path::new("OptiScaler.ini"))
             && let Ok(m) = std::fs::symlink_metadata(&ini)
