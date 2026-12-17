@@ -1,5 +1,11 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Fixes
+- Updating Lodestar right after starting it no longer fails the first time with "Couldn't make the update
+  executable".
+
 ## 0.18.17 — 17 December 2026
 
 ### Screens (KDE Plasma)
