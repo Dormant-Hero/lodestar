@@ -32,11 +32,33 @@ pub fn bus_name(pid: u32) -> String {
 /// window's process at once).
 const FRESH: Duration = Duration::from_millis(50);
 
+/// The running game, as the answers need it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Game {
+    pub id: GameId,
+    /// Its Steam app id (Steam's reaper runs it).
+    pub steam_appid: Option<u32>,
+    /// A cloud game: the browser Lodestar starts is the game, not a page the game opened.
+    pub in_browser: bool,
+}
+
+impl Game {
+    /// The processes whose windows are this game's (`launch::game_pids`).
+    fn window_pids(&self, proc_root: &std::path::Path) -> Vec<u32> {
+        use crate::launch::game_pids;
+        if self.in_browser {
+            game_pids::game_pids(proc_root, self.id, self.steam_appid)
+        } else {
+            game_pids::window_pids(proc_root, self.id, self.steam_appid)
+        }
+    }
+}
+
 /// What the answers are given from. The UI thread sets the game; the answers fill the rest.
 #[derive(Debug, Default)]
 pub struct Shared {
-    /// The running game and its Steam app id, while the session script may ask.
-    game: Option<(GameId, Option<u32>)>,
+    /// The running game, while the session script may ask.
+    game: Option<Game>,
     /// Its windows' processes as last looked up, and when.
     looked: Option<(Instant, Vec<u32>)>,
     /// The game's windows being held to their screen: KWin's id for each, since when, and how
@@ -48,7 +70,7 @@ pub type Handle = Arc<Mutex<Shared>>;
 
 impl Shared {
     /// The running game (None: none); a new one starts with nothing known.
-    pub fn set_game(&mut self, game: Option<(GameId, Option<u32>)>) {
+    pub fn set_game(&mut self, game: Option<Game>) {
         if self.game != game {
             *self = Shared { game, ..Default::default() };
         }
@@ -83,11 +105,11 @@ struct Answers {
 
 #[zbus::interface(name = "io.github.Dormant_Hero.Lodestar.Screens")]
 impl Answers {
-    /// Whether process `pid` is the running game's, a browser it started left out
-    /// (`launch::game_pids::window_pids`).
+    /// Whether process `pid` is the running game's, a browser it started left out unless the
+    /// game plays in a browser ([`Game::window_pids`]).
     fn is_game(&self, pid: &str) -> bool {
         let Ok(pid) = pid.trim().parse::<f64>().map(|p| p as u32) else { return false };
-        let Some((id, appid)) = self.shared.lock().game else { return false };
+        let Some(game) = self.shared.lock().game else { return false };
         if let Some((at, pids)) = &self.shared.lock().looked {
             if pids.contains(&pid) {
                 return true;
@@ -96,10 +118,10 @@ impl Answers {
                 return false;
             }
         }
-        let pids = crate::launch::game_pids::window_pids(&self.proc_root, id, appid);
+        let pids = game.window_pids(&self.proc_root);
         let yes = pids.contains(&pid);
         let mut s = self.shared.lock();
-        if s.game == Some((id, appid)) {
+        if s.game == Some(game) {
             s.looked = Some((Instant::now(), pids));
         }
         yes
@@ -148,10 +170,47 @@ impl Feed {
 mod tests {
     use super::*;
 
+    fn game(id: GameId) -> Game {
+        Game { id, steam_appid: None, in_browser: false }
+    }
+
+    #[test]
+    fn a_cloud_games_browser_is_the_game() {
+        use crate::procfs::fake::{self, P};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        const F: i32 = 4_500_000;
+        let tag = format!("{}={}-7-1700000000000000000", crate::launch::track::TAG_VAR, F + 99);
+        fake::boot(root, 1_700_000_000);
+        // Lodestar starts the browser itself, straight or through Flatpak.
+        fake::add(
+            root,
+            P::new(F + 1, 10, &["/usr/bin/google-chrome-stable", "--app=https://play.geforcenow.com"]).env(&[&tag]),
+        );
+        fake::add(
+            root,
+            P::new(F + 2, 11, &["/opt/google/chrome/chrome", "--type=renderer"]).parent(F + 1, F + 1, F + 1),
+        );
+        fake::add(root, P::new(F + 3, 12, &["/usr/bin/flatpak", "run", "com.microsoft.Edge"]).env(&[&tag]));
+        fake::add(
+            root,
+            P::new(F + 4, 13, &["/app/extra/microsoft-edge", "--app=https://xbox.com/play"]).parent(
+                F + 3,
+                F + 3,
+                F + 3,
+            ),
+        );
+        let mut cloud = Game { in_browser: true, ..game(7) }.window_pids(root);
+        cloud.sort();
+        assert_eq!(cloud, (1..=4).map(|i| (F + i) as u32).collect::<Vec<_>>());
+        // The same processes for a game that isn't a cloud game: browsers it opened, left out.
+        assert_eq!(game(7).window_pids(root), vec![(F + 3) as u32]);
+    }
+
     #[test]
     fn the_windows_held_are_kept_for_their_time_only() {
         let mut s = Shared::default();
-        s.set_game(Some((7, None)));
+        s.set_game(Some(game(7)));
         let t = Instant::now();
         s.settling.insert("{a}".into(), (t, 1));
         s.settling.insert("{b}".into(), (t + Duration::from_secs(4), 0));
@@ -159,7 +218,7 @@ mod tests {
         assert_eq!(s.settling(at), [("{a}".to_string(), 4000, 1), ("{b}".to_string(), 8000, 0)]);
         assert_eq!(s.settling(t + Duration::from_secs(12)), [("{b}".to_string(), 2000, 0)]);
         // Another game: nothing known.
-        s.set_game(Some((8, None)));
+        s.set_game(Some(game(8)));
         assert!(s.settling(t).is_empty() && s.known().is_empty());
     }
 
@@ -189,7 +248,7 @@ mod tests {
         let is_game = |pid: &str| -> bool { proxy.call("IsGame", &(pid,)).unwrap() };
         // No game running: nothing is.
         assert!(!is_game(&(F + 1).to_string()));
-        shared.lock().set_game(Some((7, None)));
+        shared.lock().set_game(Some(game(7)));
         assert!(is_game(&(F + 2).to_string()), "a child of the tagged launcher");
         // As a script's number may come (a double): still the same process.
         assert!(is_game(&format!("{}.0", F + 1)));

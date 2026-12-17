@@ -105,6 +105,8 @@ pub const FOCUS_GRACE: Duration = Duration::from_millis(300);
 struct GameRun {
     id: GameId,
     steam_appid: Option<u32>,
+    /// A cloud game: the browser is the game.
+    in_browser: bool,
     /// The screen its windows go to (None: Automatic, not connected, or the user's own
     /// gamescope picks it). Fixed when Play is pressed, never taken from the screen in front or
     /// under the mouse later.
@@ -375,7 +377,8 @@ impl AppState {
         let steam_appid = (g.source == crate::model::Source::Steam).then(|| g.source_id.parse().ok()).flatten();
         log::info!("screens: game {id} opens on {}", output.as_deref().unwrap_or("its own choice of screen"));
         let here_pending = output.is_some() && eff.screen == crate::game_options::GameScreen::Lodestar;
-        self.screens.game = Some(GameRun { id, steam_appid, output, here_pending });
+        let in_browser = g.is_cloud();
+        self.screens.game = Some(GameRun { id, steam_appid, in_browser, output, here_pending });
         // Lodestar's screen read afresh on the next pass ("Same screen as Lodestar").
         self.screens.looked = None;
         self.screens.renew_covers = true;
@@ -397,7 +400,11 @@ impl AppState {
             controller,
             s.game.is_some(),
         );
-        s.feed.lock().set_game(s.game.as_ref().map(|g| (g.id, g.steam_appid)));
+        s.feed.lock().set_game(s.game.as_ref().map(|g| screens::feed::Game {
+            id: g.id,
+            steam_appid: g.steam_appid,
+            in_browser: g.in_browser,
+        }));
         let want = wanted_session(s.game.as_ref(), std::process::id(), covers);
         if s.sent == want {
             return;
@@ -502,6 +509,7 @@ mod tests {
         let run = |output: Option<&str>, appid| GameRun {
             id: 7,
             steam_appid: appid,
+            in_browser: false,
             output: output.map(Into::into),
             here_pending: false,
         };
@@ -599,7 +607,8 @@ mod tests {
 
     #[test]
     fn same_screen_as_lodestar_is_the_screen_at_play() {
-        let mut g = GameRun { id: 7, steam_appid: None, output: Some("DP-2".into()), here_pending: true };
+        let mut g =
+            GameRun { id: 7, steam_appid: None, in_browser: false, output: Some("DP-2".into()), here_pending: true };
         // Read again on the pass after Play: Lodestar's window is on DP-3 now.
         g.take_launch_screen(Some("DP-3"));
         assert_eq!(g.output.as_deref(), Some("DP-3"));
@@ -671,7 +680,13 @@ mod tests {
         st.screens.here = Some("DP-2".into());
         st.config.screens.blackout_playing = true;
         let s = &mut st.screens;
-        s.game = Some(GameRun { id: 7, steam_appid: None, output: Some("HDMI-A-1".into()), here_pending: false });
+        s.game = Some(GameRun {
+            id: 7,
+            steam_appid: None,
+            in_browser: false,
+            output: Some("HDMI-A-1".into()),
+            here_pending: false,
+        });
         s.worker = screens::session::Worker::start_with(|_| Some("s".into()), |_| {}, || {});
         let n = s.worker.as_mut().unwrap().set(Some("rules".into()));
         s.rules_from = Some(n);
