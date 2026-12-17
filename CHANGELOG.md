@@ -1,5 +1,11 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Fixes
+- Settings → Display no longer lists each screen twice on some setups, and the screens are numbered as in
+  KDE's Display Configuration again.
+
 ## 0.18.17 — 17 December 2026
 
 ### Screens (KDE Plasma)
