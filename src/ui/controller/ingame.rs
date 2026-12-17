@@ -227,6 +227,7 @@ impl ControllerUi {
         self.close_osk(st);
         self.viewer = None;
         self.achievements = None;
+        self.history = None;
         if self.sys.mixer.is_none() {
             self.sys.mixer = Some(if st.no_launch { None } else { sys::mixer(super::power::has_tool) });
         }
@@ -495,6 +496,7 @@ impl ControllerUi {
                 && self.osk.is_none()
                 && self.viewer.is_none()
                 && self.achievements.is_none()
+                && self.history.is_none()
                 && let Some(id) = crate::ui::launching::running(st)
             {
                 self.open_ingame(st, id, now);

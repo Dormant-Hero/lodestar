@@ -729,7 +729,7 @@ fn wrapped(
 const BLURRED: BlurredBackdrop = BlurredBackdrop { alpha: 0.3, ..super::details::BLURRED };
 
 /// The page behind the list: the game's artwork blurred and darkened, as on its page.
-fn paint_backdrop(p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game) {
+pub(super) fn paint_backdrop(p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game) {
     p.rect_filled(screen, 0.0, look.bg);
     if !look.hide_blurred
         && let Some(src) = super::details::blurred_source(game)
@@ -747,7 +747,7 @@ fn paint_backdrop(p: &egui::Painter, screen: Rect, look: &Look, images: &mut Ima
 }
 
 /// Move `v` towards `target` (frame-rate independent); `moving` when it isn't there yet.
-fn glide(v: &mut f32, target: f32, dt: f32, rate: f32, close: f32, moving: &mut bool) {
+pub(super) fn glide(v: &mut f32, target: f32, dt: f32, rate: f32, close: f32, moving: &mut bool) {
     let d = target - *v;
     if d.abs() <= close {
         *v = target;
