@@ -11,7 +11,7 @@ use egui::epaint::text::{Fonts, TextOptions};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use skrifa::instance::{LocationRef, Size};
 use skrifa::outline::pen::ControlBoundsPen;
-use skrifa::outline::{DrawSettings, HintingInstance};
+use skrifa::outline::{DrawSettings, Hinting, HintingInstance};
 use skrifa::raw::TableProvider;
 use skrifa::{GlyphId, MetadataProvider};
 use std::collections::{HashMap, HashSet};
@@ -44,6 +44,8 @@ pub(super) enum Refused {
     Panicked,
     /// Checking it took longer than its `Budget`.
     TooSlow,
+    /// Drawing a glyph means setting aside more than `MAX_GLYPH_MEMORY`.
+    TooComplex,
 }
 
 impl fmt::Display for Refused {
@@ -53,6 +55,7 @@ impl fmt::Display for Refused {
             Refused::TooBig(n) => write!(f, "a glyph is {n:.0} times the size of its text"),
             Refused::Panicked => f.write_str("reading it crashed"),
             Refused::TooSlow => f.write_str("it takes too long to draw"),
+            Refused::TooComplex => f.write_str("a glyph is too complex to draw"),
         }
     }
 }
@@ -74,6 +77,11 @@ const CHECK_TIME: Duration = Duration::from_millis(500);
 /// slower still checks them. A font slower than that is as slow for egui to draw, and the theme
 /// fonts after it wait for it.
 const GLYPH_TIME: Duration = Duration::from_micros(100);
+
+/// The most memory drawing one glyph may take. The reader sets it aside before it refuses a
+/// glyph of more than 65,535 points, so a glyph of many big parts could ask for more memory
+/// than the computer has and end Lodestar. A glyph of 65,535 points needs a few megabytes.
+const MAX_GLYPH_MEMORY: usize = 16 << 20;
 
 /// Check a font the way egui will use it: open it, outline every glyph, then lay a line of text
 /// out in egui. The outlines come first, so a glyph too big to draw is refused before egui
@@ -157,6 +165,7 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
         Some(h) => DrawSettings::hinted(h, false),
         None => DrawSettings::unhinted(size, location),
     };
+    let memory = if hinting.is_some() { Hinting::Embedded } else { Hinting::None };
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
     for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
@@ -164,7 +173,11 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
         let mut bounds = ControlBoundsPen::default();
-        let drawn = outlines.get(id).is_some_and(|o| o.draw(settings(), &mut bounds).is_ok());
+        let drawn = match outlines.get(id) {
+            Some(o) if o.draw_memory_size(memory) > MAX_GLYPH_MEMORY => return Err(Refused::TooComplex),
+            Some(o) => o.draw(settings(), &mut bounds).is_ok(),
+            None => false,
+        };
         if let Some(b) = bounds.bounding_box() {
             let times = (b.x_max - b.x_min).max(b.y_max - b.y_min) / SIZE;
             // A size that isn't a number is refused too.

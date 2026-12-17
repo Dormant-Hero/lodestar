@@ -408,6 +408,43 @@ fn slow_to_hint(n: u16) -> Vec<u8> {
     truetype(&vec![hinted_triangle(0); n.into()])
 }
 
+/// A glyph of one contour of `points` points, all at the origin.
+fn dot(points: u16) -> Vec<u8> {
+    let mut glyph = vec![];
+    for word in [1, 0, 0, 0, 0, points - 1, 0] {
+        glyph.extend(word.to_be_bytes());
+    }
+    let mut left = points;
+    while left > 0 {
+        let run = left.min(256);
+        // On the curve, x and y the same as the point before, repeated.
+        glyph.extend(if run == 1 { vec![0x31] } else { vec![0x39, (run - 1) as u8] });
+        left -= run;
+    }
+    glyph
+}
+
+/// A glyph made of glyph `part` used `times` times.
+fn made_of(part: u16, times: u16) -> Vec<u8> {
+    let mut glyph = vec![];
+    for word in [-1i16, 0, 0, 0, 0] {
+        glyph.extend(word.to_be_bytes());
+    }
+    for i in 1..=times {
+        let more_follow = if i < times { 0x20 } else { 0 };
+        glyph.extend((0x02u16 | more_follow).to_be_bytes());
+        glyph.extend(part.to_be_bytes());
+        glyph.extend([0, 0]);
+    }
+    glyph
+}
+
+/// `leaf` followed by `levels` glyphs, each made of the glyph before it used `times` times.
+fn nested(leaf: Vec<u8>, times: u16, levels: u16) -> Vec<u8> {
+    let glyphs: Vec<_> = std::iter::once(leaf).chain((0..levels).map(|level| made_of(level, times))).collect();
+    truetype(&glyphs)
+}
+
 #[test]
 fn a_font_slow_to_draw_is_refused() {
     let limit = Duration::from_millis(200);
@@ -477,6 +514,15 @@ fn each_step_of_the_check_keeps_to_the_time_limit() {
     assert!(matches!(super::outline_every_glyph(&font, &spent), Err(Refused::TooSlow)));
     let laid_out = super::lay_out_sample(&FontData::from_static(titillium), &font, &spent, 0);
     assert!(matches!(laid_out, Err(Refused::TooSlow)));
+}
+
+#[test]
+fn a_glyph_too_big_to_draw_is_refused_before_it_is_drawn() {
+    // A glyph of 65,535 points used once, then 64 times: about 4 million points, which the
+    // reader refuses only after it has set aside about 40 MB for them.
+    let check = |times| super::font(&FontData::from_owned(nested(dot(u16::MAX), times, 1)));
+    assert!(check(1).is_ok());
+    assert!(matches!(check(64), Err(Refused::TooComplex)));
 }
 
 #[test]
