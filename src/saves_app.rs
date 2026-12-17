@@ -275,7 +275,7 @@ impl AppState {
                 self.saves.list = Some(meta);
             }
             Done::Recovered(r) => {
-                if r.settled && r.was_done {
+                if r.settled && r.was_done && r.unknown.is_empty() {
                     log::info!("{}", r.message());
                 } else {
                     self.notify_long(r.message());
@@ -291,6 +291,13 @@ impl AppState {
                             t.push_str(
                                 " The saves you had are kept as a \"Before a restore\" backup, so you can undo this.",
                             );
+                        }
+                        if !r.kept.is_empty() {
+                            t.push_str(&format!(
+                                " {} file(s) changed while restoring; the earlier version of each is kept beside it as \
+                                 \".before-restore\".",
+                                r.kept.len()
+                            ));
                         }
                         if r.left_alone > 0 {
                             t.push_str(&format!(

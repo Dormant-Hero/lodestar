@@ -457,7 +457,7 @@ fn a_finished_restore_only_tidies() {
             old_sha: Some(archive::hex(&Sha256::digest(b"old"))),
             had_original: true,
         }],
-        swap_at: 0,
+        seen: None,
         watch_dirs: vec![],
         roots: vec![],
         steam_appid: None,
@@ -719,4 +719,58 @@ fn a_failed_restore_that_kept_a_file_keeps_its_undo() {
         assert!(r.unwrap_err().to_string().contains(".before-restore"));
     }
     assert_eq!(fs::read(f.saves.join("c.sav")).unwrap(), b"c: appeared meanwhile");
+}
+
+/// A save file with a second name (a hard link) changes its inode time when the restore moves
+/// it; that is never taken for play.
+#[test]
+fn a_hard_linked_save_never_counts_as_play() {
+    let f = fx();
+    fs::hard_link(f.saves.join("a.sav"), f.saves.join("a-link.sav")).unwrap();
+    let before = snapshot(&f.saves);
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) }).is_err());
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(!r.played_since && r.settled, "{r:?}");
+    assert_eq!(snapshot(&f.saves), before);
+}
+
+/// A new file where there were no others counts as play too.
+#[test]
+fn a_new_file_counts_as_play() {
+    let f = fx();
+    fs::remove_file(f.saves.join("extra.sav")).unwrap();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    fs::write(f.saves.join("slot9.sav"), b"a new slot").unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(r.played_since && r.settled, "{r:?}");
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
+}
+
+/// After play, a save folder the game removed is made again for the original kept aside; the
+/// journal never blocks restores for good.
+#[test]
+fn after_play_a_removed_folder_never_blocks_restores() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    fs::remove_dir_all(f.saves.join("sub")).unwrap();
+    fs::write(f.saves.join("extra.sav"), b"written by the game since").unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(r.played_since && r.settled, "{r:?}");
+    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"old slot B");
+    restore(&req(&f, &idle), Faults::default()).unwrap();
+}
+
+/// A folder turned into a link after an interrupted restore is never followed to put a file
+/// back: the original stays in Lodestar's staging folder and the journal stays.
+#[test]
+fn putting_back_never_follows_a_link_made_since() {
+    let f = fx();
+    let elsewhere = f.home.join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    fs::remove_dir_all(f.saves.join("sub")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, f.saves.join("sub")).unwrap();
+    let r = recover(&f.journal, &|_: &Watched| Ok(())).unwrap();
+    assert!(!r.settled, "{r:?}");
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0, "nothing lands through the link");
 }
