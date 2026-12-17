@@ -80,6 +80,14 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.16" date="2026-12-17" type="stable">
+      <description>
+        <p>Press F11 to switch between desktop mode and controller mode. A game's video can play with its own sound
+          (off by default), and the blurred background fades out while a video plays. Controller mode can play your
+          own music: add songs on the new Add music page and choose them per theme. Steam games that Lutris also
+          lists show once, and Lodestar no longer shows "Now playing" for a game it didn't start.</p>
+      </description>
+    </release>
     <release version="0.18.15" date="2026-12-16" type="stable">
       <description>
         <p>Blurred backgrounds in controller mode are a smooth blur instead of faint copies of the picture, and the

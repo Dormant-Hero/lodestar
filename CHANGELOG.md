@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Music
+- **A song for a game, a category or everywhere**: pick one of your songs for a game (its page plays it), for a
+  category such as a console, a store or one of your collections (it plays while you're in it), or for everywhere.
+  Choose them in Add music → Songs for games and categories, from a game's right-click menu → Song…, or in
+  controller mode from a game's menu, the Library menu and Settings → Audio. The game's song wins over its
+  category's, and that over the one for everywhere; "When songs overlap" can let the one for everywhere win
+  instead. The music waits until you stay a moment before changing, fades between songs, and plays on when the next
+  place has the same song.
+
+## 0.18.16 — 17 December 2026
+
 ### Desktop and controller mode
 - Press **F11** to switch between desktop mode and controller mode.
 
@@ -25,13 +36,15 @@
   theme you can pick which of your songs it plays. Each theme keeps its own choice.
 - Settings → Audio in controller mode now says plainly where the music comes from: the theme's own music and the
   songs you've added, or that no songs have been added yet.
-- **A song for a game, a category or everywhere**: pick one of your songs for a game (its page plays it), for a
-  category such as a console, a store or one of your collections (it plays while you're in it), or for everywhere.
-  Choose them in Add music → Songs for games and categories, from a game's right-click menu → Song…, or in
-  controller mode from a game's menu, the Library menu and Settings → Audio. The game's song wins over its
-  category's, and that over the one for everywhere; "When songs overlap" can let the one for everywhere win
-  instead. The music waits until you stay a moment before changing, fades between songs, and plays on when the next
-  place has the same song.
+
+### Fixes
+- Steam games that Lutris also lists (Lutris's Steam source) show once, as the Steam game, instead of twice. What you
+  set on the Lutris copy moves to the Steam game. Where both copies have their own (a custom name, a picture, a
+  setting), the Steam game keeps its own; notes, tags and links from both are kept. A game you hid stays hidden; if
+  you had hidden only one of its two copies, the game stays in view.
+- Lodestar no longer shows "Now playing" for a game it didn't start. This happened when another copy of Lodestar
+  with a different library (a portable copy, the Flatpak next to the AppImage) started one of its own games; each
+  Lodestar now only picks up games started from its own library.
 
 ## 0.18.15 — 16 December 2026
 

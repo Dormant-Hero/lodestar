@@ -84,7 +84,13 @@ fn new_games_count_survives_a_partial_reload_and_skips_excluded_ones() {
     ];
     Db::open(&st.paths.db_file()).unwrap().merge_scan(&games, &[Source::Lutris]).unwrap();
     st.bg_tx
-        .send(BgMsg::ScanPartial { per_source: vec![], part_errors: vec![], total: 3, elapsed: Duration::ZERO })
+        .send(BgMsg::ScanPartial {
+            per_source: vec![],
+            elsewhere: vec![],
+            part_errors: vec![],
+            total: 3,
+            elapsed: Duration::ZERO,
+        })
         .unwrap();
     st.poll_background();
     st.bg_tx.send(BgMsg::ScanDone { report: ScanReport::default(), added: 2, only: None }).unwrap();
@@ -101,6 +107,7 @@ fn rescan_of_one_library_keeps_the_other_counts() {
         total: 30,
         added: 0,
         per_source: vec![(Source::Steam, 10, None), (Source::Lutris, 20, None)],
+        elsewhere: vec![(Source::Lutris, vec![Source::Steam])],
         part_errors: vec![],
         elapsed: Duration::from_millis(80),
     });
@@ -112,6 +119,7 @@ fn rescan_of_one_library_keeps_the_other_counts() {
     let last = st.scan.last.as_ref().unwrap();
     assert_eq!(last.per_source, vec![(Source::Steam, 25, None), (Source::Lutris, 20, None)]);
     assert_eq!(last.total, 45);
+    assert_eq!(last.elsewhere, [(Source::Lutris, vec![Source::Steam])]);
     assert_eq!(last.elapsed, Duration::from_millis(80));
 }
 
@@ -127,6 +135,7 @@ fn a_failed_part_stays_until_its_library_is_rescanned() {
         total: 30,
         added: 0,
         per_source: vec![(Source::Steam, 10, None), (Source::Epic, 20, None)],
+        elsewhere: vec![],
         part_errors: vec![failed.clone()],
         elapsed: Duration::from_millis(80),
     });

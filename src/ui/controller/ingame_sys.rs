@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 // ------------------------------------------------------------------ the game's processes
 
 /// Pids (real and pid-namespace ones, for `_NET_WM_PID` of containerised games) of the processes
-/// of game `id`: those whose environment carries Lodestar's launch tag for it, Steam's reaper for
+/// of game `id`: those whose environment carries a launch tag for it from this library (another
+/// library's game `id` is another game), Steam's reaper for
 /// `steam_appid`, and all their descendants.
 pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<u32> {
     let procs = procfs::read_procs_in(proc_root, true);
@@ -26,7 +27,7 @@ pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<
         let tagged = procfs::read_environ(proc_root, p.pid).is_some_and(|env| {
             procfs::env_entries(&env).any(|(k, v)| {
                 k == tag_key
-                    && crate::launch::track::parse_tag(&String::from_utf8_lossy(v)).is_some_and(|(_, g)| g == id)
+                    && crate::launch::track::parse_own_tag(&String::from_utf8_lossy(v)).is_some_and(|t| t.id == id)
             })
         });
         if steam || tagged {
@@ -420,9 +421,20 @@ mod tests {
         fake::add(root, P::new(F + 4, 13, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"]));
         fake::add(root, P::new(F + 5, 14, &["/g/dota2"]).parent(F + 4, F + 4, F + 4));
         std::fs::write(root.join((F + 2).to_string()).join("status"), "Name:\tgame\nNSpid:\t4200002\t12\n").unwrap();
+        // Game 7 of this library launched by today's Lodestar (the tag names the library) …
+        let own = format!("{}={}", crate::launch::track::TAG_VAR, crate::launch::track::new_tag(7));
+        fake::add(root, P::new(F + 6, 15, &["/g/again"]).env(&[&own]));
+        // … and game 7 of another library (another Lodestar's, a test run's): another game.
+        let other = format!("{}={}-7-1700000000000000000-0123abcd", crate::launch::track::TAG_VAR, F + 98);
+        fake::add(root, P::new(F + 7, 16, &["/elsewhere/game"]).env(&[&other]));
+        fake::add(root, P::new(F + 8, 17, &["/elsewhere/child"]).parent(F + 7, F + 7, F + 7));
         let mut got = game_pids(root, 7, None);
         got.sort();
-        assert_eq!(got, vec![12, (F + 1) as u32, (F + 2) as u32]);
+        assert_eq!(
+            got,
+            vec![12, (F + 1) as u32, (F + 2) as u32, (F + 6) as u32],
+            "another library's game 7 is left out"
+        );
         let mut got = game_pids(root, 99, Some(570));
         got.sort();
         assert_eq!(got, vec![(F + 4) as u32, (F + 5) as u32]);
