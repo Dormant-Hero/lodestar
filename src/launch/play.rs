@@ -90,6 +90,11 @@ pub fn run(paths: &Paths, config: &Config, id_arg: &str) -> anyhow::Result<PlayR
     let game = db.get(id)?.ok_or_else(|| {
         anyhow!("there is no game with id {id} in the library (removed?); `lodestar --list` shows the ids")
     })?;
+    // The same check before a launch as the library window's: OptiScaler's files must still be
+    // the ones Lodestar put in (and its launch table filled, for its DLL override).
+    if let Some(p) = crate::optiscaler::before_launch(&paths.data_dir, id, game.install_dir.as_deref()) {
+        return Err(anyhow!("{} Open Lodestar to choose what to do.", p.why));
+    }
     publish_headless(paths, config);
     let ctx = egui::Context::default();
     let mut l = Launcher::with_log_dir(&ctx, paths.cache_dir.join("logs"));

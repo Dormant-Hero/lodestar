@@ -293,6 +293,20 @@ fn turned_on(dir: &Path, id: GameId) -> (PathBuf, PathBuf, PathBuf) {
 }
 
 #[test]
+fn a_launch_outside_the_library_window_checks_the_files_and_loads_the_override() {
+    // `lodestar --play` runs in a fresh process: nothing filled the launch table yet.
+    let dir = tempfile::tempdir().unwrap();
+    let (_, bin, data) = turned_on(dir.path(), 21);
+    table().write().unwrap().remove(&21);
+    assert_eq!(launch_info(21), None);
+    assert_eq!(before_launch(&data, 21, None), None);
+    assert_eq!(launch_info(21), Some(OptiLaunch { dll: "dxgi.dll".into(), fsr4: true }));
+    // A game update replaced one of its files: that launch is stopped too.
+    std::fs::write(bin.join("libxess.dll"), b"xess from an update").unwrap();
+    assert_eq!(before_launch(&data, 21, None).map(|p| p.kind), Some(Trouble::Changed));
+}
+
+#[test]
 fn a_game_moved_to_another_library_is_followed() {
     let dir = tempfile::tempdir().unwrap();
     let (root, _, data) = turned_on(dir.path(), 22);
