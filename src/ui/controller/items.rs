@@ -59,7 +59,7 @@ impl ControllerUi {
         if st.config.save_backups.enabled
             && let Some((name, _)) = self.saves_category(st)
         {
-            v.push(Item::value("Back up saves of this category", name, Act::BackUpCategorySaves));
+            v.push(Item::value("Back up saves", name, Act::BackUpCategorySaves));
         }
         let hidden = st.library.games.iter().filter(|g| g.hidden).count();
         if hidden > 0 || self.show_hidden {

@@ -144,7 +144,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     ch
 }
 
-/// "Backups use 1.2 GB (of 20 GB)" and "12 backups of 3 games".
+/// "Backups use 1.2 GB" and "12 backups of 3 games" (the space for them is the row above).
 fn uses_line(st: &AppState) -> (String, String) {
     let Some(t) = &st.saves.totals else {
         return ("Adding up your backups…".into(), String::new());
@@ -152,9 +152,8 @@ fn uses_line(st: &AppState) -> (String, String) {
     if t.backups == 0 {
         return ("No backups yet".into(), "Play a game, or back up all games now".into());
     }
-    let of = st.config.save_backups.total_limit_mb.map(|mb| format!(" (of {})", mb_label(mb))).unwrap_or_default();
     (
-        format!("Backups use {}{of}", size_label(t.bytes)),
+        format!("Backups use {}", size_label(t.bytes)),
         format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game", "games")),
     )
 }

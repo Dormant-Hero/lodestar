@@ -9,7 +9,7 @@ use super::emulation_ui::{ChipTone, card, empty_row, group_title, row, row_separ
 use super::{DesktopUi, Pal};
 use crate::app::AppState;
 use crate::model::GameId;
-use crate::saves::store::{Backup, when_label};
+use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
 use crate::saves::{RESTORE_NOTE, STEAM_CLOUD_NOTE, UNKNOWN_GAME, short_path, size_label};
 use egui::{RichText, vec2};
@@ -118,7 +118,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                 match &view {
                     None => card(ui, pal, |ui| empty_row(ui, "Looking for its saves…", true, pal)),
                     Some(v) => {
-                        folders(ui, st, d, v, pal);
+                        folders(ui, st, d, v, pal, &mut asked.add_folder);
                         backups(ui, st, d.id, v, blocked, pal, &mut asked);
                         ui.add_space(8.0);
                         own_folders(ui, st, d, v, pal, &mut asked);
@@ -175,8 +175,8 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     !asked.close
 }
 
-/// Where its saves are: the folders found.
-fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal) {
+/// Where its saves are: the folders found (Add folder… right there when there are none).
+fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, add: &mut bool) {
     group_title(ui, "WHERE ITS SAVES ARE", pal);
     ui.add_space(4.0);
     let home = &st.paths.home;
@@ -190,14 +190,26 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal) 
             } else {
                 UNKNOWN_GAME
             };
-            empty_row(ui, text, false, pal);
+            row(ui, pal, text, &[], |ui| {
+                // Right by the message (the same button is under Advanced).
+                if ui
+                    .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
+                    .on_hover_text("A folder with this game's saves that Lodestar should back up")
+                    .clicked()
+                {
+                    *add = true;
+                }
+            });
             return;
         }
         for (i, f) in v.folders.iter().enumerate() {
             if i > 0 {
                 row_separator(ui, pal);
             }
-            let sub = format!("{} · {}", files_word(f.files), size_label(f.bytes));
+            let mut sub = format!("{} · {}", files_word(f.files), size_label(f.bytes));
+            if d.own.contains(&f.path) {
+                sub.push_str(" · Your folder (Advanced)");
+            }
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], false, pal, &mut Asked::default());
         }
     });
@@ -239,7 +251,7 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                 ui.add_space(6.0);
             }
             ui.horizontal(|ui| {
-                asked.add_folder = ui
+                asked.add_folder |= ui
                     .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
                     .on_hover_text("A folder with this game's saves that Lodestar should back up too")
                     .clicked();
@@ -342,7 +354,7 @@ fn confirm_restore(ctx: &egui::Context, b: &Backup, blocked: bool, pal: &Pal, fa
     let mut answer = None;
     let (_, close) = modal(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
         title(ui, "Restore saves?", None, pal, fam);
-        let text = format!("Restore the backup from {}? {RESTORE_NOTE}", when_label(b.created));
+        let text = format!("Restore the backup from {}? {RESTORE_NOTE}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
         let buttons = Buttons::primary("Restore", !blocked).disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});

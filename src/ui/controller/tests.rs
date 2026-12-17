@@ -1744,7 +1744,7 @@ fn save_backups_show_nothing_until_switched_on() {
     assert_eq!((line.value.as_deref(), line.act), (Some(""), Some(Act::SaveBackupsMenu(1))), "none yet");
     assert!(!has(ui.game_option_items(&st, 3), "Save backups"), "an emulated game: not yet");
     let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
-    assert_eq!(cat.label, "Back up saves of this category");
+    assert_eq!(cat.label, "Back up saves");
     // After playing is a switch, saved.
     ui.open_settings(&st, 0.0);
     ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);

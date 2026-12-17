@@ -141,7 +141,7 @@ impl ControllerUi {
         }
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),
-            format!("Restore the backup from {}?", store::when_label(b.created)),
+            format!("Restore the backup from {}?", store::when_in_text(b.created)),
             vec![
                 Item::info("Restore", text),
                 Item::action("Restore", Act::RestoreSaves(id, path)).danger(),
@@ -227,7 +227,7 @@ impl ControllerUi {
         Some((card_name(&c.collection), ids))
     }
 
-    /// Menu → Library → "Back up saves of this category".
+    /// Menu → Library → "Back up saves" (of the category on screen).
     pub(super) fn back_up_category_saves(&mut self, st: &mut AppState) {
         if let Some((_, ids)) = self.saves_category(st) {
             st.back_up_saves(&ids);

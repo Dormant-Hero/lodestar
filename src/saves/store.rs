@@ -73,6 +73,12 @@ pub fn when_label(ts: i64) -> String {
     format!("{} {d} {} {y} · {h:02}:{mi:02}", DAYS[wd as usize], MONTHS[(mo - 1) as usize])
 }
 
+/// The same inside a sentence: "Tue 17 Dec 2026 at 20:15".
+pub fn when_in_text(ts: i64) -> String {
+    let (y, mo, d, h, mi, _, wd) = local(ts);
+    format!("{} {d} {} {y} at {h:02}:{mi:02}", DAYS[wd as usize], MONTHS[(mo - 1) as usize])
+}
+
 /// "17 Dec".
 pub fn day_label(ts: i64) -> String {
     let (_, mo, d, ..) = local(ts);
