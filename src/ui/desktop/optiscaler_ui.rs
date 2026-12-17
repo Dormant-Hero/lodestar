@@ -83,6 +83,7 @@ struct Asked {
     reapply: bool,
     cancel_job: bool,
     save: bool,
+    forget: bool,
 }
 
 impl DesktopUi {
@@ -226,6 +227,9 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut OptiDlg, pal: &Pal, fam:
     }
     if asked.reapply {
         st.opti_reapply(d.id);
+    }
+    if asked.forget {
+        st.opti_forget(d.id);
     }
     !asked.close
 }
@@ -482,17 +486,23 @@ fn steam_note(ui: &mut Ui, st: &AppState, d: &mut OptiDlg, pal: &Pal) {
 
 fn on_page(ui: &mut Ui, st: &AppState, d: &mut OptiDlg, pal: &Pal, asked: &mut Asked) {
     let j = os::store(&st.paths.data_dir, d.id).installed();
+    let problem = os::problem(&st.paths.data_dir, d.id);
     group_title(ui, "IN PLACE", pal);
     ui.add_space(4.0);
+    if j.is_none()
+        && let Some(p) = &problem
+    {
+        ui.label(RichText::new(&p.why).color(pal.danger));
+    }
     if let Some(j) = &j {
         let dll = j.meta.get("dll").map(String::as_str).unwrap_or("dxgi.dll");
         let ver = j.meta.get("version").map(String::as_str).unwrap_or("?");
         ui.label(RichText::new(format!("OptiScaler {ver}, as {dll}")).strong().color(pal.text));
         hint_text(ui, &format!("In {}", j.target.display()), pal);
-        match os::launch_check(&st.paths.data_dir, d.id) {
+        match &problem {
             None => hint_text(ui, "All its files are as Lodestar put them.", pal),
-            Some(why) => {
-                ui.label(RichText::new(why).color(pal.danger));
+            Some(p) => {
+                ui.label(RichText::new(&p.why).color(pal.danger));
             }
         }
         steam_note(ui, st, d, pal);
@@ -514,6 +524,21 @@ fn on_page(ui: &mut Ui, st: &AppState, d: &mut OptiDlg, pal: &Pal, asked: &mut A
             }
         });
     }
+    // Nothing can be changed in a folder that isn't there: the record can only be set aside.
+    if problem.as_ref().is_some_and(|p| !p.kind.can_fix()) {
+        ui.add_space(8.0);
+        hint_text(
+            ui,
+            "If the game is uninstalled for good, Lodestar can set its record aside. Its copies of the game's \
+             original files are kept in Lodestar's folder, never deleted.",
+            pal,
+        );
+        asked.forget = ui.button("Forget OptiScaler for this game").clicked();
+        return;
+    }
+    if j.as_ref().is_none_or(|j| j.unfinished) {
+        return;
+    }
     group_title(ui, "SETTINGS", pal);
     ui.add_space(4.0);
     choices_ui(ui, &mut d.settings.choices, &d.fsr4, pal);
@@ -526,15 +551,26 @@ fn on_page(ui: &mut Ui, st: &AppState, d: &mut OptiDlg, pal: &Pal, asked: &mut A
     }
 }
 
-/// Before a launch: OptiScaler's files changed. Reinstall, play without it, or cancel.
+/// Before a launch: OptiScaler's files changed (reinstall, play without it, or cancel), or its
+/// folder or record can't be found (play anyway, or cancel).
 fn launch_question(ctx: &egui::Context, st: &mut AppState, pal: &Pal, fam: &egui::FontFamily) {
     let Some(ask) = st.optiscaler.ask.clone() else { return };
     let name = crate::ui::game_name(st, ask.id);
+    let fixable = ask.kind.can_fix();
     let mut answer = None;
     let (_, close) = modal_esc_only(ctx, "ls_opti_launch_ask", pal, 520.0, |ui| {
-        title(ui, "OptiScaler changed", Some(&name), pal, fam);
+        title(ui, if fixable { "OptiScaler changed" } else { "OptiScaler" }, Some(&name), pal, fam);
         ui.label(RichText::new(&ask.why).color(pal.text));
         ui.add_space(6.0);
+        if !fixable {
+            let f = footer(ui, pal, Buttons::primary("Play anyway", true).cancel("Cancel"), |_| {});
+            if f.primary {
+                answer = Some(Answer::PlayAnyway);
+            } else if f.cancel {
+                answer = Some(Answer::Cancel);
+            }
+            return;
+        }
         hint_text(ui, "Lodestar doesn't start a game with half of OptiScaler in place.", pal);
         let f = footer(ui, pal, Buttons::primary("Reinstall and play", true).cancel("Cancel"), |ui| {
             if ui.add(egui::Button::new("Play without it").min_size(vec2(110.0, 30.0))).clicked() {

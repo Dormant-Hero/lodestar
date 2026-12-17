@@ -58,7 +58,13 @@ impl Fixture {
     }
     fn install_with(&self, faults: &Faults, cancel: &AtomicBool) -> Result<Installed, Error> {
         let changes = self.changes();
-        let req = Request { target: &self.bin, game_root: &self.root, changes: &changes, meta: BTreeMap::new() };
+        let req = Request {
+            target: &self.bin,
+            game_root: &self.root,
+            changes: &changes,
+            meta: BTreeMap::new(),
+            expect: None,
+        };
         install(&self.store, &req, cancel, faults)
     }
 }
@@ -113,7 +119,7 @@ fn install_then_revert_leaves_the_folder_exactly_as_it_was() {
 fn preview_lists_added_replaced_and_new_folders() {
     let f = fixture();
     let changes = f.changes();
-    let req = Request { target: &f.bin, game_root: &f.root, changes: &changes, meta: BTreeMap::new() };
+    let req = Request { target: &f.bin, game_root: &f.root, changes: &changes, meta: BTreeMap::new(), expect: None };
     let pv = preview(&req).unwrap();
     assert_eq!(pv.replaced, [PathBuf::from("libxess.dll")]);
     assert_eq!(pv.added.len(), 3);
@@ -203,6 +209,8 @@ fn files_changed_since_are_left_alone_and_named() {
     assert_eq!(check(&f.store), Check::Changed { missing: vec![], different: vec!["libxess.dll".into()] });
     let r = revert(&f.store, &Faults::default()).unwrap();
     assert!(!r.clean());
+    // Settled all the same: the game's newer file stays on purpose, and nothing is recorded.
+    assert!(r.settled() && !f.store.journal_path().exists(), "{r:?}");
     assert_eq!(r.left, [(PathBuf::from("libxess.dll"), Left::Changed)]);
     // The settings file the player edited is ours to take out.
     assert!(!f.bin.join("OptiScaler.ini").exists());
@@ -236,14 +244,187 @@ fn a_folder_with_files_of_others_stays() {
     assert!(!f.bin.join("D3D12_Optiscaler/D3D12Core.dll").exists());
 }
 
+/// Running as root, permissions don't stop writes: the read-only tests mean nothing there.
+fn root() -> bool {
+    // SAFETY: plain libc call.
+    unsafe { libc::geteuid() == 0 }
+}
+
+fn set_mode(p: &Path, mode: u32) {
+    std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
 #[test]
-fn a_game_that_is_gone_is_forgotten() {
+fn a_moved_game_folder_keeps_the_record_and_the_originals() {
+    let f = fixture();
+    let before = snapshot(&f.root);
+    f.install(&Faults::default()).unwrap();
+    let journal = std::fs::read(f.store.journal_path()).unwrap();
+    // Steam's "Move install folder" (or a drive that isn't mounted yet).
+    let moved = f.root.parent().unwrap().parent().unwrap().join("other-library/Game");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&f.root, &moved).unwrap();
+    assert_eq!(check(&f.store), Check::FolderGone);
+    for _ in 0..2 {
+        let r = revert(&f.store, &Faults::default()).unwrap();
+        assert!(r.folder_gone && !r.settled() && !r.clean(), "{r:?}");
+        assert!(r.summary().contains("nothing was changed"), "{}", r.summary());
+        // Nothing forgotten: the record as it was, the game's original kept.
+        assert_eq!(std::fs::read(f.store.journal_path()).unwrap(), journal);
+        assert_eq!(std::fs::read(f.store.backups_dir().join("2")).unwrap(), b"the game's own xess");
+    }
+    // The game is found at its new place: the record follows it, and Off works there.
+    relocate(&f.store, &moved.join("Bin"), &moved).unwrap();
+    assert_eq!(check(&f.store), Check::Intact);
+    assert!(revert(&f.store, &Faults::default()).unwrap().clean());
+    assert_eq!(snapshot(&moved), before);
+    assert!(!f.store.dir.exists());
+}
+
+#[test]
+fn an_unreadable_game_folder_changes_nothing() {
+    if root() {
+        return;
+    }
+    let f = fixture();
+    f.install(&Faults::default()).unwrap();
+    set_mode(&f.bin, 0o000);
+    let r = revert(&f.store, &Faults::default()).unwrap();
+    set_mode(&f.bin, 0o755);
+    assert!(r.folder_gone, "{r:?}");
+    assert_eq!(f.store.journal().unwrap().unwrap().state, State::Installed);
+    assert!(f.store.backups_dir().join("2").exists());
+    assert!(f.bin.join("dxgi.dll").exists());
+}
+
+#[test]
+fn the_record_only_follows_a_folder_holding_the_same_files() {
+    let f = fixture();
+    f.install(&Faults::default()).unwrap();
+    let journal = std::fs::read(f.store.journal_path()).unwrap();
+    // A fresh copy of the game somewhere else, without what Lodestar put in.
+    let other = f.root.parent().unwrap().join("Game2");
+    std::fs::create_dir_all(other.join("Bin")).unwrap();
+    std::fs::write(other.join("Bin/libxess.dll"), b"the game's own xess").unwrap();
+    assert!(relocate(&f.store, &other.join("Bin"), &other).is_err());
+    // A file changed at the new place is no match either.
+    std::fs::remove_dir_all(&other).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    for e in walk_files(&f.root) {
+        let to = other.join(&e);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(f.root.join(&e), &to).unwrap();
+    }
+    std::fs::write(other.join("Bin/dxgi.dll"), b"something else").unwrap();
+    assert!(relocate(&f.store, &other.join("Bin"), &other).is_err());
+    assert_eq!(std::fs::read(f.store.journal_path()).unwrap(), journal);
+}
+
+fn walk_files(root: &Path) -> Vec<PathBuf> {
+    snapshot(root).into_keys().filter(|p| root.join(p).is_file()).collect()
+}
+
+#[test]
+fn forgetting_a_gone_game_keeps_its_originals() {
     let f = fixture();
     f.install(&Faults::default()).unwrap();
     std::fs::remove_dir_all(&f.root).unwrap();
-    assert_eq!(check(&f.store), Check::FolderGone);
-    assert!(revert(&f.store, &Faults::default()).unwrap().folder_gone);
+    let kept = forget_keeping(&f.store).unwrap().expect("originals kept");
+    assert_eq!(std::fs::read(kept.join("originals/2")).unwrap(), b"the game's own xess");
+    assert!(kept.join("record.json").is_file());
+    assert_eq!(check(&f.store), Check::NotInstalled);
+    assert!(!f.store.backups_dir().exists());
+    // Nothing left to set aside.
+    assert_eq!(forget_keeping(&f.store).unwrap(), None);
+}
+
+#[test]
+fn an_unreadable_record_is_reported_and_can_be_set_aside() {
+    let f = fixture();
+    f.install(&Faults::default()).unwrap();
+    std::fs::write(f.store.journal_path(), b"{ not a record").unwrap();
+    assert!(matches!(check(&f.store), Check::Unreadable(_)));
+    assert!(revert(&f.store, &Faults::default()).is_err());
+    let kept = forget_keeping(&f.store).unwrap().unwrap();
+    assert_eq!(std::fs::read(kept.join("record.json")).unwrap(), b"{ not a record");
+    assert!(kept.join("originals/2").is_file());
+    assert_eq!(check(&f.store), Check::NotInstalled);
+}
+
+#[test]
+fn a_revert_into_a_read_only_folder_keeps_the_record_of_what_is_left() {
+    if root() {
+        return;
+    }
+    let f = fixture();
+    let before = snapshot(&f.root);
+    f.install(&Faults::default()).unwrap();
+    // The drive went read-only (an NTFS drive Windows left dirty), for the main folder only.
+    set_mode(&f.bin, 0o555);
+    let r = revert(&f.store, &Faults::default()).unwrap();
+    set_mode(&f.bin, 0o755);
+    assert!(r.record_kept && !r.settled(), "{r:?}");
+    assert!(r.summary().contains("try again"), "{}", r.summary());
+    // The file in the writable subfolder is out; the three in the main folder are recorded.
+    assert_eq!(r.removed, [PathBuf::from("D3D12_Optiscaler/D3D12Core.dll")]);
+    let j = f.store.journal().unwrap().unwrap();
+    assert!(j.unfinished && j.state == State::Installed);
+    let left: Vec<_> = j.entries.iter().map(|e| e.rel.clone()).collect();
+    assert_eq!(left, [PathBuf::from("dxgi.dll"), "OptiScaler.ini".into(), "libxess.dll".into()]);
+    assert_eq!(check(&f.store), Check::Partial);
+    assert!(f.store.backups_dir().join("2").exists(), "the original stays with its record");
+    // Once the folder can be written again, Off finishes.
+    assert!(revert(&f.store, &Faults::default()).unwrap().clean());
+    assert_eq!(snapshot(&f.root), before);
     assert!(!f.store.dir.exists());
+}
+
+#[test]
+fn a_damaged_backup_is_never_put_back() {
+    let f = fixture();
+    f.install(&Faults::default()).unwrap();
+    std::fs::write(f.store.backups_dir().join("2"), b"the game's own xesz").unwrap();
+    let r = revert(&f.store, &Faults::default()).unwrap();
+    assert_eq!(r.left, [(PathBuf::from("libxess.dll"), Left::NoBackup)]);
+    assert_eq!(std::fs::read(f.bin.join("libxess.dll")).unwrap(), b"newer xess");
+    assert!(r.record_kept);
+    assert_eq!(f.store.journal().unwrap().unwrap().entries.len(), 1);
+}
+
+#[test]
+fn a_staged_file_that_changed_after_the_plan_is_never_written() {
+    let f = fixture();
+    let before = snapshot(&f.root);
+    let e = f.install(&Faults { tamper_source_at: Some(0), ..Default::default() }).unwrap_err();
+    assert!(matches!(e, Error::Write { .. }), "{e:?}");
+    assert_eq!(snapshot(&f.root), before);
+    assert!(!f.store.journal_path().exists());
+}
+
+#[test]
+fn an_original_that_changed_after_the_plan_is_never_overwritten() {
+    let f = fixture();
+    let e = f.install(&Faults { change_original_at: Some(2), ..Default::default() }).unwrap_err();
+    assert!(e.to_string().contains("changed meanwhile"), "{e}");
+    assert_eq!(std::fs::read(f.bin.join("libxess.dll")).unwrap(), b"the game's own update");
+    assert!(!f.bin.join("dxgi.dll").exists() && !f.bin.join("OptiScaler.ini").exists());
+}
+
+#[test]
+fn a_folder_that_changed_since_the_list_was_agreed_is_left_alone() {
+    let f = fixture();
+    let before = snapshot(&f.root);
+    let changes = f.changes();
+    let req = |expect| Request { target: &f.bin, game_root: &f.root, changes: &changes, meta: BTreeMap::new(), expect };
+    let agreed = preview(&req(None)).unwrap();
+    // A game update finished meanwhile and brought its own dxgi.dll.
+    std::fs::write(f.bin.join("dxgi.dll"), b"the game's dxgi").unwrap();
+    let e = install(&f.store, &req(Some(&agreed)), &AtomicBool::new(false), &Faults::default()).unwrap_err();
+    assert!(matches!(e, Error::FolderChanged), "{e:?}");
+    std::fs::remove_file(f.bin.join("dxgi.dll")).unwrap();
+    assert_eq!(snapshot(&f.root), before);
+    assert!(!f.store.dir.exists());
+    install(&f.store, &req(Some(&agreed)), &AtomicBool::new(false), &Faults::default()).unwrap();
 }
 
 #[test]
@@ -254,7 +435,7 @@ fn a_second_install_is_refused() {
 }
 
 fn refused(f: &Fixture, target: &Path, changes: &[FileChange]) -> Error {
-    let req = Request { target, game_root: &f.root, changes, meta: BTreeMap::new() };
+    let req = Request { target, game_root: &f.root, changes, meta: BTreeMap::new(), expect: None };
     let before = snapshot(&f.root);
     let e = install(&f.store, &req, &AtomicBool::new(false), &Faults::default()).unwrap_err();
     assert_eq!(snapshot(&f.root), before);
@@ -310,7 +491,7 @@ fn a_prefix_windows_folder_is_refused() {
     std::fs::write(tmp.path().join("a.dll"), b"x").unwrap();
     let store = Store::new(&tmp.path().join("data"), "m", "1");
     let changes = vec![FileChange { rel: "dxgi.dll".into(), source: tmp.path().join("a.dll"), editable: false }];
-    let req = Request { target: &sys, game_root: &root, changes: &changes, meta: BTreeMap::new() };
+    let req = Request { target: &sys, game_root: &root, changes: &changes, meta: BTreeMap::new(), expect: None };
     assert!(matches!(install(&store, &req, &AtomicBool::new(false), &Faults::default()), Err(Error::Folder(_))));
 }
 
@@ -320,8 +501,13 @@ fn a_broad_game_folder_is_refused() {
     std::fs::write(tmp.path().join("a.dll"), b"x").unwrap();
     let store = Store::new(&tmp.path().join("data"), "m", "1");
     let changes = vec![FileChange { rel: "dxgi.dll".into(), source: tmp.path().join("a.dll"), editable: false }];
-    let req =
-        Request { target: Path::new("/tmp"), game_root: Path::new("/tmp"), changes: &changes, meta: BTreeMap::new() };
+    let req = Request {
+        target: Path::new("/tmp"),
+        game_root: Path::new("/tmp"),
+        changes: &changes,
+        meta: BTreeMap::new(),
+        expect: None,
+    };
     assert!(matches!(install(&store, &req, &AtomicBool::new(false), &Faults::default()), Err(Error::Folder(_))));
 }
 
@@ -330,7 +516,7 @@ fn the_journal_keeps_the_mods_own_notes() {
     let f = fixture();
     let changes = f.changes();
     let meta = BTreeMap::from([("version".to_string(), "0.9.5".to_string())]);
-    let req = Request { target: &f.bin, game_root: &f.root, changes: &changes, meta };
+    let req = Request { target: &f.bin, game_root: &f.root, changes: &changes, meta, expect: None };
     install(&f.store, &req, &AtomicBool::new(false), &Faults::default()).unwrap();
     assert_eq!(f.store.installed().unwrap().meta["version"], "0.9.5");
 }

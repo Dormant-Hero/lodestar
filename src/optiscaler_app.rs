@@ -32,11 +32,13 @@ impl Busy {
     }
 }
 
-/// The question before a launch: OptiScaler's files changed since they were put in place.
+/// The question before a launch: OptiScaler's files changed since they were put in place (or
+/// its folder or record can't be found).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchAsk {
     pub id: GameId,
     pub why: String,
+    pub kind: os::Trouble,
 }
 
 /// The player's answer to [`LaunchAsk`].
@@ -44,6 +46,8 @@ pub struct LaunchAsk {
 pub enum Answer {
     Reinstall,
     PlayWithout,
+    /// Start it as it is (its folder or record can't be found, so nothing can be changed).
+    PlayAnyway,
     Cancel,
 }
 
@@ -62,6 +66,8 @@ pub struct OptiState {
     /// The last on / off's outcome in plain words (Ok: done; Err: why not).
     pub outcome: Option<(GameId, Result<String, String>)>,
     pub ask: Option<LaunchAsk>,
+    /// The player chose "Play anyway": the next launch of this game isn't asked about again.
+    pass: Option<GameId>,
     started: bool,
 }
 
@@ -172,11 +178,12 @@ impl AppState {
             }
             Done::Off(id, r, then_play) => {
                 o.busy = None;
-                let ok = r.as_ref().is_ok_and(Reverted::clean);
+                // Files a game update changed are left alone on purpose: that is done too.
+                let ok = r.as_ref().is_ok_and(Reverted::settled);
                 o.outcome = Some((
                     id,
                     match r {
-                        Ok(r) if r.clean() => Ok(format!("OptiScaler is off. {}", r.summary())),
+                        Ok(r) if r.settled() => Ok(format!("OptiScaler is off. {}", r.summary())),
                         Ok(r) => Err(r.summary()),
                         Err(e) => Err(format!("Lodestar couldn't read its record of the changes: {e}")),
                     },
@@ -215,13 +222,41 @@ impl AppState {
         }
     }
 
-    /// OptiScaler is in this game's folder.
+    /// Lodestar has a record of OptiScaler for this game (in place, or something to settle).
     pub fn opti_on(&self, id: GameId) -> bool {
-        os::launch_info(id).is_some()
+        os::has_record(&self.paths.data_dir, id)
+    }
+
+    /// One OptiScaler job at a time, and nothing that changes a game's files while it runs.
+    /// False (and the player told why) when this one can't start now.
+    fn opti_may_start(&mut self, id: GameId, writes: bool) -> bool {
+        let why = if let Some((other, _)) = self.optiscaler.busy {
+            if other == id {
+                "OptiScaler is still being changed for this game. Try again in a moment.".to_string()
+            } else {
+                format!("OptiScaler is busy with {}. Try again when that is done.", crate::ui::game_name(self, other))
+            }
+        } else if writes && self.running_game() == Some(id) {
+            format!(
+                "Close {} first: Lodestar doesn't change a game's files while it runs.",
+                crate::ui::game_name(self, id)
+            )
+        } else {
+            return true;
+        };
+        self.optiscaler.outcome = Some((id, Err(why.clone())));
+        self.notify(why);
+        false
     }
 
     /// Look at a game's folder (the dialog shows what was found).
     pub fn opti_survey(&mut self, id: GameId) {
+        if self.optiscaler.busy.is_some_and(|(b, _)| b == id) {
+            return; // its dialog shows the job
+        }
+        if !self.opti_may_start(id, false) {
+            return;
+        }
         let Some(g) = self.library.get(id) else { return };
         let (root, named) = game_place(g);
         let chosen = self.opti_settings(id).exe;
@@ -234,6 +269,9 @@ impl AppState {
     /// Download (when needed) and unpack OptiScaler and lay out the install, with nothing
     /// written to the game's folder: the dialog then lists the changes for the player to agree.
     pub fn opti_prepare(&mut self, id: GameId, survey: Survey, choices: Choices) {
+        if !self.opti_may_start(id, false) {
+            return;
+        }
         self.optiscaler.cancel.store(false, Ordering::Relaxed);
         self.optiscaler.busy = Some((id, Busy::Downloading));
         self.opti_send(Job::Prepare { id, survey, choices });
@@ -242,7 +280,7 @@ impl AppState {
     /// Put the prepared OptiScaler in place (the player agreed to the list).
     pub fn opti_install(&mut self, id: GameId) {
         let Some((pid, Ok(p))) = self.optiscaler.prepared.clone() else { return };
-        if pid != id {
+        if pid != id || !self.opti_may_start(id, true) {
             return;
         }
         self.optiscaler.cancel.store(false, Ordering::Relaxed);
@@ -251,6 +289,9 @@ impl AppState {
     }
 
     pub fn opti_turn_off(&mut self, id: GameId) {
+        if !self.opti_may_start(id, true) {
+            return;
+        }
         self.optiscaler.busy = Some((id, Busy::Removing));
         self.opti_send(Job::Off { id, then_play: false });
     }
@@ -258,12 +299,32 @@ impl AppState {
     /// Put OptiScaler in again with the settings saved now (the dialog's "Apply the new
     /// settings").
     pub fn opti_reapply(&mut self, id: GameId) {
+        if !self.opti_may_start(id, true) {
+            return;
+        }
         let Some(g) = self.library.get(id) else { return };
         let (root, named) = game_place(g);
         self.optiscaler.cancel.store(false, Ordering::Relaxed);
         self.optiscaler.busy = Some((id, Busy::Installing));
         self.optiscaler.outcome = None;
         self.opti_send(Job::Reinstall { id, root, named, then_play: false });
+    }
+
+    /// The game is uninstalled for good: set Lodestar's record aside (its copies of the game's
+    /// original files are kept).
+    pub fn opti_forget(&mut self, id: GameId) {
+        if !self.opti_may_start(id, false) {
+            return;
+        }
+        let r = match os::forget(&self.paths.data_dir, id) {
+            Ok(Some(dir)) => Ok(format!(
+                "Lodestar set its record aside. Its copies of the game's original files are kept in {}.",
+                dir.display()
+            )),
+            Ok(None) => Ok("Lodestar set its record aside.".to_string()),
+            Err(e) => Err(format!("Lodestar couldn't set its record aside: {e}")),
+        };
+        self.optiscaler.outcome = Some((id, r));
     }
 
     /// Stop a download or install (an install undoes what it did).
@@ -274,14 +335,19 @@ impl AppState {
     /// Before a game starts: true when it may. With OptiScaler on and its files changed (or a
     /// change cut off), the launch waits for the player's answer ([`LaunchAsk`]).
     pub(crate) fn opti_launch_gate(&mut self, id: GameId) -> bool {
+        if self.optiscaler.pass == Some(id) {
+            self.optiscaler.pass = None;
+            return true;
+        }
         if self.optiscaler.busy.is_some_and(|(b, _)| b == id) {
             self.notify("OptiScaler is still being changed for this game. Try again in a moment.");
             return false;
         }
-        match os::launch_check(&self.paths.data_dir, id) {
+        let dir = self.library.get(id).and_then(|g| g.install_dir.clone());
+        match os::before_launch(&self.paths.data_dir, id, dir.as_deref()) {
             None => true,
-            Some(why) => {
-                self.optiscaler.ask = Some(LaunchAsk { id, why });
+            Some(p) => {
+                self.optiscaler.ask = Some(LaunchAsk { id, why: p.why, kind: p.kind });
                 false
             }
         }
@@ -293,11 +359,21 @@ impl AppState {
         let id = ask.id;
         match a {
             Answer::Cancel => {}
+            Answer::PlayAnyway => {
+                self.optiscaler.pass = Some(id);
+                self.launch(id);
+            }
             Answer::PlayWithout => {
+                if !self.opti_may_start(id, true) {
+                    return;
+                }
                 self.optiscaler.busy = Some((id, Busy::Removing));
                 self.opti_send(Job::Off { id, then_play: true });
             }
             Answer::Reinstall => {
+                if !self.opti_may_start(id, true) {
+                    return;
+                }
                 let Some(g) = self.library.get(id) else { return };
                 let (root, named) = game_place(g);
                 self.optiscaler.cancel.store(false, Ordering::Relaxed);
@@ -321,7 +397,8 @@ fn run(
     match job {
         Job::Start => send(Done::Started(os::start(data))),
         Job::Survey { id, root, named, chosen } => {
-            send(Done::Survey(id, os::survey(root.as_deref(), named.as_deref(), chosen.as_deref())))
+            let in_use = os::targets_in_use(data, id);
+            send(Done::Survey(id, os::survey(root.as_deref(), named.as_deref(), chosen.as_deref(), &in_use)))
         }
         Job::Prepare { id, survey, choices } => {
             let r = payload(cache, progress, cancel).and_then(|p| {
@@ -378,14 +455,69 @@ fn reinstall(
 ) -> Result<(), String> {
     send(Done::Busy(id, Busy::Removing));
     let r = os::turn_off(data, id)?;
-    if !r.clean() && !r.folder_gone {
+    // Files a game update changed stay (their originals kept); anything else unsettled, or a
+    // folder that isn't there, stops here: never a second OptiScaler beside the first.
+    if !r.settled() {
         return Err(r.summary());
     }
     let settings = os::load_settings(data, id);
-    let survey = os::survey(root.as_deref(), named.as_deref(), settings.exe.as_deref());
+    let survey = os::survey(root.as_deref(), named.as_deref(), settings.exe.as_deref(), &os::targets_in_use(data, id));
     send(Done::Busy(id, Busy::Downloading));
     let p = payload(cache, progress, cancel)?;
     let prepared = os::prepare(&p, &survey, &settings.choices, Some(&os::saved_ini(data, id)), &work_dir(cache, id))?;
     send(Done::Busy(id, Busy::Installing));
     os::install(data, id, &prepared, fetch::PINNED.version, cancel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn refused(st: &AppState, id: GameId, words: &str) {
+        assert!(st.optiscaler.busy.is_none_or(|(b, _)| b != id), "no job started for {id}");
+        let why = st.optiscaler.outcome.as_ref().filter(|(g, _)| *g == id).and_then(|(_, r)| r.clone().err());
+        assert!(why.as_deref().is_some_and(|w| w.contains(words)), "{why:?}");
+    }
+
+    #[test]
+    fn nothing_changes_a_running_games_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        st.launcher.pretend_running(5);
+        st.optiscaler.prepared = Some((5, Err("not needed".into())));
+        st.opti_turn_off(5);
+        refused(&st, 5, "Close");
+        st.optiscaler.outcome = None;
+        st.opti_reapply(5);
+        refused(&st, 5, "Close");
+        for a in [Answer::PlayWithout, Answer::Reinstall] {
+            st.optiscaler.outcome = None;
+            st.optiscaler.ask = Some(LaunchAsk { id: 5, why: String::new(), kind: os::Trouble::Changed });
+            st.opti_answer(a);
+            refused(&st, 5, "Close");
+        }
+        assert!(st.optiscaler.worker.is_none(), "no job was sent");
+    }
+
+    #[test]
+    fn one_job_at_a_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        st.optiscaler.busy = Some((1, Busy::Installing));
+        st.opti_turn_off(2);
+        refused(&st, 2, "busy with");
+        st.opti_forget(2);
+        refused(&st, 2, "busy with");
+        assert_eq!(st.optiscaler.busy, Some((1, Busy::Installing)));
+        assert!(st.optiscaler.worker.is_none());
+    }
+
+    #[test]
+    fn play_anyway_lets_exactly_one_launch_through() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        st.optiscaler.pass = Some(3);
+        assert!(st.opti_launch_gate(3));
+        assert_eq!(st.optiscaler.pass, None);
+    }
 }

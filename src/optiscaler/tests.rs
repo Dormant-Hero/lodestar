@@ -155,7 +155,7 @@ fn on_and_off_on_a_fake_game_leaves_its_folder_byte_identical() {
     let id: GameId = 7;
 
     // Look at the game: the Unreal program, DirectX 12, a free dxgi.dll, no anti-cheat.
-    let s = survey(Some(&root), None, None);
+    let s = survey(Some(&root), None, None, &[]);
     assert!(s.blockers.is_empty(), "{:?}", s.blockers);
     assert_eq!(s.exe.as_deref(), Some(bin.join("FakeGame-Win64-Shipping.exe").as_path()));
     assert_eq!(s.info.as_ref().unwrap().api, detect::Api::Dx12);
@@ -216,7 +216,7 @@ fn a_game_update_that_undid_it_stops_the_launch_with_a_plain_message() {
     let archive = dir.path().join("o.7z");
     std::fs::write(&archive, &bytes).unwrap();
     let payload = extract::stage(&archive, &sha(&bytes), &dir.path().join("cache/staged")).unwrap();
-    let s = survey(Some(&root), None, None);
+    let s = survey(Some(&root), None, None, &[]);
     let p = prepare(&payload, &s, &Choices::default(), None, &dir.path().join("w")).unwrap();
     install(&data, 8, &p, "0.9.5", &AtomicBool::new(false)).unwrap();
     // Steam's "Verify" puts the game's own libxess.dll back and removes dxgi.dll.
@@ -234,18 +234,18 @@ fn a_game_update_that_undid_it_stops_the_launch_with_a_plain_message() {
 #[test]
 fn blockers_say_why_in_plain_words() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(!survey(None, None, None).blockers.is_empty());
+    assert!(!survey(None, None, None, &[]).blockers.is_empty());
     let root = dir.path().join("g");
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("game.x86_64"), b"\x7fELF").unwrap();
-    assert!(survey(Some(&root), None, None).blockers[0].contains("No Windows program"));
+    assert!(survey(Some(&root), None, None, &[]).blockers[0].contains("No Windows program"));
     std::fs::write(root.join("Game.exe"), detect::tests::fake_exe(false, &["d3d11.dll"])).unwrap();
-    assert!(survey(Some(&root), None, None).blockers[0].contains("32-bit"));
+    assert!(survey(Some(&root), None, None, &[]).blockers[0].contains("32-bit"));
     std::fs::write(root.join("Game.exe"), detect::tests::fake_exe(true, &["vulkan-1.dll"])).unwrap();
-    assert!(survey(Some(&root), None, None).blockers[0].contains("Vulkan"));
+    assert!(survey(Some(&root), None, None, &[]).blockers[0].contains("Vulkan"));
     std::fs::write(root.join("Game.exe"), detect::tests::fake_exe(true, &["d3d11.dll"])).unwrap();
     std::fs::create_dir_all(root.join("EasyAntiCheat")).unwrap();
-    let s = survey(Some(&root), None, None);
+    let s = survey(Some(&root), None, None, &[]);
     assert!(s.blockers.is_empty());
     assert_eq!(s.anti_cheat, ["Easy Anti-Cheat"]);
 }
@@ -260,10 +260,15 @@ fn start_undoes_an_install_a_crash_cut_off() {
     let archive = dir.path().join("o.7z");
     std::fs::write(&archive, &bytes).unwrap();
     let payload = extract::stage(&archive, &sha(&bytes), &dir.path().join("cache/staged")).unwrap();
-    let s = survey(Some(&root), None, None);
+    let s = survey(Some(&root), None, None, &[]);
     let p = prepare(&payload, &s, &Choices::default(), None, &dir.path().join("w")).unwrap();
-    let req =
-        game_files::Request { target: &p.target, game_root: &p.game_root, changes: &p.changes, meta: BTreeMap::new() };
+    let req = game_files::Request {
+        target: &p.target,
+        game_root: &p.game_root,
+        changes: &p.changes,
+        meta: BTreeMap::new(),
+        expect: None,
+    };
     let faults = game_files::Faults { crash_after_files: Some(2), ..Default::default() };
     assert!(game_files::install(&store(&data, 9), &req, &AtomicBool::new(false), &faults).is_err());
     let settled = start(&data);
@@ -271,4 +276,75 @@ fn start_undoes_an_install_a_crash_cut_off() {
     assert!(settled[0].1.clean());
     assert_eq!(snapshot(&root), before);
     assert_eq!(launch_info(9), None);
+}
+
+/// OptiScaler on for game `id` in a fake game under `dir`; returns (root, bin, data).
+fn turned_on(dir: &Path, id: GameId) -> (PathBuf, PathBuf, PathBuf) {
+    let (root, bin) = fake_game(dir);
+    let data = dir.join("data");
+    let bytes = release_bytes(dir);
+    let archive = dir.join("o.7z");
+    std::fs::write(&archive, &bytes).unwrap();
+    let payload = extract::stage(&archive, &sha(&bytes), &dir.join("cache/staged")).unwrap();
+    let s = survey(Some(&root), None, None, &[]);
+    let p = prepare(&payload, &s, &Choices::default(), None, &dir.join("w")).unwrap();
+    install(&data, id, &p, "0.9.5", &AtomicBool::new(false)).unwrap();
+    (root, bin, data)
+}
+
+#[test]
+fn a_game_moved_to_another_library_is_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _, data) = turned_on(dir.path(), 22);
+    let moved = dir.path().join("Other Library/steamapps/common/Fake Game");
+    std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    std::fs::rename(&root, &moved).unwrap();
+    // Where the library still had the old place: nothing changed, the player decides.
+    let p = before_launch(&data, 22, Some(&root)).unwrap();
+    assert_eq!(p.kind, Trouble::FolderGone);
+    assert!(!p.kind.can_fix() && p.why.contains("nothing was changed"), "{}", p.why);
+    assert!(has_record(&data, 22));
+    // The library knows the new place: the record follows, and Off works there.
+    assert_eq!(before_launch(&data, 22, Some(&moved)), None);
+    let r = turn_off(&data, 22).unwrap();
+    assert!(r.clean(), "{}", r.summary());
+    assert!(!moved.join("FakeGame/Binaries/Win64/dxgi.dll").exists());
+}
+
+#[test]
+fn an_uninstalled_game_can_be_forgotten_keeping_its_originals() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, _, data) = turned_on(dir.path(), 23);
+    std::fs::remove_dir_all(&root).unwrap();
+    // Turning it off changes nothing and forgets nothing.
+    let r = turn_off(&data, 23).unwrap();
+    assert!(r.folder_gone && !r.settled());
+    assert!(has_record(&data, 23));
+    let kept = forget(&data, 23).unwrap().expect("the game's original libxess.dll is kept");
+    assert!(kept.join("originals").is_dir());
+    assert!(!has_record(&data, 23) && problem(&data, 23).is_none());
+}
+
+#[test]
+fn optiscaler_already_in_the_folder_blocks_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, bin) = fake_game(dir.path());
+    // Put there by hand earlier.
+    std::fs::write(bin.join("OptiScaler.ini"), b"[Upscalers]\n").unwrap();
+    let s = survey(Some(&root), None, None, &[]);
+    assert!(s.blockers.iter().any(|b| b.contains("already in this game's folder")), "{:?}", s.blockers);
+    std::fs::remove_file(bin.join("OptiScaler.ini")).unwrap();
+    // Another library entry has it in the same folder.
+    let real = std::fs::canonicalize(&bin).unwrap();
+    let s = survey(Some(&root), None, None, &[real]);
+    assert!(s.blockers.iter().any(|b| b.contains("Another game")), "{:?}", s.blockers);
+    assert!(survey(Some(&root), None, None, &[]).blockers.is_empty());
+}
+
+#[test]
+fn other_games_folders_in_use_are_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, bin, data) = turned_on(dir.path(), 24);
+    assert_eq!(targets_in_use(&data, 25), [std::fs::canonicalize(&bin).unwrap()]);
+    assert!(targets_in_use(&data, 24).is_empty());
 }

@@ -26,6 +26,10 @@ pub struct Faults {
     pub crash_revert_after: Option<usize>,
     /// Leave half a temporary file beside file number N, then "die".
     pub partial_write_at: Option<usize>,
+    /// The staged copy of file number N changes just before it is written.
+    pub tamper_source_at: Option<usize>,
+    /// The game's own file at the place of file number N changes just before it is replaced.
+    pub change_original_at: Option<usize>,
 }
 
 /// What an install would do, without changing anything.
@@ -100,6 +104,9 @@ pub fn install(store: &Store, req: &Request, cancel: &AtomicBool, faults: &Fault
         Err(e) => return Err(Error::Journal(e)),
     }
     let (pv, planned) = plan(req)?;
+    if req.expect.is_some_and(|agreed| *agreed != pv) {
+        return Err(Error::FolderChanged);
+    }
     let target = pv.target.clone();
     // Room: the new files in the game's folder, the originals in Lodestar's.
     let need_game = pv.bytes + MARGIN;
@@ -133,16 +140,22 @@ pub fn install(store: &Store, req: &Request, cancel: &AtomicBool, faults: &Fault
             return Err(Error::Backup(e.rel.clone(), why));
         }
     }
+    // The backups' names must survive a power cut as surely as the files they copy.
+    if let Ok(d) = std::fs::File::open(&backups) {
+        let _ = d.sync_all();
+    }
 
     let mut journal = Journal {
         version: JOURNAL_VERSION,
         state: State::Installing,
         target: target.clone(),
-        game_root: req.game_root.to_path_buf(),
+        // Its real path, like the target's, so a later move can be followed from one to the other.
+        game_root: std::fs::canonicalize(req.game_root).unwrap_or_else(|_| req.game_root.to_path_buf()),
         entries: planned.entries,
         made_dirs: pv.new_dirs.clone(),
         meta: req.meta.clone(),
         at: now(),
+        unfinished: false,
     };
     if let Err(e) = save_journal(store, &journal) {
         let _ = std::fs::remove_dir_all(&backups);
@@ -179,6 +192,12 @@ pub fn install(store: &Store, req: &Request, cancel: &AtomicBool, faults: &Fault
         }
         if faults.fail_write_at == Some(i) {
             return Err(fail(e.rel.clone(), "no space left on device".into(), &journal));
+        }
+        if faults.tamper_source_at == Some(i) {
+            let _ = std::fs::write(&planned.sources[i], b"changed after the plan");
+        }
+        if faults.change_original_at == Some(i) {
+            let _ = std::fs::write(target.join(&e.rel), b"the game's own update");
         }
         if let Err(why) = place(&target, e, &planned.sources[i]) {
             return Err(fail(e.rel.clone(), why, &journal));
@@ -246,21 +265,70 @@ pub fn recover(store: &Store) -> Option<Reverted> {
     }
 }
 
-/// Forget an install whose game is gone (its journal and backups only; the game's folder is
-/// never touched).
-fn forget(store: &Store) -> std::io::Result<()> {
-    match std::fs::remove_dir_all(&store.dir) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+/// The game is gone for good (the player says so): Lodestar's record of it is set aside, and
+/// its copies of the game's original files are kept, never deleted, in a `kept-<time>` folder
+/// of the store (returned when there were any). The game's folder is never touched.
+pub fn forget_keeping(store: &Store) -> Result<Option<PathBuf>, String> {
+    let backups = store.backups_dir();
+    let has_backups = std::fs::read_dir(&backups).is_ok_and(|mut d| d.next().is_some());
+    let has_journal = kind_of(&store.journal_path()) == Kind::File;
+    if !has_backups && !has_journal {
+        let _ = std::fs::remove_dir(&backups);
+        return Ok(None);
     }
+    let mut kept = store.dir.join(format!("kept-{}", now()));
+    for n in 1.. {
+        if kind_of(&kept) == Kind::Missing {
+            break;
+        }
+        kept = store.dir.join(format!("kept-{}-{n}", now()));
+    }
+    crate::fsutil::create_private_dir(&kept).map_err(|e| e.to_string())?;
+    // The originals first: a record without them is still safe to read, the other way round
+    // a later install would take them for leftovers.
+    if has_backups {
+        std::fs::rename(&backups, kept.join("originals")).map_err(|e| e.to_string())?;
+    } else {
+        let _ = std::fs::remove_dir(&backups);
+    }
+    if has_journal {
+        std::fs::rename(store.journal_path(), kept.join("record.json")).map_err(|e| e.to_string())?;
+    }
+    if let Ok(d) = std::fs::File::open(&store.dir) {
+        let _ = d.sync_all();
+    }
+    Ok(has_backups.then_some(kept))
+}
+
+/// The game moved (Steam's "Move install folder", a new library drive): point the record at
+/// `new_target` when every file there is exactly what Lodestar wrote. Nothing in either folder
+/// is changed.
+pub fn relocate(store: &Store, new_target: &Path, new_root: &Path) -> Result<(), String> {
+    let mut j = store.journal()?.ok_or("there is nothing to move")?;
+    if j.state != State::Installed {
+        return Err("a change was cut off; it is settled first".into());
+    }
+    let target = guard::check_target(new_target, new_root).map_err(|e| e.to_string())?;
+    for e in &j.entries {
+        let p = target.join(&e.rel);
+        if !guard::check_dest(&target, &e.rel).map_err(|e| e.to_string())?
+            || (!e.editable && sha_file(&p).as_deref() != Some(e.new.sha256.as_str()))
+        {
+            return Err(format!("{} there isn't the file Lodestar put in", e.rel.display()));
+        }
+    }
+    j.target = target;
+    j.game_root = new_root.to_path_buf();
+    save_journal(store, &j).map_err(|e| e.to_string())
 }
 
 fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
     let mut out = Reverted::default();
     let target = &journal.target;
-    if kind_of(target) != Kind::Dir {
+    // Not there, or can't be read: maybe moved, or a drive not mounted yet. Nothing is
+    // changed and nothing is forgotten; the originals stay with the record.
+    if kind_of(target) != Kind::Dir || std::fs::read_dir(target).is_err() {
         out.folder_gone = true;
-        let _ = forget(store);
         return out;
     }
     if journal.state != State::Reverting {
@@ -270,11 +338,15 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
             // Without the record, a cut-off revert couldn't be finished later: don't start.
             let why = format!("Lodestar couldn't save its record of the changes ({err})");
             out.left = journal.entries.iter().map(|e| (e.rel.clone(), Left::Failed(why.clone()))).collect();
+            out.record_kept = true;
             return out;
         }
     }
     let backups = store.backups_dir();
+    // Originals of files a game update replaced since: kept out of the way, never put back.
     let mut keep_backups = vec![];
+    // Entries not settled (their file, and backup, stay recorded for another try).
+    let mut unsettled = vec![];
     for (i, e) in journal.entries.iter().enumerate().rev() {
         if faults.crash_revert_after == Some(journal.entries.len() - 1 - i) {
             return out;
@@ -290,7 +362,7 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
             Ok(false) => None,
             Err(err) => {
                 out.left.push((e.rel.clone(), Left::Failed(err.to_string())));
-                keep_backups.push(i);
+                unsettled.push(i);
                 continue;
             }
         };
@@ -299,7 +371,10 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
                 None => {}
                 Some(sha) if sha == e.new.sha256 || e.editable => match std::fs::remove_file(&dest) {
                     Ok(()) => out.removed.push(e.rel.clone()),
-                    Err(err) => out.left.push((e.rel.clone(), Left::Failed(err.to_string()))),
+                    Err(err) => {
+                        out.left.push((e.rel.clone(), Left::Failed(err.to_string())));
+                        unsettled.push(i);
+                    }
                 },
                 Some(_) => out.left.push((e.rel.clone(), Left::Changed)),
             },
@@ -314,7 +389,10 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
                     _ => {
                         let from = e.backup.as_ref().map(|b| backups.join(b));
                         match from.filter(|f| sha_file(f).as_deref() == Some(orig.sha256.as_str())) {
-                            None => out.left.push((e.rel.clone(), Left::NoBackup)),
+                            None => {
+                                out.left.push((e.rel.clone(), Left::NoBackup));
+                                unsettled.push(i);
+                            }
                             Some(from) => {
                                 let tmp = temp_of(&dest);
                                 let r = copy_checked(&from, &tmp, orig.mode, &orig.sha256, orig.mtime)
@@ -324,7 +402,7 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
                                     Err(why) => {
                                         let _ = std::fs::remove_file(&tmp);
                                         out.left.push((e.rel.clone(), Left::Failed(why)));
-                                        keep_backups.push(i);
+                                        unsettled.push(i);
                                     }
                                 }
                             }
@@ -343,22 +421,63 @@ fn undo(store: &Store, journal: &Journal, faults: &Faults) -> Reverted {
         }
     }
     sync_dirs(target, journal);
-    // Keep the originals that couldn't be put back, out of the way of a later install.
+    // Keep the originals of files changed since, out of the way of a later install. One that
+    // can't be moved stays recorded, with its backup.
     for i in keep_backups {
         let e = &journal.entries[i];
         let Some(b) = &e.backup else { continue };
         let name = e.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let kept = store.dir.join(format!("kept-{}", journal.at)).join(format!("{i}-{name}"));
-        if kept.parent().is_some_and(|p| crate::fsutil::create_private_dir(p).is_ok())
-            && std::fs::rename(backups.join(b), &kept).is_ok()
+        let from = backups.join(b);
+        // Moved by an earlier try of this revert.
+        let moved = kind_of(&from) == Kind::Missing && kind_of(&kept) == Kind::File;
+        if moved
+            || kept.parent().is_some_and(|p| crate::fsutil::create_private_dir(p).is_ok())
+                && std::fs::rename(&from, &kept).is_ok()
         {
             out.kept_backups.push(kept);
+        } else {
+            unsettled.push(i);
         }
     }
-    let _ = std::fs::remove_dir_all(&backups);
-    let _ = std::fs::remove_file(store.journal_path());
-    // Only when empty: kept originals stay.
-    let _ = std::fs::remove_dir(&store.dir);
+    // A backup goes only once its file is settled; with anything unsettled the record stays,
+    // holding just what is still in the game's folder.
+    let backups_except = |skip: &[usize]| -> Vec<PathBuf> {
+        journal
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !skip.contains(i))
+            .filter_map(|(_, e)| e.backup.clone())
+            .collect()
+    };
+    if unsettled.is_empty() {
+        for b in backups_except(&[]) {
+            let _ = std::fs::remove_file(backups.join(b));
+        }
+        let _ = std::fs::remove_dir(&backups);
+        let _ = std::fs::remove_file(store.journal_path());
+        // Only when empty: kept originals (and anything unknown) stay.
+        let _ = std::fs::remove_dir(&store.dir);
+        return out;
+    }
+    unsettled.sort_unstable();
+    unsettled.dedup();
+    let mut j = journal.clone();
+    j.entries = unsettled.iter().map(|&i| journal.entries[i].clone()).collect();
+    j.made_dirs = journal.made_dirs.iter().filter(|d| kind_of(&target.join(d)) == Kind::Dir).cloned().collect();
+    j.state = State::Installed;
+    j.unfinished = true;
+    out.record_kept = true;
+    match save_journal(store, &j) {
+        Ok(()) => {
+            for b in backups_except(&unsettled) {
+                let _ = std::fs::remove_file(backups.join(b));
+            }
+        }
+        // The cut-off revert's record stays, with every backup: the next start tries again.
+        Err(e) => log::warn!("game files: {}: couldn't save the record: {e}", store.dir.display()),
+    }
     out
 }
 
@@ -368,10 +487,13 @@ pub fn check(store: &Store) -> Check {
     let j = match store.journal() {
         Ok(None) => return Check::NotInstalled,
         Ok(Some(j)) => j,
-        Err(_) => return Check::Unfinished,
+        Err(e) => return Check::Unreadable(e),
     };
     if j.state != State::Installed {
         return Check::Unfinished;
+    }
+    if j.unfinished {
+        return Check::Partial;
     }
     if kind_of(&j.target) != Kind::Dir {
         return Check::FolderGone;

@@ -32,7 +32,7 @@ pub mod guard;
 #[cfg(test)]
 mod tests;
 
-pub use apply::{Faults, check, install, preview, recover, revert};
+pub use apply::{Faults, check, forget_keeping, install, preview, recover, relocate, revert};
 
 /// One file to put into the game's folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +56,9 @@ pub struct Request<'a> {
     pub changes: &'a [FileChange],
     /// Anything the mod wants kept with the install (its version, the name it chose …).
     pub meta: BTreeMap<String, String>,
+    /// The list the player agreed to: the install stops when the folder no longer gives the
+    /// same list (a game update finished meanwhile).
+    pub expect: Option<&'a Preview>,
 }
 
 /// Where one mod keeps one game's journal and backups:
@@ -150,6 +153,11 @@ pub struct Journal {
     pub meta: BTreeMap<String, String>,
     /// When it was installed (Unix seconds).
     pub at: i64,
+    /// A revert couldn't finish (a read-only folder, a full drive): the entries left are the
+    /// files still in the game's folder, with their backups. Never settled on its own: the
+    /// player turns it off again (or reinstalls).
+    #[serde(default)]
+    pub unfinished: bool,
 }
 
 pub const JOURNAL_VERSION: u32 = 1;
@@ -197,19 +205,31 @@ pub struct Reverted {
     pub kept_dirs: Vec<PathBuf>,
     /// Backups kept in Lodestar's folder because their file couldn't be put back.
     pub kept_backups: Vec<PathBuf>,
-    /// The target folder is gone (the game was uninstalled or moved): nothing to put back.
+    /// The target folder isn't there or can't be read (the game moved, its drive isn't
+    /// mounted, it was uninstalled): nothing was changed, and the record and the originals
+    /// are kept.
     pub folder_gone: bool,
+    /// Not everything could be settled: Lodestar kept its record of what is still in the
+    /// game's folder, with the originals, to try again.
+    pub record_kept: bool,
 }
 
 impl Reverted {
     /// The folder is back to how it was.
     pub fn clean(&self) -> bool {
-        self.left.is_empty() && self.kept_dirs.is_empty()
+        self.left.is_empty() && self.kept_dirs.is_empty() && !self.folder_gone && !self.record_kept
+    }
+    /// Nothing of the mod is left to settle: at most files a game update changed (left alone
+    /// on purpose, their originals kept) and folders with other files in them.
+    pub fn settled(&self) -> bool {
+        !self.folder_gone && !self.record_kept
     }
     /// The result in plain words.
     pub fn summary(&self) -> String {
         if self.folder_gone {
-            return "The game's folder is gone, so there was nothing to put back.".into();
+            return "The game's folder isn't there or can't be read (the game moved, its drive isn't mounted, or it \
+                    was uninstalled), so nothing was changed. Lodestar keeps its copies of the game's original files."
+                .into();
         }
         if self.clean() {
             return "The game's folder is back to how it was.".into();
@@ -229,6 +249,12 @@ impl Reverted {
         for b in &self.kept_backups {
             s.push_str(&format!("\n• the original is kept at {}", b.display()));
         }
+        if self.record_kept {
+            s.push_str(
+                "\nLodestar keeps its record of what is still there, and the originals: try again when the \
+                 game's folder can be written.",
+            );
+        }
         s
     }
 }
@@ -244,10 +270,15 @@ pub enum Check {
         missing: Vec<PathBuf>,
         different: Vec<PathBuf>,
     },
-    /// The folder the mod went into is gone (the game moved or was uninstalled).
+    /// The folder the mod went into isn't there or can't be read (the game moved, its drive
+    /// isn't mounted, it was uninstalled).
     FolderGone,
     /// An install or revert was cut off; [`recover`] settles it.
     Unfinished,
+    /// A revert couldn't finish: part of the mod is still in the folder ([`Journal::unfinished`]).
+    Partial,
+    /// The record can't be read (damaged, or written by a newer Lodestar).
+    Unreadable(String),
 }
 
 /// Why an install didn't happen. Every message is a plain sentence for the player.
@@ -275,6 +306,8 @@ pub enum Error {
     },
     /// The journal couldn't be saved: nothing was changed.
     Journal(String),
+    /// The folder no longer gives the list the player agreed to: nothing was changed.
+    FolderChanged,
     /// Test only: the process "died" here (no clean-up at all).
     Crashed,
 }
@@ -305,6 +338,10 @@ impl std::fmt::Display for Error {
             Error::Journal(why) => {
                 write!(f, "Couldn't save Lodestar's record of the changes ({why}), so nothing was changed.")
             }
+            Error::FolderChanged => write!(
+                f,
+                "The game's folder changed since you saw the list (a game update?), so nothing was changed. Look again."
+            ),
             Error::Crashed => write!(f, "(test) stopped"),
         }
     }

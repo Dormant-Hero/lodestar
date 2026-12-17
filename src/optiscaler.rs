@@ -118,12 +118,23 @@ pub fn start(data: &Path) -> Vec<(GameId, Reverted)> {
     let Ok(rd) = std::fs::read_dir(data.join("game-files").join(MOD_ID)) else { return settled };
     for e in rd.flatten() {
         let Some(id) = e.file_name().to_str().and_then(|s| s.parse::<GameId>().ok()) else { continue };
-        if let Some(r) = game_files::recover(&store(data, id)) {
+        // A folder that isn't there yet (a drive not mounted) is tried again next time.
+        if let Some(r) = game_files::recover(&store(data, id)).filter(|r| !r.folder_gone) {
             settled.push((id, r));
         }
         refresh(data, id);
     }
     settled
+}
+
+/// Folders other games' OptiScaler went into (real paths).
+pub fn targets_in_use(data: &Path, except: GameId) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(data.join("game-files").join(MOD_ID)) else { return vec![] };
+    rd.flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|s| s.parse::<GameId>().ok()))
+        .filter(|id| *id != except)
+        .filter_map(|id| store(data, id).journal().ok().flatten().map(|j| j.target))
+        .collect()
 }
 
 // ---- looking at a game -----------------------------------------------------------------------
@@ -151,9 +162,10 @@ impl Survey {
 }
 
 /// Look at a game's folder. `named` is the program its launch command names; `chosen` the one
-/// the player picked. Reads the folder (a few thousand entries at most): run it off the UI
+/// the player picked; `in_use` the folders other games' OptiScaler went into
+/// ([`targets_in_use`]). Reads the folder (a few thousand entries at most): run it off the UI
 /// thread.
-pub fn survey(game_root: Option<&Path>, named: Option<&Path>, chosen: Option<&Path>) -> Survey {
+pub fn survey(game_root: Option<&Path>, named: Option<&Path>, chosen: Option<&Path>, in_use: &[PathBuf]) -> Survey {
     let mut s = Survey { game_root: game_root.map(Path::to_path_buf), ..Default::default() };
     let Some(root) = game_root.filter(|r| r.is_dir()) else {
         s.blockers.push("Lodestar doesn't know where this game is installed.".into());
@@ -179,6 +191,20 @@ pub fn survey(game_root: Option<&Path>, named: Option<&Path>, chosen: Option<&Pa
             "This game draws with Vulkan. Lodestar offers OptiScaler for DirectX 11 and 12 games for now.".into(),
         ),
         Some(_) => {}
+    }
+    if let Some(dir) = exe.parent() {
+        let real = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if in_use.contains(&real) {
+            s.blockers.push(
+                "Another game in Lodestar has OptiScaler in this same folder. Turn it off for that game first.".into(),
+            );
+        } else if detect::has_optiscaler(dir) {
+            s.blockers.push(
+                "OptiScaler is already in this game's folder, put there by hand or by another program. Lodestar \
+                 only turns on a copy it puts in itself: take the other one out first (with its own instructions)."
+                    .into(),
+            );
+        }
     }
     s.dll = exe.parent().and_then(detect::free_dll_name);
     if s.dll.is_none() {
@@ -243,7 +269,7 @@ pub fn prepare(
     for f in &payload.files {
         changes.push(FileChange { rel: f.clone(), source: payload.root.join(f), editable: false });
     }
-    let req = game_files::Request { target, game_root, changes: &changes, meta: BTreeMap::new() };
+    let req = game_files::Request { target, game_root, changes: &changes, meta: BTreeMap::new(), expect: None };
     let preview = game_files::preview(&req).map_err(|e| e.to_string())?;
     Ok(Prepared {
         target: target.to_path_buf(),
@@ -263,7 +289,13 @@ pub fn install(data: &Path, id: GameId, p: &Prepared, version: &str, cancel: &At
         ("version".to_string(), version.to_string()),
         ("fsr4".to_string(), p.fsr4.to_string()),
     ]);
-    let req = game_files::Request { target: &p.target, game_root: &p.game_root, changes: &p.changes, meta };
+    let req = game_files::Request {
+        target: &p.target,
+        game_root: &p.game_root,
+        changes: &p.changes,
+        meta,
+        expect: Some(&p.preview),
+    };
     let r = game_files::install(&store(data, id), &req, cancel, &game_files::Faults::default());
     refresh(data, id);
     r.map(|_| ()).map_err(|e| e.to_string())
@@ -293,27 +325,127 @@ pub fn turn_off(data: &Path, id: GameId) -> Result<Reverted, String> {
 
 // ---- before each launch ----------------------------------------------------------------------
 
+/// What stops a game with OptiScaler from starting as it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// A game update or Steam's "Verify" replaced or removed some of its files.
+    Changed,
+    /// Turning it on or off was cut off (a crash, a power cut).
+    CutOff,
+    /// Turning it off couldn't finish; part of it is still in the folder.
+    Partial,
+    /// The folder isn't there or can't be read; nothing was changed.
+    FolderGone,
+    /// Lodestar's record can't be read; nothing was changed.
+    Unreadable,
+}
+
+impl Trouble {
+    /// Reinstalling (off, then on again) or taking it out can fix it.
+    pub fn can_fix(self) -> bool {
+        matches!(self, Trouble::Changed | Trouble::CutOff | Trouble::Partial)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub kind: Trouble,
+    /// In plain words, for the player.
+    pub why: String,
+}
+
 /// Whether a game with OptiScaler may start as it is. None: fine (or OptiScaler isn't on).
-/// Some(why): its files aren't all there any more (a game update or Steam's "Verify" replaced
-/// or removed them) and the player must choose; Lodestar never reinstalls on its own.
-pub fn launch_check(data: &Path, id: GameId) -> Option<String> {
-    match game_files::check(&store(data, id)) {
-        Check::NotInstalled | Check::Intact => None,
+/// Some: the player must choose; Lodestar never reinstalls on its own.
+pub fn problem(data: &Path, id: GameId) -> Option<Problem> {
+    let (kind, why) = match game_files::check(&store(data, id)) {
+        Check::NotInstalled | Check::Intact => return None,
         Check::Changed { missing, different } => {
             let n = missing.len() + different.len();
-            Some(format!(
-                "OptiScaler's files in this game's folder changed since Lodestar put them there ({n} file{}), \
-                 probably by a game update or Steam's \"Verify\". Reinstall OptiScaler, or play without it.",
-                if n == 1 { "" } else { "s" }
-            ))
+            (
+                Trouble::Changed,
+                format!(
+                    "OptiScaler's files in this game's folder changed since Lodestar put them there ({n} file{}), \
+                     probably by a game update or Steam's \"Verify\". Reinstall OptiScaler, or play without it.",
+                    if n == 1 { "" } else { "s" }
+                ),
+            )
         }
-        Check::FolderGone => Some(
-            "The folder Lodestar put OptiScaler in is gone (the game moved or was uninstalled). Play without it, \
-             or turn it on again from the game's options."
+        Check::Unfinished => (
+            Trouble::CutOff,
+            "Turning OptiScaler on or off was cut off. Lodestar puts the game's folder back first.".into(),
+        ),
+        Check::Partial => (
+            Trouble::Partial,
+            "Turning OptiScaler off didn't finish last time (the game's folder couldn't be written), so part of it \
+             is still there. Take the rest out now, or reinstall it."
                 .into(),
         ),
-        Check::Unfinished => {
-            Some("Turning OptiScaler on or off didn't finish. Lodestar will put the game's folder back first.".into())
+        Check::FolderGone => (
+            Trouble::FolderGone,
+            "The folder Lodestar put OptiScaler in isn't there or can't be read (the game moved, its drive isn't \
+             mounted, or it was uninstalled), so nothing was changed. If the game is uninstalled, open its \
+             OptiScaler page to forget it."
+                .into(),
+        ),
+        Check::Unreadable(e) => (
+            Trouble::Unreadable,
+            format!(
+                "Lodestar can't read its record of OptiScaler for this game ({}: {e}), so nothing was changed. \
+                 Open the game's OptiScaler page to set the record aside.",
+                store(data, id).journal_path().display()
+            ),
+        ),
+    };
+    Some(Problem { kind, why })
+}
+
+/// [`problem`]'s words only.
+pub fn launch_check(data: &Path, id: GameId) -> Option<String> {
+    problem(data, id).map(|p| p.why)
+}
+
+/// Lodestar has a record of OptiScaler for this game (in place, cut off, unfinished or
+/// unreadable): its page shows that, not the setup.
+pub fn has_record(data: &Path, id: GameId) -> bool {
+    store(data, id).journal_path().exists()
+}
+
+/// Right before a launch (the library window and `lodestar --play` alike): bring the launch
+/// table in step with the record, follow the game when it moved (`install_dir`, as the library
+/// knows it now, holds exactly the files Lodestar put in), and say what stops it.
+pub fn before_launch(data: &Path, id: GameId, install_dir: Option<&Path>) -> Option<Problem> {
+    refresh(data, id);
+    let p = problem(data, id)?;
+    if p.kind == Trouble::FolderGone && follow_move(data, id, install_dir) {
+        refresh(data, id);
+        return problem(data, id);
+    }
+    Some(p)
+}
+
+/// The record's folder is gone but the game is now at `install_dir`: point the record there
+/// when the same files are in the same place under it.
+fn follow_move(data: &Path, id: GameId, install_dir: Option<&Path>) -> bool {
+    let st = store(data, id);
+    let (Some(new_root), Some(j)) = (install_dir, st.installed()) else { return false };
+    let Ok(inside) = j.target.strip_prefix(&j.game_root) else { return false };
+    let new_root = std::fs::canonicalize(new_root).unwrap_or_else(|_| new_root.to_path_buf());
+    if new_root == j.game_root {
+        return false;
+    }
+    match game_files::relocate(&st, &new_root.join(inside), &new_root) {
+        Ok(()) => true,
+        Err(e) => {
+            log::info!("optiscaler: game {id} moved, but its files there don't match: {e}");
+            false
         }
     }
+}
+
+/// The player says the game is gone for good: set Lodestar's record aside. Its copies of the
+/// game's original files are kept (the folder is returned), never deleted.
+pub fn forget(data: &Path, id: GameId) -> Result<Option<PathBuf>, String> {
+    let r = game_files::forget_keeping(&store(data, id));
+    refresh(data, id);
+    r
 }

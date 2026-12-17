@@ -62,6 +62,11 @@ impl ControllerUi {
                     "The upscaler, FSR 4 and frame generation are set in desktop mode: right-click the game → OptiScaler…",
                 ));
             }
+            None if st.opti_on(id) => {
+                let why = crate::optiscaler::launch_check(&st.paths.data_dir, id).unwrap_or_default();
+                v.push(Item::info("Needs attention", why));
+                v.push(Item::action("Turn off", Act::AskOptiOff(id)).danger());
+            }
             None => {
                 v.push(Item::info(
                     "Off",
@@ -113,18 +118,17 @@ impl ControllerUi {
     pub(super) fn refresh_optiscaler(&mut self, st: &AppState, now: f64) {
         match &st.optiscaler.ask {
             Some(ask) if !self.menus.iter().any(|m| m.kind == MenuKind::OptiAsk(ask.id)) => {
-                let mut m = Menu::new(
-                    MenuKind::OptiAsk(ask.id),
-                    "OptiScaler changed",
-                    vec![
-                        Item::info(crate::ui::game_name(st, ask.id), ask.why.clone()),
-                        Item::action("Reinstall and play", Act::OptiAnswer(Answer::Reinstall)),
-                        Item::action("Play without it", Act::OptiAnswer(Answer::PlayWithout)),
-                        Item::action("Cancel", Act::OptiAnswer(Answer::Cancel)),
-                    ],
-                    now,
-                )
-                .centred();
+                let mut items = vec![Item::info(crate::ui::game_name(st, ask.id), ask.why.clone())];
+                let title = if ask.kind.can_fix() {
+                    items.push(Item::action("Reinstall and play", Act::OptiAnswer(Answer::Reinstall)));
+                    items.push(Item::action("Play without it", Act::OptiAnswer(Answer::PlayWithout)));
+                    "OptiScaler changed"
+                } else {
+                    items.push(Item::action("Play anyway", Act::OptiAnswer(Answer::PlayAnyway)));
+                    "OptiScaler"
+                };
+                items.push(Item::action("Cancel", Act::OptiAnswer(Answer::Cancel)));
+                let mut m = Menu::new(MenuKind::OptiAsk(ask.id), title, items, now).centred();
                 m.select_act(&Act::OptiAnswer(Answer::Cancel));
                 self.menus.push(m);
             }

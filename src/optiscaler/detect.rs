@@ -251,6 +251,17 @@ pub fn free_dll_name(folder: &Path) -> Option<&'static str> {
     DLL_NAMES.iter().copied().find(|n| !taken.iter().any(|t| t == n))
 }
 
+/// OptiScaler is already in `folder` (put there by hand or by another program): its settings
+/// file or its own DLL under its own name.
+pub fn has_optiscaler(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            n == "optiscaler.ini" || n == "optiscaler.dll"
+        })
+    })
+}
+
 // ---- anti-cheat ----------------------------------------------------------------------------
 
 /// Anti-cheat systems found by their files or folders (a few folders deep). An empty answer
