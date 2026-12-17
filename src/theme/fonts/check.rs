@@ -53,7 +53,8 @@ pub(super) enum Refused {
     /// `MAX_GLYPH_TIME`.
     TooSlow,
     /// Drawing a glyph means reading more than `MAX_GLYPH_PARTS` glyphs, running more than
-    /// `MAX_GLYPH_PROGRAM` bytes of program or setting aside more than `MAX_GLYPH_MEMORY`.
+    /// `MAX_GLYPH_PROGRAM` bytes of program or setting aside more than `MAX_GLYPH_MEMORY`, or
+    /// a CFF glyph's program can't be measured (see `CffPrograms`).
     TooComplex,
 }
 
@@ -197,8 +198,8 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
     };
     let memory = if hinting.is_some() { Hinting::Embedded } else { Hinting::None };
     let programs = match outlines.format() {
-        Some(OutlineGlyphFormat::Cff) => CffPrograms::new(font, false),
-        Some(OutlineGlyphFormat::Cff2) => CffPrograms::new(font, true),
+        Some(OutlineGlyphFormat::Cff) => Some(CffPrograms::new(font, false).ok_or(Refused::TooComplex)?),
+        Some(OutlineGlyphFormat::Cff2) => Some(CffPrograms::new(font, true).ok_or(Refused::TooComplex)?),
         _ => None,
     };
     let metrics = font.glyph_metrics(size, location);
@@ -207,7 +208,7 @@ fn outline_every_glyph(font: &skrifa::FontRef, budget: &Budget) -> Result<(u32, 
     for g in 0..font.maxp().map_or(0, |m| m.num_glyphs()) {
         let id = GlyphId::new(g.into());
         std::hint::black_box(metrics.advance_width(id));
-        if programs.as_ref().is_some_and(|p| p.run(id) > MAX_GLYPH_PROGRAM) {
+        if programs.as_ref().is_some_and(|p| p.run(id).is_none_or(|run| run > MAX_GLYPH_PROGRAM)) {
             return Err(Refused::TooComplex);
         }
         let mut bounds = ControlBoundsPen::default();
@@ -277,7 +278,9 @@ fn most_parts(font: &skrifa::FontRef) -> u32 {
     most
 }
 
-/// The drawing programs of a CFF font's glyphs, found as the reader finds them.
+/// The drawing programs of a CFF font's glyphs, found as the reader finds them. The reader
+/// has its own code for finding them, so a font or glyph whose programs can't be found here is
+/// refused: the reader might still find and run them.
 struct CffPrograms<'a>(CffFontRef<'a>);
 
 impl<'a> CffPrograms<'a> {
@@ -293,22 +296,21 @@ impl<'a> CffPrograms<'a> {
     }
 
     /// How many bytes of program drawing `glyph` runs, counted up to just past
-    /// `MAX_GLYPH_PROGRAM`: the program is run here without drawing, and stopped there.
-    fn run(&self, glyph: GlyphId) -> usize {
+    /// `MAX_GLYPH_PROGRAM`: the program is run here without drawing, and stopped there. None if
+    /// its program, Private DICT, subroutines or variation data can't be found.
+    fn run(&self, glyph: GlyphId) -> Option<usize> {
         let cff = &self.0;
-        let Ok(subfont) = cff.subfont(cff.subfont_index(glyph).unwrap_or(0), &[]) else { return 0 };
+        let subfont = cff.subfont(cff.subfont_index(glyph).unwrap_or(0), &[]).ok()?;
         let subrs = match subfont.subrs_offset() {
             0 => Index::Empty,
-            at => match cff.data().get(at as usize..).map(|data| Index::new(data, cff.version() == 2)) {
-                Some(Ok(subrs)) => subrs,
-                _ => return 0,
-            },
+            at => Index::new(cff.data().get(at as usize..)?, cff.version() == 2).ok()?,
         };
-        let Ok(program) = cff.charstrings().get(glyph.to_u32() as usize) else { return 0 };
-        let blend = cff.var_store().and_then(|store| BlendState::new(store.clone(), &[], subfont.vs_index()).ok());
+        let program = cff.charstrings().get(glyph.to_u32() as usize).ok()?;
+        let blend =
+            cff.var_store().map(|store| BlendState::new(store.clone(), &[], subfont.vs_index())).transpose().ok()?;
         let metered = Metered { cff: (cff.data(), cff.charstrings(), cff.global_subrs(), &subrs), run: Cell::new(0) };
         let _ = metered.enter(program).and_then(|program| cs::evaluate(&metered, blend, program, &mut NoPath));
-        metered.run.get()
+        Some(metered.run.get())
     }
 }
 

@@ -607,16 +607,20 @@ fn cff_opentype(tag: [u8; 4], cff: Vec<u8>, n: u16) -> Vec<u8> {
 /// An OpenType font whose glyphs are drawn by the CFF `programs`, which may call the local
 /// subroutines `subrs` and the global ones `global_subrs`.
 fn cff_font(programs: &[Vec<u8>], subrs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
+    cff_opentype(*b"CFF ", cff_table(&[], programs, subrs, global_subrs), programs.len() as u16)
+}
+
+/// The CFF table of `cff_font`, with the DICT entries `top_first` first in its Top DICT.
+fn cff_table(top_first: &[u8], programs: &[Vec<u8>], subrs: &[Vec<u8>], global_subrs: &[Vec<u8>]) -> Vec<u8> {
     // The local subroutines start right after the Private DICT, which is one entry long.
     let private = cff_entry(&[cff_entry(&[0], &[19]).len()], &[19]);
     let before = [vec![1, 0, 4, 4], cff_index(&[b"T".to_vec()])].concat();
     let after_top = [cff_index(&[]), cff_index(global_subrs)].concat();
-    let top_len = cff_index(&[[cff_entry(&[0], &[17]), cff_entry(&[0, 0], &[18])].concat()]).len();
+    let top_len = cff_index(&[[top_first, &cff_entry(&[0], &[17]), &cff_entry(&[0, 0], &[18])].concat()]).len();
     let programs_at = before.len() + top_len + after_top.len();
     let private_at = programs_at + cff_index(programs).len();
-    let top = [cff_entry(&[programs_at], &[17]), cff_entry(&[private.len(), private_at], &[18])].concat();
-    let cff = [before, cff_index(&[top]), after_top, cff_index(programs), private, cff_index(subrs)].concat();
-    cff_opentype(*b"CFF ", cff, programs.len() as u16)
+    let top = [top_first, &cff_entry(&[programs_at], &[17]), &cff_entry(&[private.len(), private_at], &[18])].concat();
+    [before, cff_index(&[top]), after_top, cff_index(programs), private, cff_index(subrs)].concat()
 }
 
 /// An OpenType font whose glyphs are drawn by the CFF2 `programs`, which may call the global
@@ -673,6 +677,19 @@ fn a_cff2_glyph_that_runs_too_much_program_is_refused() {
     assert!(check(1000, 1).is_ok());
     assert!(matches!(check(1000, 2), Err(Refused::TooComplex)));
     assert!(matches!(check(1000, 4), Err(Refused::TooComplex)));
+}
+
+#[test]
+fn a_cff_font_or_glyph_whose_program_cannot_be_measured_is_refused() {
+    let check = |cff, glyphs| super::font(&FontData::from_owned(cff_opentype(*b"CFF ", cff, glyphs)));
+    let endchar = [vec![14]];
+    assert!(check(cff_table(&[], &endchar, &[], &[]), 1).is_ok());
+    // A Top DICT that names a character collection (ROS) but no Font DICTs: the reader draws
+    // the glyphs with the Top DICT's Private DICT, but the meter can't open the font.
+    let ros = cff_entry(&[391, 392, 0], &[12, 30]);
+    assert!(matches!(check(cff_table(&ros, &endchar, &[], &[]), 1), Err(Refused::TooComplex)));
+    // A second glyph with no program.
+    assert!(matches!(check(cff_table(&[], &endchar, &[], &[]), 2), Err(Refused::TooComplex)));
 }
 
 #[test]
