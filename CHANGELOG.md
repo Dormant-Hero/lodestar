@@ -5,6 +5,8 @@
 ### Fixes
 - Updating Lodestar right after starting it no longer fails the first time with "Couldn't make the update
   executable".
+- Settings → Display no longer lists each screen twice on some setups, and the screens are numbered as in
+  KDE's Display Configuration again.
 
 ## 0.18.17 — 17 December 2026
 
