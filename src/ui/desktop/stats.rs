@@ -431,7 +431,7 @@ fn play_card(ui: &mut Ui, p: &crate::history::PlayTime, weekly: &mut bool, w: f3
             ui.add_space(6.0);
             if p.sessions == 0 {
                 ui.label(
-                    RichText::new("Play time per day starts with the games you play from now on.")
+                    RichText::new("Lodestar keeps your play time per day from now on: play a game and it shows here.")
                         .size(13.0)
                         .color(pal.dim),
                 );
@@ -439,7 +439,7 @@ fn play_card(ui: &mut Ui, p: &crate::history::PlayTime, weekly: &mut bool, w: f3
             }
             let m = p.month;
             let month = if m.sessions == 0 {
-                "Nothing played yet".to_string()
+                "Nothing played this month".to_string()
             } else {
                 format!(
                     "{}  ·  {} session{}  ·  {}",

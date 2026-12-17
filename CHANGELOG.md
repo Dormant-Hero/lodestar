@@ -23,8 +23,7 @@
 - Lodestar now keeps a record of each time you play: when you started, how long you played (time the PC was asleep
   doesn't count) and whether you stopped the game from Lodestar. It starts with the games you play from this version
   on; the play time from before stays in each game's total.
-- A game's page has a **Sessions** list under its achievements once you have played it, newest first, with
-  **Show all** for the rest. In controller mode, the game's menu has **Play history**.
+- Once you have played a game, its page has a **Sessions** list, newest first, with **Show all** for the rest. In controller mode, the game's menu has **Play history**.
 - **Statistics** shows your play time per day or per week, and this month's play time, sessions and games.
 
 ### Music
