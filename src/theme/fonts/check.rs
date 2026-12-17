@@ -7,6 +7,7 @@
 //! the system are trusted.
 
 use super::{MAX_FONT_BYTES, MAX_THEME_FONT_BYTES, MAX_THEME_FONT_FILES};
+use crate::theme::model::limits::FONT_PX;
 use egui::epaint::text::{Fonts, TextOptions};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 use skrifa::instance::{LocationRef, Size};
@@ -44,8 +45,8 @@ pub(super) struct Checked {
 pub(super) enum Refused {
     /// egui can't open it (the reader's reason).
     Unreadable(String),
-    /// A glyph is this many times the size of its text: egui draws each glyph as a picture of
-    /// its full size.
+    /// A glyph is this many times the size of its text across or down, or its box covers too
+    /// many pixels in text of the tallest size drawn (see `MAX_GLYPH_PIXELS`).
     TooBig(f32),
     /// Checking it crashed.
     Panicked,
@@ -77,6 +78,13 @@ const SIZE: f32 = 16.0;
 /// The most times the size of its text a glyph may be, across or down. Real fonts stay well
 /// under it (wide Arabic ligatures reach about 12).
 const MAX_GLYPH_SIZE: f32 = 64.0;
+
+/// The most pixels the box of a glyph may cover in text of the tallest size drawn
+/// (`FONT_PX`): 64 times the square of that size. egui draws a glyph into a picture of its whole
+/// box, 4 bytes a pixel, and copies it once, so this is about 130 MB while it draws one. The
+/// biggest glyphs of real fonts, wide Arabic ligatures, cover about 21 times the square of the
+/// size of their text.
+const MAX_GLYPH_PIXELS: f32 = 64.0 * FONT_PX * FONT_PX;
 
 /// The processor time the check of a font may take besides its glyphs: opening the font,
 /// setting up its hinting and laying out a line of text.
@@ -234,9 +242,12 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
             None => false,
         };
         if let Some(b) = bounds.bounding_box() {
-            let times = (b.x_max - b.x_min).max(b.y_max - b.y_min) / SIZE;
+            let (across, down) = ((b.x_max - b.x_min) / SIZE, (b.y_max - b.y_min) / SIZE);
+            let times = across.max(down);
             // A size that isn't a number is refused too.
-            if !(..=MAX_GLYPH_SIZE).contains(&times) {
+            if !(..=MAX_GLYPH_SIZE).contains(&times)
+                || !(..=MAX_GLYPH_PIXELS).contains(&(across * down * FONT_PX * FONT_PX))
+            {
                 return Err(Refused::TooBig(times));
             }
         }

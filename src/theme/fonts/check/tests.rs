@@ -220,7 +220,8 @@ fn egui_font_with_em(upem: u16) -> Vec<u8> {
 fn a_font_with_giant_glyphs_is_refused() {
     let check = |upem| super::font(&FontData::from_owned(egui_font_with_em(upem)));
     assert!(check(1000).is_ok());
-    assert!(check(64).is_ok(), "no glyph is over 64 times the size of its text yet");
+    assert!(check(500).is_ok());
+    assert!(matches!(check(64), Err(Refused::TooBig(n)) if n < 64.0), "too big to draw at the tallest text");
     assert!(matches!(check(8), Err(Refused::TooBig(n)) if n > 64.0));
     assert!(check(0).is_err());
 
@@ -233,6 +234,30 @@ fn a_font_with_giant_glyphs_is_refused() {
     let mut reg = FontRegistry::new();
     settle(&mut reg, &ctx, &[&t], &[None]);
     assert_eq!(reg.family(&t, None), FontFamily::Proportional);
+}
+
+/// A square glyph `side` units across, at the origin.
+fn square(side: i16) -> Vec<u8> {
+    let mut glyph = vec![];
+    for word in [1, 0, 0, side, side, 3, 0] {
+        glyph.extend(word.to_be_bytes());
+    }
+    // On the curve, x and y as 16-bit steps from the point before.
+    glyph.extend([1; 4]);
+    for step in [0, side, 0, -side, 0, 0, side, 0] {
+        glyph.extend(step.to_be_bytes());
+    }
+    glyph
+}
+
+#[test]
+fn a_glyph_too_big_to_draw_at_the_tallest_text_is_refused() {
+    // Titillium's em is 1,000 units: at the tallest text, a square 8 ems across covers the
+    // most pixels a glyph may.
+    let check = |side| super::font(&FontData::from_owned(truetype(&[square(side)])));
+    assert!(check(1_000).is_ok());
+    assert!(check(7_900).is_ok());
+    assert!(matches!(check(8_100), Err(Refused::TooBig(n)) if n < 9.0));
 }
 
 #[test]
