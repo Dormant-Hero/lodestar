@@ -6,6 +6,7 @@
 //!   time and SHA-256); written as `.part`, read back and checked, then renamed.
 //! * `manifest`: Ludusavi's save-location list, fetched rarely and conditionally, cached.
 //! * `find`: a game's save folders (the list's paths in its prefix / home, the player's own).
+//! * `store`: the backup folder's layout, listing, and the limits.
 //!
 //! Off until the player switches it on (Settings → Save backups).
 
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 pub mod archive;
 pub mod find;
 pub mod manifest;
+pub mod store;
 pub mod walk;
 
 /// Settings → Save backups (`[save_backups]` in config.toml).
