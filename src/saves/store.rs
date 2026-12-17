@@ -4,15 +4,13 @@
 //!
 //! The limits (keep the last N of each game, a size per game, a size in total) remove the oldest
 //! backups first and say what they removed. Never removed: the backup just made, a game's newest
-//! backup, a game's newest "before a restore" backup, and anything that isn't a readable
-//! Lodestar backup of the game in its own folder (an unreadable zip is never taken for an old
-//! one).
+//! backup, any "before a restore" backup (it may hold the only copy of saves the player had; a
+//! restore never keeps two the same, and only the player removes them), and anything that isn't
+//! a readable Lodestar backup of the game in its own folder (an unreadable zip is never taken for
+//! an old one).
 
 use super::archive::{self, GameRef, Index, Kind};
 use std::path::{Path, PathBuf};
-
-/// "Before a restore" backups kept per game (they don't count toward "keep the last N").
-pub const KEEP_UNDO: usize = 2;
 
 /// A backup on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -191,17 +189,40 @@ pub fn list_all(folder: &Path) -> Vec<Vec<Backup>> {
         .collect()
 }
 
-/// Half-written backups a crash left (`*.zip.part` in the game folders): removed. Only call it
-/// while no backup is being written.
+/// Whether `name` is one [`new_path`] gives, half-written: `2026-12-17_20-15-04[-N].zip.part`.
+fn is_our_part(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".zip.part") else { return false };
+    let (when, n) = match stem.get(19..) {
+        Some(rest) => (&stem[..19], rest),
+        None => return false,
+    };
+    let shape = when.bytes().enumerate().all(|(i, b)| match i {
+        4 | 7 => b == b'-',
+        10 => b == b'_',
+        13 | 16 => b == b'-',
+        _ => b.is_ascii_digit(),
+    });
+    shape
+        && (n.is_empty() || n.strip_prefix('-').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// Half-written backups a crash left in the game folders (named as Lodestar names them, in
+/// folders named `<name> (<source>-<id>)`): removed. Only call it while no backup is being
+/// written (the worker holds the save-backups lock).
 pub fn clean_parts(folder: &Path) {
     let Ok(rd) = std::fs::read_dir(folder) else { return };
     for d in rd.flatten().map(|e| e.path()) {
-        if super::walk::kind_of(&d) != super::walk::Kind::Dir {
+        let game_folder = d.file_name().is_some_and(|n| {
+            let n = n.to_string_lossy();
+            n.ends_with(')') && n.rsplit_once(" (").is_some_and(|(_, key)| key.contains('-'))
+        });
+        if !game_folder || super::walk::kind_of(&d) != super::walk::Kind::Dir {
             continue;
         }
         for f in std::fs::read_dir(&d).into_iter().flatten().flatten() {
             let p = f.path();
-            if p.to_string_lossy().ends_with(".zip.part") && super::walk::kind_of(&p) == super::walk::Kind::File {
+            let ours = is_our_part(&f.file_name().to_string_lossy());
+            if ours && super::walk::kind_of(&p) == super::walk::Kind::File {
                 log::info!("removing a half-written backup: {}", p.display());
                 let _ = std::fs::remove_file(&p);
             }
@@ -277,8 +298,8 @@ pub fn enforce(folder: &Path, limits: Limits, just_made: Option<&Path>) -> Tidy 
     let mut games = list_all(folder);
     let protected = |b: &Backup, list: &[Backup]| {
         just_made == Some(b.path.as_path())
+            || b.kind == Kind::BeforeRestore
             || list.iter().find(|x| x.kind != Kind::BeforeRestore).map(|x| &x.path) == Some(&b.path)
-            || list.iter().find(|x| x.kind == Kind::BeforeRestore).map(|x| &x.path) == Some(&b.path)
     };
     let remove = |b: &Backup, tidy: &mut Tidy| -> bool {
         match std::fs::remove_file(&b.path) {
@@ -293,19 +314,15 @@ pub fn enforce(folder: &Path, limits: Limits, just_made: Option<&Path>) -> Tidy 
         }
     };
     for list in &mut games {
-        // Keep the last N (regular) and the newest "before a restore" ones.
+        // Keep the last N (regular ones; "before a restore" ones always stay).
         let mut regular = 0;
-        let mut undo = 0;
         let mut gone = vec![];
         for b in list.iter() {
-            let over = if b.kind == Kind::BeforeRestore {
-                undo += 1;
-                undo > KEEP_UNDO
-            } else {
-                regular += 1;
-                limits.keep > 0 && regular > limits.keep
-            };
-            if over && !protected(b, list) {
+            if b.kind == Kind::BeforeRestore {
+                continue;
+            }
+            regular += 1;
+            if limits.keep > 0 && regular > limits.keep && !protected(b, list) {
                 gone.push(b.clone());
             }
         }
@@ -428,10 +445,12 @@ mod tests {
             made.push(make(&f, "1", 1_000 + i, Kind::AfterPlay, 10));
         }
         let undo = make(&f, "1", 500, Kind::BeforeRestore, 10);
+        let undo2 = make(&f, "1", 600, Kind::BeforeRestore, 10);
+        let undo3 = make(&f, "1", 700, Kind::BeforeRestore, 10);
         let t = enforce(&f.folder, Limits { keep: 5, per_game: None, total: None }, None);
         assert_eq!(t.removed.len(), 2);
         assert!(!made[0].exists() && !made[1].exists() && made[2].exists());
-        assert!(undo.exists(), "a restore's undo doesn't count toward keep-N");
+        assert!(undo.exists() && undo2.exists() && undo3.exists(), "a restore's undo is never removed");
         assert!(t.summary().unwrap().starts_with("Removed 2 old backups of Game 1"));
     }
 
@@ -473,7 +492,9 @@ mod tests {
         fs::write(dir.join("notes.txt"), b"mine").unwrap();
         fs::create_dir_all(f.folder.join("Holiday photos (2019)")).unwrap();
         fs::write(f.folder.join("Holiday photos (2019)/a.zip"), b"x").unwrap();
-        fs::write(dir.join("2026.zip.part"), b"half").unwrap();
+        fs::write(dir.join("2026-01-02_03-04-05-2.zip.part"), b"half").unwrap();
+        fs::write(dir.join("download.zip.part"), b"someone else's").unwrap();
+        fs::write(f.folder.join("Holiday photos (2019)/2026-01-02_03-04-05.zip.part"), b"x").unwrap();
         for i in 0..5 {
             make(&f, "a", 2_000 + i, Kind::Manual, 10);
         }
@@ -481,7 +502,9 @@ mod tests {
         clean_parts(&f.folder);
         assert!(dir.join("broken.zip").exists() && dir.join("notes.txt").exists());
         assert!(f.folder.join("Holiday photos (2019)/a.zip").exists());
-        assert!(!dir.join("2026.zip.part").exists());
+        assert!(!dir.join("2026-01-02_03-04-05-2.zip.part").exists());
+        assert!(dir.join("download.zip.part").exists());
+        assert!(f.folder.join("Holiday photos (2019)/2026-01-02_03-04-05.zip.part").exists());
     }
 
     #[test]

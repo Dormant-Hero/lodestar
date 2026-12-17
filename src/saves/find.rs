@@ -146,6 +146,39 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out
 }
 
+/// Where a game may keep its saves, for checking a backup's folders before a restore.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    /// The list's paths for it.
+    pub patterns: Vec<Pattern>,
+    /// Folders all its own: its prefix, its install folder, the player's folders for it, and the
+    /// save folders found now.
+    pub dirs: Vec<PathBuf>,
+}
+
+impl Places {
+    /// `root` is one of the game's save folders (or inside one of its own folders).
+    pub fn hold(&self, root: &Path) -> bool {
+        self.dirs.iter().any(|d| root.starts_with(d)) || self.patterns.iter().any(|p| p.holds(root))
+    }
+}
+
+/// Where `g` may keep its saves.
+pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
+    let l = locate(g, env, manifest);
+    let mut out = Places::default();
+    let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
+    if let Some(entry) = manifest.and_then(|m| m.find(g.steam_appid, g.gog_id, &names)) {
+        out.patterns = patterns(entry, g, env, l.prefix.as_deref()).0;
+    }
+    out.dirs.extend(l.prefix);
+    // An install folder that is a whole library or home isn't the game's own.
+    out.dirs.extend(g.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
+    out.dirs.extend(g.own.iter().filter(|p| p.is_absolute() && **p != env.home && p.as_os_str() != "/").cloned());
+    out.dirs.extend(l.found.roots.into_keys());
+    out
+}
+
 /// The game's prefix: its launch's, Steam's compat data for its app id, Heroic's setting, else the
 /// prefix its install folder is in.
 pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {

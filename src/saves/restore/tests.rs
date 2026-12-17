@@ -99,6 +99,8 @@ fn idle() -> Result<(), String> {
 fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
+        game: game(),
+        fits: &|_| true,
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
@@ -229,12 +231,12 @@ fn an_interrupted_restore_is_put_back_at_start() {
         let before = snapshot(&f.saves);
         assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(p) }).is_err());
         assert!(journal_path(&f.journal).exists(), "{p:?}: the journal says what to undo");
-        let r = recover(&f.journal).unwrap();
+        let r = recover(&f.journal, &|_| Ok(())).unwrap();
         assert!(r.settled, "{p:?}");
         assert!(r.unknown.is_empty());
         assert_eq!(snapshot(&f.saves), before, "{p:?}");
         no_leftovers(&f);
-        assert!(recover(&f.journal).is_none());
+        assert!(recover(&f.journal, &|_| Ok(())).is_none());
         // And a restore afterwards works.
         restore(&req(&f, &idle), Faults::default()).unwrap();
         assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"NEW slot A");
@@ -242,25 +244,193 @@ fn an_interrupted_restore_is_put_back_at_start() {
 }
 
 #[test]
-fn a_file_changed_after_the_crash_is_left_alone() {
+fn after_the_game_was_played_nothing_is_put_back() {
     let f = fx();
     assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(3)) }).is_err());
     // The player ran the game outside Lodestar meanwhile and it wrote a.sav anew.
-    let j: Journal = serde_json::from_slice(&fs::read(journal_path(&f.journal)).unwrap()).unwrap();
-    let a = j.entries.iter().find(|e| e.dest.ends_with("a.sav")).unwrap();
-    fs::write(&a.dest, b"written after").unwrap();
-    let r = recover(&f.journal).unwrap();
-    let kept = f.saves.join("a.sav.before-restore");
-    assert_eq!(r.unknown, [kept.clone()]);
-    assert_eq!(fs::read(&a.dest).unwrap(), b"written after");
-    // Its original is kept beside it, never removed.
-    assert_eq!(fs::read(&kept).unwrap(), b"old slot A");
-    assert!(r.settled && !journal_path(&f.journal).exists());
-    assert!(r.message().contains(".before-restore"), "{}", r.message());
-    // The other files are back as they were.
-    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"old slot B");
+    fs::write(f.saves.join("a.sav"), b"written after").unwrap();
+    let r = recover(&f.journal, &|_| Ok(())).unwrap();
+    assert!(r.played_since && r.settled && !journal_path(&f.journal).exists());
+    // The saves stay one set, as the game left them: nothing put back, nothing removed.
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"written after");
+    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"NEW slot B");
+    assert_eq!(fs::read(f.saves.join("c.sav")).unwrap(), b"NEW file C");
+    // Every original is kept beside its file.
+    let kept_a = f.saves.join("a.sav.before-restore");
+    let kept_b = f.saves.join("sub/b.sav.before-restore");
+    assert_eq!(r.unknown, [kept_a.clone(), kept_b.clone()]);
+    assert_eq!(fs::read(&kept_a).unwrap(), b"old slot A");
+    assert_eq!(fs::read(&kept_b).unwrap(), b"old slot B");
+    assert!(r.message().contains("played since") && r.message().contains(".before-restore"), "{}", r.message());
+    no_leftovers(&f);
+}
+
+#[test]
+fn recovery_waits_while_the_game_runs() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) }).is_err());
+    let before = snapshot(&f.saves);
+    let busy = |roots: &[PathBuf]| -> Result<(), String> {
+        assert_eq!(roots, std::slice::from_ref(&f.saves));
+        Err("Made-up Quest runs".into())
+    };
+    let r = recover(&f.journal, &busy).unwrap();
+    assert!(r.held.is_some() && !r.settled);
+    assert_eq!(snapshot(&f.saves), before, "nothing touched while it runs");
+    assert!(journal_path(&f.journal).exists());
+    // A restore meanwhile is refused.
+    let busy_idle = || Err("Made-up Quest runs".to_string());
+    assert!(matches!(restore(&req(&f, &busy_idle), Faults::default()), Err(Error::Pending(_))));
+    assert!(recover(&f.journal, &|_| Ok(())).unwrap().settled);
+}
+
+#[test]
+fn a_journal_from_another_computer_or_unreadable_is_set_aside() {
+    let f = fx();
+    assert!(restore(&req(&f, &idle), Faults { fail: None, crash: Some(Point::Place(2)) }).is_err());
+    let before = snapshot(&f.saves);
+    let mut j: Journal = serde_json::from_slice(&fs::read(journal_path(&f.journal)).unwrap()).unwrap();
+    j.machine = "another-computer".into();
+    write_journal(&f.journal, &j).unwrap();
+    let r = recover(&f.journal, &|_| Ok(())).unwrap();
+    assert!(r.other_computer && r.settled);
+    assert_eq!(snapshot(&f.saves), before);
+    assert!(!journal_path(&f.journal).exists());
+    // Unreadable: set aside too, and restores go on.
+    fs::write(journal_path(&f.journal), b"{ not json").unwrap();
+    let r = recover(&f.journal, &|_| Ok(())).unwrap();
+    assert!(r.broken && r.settled);
+    let kept: Vec<_> = fs::read_dir(&f.journal).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(kept.len(), 2, "both set aside, never removed: {kept:?}");
+    assert!(recover(&f.journal, &|_| Ok(())).is_none());
+}
+
+/// A save written after the undo backup (by something the running check missed) is never
+/// lost: the swap finds it isn't the file the undo backup holds, and stops.
+#[test]
+fn a_save_written_during_the_restore_stops_it() {
+    let f = fx();
+    let calls = std::cell::Cell::new(0);
+    let idle = || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            // Right before the swap.
+            fs::write(f.saves.join("sub/b.sav"), b"written meanwhile").unwrap();
+        }
+        Ok(())
+    };
+    let r = restore(&req(&f, &idle), Faults::default());
+    assert!(matches!(r, Err(Error::Swap(_, true))), "{r:?}");
+    assert_eq!(fs::read(f.saves.join("sub/b.sav")).unwrap(), b"written meanwhile");
+    assert_eq!(fs::read(f.saves.join("a.sav")).unwrap(), b"old slot A");
     assert!(!f.saves.join("c.sav").exists());
     no_leftovers(&f);
+    // A folder put where a save was: moved back, never removed.
+    let f = fx();
+    let calls = std::cell::Cell::new(0);
+    let idle = || {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 {
+            fs::remove_file(f.saves.join("a.sav")).unwrap();
+            put(&f.saves.join("a.sav/inside.txt"), b"mine");
+        }
+        Ok(())
+    };
+    assert!(matches!(restore(&req(&f, &idle), Faults::default()), Err(Error::Swap(_, true))));
+    assert_eq!(fs::read(f.saves.join("a.sav/inside.txt")).unwrap(), b"mine");
+    no_leftovers(&f);
+}
+
+/// The undo of the saves the player had is never removed, however many restores follow.
+#[test]
+fn the_saves_you_had_stay_after_many_restores() {
+    let f = fx();
+    let had = snapshot(&f.saves);
+    let limits = super::super::store::Limits { keep: 1, per_game: Some(1), total: Some(1) };
+    for now in [2_000, 3_000, 4_000, 5_000] {
+        let mut r = req(&f, &idle);
+        r.now = now;
+        let done = restore(&r, Faults::default()).unwrap();
+        assert_eq!(done.same, now > 2_000);
+        if done.same {
+            assert_eq!(done.undo, None, "a restore that changes nothing keeps no undo");
+        }
+        super::super::store::enforce(&f.folder, limits, done.undo.as_deref());
+    }
+    let undo = undo_backups(&f);
+    assert_eq!(undo.len(), 1);
+    assert!(
+        undo[0]
+            .files
+            .iter()
+            .any(|x| x.rel == "a.sav" && x.sha256 == archive::hex(&Sha256::digest(&had[Path::new("a.sav")])))
+    );
+    // The saves become what they were again (the player went back in the game); restoring once
+    // more finds the same saves in the earlier undo and keeps no second copy.
+    let first = super::super::store::list_game(&f.folder, &game())
+        .into_iter()
+        .find(|b| b.kind == archive::Kind::BeforeRestore)
+        .unwrap()
+        .path;
+    fs::write(f.saves.join("a.sav"), b"old slot A").unwrap();
+    fs::write(f.saves.join("sub/b.sav"), b"old slot B").unwrap();
+    fs::remove_file(f.saves.join("c.sav")).unwrap();
+    fs::remove_file(f.saves.join("deep/new/d.sav")).unwrap();
+    let mut again = req(&f, &idle);
+    again.now = 7_000;
+    let r = restore(&again, Faults::default()).unwrap();
+    assert_eq!(undo_backups(&f).len(), 1, "the same saves aren't kept twice");
+    assert_eq!(r.undo.as_deref(), Some(first.as_path()));
+}
+
+#[test]
+fn only_this_games_backup_and_folders() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    let mut other = req(&f, &idle);
+    other.game = GameRef { source_id: "8".into(), name: "Another".into(), ..game() };
+    assert_eq!(restore(&other, Faults::default()), Err(Error::OtherGame("Made-up Quest".into())));
+    let not_its = |_: &Path| false;
+    let mut r = req(&f, &idle);
+    r.fits = &not_its;
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    assert_eq!(snapshot(&f.home), before);
+}
+
+/// Inside a Wine prefix a name is found whatever its case, as the game sees it.
+#[test]
+fn names_in_a_prefix_ignore_case() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let saves = home.join("pfx/drive_c/users/steamuser/Documents/My Games/MadeUp");
+    let folder = home.join("backups");
+    let journal = home.join("data");
+    fs::create_dir_all(&journal).unwrap();
+    put(&saves.join("Save1.sav"), b"from the backup");
+    let plan = Plan {
+        game: game(),
+        kind: archive::Kind::Manual,
+        created: 1_000,
+        roots: vec![RootIn { path: saves.clone(), portable: String::new(), files: vec!["Save1.sav".into()] }],
+        skipped: vec![],
+    };
+    let backup = super::super::store::new_path(&super::super::store::game_dir(&folder, &game()), 1_000);
+    archive::write(&backup, &plan).unwrap();
+    // The game now has it in other capitals, its folder too.
+    fs::remove_dir_all(home.join("pfx/drive_c/users/steamuser/Documents/My Games")).unwrap();
+    put(&home.join("pfx/drive_c/users/steamuser/Documents/my games/MADEUP/save1.sav"), b"current");
+    let f = Fx { _t: t, home: home.clone(), saves: saves.clone(), folder, journal, backup };
+    let r = restore(&req(&f, &idle), Faults::default()).unwrap();
+    assert_eq!(r.written, 1);
+    let there = home.join("pfx/drive_c/users/steamuser/Documents/my games/MADEUP");
+    assert_eq!(fs::read(there.join("save1.sav")).unwrap(), b"from the backup");
+    assert_eq!(fs::read_dir(&there).unwrap().count(), 1, "no second file in other capitals");
+    assert!(!home.join("pfx/drive_c/users/steamuser/Documents/My Games").exists());
+    // Two that differ only in capitals: refused.
+    put(&there.join("SAVE1.SAV"), b"another");
+    let before = snapshot(&home.join("pfx"));
+    assert!(matches!(restore(&req(&f, &idle), Faults::default()), Err(Error::Ambiguous(_))));
+    assert_eq!(snapshot(&home.join("pfx")), before);
 }
 
 #[test]
@@ -272,6 +442,7 @@ fn a_finished_restore_only_tidies() {
     put(&stage.join("0.old"), b"old");
     let j = Journal {
         game: "Made-up Quest".into(),
+        machine: machine_id(),
         backup: f.backup.clone(),
         state: State::Committed,
         stages: vec![stage.clone()],
@@ -281,11 +452,12 @@ fn a_finished_restore_only_tidies() {
             staged: stage.join("0"),
             aside: stage.join("0.old"),
             new_sha: String::new(),
+            old_sha: Some(archive::hex(&Sha256::digest(b"old"))),
             had_original: true,
         }],
     };
     write_journal(&f.journal, &j).unwrap();
-    let r = recover(&f.journal).unwrap();
+    let r = recover(&f.journal, &|_| Ok(())).unwrap();
     assert!(r.was_done && r.settled);
     assert_eq!(snapshot(&f.saves), after);
 }

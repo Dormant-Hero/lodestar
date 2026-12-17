@@ -32,6 +32,37 @@ impl Pattern {
     }
 }
 
+impl Pattern {
+    /// Whether `root` is a folder this pattern can give as a save folder: below `base`, each part
+    /// after it matching the pattern's part there (a `**` matches the rest).
+    pub fn holds(&self, root: &Path) -> bool {
+        let base_ci = |root: &Path| -> Option<PathBuf> {
+            if !self.ci {
+                return root.strip_prefix(&self.base).ok().map(Path::to_path_buf);
+            }
+            let want: Vec<String> =
+                self.base.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+            let have: Vec<_> = root.components().collect();
+            let same = have.len() >= want.len()
+                && have.iter().zip(&want).all(|(c, w)| c.as_os_str().to_string_lossy().to_lowercase() == *w);
+            same.then(|| have[want.len()..].iter().collect())
+        };
+        let Some(rel) = base_ci(root) else { return false };
+        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        if parts.is_empty() {
+            return false;
+        }
+        for (i, part) in parts.iter().enumerate() {
+            match self.rest.get(i) {
+                Some(p) if p == "**" => return true,
+                Some(p) if glob_match(p, part, self.ci) => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+
 /// What a walk found: plain files under their roots, and what it skipped.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
@@ -106,7 +137,7 @@ pub fn walk(pat: &Pattern, broad: &[PathBuf], out: &mut Found) {
                     out.add(dir, PathBuf::from(name));
                 }
             }
-            Kind::Dir if broad.iter().any(|b| *b == p) => log::debug!("save path names a whole folder: {p:?}"),
+            Kind::Dir if broad.contains(&p) => log::debug!("save path names a whole folder: {p:?}"),
             Kind::Dir => all_files(&p, &p, Path::new(""), 0, out),
             Kind::Other => out.skipped.push(p),
             Kind::Missing => {}
@@ -245,11 +276,7 @@ fn all_files(root: &Path, dir: &Path, rel: &Path, depth: usize, out: &mut Found)
     for (name, path) in entries(dir, out) {
         match kind_of(&path) {
             Kind::Dir => all_files(root, &path, &rel.join(&name), depth + 1, out),
-            Kind::File => {
-                if !out.add(root, rel.join(&name)) {
-                    return;
-                }
-            }
+            Kind::File if !out.add(root, rel.join(&name)) => return,
             _ => {}
         }
     }

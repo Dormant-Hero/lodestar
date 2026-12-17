@@ -7,21 +7,30 @@
 //!    folder may sit where a file goes. The game must not be running. There must be room.
 //! 2. **Undo first.** The files now in the save folders that the backup has too (the only ones a
 //!    restore can change) are backed up ("Before a restore"), and that backup is read back and
-//!    checked, before anything is touched.
+//!    checked, before anything is touched. A restore that changes nothing keeps no undo backup,
+//!    and one the same as an earlier "Before a restore" backup isn't kept twice; the limits never
+//!    remove these (see `store::enforce`).
 //! 3. **Stage and verify.** Every file is written into a staging folder inside its save folder
 //!    (so on the same drive), flushed to disk, then read back and checked.
 //! 4. **Swap.** A journal saying what will happen is written to disk first. Then, file by file,
-//!    the current file is renamed aside (into the staging folder) and the staged one renamed in
-//!    without replacing anything (`RENAME_NOREPLACE`). A rename is atomic: at any moment each
-//!    file is wholly the old one or wholly the restored one. On any failure everything done is
-//!    put back in reverse. Files the backup doesn't have are never touched.
-//! 5. **Commit.** Only once every file is in place are the set-aside originals (which the undo
-//!    backup holds) and the staging folders removed, and the journal with them.
+//!    the current file is renamed aside (into the staging folder) and checked to be the very file
+//!    the undo backup holds (else it goes straight back and the restore stops), and the staged one
+//!    is renamed in without replacing anything (`RENAME_NOREPLACE`). A rename is atomic: at any
+//!    moment each file is wholly the old one or wholly the restored one. On any failure
+//!    everything done is put back in reverse. Files the backup doesn't have are never touched.
+//! 5. **Commit.** Only once every file is in place are the set-aside originals removed (each
+//!    only when its hash is the one the undo backup holds), then the staging folders (only when
+//!    empty), and the journal.
 //!
-//! A crash or power cut leaves the journal: [`recover`] (at start and before any backup or
-//! restore) looks at what is on disk, by hash, and puts the old files back. A file that is
-//! neither the old one nor the restored one (the game ran since) is left alone, and the old one
-//! is kept beside it as `<name>.before-restore`.
+//! Nothing is ever removed by folder: only files Lodestar made or checked by hash. A crash or
+//! power cut leaves the journal: [`recover`] (at start and before any backup or restore, never
+//! while the game may run) looks at what is on disk, by hash. When every file is either the old
+//! one or the restored one, the old ones are put back. When any file is neither (the game ran
+//! since), nothing is put back, so the saves stay one consistent set as the game last left them,
+//! and every set-aside original is kept beside its file as `<name>.before-restore`. A journal
+//! from another computer is never acted on.
+//!
+//! Inside a Wine prefix names are matched without regard to case, as Windows games see them.
 
 use super::archive::{self, Index, Kind, Reader};
 use super::walk::{self, Kind as FsKind};
@@ -41,6 +50,11 @@ const STAGE_MARGIN: u64 = 64 * 1024 * 1024;
 pub struct Request<'a> {
     /// The backup to restore.
     pub backup: &'a Path,
+    /// The game it is restored for: the backup must be this game's.
+    pub game: archive::GameRef,
+    /// Whether a save folder is one of this game's (its list paths, its own folders, its prefix
+    /// or install folder).
+    pub fits: &'a dyn Fn(&Path) -> bool,
     /// The backup folder (the undo backup goes into the game's folder there).
     pub folder: &'a Path,
     /// Where the journal is kept (`<data>/save-backups`).
@@ -76,6 +90,10 @@ pub enum Error {
     Unreadable(String),
     /// Made by a newer Lodestar.
     Newer,
+    /// The backup is another game's.
+    OtherGame(String),
+    /// Two files differ only in case where Windows sees one name (inside a Wine prefix).
+    Ambiguous(PathBuf),
     /// A save folder outside where the game may keep saves.
     NotAllowed(PathBuf),
     /// A link (or something that isn't a folder) on the way to a save file.
@@ -102,6 +120,12 @@ impl std::fmt::Display for Error {
             Error::Running(why) => write!(f, "{why} {unchanged}"),
             Error::Unreadable(why) => write!(f, "This backup can't be used: {why}. {unchanged}"),
             Error::Newer => write!(f, "This backup was made by a newer Lodestar. Update Lodestar to restore it."),
+            Error::OtherGame(name) => write!(f, "This backup is of {name}, not this game. {unchanged}"),
+            Error::Ambiguous(p) => write!(
+                f,
+                "{} has two versions whose names differ only in capitals, which the game sees as one. {unchanged}",
+                p.display()
+            ),
             Error::NotAllowed(p) => {
                 write!(
                     f,
@@ -183,12 +207,18 @@ struct Entry {
     staged: PathBuf,
     aside: PathBuf,
     new_sha: String,
+    /// The hash the undo backup holds for the file that was there.
+    #[serde(default)]
+    old_sha: Option<String>,
     had_original: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Journal {
     game: String,
+    /// The computer it was written on (`/etc/machine-id`).
+    #[serde(default)]
+    machine: String,
     backup: PathBuf,
     state: State,
     /// Staging folders (all Lodestar's own).
@@ -200,6 +230,18 @@ struct Journal {
 
 fn journal_path(dir: &Path) -> PathBuf {
     dir.join("restore-journal.json")
+}
+
+/// This computer, for the journal (empty when unknown).
+fn machine_id() -> String {
+    std::fs::read_to_string("/etc/machine-id").map(|s| s.trim().to_string()).unwrap_or_default()
+}
+
+/// A file's place in the staging folder while the restored one is moved back out.
+fn placed_path(e: &Entry) -> PathBuf {
+    let mut s = e.staged.clone().into_os_string();
+    s.push(".placed");
+    PathBuf::from(s)
 }
 
 fn write_journal(dir: &Path, j: &Journal) -> std::io::Result<()> {
@@ -216,49 +258,95 @@ pub struct Recovered {
     pub game: String,
     /// Files put back as they were.
     pub put_back: usize,
-    /// Files that are neither the old nor the restored one, left alone.
+    /// Set-aside originals kept beside their files as `.before-restore`.
     pub unknown: Vec<PathBuf>,
+    /// The game was played since: nothing was put back, the originals were kept beside.
+    pub played_since: bool,
     /// The restore had finished; only tidying was left.
     pub was_done: bool,
+    /// Not done now (why): the game, or something that may write its saves, runs.
+    pub held: Option<String>,
+    /// The journal was written on another computer: set aside, nothing changed.
+    pub other_computer: bool,
+    /// The journal couldn't be read: set aside, nothing changed.
+    pub broken: bool,
     /// Everything is settled (the journal is gone).
     pub settled: bool,
 }
 
 impl Recovered {
     pub fn message(&self) -> String {
-        if self.was_done {
-            return format!("{}: the last restore had finished; leftover files were tidied.", self.game);
+        let g = &self.game;
+        if self.broken {
+            return "Lodestar found a note about an interrupted restore it couldn't read; it was set aside and \
+                    nothing was changed."
+                .into();
         }
-        let mut s = format!(
-            "{}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they were.",
-            self.game
-        );
-        if !self.unknown.is_empty() {
-            s.push_str(&format!(
-                " {} file(s) had changed since and were left as they are; the earlier version of each is kept \
-                 beside it as \".before-restore\".",
-                self.unknown.len()
-            ));
+        if self.other_computer {
+            return format!(
+                "{g}: a note about an unfinished restore from another computer was set aside; nothing was changed."
+            );
+        }
+        if let Some(why) = &self.held {
+            return format!("{g}: an interrupted restore is finished once the game is closed ({why}).");
         }
         if !self.settled {
-            s = format!(
-                "{}: a restore was interrupted and not every file could be put back yet; Lodestar tries again next time.",
-                self.game
+            return format!(
+                "{g}: a restore was interrupted and not every file could be put back yet; Lodestar tries again next time."
             );
+        }
+        if self.was_done {
+            return format!("{g}: the last restore had finished; leftover files were tidied.");
+        }
+        let kept = |n: usize| format!(" The earlier version of {n} file(s) is kept beside it as \".before-restore\".");
+        if self.played_since {
+            let mut s = format!(
+                "{g}: a restore was interrupted (Lodestar closed or the power went) and the game was played since, so \
+                 your saves were left as the game last saved them."
+            );
+            if !self.unknown.is_empty() {
+                s.push_str(&kept(self.unknown.len()));
+            }
+            return s;
+        }
+        let mut s = format!(
+            "{g}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they were."
+        );
+        if !self.unknown.is_empty() {
+            s.push_str(&kept(self.unknown.len()));
         }
         s
     }
 }
 
-/// Finish an interrupted restore, if there is one (see the module notes). None: nothing to do.
-pub fn recover(journal_dir: &Path) -> Option<Recovered> {
+/// Finish an interrupted restore, if there is one (see the module notes). `idle(save folders)`
+/// is Err while anything may write them: then nothing is done yet. None: nothing to do.
+pub fn recover(journal_dir: &Path, idle: &dyn Fn(&[PathBuf]) -> Result<(), String>) -> Option<Recovered> {
     let path = journal_path(journal_dir);
     let bytes = std::fs::read(&path).ok()?;
+    let set_aside = |why: &str| {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let to = journal_dir.join(format!("restore-journal.{why}-{now}.json"));
+        let moved = std::fs::rename(&path, &to).is_ok();
+        archive::sync_dir(Some(journal_dir));
+        log::warn!("a restore journal was set aside ({why}): {}", to.display());
+        moved
+    };
     let Ok(j) = serde_json::from_slice::<Journal>(&bytes) else {
-        log::warn!("an unreadable restore journal was left alone: {}", path.display());
-        return Some(Recovered { game: "Save backups".into(), ..Default::default() });
+        let settled = set_aside("unreadable");
+        return Some(Recovered { game: "Save backups".into(), broken: true, settled, ..Default::default() });
     };
     let mut r = Recovered { game: j.game.clone(), ..Default::default() };
+    if !j.machine.is_empty() && j.machine != machine_id() {
+        r.other_computer = true;
+        r.settled = set_aside("other-computer");
+        return Some(r);
+    }
+    let roots: Vec<PathBuf> = j.stages.iter().filter_map(|s| s.parent().map(Path::to_path_buf)).collect();
+    if let Err(why) = idle(&roots) {
+        r.held = Some(why);
+        return Some(r);
+    }
     let all_back = match j.state {
         State::Staging => true,
         State::Committed => {
@@ -266,23 +354,49 @@ pub fn recover(journal_dir: &Path) -> Option<Recovered> {
             true
         }
         State::Swapping => {
+            // Look first, change nothing: is every file the old one, the restored one, or gone?
+            let played = j.entries.iter().any(|e| {
+                let dest = walk::kind_of(&e.dest);
+                if dest == FsKind::Missing {
+                    return false;
+                }
+                let sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
+                sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
+            });
             let mut ok = true;
-            for e in j.entries.iter().rev() {
-                match undo_entry(e) {
-                    Ok(true) => r.put_back += 1,
-                    Ok(false) => {}
-                    Err(Undone::Unknown) => match keep_aside(e) {
-                        Some(kept) => r.unknown.push(kept),
-                        None => ok = false,
-                    },
-                    Err(Undone::Failed) => ok = false,
+            if played {
+                // Nothing put back: the saves stay one set, as the game left them.
+                r.played_since = true;
+                for e in &j.entries {
+                    match walk::kind_of(&e.aside) {
+                        FsKind::Missing => {}
+                        _ if walk::kind_of(&e.dest) == FsKind::Missing => match rename_noreplace(&e.aside, &e.dest) {
+                            Ok(()) => r.put_back += 1,
+                            Err(_) => ok = false,
+                        },
+                        _ => match keep_aside(e) {
+                            Some(kept) => r.unknown.push(kept),
+                            None => ok = false,
+                        },
+                    }
+                }
+            } else {
+                for e in j.entries.iter().rev() {
+                    match undo_entry(e) {
+                        Ok(true) => r.put_back += 1,
+                        Ok(false) => {}
+                        Err(Undone::Unknown) => match keep_aside(e) {
+                            Some(kept) => r.unknown.push(kept),
+                            None => ok = false,
+                        },
+                        Err(Undone::Failed) => ok = false,
+                    }
                 }
             }
             ok
         }
     };
-    if all_back {
-        tidy_after(&j);
+    if all_back && tidy_after(&j) {
         let _ = std::fs::remove_file(&path);
         archive::sync_dir(Some(journal_dir));
         r.settled = true;
@@ -297,23 +411,55 @@ enum Undone {
     Failed,
 }
 
-/// Put one file back as it was, by what is on disk. Ok(true) when something was changed.
+/// Put one file back as it was, by what is on disk. Ok(true) when something was changed. Nothing
+/// is replaced or removed unchecked: the restored file is first moved out (never replacing) and
+/// its hash checked, and goes back where it was when it isn't the restored one after all.
 fn undo_entry(e: &Entry) -> Result<bool, Undone> {
-    let aside = walk::kind_of(&e.aside) == FsKind::File;
+    let aside = walk::kind_of(&e.aside);
     let dest = walk::kind_of(&e.dest);
-    let dest_is_new = dest == FsKind::File && sha_of(&e.dest).as_deref() == Some(e.new_sha.as_str());
-    if aside {
-        // The original was set aside: the restored file (or nothing) is where it was.
-        if dest == FsKind::Missing || dest_is_new {
-            std::fs::rename(&e.aside, &e.dest).map_err(|_| Undone::Failed)?;
+    let dest_sha = if dest == FsKind::File { sha_of(&e.dest) } else { None };
+    let dest_is_new = dest_sha.as_deref() == Some(e.new_sha.as_str());
+    // Move the restored file out of the way, checked; false when it wasn't the restored one.
+    let take_out = || -> Result<bool, Undone> {
+        let out = placed_path(e);
+        rename_noreplace(&e.dest, &out).map_err(|_| Undone::Failed)?;
+        if walk::kind_of(&out) == FsKind::File && sha_of(&out).as_deref() == Some(e.new_sha.as_str()) {
+            return Ok(true);
+        }
+        rename_noreplace(&out, &e.dest).map_err(|_| Undone::Failed)?;
+        Ok(false)
+    };
+    if aside != FsKind::Missing {
+        if dest == FsKind::Missing {
+            rename_noreplace(&e.aside, &e.dest).map_err(|_| Undone::Failed)?;
             archive::sync_dir(e.dest.parent());
             return Ok(true);
+        }
+        if dest_is_new {
+            if !take_out()? {
+                return Err(Undone::Unknown);
+            }
+            if rename_noreplace(&e.aside, &e.dest).is_err() {
+                let _ = rename_noreplace(&placed_path(e), &e.dest);
+                return Err(Undone::Failed);
+            }
+            let _ = std::fs::remove_file(placed_path(e));
+            archive::sync_dir(e.dest.parent());
+            return Ok(true);
+        }
+        if aside == FsKind::File && e.old_sha.is_some() && dest_sha == e.old_sha && sha_of(&e.aside) == e.old_sha {
+            // The hard-link fallback stopped half-way: both names are the original.
+            std::fs::remove_file(&e.aside).map_err(|_| Undone::Failed)?;
+            return Ok(false);
         }
         return Err(Undone::Unknown);
     }
     if !e.had_original && dest_is_new {
-        // A file the restore added.
-        std::fs::remove_file(&e.dest).map_err(|_| Undone::Failed)?;
+        // A file the restore added (its content is in the backup).
+        if !take_out()? {
+            return Ok(false);
+        }
+        let _ = std::fs::remove_file(placed_path(e));
         archive::sync_dir(e.dest.parent());
         return Ok(true);
     }
@@ -344,18 +490,46 @@ fn keep_aside(e: &Entry) -> Option<PathBuf> {
     None
 }
 
-/// Remove the staging folders (only Lodestar's own: named so, plain folders) and the folders the
-/// restore made, when they are empty.
-fn tidy_after(j: &Journal) {
+/// Tidy after a restore (finished, rolled back or recovered). Nothing is removed by folder: the
+/// staged copies (files named by number in Lodestar's own staging folders), the restored files
+/// moved back out (checked by hash), the set-aside originals only when their hash is the one the
+/// undo backup holds (any other is kept beside its file as `.before-restore`), then the staging
+/// folders and the folders the restore made, only when empty. false when an original couldn't be
+/// kept (the journal then stays).
+fn tidy_after(j: &Journal) -> bool {
+    let mut ok = true;
+    for e in &j.entries {
+        if walk::kind_of(&e.aside) == FsKind::Missing {
+            continue;
+        }
+        let held = walk::kind_of(&e.aside) == FsKind::File && e.old_sha.is_some() && sha_of(&e.aside) == e.old_sha;
+        if held {
+            let _ = std::fs::remove_file(&e.aside);
+        } else if keep_aside(e).is_none() {
+            ok = false;
+        }
+        let placed = placed_path(e);
+        if walk::kind_of(&placed) == FsKind::File && sha_of(&placed).as_deref() == Some(e.new_sha.as_str()) {
+            let _ = std::fs::remove_file(&placed);
+        }
+    }
     for s in &j.stages {
         let ours = s.file_name().is_some_and(|n| n.to_string_lossy().starts_with(STAGE_PREFIX));
-        if ours && walk::kind_of(s) == FsKind::Dir {
-            let _ = std::fs::remove_dir_all(s);
+        if !ours || walk::kind_of(s) != FsKind::Dir {
+            continue;
         }
+        for f in std::fs::read_dir(s).into_iter().flatten().flatten() {
+            let staged = f.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit());
+            if staged && walk::kind_of(&f.path()) == FsKind::File {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+        let _ = std::fs::remove_dir(s);
     }
     for d in j.created.iter().rev() {
         let _ = std::fs::remove_dir(d);
     }
+    ok
 }
 
 fn sha_of(p: &Path) -> Option<String> {
@@ -457,7 +631,11 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
     let e = std::io::Error::last_os_error();
     if matches!(e.raw_os_error(), Some(libc::EINVAL) | Some(libc::ENOSYS) | Some(libc::ENOTSUP)) {
         std::fs::hard_link(from, to)?;
-        std::fs::remove_file(from)?;
+        if let Err(e) = std::fs::remove_file(from) {
+            // Both names are the same file: take the new one away again.
+            let _ = std::fs::remove_file(to);
+            return Err(e);
+        }
         return Ok(());
     }
     Err(e)
@@ -465,31 +643,71 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 
 // ---- restoring -------------------------------------------------------------------------------
 
+/// `p` as a Windows game sees it: inside a Wine prefix (after `drive_c`), each existing part is
+/// found whatever its case, so a restore never adds `Save1.sav` beside the game's `save1.sav`.
+/// Two parts that differ only in case: Ambiguous.
+fn resolve_ci(p: &Path) -> Result<PathBuf, Error> {
+    let mut out = PathBuf::new();
+    let mut in_prefix = false;
+    let mut exists = true;
+    for c in p.components() {
+        let name = c.as_os_str();
+        if !in_prefix || !exists || walk::kind_of(&out.join(name)) != FsKind::Missing {
+            out.push(name);
+        } else {
+            let want = name.to_string_lossy().to_lowercase();
+            let found: Vec<std::ffi::OsString> = std::fs::read_dir(&out)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.file_name())
+                .filter(|n| n.to_string_lossy().to_lowercase() == want)
+                .collect();
+            match found.as_slice() {
+                [] => out.push(name),
+                [one] => out.push(one),
+                _ => return Err(Error::Ambiguous(out.join(name))),
+            }
+        }
+        exists = exists && walk::kind_of(&out) != FsKind::Missing;
+        if name == "drive_c" {
+            in_prefix = true;
+        }
+    }
+    Ok(out)
+}
+
 /// Restore `req.backup` (see the module notes).
 pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
-    if let Some(r) = recover(req.journal_dir)
+    if let Some(r) = recover(req.journal_dir, &|_| (req.idle)())
         && !r.settled
     {
         return Err(Error::Pending(r.message()));
     }
-    // 1. The backup, whole and checked.
+    // 1. The backup, whole and checked, and this game's.
     let index = archive::verify(req.backup).map_err(|e| Error::Unreadable(e.to_string()))?;
     if index.format > archive::FORMAT {
         return Err(Error::Newer);
+    }
+    if index.game.key() != req.game.key() {
+        return Err(Error::OtherGame(index.game.name.clone()));
     }
     let canon = |v: &[PathBuf]| -> Vec<PathBuf> {
         v.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect()
     };
     let allowed = canon(&req.allowed);
     let never = canon(&req.never);
-    let roots: Vec<PathBuf> = index.roots.iter().map(|r| PathBuf::from(&r.path)).collect();
-    for root in &roots {
-        let inside = allowed.iter().any(|a| root.starts_with(a) && root != a);
-        let barred = never.iter().any(|n| root.starts_with(n) || n.starts_with(root));
-        if !plain_abs(root) || !inside || barred {
-            return Err(Error::NotAllowed(root.clone()));
+    let mut roots: Vec<PathBuf> = vec![];
+    for r in &index.roots {
+        let root = PathBuf::from(&r.path);
+        let inside = allowed.iter().any(|a| root.starts_with(a) && &root != a);
+        let barred = never.iter().any(|n| root.starts_with(n) || n.starts_with(&root));
+        if !plain_abs(&root) || !inside || barred || !(req.fits)(&root) {
+            return Err(Error::NotAllowed(root));
         }
-        check_root(root)?;
+        let root = resolve_ci(&root)?;
+        check_root(&root)?;
+        roots.push(root);
     }
     // Every file: a plain path, where a file may go.
     struct Todo {
@@ -497,21 +715,26 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
         root: usize,
         exists: bool,
     }
-    let mut todo = vec![];
+    let mut todo: Vec<Todo> = vec![];
+    let mut seen = std::collections::HashSet::new();
     for f in &index.files {
-        let dest = index.dest(f).ok_or_else(|| Error::Unreadable(format!("{} isn't a plain path", f.rel)))?;
+        let rel = archive::plain_rel(&f.rel)
+            .filter(|_| f.root < roots.len())
+            .ok_or_else(|| Error::Unreadable(format!("{} isn't a plain path", f.rel)))?;
+        let dest = resolve_ci(&roots[f.root].join(rel))?;
+        if !seen.insert(dest.clone()) {
+            return Err(Error::Ambiguous(dest));
+        }
         let exists = check_dest(&roots[f.root], &dest)?;
         todo.push(Todo { dest, root: f.root, exists });
     }
     (req.idle)().map_err(Error::Running)?;
 
     // 2. The saves there now that the backup has too (what a restore can change), backed up first.
-    let mut now_there = walk::Found::default();
-    for (t, f) in todo.iter().zip(&index.files) {
-        if t.exists
-            && let Some(rel) = archive::plain_rel(&f.rel)
-        {
-            now_there.roots.entry(roots[t.root].clone()).or_default().insert(rel);
+    let mut now_there: std::collections::BTreeMap<usize, Vec<PathBuf>> = Default::default();
+    for t in todo.iter().filter(|t| t.exists) {
+        if let Ok(rel) = t.dest.strip_prefix(&roots[t.root]) {
+            now_there.entry(t.root).or_default().push(rel.to_path_buf());
         }
     }
     let plan = archive::Plan {
@@ -519,31 +742,21 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
         kind: Kind::BeforeRestore,
         created: req.now,
         roots: now_there
-            .roots
             .iter()
             .map(|(root, files)| archive::RootIn {
-                path: root.clone(),
-                portable: index
-                    .roots
-                    .iter()
-                    .find(|r| Path::new(&r.path) == root)
-                    .map(|r| r.portable.clone())
-                    .unwrap_or_default(),
-                files: files.iter().cloned().collect(),
+                path: roots[*root].clone(),
+                portable: index.roots[*root].portable.clone(),
+                files: files.clone(),
             })
             .collect(),
         skipped: vec![],
     };
-    let current_bytes: u64 = now_there
-        .roots
-        .iter()
-        .flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)))
-        .filter_map(|p| std::fs::symlink_metadata(p).ok().map(|m| m.len()))
-        .sum();
+    let current_bytes: u64 =
+        todo.iter().filter(|t| t.exists).filter_map(|t| std::fs::symlink_metadata(&t.dest).ok().map(|m| m.len())).sum();
     // What is there now, by destination → hash (from the undo backup's index).
     let mut undo = None;
     let mut old_sha = std::collections::HashMap::new();
-    if now_there.file_count() > 0 {
+    if !now_there.is_empty() {
         let free = free_space(req.folder).unwrap_or(u64::MAX);
         if free < current_bytes + STAGE_MARGIN {
             return Err(Error::Space(req.folder.to_path_buf(), current_bytes + STAGE_MARGIN, free));
@@ -556,7 +769,19 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
                 old_sha.insert(d, f.sha256.clone());
             }
         }
-        undo = Some(path);
+        // The same saves as an earlier "Before a restore" backup: that one is the undo.
+        let earlier = super::store::list_game(req.folder, &index.game).into_iter().find(|b| {
+            b.kind == Kind::BeforeRestore
+                && b.path != path
+                && archive::read_index(&b.path).is_ok_and(|i| i.same_saves(&made))
+        });
+        match earlier {
+            Some(b) => {
+                let _ = std::fs::remove_file(&path);
+                undo = Some(b.path);
+            }
+            None => undo = Some(path),
+        }
     }
     let left_alone = {
         let mut there = walk::Found::default();
@@ -575,7 +800,14 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
         .filter(|(i, t)| !t.exists || old_sha.get(&t.dest) != Some(&index.files[*i].sha256))
         .collect();
     if changes.is_empty() {
-        return Ok(Restored { written: 0, same: true, undo, left_alone });
+        // Nothing to undo: an undo backup made just now isn't kept.
+        if let Some(u) = undo.take()
+            && u.starts_with(super::store::game_dir(req.folder, &index.game))
+            && archive::read_index(&u).is_ok_and(|i| i.created == req.now && i.kind == Kind::BeforeRestore)
+        {
+            let _ = std::fs::remove_file(&u);
+        }
+        return Ok(Restored { written: 0, same: true, undo: None, left_alone });
     }
     // Room for the staged files on each drive.
     let mut need: std::collections::HashMap<usize, u64> = Default::default();
@@ -593,6 +825,7 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
     let token = format!("{STAGE_PREFIX}{}-{}", std::process::id(), req.now);
     let mut j = Journal {
         game: index.game.name.clone(),
+        machine: machine_id(),
         backup: req.backup.to_path_buf(),
         state: State::Staging,
         stages: need.keys().map(|r| roots[*r].join(&token)).collect(),
@@ -645,8 +878,12 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
             std::fs::create_dir(d).map_err(|e| fail_stage(&j, e.to_string()))?;
         }
     }
-    for s in &j.stages {
-        std::fs::create_dir(s).map_err(|e| fail_stage(&j, format!("{}: {e}", s.display())))?;
+    for (n, s) in j.stages.clone().iter().enumerate() {
+        if let Err(e) = std::fs::create_dir(s) {
+            // Only the staging folders made here are tidied.
+            j.stages.truncate(n);
+            return Err(fail_stage(&j, format!("{}: {e}", s.display())));
+        }
     }
     let mut reader = Reader::open(req.backup).map_err(|e| fail_stage(&j, e.to_string()))?;
     for (n, (i, t)) in changes.iter().enumerate() {
@@ -673,6 +910,7 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
             staged,
             aside,
             new_sha: rec.sha256.clone(),
+            old_sha: if t.exists { old_sha.get(&t.dest).cloned() } else { None },
             had_original: t.exists,
         });
     }
@@ -704,12 +942,22 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
                     return Err(Ok(std::io::Error::other(format!("{} changed", e.dest.display()))));
                 }
                 rename_noreplace(&e.dest, &e.aside).map_err(Ok)?;
+                // The very file the undo backup holds? If anything wrote it since, it goes
+                // straight back and nothing more is done.
+                let same =
+                    walk::kind_of(&e.aside) == FsKind::File && e.old_sha.is_some() && sha_of(&e.aside) == e.old_sha;
+                if !same {
+                    if rename_noreplace(&e.aside, &e.dest).is_err() {
+                        keep_aside(e);
+                    }
+                    return Err(Ok(std::io::Error::other(format!("{} was changed while restoring", e.dest.display()))));
+                }
             }
             faults.at(Point::Place(n))?;
             if let Err(err) = rename_noreplace(&e.staged, &e.dest) {
-                if e.had_original {
-                    // Put this one back at once.
-                    let _ = std::fs::rename(&e.aside, &e.dest);
+                // Put this one back at once (never over something new).
+                if e.had_original && rename_noreplace(&e.aside, &e.dest).is_err() {
+                    keep_aside(e);
                 }
                 return Err(Ok(err));
             }
@@ -745,12 +993,11 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
         let back = rollback(&j, j.entries.len(), req.journal_dir);
         return Err(Error::Swap(err.to_string(), back));
     }
-    // The set-aside originals are in the undo backup; the staging folders go, and the journal.
-    for s in &j.stages {
-        let _ = std::fs::remove_dir_all(s);
+    // The set-aside originals are in the undo backup (checked by hash); then the journal goes.
+    if tidy_after(&j) {
+        let _ = std::fs::remove_file(journal_path(req.journal_dir));
+        archive::sync_dir(Some(req.journal_dir));
     }
-    let _ = std::fs::remove_file(journal_path(req.journal_dir));
-    archive::sync_dir(Some(req.journal_dir));
     Ok(Restored { written: j.entries.len(), same: false, undo, left_alone })
 }
 
@@ -759,16 +1006,22 @@ pub fn restore(req: &Request, faults: Faults) -> Result<Restored, Error> {
 fn rollback(j: &Journal, done: usize, journal_dir: &Path) -> bool {
     let mut ok = true;
     for e in j.entries[..done.min(j.entries.len())].iter().rev() {
-        if let Err(Undone::Failed) = undo_entry(e) {
-            ok = false;
+        match undo_entry(e) {
+            Ok(_) => {}
+            Err(Undone::Unknown) => {
+                if keep_aside(e).is_none() {
+                    ok = false;
+                }
+            }
+            Err(Undone::Failed) => ok = false,
         }
     }
-    if ok {
-        tidy_after(j);
+    if ok && tidy_after(j) {
         let _ = std::fs::remove_file(journal_path(journal_dir));
         archive::sync_dir(Some(journal_dir));
+        return true;
     }
-    ok
+    false
 }
 
 /// Write one file of the backup to `staged` (new), flush it, give it its time and mode, and

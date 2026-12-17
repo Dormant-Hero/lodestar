@@ -275,10 +275,21 @@ impl AppState {
                 self.saves.restoring = None;
                 let line = match &result {
                     Ok(r) if r.same => Ok(format!("{name}'s saves are already the ones in this backup.")),
-                    Ok(_) => Ok(format!(
-                        "{name}: saves restored. The saves you had are kept as a \"Before a restore\" backup, so you can \
-                         undo this."
-                    )),
+                    Ok(r) => {
+                        let mut t = format!("{name}: saves restored.");
+                        if r.undo.is_some() {
+                            t.push_str(
+                                " The saves you had are kept as a \"Before a restore\" backup, so you can undo this.",
+                            );
+                        }
+                        if r.left_alone > 0 {
+                            t.push_str(&format!(
+                                " {} other file(s) in the save folders that the backup doesn't have were left as they are.",
+                                r.left_alone
+                            ));
+                        }
+                        Ok(t)
+                    }
                     Err(why) => Err(why.clone()),
                 };
                 match &line {

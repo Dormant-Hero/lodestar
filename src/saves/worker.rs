@@ -45,8 +45,7 @@ impl Ctx {
         ]
     }
     fn env(&self) -> Env {
-        let mut cfg = crate::config::Config::default();
-        cfg.scan = self.scan.clone();
+        let cfg = crate::config::Config { scan: self.scan.clone(), ..Default::default() };
         let mut ctx = crate::scan::ScanContext::from_config(&cfg);
         // Lodestar's own idea of home (a test's home in tests).
         ctx.home = self.paths.home.clone();
@@ -207,6 +206,48 @@ fn the_list<'a>(ctx: &Ctx, list: &'a mut Option<(PathBuf, Manifest)>) -> Option<
     list.as_ref().map(|(_, m)| m)
 }
 
+/// The save-backups lock (`<data>/save-backups/lock`): held for every job that reads or writes
+/// saves or backups, so a second Lodestar never works on them at the same time. Released when
+/// dropped.
+struct Lock(#[allow(dead_code)] std::fs::File);
+
+/// How long a job waits for another Lodestar's.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn lock(dir: &Path) -> Option<Lock> {
+    use std::os::fd::AsRawFd;
+    let _ = std::fs::create_dir_all(dir);
+    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir.join("lock")).ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        // SAFETY: flock on a file this function owns.
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Some(Lock(f));
+        }
+        if start.elapsed() > LOCK_WAIT {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+}
+
+const LOCKED: &str = "another Lodestar is busy with save backups; try again in a moment";
+
+/// Err(why) while a game Lodestar runs, or anything that may write saves in `roots` (see
+/// [`process_in`]).
+fn busy_check(running: &Mutex<HashSet<GameId>>, w: &Watch) -> Result<(), String> {
+    if !running.lock().is_empty() {
+        return Err("Close the game that is running first: saves are never restored while a game runs.".into());
+    }
+    if let Some(name) = process_in(Path::new("/proc"), w) {
+        return Err(format!(
+            "Something that may write these saves is running ({name}). Close it first: saves are never restored \
+             while it runs."
+        ));
+    }
+    Ok(())
+}
+
 fn do_job(
     ctx: &Ctx,
     job: Job,
@@ -214,11 +255,29 @@ fn do_job(
     running: &Mutex<HashSet<GameId>>,
     send: &dyn Fn(Done),
 ) {
-    // An interrupted restore is settled before anything else reads or writes saves.
-    if !matches!(job, Job::Totals | Job::CheckList { .. })
-        && let Some(r) = restore::recover(&ctx.journal_dir())
+    let needs_lock = !matches!(job, Job::Totals | Job::CheckList { .. });
+    let _lock = if needs_lock {
+        match lock(&ctx.journal_dir()) {
+            Some(l) => Some(l),
+            None => {
+                refuse(job, send);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    // An interrupted restore is settled before anything else reads or writes saves (never while
+    // anything may write them).
+    if needs_lock
+        && let Some(r) = restore::recover(&ctx.journal_dir(), &|roots: &[PathBuf]| {
+            busy_check(running, &Watch::of(roots, vec![], None, &ctx.paths.home))
+        })
     {
-        send(Done::Recovered(r));
+        match &r.held {
+            Some(why) => log::info!("an interrupted restore waits: {why}"),
+            None => send(Done::Recovered(r)),
+        }
     }
     match job {
         Job::Recover => store::clean_parts(&ctx.folder),
@@ -266,6 +325,7 @@ fn do_job(
         }
         Job::Restore { game, backup } => {
             let env = ctx.env();
+            let places = find::places(&game, &env, the_list(ctx, list));
             let located = find::locate(&game, &env, the_list(ctx, list));
             let mut allowed = vec![env.home.clone()];
             allowed.extend(located.prefix.clone());
@@ -274,21 +334,25 @@ fn do_job(
             allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
             dirs.extend(game.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
+            // The backup's own save folders are watched too (a program with a file open there).
+            let roots: Vec<PathBuf> = restore::peek(&backup)
+                .map(|i| i.roots.iter().map(|r| PathBuf::from(&r.path)).collect())
+                .unwrap_or_default();
+            let watch = Watch::of(&roots, dirs, game.steam_appid, &env.home);
             let idle = || -> Result<(), String> {
-                if let Some(id) = running.lock().iter().next().copied() {
-                    let what = if id == game.id { game.game.name.clone() } else { "the game that is running".into() };
-                    return Err(format!("Close {what} first: saves are never restored while a game runs."));
-                }
-                if let Some(name) = process_in(Path::new("/proc"), &dirs) {
+                if running.lock().contains(&game.id) {
                     return Err(format!(
-                        "{} seems to be running ({name}). Close it first: saves are never restored while it runs.",
+                        "Close {} first: saves are never restored while the game runs.",
                         game.game.name
                     ));
                 }
-                Ok(())
+                busy_check(running, &watch)
             };
+            let fits = |root: &Path| places.hold(root);
             let req = restore::Request {
                 backup: &backup,
+                game: game.game.clone(),
+                fits: &fits,
                 folder: &ctx.folder,
                 journal_dir: &ctx.journal_dir(),
                 allowed,
@@ -302,6 +366,24 @@ fn do_job(
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view });
         }
+    }
+}
+
+/// A job that couldn't take the lock: said so, nothing done.
+fn refuse(job: Job, send: &dyn Fn(Done)) {
+    match job {
+        Job::Backup { games, kind } => {
+            let results = games.iter().map(|g| (g.id, g.game.name.clone(), Outcome::Failed(LOCKED.into()))).collect();
+            send(Done::BackedUp { kind, results, tidy: Tidy::default() });
+        }
+        Job::Restore { game, .. } => send(Done::Restored {
+            id: game.id,
+            name: game.game.name.clone(),
+            result: Err(format!("Nothing was changed: {LOCKED}.")),
+            tidy: Tidy::default(),
+        }),
+        Job::Look { game } => send(Done::Looked { id: game.id, view: View::default() }),
+        _ => {}
     }
 }
 
@@ -395,14 +477,49 @@ pub fn back_up(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, kin
     }
 }
 
-/// A process whose program or working folder is inside one of `dirs`, or whose WINEPREFIX is one
-/// of them: its name.
-pub fn process_in(proc_root: &Path, dirs: &[PathBuf]) -> Option<String> {
-    if dirs.is_empty() {
-        return None;
+/// What may be writing a game's saves: [`process_in`] looks for it.
+#[derive(Clone, Debug, Default)]
+pub struct Watch {
+    /// The game's own folders (prefix, install folder) and the prefixes the save folders are in.
+    pub dirs: Vec<PathBuf>,
+    /// The save folders.
+    pub roots: Vec<PathBuf>,
+    pub steam_appid: Option<u64>,
+    /// Wine's default prefix (`~/.wine`), when a save folder is in it: Wine run without
+    /// WINEPREFIX uses it.
+    pub default_prefix: Option<PathBuf>,
+}
+
+impl Watch {
+    pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
+        for r in roots {
+            // A save folder in a Wine prefix: the prefix is the folder holding `drive_c`.
+            let mut p = PathBuf::new();
+            for c in r.components() {
+                if c.as_os_str() == "drive_c" {
+                    if !dirs.contains(&p) {
+                        dirs.push(p.clone());
+                    }
+                    break;
+                }
+                p.push(c);
+            }
+        }
+        let wine = home.join(".wine");
+        let default_prefix = dirs.contains(&wine).then_some(wine);
+        Watch { dirs, roots: roots.to_vec(), steam_appid, default_prefix }
     }
+}
+
+/// A process that may write the saves: its program or working folder is inside one of
+/// `w.dirs`, its WINEPREFIX / Steam compat folder is one of them, it is Wine on the default prefix
+/// when that is one of them, it is the Steam game (`SteamAppId` …), or it has a file open in a
+/// save folder. Its name.
+pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
     let me = std::process::id().to_string();
     let rd = std::fs::read_dir(proc_root).ok()?;
+    let appid = w.steam_appid.map(|i| i.to_string());
+    let under = |t: &Path, dirs: &[PathBuf]| t.is_absolute() && dirs.iter().any(|d| t.starts_with(d));
     for e in rd.flatten() {
         let name = e.file_name();
         let pid = name.to_string_lossy();
@@ -410,19 +527,32 @@ pub fn process_in(proc_root: &Path, dirs: &[PathBuf]) -> Option<String> {
             continue;
         }
         let p = e.path();
-        let inside = |link: &str| std::fs::read_link(p.join(link)).is_ok_and(|t| dirs.iter().any(|d| t.starts_with(d)));
-        let prefix_env = std::fs::read(p.join("environ")).ok().is_some_and(|env| {
-            crate::procfs::env_entries(&env).any(|(k, v)| {
-                (k == b"WINEPREFIX" || k == b"STEAM_COMPAT_DATA_PATH")
-                    && dirs.iter().any(|d| {
-                        let v = Path::new(std::ffi::OsStr::from_bytes(v));
-                        v.is_absolute() && v.components().count() > 2 && (v == d || d.starts_with(v))
-                    })
-            })
+        let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default().trim().to_string();
+        let inside = |link: &str| std::fs::read_link(p.join(link)).is_ok_and(|t| under(&t, &w.dirs));
+        let env = std::fs::read(p.join("environ")).unwrap_or_default();
+        let mut has_prefix = false;
+        let env_says = crate::procfs::env_entries(&env).any(|(k, v)| {
+            let path = Path::new(std::ffi::OsStr::from_bytes(v));
+            if k == b"WINEPREFIX" {
+                has_prefix = true;
+            }
+            let prefix = (k == b"WINEPREFIX" || k == b"STEAM_COMPAT_DATA_PATH")
+                && path.is_absolute()
+                && path.components().count() > 2
+                && w.dirs.iter().any(|d| path == d || d.starts_with(path));
+            let steam = (k == b"SteamAppId" || k == b"SteamGameId" || k == b"STEAM_COMPAT_APP_ID")
+                && appid.as_deref().is_some_and(|a| v == a.as_bytes());
+            prefix || steam
         });
-        if inside("exe") || inside("cwd") || prefix_env {
-            let comm = std::fs::read_to_string(p.join("comm")).unwrap_or_default();
-            return Some(comm.trim().to_string()).filter(|s| !s.is_empty()).or(Some(format!("process {pid}")));
+        let default_wine = w.default_prefix.is_some() && !has_prefix && comm.starts_with("wine");
+        let open_file = !w.roots.is_empty()
+            && std::fs::read_dir(p.join("fd"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| under(&t, &w.roots)));
+        if inside("exe") || inside("cwd") || env_says || default_wine || open_file {
+            return Some(comm).filter(|s| !s.is_empty()).or(Some(format!("process {pid}")));
         }
     }
     None
@@ -446,17 +576,56 @@ mod tests {
         std::os::unix::fs::symlink("/usr/bin/bash", p1.join("exe")).unwrap();
         std::os::unix::fs::symlink("/home", p1.join("cwd")).unwrap();
         fs::write(p1.join("comm"), "bash\n").unwrap();
-        assert_eq!(process_in(&proc_root, &[game.clone(), pfx.clone()]), None);
+        let watch = |dirs: Vec<PathBuf>| Watch { dirs, ..Default::default() };
+        assert_eq!(process_in(&proc_root, &watch(vec![game.clone(), pfx.clone()])), None);
         let p2 = proc_root.join("200");
         fs::create_dir_all(&p2).unwrap();
         std::os::unix::fs::symlink(game.join("game.x86_64"), p2.join("exe")).unwrap();
         fs::write(p2.join("comm"), "game.x86_64\n").unwrap();
-        assert_eq!(process_in(&proc_root, &[game.clone()]).as_deref(), Some("game.x86_64"));
+        assert_eq!(process_in(&proc_root, &watch(vec![game.clone()])).as_deref(), Some("game.x86_64"));
         let p3 = proc_root.join("300");
         fs::create_dir_all(&p3).unwrap();
         fs::write(p3.join("environ"), format!("A=1\0WINEPREFIX={}\0", pfx.display())).unwrap();
         fs::write(p3.join("comm"), "wineserver\n").unwrap();
-        assert_eq!(process_in(&proc_root, &[pfx]).as_deref(), Some("wineserver"));
+        assert_eq!(process_in(&proc_root, &watch(vec![pfx.clone()])).as_deref(), Some("wineserver"));
+    }
+
+    #[test]
+    fn a_steam_game_wine_on_the_default_prefix_and_open_files_are_seen() {
+        let t = tempfile::tempdir().unwrap();
+        let proc_root = t.path().join("proc");
+        let home = t.path().join("home");
+        let saves = home.join(".wine/drive_c/users/me/Documents/MadeUp");
+        let other = home.join(".local/share/Other");
+        let mk = |pid: &str, comm: &str, env: &str| {
+            let p = proc_root.join(pid);
+            fs::create_dir_all(p.join("fd")).unwrap();
+            fs::write(p.join("comm"), format!("{comm}\n")).unwrap();
+            fs::write(p.join("environ"), env).unwrap();
+            p
+        };
+        mk("10", "bash", "HOME=/x\0");
+        // Nothing yet.
+        let w = Watch::of(std::slice::from_ref(&saves), vec![], Some(4242), &home);
+        assert_eq!(w.dirs, [home.join(".wine")]);
+        assert_eq!(process_in(&proc_root, &w), None);
+        // The Steam game (a native one: no prefix, no install folder known).
+        mk("20", "madeup", "SteamAppId=4242\0");
+        assert_eq!(process_in(&proc_root, &w).as_deref(), Some("madeup"));
+        fs::remove_dir_all(proc_root.join("20")).unwrap();
+        // Another Steam game isn't.
+        mk("21", "other", "SteamAppId=999\0");
+        assert_eq!(process_in(&proc_root, &w), None);
+        // Wine without WINEPREFIX uses ~/.wine.
+        mk("30", "wineserver", "HOME=/x\0");
+        assert_eq!(process_in(&proc_root, &w).as_deref(), Some("wineserver"));
+        let w2 = Watch::of(std::slice::from_ref(&other), vec![], None, &home);
+        assert_eq!(process_in(&proc_root, &w2), None, "~/.wine isn't watched for saves outside it");
+        fs::remove_dir_all(proc_root.join("30")).unwrap();
+        // A program with a save file open.
+        let p = mk("40", "editor", "");
+        std::os::unix::fs::symlink(other.join("slot.sav"), p.join("fd/3")).unwrap();
+        assert_eq!(process_in(&proc_root, &w2).as_deref(), Some("editor"));
     }
 
     fn env_at(home: &Path) -> Env {
