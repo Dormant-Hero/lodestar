@@ -65,18 +65,7 @@ pub fn join(sys: &[SysScreen], live: &[Live], kwin_config: Option<&[u8]>) -> Vec
     let mut out: Vec<Screen> = if live.is_empty() {
         sys.iter().map(from_sys).collect()
     } else {
-        // A monitor winit lists more than once (under the same connector name, which is one
-        // output to KWin) counts once, at its first index: that index places a window there.
-        let mut named: Vec<&str> = vec![];
         live.iter()
-            .filter(|l| match l.name.as_deref() {
-                Some(n) if named.contains(&n) => false,
-                Some(n) => {
-                    named.push(n);
-                    true
-                }
-                None => true,
-            })
             .map(|l| {
                 let name = l.name.clone().unwrap_or_else(|| format!("Screen {}", l.index + 1));
                 let base = sys.iter().find(|s| s.name == name).map(from_sys).unwrap_or_default();

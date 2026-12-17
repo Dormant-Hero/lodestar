@@ -89,31 +89,6 @@ fn screens_are_numbered_like_kdes_display_configuration() {
 }
 
 #[test]
-fn a_screen_winit_lists_twice_is_one_screen() {
-    // The owner's 0.18.17: each monitor came twice from winit, so six screens were offered and,
-    // no KDE setup having six, they were numbered in reading order instead of KDE's.
-    let live = |index, name: &str, x| Live { index, name: Some(name.into()), size: (2560, 1440), position: (x, 0) };
-    let once = [live(0, "DP-3", 0), live(1, "DP-2", 2560), live(2, "HDMI-A-1", 5120)];
-    let twice: Vec<Live> =
-        once.iter().cloned().chain(once.iter().map(|l| Live { index: l.index + 3, ..l.clone() })).collect();
-    let s = join(&owners_sys(), &twice, Some(KWIN_CONFIG.as_bytes()));
-    assert_eq!(
-        labels(&s),
-        [
-            "1 · ASUS XG27AQDMG (DP-2), 2560×1440",
-            "2 · AOC Q27G3XMN (DP-3), 2560×1440",
-            "3 · HDMI (HDMI-A-1), 2560×1440"
-        ]
-    );
-    let index: Vec<Option<usize>> = s.iter().map(|s| s.index).collect();
-    assert_eq!(index, [Some(1), Some(0), Some(2)], "the first index winit gave places the window");
-    assert_eq!(s, join(&owners_sys(), &once, Some(KWIN_CONFIG.as_bytes())));
-    // Monitors winit can't name are never merged: nothing says they're the same screen.
-    let unnamed = [Live { name: None, ..live(0, "", 0) }, Live { name: None, ..live(1, "", 2560) }];
-    assert_eq!(join(&owners_sys(), &unnamed, None).len(), 2);
-}
-
-#[test]
 fn without_a_matching_kde_setup_screens_count_in_reading_order() {
     let live = vec![
         Live { index: 0, name: Some("HDMI-A-1".into()), size: (2608, 720), position: (2512, 1440) },

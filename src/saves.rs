@@ -1,0 +1,117 @@
+//! Save backups: copies of games' save files, zipped into a folder the player chooses, and
+//! restoring one of them without ever damaging the saves that are there now.
+//!
+//! * `walk`: a save-location pattern → the files on disk, never following a link.
+//!
+//! Off until the player switches it on (Settings → Save backups).
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+pub mod walk;
+
+/// Settings → Save backups (`[save_backups]` in config.toml).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavesConfig {
+    /// Save backups are on (off for everyone until switched on).
+    pub enabled: bool,
+    /// Back up a game's saves when it closes.
+    pub after_play: bool,
+    /// The backup folder (None: [`default_folder`]).
+    pub folder: Option<PathBuf>,
+    /// Backups kept per game (0 = no limit).
+    pub keep: u32,
+    /// MB per game (None = no limit).
+    pub game_limit_mb: Option<u64>,
+    /// MB in total (None = no limit).
+    pub total_limit_mb: Option<u64>,
+    /// The player's own save folders, by game key (`<source>-<source id>`, as the backup
+    /// folders are named), so they stay with the game as its backups do.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub own: std::collections::BTreeMap<String, Vec<PathBuf>>,
+}
+
+impl Default for SavesConfig {
+    fn default() -> Self {
+        SavesConfig {
+            enabled: false,
+            after_play: true,
+            folder: None,
+            keep: 5,
+            game_limit_mb: Some(2048),
+            total_limit_mb: Some(20 * 1024),
+            own: Default::default(),
+        }
+    }
+}
+
+impl SavesConfig {
+    pub fn is_default(&self) -> bool {
+        *self == SavesConfig::default()
+    }
+
+    /// The folder backups go to.
+    pub fn folder(&self, paths: &crate::config::Paths) -> PathBuf {
+        self.folder.clone().unwrap_or_else(|| default_folder(paths))
+    }
+}
+
+/// `~/Lodestar Save Backups`: in the home folder, so it is easy to find and copy, and outlives
+/// Lodestar's own data. A test home (`LODESTAR_HOME`) keeps it inside that home.
+pub fn default_folder(paths: &crate::config::Paths) -> PathBuf {
+    if std::env::var_os("LODESTAR_HOME").is_some()
+        && let Some(root) = paths.data_dir.parent()
+    {
+        return root.join("save-backups");
+    }
+    paths.home.join("Lodestar Save Backups")
+}
+
+/// "12.4 MB", "980 KB", "2.1 GB".
+pub fn size_label(bytes: u64) -> String {
+    const K: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < K {
+        format!("{bytes} bytes")
+    } else if b < K * K {
+        format!("{:.0} KB", b / K)
+    } else if b < K * K * K {
+        let mb = b / K / K;
+        if mb < 10.0 { format!("{mb:.1} MB") } else { format!("{mb:.0} MB") }
+    } else {
+        format!("{:.1} GB", b / K / K / K)
+    }
+}
+
+/// `p` relative to the home folder as `~/…` for showing.
+pub fn short_path(p: &Path, home: &Path) -> String {
+    match p.strip_prefix(home) {
+        Ok(rest) if !home.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => p.display().to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_plainly() {
+        assert_eq!(size_label(512), "512 bytes");
+        assert_eq!(size_label(2048), "2 KB");
+        assert_eq!(size_label(13 * 1024 * 1024 / 10), "1.3 MB");
+        assert_eq!(size_label(120 * 1024 * 1024), "120 MB");
+        assert_eq!(size_label(3 * 1024 * 1024 * 1024), "3.0 GB");
+    }
+
+    #[test]
+    fn off_by_default_with_the_agreed_limits() {
+        let c = SavesConfig::default();
+        assert!(!c.enabled);
+        assert!(c.after_play);
+        assert_eq!((c.keep, c.game_limit_mb, c.total_limit_mb), (5, Some(2048), Some(20480)));
+        let read: SavesConfig = toml::from_str("enabled = true").unwrap();
+        assert!(read.enabled && read.after_play && read.keep == 5);
+    }
+}
