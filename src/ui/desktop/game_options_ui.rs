@@ -9,9 +9,10 @@
 
 use super::Pal;
 use crate::game_options::{
-    self as go, Caps, FlagSetting, GameOptions, GsFilter, GsScaler, InternalRes, Kind, Nvapi, OptionId, OptionState,
-    Res, Tri, WindowMode,
+    self as go, Caps, FlagSetting, GameOptions, GameScreen, GsFilter, GsScaler, InternalRes, Kind, Nvapi, OptionId,
+    OptionState, Res, Tri, WindowMode,
 };
+use crate::screens::{Screen, ScreenRef};
 use egui::{RichText, Ui, vec2};
 
 /// What the editor needs besides the options it edits.
@@ -24,6 +25,10 @@ pub(super) struct EditorCtx<'a> {
     pub report: &'a [(OptionId, Option<String>, OptionState)],
     /// egui id salt (two editors may be alive at once).
     pub salt: &'a str,
+    /// The connected screens (the Screen option's picker).
+    pub screens: &'a [Screen],
+    /// The Screen option works in this session (KDE Plasma).
+    pub screens_on: bool,
 }
 
 /// Draw the editor; true when `o` changed.
@@ -99,7 +104,11 @@ fn parent_on(eff: &go::Effective, parent: OptionId) -> bool {
 const LABEL_W: f32 = 210.0;
 
 fn option_row(ui: &mut Ui, o: &mut GameOptions, m: &go::OptionMeta, cx: &EditorCtx, pal: &Pal) -> bool {
-    let unavailable = cx.caps.and_then(|c| machine_unavailable(m.id, c));
+    let unavailable = if m.id == OptionId::Screen {
+        (!cx.screens_on).then(|| "Only works on KDE Plasma".to_string())
+    } else {
+        cx.caps.and_then(|c| machine_unavailable(m.id, c))
+    };
     let mut changed = false;
     ui.horizontal(|ui| {
         let indent = if m.parent.is_some() { 18.0 } else { 0.0 };
@@ -136,6 +145,13 @@ fn option_row(ui: &mut Ui, o: &mut GameOptions, m: &go::OptionMeta, cx: &EditorC
     }
     if let Some((text, color)) = report_note(cx.report, m.id, None, pal) {
         note(ui, &text, color);
+    }
+    if m.id == OptionId::Screen
+        && unavailable.is_none()
+        && let Some(GameScreen::Screen(r)) = &o.screen
+        && r.resolve(cx.screens).is_none()
+    {
+        note(ui, &r.missing_note(), pal.dim);
     }
     changed
 }
@@ -303,6 +319,7 @@ fn control(ui: &mut Ui, o: &mut GameOptions, m: &go::OptionMeta, cx: &EditorCtx)
             changed
         }
         Kind::Res => res_ui(ui, salt, &mut o.gs_output, global.and_then(|g| g.gs_output), cx.global.is_some()),
+        Kind::Screen => screen_ui(ui, salt, &mut o.screen, global.and_then(|g| g.screen.clone()), cx),
         Kind::InternalRes => {
             internal_ui(ui, salt, &mut o.gs_internal, global.and_then(|g| g.gs_internal), cx.global.is_some())
         }
@@ -510,6 +527,56 @@ fn res_ui(ui: &mut Ui, salt: (&str, u8), v: &mut Option<Res>, inherited: Option<
             changed |= ui.add(egui::DragValue::new(w).range(320..=15360)).changed();
             ui.label("×");
             changed |= ui.add(egui::DragValue::new(h).range(200..=8640)).changed();
+        }
+    });
+    changed
+}
+
+/// Automatic, Lodestar's screen or a connected one; per game first "Default (…)".
+fn screen_ui(
+    ui: &mut Ui,
+    salt: (&str, u8),
+    v: &mut Option<GameScreen>,
+    inherited: Option<GameScreen>,
+    cx: &EditorCtx,
+) -> bool {
+    let name = |g: &GameScreen| match g {
+        GameScreen::Automatic => "Automatic".to_string(),
+        GameScreen::Lodestar => "Same screen as Lodestar".to_string(),
+        GameScreen::Screen(r) => {
+            r.resolve(cx.screens).map_or_else(|| format!("{} (not connected)", r.short_name()), Screen::label)
+        }
+    };
+    let per_game = cx.global.is_some();
+    let default = format!("Default ({})", name(&inherited.unwrap_or_default()));
+    let selected = match v {
+        None if per_game => default.clone(),
+        None => name(&GameScreen::Automatic),
+        Some(g) => name(g),
+    };
+    let chosen = match v {
+        Some(GameScreen::Screen(r)) => r.resolve(cx.screens).map(|s| s.output.clone()),
+        _ => None,
+    };
+    let automatic = if per_game { Some(GameScreen::Automatic) } else { None };
+    let mut items: Vec<(bool, String, Option<GameScreen>)> = vec![];
+    if per_game {
+        items.push((v.is_none(), default, None));
+    }
+    let auto_sel = *v == automatic || (!per_game && *v == Some(GameScreen::Automatic));
+    items.push((auto_sel, "Automatic".into(), automatic));
+    items.push((*v == Some(GameScreen::Lodestar), name(&GameScreen::Lodestar), Some(GameScreen::Lodestar)));
+    for s in cx.screens {
+        let sel = chosen.as_deref() == Some(s.output.as_str());
+        items.push((sel, s.label(), Some(GameScreen::Screen(ScreenRef::of(s)))));
+    }
+    let mut changed = false;
+    egui::ComboBox::from_id_salt(("ls_go_screen", salt)).width(300.0).selected_text(selected).show_ui(ui, |ui| {
+        for (sel, label, new) in items {
+            if ui.selectable_label(sel, label).clicked() && !sel {
+                *v = new;
+                changed = true;
+            }
         }
     });
     changed
@@ -805,6 +872,7 @@ fn reset_option(o: &mut GameOptions, id: OptionId) -> bool {
             O::GsScaler => o.gs_scaler = None,
             O::GsMore => o.gs_more.clear(),
             O::GsExtraArgs => o.gs_extra_args = None,
+            O::Screen => o.screen = None,
             O::FrameLimit => o.frame_limit = None,
             O::WineFsrStrength => o.wine_fsr_strength = None,
             O::LsfgProfile => o.lsfg_profile = None,
@@ -1193,6 +1261,7 @@ mod tests {
             lsfg_multiplier: Some(3),
             lsfg_flow_scale: Some(0.5),
             nvapi: Nvapi::Off,
+            screen: Some(GameScreen::Lodestar),
             ..Default::default()
         };
         o.gs_more.insert("--rt".into(), FlagSetting::Off);

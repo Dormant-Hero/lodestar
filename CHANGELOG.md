@@ -1,5 +1,132 @@
 # Lodestar changelog
 
+## 0.18.18 — 17 December 2026
+
+### Fixes
+- Updating Lodestar right after starting it no longer fails the first time with "Couldn't make the update
+  executable".
+- Settings → Display no longer lists each screen twice on some setups, and the screens are numbered as in
+  KDE's Display Configuration again.
+
+## 0.18.17 — 17 December 2026
+
+### Screens (KDE Plasma)
+- A new **Display** page in Settings chooses the screen Lodestar opens on, separately for desktop mode and
+  controller mode, and the screen games open on. Libraries and games can choose their own screen in their game
+  options, including "Same screen as Lodestar". Everything stays on Automatic until you choose, which leaves it to
+  your desktop as before.
+- Screens are listed by number, model and port, such as "1 · Dell U2723QE (DP-2), 2560×1440", numbered the way KDE's
+  Display Configuration numbers them. **Identify screens** shows each screen's number on it for a few seconds.
+- **Black out the other screens**, in controller mode and while playing (both off until you turn them on). The
+  black screens go away as soon as another program is in front, when the game ends, when you leave controller mode
+  and when Lodestar closes. They never take the keyboard from Lodestar or the game, a screen showing the game is
+  never blacked out, and if Lodestar stops responding they go away by themselves after a few seconds.
+- A screen you chose that isn't connected is skipped (Automatic is used) until it is back. Some games pick their
+  own screen when they start; with Gamescope they stay where Lodestar puts them. If you give Gamescope a screen
+  yourself, that choice is kept.
+- These settings only work on KDE Plasma 6 or newer. On Plasma 5, GNOME and other desktops they are shown greyed
+  out; set your primary display in your desktop's display settings instead.
+
+### Music
+- **A song for a game, a category or everywhere**: pick one of your songs for a game (its page plays it), for a
+  category such as a console, a store or one of your collections (it plays while you're in it), or for everywhere.
+  Choose them in Add music → Songs for games and categories, from a game's right-click menu → Song…, or in
+  controller mode from a game's menu, the Library menu and Settings → Audio. The game's song wins over its
+  category's, and that over the one for everywhere; "When songs overlap" can let the one for everywhere win
+  instead. The music waits until you stay a moment before changing, fades between songs, and plays on when the next
+  place has the same song.
+
+### Fixes
+- Background music in controller mode no longer starts over when you switch to another window and come back: it
+  fades out while you're away and carries on from where it was. Starting a game or going to desktop mode still
+  ends it, as before.
+
+## 0.18.16 — 17 December 2026
+
+### Desktop and controller mode
+- Press **F11** to switch between desktop mode and controller mode.
+
+### Game videos
+- While a game's video plays in a controller theme, the blurred background behind it fades out, so a blurred
+  still picture no longer sits under the moving one. It fades back when the video stops or you move to another
+  game.
+- **Game video sound** (off by default; Settings → Visuals in controller mode, and Settings → Controller): hear
+  the selected game's own video while it plays, at a volume of its own. Background music steps down while it plays
+  and comes back after; navigation sounds stay. It stops when you move to another game, open a menu, start a game,
+  switch to desktop mode or leave Lodestar, and goes quiet after ten minutes without a press. Clips without sound
+  (such as Steam store clips) stay silent, and a theme's own background videos are never heard.
+
+### Music
+- **Add music** (menu → Add music…, Settings → Controller, or Settings → Audio in controller mode): give controller
+  mode your own background music. Choose songs or a folder (mp3, ogg, flac, wav), or drop them on the window;
+  Lodestar keeps its own copy, so your files stay where they are, and a song already there isn't added twice. The
+  list shows each song's length, lets you listen to one, and removes Lodestar's copy when you no longer want it.
+- With **Background music** on Automatic, a controller theme without music of its own now plays the songs you've
+  added. A theme with its own music keeps it; you can choose to hear your songs instead or as well, and for any
+  theme you can pick which of your songs it plays. Each theme keeps its own choice.
+- Settings → Audio in controller mode now says plainly where the music comes from: the theme's own music and the
+  songs you've added, or that no songs have been added yet.
+
+### Fixes
+- Steam games that Lutris also lists (Lutris's Steam source) show once, as the Steam game, instead of twice. What you
+  set on the Lutris copy moves to the Steam game. Where both copies have their own (a custom name, a picture, a
+  setting), the Steam game keeps its own; notes, tags and links from both are kept. A game you hid stays hidden; if
+  you had hidden only one of its two copies, the game stays in view.
+- Lodestar no longer shows "Now playing" for a game it didn't start. This happened when another copy of Lodestar
+  with a different library (a portable copy, the Flatpak next to the AppImage) started one of its own games; each
+  Lodestar now only picks up games started from its own library.
+
+## 0.18.15 — 16 December 2026
+
+### Game videos
+- **Add videos** finds the videos you already have in ES-DE's media folder and offers them: "Found 14 videos for
+  your games", with a button to review them. Nothing is added until you choose.
+- **Steam store clips** (off by default; Settings → Metadata, and Settings → Visuals in controller mode): Steam
+  games get a clip from their store page, without sound, as their video: the short looping clip some store pages
+  show, or 30 seconds of the trailer after its opening logos. You can prefer the trailer instead. A video you add
+  yourself always comes first, and turning it off removes the clips again. Store clips need ffmpeg.
+- In controller mode, Settings → Visuals can take you straight to Add videos in desktop mode, or to the videos
+  found in ES-DE, and can start the store clip downloads.
+
+### Controller mode
+- **Blurred backgrounds** (experimental) is now Blurred or Hidden. The Sharp choice is gone, as it showed a second
+  copy of the background over the screen; if you had Sharp, or had turned off the old **Blur the background**,
+  blurred backgrounds are now hidden.
+
+### Keys
+- When your desktop's keyring doesn't give back keys Lodestar saved there (it isn't running, doesn't respond, or
+  answers without them), Settings now says so under the keys, naming the keyring (such as KDE Wallet) when Lodestar
+  knows it. This is a problem with the keyring, not with Lodestar, and the keys may still be in it: you can try the
+  keyring again, or keep keys in Lodestar's own private file instead (you then type again the ones the keyring
+  didn't give back).
+
+### Fixes
+- When your desktop's keyring starts a moment after Lodestar (both started when you log in), Lodestar waits for it
+  for up to a minute and reads your keys from it, instead of showing them as empty until its next start.
+- Clearing a key while your desktop's keyring isn't running no longer says that the keyring didn't respond.
+- Blurred backgrounds in controller mode (themes, imported ones too, and a game's page, its achievements and Now
+  playing) are a smooth blur now instead of several faint copies of the picture laid around its shapes.
+- The Lodestar and Lodestar Ambient themes blur the picture behind the shelf further, so it reads as a soft wash
+  instead of a second, bigger copy of the picture beside the sharp one.
+- A game's page in controller mode, its achievements and Now playing blur the picture behind them further too, into
+  the same soft wash.
+
+## 0.18.14 — 15 December 2026
+
+### Game videos
+- Controller themes can wait a moment before a game's video starts, fade it in and play it a set number of times.
+- **Your choices for the controller theme** (Settings → Appearance, and Settings → Visuals in controller mode) has **Game
+  background** (experimental): the theme's choice, the game's video when it has one, the background picture or the
+  cover. One game can follow that, always play its video or show pictures only (Edit Game Details → Media → Video).
+  The blurred background behind a game on a theme's games screen follows it too, as a picture. The built-in themes
+  look as before until you choose.
+- Themes say once what the game's background is (`[backdrop]`, see THEMES.md), and the theme creator has a Game
+  background page for it.
+
+### Controller mode
+- **Blur the background** is now **Blurred backgrounds** (experimental; Settings → Visuals, and desktop Settings →
+  Controller): blurred as the theme draws them, sharp, or hidden.
+
 ## 0.18.13 — 15 December 2026
 
 ### Controller mode
@@ -13,14 +140,8 @@
 - A game can have its own video: add it in Edit Game Details → Media → Video, or add many at once from the Add
   videos screen, which matches files to games by name and lets you place the rest yourself. Lodestar keeps its own
   copy, so moving or deleting the original file doesn't lose it.
-- Controller themes can play the selected game's video (`video:{art.video}` in a theme; see THEMES.md), wait a
-  moment before it starts, fade it in and play it a set number of times.
-- **Your choices for the controller theme** (Settings → Appearance, and Settings → Visuals in controller mode) has **Game
-  background**: the theme's choice, the game's video when it has one, the background picture or the cover. One
-  game can follow that, always play its video or show pictures only (Edit Game Details → Media → Video). The
-  built-in themes look as before until you choose.
-- Themes say once what the game's background is (`[backdrop]`, see THEMES.md), and the theme creator has a Game
-  background page for it.
+- Controller themes can play the selected game's video (`video:{art.video}` in a theme; see THEMES.md). The
+  built-in themes don't change.
 
 ### Fixes
 - Games, clients and emulators that Lodestar starts show in the taskbar under their own name and icon, instead of as a

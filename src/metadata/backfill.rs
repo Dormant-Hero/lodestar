@@ -54,11 +54,34 @@ pub struct Backfill<K> {
     state: Option<Done<K>>,
     /// The key the games were queued for this session.
     queued_for: Option<K>,
+    /// Every game is asked, not only those looked up before (`for_every_game`).
+    every_game: bool,
 }
 
 impl<K: DoneKey> Backfill<K> {
     pub fn new(kv: &'static str, what: &'static str) -> Backfill<K> {
-        Backfill { enabled: false, kv, what, state: None, queued_for: None }
+        Backfill { enabled: false, kv, what, state: None, queued_for: None, every_game: false }
+    }
+
+    /// Ask every game, also those never looked up (a download of its own, not a gap in an
+    /// earlier lookup).
+    pub fn for_every_game(mut self) -> Backfill<K> {
+        self.every_game = true;
+        self
+    }
+
+    /// Queue the games not asked yet again when next asked (`games_to_ask`).
+    pub fn requeue(&mut self) {
+        self.queued_for = None;
+    }
+
+    /// Start over: no game was asked (saved at once), and the games are queued again.
+    pub fn forget(&mut self, db: &Db) {
+        self.state = Some(Done::default());
+        self.queued_for = None;
+        if let Err(e) = db.kv_set(self.kv, "{}") {
+            log::warn!("{}: saving lookups: {e:#}", self.what);
+        }
     }
 
     /// The games still to ask for `key`: every game not hidden, not asked before and looked up
@@ -79,7 +102,9 @@ impl<K: DoneKey> Backfill<K> {
         }
         games
             .iter()
-            .filter(|g| !g.hidden && !st.done.contains(&g.id) && matches!(db.fetched_at(g.id), Ok(Some(_))))
+            .filter(|g| {
+                !g.hidden && !st.done.contains(&g.id) && (self.every_game || matches!(db.fetched_at(g.id), Ok(Some(_))))
+            })
             .collect()
     }
 

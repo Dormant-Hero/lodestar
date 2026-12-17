@@ -39,6 +39,8 @@ pub mod winprefix;
 mod hostile_tests;
 #[cfg(test)]
 mod integration_tests;
+#[cfg(test)]
+mod lutris_steam_tests;
 
 /// Everything a scanner may need. Built from config; tests point `home` at a fixture tree.
 #[derive(Clone, Debug)]
@@ -167,6 +169,9 @@ pub struct SourceReport {
     pub found: usize,
     pub error: Option<String>,
     pub elapsed: Duration,
+    /// The libraries whose games this one listed and the scan left out as theirs (Lutris's
+    /// Steam games), so a library with none of its own can say where its games are.
+    pub elsewhere: Vec<Source>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -182,6 +187,9 @@ pub struct ScanReport {
     /// installed); pass to `Db::merge_scan_with_shortcuts` so their old rows fold into that game.
     /// Never lists shortcuts into a library that failed to scan.
     pub dropped_shortcuts: Vec<DroppedShortcut>,
+    /// Entries left out because the library whose game they are failed to scan: the rows an
+    /// earlier scan gave them stay as they are (pass to `Db::merge_report`).
+    pub left_alone: Vec<(Source, String)>,
     /// Games a failed part kept that this scan didn't list (`app::scan_into_library` sets it):
     /// they are in the library, so [`ScanReport::total`] counts them.
     pub held: usize,
@@ -259,7 +267,7 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
                 games.retain(|g| wanted.contains(&g.source) && !g.name.trim().is_empty() && !g.source_id.is_empty());
                 for src in &wanted {
                     let found = games.iter().filter(|g| g.source == *src).count();
-                    report.per_source.push((*src, SourceReport { found, error: None, elapsed }));
+                    report.per_source.push((*src, SourceReport { found, elapsed, ..Default::default() }));
                     report.ok_sources.push(*src);
                 }
                 report.games.extend(games);
@@ -267,7 +275,8 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
             Err(e) => {
                 log::warn!("scan {}: {e:#}", d.name);
                 for src in &wanted {
-                    report.per_source.push((*src, SourceReport { found: 0, error: Some(format!("{e:#}")), elapsed }));
+                    let error = Some(format!("{e:#}"));
+                    report.per_source.push((*src, SourceReport { error, elapsed, ..Default::default() }));
                 }
             }
         }
@@ -292,24 +301,71 @@ pub fn run_all(ctx: &ScanContext) -> ScanReport {
                 .filter_map(|g| Some(DroppedShortcut { target: g.duplicate_of?, shortcut: (g.source, g.source_id) })),
         );
     }
+    // A library's count is of the games it lists as its own: an entry that is another library's
+    // game (a desktop shortcut, a Steam game Lutris lists) counts for that library only.
+    for d in &report.dropped_shortcuts {
+        count_elsewhere(&mut report.per_source, d.shortcut.0, d.target.0);
+    }
     report.elapsed = t0.elapsed();
     report.steam_needs = ctx.steam_names.needs.lock().clone();
     report
 }
 
 /// Drop shortcuts into a library whose scan failed. They can't be matched to its games, and the
-/// library keeps that source's games from before, so keeping them would list a game twice. (A
-/// failed part of a library keeps only some of its games: `Db::merge_report` leaves out the
-/// shortcuts into those.)
+/// library keeps that source's games from before, so keeping them would list a game twice. Rows
+/// they have from earlier scans are left alone too (`ScanReport::left_alone`): a Lutris row of a
+/// Steam game stays as it was while Steam's scan fails. (A failed part of a library keeps only
+/// some of its games: `Db::merge_report` leaves out the shortcuts into those.)
 fn drop_shortcuts_into_failed(report: &mut ScanReport) -> usize {
     let failed: Vec<Source> = report.per_source.iter().filter(|(_, r)| r.error.is_some()).map(|(s, _)| *s).collect();
     if failed.is_empty() {
         return 0;
     }
     let into_failed = |s: Source| failed.iter().any(|l| shortcut_may_be_in(s, *l));
-    let before = report.games.len();
-    report.games.retain(|g| !g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
-    before - report.games.len()
+    let (dropped, games): (Vec<ScannedGame>, Vec<ScannedGame>) = std::mem::take(&mut report.games)
+        .into_iter()
+        .partition(|g| g.duplicate_of.as_ref().is_some_and(|(s, _)| into_failed(*s)));
+    report.games = games;
+    // Not listed under the failed library either: its rows from before, if any, show as they
+    // were (`app::scan_into_library` counts those).
+    for g in &dropped {
+        uncount(&mut report.per_source, g.source);
+    }
+    report.left_alone.extend(dropped.iter().map(|g| (g.source, g.source_id.clone())));
+    // A shortcut into one of those entries (a Lutris desktop shortcut into a Steam game Lutris
+    // lists) starts a game this scan lists nowhere: left alone as well, not counted as listed
+    // under the entry's library.
+    loop {
+        let (into, rest): (Vec<DroppedShortcut>, Vec<DroppedShortcut>) = std::mem::take(&mut report.dropped_shortcuts)
+            .into_iter()
+            .partition(|d| report.left_alone.contains(&d.target));
+        report.dropped_shortcuts = rest;
+        if into.is_empty() {
+            break;
+        }
+        for d in into {
+            uncount(&mut report.per_source, d.shortcut.0);
+            report.left_alone.push(d.shortcut);
+        }
+    }
+    dropped.len()
+}
+
+/// An entry of `library` left out as a game of `target`'s: it doesn't count as `library`'s.
+fn count_elsewhere(per_source: &mut [(Source, SourceReport)], library: Source, target: Source) {
+    uncount(per_source, library);
+    if let Some((_, r)) = per_source.iter_mut().find(|(s, _)| *s == library)
+        && !r.elsewhere.contains(&target)
+    {
+        r.elsewhere.push(target);
+    }
+}
+
+/// An entry of `library` the scan left out: it doesn't count as `library`'s.
+fn uncount(per_source: &mut [(Source, SourceReport)], library: Source) {
+    if let Some((_, r)) = per_source.iter_mut().find(|(s, _)| *s == library) {
+        r.found = r.found.saturating_sub(1);
+    }
 }
 
 /// Whether a shortcut into `target` may start a game of `library`. Heroic shortcuts name the
@@ -318,41 +374,59 @@ pub fn shortcut_may_be_in(target: Source, library: Source) -> bool {
     target == library || (target == Source::Heroic && matches!(library, Source::Epic | Source::Gog | Source::Amazon))
 }
 
-/// Drop desktop entries that duplicate a game from a real source (lending their art to it if it
-/// lacks some). Returns what was dropped, each with the game it was matched to.
+/// Drop entries that duplicate a game from a real source (desktop shortcuts, Lutris's Steam
+/// games), lending their art to it if it lacks some. Returns what was dropped, each with the
+/// game it was matched to.
 pub fn dedupe(games: &mut Vec<ScannedGame>) -> Vec<DroppedShortcut> {
-    let index: HashMap<(Source, String), usize> = games
-        .iter()
-        .enumerate()
-        .filter(|(_, g)| g.duplicate_of.is_none())
-        .map(|(i, g)| ((g.source, g.source_id.clone()), i))
-        .collect();
+    // Every entry by its key: a game of its own wins over a shortcut with the same key.
+    let mut index: HashMap<(Source, String), usize> = HashMap::new();
+    for (i, g) in games.iter().enumerate().filter(|(_, g)| g.duplicate_of.is_some()) {
+        index.entry((g.source, g.source_id.clone())).or_insert(i);
+    }
+    for (i, g) in games.iter().enumerate().filter(|(_, g)| g.duplicate_of.is_none()) {
+        index.insert((g.source, g.source_id.clone()), i);
+    }
+    let named = |key: &(Source, String)| {
+        index.get(key).copied().or_else(|| {
+            // Heroic shortcuts name the app, not the store: it may be an Epic, GOG or Amazon game now.
+            (key.0 == Source::Heroic).then(|| {
+                [Source::Epic, Source::Gog, Source::Amazon]
+                    .into_iter()
+                    .find_map(|s| index.get(&(s, key.1.clone())).copied())
+            })?
+        })
+    };
+    // The game entry `i` starts. When the entry it names is itself another library's game, it is
+    // that game (a Lutris desktop shortcut into a Steam game Lutris lists starts the Steam game).
+    // An entry that names nothing listed stays, and so does a circle of entries naming each other.
+    let target_of = |i: usize| -> Option<usize> {
+        let mut path = vec![i];
+        let mut at = named(games[i].duplicate_of.as_ref()?)?;
+        while let Some(next) = games[at].duplicate_of.as_ref().and_then(named) {
+            if path.contains(&at) {
+                return None;
+            }
+            path.push(at);
+            at = next;
+        }
+        Some(at)
+    };
     let mut donations: Vec<(usize, Art)> = vec![];
     let mut dropped = vec![];
     let mut drop = vec![false; games.len()];
     for (i, g) in games.iter().enumerate() {
-        if let Some(key) = &g.duplicate_of {
-            // Heroic shortcuts name the app, not the store: it may be an Epic, GOG or Amazon game now.
-            let target = index.get(key).copied().or_else(|| {
-                (key.0 == Source::Heroic).then(|| {
-                    [Source::Epic, Source::Gog, Source::Amazon]
-                        .into_iter()
-                        .find_map(|s| index.get(&(s, key.1.clone())).copied())
-                })?
-            });
-            if let Some(target) = target {
-                let mut art = g.art.clone();
-                // A desktop entry's "cover" is just its (square) icon; don't pass it off as box art.
-                if art.cover.is_some() && art.cover == art.icon {
-                    art.cover = None;
-                }
-                donations.push((target, art));
-                dropped.push(DroppedShortcut {
-                    shortcut: (g.source, g.source_id.clone()),
-                    target: (games[target].source, games[target].source_id.clone()),
-                });
-                drop[i] = true;
+        if let Some(target) = target_of(i) {
+            let mut art = g.art.clone();
+            // A desktop entry's "cover" is just its (square) icon; don't pass it off as box art.
+            if art.cover.is_some() && art.cover == art.icon {
+                art.cover = None;
             }
+            donations.push((target, art));
+            dropped.push(DroppedShortcut {
+                shortcut: (g.source, g.source_id.clone()),
+                target: (games[target].source, games[target].source_id.clone()),
+            });
+            drop[i] = true;
         }
     }
     for (target, art) in donations {
@@ -456,6 +530,46 @@ mod tests {
         assert_eq!(v[0].art.icon.as_deref(), Some(std::path::Path::new("/icons/g.png")));
     }
 
+    /// Lutris's own desktop shortcut (`lutris:rungameid/8`) into a Steam game Lutris lists starts
+    /// the Steam game when Steam lists it, and the Lutris game when Steam doesn't.
+    #[test]
+    fn a_shortcut_into_a_game_that_is_another_librarys_game_follows_it() {
+        let steam = ScannedGame::new(Source::Steam, "100", "Hades");
+        let mut lutris = ScannedGame::new(Source::Lutris, "8", "Hades");
+        lutris.duplicate_of = Some((Source::Steam, "100".into()));
+        let mut desktop = ScannedGame::new(Source::Desktop, "net.lutris.hades-8.desktop", "Hades");
+        desktop.duplicate_of = Some((Source::Lutris, "8".into()));
+        desktop.art.icon = Some("/icons/hades.png".into());
+        let key = |g: &ScannedGame| (g.source, g.source_id.clone());
+        let into = |shortcut: &ScannedGame, target: &ScannedGame| DroppedShortcut {
+            shortcut: key(shortcut),
+            target: key(target),
+        };
+
+        let mut v = vec![desktop.clone(), lutris.clone(), steam.clone()];
+        let dropped = dedupe(&mut v);
+        assert_eq!(v.iter().map(key).collect::<Vec<_>>(), [key(&steam)]);
+        assert_eq!(dropped, [into(&desktop, &steam), into(&lutris, &steam)]);
+        assert_eq!(v[0].art.icon.as_deref(), Some(std::path::Path::new("/icons/hades.png")));
+
+        let mut v = vec![desktop.clone(), lutris.clone()];
+        let dropped = dedupe(&mut v);
+        assert_eq!(v.iter().map(key).collect::<Vec<_>>(), [key(&lutris)]);
+        assert_eq!(dropped, [into(&desktop, &lutris)]);
+    }
+
+    /// Entries naming each other start no game: both stay.
+    #[test]
+    fn shortcuts_naming_each_other_both_stay() {
+        let mut a = ScannedGame::new(Source::Desktop, "a.desktop", "A");
+        a.duplicate_of = Some((Source::Lutris, "1".into()));
+        let mut b = ScannedGame::new(Source::Lutris, "1", "A");
+        b.duplicate_of = Some((Source::Desktop, "a.desktop".into()));
+        let mut v = vec![a, b];
+        assert_eq!(dedupe(&mut v), []);
+        assert_eq!(v.len(), 2);
+    }
+
     #[test]
     fn shortcuts_into_a_library_that_failed_to_scan_are_left_out() {
         let shortcut = |name: &str, into: Source| {
@@ -474,11 +588,17 @@ mod tests {
                 (Source::Faugus, SourceReport { error: Some("games.json: bad JSON".into()), ..Default::default() }),
                 (Source::Gog, SourceReport { error: Some("unreadable".into()), ..Default::default() }),
                 (Source::Lutris, SourceReport::default()),
+                (Source::Desktop, SourceReport { found: 4, ..Default::default() }),
             ],
             ..Default::default()
         };
         assert_eq!(drop_shortcuts_into_failed(&mut report), 2);
+        assert_eq!(report.per_source[3].1.found, 2, "the shortcuts left out don't count for Desktop");
         let left: Vec<&str> = report.games.iter().map(|g| g.name.as_str()).collect();
         assert_eq!(left, ["osu", "RuneLite"], "Lutris scanned fine: its shortcut is still matched (or kept) by dedupe");
+        assert_eq!(
+            report.left_alone,
+            [(Source::Desktop, "fl-2026.desktop".into()), (Source::Desktop, "hades.desktop".into())]
+        );
     }
 }

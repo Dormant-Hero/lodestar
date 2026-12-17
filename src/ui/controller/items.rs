@@ -19,7 +19,13 @@ impl ControllerUi {
         v.push(Item::action("Library", Act::LibraryMenu));
         v.push(Self::update_item(st));
         v.push(Item::action("Settings", Act::SettingsMenu));
-        v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+        // While the hints show the keyboard's keys, the row names its key too (with the pad's
+        // buttons it doesn't: one device at a time).
+        v.push(if st.prompts().style.is_keyboard() {
+            Item::value("Switch to desktop mode", crate::input::MODE_KEY.name(), Act::SwitchDesktop)
+        } else {
+            Item::action("Switch to desktop mode", Act::SwitchDesktop)
+        });
         if !super::power::menu_items(&c.power, super::power::has_tool).is_empty() {
             v.push(Item::action("Power", Act::PowerMenu));
         }
@@ -41,6 +47,14 @@ impl ControllerUi {
         }
         if self.sorts_a_list() {
             v.push(Item::value("Sort by", self.sort_label(), Act::SortMenu));
+        }
+        // Once songs are added (or one is chosen): the song of the category the player is in.
+        if let Some((key, name)) = self.song_category(st) {
+            let place = crate::config::SongFor::Category(key);
+            let song = st.config.controller.place_songs.get(&place).map(str::to_string);
+            if song.is_some() || !st.own_music.songs.is_empty() {
+                v.push(Item::value(format!("Song for {name}"), song.unwrap_or_default(), Act::SongMenu(place, name)));
+            }
         }
         let hidden = st.library.games.iter().filter(|g| g.hidden).count();
         if hidden > 0 || self.show_hidden {
@@ -185,6 +199,13 @@ impl ControllerUi {
             Act::CompletionMenu(id),
         ));
         items.push(Item::value("Controller support", controller_short(g.controller()), Act::ControllerMenu(id)));
+        // Once songs are added (or one is chosen): the game's own song, on its page.
+        let place = crate::config::SongFor::Game(crate::media::music::game_key(g));
+        let song = st.config.controller.place_songs.get(&place).map(str::to_string);
+        if song.is_some() || !st.own_music.songs.is_empty() {
+            let what = g.display_name().to_string();
+            items.push(Item::value("Song", song.unwrap_or_default(), Act::SongMenu(place, what)));
+        }
         let lo = match &g.launch_override {
             Some(o) if !o.is_empty() => "Custom",
             _ => "",

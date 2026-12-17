@@ -46,6 +46,8 @@ pub(crate) struct Dialogs {
     pub bulk: Option<super::artwork::BulkDlg>,
     /// "Add videos" (add_videos.rs).
     pub add_videos: Option<super::add_videos::AddVideosDlg>,
+    /// "Add music" (add_music.rs).
+    pub add_music: Option<super::add_music::AddMusicDlg>,
     pub addons: Option<super::addons::AddonsDlg>,
     /// A theme install / import still running after the Add-ons window closed (finishes in the
     /// background with a notice; reopening Add-ons picks it up again).
@@ -79,6 +81,7 @@ impl Dialogs {
             || self.art.is_some()
             || self.bulk.is_some()
             || self.add_videos.is_some()
+            || self.add_music.is_some()
             || self.addons.is_some()
             || self.creator.is_some()
             || self.exclude_like.is_some()
@@ -504,6 +507,11 @@ impl DesktopUi {
         {
             self.dlg.add_videos = Some(d);
         }
+        if let Some(mut d) = self.dlg.add_music.take()
+            && let super::add_music::Outcome::Keep = super::add_music::add_music_dialog(ctx, st, &mut d, &pal, &fam)
+        {
+            self.dlg.add_music = Some(d);
+        }
         if let Some(mut d) = self.dlg.addons.take() {
             use super::addons::AddonsOutcome;
             match self
@@ -919,6 +927,8 @@ fn game_options_section(ui: &mut Ui, st: &mut AppState, d: &mut LaunchDlg, pal: 
         global: Some(&defaults),
         report: &report,
         salt: "game",
+        screens: &st.screens.list,
+        screens_on: st.screens.available,
     };
     super::game_options_ui::options_editor(ui, &mut d.opts, &cx, pal);
 }

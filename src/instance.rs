@@ -45,12 +45,7 @@ pub enum Start {
 
 /// The instance key for a data dir (stable across runs and Rust versions: FNV-1a).
 pub fn key(data_dir: &Path) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in data_dir.as_os_str().as_encoded_bytes() {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    format!("lodestar-{h:016x}")
+    format!("lodestar-{:016x}", crate::db::fnv1a(data_dir.as_os_str().as_encoded_bytes()))
 }
 
 /// `$XDG_RUNTIME_DIR` (private to the user), else a private dir under the temp dir.

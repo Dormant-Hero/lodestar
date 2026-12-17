@@ -162,14 +162,17 @@ style = { font = "medium", font_size = 0.021, color = "#c3cad6", align = "right"
 [games]
 background = "@background"
 
+# A soft wash of the picture's colours behind the shelf. It fills the screen, so it is drawn
+# larger than the sharp picture above it: blurred this far, its shapes don't show a second
+# time beside the sharp ones.
 [[games.elements]]
 type = "image"
 name = "backdrop"
 id = "backdrop"
-path = ["{art.hero}", "{art.banner}", "{art.cover}"]
+path = ["{game.backdrop}", "{art.banner}", "{art.cover}"]
 size = [1.0, 1.0]
 fit = "cover"
-blur = 0.025
+blur = 0.1
 opacity = 0.5
 fade_ms = 350
 

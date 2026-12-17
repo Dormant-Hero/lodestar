@@ -63,6 +63,21 @@ pub(crate) const MENU_BUTTON_IN_GAME: &str = "During a game it brings up Lodesta
 pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to controller mode";
 /// The same switch in "Which button opens Lodestar's menu?", under the buttons it names.
 pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button switches to controller mode";
+/// Settings → Visuals: the games' own videos are added in desktop mode.
+pub(crate) const ADD_VIDEOS: &str = "Add videos (opens desktop mode)";
+pub(crate) const ADD_MUSIC: &str = "Add music (opens desktop mode)";
+/// Settings → Audio: the song chosen for everywhere, and which song wins when they overlap.
+pub(crate) const SONG_EVERYWHERE: &str = "Song for everywhere";
+pub(crate) const SONG_PRIORITY: &str = "When songs overlap";
+pub(crate) const THEME_MUSIC: &str = "Music for this theme";
+pub(crate) const REVIEW_ESDE_VIDEOS: &str = "Review videos found in ES-DE (opens desktop mode)";
+/// Steam store clips as the games' videos (also desktop Settings → Metadata).
+pub(crate) const STORE_CLIPS: &str = "Steam store clips as game videos";
+pub(crate) const STORE_CLIPS_NOW: &str = "Download store clips now";
+pub(crate) const STORE_CLIP_PREFER: &str = "Preferred store clip";
+/// Settings → Visuals: the selected game's own video is heard (also desktop Settings → Controller).
+pub(crate) const GAME_VIDEO_SOUND: &str = "Game video sound";
+pub(crate) const GAME_VIDEO_VOLUME: &str = "Game video volume";
 /// Button prompts → keyboard keys, the same in both Settings.
 pub(crate) const KEYBOARD_PROMPTS: &str = "Show keyboard keys when the keyboard or mouse is used";
 
@@ -94,6 +109,23 @@ impl ControllerUi {
         self.menus.push(m);
     }
 
+    /// Settings → Visuals: adding the games' own videos, which happens in desktop mode.
+    fn video_items(st: &AppState, v: &mut Vec<Item>) {
+        v.push(Item::action(ADD_VIDEOS, Act::AddVideosInDesktop(false)));
+        if !crate::art::video::esde_video_dirs(&st.paths.home).is_empty() {
+            v.push(Item::action(REVIEW_ESDE_VIDEOS, Act::AddVideosInDesktop(true)));
+        }
+        let m = &st.config.metadata;
+        if m.steam_store {
+            v.push(Item::value(STORE_CLIPS, on(m.store_clips), Act::Setting(Setting::StoreClips)));
+        }
+        if m.steam_store && m.store_clips {
+            v.push(Item::value(STORE_CLIP_PREFER, m.store_clip_prefer.label(), Act::Setting(Setting::StoreClipPrefer)));
+            let n = st.store_clip_count();
+            v.push(Item::value(STORE_CLIPS_NOW, format!("{n} so far"), Act::DownloadStoreClips));
+        }
+    }
+
     pub(super) fn settings_items(st: &AppState, tab: usize) -> Vec<Item> {
         let c = &st.config.controller;
         let mut v = vec![];
@@ -107,6 +139,7 @@ impl ControllerUi {
                     Act::Setting(Setting::MinimiseOnLaunch),
                 ));
                 v.push(Item::value("Fullscreen", on(st.wants_fullscreen()), Act::ToggleFullscreen));
+                Self::screen_items(st, &mut v);
                 v.push(Item::value(
                     "Start Lodestar in",
                     match st.config.start_mode {
@@ -139,7 +172,7 @@ impl ControllerUi {
                 }
                 if crate::ui::game_background::shown(st) {
                     let cur = crate::ui::game_background::short(st.game_background());
-                    v.push(Item::value("Game background", cur, Act::Setting(Setting::GameBackground)));
+                    v.push(Item::value(crate::ui::game_background::TITLE, cur, Act::Setting(Setting::GameBackground)));
                 }
                 if let Some((_, spec)) = crate::ui::theme_options::in_use(st, Part::Controller) {
                     let n = Self::controller_options(&spec).count();
@@ -147,7 +180,11 @@ impl ControllerUi {
                         v.push(Item::value("Theme options", format!("{n}"), Act::ThemeOptionsMenu));
                     }
                 }
-                v.push(Item::value("Blur the background", on(c.blur_background), Act::Setting(Setting::Blur)));
+                v.push(Item::value(
+                    crate::config::BlurredBackgrounds::TITLE,
+                    c.blurred_backgrounds().label(),
+                    Act::Setting(Setting::Blur),
+                ));
                 v.push(Item::value("Darken the background", on(c.darken_background), Act::Setting(Setting::Darken)));
                 v.push(Item::value("Show game titles", on(c.show_titles), Act::Setting(Setting::Titles)));
                 v.push(Item::value(
@@ -172,6 +209,14 @@ impl ControllerUi {
                 if c.theme_videos && !crate::media::videos_available() {
                     Self::missing_items(&mut v, crate::media::deps::Need::Video);
                 }
+                if c.theme_videos {
+                    v.push(Item::value(GAME_VIDEO_SOUND, on(c.video_sound), Act::Setting(Setting::VideoSound)));
+                }
+                if c.theme_videos && c.video_sound {
+                    let vol = format!("{} %", c.video_volume.min(100));
+                    v.push(Item::value(GAME_VIDEO_VOLUME, vol, Act::Setting(Setting::VideoVolume(1))));
+                }
+                Self::video_items(st, &mut v);
                 v.push(Item::value("Button prompts", Self::button_prompts_value(st), Act::CycleButtonPrompts));
                 v.push(Item::value(
                     KEYBOARD_PROMPTS,
@@ -224,6 +269,45 @@ impl ControllerUi {
         v
     }
 
+    /// Settings → General: the screen settings (KDE Plasma; elsewhere one line saying so), as in
+    /// desktop Settings → Display.
+    fn screen_items(st: &AppState, v: &mut Vec<Item>) {
+        const TITLE: &str = "Screens (KDE Plasma)";
+        if !st.screens.available {
+            v.push(Item::info(TITLE, st.screens.support.why_not()));
+            return;
+        }
+        let (c, list) = (&st.config.screens, &st.screens.list);
+        v.push(Item::heading(TITLE));
+        v.push(
+            Item::value(
+                "Controller mode opens on",
+                crate::screens::choice_label(&c.controller, list),
+                Act::Setting(Setting::ControllerScreen),
+            )
+            .with_help("Automatic leaves it to KDE Plasma, as without this setting."),
+        );
+        v.push(
+            Item::value(
+                "Black out the other screens",
+                on(c.blackout_controller),
+                Act::Setting(Setting::BlackoutController),
+            )
+            .with_help("They go away as soon as another program is in front, and when you leave controller mode."),
+        );
+        v.push(
+            Item::value(
+                "Black out the other screens while playing",
+                on(c.blackout_playing),
+                Act::Setting(Setting::BlackoutPlaying),
+            )
+            .with_help("They go away as soon as another program is in front, and when the game ends."),
+        );
+        if !list.is_empty() {
+            v.push(Item::action("Identify screens", Act::Setting(Setting::IdentifyScreens)));
+        }
+    }
+
     /// Settings → General: start at login, and how Lodestar opens then (autostart.rs), as in
     /// desktop Settings → General.
     fn autostart_items(st: &AppState, v: &mut Vec<Item>) {
@@ -270,18 +354,25 @@ impl ControllerUi {
     fn audio_items(st: &AppState, v: &mut Vec<Item>) {
         let c = &st.config.controller;
         let theme = &st.controller_theme.file;
-        let (sounds_on, music_on) = (c.sounds_enabled(theme), c.music_enabled(theme));
-        if !sounds_on && !music_on {
+        let (sounds_on, music_on) = (c.sounds_enabled(theme), st.music_enabled());
+        let yours = st.own_songs_play() || st.place_song_here();
+        // Songs chosen for other places play there, even when none plays here.
+        let places_note = places_text(&c.place_songs, &st.own_music);
+        if !sounds_on && !music_on && places_note.is_none() {
             v.push(Item::info(
                 "Sounds and music are off",
-                "Automatic plays them when the controller theme brings its own; \
-                 this one has none. Choose On to hear Lodestar's soft clicks and your music folder. They \
+                "Automatic plays them when the controller theme brings its own, and music once you've \
+                 added songs; this one has none. Choose On to hear Lodestar's soft clicks. They \
                  play only in controller mode, and never while a game runs.",
             ));
         }
         let themed = !theme.sounds.is_empty();
         v.push(Item::value("Navigation sounds", c.nav_sounds.label(themed), Act::Setting(Setting::NavSounds)));
-        v.push(Item::value("Background music", c.music.label(!theme.music.is_empty()), Act::Setting(Setting::Music)));
+        v.push(Item::value(
+            "Background music",
+            c.music.label(!theme.music.is_empty() || yours),
+            Act::Setting(Setting::Music),
+        ));
         v.push(Item::value("Volume", format!("{} %", c.volume.min(100)), Act::Setting(Setting::Volume(1))));
         let folder = c.music_folder.as_deref().map(str::trim).filter(|f| !f.is_empty());
         v.push(Item::value(
@@ -292,6 +383,23 @@ impl ControllerUi {
         if folder.is_some() {
             v.push(Item::action("Use the automatic music folder", Act::Setting(Setting::MusicAuto)));
         }
+        let choice = st.theme_music();
+        if folder.is_none() && !theme.music.is_empty() && !st.own_music.songs.is_empty() {
+            v.push(Item::value(THEME_MUSIC, choice.yours.label(), Act::Setting(Setting::ThemeMusic)));
+        }
+        let places = &c.place_songs;
+        if places.everywhere.is_some() || !st.own_music.songs.is_empty() {
+            let song = places.everywhere.clone().unwrap_or_else(|| "None".into());
+            v.push(Item::value(
+                SONG_EVERYWHERE,
+                song,
+                Act::SongMenu(crate::config::SongFor::Everywhere, "Everywhere".into()),
+            ));
+        }
+        if places.everywhere.is_some() && (!places.categories.is_empty() || !places.games.is_empty()) {
+            v.push(Item::value(SONG_PRIORITY, places.priority.label(), Act::Setting(Setting::SongPriority)));
+        }
+        v.push(Item::action(ADD_MUSIC, Act::AddMusicInDesktop));
         let status = crate::media::audio::global().status();
         if sounds_on {
             v.push(Item::info(
@@ -303,18 +411,30 @@ impl ControllerUi {
                 },
             ));
         }
+        if !music_on && let Some(p) = &places_note {
+            v.push(Item::info("Where the music comes from", p.clone()));
+        }
         if music_on {
-            let mut text = match folder {
-                Some(f) => format!("Songs (mp3, ogg, flac, wav) from {f} and its folders, in random order."),
-                None => "The theme's own music, and songs (mp3, ogg, flac, wav) in ~/ES-DE/music — \
-                         ES-DE's music folder — in random order. Choose Music folder to use another one."
-                    .to_string(),
+            let text = match folder {
+                Some(f) => {
+                    let mut t = format!("Songs (mp3, ogg, flac, wav) from {f} and its folders, in random order.");
+                    match status.songs {
+                        Some(0) => t.push_str(" No songs found there yet."),
+                        Some(n) => t.push_str(&format!(" {n} song{} found.", if n == 1 { "" } else { "s" })),
+                        None => {}
+                    }
+                    t
+                }
+                None => {
+                    let added = !st.own_music.songs.is_empty();
+                    music_text(!theme.music.is_empty(), &choice, st.own_songs_play(), added, status.songs)
+                }
             };
-            match status.songs {
-                Some(0) => text.push_str(" No songs found there yet."),
-                Some(n) => text.push_str(&format!(" {n} song{} found.", if n == 1 { "" } else { "s" })),
-                None => {}
-            }
+            let text = match places_note {
+                Some(p) if places.everywhere.as_ref().is_some_and(|s| st.own_music.song(s).is_some()) => p,
+                Some(p) => format!("{text} {p}"),
+                None => text,
+            };
             v.push(Item::info("Where the music comes from", text));
         }
         if (sounds_on || music_on) && status.no_player {
@@ -450,6 +570,31 @@ impl ControllerUi {
             }
             return;
         }
+        match s {
+            Setting::IdentifyScreens => {
+                st.identify_screens();
+                return;
+            }
+            Setting::ControllerScreen => {
+                let next = crate::screens::next_choice(&st.config.screens.controller, &st.screens.list);
+                st.config.screens.controller = next;
+                // Controller mode is on the screen now: there at once.
+                st.screens.place_after(std::time::Duration::ZERO);
+                st.save_config();
+                self.refresh_settings(st);
+                return;
+            }
+            Setting::ThemeMusic => {
+                let key = st.controller_theme.key.clone();
+                let mut m = st.config.controller.theme_music(&key);
+                m.yours = m.yours.next();
+                st.config.controller.set_theme_music(&key, m);
+                st.save_config();
+                self.refresh_settings(st);
+                return;
+            }
+            _ => {}
+        }
         if s == Setting::GameBackground {
             // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
             crate::ui::game_background::set(st, st.game_background().next());
@@ -467,6 +612,73 @@ impl ControllerUi {
     }
 }
 
+/// "Where the music comes from" with Automatic's music: the theme's own (unless your songs
+/// play instead) and the songs added in Add music it plays, with the number of songs `found`.
+/// Songs in other apps' folders that Automatic also plays are counted but not named.
+pub(crate) fn music_text(
+    theme_has: bool,
+    choice: &crate::config::ThemeMusic,
+    yours: bool,
+    added: bool,
+    found: Option<usize>,
+) -> String {
+    use crate::config::YourSongs;
+    let its = theme_has && choice.yours != YourSongs::Instead;
+    let picked = if choice.songs.is_some() { "the songs you picked for this theme" } else { "the songs you've added" };
+    let mut t = match (its, yours) {
+        (true, true) => format!("The theme's own music and {picked}, in random order."),
+        (true, false) => "The theme's own music, in random order.".to_string(),
+        (false, true) => {
+            let mut a = picked.to_string();
+            a[..1].make_ascii_uppercase();
+            format!("{a}, in random order.")
+        }
+        (false, false) if added && choice.songs.is_some() => {
+            "No songs are picked for this theme yet: tick some in Add music in desktop mode.".to_string()
+        }
+        (false, false) => String::new(),
+    };
+    let n = found.unwrap_or(0);
+    if n > 0 {
+        let count = format!("{n} song{} in all.", if n == 1 { "" } else { "s" });
+        t = if t.is_empty() { count } else { format!("{t} {count}") };
+    }
+    if !added {
+        let tail = if t.is_empty() {
+            "No songs added yet. Add music in desktop mode."
+        } else {
+            "Add your own songs in desktop mode: Add music."
+        };
+        t = if t.is_empty() { tail.to_string() } else { format!("{t} {tail}") };
+    }
+    t
+}
+
+/// "Where the music comes from" for the songs chosen per place: the ones still in the music
+/// folder (None: none).
+pub(crate) fn places_text(p: &crate::config::PlaceSongs, own: &crate::media::music::OwnMusic) -> Option<String> {
+    use crate::config::SongPriority;
+    let there = |m: &std::collections::BTreeMap<String, String>| m.values().filter(|s| own.song(s).is_some()).count();
+    let (cats, games) = (there(&p.categories), there(&p.games));
+    let everywhere = p.everywhere.as_ref().filter(|s| own.song(s).is_some());
+    let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+    let theirs = match (cats, games) {
+        (0, 0) => None,
+        (c, 0) => Some(plural(c, "category", "categories")),
+        (0, g) => Some(plural(g, "game", "games")),
+        (c, g) => Some(format!("{} and {}", plural(c, "category", "categories"), plural(g, "game", "games"))),
+    };
+    Some(match (everywhere, theirs) {
+        (Some(s), _) if p.priority == SongPriority::Everywhere => format!("“{s}” plays everywhere."),
+        (Some(s), Some(o)) => {
+            format!("“{s}” plays everywhere, except where a game or category has a song of its own ({o}).")
+        }
+        (Some(s), None) => format!("“{s}” plays everywhere."),
+        (None, Some(o)) => format!("Songs of their own for {o} play there."),
+        (None, None) => return None,
+    })
+}
+
 /// Change one setting in the config (pure; saved by the caller).
 pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
     let c = &mut cfg.controller;
@@ -480,7 +692,9 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
                 StartMode::Desktop => StartMode::Controller,
             }
         }
-        Setting::Blur => c.blur_background = !c.blur_background,
+        Setting::Blur => c.set_blurred_backgrounds(c.blurred_backgrounds().next()),
+        Setting::StoreClips => cfg.metadata.store_clips = !cfg.metadata.store_clips,
+        Setting::StoreClipPrefer => cfg.metadata.store_clip_prefer = cfg.metadata.store_clip_prefer.next(),
         Setting::Darken => c.darken_background = !c.darken_background,
         Setting::Titles => c.show_titles = !c.show_titles,
         Setting::DarkenNotInstalled => c.darken_not_installed = !c.darken_not_installed,
@@ -498,16 +712,25 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::Volume(d) => {
             c.volume = (c.volume.min(100) as i32 + d.signum() as i32 * 10).clamp(0, 100) as u8;
         }
+        Setting::VideoSound => c.video_sound = !c.video_sound,
+        Setting::VideoVolume(d) => {
+            c.video_volume = (c.video_volume.min(100) as i32 + d.signum() as i32 * 10).clamp(0, 100) as u8;
+        }
         // The picker runs in `apply_setting`.
         Setting::MusicFolder => {}
         Setting::MusicAuto => c.music_folder = None,
+        // Per theme: `apply_setting` sets it.
+        Setting::ThemeMusic => {}
+        Setting::SongPriority => c.place_songs.priority = c.place_songs.priority.next(),
         // Chosen here: "Which button opens Lodestar's menu?" has nothing left to ask.
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
         Setting::RandomAsks => c.random_asks = !c.random_asks,
-        // Per theme: `apply_setting` sets it.
-        Setting::GameBackground => {}
+        Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
+        Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
+        // Per theme / with the screen list: `apply_setting` does them.
+        Setting::GameBackground | Setting::ControllerScreen | Setting::IdentifyScreens => {}
     }
 }
 
@@ -661,6 +884,8 @@ text = "{system.battery}"
             Setting::MinimiseOnLaunch,
             Setting::StartMode,
             Setting::Blur,
+            Setting::StoreClips,
+            Setting::StoreClipPrefer,
             Setting::Darken,
             Setting::Titles,
             Setting::DarkenNotInstalled,
@@ -703,6 +928,16 @@ text = "{system.battery}"
         assert!(cfg.controller.background_input);
         apply(&mut cfg, Setting::ForegroundOnly);
         assert!(!cfg.controller.background_input);
+        use crate::config::BlurredBackgrounds::*;
+        let mut seen = vec![cfg.controller.blurred_backgrounds()];
+        for _ in 0..2 {
+            apply(&mut cfg, Setting::Blur);
+            seen.push(cfg.controller.blurred_backgrounds());
+        }
+        assert_eq!(seen, [Blurred, Hidden, Blurred], "Blurred backgrounds: Blurred → Hidden → Blurred");
+        apply(&mut cfg, Setting::Blur);
+        // Hidden keeps the old switch off, so an earlier Lodestar shows them sharp.
+        assert!(!cfg.controller.blur_background && cfg.controller.hide_blurred);
     }
 
     #[test]
@@ -783,6 +1018,131 @@ text = "{system.battery}"
         assert_eq!(st.config.controller.music, crate::config::AudioMode::Auto, "unchanged by the folder");
     }
 
+    /// Settings → Audio with songs added in Add music: Automatic plays them, "Where the music
+    /// comes from" says so without naming another app's folder, and a theme with music of its
+    /// own offers them instead or as well.
+    #[test]
+    fn audio_tab_with_songs_added() {
+        use crate::config::YourSongs;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let mut ui = ControllerUi::new();
+        let open = |ui: &mut ControllerUi, st: &AppState| {
+            ui.open_settings(st, 0.0);
+            ui.settings_tab(st, 4);
+        };
+        let info = |ui: &ControllerUi, l: &str| {
+            ui.menus.last().unwrap().items.iter().find(|i| i.label == l).and_then(|i| i.value.clone())
+        };
+        let has = |ui: &ControllerUi, l: &str| ui.menus.last().unwrap().items.iter().any(|i| i.label == l);
+        // Nothing added and music on: it says how to add some.
+        st.config.controller.music = crate::config::AudioMode::On;
+        open(&mut ui, &st);
+        let text = info(&ui, "Where the music comes from").unwrap();
+        assert_eq!(text, "No songs added yet. Add music in desktop mode.");
+        let row = ui.menus.last().unwrap().items.iter().find(|i| i.label == ADD_MUSIC).expect("listed");
+        assert_eq!(row.act, Some(Act::AddMusicInDesktop));
+        assert!(!has(&ui, THEME_MUSIC), "the theme has no music of its own: nothing to choose");
+        // Songs added: Automatic plays them with a theme without music.
+        st.config.controller.music = crate::config::AudioMode::Auto;
+        crate::test_support::write_file(&st.own_music.dir.join("a.mp3"), b"x");
+        st.own_music.refresh();
+        open(&mut ui, &st);
+        assert_eq!(info(&ui, "Background music").as_deref(), Some("Automatic (on)"));
+        let text = info(&ui, "Where the music comes from").unwrap();
+        assert!(text.starts_with("The songs you've added, in random order."), "{text}");
+        assert!(!text.contains("ES-DE"), "{text}");
+        // A theme with its own music: it keeps it, and offers your songs instead or as well.
+        assert_eq!(
+            music_text(true, &Default::default(), false, true, Some(3)),
+            "The theme's own music, in random order. 3 songs in all."
+        );
+        assert_eq!(
+            music_text(true, &Default::default(), false, false, Some(3)),
+            "The theme's own music, in random order. 3 songs in all. Add your own songs in desktop mode: Add music."
+        );
+        let both = crate::config::ThemeMusic { yours: YourSongs::AsWell, songs: None };
+        assert_eq!(
+            music_text(true, &both, true, true, None),
+            "The theme's own music and the songs you've added, in random order."
+        );
+        let none = crate::config::ThemeMusic { yours: YourSongs::No, songs: Some(vec![]) };
+        assert!(music_text(false, &none, false, true, Some(0)).starts_with("No songs are picked"), "never blank");
+        let mut file = st.controller_theme.file.clone();
+        file.music.push("music".into());
+        st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new("musical", file, None));
+        open(&mut ui, &st);
+        assert_eq!(info(&ui, THEME_MUSIC).as_deref(), Some("Its own music"));
+        let row = ui.menus.last().unwrap().items.iter().position(|i| i.label == THEME_MUSIC).unwrap();
+        ui.menus.last_mut().unwrap().sel = row;
+        ui.menu_nav(&mut st, Nav::Right, 0.0);
+        assert_eq!(st.config.controller.theme_music("musical").yours, YourSongs::Instead);
+        assert_eq!(info(&ui, THEME_MUSIC).as_deref(), Some("Your songs instead"));
+        assert_eq!(
+            st.config.controller.theme_music(&crate::config::ControllerConfig::default().theme).yours,
+            YourSongs::No,
+            "kept per theme"
+        );
+        // The shortcut opens Add music in desktop mode.
+        ui.menu_act(&mut st, Act::AddMusicInDesktop, 0.0);
+        assert_eq!(st.desktop_open, Some(crate::app::DesktopOpen::AddMusic));
+    }
+
+    /// Settings → Visuals: "Game video sound" is off, its volume shows once on and goes up and
+    /// down a step with → / ←; with theme videos off there is nothing to hear and no row.
+    #[test]
+    fn game_video_sound_in_visuals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let mut ui = ControllerUi::new();
+        ui.open_settings(&st, 0.0);
+        ui.settings_tab(&st, 1);
+        let labels =
+            |ui: &ControllerUi| ui.menus.last().unwrap().items.iter().map(|i| i.label.clone()).collect::<Vec<_>>();
+        let value = |ui: &ControllerUi, l: &str| {
+            ui.menus.last().unwrap().items.iter().find(|i| i.label == l).and_then(|i| i.value.clone()).unwrap()
+        };
+        let l = labels(&ui);
+        let at = |l: &[String], s: &str| l.iter().position(|x| x == s).unwrap();
+        let sound = at(&l, GAME_VIDEO_SOUND);
+        assert!(at(&l, "Theme videos") < sound && sound < at(&l, ADD_VIDEOS), "with the other video rows: {l:?}");
+        assert_eq!(value(&ui, GAME_VIDEO_SOUND), "Off");
+        assert!(!l.contains(&GAME_VIDEO_VOLUME.to_string()), "no volume while off");
+        let row = at(&l, GAME_VIDEO_SOUND);
+        ui.menus.last_mut().unwrap().sel = row;
+        ui.menu_nav(&mut st, Nav::Accept, 0.0);
+        assert!(st.config.controller.video_sound);
+        assert_eq!(value(&ui, GAME_VIDEO_SOUND), "On");
+        assert_eq!(value(&ui, GAME_VIDEO_VOLUME), "70 %");
+        ui.menus.last_mut().unwrap().sel = at(&labels(&ui), GAME_VIDEO_VOLUME);
+        ui.menu_nav(&mut st, Nav::Right, 0.0);
+        assert_eq!(st.config.controller.video_volume, 80);
+        ui.menu_nav(&mut st, Nav::Left, 0.0);
+        ui.menu_nav(&mut st, Nav::Left, 0.0);
+        assert_eq!(value(&ui, GAME_VIDEO_VOLUME), "60 %");
+        assert_eq!(st.config.controller.volume, 70, "the sounds' volume stays");
+        let saved = crate::config::Config::load(&st.paths);
+        assert!(saved.controller.video_sound && saved.controller.video_volume == 60, "saved");
+        st.config.controller.theme_videos = false;
+        ui.refresh_settings(&st);
+        let l = labels(&ui);
+        assert!(!l.contains(&GAME_VIDEO_SOUND.to_string()) && !l.contains(&GAME_VIDEO_VOLUME.to_string()));
+    }
+
+    /// Settings → Visuals → Add videos switches to desktop mode and asks it to open the screen.
+    #[test]
+    fn add_videos_opens_in_desktop_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let items = ControllerUi::settings_items(&st, 1);
+        let row = items.iter().find(|i| i.label == ADD_VIDEOS).expect("listed");
+        assert_eq!(row.act, Some(Act::AddVideosInDesktop(false)));
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut st, Act::AddVideosInDesktop(true), 0.0);
+        assert_eq!(st.desktop_open, Some(crate::app::DesktopOpen::ReviewFoundVideos));
+        assert_eq!(st.pending_mode_for_test(), Some(crate::app::Mode::Desktop));
+    }
+
     /// "Game background" is listed for a theme that names the game's background, and each
     /// press keeps the next choice for that theme, by its identity.
     #[test]
@@ -805,6 +1165,11 @@ text = "{system.battery}"
             crate::theme::model::ThemeFile::parse("[[games.elements]]\ntype = \"image\"\npath = \"{game.backdrop}\"\n");
         st.controller_theme = std::sync::Arc::new(crate::theme::Theme::new(key, named.unwrap(), None));
         assert_eq!(row(&st).as_deref(), Some("Theme's choice"));
+        // Both new look choices say they are still being tried out.
+        let labels: Vec<String> = ControllerUi::settings_items(&st, 1).into_iter().map(|i| i.label).collect();
+        for name in ["Game background (experimental)", "Blurred backgrounds (experimental)"] {
+            assert!(labels.iter().any(|l| l == name), "{name} in {labels:?}");
+        }
         let mut ui = ControllerUi::new();
         ui.apply_setting(&mut st, Setting::GameBackground);
         assert_eq!(row(&st).as_deref(), Some("Video"));

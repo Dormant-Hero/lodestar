@@ -95,33 +95,176 @@ const MAX_UPLOAD_TIME: Duration = Duration::from_millis(4);
 pub const TEXTURE_OPTIONS: TextureOptions =
     TextureOptions { mipmap_mode: Some(TextureFilter::Linear), ..TextureOptions::LINEAR };
 
-/// A colour change applied to a decoded picture before it is uploaded (a theme's
-/// `brightness` / `saturation`). Quantised so that it can key the cache.
+/// A change applied to a decoded picture before it is uploaded: a theme's `brightness` /
+/// `saturation`, and the blur of a picture it draws blurred. Quantised so that it can key the
+/// cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Adjust {
     /// Hundredths of a unit, -200..=200; each unit moves every colour channel by 0.3.
     brightness: i16,
     /// Percent, 0 (grey) ..= 100 (unchanged).
     saturation: u8,
+    blur: Option<PreBlur>,
+}
+
+/// A blur made once, when the picture is decoded, so that drawing it is one plain picture. The
+/// picture is blurred at its loaded size by as much as it takes to look blurred by `sigma` once
+/// it is drawn into its box. Lengths are thousandths of the screen height, so the window size
+/// doesn't change the key, except for a picture drawn at its own size.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PreBlur {
+    sigma: u16,
+    frame: BlurBox,
+}
+
+/// The box a pre-blurred picture is drawn into.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum BlurBox {
+    /// `w` × `h`, filled as `fit` says.
+    Sized { w: u16, h: u16, fit: BlurFit },
+    /// Only a width: the height follows the picture's shape.
+    Width(u16),
+    /// Only a height: the width follows the picture's shape.
+    Height(u16),
+    /// No box: the picture at its own size, a pixel of it to a pixel of the screen, which is
+    /// `px` pixels high.
+    Natural { px: u16 },
+}
+
+/// How a pre-blurred picture fills its box (the theme's `fit`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BlurFit {
+    Contain,
+    Cover,
+    Stretch,
+}
+
+impl PreBlur {
+    /// `sigma` and the box's `w` × `h` as fractions of the screen height; a side of 0 follows
+    /// the picture's shape. None for no box at all (`natural`) or no blur worth making.
+    pub fn new(sigma: f32, w: f32, h: f32, fit: BlurFit) -> Option<PreBlur> {
+        let frame = match (thousandths(w), thousandths(h)) {
+            (Some(w), Some(h)) => BlurBox::Sized { w, h, fit },
+            (Some(w), None) => BlurBox::Width(w),
+            (None, Some(h)) => BlurBox::Height(h),
+            (None, None) => return None,
+        };
+        Some(PreBlur { sigma: thousandths(sigma)?, frame })
+    }
+
+    /// For a picture with no box, drawn at its own size on a screen `screen_px` pixels high.
+    pub fn natural(sigma: f32, screen_px: f32) -> Option<PreBlur> {
+        let px =
+            (screen_px.is_finite() && screen_px >= 1.0).then(|| screen_px.round().min(f32::from(u16::MAX)) as u16)?;
+        Some(PreBlur { sigma: thousandths(sigma)?, frame: BlurBox::Natural { px } })
+    }
+
+    /// The box blur across and down, (radius, passes) each, for a picture of `iw` × `ih`
+    /// pixels (`box_for`).
+    pub fn boxes(self, iw: usize, ih: usize) -> [(usize, usize); 2] {
+        if iw == 0 || ih == 0 {
+            return [(0, 0); 2];
+        }
+        // How much of the screen (in thousandths of its height) one pixel of the picture covers.
+        let per_px = |side: u16, len: usize| f32::from(side) / len as f32;
+        let (sx, sy) = match self.frame {
+            BlurBox::Sized { w, h, fit } => {
+                let (sx, sy) = (per_px(w, iw), per_px(h, ih));
+                match fit {
+                    BlurFit::Cover => (sx.max(sy), sx.max(sy)),
+                    BlurFit::Contain => (sx.min(sy), sx.min(sy)),
+                    BlurFit::Stretch => (sx, sy),
+                }
+            }
+            BlurBox::Width(w) => (per_px(w, iw), per_px(w, iw)),
+            BlurBox::Height(h) => (per_px(h, ih), per_px(h, ih)),
+            BlurBox::Natural { px } => (1000.0 / f32::from(px), 1000.0 / f32::from(px)),
+        };
+        [box_for(f32::from(self.sigma) / sx), box_for(f32::from(self.sigma) / sy)]
+    }
+}
+
+/// The (radius, passes) of a box blur that spreads a point by about `s` pixels: n passes of
+/// radius r spread it by sqrt(n r (r + 1) / 3). Three passes are closest to a gaussian, but
+/// their whole radii are coarse for small blurs (radius 1 already spreads 1.41), so when three
+/// passes miss by more than a fifth, two passes or one come closer (more passes first when
+/// they come as close). A blur that would spread twice as far as asked (under about 0.4
+/// pixels) is left out.
+fn box_for(s: f32) -> (usize, usize) {
+    if !(s.is_finite() && s > 0.0) {
+        return (0, 0);
+    }
+    let miss = |(r, n): (usize, usize)| (((n * r * (r + 1)) as f32 / 3.0).sqrt() - s).abs() / s;
+    // The radii around the one that solves n r (r + 1) / 3 = s².
+    let best = |n: usize| {
+        let r = (((1.0 + 12.0 * s * s / n as f32).sqrt() - 1.0) / 2.0).max(1.0);
+        [(r.floor() as usize, n), (r.ceil() as usize, n)].into_iter().min_by(|a, b| miss(*a).total_cmp(&miss(*b)))
+    };
+    let three = best(3).unwrap_or((1, 3));
+    let pick = if miss(three) <= 0.2 {
+        three
+    } else {
+        [Some(three), best(2), best(1)]
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| miss(*a).total_cmp(&miss(*b)))
+            .unwrap_or(three)
+    };
+    if miss(pick) > 1.0 { (0, 0) } else { pick }
+}
+
+/// `v` in thousandths; None for nothing (0 or less, under half a thousandth, not a number).
+fn thousandths(v: f32) -> Option<u16> {
+    let t = (v.is_finite() && v > 0.0).then(|| (v * 1000.0).round().min(f32::from(u16::MAX)) as u16)?;
+    (t > 0).then_some(t)
 }
 
 impl Adjust {
-    pub const NONE: Adjust = Adjust { brightness: 0, saturation: 100 };
+    pub const NONE: Adjust = Adjust { brightness: 0, saturation: 100, blur: None };
 
     pub fn new(brightness: f32, saturation: f32) -> Adjust {
         let b = if brightness.is_finite() { brightness.clamp(-2.0, 2.0) } else { 0.0 };
         let s = if saturation.is_finite() { saturation.clamp(0.0, 1.0) } else { 1.0 };
-        Adjust { brightness: (b * 100.0).round() as i16, saturation: (s * 100.0).round() as u8 }
+        Adjust { brightness: (b * 100.0).round() as i16, saturation: (s * 100.0).round() as u8, blur: None }
+    }
+
+    /// The same, with the picture blurred once when it is decoded.
+    pub fn with_blur(self, blur: Option<PreBlur>) -> Adjust {
+        Adjust { blur, ..self }
     }
 
     pub fn is_none(self) -> bool {
         self == Adjust::NONE
     }
 
-    /// Apply to premultiplied pixels: brightness on the
-    /// un-premultiplied colour, then the mix towards grey.
+    /// The picture comes blurred already (`with_blur`).
+    pub fn pre_blurred(self) -> bool {
+        self.blur.is_some()
+    }
+
+    /// Both blur the picture as strongly, with the same colour change, for boxes that may
+    /// differ (the window changed shape): one can stand in for the other while it loads.
+    fn blurred_alike(self, other: Adjust) -> bool {
+        self.brightness == other.brightness
+            && self.saturation == other.saturation
+            && matches!((self.blur, other.blur), (Some(a), Some(b)) if a.sigma == b.sigma)
+    }
+
+    /// Apply to premultiplied pixels: brightness on the un-premultiplied colour, then the mix
+    /// towards grey, then the blur.
     pub fn apply(self, img: &mut ColorImage) {
         if self.is_none() {
+            return;
+        }
+        self.apply_colour(img);
+        if let Some(b) = self.blur {
+            let [across, down] = b.boxes(img.size[0], img.size[1]);
+            box_blur_xy(img, across, down);
+        }
+    }
+
+    fn apply_colour(self, img: &mut ColorImage) {
+        if self.brightness == 0 && self.saturation == 100 {
             return;
         }
         let add = self.brightness as f32 / 100.0 * 0.3;
@@ -336,6 +479,38 @@ impl ImageCache {
                 }
                 None
             }
+        }
+    }
+
+    /// `get_adjusted` for a picture blurred when it is decoded. While that copy loads (its box
+    /// changed with the window's shape), a ready copy of the same picture blurred as strongly
+    /// for another box stands in, so the picture doesn't blink out until the new one is made.
+    pub fn get_blurred(&mut self, path: &Path, size: ImgSize, adjust: Adjust) -> Option<TextureHandle> {
+        if let Some(t) = self.get_adjusted(path, size, adjust) {
+            return Some(t);
+        }
+        if !adjust.pre_blurred() || self.is_failed_adjusted(path, size, adjust) {
+            return None;
+        }
+        let hash = path_hash(path);
+        let near = self
+            .entries
+            .iter()
+            .filter(|((h, s, a), e)| {
+                *h == hash
+                    && *s == size
+                    && a.blurred_alike(adjust)
+                    && e.path == path
+                    && matches!(e.state, State::Ready(_))
+            })
+            .max_by_key(|(_, e)| e.last_used)
+            .map(|(k, _)| *k)?;
+        let frame = self.frame;
+        let e = self.entries.get_mut(&near)?;
+        e.last_used = frame;
+        match &e.state {
+            State::Ready(t) => Some(t.clone()),
+            _ => None,
         }
     }
 
@@ -661,13 +836,23 @@ fn worker(shared: Arc<Shared>, tx: Sender<Done>, ctx: egui::Context, dir: PathBu
 /// In-place separable box blur (`passes` passes approximate a gaussian). Works on premultiplied
 /// colours, which is the correct space for blurring. Cheap at Backdrop sizes (<= 160 px).
 pub fn box_blur(img: &mut egui::ColorImage, radius: usize, passes: usize) {
+    box_blur_xy(img, (radius, passes), (radius, passes))
+}
+
+/// `box_blur` with its own (radius, passes) across and down; a radius of 0 leaves that
+/// direction be.
+pub fn box_blur_xy(img: &mut egui::ColorImage, (rx, nx): (usize, usize), (ry, ny): (usize, usize)) {
     let [w, h] = img.size;
-    if w == 0 || h == 0 || radius == 0 {
+    let (nx, ny) = (if rx == 0 { 0 } else { nx }, if ry == 0 { 0 } else { ny });
+    if w == 0 || h == 0 || (nx == 0 && ny == 0) {
         return;
     }
     let mut buf = vec![[0u32; 4]; w.max(h)];
-    let px = &mut img.pixels;
-    let mut blur_line = |get: &dyn Fn(usize) -> usize, len: usize, px: &mut Vec<egui::Color32>| {
+    let pixels = &mut img.pixels;
+    let mut blur_line = |get: &dyn Fn(usize) -> usize, len: usize, radius: usize, px: &mut Vec<egui::Color32>| {
+        if radius == 0 {
+            return;
+        }
         for (i, b) in buf.iter_mut().enumerate().take(len) {
             let c = px[get(i)].to_array();
             *b = [c[0] as u32, c[1] as u32, c[2] as u32, c[3] as u32];
@@ -691,12 +876,16 @@ pub fn box_blur(img: &mut egui::ColorImage, radius: usize, passes: usize) {
             }
         }
     };
-    for _ in 0..passes {
-        for y in 0..h {
-            blur_line(&|x| y * w + x, w, px);
+    for pass in 0..nx.max(ny) {
+        if pass < nx {
+            for y in 0..h {
+                blur_line(&|x| y * w + x, w, rx, pixels);
+            }
         }
-        for x in 0..w {
-            blur_line(&|y| y * w + x, h, px);
+        if pass < ny {
+            for x in 0..w {
+                blur_line(&|y| y * w + x, h, ry, pixels);
+            }
         }
     }
 }

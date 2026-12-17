@@ -183,11 +183,29 @@ impl Row {
         if !self.slug.is_empty() && !self.slug.contains('/') {
             g.art = art(inst, &self.slug);
         }
+        // A Steam game Lutris lists (its Steam source) starts through Steam, and Lodestar's Steam
+        // library has it already: it is that game, not a second one. Without a Steam library
+        // that lists it, it stays.
+        if let Some(appid) = steam_appid(&self.runner, &self.service, &self.service_id) {
+            g.duplicate_of = Some((Source::Steam, appid));
+        }
         if !self.service.is_empty() && !self.service_id.is_empty() {
             g.service = Some((self.service.to_lowercase(), self.service_id));
         }
         g
     }
+}
+
+/// The Steam app id of a game Lutris starts with its Steam runner, from the Steam source it
+/// came from. A Steam game Lutris runs some other way (Wine with Steam for Windows) is a
+/// second install, not the Steam library's game.
+fn steam_appid(runner: &str, service: &str, service_id: &str) -> Option<String> {
+    let id = service_id.trim();
+    (runner == "steam"
+        && service.eq_ignore_ascii_case("steam")
+        && !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_digit()))
+    .then(|| id.to_string())
 }
 
 fn platform(platform: &str, runner: &str) -> Option<String> {
@@ -301,6 +319,52 @@ mod tests {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, vec!["pga.db".to_string()]);
+    }
+
+    /// Lutris's Steam source lists the user's Steam games with the Steam runner: each is the
+    /// Steam library's game, so the scan drops it (lending its art) when Steam lists it, and
+    /// keeps it when Steam doesn't.
+    #[test]
+    fn a_steam_game_lutris_lists_is_the_steam_librarys_game() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let db = home.join(".local/share/lutris/pga.db");
+        make_db(&db, true);
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "INSERT INTO games (id, name, slug, platform, runner, installed, service, service_id)
+             VALUES (8, 'Phantom Blade Zero', 'phantom-blade-zero', 'Linux', 'steam', 1, 'steam', '4115450'),
+                    (9, 'Wine Steam Game', 'wine-steam-game', 'Windows', 'wine', 1, 'steam', '220');",
+        )
+        .unwrap();
+        drop(conn);
+        let games = scan(&ctx(home)).unwrap();
+        let by = |n: &str| games.iter().find(|g| g.name == n).unwrap();
+        assert_eq!(by("Phantom Blade Zero").duplicate_of, Some((Source::Steam, "4115450".into())));
+        // Run through Wine: a second install of its own.
+        assert_eq!(by("Wine Steam Game").duplicate_of, None);
+        assert_eq!(by("The Witcher 3: Wild Hunt").duplicate_of, None);
+
+        let steam = ScannedGame::new(Source::Steam, "4115450", "Phantom Blade Zero");
+        let mut all = vec![steam];
+        all.extend(games.iter().cloned());
+        super::super::dedupe(&mut all);
+        assert_eq!(all.iter().filter(|g| g.name == "Phantom Blade Zero").count(), 1);
+        assert_eq!(all.iter().find(|g| g.name == "Phantom Blade Zero").unwrap().source, Source::Steam);
+        // No Steam library listing it: Lutris's entry stays.
+        let mut alone = games.clone();
+        super::super::dedupe(&mut alone);
+        assert!(alone.iter().any(|g| g.name == "Phantom Blade Zero" && g.source == Source::Lutris));
+    }
+
+    #[test]
+    fn steam_appid_needs_the_steam_runner_and_a_numeric_id() {
+        assert_eq!(steam_appid("steam", "steam", "4115450"), Some("4115450".into()));
+        assert_eq!(steam_appid("steam", "Steam", " 220 "), Some("220".into()));
+        assert_eq!(steam_appid("wine", "steam", "220"), None);
+        assert_eq!(steam_appid("steam", "", ""), None);
+        assert_eq!(steam_appid("steam", "steam", "abc"), None);
+        assert_eq!(steam_appid("steam", "gog", "220"), None);
     }
 
     #[test]

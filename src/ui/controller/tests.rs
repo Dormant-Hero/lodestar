@@ -1587,3 +1587,113 @@ fn the_library_page_follows_changes() {
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::Library));
     assert_eq!(value(&ui).as_deref(), Some("Off"));
 }
+
+/// F11 in controller mode: what is open over the library is put away the way B / the quick
+/// menu's switch put it away, then desktop mode follows.
+#[test]
+fn the_mode_key_puts_away_what_is_open_and_goes_to_desktop_mode() {
+    let (_d, mut st, mut ui) = tabs_setup("");
+    let theme = st.controller_theme.key.clone();
+    // The keyboard over a search: the search keeps its text, as B keeps it.
+    ui.open_search(1.0);
+    ui.osk.as_mut().unwrap().text = "alp ".into();
+    // Menus over it, the theme menu previewing another theme.
+    ui.open_quick_menu(&st, 1.0);
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    for _ in 0..3 {
+        ui.menu_nav(&mut st, Nav::Down, 1.0);
+    }
+    ui.open_achievements(1);
+    ui.stop_armed = Some(1.0);
+    ui.leave_for_desktop(&mut st, 2.0);
+    assert!(ui.osk.is_none() && ui.menus.is_empty() && ui.theme_preview.is_none());
+    assert!(ui.achievements.is_none() && ui.viewer.is_none() && ui.stop_armed.is_none());
+    assert_eq!(ui.search, "alp");
+    assert_eq!(st.controller_theme.key, theme, "the previewed theme isn't kept");
+    assert_eq!(st.pending_mode_for_test(), Some(Mode::Desktop));
+    assert_eq!(ui.screen, Screen::Games, "back in controller mode, the same page");
+
+    // Launch options half typed aren't saved.
+    let mut ui = ControllerUi::new();
+    ui.osk = Some(Osk::new(Purpose::LaunchOptions(1), "Launch options", String::new(), 0.0));
+    ui.osk.as_mut().unwrap().text = "MANGOHUD=1 %command%".into();
+    ui.leave_for_desktop(&mut st, 3.0);
+    assert!(ui.osk.is_none());
+    assert_eq!(st.library.get(1).unwrap().launch_override, None);
+
+    // The welcome step's key goes to the step's field, which desktop mode shows.
+    st.welcome.open = true;
+    let mut ui = ControllerUi::new();
+    ui.osk = Some(Osk::new(Purpose::ApiKey, "SteamGridDB API key", String::new(), 0.0));
+    ui.osk.as_mut().unwrap().text = " abc123 ".into();
+    ui.leave_for_desktop(&mut st, 4.0);
+    assert!(ui.osk.is_none());
+    assert_eq!(st.welcome.key, "abc123");
+    assert!(st.welcome.open, "the step itself stays until it is answered");
+}
+
+/// The quick menu's "Switch to desktop mode" names F11 while the hints show the keyboard's
+/// keys, never next to the pad's buttons; an open quick menu follows a switch of device.
+#[test]
+fn the_quick_menu_names_f11_only_with_keyboard_hints() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let row = |ui: &ControllerUi| {
+        let m = ui.menus.iter().find(|m| m.kind == MenuKind::Quick).unwrap();
+        m.items.iter().find(|i| i.act == Some(Act::SwitchDesktop)).unwrap().value.clone()
+    };
+    let mut ui = ControllerUi::new();
+    ui.follow_prompts(&st);
+    ui.open_quick_menu(&st, 0.0);
+    assert_eq!(row(&ui), None, "the pad's buttons: no key named");
+    st.config.controller.prompts_follow_input = true;
+    st.last_device = crate::input::device::LastDevice::starting(Some("keyboard"));
+    ui.follow_prompts(&st);
+    assert_eq!(row(&ui).as_deref(), Some("F11"));
+    st.last_device = crate::input::device::LastDevice::starting(None);
+    ui.follow_prompts(&st);
+    assert_eq!(row(&ui), None, "back to the pad");
+}
+
+#[test]
+fn screen_settings_in_controller_general() {
+    use crate::screens::Screen;
+    use crate::ui::controller::menu::Setting;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    let rows = |st: &AppState| -> Vec<(String, Option<String>, bool)> {
+        let items = ControllerUi::settings_items(st, 0);
+        let at = items.iter().position(|i| i.label == "Screens (KDE Plasma)").unwrap();
+        items[at..]
+            .iter()
+            .take_while(|i| i.label != "Start Lodestar in")
+            .map(|i| (i.label.clone(), i.value.clone(), i.act.is_some()))
+            .collect()
+    };
+    // Not KDE Plasma: one line saying so, nothing to change.
+    let off = rows(&st);
+    assert_eq!(off.len(), 1, "{off:?}");
+    assert_eq!(off[0].1.as_deref(), Some(crate::screens::NOT_KDE));
+    assert!(!off[0].2);
+    st.screens.available = true;
+    st.screens.list = ["DP-2", "HDMI-A-1"]
+        .iter()
+        .enumerate()
+        .map(|(i, o)| Screen { output: o.to_string(), number: i as u32 + 1, index: Some(i), ..Default::default() })
+        .collect();
+    let value = |st: &AppState, l: &str| rows(st).into_iter().find(|r| r.0 == l).and_then(|r| r.1).unwrap();
+    assert_eq!(value(&st, "Controller mode opens on"), "Automatic");
+    assert_eq!(value(&st, "Black out the other screens"), "Off");
+    assert_eq!(value(&st, "Black out the other screens while playing"), "Off");
+    ui.menu_act(&mut st, Act::Setting(Setting::ControllerScreen), 0.0);
+    assert_eq!(value(&st, "Controller mode opens on"), "1 · DP-2");
+    ui.menu_act(&mut st, Act::Setting(Setting::BlackoutController), 0.0);
+    ui.menu_act(&mut st, Act::Setting(Setting::BlackoutPlaying), 0.0);
+    assert_eq!(value(&st, "Black out the other screens"), "On");
+    let saved = crate::config::Config::load(&st.paths).screens;
+    assert!(saved.blackout_controller && saved.blackout_playing);
+    assert_eq!(saved.controller.map(|r| r.output).as_deref(), Some("DP-2"));
+    ui.menu_act(&mut st, Act::Setting(Setting::IdentifyScreens), 0.0);
+    assert_eq!(st.screens.identify.as_ref().map(|i| i.screens.len()), Some(2));
+}

@@ -292,15 +292,18 @@ impl Renderer {
                 measure_text(f, common, &text, style, false, Some(1), false, con, boxed)
             }
             Element::Image { common, path: chain, fallback_text, .. } => {
-                let chain = &*self.backdrop(f.theme, f.base.game, chain);
+                if self.hides(common) {
+                    return None;
+                }
+                let chain = &*self.backdrop(f.theme, f.base.game, chain, common.blur.get() > 0.0);
                 let (path, fallbacks) = chain.split();
                 let own_any = con.own[0].is_some() || con.own[1].is_some();
                 // Load at the size class the drawn copy will ask for (`place` keeps an automatic
                 // side automatic); a stretched picture by the width it gets.
                 let size = match con.stretch {
-                    _ if own_any || common.blur.get() > 0.0 => super::prefetch::image_size(common, true, sw, sh, f.ppp),
+                    _ if own_any || common.blur.get() > 0.0 => super::prefetch::image_size(common, sw, sh, f.ppp),
                     [Some(w), _] | [None, Some(w)] => size_class(w * f.ppp),
-                    _ => super::prefetch::image_size(common, true, sw, sh, f.ppp),
+                    _ => super::prefetch::image_size(common, sw, sh, f.ppp),
                 };
                 let b = f.base;
                 let chosen = self.pick_image(f.theme, f.images, &b, path, fallbacks, size);

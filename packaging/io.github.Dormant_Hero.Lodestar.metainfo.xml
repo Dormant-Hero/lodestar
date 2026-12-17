@@ -80,6 +80,45 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.18" date="2026-12-17" type="stable">
+      <description>
+        <p>Updating Lodestar right after starting it no longer fails the first time, and the Display page lists
+          each screen once, numbered as in KDE's Display Configuration.</p>
+      </description>
+    </release>
+    <release version="0.18.17" date="2026-12-17" type="stable">
+      <description>
+        <p>On KDE Plasma 6, a new Display page chooses the screen Lodestar and your games open on, and can black out
+          the other screens in controller mode and while playing (both off until you choose). You can pick a song
+          for a game, a category or everywhere. Controller mode's music now carries on where it was after you switch
+          to another window and back.</p>
+      </description>
+    </release>
+    <release version="0.18.16" date="2026-12-17" type="stable">
+      <description>
+        <p>Press F11 to switch between desktop mode and controller mode. A game's video can play with its own sound
+          (off by default), and the blurred background fades out while a video plays. Controller mode can play your
+          own music: add songs on the new Add music page and choose them per theme. Steam games that Lutris also
+          lists show once, and Lodestar no longer shows "Now playing" for a game it didn't start.</p>
+      </description>
+    </release>
+    <release version="0.18.15" date="2026-12-16" type="stable">
+      <description>
+        <p>Blurred backgrounds in controller mode are a smooth blur instead of faint copies of the picture, and the
+          Lodestar themes and a game's page blur into a soft wash. Add videos finds the videos you already have in
+          ES-DE's media folder, and Steam games can get a short clip from their store page (off by default).
+          Settings says when your desktop's keyring doesn't give back saved keys, and Lodestar waits for a keyring
+          that starts late.</p>
+      </description>
+    </release>
+    <release version="0.18.14" date="2026-12-15" type="stable">
+      <description>
+        <p>Controller themes can wait before a game's video starts, fade it in and play it a set number of times.
+          A new experimental Game background choice picks what a theme shows behind a game: the theme's choice, the
+          game's video, the background picture or the cover. Blurred backgrounds can now be shown blurred, sharp or
+          hidden.</p>
+      </description>
+    </release>
     <release version="0.18.13" date="2026-12-15" type="stable">
       <description>
         <p>Controller mode's menu is grouped so it no longer scrolls, with a Power group and a Lodestar tab in

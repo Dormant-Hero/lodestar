@@ -10,12 +10,12 @@
 //! "Looking up achievements…" until the answer comes. Only the rows on screen are laid out and
 //! drawn.
 
-use super::look::Look;
+use super::look::{BlurredBackdrop, Look};
 use crate::achievements::{Achievement, Progress, Service, State};
 use crate::images::{ImageCache, ImgSize};
 use crate::input::Nav;
 use crate::model::{Game, GameId};
-use crate::theme::render::draw::{Button, Hint, button_glyph, cr, fade, gradient_rect, layout_line, paint_blurred};
+use crate::theme::render::draw::{Button, Hint, button_glyph, cr, fade, gradient_rect, layout_line};
 use crate::theme::{Fit, TextStyle};
 use crate::ui::achievements as ach;
 use egui::{Color32, Rect, Stroke, StrokeKind, pos2, vec2};
@@ -724,22 +724,17 @@ fn wrapped(
     p.layout_job(job)
 }
 
+/// How the list blurs the game's picture behind itself: as far as its page does (the same
+/// blurred picture), a little fainter.
+const BLURRED: BlurredBackdrop = BlurredBackdrop { alpha: 0.3, ..super::details::BLURRED };
+
 /// The page behind the list: the game's artwork blurred and darkened, as on its page.
 fn paint_backdrop(p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game) {
     p.rect_filled(screen, 0.0, look.bg);
-    let a = &game.art;
-    if let Some(t) =
-        a.hero.as_deref().or(a.banner.as_deref()).or(a.cover.as_deref()).and_then(|s| images.get(s, ImgSize::Thumb))
+    if !look.hide_blurred
+        && let Some(src) = super::details::blurred_source(game)
     {
-        paint_blurred(
-            p,
-            screen,
-            &t,
-            Fit::Cover,
-            fade(Color32::WHITE, 0.3),
-            look.h(0.025),
-            game.edits.background_placement,
-        );
+        BLURRED.paint(p, images, src, screen, game.edits.background_placement);
     }
     p.rect_filled(screen, 0.0, fade(look.bg, 0.55));
     gradient_rect(
@@ -928,6 +923,17 @@ mod tests {
         assert_eq!(stacked(Some(20.0), None, 4.0), (20.0, 20.0), "no share line: no gap below");
         assert_eq!(stacked(None, Some(10.0), 4.0), (10.0, 0.0), "progress not known: no gap above");
         assert_eq!(stacked(None, None, 4.0).0, 0.0);
+    }
+
+    #[test]
+    fn the_achievements_page_leaves_out_its_blurred_picture_when_the_player_hides_them() {
+        let paint = |p: &egui::Painter, screen: Rect, look: &Look, images: &mut ImageCache, game: &Game| {
+            paint_backdrop(p, screen, look, images, game);
+        };
+        assert!(crate::ui::controller::look::loads_blurred_picture(false, BLURRED, paint));
+        assert!(!crate::ui::controller::look::loads_blurred_picture(true, BLURRED, paint));
+        // Blurred when it was decoded and drawn as one picture, not as copies of the plain one.
+        assert_eq!(crate::ui::controller::look::blurred_picture_draws(BLURRED, paint), (1, 0));
     }
 
     #[test]

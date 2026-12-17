@@ -450,14 +450,18 @@ fn favourite_badge_sits_inside_the_top_right_corner() {
 fn look_switches_follow_the_controller_settings() {
     let mut c = crate::config::ControllerConfig::default();
     assert_eq!(ViewOpts::from_config(&c), ViewOpts::default(), "defaults = the theme as designed");
-    c.blur_background = false;
     c.show_titles = false;
     c.show_battery = false;
     let o = ViewOpts::from_config(&c);
-    assert!(!o.blur_background && !o.show_titles && !o.show_battery && o.show_clock);
+    assert!(!o.hide_blurred && !o.show_titles && !o.show_battery && o.show_clock);
     assert_eq!(o.text_scale, 1.0);
     c.text_size = crate::config::TextSize::Large;
     assert!(ViewOpts::from_config(&c).text_scale > 1.1, "Text size reaches what the theme draws");
+    c.set_blurred_backgrounds(crate::config::BlurredBackgrounds::Hidden);
+    assert!(ViewOpts::from_config(&c).hide_blurred);
+    // The old "Blur the background" off (later "Blurred backgrounds: Sharp") hides them too.
+    let old = crate::config::ControllerConfig { blur_background: false, ..Default::default() };
+    assert!(ViewOpts::from_config(&old).hide_blurred);
     assert!(super::is_battery_text("{system.battery}"));
     assert!(super::is_battery_text("{system.charging}"));
     assert!(!super::is_battery_text("{game.name}"));

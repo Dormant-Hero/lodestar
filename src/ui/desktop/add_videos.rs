@@ -5,6 +5,10 @@
 //! a game in the "Your games" list, or by clicking Pick a game… / Change… and then the game.
 //! Nothing changes until "Add N videos"; then the files are brought in on a background thread
 //! (`AppState::add_videos`) and the status shows when they are in place.
+//!
+//! When the screen opens, ES-DE's media folder is read in the background too
+//! (`video::esde_video_dirs`): its videos for games without one are offered under the drop area
+//! ("Found 312 videos … Review them") and listed only when the user asks.
 
 use super::dialogs::{Buttons, body_height, footer, modal, title};
 use super::{DesktopUi, Pal};
@@ -94,6 +98,12 @@ pub(crate) struct AddVideosDlg {
     picking: Option<usize>,
     /// The art folder's device (to say whether the videos take extra space).
     art_dev: Option<u64>,
+    /// ES-DE's videos being read (see the module notes).
+    looking: Option<Receiver<Scanned>>,
+    /// ES-DE's videos for games without one, offered and not listed yet.
+    offer: Vec<Row>,
+    /// List the offer as soon as it is read (opened to review it, from controller mode).
+    review_found: bool,
 }
 
 /// What the screen wants after this frame.
@@ -184,13 +194,31 @@ fn one_per_game(rows: &mut [Row]) {
     }
 }
 
-/// A game that has a video keeps it unless the user ticks the file: a folder of snaps never
+/// A game that has a video of its own (a store clip doesn't count) keeps it unless the user ticks the file: a folder of snaps never
 /// replaces trailers picked by hand.
 fn keep_their_videos(rows: &mut [Row], st: &AppState) {
     for r in rows {
-        if r.game.and_then(|g| st.library.get(g)).is_some_and(|g| g.art.video.is_some()) {
+        if r.game.and_then(|g| st.library.get(g)).is_some_and(|g| st.own_video(g).is_some()) {
             r.ticked = false;
         }
+    }
+}
+
+/// The found files worth offering: those for a game (sure or a guess) that has no video yet.
+fn offered(rows: Vec<Row>, st: &AppState) -> Vec<Row> {
+    rows.into_iter()
+        .filter(|r| r.game.and_then(|g| st.library.get(g)).is_some_and(|g| !g.hidden && st.own_video(g).is_none()))
+        .collect()
+}
+
+/// "Found 312 videos for 290 games" (each game counted once).
+fn offer_text(offer: &[Row]) -> String {
+    let games: HashSet<GameId> = offer.iter().filter_map(|r| r.game).collect();
+    let (n, g) = (offer.len(), games.len());
+    if n == g {
+        format!("Found {n} video{} for your games in ES-DE's media folder.", plural(n))
+    } else {
+        format!("Found {n} videos for {g} of your games in ES-DE's media folder.")
     }
 }
 
@@ -210,7 +238,47 @@ impl AddVideosDlg {
             only_without: true,
             picking: None,
             art_dev: device(st.art.art_dir()).or_else(|| st.art.art_dir().parent().and_then(device)),
+            looking: None,
+            offer: vec![],
+            review_found: false,
         }
+        .looking_in_esde(st, Some(st.paths.home.clone()))
+    }
+
+    /// Read ES-DE's videos under `home` in the background, to offer them.
+    fn looking_in_esde(mut self, st: &AppState, home: Option<PathBuf>) -> AddVideosDlg {
+        let Some(home) = home else { return self };
+        let games = named(st);
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let ctx = st.ctx().clone();
+        let started = std::thread::Builder::new().name("video-found".into()).spawn(move || {
+            let dirs = crate::art::video::esde_video_dirs(&home);
+            if !dirs.is_empty() {
+                let _ = tx.send(scan(dirs, HashSet::new(), &games));
+                ctx.request_repaint();
+            }
+        });
+        if started.is_ok() {
+            self.looking = Some(rx);
+        }
+        self
+    }
+
+    /// Opened to review ES-DE's videos: they are listed as soon as they are read.
+    pub fn reviewing_found(mut self) -> AddVideosDlg {
+        self.review_found = true;
+        self
+    }
+
+    /// List the offered videos (nothing is added before "Add N videos").
+    fn review(&mut self, st: &AppState) {
+        let known: HashSet<PathBuf> = self.rows.iter().map(|r| r.path.clone()).collect();
+        let mut rows: Vec<Row> =
+            std::mem::take(&mut self.offer).into_iter().filter(|r| !known.contains(&r.path)).collect();
+        keep_their_videos(&mut rows, st);
+        self.rows.extend(rows);
+        one_per_game(&mut self.rows);
+        self.note = None;
     }
 
     /// Read `paths` (files or folders) in the background and add their videos.
@@ -233,6 +301,19 @@ impl AddVideosDlg {
     }
 
     fn poll(&mut self, st: &AppState) {
+        if let Some(rx) = &self.looking {
+            match rx.try_recv() {
+                Ok(s) => {
+                    self.looking = None;
+                    self.offer = offered(s.rows, st);
+                    if self.review_found {
+                        self.review(st);
+                    }
+                }
+                Err(TryRecvError::Disconnected) => self.looking = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         if let Some(rx) = &self.picker {
             match rx.try_recv() {
                 Ok(paths) => {
@@ -336,6 +417,7 @@ pub(crate) fn add_videos_dialog(
             fam,
         );
         drop_area(ui, d, pal);
+        found_offer(ui, st, d, pal);
         ui.add_space(10.0);
         let body_h = (body_height(ui, in_main) - 8.0).max(200.0);
         ui.horizontal_top(|ui| {
@@ -405,6 +487,36 @@ fn drop_area(ui: &mut Ui, d: &mut AddVideosDlg, pal: &Pal) {
                 }
                 if ui.add_enabled(!busy, egui::Button::new("Choose files…").min_size(vec2(0.0, 28.0))).clicked() {
                     d.pick(ui.ctx(), false);
+                }
+            });
+        });
+    });
+}
+
+/// "Found 312 videos … in ES-DE's media folder. Review them" while there is an offer.
+fn found_offer(ui: &mut Ui, st: &AppState, d: &mut AddVideosDlg, pal: &Pal) {
+    if d.offer.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    let frame = egui::Frame::new()
+        .fill(with_alpha(pal.accent, 28))
+        .corner_radius(6)
+        .stroke(Stroke::new(1.0, with_alpha(pal.accent, 120)))
+        .inner_margin(egui::Margin::symmetric(14, 8));
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+            paint_icon(ui.painter(), r, Icon::Folder, pal.accent);
+            let folder = d.offer[0].path.parent().and_then(Path::parent).and_then(Path::parent);
+            let label = ui.label(RichText::new(offer_text(&d.offer)).size(13.5).color(pal.text));
+            if let Some(f) = folder {
+                label.on_hover_text(f.display().to_string());
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(egui::Button::new("Review them").min_size(vec2(0.0, 28.0))).clicked() {
+                    d.review(st);
                 }
             });
         });
@@ -508,7 +620,7 @@ fn file_row(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, i: usize, pal:
             Some(g) => {
                 let cover = g.art.cover.clone();
                 let name = g.display_name().to_string();
-                let had = g.art.video.is_some();
+                let had = st.own_video(g).is_some();
                 let (cr, _) = ui.allocate_exact_size(vec2(24.0, 36.0), Sense::hover());
                 if let Some(t) = cover.and_then(|c| st.images.get(&c, ImgSize::Icon)) {
                     paint_cover(ui.painter(), cr, &t, 2.0, Color32::WHITE, vec2(0.5, 0.5));
@@ -582,7 +694,7 @@ fn games_column(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, h: f32, pa
                 .margin(egui::Margin::symmetric(8, 6)),
         );
         ui.add_space(4.0);
-        let without = st.library.games.iter().filter(|g| !g.hidden && g.art.video.is_none()).count();
+        let without = st.library.games.iter().filter(|g| !g.hidden && st.own_video(g).is_none()).count();
         ui.horizontal(|ui| {
             if ui.selectable_label(d.only_without, format!("Without a video ({without})")).clicked() {
                 d.only_without = true;
@@ -595,7 +707,7 @@ fn games_column(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, h: f32, pa
         let mut list: Vec<usize> = (0..st.library.games.len())
             .filter(|&i| {
                 let g = &st.library.games[i];
-                !g.hidden && (!d.only_without || g.art.video.is_none())
+                !g.hidden && (!d.only_without || st.own_video(g).is_none())
             })
             .collect();
         let q = d.search.trim();
@@ -628,7 +740,7 @@ fn games_column(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, h: f32, pa
 fn game_row(ui: &mut Ui, st: &mut AppState, d: &mut AddVideosDlg, gi: usize, h: f32, pal: &Pal) {
     let (id, name, cover, has) = {
         let g = &st.library.games[gi];
-        (g.id, g.display_name().to_string(), g.art.cover.clone(), g.art.video.is_some())
+        (g.id, g.display_name().to_string(), g.art.cover.clone(), st.own_video(g).is_some())
     };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let dragged = resp.dnd_hover_payload::<usize>().map(|i| *i);
@@ -715,6 +827,25 @@ fn drop_note(ctx: &egui::Context, pal: &Pal) {
 }
 
 impl DesktopUi {
+    /// Controller mode asked for Add videos or Add music (`AppState::desktop_open`): it opens
+    /// on top of whatever was open, ES-DE's videos listed when asked to review them.
+    pub(super) fn opened_from_controller(&mut self, st: &mut AppState) {
+        use crate::app::DesktopOpen;
+        let Some(open) = st.desktop_open.take() else { return };
+        let review = match open {
+            DesktopOpen::AddVideos => false,
+            DesktopOpen::ReviewFoundVideos => true,
+            DesktopOpen::AddMusic => return self.open_add_music(st),
+        };
+        // Already open (left there by an earlier visit): it keeps its list.
+        let d = self.dlg.add_videos.take().unwrap_or_else(|| AddVideosDlg::new(st));
+        let mut d = if review { d.reviewing_found() } else { d };
+        if d.review_found && d.looking.is_none() && !d.offer.is_empty() {
+            d.review(st); // the offer came in while the screen was open
+        }
+        self.dlg.add_videos = Some(d);
+    }
+
     /// Video files (or folders) dropped on the main window with no dialog open: the Add videos
     /// screen opens, and reads them itself (it takes the window's drops this same frame).
     pub(super) fn videos_dropped(&mut self, ctx: &egui::Context, st: &AppState) {
@@ -756,6 +887,75 @@ mod tests {
         assert!(!r.ticked && r.game.is_none());
         r.place(7);
         assert!(r.ticked && r.game == Some(7) && r.how == How::Chosen);
+    }
+
+    #[test]
+    fn esde_videos_are_offered_and_listed_only_when_asked() {
+        use crate::model::{ScannedGame, Source};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let games = ["Chrono Trigger", "Halo", "Doom"].map(|n| ScannedGame::new(Source::Steam, n, n));
+        st.db.merge_scan(&games, &[Source::Steam]).unwrap();
+        st.library = crate::library::Library::new(st.db.load_all().unwrap());
+        let id = |n: &str| st.library.games.iter().find(|g| g.name == n).unwrap().id;
+        let (chrono, halo) = (id("Chrono Trigger"), id("Halo"));
+        let own = dir.path().join("own.mp4");
+        std::fs::write(&own, b"x").unwrap();
+        st.db.set_user_art_slot(halo, |a| a.video = Some(own.clone())).unwrap();
+        st.library = crate::library::Library::new(st.db.load_all().unwrap());
+        let home = dir.path().join("home");
+        let videos = home.join("ES-DE/downloaded_media/snes/videos");
+        std::fs::create_dir_all(&videos).unwrap();
+        for f in ["Chrono Trigger (USA).mp4", "Halo.mp4", "Not In The Library.mp4"] {
+            std::fs::write(videos.join(f), b"x").unwrap();
+        }
+        let read = |d: &mut AddVideosDlg| {
+            let start = std::time::Instant::now();
+            while d.looking.is_some() && start.elapsed() < std::time::Duration::from_secs(10) {
+                d.poll(&st);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let mut d = AddVideosDlg::new(&st).looking_in_esde(&st, Some(home.clone()));
+        read(&mut d);
+        // Only the video for a game without one is offered, and nothing is listed yet.
+        assert_eq!(d.offer.iter().map(|r| r.game).collect::<Vec<_>>(), [Some(chrono)]);
+        assert!(d.rows.is_empty() && chosen(&d.rows).is_empty());
+        assert_eq!(offer_text(&d.offer), "Found 1 video for your games in ES-DE's media folder.");
+        d.review(&st);
+        assert!(d.offer.is_empty());
+        assert_eq!(chosen(&d.rows), [(chrono, videos.join("Chrono Trigger (USA).mp4"))]);
+        // Opened to review them (from controller mode): listed as soon as they are read.
+        let mut d = AddVideosDlg::new(&st).looking_in_esde(&st, Some(home)).reviewing_found();
+        read(&mut d);
+        assert_eq!(chosen(&d.rows), [(chrono, videos.join("Chrono Trigger (USA).mp4"))]);
+        // Without ES-DE there is nothing to offer.
+        let mut d = AddVideosDlg::new(&st).looking_in_esde(&st, Some(dir.path().join("nobody")));
+        read(&mut d);
+        assert!(d.offer.is_empty());
+    }
+
+    #[test]
+    fn controller_mode_opens_the_screen_once() {
+        use crate::app::DesktopOpen;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let mut ui = DesktopUi::new();
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.is_none(), "nothing asked");
+        st.desktop_open = Some(DesktopOpen::ReviewFoundVideos);
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| d.review_found));
+        assert_eq!(st.desktop_open, None, "taken");
+        // Asked again with the screen still open: the same screen, its list kept.
+        ui.dlg.add_videos.as_mut().unwrap().note = Some("kept".into());
+        st.desktop_open = Some(DesktopOpen::AddVideos);
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| d.note.as_deref() == Some("kept")));
+        ui.dlg.add_videos = None;
+        st.desktop_open = Some(DesktopOpen::AddVideos);
+        ui.opened_from_controller(&mut st);
+        assert!(ui.dlg.add_videos.as_ref().is_some_and(|d| !d.review_found));
     }
 
     #[test]

@@ -276,7 +276,7 @@ impl Launcher {
             || (mode == track::Mode::Folder && r.kind == ResolvedKind::Process);
         let log_path = self.log_dir.join(log_file_name(id, name));
         // Every process of this launch inherits the tag (see SpawnJob::spawn).
-        let tag = format!("{}-{id}-{}", std::process::id(), now_unix_nanos());
+        let tag = track::new_tag(id);
         if quiet.is_some() {
             steam::note_cold_start(&r.program, &tag);
         }
@@ -527,6 +527,12 @@ impl Launcher {
     /// Steam client ran and counts.
     pub fn launch_kind(&self, id: GameId) -> Option<ResolvedKind> {
         self.kinds.get(&id).copied()
+    }
+
+    /// Tests: `id` counts as running (`running()`) without anything being started.
+    #[cfg(test)]
+    pub fn pretend_running(&mut self, id: GameId) {
+        self.active.push(id);
     }
 
     /// Log file (stdout/stderr) of the last launch of `id` this session.

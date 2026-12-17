@@ -200,6 +200,37 @@ impl Default for ScanConfig {
 }
 
 /// `Debug` never shows the keys (`set_or_none`).
+/// The store clip tried first (`MetadataConfig::store_clip_prefer`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StoreClipPrefer {
+    /// The short looping clip of the store description, else a part of the trailer.
+    #[default]
+    Loop,
+    /// A part of the trailer, else the short loop.
+    Trailer,
+}
+
+impl StoreClipPrefer {
+    fn is_default(&self) -> bool {
+        *self == StoreClipPrefer::Loop
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StoreClipPrefer::Loop => "Short loop",
+            StoreClipPrefer::Trailer => "Trailer",
+        }
+    }
+
+    pub fn next(self) -> StoreClipPrefer {
+        match self {
+            StoreClipPrefer::Loop => StoreClipPrefer::Trailer,
+            StoreClipPrefer::Trailer => StoreClipPrefer::Loop,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetadataConfig {
@@ -228,6 +259,14 @@ pub struct MetadataConfig {
     /// else shows). Off by default: it asks the store again and downloads pictures for every
     /// game page opened.
     pub rich_descriptions: bool,
+    /// Steam games get a short silent clip from their store page as their video, for themes
+    /// that play the game's video (`{art.video}`); the user's own video always wins. Off by
+    /// default: it downloads a few MB per game.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub store_clips: bool,
+    /// Which store clip is tried first (the other when the game has none of that kind).
+    #[serde(skip_serializing_if = "StoreClipPrefer::is_default")]
+    pub store_clip_prefer: StoreClipPrefer,
     /// Artwork sources in priority order (names as `art::SourceKind::name`). Sources missing
     /// from the list follow in their built-in order; unknown names are dropped on load.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -271,6 +310,8 @@ impl Default for MetadataConfig {
             meta_sources_off: vec![],
             match_by_title: false,
             rich_descriptions: false,
+            store_clips: false,
+            store_clip_prefer: StoreClipPrefer::Loop,
             source_order: vec![],
             sources_off: vec![],
             emu_source_order: vec![],
@@ -294,6 +335,8 @@ impl std::fmt::Debug for MetadataConfig {
             .field("meta_sources_off", &self.meta_sources_off)
             .field("match_by_title", &self.match_by_title)
             .field("rich_descriptions", &self.rich_descriptions)
+            .field("store_clips", &self.store_clips)
+            .field("store_clip_prefer", &self.store_clip_prefer)
             .field("source_order", &self.source_order)
             .field("sources_off", &self.sources_off)
             .field("emu_source_order", &self.emu_source_order)
@@ -493,6 +536,9 @@ pub struct Config {
         deserialize_with = "crate::game_options::deserialize_lenient_map"
     )]
     pub game_options_by_source: std::collections::BTreeMap<String, crate::game_options::GameOptions>,
+    /// Which screen Lodestar and controller mode open on (Settings → Display; KDE Plasma only).
+    #[serde(skip_serializing_if = "crate::screens::ScreensConfig::is_default")]
+    pub screens: crate::screens::ScreensConfig,
     /// Emulation (Settings → Emulation).
     pub emulation: EmulationConfig,
     /// The user's RomM server (Settings → Libraries → RomM server).
@@ -519,6 +565,19 @@ pub struct Config {
     /// once the keyring lets Lodestar (secrets.rs).
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub keys_cleared: std::collections::BTreeSet<String>,
+    /// The names of keys the keyring didn't give back that the user chose not to be asked about
+    /// again (Settings, "Dismiss"), never the keys themselves. They stay in `keys_in_keyring`: a
+    /// copy may still be in the keyring, and clearing the key later removes it (secrets.rs).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub keys_dismissed: std::collections::BTreeSet<String>,
+    /// The desktop keyring Lodestar used last, as a plain word ("kde", "gnome", "keepassxc"), so
+    /// Settings can name it when it is gone (secrets_app.rs, `secrets::provider_named`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wallet_program: Option<String>,
+    /// The user chose to keep keys in Lodestar's own private file, not the desktop's keyring
+    /// (Settings, under the keys). Off: the keyring when there is one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub private_file_only: bool,
     /// Secrets config.toml held when it was read that the secrets store hasn't taken over yet,
     /// by name (secrets.rs). `save` keeps writing them back where they were until the store has
     /// them, so a key is never lost on the way.
@@ -872,6 +931,7 @@ impl Default for Config {
             exclude: ExcludeConfig::default(),
             game_options: Default::default(),
             game_options_by_source: Default::default(),
+            screens: Default::default(),
             emulation: EmulationConfig::default(),
             romm: RommConfig::default(),
             achievements: AchievementsConfig::default(),
@@ -880,6 +940,9 @@ impl Default for Config {
             welcome_pending: false,
             keys_in_keyring: Default::default(),
             keys_cleared: Default::default(),
+            keys_dismissed: Default::default(),
+            wallet_program: None,
+            private_file_only: false,
             secrets_in_file: Default::default(),
             keys_lost: Default::default(),
         }
@@ -1180,6 +1243,22 @@ mod tests {
         );
     }
 
+    /// "Game video sound" is off and not written until changed, like its volume.
+    #[test]
+    fn game_video_sound_is_off_and_unwritten_until_changed() {
+        let c = Config::default();
+        assert!(!c.controller.video_sound);
+        assert_eq!(c.controller.video_volume, 70);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("video_sound") && !text.contains("video_volume"));
+        let (on, problems) = Config::parse_lenient("[controller]\nvideo_sound = true\nvideo_volume = 40\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(on.controller.video_sound);
+        assert_eq!(on.controller.video_volume, 40);
+        let text = toml::to_string_pretty(&on).unwrap();
+        assert!(text.contains("video_sound = true") && text.contains("video_volume = 40"));
+    }
+
     /// "Your choices for <theme>": kept by the theme's identity, nothing written for a theme
     /// left at its own, and a choice a later Lodestar writes loads as the theme's own.
     #[test]
@@ -1202,6 +1281,32 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(back.controller.game_background("lodestar.shelf"), GameBackground::Theme);
         assert_eq!(GameBackground::Cover.next(), GameBackground::Theme);
+    }
+
+    /// "Blurred backgrounds: Hidden" is written only when chosen, reads back, and keeps the old
+    /// blur switch off for an earlier Lodestar. A file from when "Sharp" was a choice (or "Blur
+    /// the background" was off) reads as Hidden, and saving it again keeps it as it was.
+    #[test]
+    fn hidden_blurred_backgrounds_round_trip() {
+        use crate::config::BlurredBackgrounds;
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("hide_blurred"));
+        let mut c = Config::default();
+        c.controller.set_blurred_backgrounds(BlurredBackgrounds::Hidden);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("blur_background = false") && text.contains("hide_blurred = true"), "{text}");
+        let (back, problems) = Config::parse_lenient(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.controller.blurred_backgrounds(), BlurredBackgrounds::Hidden);
+        c.controller.set_blurred_backgrounds(BlurredBackgrounds::Blurred);
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(text.contains("blur_background = true") && !text.contains("hide_blurred"), "{text}");
+        assert_eq!(Config::parse_lenient(&text).0.controller.blurred_backgrounds(), BlurredBackgrounds::Blurred);
+        let sharp = text.replace("blur_background = true", "blur_background = false");
+        let (old, problems) = Config::parse_lenient(&sharp);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(old.controller.blurred_backgrounds(), BlurredBackgrounds::Hidden);
+        assert!(old.controller.hides_blurred());
+        assert_eq!(toml::to_string_pretty(&old).unwrap(), sharp, "read as Hidden, not rewritten");
     }
 
     /// Settings → Appearance → Sidebar round trip: nothing is written while everything shows,
@@ -1401,6 +1506,19 @@ emu_sources_off = ["ScreenScraper", "Steam"]
         let (bad, problems) = Config::parse_lenient("[controller]\ndesktop_navigation = \"maybe\"\nswap_ab = true\n");
         assert!(bad.controller.desktop_navigation && bad.controller.swap_ab);
         assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    #[test]
+    fn store_clips_are_off_and_unwritten_until_switched_on() {
+        assert!(!Config::default().metadata.store_clips);
+        assert!(!toml::to_string_pretty(&Config::default()).unwrap().contains("store_clips"));
+        let on: Config = toml::from_str("[metadata]\nstore_clips = true\n").unwrap();
+        assert!(on.metadata.store_clips);
+        assert!(toml::to_string_pretty(&on).unwrap().contains("store_clips = true"));
+        assert!(!toml::to_string_pretty(&on).unwrap().contains("store_clip_prefer"), "the default isn't written");
+        let t: Config = toml::from_str("[metadata]\nstore_clip_prefer = \"trailer\"\n").unwrap();
+        assert_eq!(t.metadata.store_clip_prefer, StoreClipPrefer::Trailer);
+        assert!(toml::to_string_pretty(&t).unwrap().contains("store_clip_prefer = \"trailer\""));
     }
 
     #[test]

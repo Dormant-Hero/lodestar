@@ -681,11 +681,27 @@ fn replace_steps(target: &Path, new: &Path, version: &Version, go_on: &mut dyn F
 
 /// After a start: unfinished downloads of this AppImage are removed, and so is the `<name>.old`
 /// that Lodestar 0.18.1 and earlier kept (its version is unknown, so nothing can go back to it).
-/// The version an update replaced stays. Returns how many files went.
+/// The version an update replaced stays, and so does a download whose Lodestar still runs: this
+/// one's, if the update was started before the clean (it was taken away under the download), or
+/// another copy's. Returns how many files went.
 pub fn clean_downloads(target: &Path) -> usize {
+    clean_downloads_unless(target, |pid| Path::new("/proc").join(pid.to_string()).exists())
+}
+
+/// [`clean_downloads`]; `running(pid)`: the Lodestar that named a download (`temp_name`) may
+/// still be writing it. A pid of an earlier boot that another program has now only keeps a stray
+/// file until a later start.
+fn clean_downloads_unless(target: &Path, running: impl Fn(u32) -> bool) -> usize {
     let Some(name) = target.file_name().and_then(|n| n.to_str()) else { return 0 };
     let (prefix, unversioned) = (format!(".{name}.update-"), format!("{name}.old"));
-    remove_beside(target, |f| f.starts_with(&prefix) && f.ends_with(".tmp") || f == unversioned)
+    remove_beside(target, |f| {
+        if f == unversioned {
+            return true;
+        }
+        let Some(pid) = f.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".tmp")) else { return false };
+        // A name without a pid isn't one a running Lodestar writes.
+        !pid.parse::<u32>().is_ok_and(&running)
+    })
 }
 
 // ------------------------------------------------------------------------------------ restart

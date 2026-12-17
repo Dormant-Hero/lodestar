@@ -13,6 +13,10 @@
 //! list, the selected game's page), so entering it shows its pictures right away.
 
 use super::*;
+use crate::images::{BlurFit, PreBlur};
+
+/// Pictures to load ahead, each at the size and with the change it is drawn with.
+pub(super) type Ahead = Vec<(PathBuf, ImgSize, Adjust)>;
 
 /// What the neighbour list was resolved for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -69,18 +73,18 @@ impl Renderer {
             self.neighbours = Some((key, list));
         }
         if let Some((_, list)) = &self.neighbours {
-            for (p, size) in list {
-                f.images.prefetch(p, *size);
+            for (p, size, adjust) in list {
+                f.images.prefetch_adjusted(p, *size, *adjust);
             }
         }
     }
 
-    fn resolve_neighbours(&mut self, f: &mut Frame, prepared: &Prepared) -> Vec<(PathBuf, ImgSize)> {
+    fn resolve_neighbours(&mut self, f: &mut Frame, prepared: &Prepared) -> Ahead {
         let n = f.scene.items.len();
         let sel = f.scene.selected.min(n - 1);
         let wrap = matches!(f.scene.items, Items::Collections(_));
         let variant = self.sig.as_ref().and_then(|s| s.2.clone());
-        let mut out: Vec<(PathBuf, ImgSize)> = vec![];
+        let mut out: Ahead = vec![];
         for off in neighbour_offsets(prepared.focus_info(f.screen)) {
             let Some(i) = neighbour(sel, off, n, wrap) else { continue };
             let b = f.scene.items.binder(i, f.base);
@@ -93,19 +97,22 @@ impl Renderer {
             };
             let view = own.as_deref().unwrap_or(prepared);
             for &ei in &view.order {
-                let Element::Image { common, path, .. } = &view.view.elements[ei] else {
+                let Element::Image { common, path, fit, .. } = &view.view.elements[ei] else {
                     continue;
                 };
-                if !path.is_bound() || !b.visible(common) {
+                if !path.is_bound() || !b.visible(common) || self.hides(common) {
                     continue;
                 }
-                let path = &*self.backdrop(f.theme, b.game, path);
+                let path = &*self.backdrop(f.theme, b.game, path, common.blur.get() > 0.0);
                 let (path, fallbacks) = path.split();
-                let size = image_size(common, self.opts.blur_background, f.sw(), f.sh(), f.ppp);
-                if let Some(p) = self.pick_image(f.theme, f.images, &b, path, fallbacks, size)
-                    && !out.iter().any(|(q, s)| *q == p && *s == size)
-                {
-                    out.push((p, size));
+                let size = image_size(common, f.sw(), f.sh(), f.ppp);
+                let (sw, sh, ppp) = (f.sw(), f.sh(), f.ppp);
+                let adjust_of = |c: &Path| image_adjust(common, *fit, sw, sh, ppp, b.image_crop(path, fallbacks, c));
+                if let Some(p) = self.pick_image_by(f.theme, f.images, &b, path, fallbacks, size, &adjust_of) {
+                    let adjust = adjust_of(&p);
+                    if !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust) {
+                        out.push((p, size, adjust));
+                    }
                 }
             }
         }
@@ -142,7 +149,7 @@ impl Renderer {
             tick: (now * 2.0).max(0.0) as u64,
         };
         if self.ahead.as_ref().is_none_or(|(k, _)| *k != key) {
-            let mut out: Vec<(PathBuf, ImgSize)> = vec![];
+            let mut out: Ahead = vec![];
             if let Some(view) = self.prepare(theme, kind, coll.map(|c| &c.collection), variant) {
                 let b = Binder {
                     game,
@@ -155,19 +162,25 @@ impl Renderer {
                     collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
                 };
                 for &ei in &view.order {
-                    let Element::Image { common, path, .. } = &view.view.elements[ei] else {
+                    let Element::Image { common, path, fit, .. } = &view.view.elements[ei] else {
                         continue;
                     };
-                    if !path.is_bound() || !b.visible(common) {
+                    if !path.is_bound() || !b.visible(common) || self.hides(common) {
                         continue;
                     }
-                    let path = &*self.backdrop(theme, b.game, path);
+                    let path = &*self.backdrop(theme, b.game, path, common.blur.get() > 0.0);
                     let (path, fallbacks) = path.split();
-                    let size = image_size(common, self.opts.blur_background, screen.width(), screen.height(), ppp);
-                    if let Some(p) = self.pick_image(theme, images, &b, path, fallbacks, size)
-                        && !out.iter().any(|(q, s)| *q == p && *s == size)
-                    {
-                        out.push((p, size));
+                    // A `viewbox` view is laid out on its letterboxed frame, as drawing does.
+                    let frame = view_frame(&view.view, screen);
+                    let (sw, sh) = (frame.width(), frame.height());
+                    let size = image_size(common, sw, sh, ppp);
+                    let adjust_of =
+                        |c: &Path| image_adjust(common, *fit, sw, sh, ppp, b.image_crop(path, fallbacks, c));
+                    if let Some(p) = self.pick_image_by(theme, images, &b, path, fallbacks, size, &adjust_of) {
+                        let adjust = adjust_of(&p);
+                        if !out.iter().any(|(q, s, a)| *q == p && *s == size && *a == adjust) {
+                            out.push((p, size, adjust));
+                        }
                     }
                 }
                 // The list's own items (covers, logos) at the size it drew them last time.
@@ -180,7 +193,7 @@ impl Renderer {
                     for g in items {
                         let b = b.with_game(Some(g));
                         if let Some(p) = self.pick_image(theme, images, &b, item_image, item_fallbacks, size) {
-                            out.push((p, size));
+                            out.push((p, size, Adjust::NONE));
                         }
                     }
                 }
@@ -188,18 +201,44 @@ impl Renderer {
             self.ahead = Some((key, out));
         }
         if let Some((_, list)) = &self.ahead {
-            for (p, size) in list {
-                images.prefetch(p, *size);
+            for (p, size, adjust) in list {
+                images.prefetch_adjusted(p, *size, *adjust);
             }
         }
     }
 }
 
+/// The change an image element's pictures are loaded with (`draw_image` and the prefetch
+/// agree): its colour adjustment and, for a blurred picture, the blur, made once when it is
+/// decoded. `crop` is the game's background placement when the picture is drawn with it.
+pub(super) fn image_adjust(common: &Common, fit: Fit, sw: f32, sh: f32, ppp: f32, crop: Option<Crop>) -> Adjust {
+    let adjust = super::picture_adjust(common);
+    if common.blur.get() <= 0.0 || sh <= 0.0 {
+        return adjust;
+    }
+    let fit = match fit {
+        Fit::Contain => BlurFit::Contain,
+        Fit::Cover => BlurFit::Cover,
+        Fit::Stretch => BlurFit::Stretch,
+    };
+    let sigma = common.blur.get() * super::draw::BLUR_SPREAD;
+    // A placement zoomed in (Arrange) magnifies a covering picture further, as a box that many
+    // times bigger would: it needs that much less blur in its own pixels.
+    let zoom = if fit == BlurFit::Cover { crop.map_or(1.0, |c| c.clamped().zoom) } else { 1.0 };
+    let [w, h] = common.size;
+    adjust.with_blur(if w > 0.0 || h > 0.0 {
+        PreBlur::new(sigma, w * sw / sh * zoom, h * zoom, fit)
+    } else {
+        // No box: drawn at its own size, a pixel of the picture to a pixel of the screen.
+        PreBlur::natural(sigma, sh * ppp / zoom)
+    })
+}
+
 /// The cache size an image element is loaded at (`draw_image` and the prefetch agree):
 /// blurred pictures small, auto-sized ones medium, else by the drawn size in pixels.
-pub(super) fn image_size(common: &Common, blur_on: bool, sw: f32, sh: f32, ppp: f32) -> ImgSize {
+pub(super) fn image_size(common: &Common, sw: f32, sh: f32, ppp: f32) -> ImgSize {
     let longest = (common.size[0] * sw).max(common.size[1] * sh).max(1.0) * ppp;
-    if blur_on && common.blur.get() > 0.0 {
+    if common.blur.get() > 0.0 {
         ImgSize::Thumb
     } else if common.size == [0.0, 0.0] {
         ImgSize::Medium
@@ -211,6 +250,69 @@ pub(super) fn image_size(common: &Common, blur_on: bool, sw: f32, sh: f32, ppp: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One frame of `theme`'s games view over `games` with `sel` selected on `screen`, drawn by
+    /// `r` the app's way (`Renderer::draw`) into `images`: the shapes it drew.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_games(
+        r: &mut Renderer,
+        theme: &Theme,
+        games: &[Game],
+        sel: usize,
+        screen: Rect,
+        ctx: &egui::Context,
+        images: &mut ImageCache,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let coll = CollectionItem {
+            collection: Collection { kind: crate::library::CollectionKind::All, name: "All".into() },
+            name: "All".into(),
+            count: games.len(),
+            art: Default::default(),
+        };
+        let indices: Vec<usize> = (0..games.len()).collect();
+        let p = r.prepare(theme, ViewKind::Games, Some(&coll.collection), None).unwrap();
+        let fonts = FontRegistry::new();
+        let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let scene = Scene {
+                kind: ViewKind::Games,
+                game: games.get(sel),
+                collection: Some(&coll),
+                items: Items::Games { games, indices: &indices },
+                selected: sel,
+                list_id: 1,
+                hints: &[],
+                prompts: Default::default(),
+                opacity: 1.0,
+                interactive: false,
+                extra: Default::default(),
+            };
+            r.draw(ui, ui.max_rect(), theme, &p, &fonts, images, &scene);
+        })
+        .shapes
+    }
+
+    /// Did a frame drawn over `game` on `screen` (on a cache of its own) ask for `path` at
+    /// `size` with `adjust`? For comparing what the prefetch loads with what drawing asks for.
+    fn drawing_asks(theme: &Theme, game: &Game, screen: Rect, path: &Path, size: ImgSize, adjust: Adjust) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        draw_games(&mut Renderer::new(), theme, std::slice::from_ref(game), 0, screen, &ctx, &mut images);
+        images.is_loading_adjusted(path, size, adjust) || images.is_failed_adjusted(path, size, adjust)
+    }
+
+    /// What `prefetch_view` loads ahead for `path` on `screen`, at what size and with what change.
+    fn ahead_of(theme: &Theme, game: &Game, screen: Rect, path: &Path) -> (ImgSize, Adjust) {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let mut r = Renderer::new();
+        r.prefetch_view(theme, ViewKind::Games, None, Some(game), &[], None, &mut images, screen, 1.0, 0.0);
+        let (_, list) = r.ahead.take().unwrap();
+        let (_, size, adjust) = list.into_iter().find(|(p, _, _)| p == path).expect("loaded ahead");
+        (size, adjust)
+    }
 
     #[test]
     fn neighbours_wrap_in_carousels_and_stop_at_list_ends() {
@@ -243,6 +345,184 @@ mod tests {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
         r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
         let ahead = r.ahead.as_ref().map(|(_, list)| list.clone()).unwrap_or_default();
-        assert!(ahead.iter().any(|(p, _)| *p == hero), "{ahead:?}");
+        assert!(ahead.iter().any(|(p, _, _)| *p == hero), "{ahead:?}");
+    }
+
+    #[test]
+    fn a_hidden_blurred_picture_isnt_loaded_ahead() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        crate::test_support::write_file(&hero, b"x");
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nsize = [1.0, 1.0]\nblur = 0.02\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        let ahead = |hide: bool| {
+            let ctx = egui::Context::default();
+            let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+            let mut r = Renderer::new();
+            r.opts.hide_blurred = hide;
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+            r.prefetch_view(&theme, ViewKind::Games, None, Some(&game), &[], None, &mut images, screen, 1.0, 0.0);
+            r.ahead.as_ref().is_some_and(|(_, list)| list.iter().any(|(p, _, _)| *p == hero))
+        };
+        assert!(ahead(false));
+        assert!(!ahead(true));
+    }
+
+    #[test]
+    fn a_blurred_picture_is_loaded_ahead_blurred_as_it_is_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        crate::test_support::write_file(&hero, b"x");
+        let el = |blur: &str, size: &str| {
+            format!("[[games.elements]]\ntype = \"image\"\npath = \"{{art.hero}}\"\nfit = \"cover\"\n{size}{blur}")
+        };
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        let ahead = |text: &str| {
+            let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+            let (size, adjust) = ahead_of(&theme, &game, screen, &hero);
+            // The prefetch asks for what drawing asks for.
+            assert!(drawing_asks(&theme, &game, screen, &hero, size, adjust), "{size:?} {adjust:?}");
+            adjust
+        };
+        assert!(ahead(&el("blur = 0.05\n", "size = [1.0, 1.0]\n")).pre_blurred());
+        // A box that takes the picture's own size, or one side of it, is blurred once too.
+        assert!(ahead(&el("blur = 0.05\n", "")).pre_blurred());
+        assert!(ahead(&el("blur = 0.05\n", "size = [0.0, 0.5]\n")).pre_blurred());
+        // Sharp: as before.
+        assert!(!ahead(&el("", "size = [1.0, 1.0]\n")).pre_blurred());
+    }
+
+    #[test]
+    fn a_zoomed_in_background_is_blurred_as_a_bigger_picture_when_drawn_and_ahead() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nfit = \"cover\"\nsize = [1.0, 1.0]\nblur = 0.05\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
+        let placed = crate::model::BackgroundPlacement { x: 0.5, y: 0.5, zoom: 2.0 };
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        game.edits.background_placement = Some(placed);
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let zoomed = image_adjust(common, *fit, 1280.0, 720.0, 1.0, Some(placed));
+        // Zoomed in twice, the picture covers a box twice as big: its pixels need half the blur.
+        let mut bigger = common.clone();
+        bigger.size = [2.0, 2.0];
+        assert_eq!(zoomed, image_adjust(&bigger, *fit, 1280.0, 720.0, 1.0, None));
+        assert_ne!(zoomed, image_adjust(common, *fit, 1280.0, 720.0, 1.0, None));
+
+        let (size, ahead) = ahead_of(&theme, &game, screen, &hero);
+        assert_eq!(ahead, zoomed);
+        // Drawn: the picture is asked for with the same blur.
+        assert!(drawing_asks(&theme, &game, screen, &hero, size, zoomed));
+    }
+
+    #[test]
+    fn a_viewbox_theme_loads_ahead_the_blurred_copy_it_draws_on_any_screen() {
+        // Imported Playnite themes are laid out on a 1920 x 1080 box, letterboxed on a 16:10
+        // screen: their blurred background is made for the box, ahead as when drawn.
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+        let text = "[games]\nviewbox = [1920.0, 1080.0]\n\n[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\n\
+                    fit = \"cover\"\nsize = [1.0, 1.0]\nblur = 0.05\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        for (w, h) in [(1280.0, 800.0), (1280.0, 720.0), (800.0, 1280.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            let (size, adjust) = ahead_of(&theme, &game, screen, &hero);
+            assert!(adjust.pre_blurred());
+            assert!(drawing_asks(&theme, &game, screen, &hero, size, adjust), "{w}x{h}: {adjust:?}");
+        }
+    }
+
+    #[test]
+    fn a_blurred_picture_stays_on_screen_while_the_window_changes_shape() {
+        let dir = tempfile::tempdir().unwrap();
+        let hero = dir.path().join("hero.png");
+        image::RgbImage::from_pixel(64, 32, image::Rgb([200, 40, 40])).save(&hero).unwrap();
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nfit = \"cover\"\nsize = [1.0, 1.0]\nblur = 0.05\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let mut game = Game::blank("Portal 2");
+        game.art.hero = Some(hero.clone());
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let mut r = Renderer::new();
+        let games = [game];
+        let pictures = |shapes: &[egui::epaint::ClippedShape]| {
+            shapes.iter().filter(|s| s.shape.texture_id() != egui::TextureId::default()).count()
+        };
+        let at = |w: f32| Rect::from_min_size(Pos2::ZERO, vec2(w, 720.0));
+        let t0 = std::time::Instant::now();
+        while pictures(&draw_games(&mut r, &theme, &games, 0, at(1280.0), &ctx, &mut images)) == 0 {
+            assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            images.begin_frame();
+        }
+        // Dragging the window's edge: every frame a new shape, its blurred copy still loading.
+        for w in [1284.0, 1290.0, 1300.0, 1320.0] {
+            images.begin_frame();
+            assert_eq!(pictures(&draw_games(&mut r, &theme, &games, 0, at(w), &ctx, &mut images)), 1, "at {w}");
+        }
+    }
+
+    #[test]
+    fn a_zoomed_in_background_fades_out_as_it_was_shown() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = |name: &str, c: [u8; 3]| {
+            let p = dir.path().join(name);
+            image::RgbImage::from_pixel(64, 32, image::Rgb(c)).save(&p).unwrap();
+            p
+        };
+        let text = "[[games.elements]]\ntype = \"image\"\npath = \"{art.hero}\"\nfit = \"cover\"\nsize = [1.0, 1.0]\n\
+                    blur = 0.05\nfade_ms = 60000\n";
+        let theme = Theme::new("t", ThemeFile::parse(text).unwrap(), None);
+        let Element::Image { common, fit, .. } = &theme.file.games.elements[0] else { panic!("an image") };
+        let placed = crate::model::BackgroundPlacement { x: 0.5, y: 0.5, zoom: 2.0 };
+        let mut zoomed_in = Game::blank("Portal 2");
+        zoomed_in.art.hero = Some(png("a.png", [200, 40, 40]));
+        zoomed_in.edits.background_placement = Some(placed);
+        let mut next = Game::blank("Half-Life");
+        next.art.hero = Some(png("b.png", [40, 40, 200]));
+        let games = [zoomed_in, next];
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0));
+        let size = image_size(common, 1280.0, 720.0, 1.0);
+        let zoomed = image_adjust(common, *fit, 1280.0, 720.0, 1.0, Some(placed));
+        let ctx = egui::Context::default();
+        let mut images = ImageCache::new(&ctx, dir.path().join("cache"));
+        let mut r = Renderer::new();
+        let hero = games[0].art.hero.clone().unwrap();
+        let t0 = std::time::Instant::now();
+        let shown = loop {
+            images.begin_frame();
+            draw_games(&mut r, &theme, &games, 0, screen, &ctx, &mut images);
+            if let Some(t) = images.get_adjusted(&hero, size, zoomed) {
+                break t;
+            }
+            assert!(t0.elapsed().as_secs() < 10, "the blurred picture never loaded");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        // A few frames shown, then the next game: its picture is still loading, so the zoomed-in
+        // one is what shows, blurred and placed as it was.
+        for _ in 0..3 {
+            images.begin_frame();
+            draw_games(&mut r, &theme, &games, 0, screen, &ctx, &mut images);
+        }
+        let shapes = draw_games(&mut r, &theme, &games, 1, screen, &ctx, &mut images);
+        let uv = shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.fill_texture_id() == shown.id() => r.brush.as_ref().map(|b| b.uv),
+                _ => None,
+            })
+            .expect("the zoomed-in picture fades out");
+        // Zoomed in twice: half the picture's height across the screen.
+        assert!((uv.height() - 0.5).abs() < 0.01, "{uv:?}");
     }
 }

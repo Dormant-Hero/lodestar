@@ -3,8 +3,13 @@
 //! `global().sync(..)` runs every logic pass with what the settings and the theme want and
 //! whether Lodestar is in front without a game (cheap when nothing changed); `play(sound)` on a
 //! button press. A helper thread exists only while sounds or music are on: it decodes the
-//! sounds once, mixes, and feeds one long-running player process (player.rs). While Lodestar
-//! isn't in front, or a game runs, music fades out and the player is closed.
+//! sounds once, mixes, and feeds one long-running player process (player.rs). While another
+//! window is in front of controller mode, the music fades out and waits where it was (it comes
+//! back from there); a game or desktop mode ends it. Either way the player is closed.
+//!
+//! The selected game's video can be heard too (`video_sound`, off by default): its decoder
+//! hands its sound over (`Audio::video_sound`) and the mixer plays it, the music stepping down
+//! under it. Nothing is opened for a video that is never heard or has no sound.
 
 use super::decode::{self, RATE};
 use super::mixer::{Mixer, Music, gain_for};
@@ -63,6 +68,19 @@ impl Sound {
     }
 }
 
+/// Where Lodestar stands, for its sounds and music.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Presence {
+    /// In front in controller mode without a game: sounds and music are heard.
+    Front,
+    /// Controller mode with another window in front, or Lodestar minimised or hidden: the music fades
+    /// out and waits, then comes back from where it was.
+    Away,
+    /// A game runs, or desktop mode: the music fades out and ends.
+    #[default]
+    Off,
+}
+
 /// What the settings and the theme ask for.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wanted {
@@ -74,47 +92,56 @@ pub struct Wanted {
     pub sound_files: Vec<(Sound, PathBuf)>,
     /// Music files and folders (folders are searched).
     pub music_from: Vec<PathBuf>,
+    /// The selected game's video is heard (Settings → "Game video sound").
+    pub video_sound: bool,
+    /// Its volume, 0..=100.
+    pub video_volume: u8,
+    /// `music_from` is the song chosen for where controller mode is (`music::place_song`): going
+    /// to or from such a song fades between them; any other change cuts to the new music.
+    pub place_song: bool,
+    /// A song played once now, in any mode (Add music's preview), instead of the music; with
+    /// a number of its own, so the same song can be played again.
+    pub preview: Option<(u64, PathBuf)>,
 }
 
 impl Wanted {
     pub fn any(&self) -> bool {
-        self.sounds || self.music
+        self.sounds || self.music || self.video_sound || self.preview.is_some()
     }
 
-    /// From the controller settings and the theme. Music folder: the one chosen, else the
-    /// theme's music and ES-DE's music folder (`~/ES-DE/music`).
-    pub fn from(c: &crate::config::ControllerConfig, theme: &crate::theme::Theme, home: &Path) -> Wanted {
+    /// From the controller settings, the theme, the added songs and where controller mode is.
+    /// Music: the song chosen for the place, else the music folder chosen, else what
+    /// Automatic plays (`music::sources`).
+    pub fn from(
+        c: &crate::config::ControllerConfig,
+        theme: &crate::theme::Theme,
+        home: &Path,
+        own: &super::music::OwnMusic,
+        place: &super::music::Place,
+    ) -> Wanted {
         let sound_files =
             theme.file.sounds.iter().filter_map(|(k, p)| Some((Sound::from_key(k)?, theme.resolve(p)?))).collect();
-        let music_from = match c.music_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-            Some(f) => vec![PathBuf::from(f)],
-            None => auto_music(theme, home),
+        let folder = c.chosen_music_folder();
+        let song = super::music::place_song(&c.place_songs, own, place);
+        let place_song = song.is_some();
+        let music_from = match (song, folder) {
+            (Some(song), _) => vec![song],
+            (None, Some(f)) => vec![PathBuf::from(f)],
+            (None, None) => super::music::sources(c, theme, home, own),
         };
+        let yours = place_song || folder.is_none() && own.play_with(theme, &c.theme_music(&theme.key));
         Wanted {
             sounds: c.sounds_enabled(&theme.file),
-            music: c.music_enabled(&theme.file),
+            music: c.music_enabled(&theme.file, yours),
             volume: c.volume.min(100),
             sound_files,
             music_from,
+            place_song,
+            video_sound: c.video_sound,
+            video_volume: c.video_volume.min(100),
+            preview: None,
         }
     }
-}
-
-/// Where "Automatic" looks for music.
-pub fn auto_music(theme: &crate::theme::Theme, home: &Path) -> Vec<PathBuf> {
-    // The theme's own music is listed from its folder's index: a link in a music folder of a
-    // shared theme can point anywhere. Only songs are counted towards the 5,000, or a folder of
-    // pictures would leave no room for them.
-    let mut v: Vec<PathBuf> = theme
-        .file
-        .music
-        .iter()
-        .flat_map(|p| theme.resolve_all(p))
-        .filter(|p| super::ext_in(&p.to_string_lossy(), &super::AUDIO_EXTS))
-        .take(5000)
-        .collect();
-    v.push(home.join("ES-DE/music"));
-    v
 }
 
 /// Music files under `from` (folders searched three levels deep), sorted; at most 5000.
@@ -157,19 +184,26 @@ pub struct Status {
     pub no_player: bool,
     /// Songs found for the music (once looked).
     pub songs: Option<usize>,
+    /// The number of the last song previewed that played to its end.
+    pub preview_ended: u64,
+    /// The song the music last started (not a preview), and how many songs it has started.
+    pub song: Option<PathBuf>,
+    pub songs_started: u64,
 }
 
 enum Cmd {
     Play(Sound),
+    /// A game video's sound to play (instead of the last one's).
+    Video(Receiver<Vec<f32>>),
     Wanted(Wanted),
-    Active(bool),
+    Presence(Presence),
     Quit,
 }
 
 struct Inner {
     tx: Option<Sender<Cmd>>,
     wanted: Wanted,
-    active: bool,
+    presence: Presence,
 }
 
 pub struct Audio {
@@ -178,18 +212,30 @@ pub struct Audio {
     opener: fn() -> Box<dyn Opener>,
 }
 
-/// Per logic pass: what the controller settings and theme want, and whether Lodestar is in
-/// front in controller mode without a game. Nothing is done while sounds and music are off.
-pub fn sync_app(st: &crate::app::AppState, active: bool) {
+/// Per logic pass: what the controller settings and theme want, and where Lodestar stands.
+/// Nothing is done while sounds and music are off.
+pub fn sync_app(st: &crate::app::AppState, presence: Presence) {
     let c = &st.config.controller;
     let a = global();
-    if !c.sounds_enabled(&st.controller_theme.file) && !c.music_enabled(&st.controller_theme.file) {
+    if !c.sounds_enabled(&st.controller_theme.file)
+        && !st.music_enabled()
+        && !c.video_sound
+        && st.music_preview.is_none()
+    {
         if a.running() {
-            a.sync(&Wanted::default(), active);
+            a.sync(&Wanted::default(), presence);
         }
         return;
     }
-    a.sync(&Wanted::from(c, &st.controller_theme, &st.paths.home), active);
+    let mut w = Wanted::from(c, &st.controller_theme, &st.paths.home, &st.own_music, &st.music_place);
+    // Add music's preview plays in desktop mode only (its screen is there).
+    w.preview = st.music_preview.clone().filter(|_| st.mode == crate::app::Mode::Desktop);
+    a.sync(&w, presence);
+}
+
+/// Where game videos' sounds go: the app's mixer.
+pub fn video_sink() -> super::video::sound::Sink {
+    Arc::new(|rx| global().video_sound(rx))
 }
 
 /// The app's audio.
@@ -201,15 +247,15 @@ pub fn global() -> &'static Audio {
 impl Audio {
     pub fn with_opener(opener: fn() -> Box<dyn Opener>) -> Audio {
         Audio {
-            inner: Mutex::new(Inner { tx: None, wanted: Wanted::default(), active: false }),
+            inner: Mutex::new(Inner { tx: None, wanted: Wanted::default(), presence: Presence::Off }),
             status: Arc::default(),
             opener,
         }
     }
 
-    /// Settle on `w` and whether Lodestar is in front without a game running. Starts / stops
-    /// the helper thread; no-op when nothing changed.
-    pub fn sync(&self, w: &Wanted, active: bool) {
+    /// Settle on `w` and where Lodestar stands. Starts / stops the helper thread; no-op when
+    /// nothing changed.
+    pub fn sync(&self, w: &Wanted, presence: Presence) {
         let mut g = self.inner.lock();
         if !w.any() {
             if let Some(tx) = g.tx.take() {
@@ -229,10 +275,10 @@ impl Audio {
                 return;
             }
             let _ = tx.send(Cmd::Wanted(w.clone()));
-            let _ = tx.send(Cmd::Active(active));
+            let _ = tx.send(Cmd::Presence(presence));
             g.tx = Some(tx);
             g.wanted = w.clone();
-            g.active = active;
+            g.presence = presence;
             return;
         }
         if g.wanted != *w {
@@ -241,10 +287,10 @@ impl Audio {
                 let _ = tx.send(Cmd::Wanted(w.clone()));
             }
         }
-        if g.active != active {
-            g.active = active;
+        if g.presence != presence {
+            g.presence = presence;
             if let Some(tx) = &g.tx {
-                let _ = tx.send(Cmd::Active(active));
+                let _ = tx.send(Cmd::Presence(presence));
             }
         }
     }
@@ -253,10 +299,21 @@ impl Audio {
     pub fn play(&self, s: Sound) {
         let g = self.inner.lock();
         if g.wanted.sounds
-            && g.active
+            && g.presence == Presence::Front
             && let Some(tx) = &g.tx
         {
             let _ = tx.send(Cmd::Play(s));
+        }
+    }
+
+    /// A game video's sound, handed over by its decoder (`video::sound`) once it is to be
+    /// heard. Dropped (and so never heard) unless "Game video sound" is on.
+    pub fn video_sound(&self, rx: Receiver<Vec<f32>>) {
+        let g = self.inner.lock();
+        if g.wanted.video_sound
+            && let Some(tx) = &g.tx
+        {
+            let _ = tx.send(Cmd::Video(rx));
         }
     }
 
@@ -330,31 +387,52 @@ impl Shuffle {
 struct Worker {
     mixer: Mixer,
     wanted: Wanted,
-    active: bool,
+    presence: Presence,
     /// The sound files the mixer has loaded (None: not loaded yet).
     loaded: Option<Vec<(Sound, PathBuf)>>,
     last_sound: f64,
+    /// The song the music plays (not a preview).
+    playing: Option<PathBuf>,
+    /// The music to play changed (another place's song): the song playing fades out first,
+    /// unless the new music has it too.
+    switching: bool,
 }
 
 impl Worker {
+    /// Sounds and music are heard.
+    fn front(&self) -> bool {
+        self.presence == Presence::Front
+    }
+
+    /// The song playing waits, faded out, for Lodestar to come back in front. If the music
+    /// changed to another place's meanwhile, coming back settles whether the song goes on.
+    fn paused(&self) -> bool {
+        self.presence == Presence::Away && self.wanted.music
+    }
+
     /// False: quit.
     fn apply(&mut self, c: Cmd) -> bool {
         match c {
             Cmd::Quit => return false,
+            Cmd::Video(rx) => {
+                if self.wanted.video_sound {
+                    self.mixer.video = Some(Music::new(rx));
+                }
+            }
             Cmd::Play(s) => {
-                if self.active && self.wanted.sounds {
+                if self.front() && self.wanted.sounds {
                     self.mixer.play(s);
                     self.last_sound = super::clock();
                 }
             }
-            Cmd::Active(a) => {
-                self.active = a;
-                if a {
+            Cmd::Presence(p) => {
+                self.presence = p;
+                if p == Presence::Front {
                     // Open the player now, so the first press is heard at once.
                     self.last_sound = super::clock();
                 }
-                // Going inactive lets a playing sound end (the launch sound of the game that
-                // just started); only the music fades out.
+                // Leaving the front lets a playing sound end (the launch sound of the game that
+                // just started); only the music fades out (`run`).
             }
             Cmd::Wanted(w) => {
                 if w.sounds && self.loaded.as_ref() != Some(&w.sound_files) {
@@ -365,8 +443,23 @@ impl Worker {
                     self.last_sound = super::clock();
                 }
                 self.mixer.volume = gain_for(w.volume);
-                if w.music_from != self.wanted.music_from {
+                self.mixer.video_volume = gain_for(w.video_volume);
+                if !w.video_sound {
+                    self.mixer.video = None;
+                }
+                if w.preview != self.wanted.preview {
                     self.mixer.music = None;
+                    self.playing = None;
+                    self.switching = false;
+                } else if w.music_from != self.wanted.music_from {
+                    if w.place_song || self.wanted.place_song {
+                        self.switching = true;
+                    } else {
+                        // Another theme or music folder: its music at once, as always.
+                        self.mixer.music = None;
+                        self.playing = None;
+                        self.switching = false;
+                    }
                 }
                 self.wanted = w;
             }
@@ -379,9 +472,11 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
     let mut wk = Worker {
         mixer: Mixer::default(),
         wanted: Wanted::default(),
-        active: false,
+        presence: Presence::Off,
         loaded: None,
         last_sound: f64::NEG_INFINITY,
+        playing: None,
+        switching: false,
     };
     let mut out: Option<Box<dyn super::player::Output>> = None;
     let mut retry_at = 0.0f64;
@@ -389,6 +484,8 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
     let mut songs: Vec<PathBuf> = vec![];
     let mut songs_for: Option<Vec<PathBuf>> = None;
     let mut bad_tracks = 0usize;
+    // The song previewed was started (it plays once).
+    let mut previewed: Option<u64> = None;
     let mut rng = Shuffle(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -409,32 +506,69 @@ fn run(rx: Receiver<Cmd>, mut opener: Box<dyn Opener>, status: &Mutex<Status>) {
                 Err(crossbeam_channel::TryRecvError::Disconnected) => return,
             }
         }
-        // Music.
-        let music_on = wk.active && wk.wanted.music;
+        // Music, or the song previewed instead.
+        let preview = wk.wanted.preview.clone();
+        let music_on = preview.is_some() || wk.front() && wk.wanted.music;
         wk.mixer.music_target = if music_on { 1.0 } else { 0.0 };
-        if music_on {
+        if let Some((n, p)) = preview {
+            if previewed != Some(n) {
+                wk.mixer.music = Some(start_track(p));
+                previewed = Some(n);
+            }
+            if wk.mixer.music.take_if(|m| m.ended).is_some() {
+                status.lock().preview_ended = n;
+            }
+        } else {
+            previewed = None;
+        }
+        if wk.wanted.preview.is_some() {
+            // The preview alone.
+        } else if music_on {
             if songs_for.as_ref() != Some(&wk.wanted.music_from) {
                 songs = find_music(&wk.wanted.music_from);
                 songs_for = Some(wk.wanted.music_from.clone());
                 bad_tracks = 0;
                 status.lock().songs = Some(songs.len());
+                // The song playing goes on when the new music has it too.
+                wk.switching &= !wk.playing.as_ref().is_some_and(|p| songs.contains(p));
+            }
+            if wk.switching {
+                wk.mixer.music_target = 0.0;
+                if wk.mixer.music.is_none() || wk.mixer.music_silent() {
+                    wk.mixer.music = None;
+                    wk.playing = None;
+                    wk.switching = false;
+                }
             }
             if let Some(m) = wk.mixer.music.take_if(|m| m.ended) {
                 bad_tracks = if m.played == 0 { bad_tracks + 1 } else { 0 };
+                wk.playing = None;
             }
-            if wk.mixer.music.is_none() && !songs.is_empty() && bad_tracks < songs.len().min(20) {
+            if wk.mixer.music.is_none() && !wk.switching && !songs.is_empty() && bad_tracks < songs.len().min(20) {
                 let pick = songs[rng.next(songs.len())].clone();
                 log::debug!("music: {}", pick.display());
-                wk.mixer.music = Some(start_track(pick));
+                wk.mixer.music = Some(start_track(pick.clone()));
+                let mut st = status.lock();
+                st.song = Some(pick.clone());
+                st.songs_started += 1;
+                wk.playing = Some(pick);
             }
-        } else if wk.mixer.music_silent() {
+        } else if wk.mixer.music_silent() && !wk.paused() {
+            // Faded out for good. A song paused instead keeps its decoder, which waits without
+            // work once its few blocks ahead are full (the mixer takes nothing while silent).
             wk.mixer.music = None;
+            wk.playing = None;
+            wk.switching = false;
         }
+        // A game video's sound only while Lodestar is in front (it fades out at once otherwise).
+        wk.mixer.video_on = wk.front() && wk.wanted.video_sound;
         let recent = super::clock() - wk.last_sound < IDLE_CLOSE_SECS;
-        let need = wk.mixer.busy() || wk.active && (music_on && !songs.is_empty() || wk.wanted.sounds && recent);
+        let need = wk.mixer.busy() || wk.front() && (music_on && !songs.is_empty() || wk.wanted.sounds && recent);
         if !need {
             out = None;
-            match rx.recv_timeout(Duration::from_millis(250)) {
+            // A game video's sound may start any moment: looked for more often.
+            let wait = if wk.mixer.video.is_some() && wk.mixer.video_on { 20 } else { 250 };
+            match rx.recv_timeout(Duration::from_millis(wait)) {
                 Ok(c) => {
                     if !wk.apply(c) {
                         return;
@@ -537,19 +671,19 @@ mod tests {
     fn audio_end_to_end_with_a_fake_player() {
         let a = Audio::with_opener(|| Box::new(FakeOpener));
         // Off: no thread, presses do nothing.
-        a.sync(&Wanted::default(), true);
+        a.sync(&Wanted::default(), Presence::Front);
         a.play(Sound::Select);
         assert!(!a.running(), "no work while sounds and music are off");
         assert_eq!(OPENED.load(std::sync::atomic::Ordering::Relaxed), 0);
         // On but not in front: thread, no player.
         let w = Wanted { sounds: true, volume: 100, ..Default::default() };
-        a.sync(&w, false);
+        a.sync(&w, Presence::Off);
         assert!(a.running());
         a.play(Sound::Select);
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(OPENED.load(std::sync::atomic::Ordering::Relaxed), 0, "no player while a game runs");
         // In front: a press is heard (the built-in select sound).
-        a.sync(&w, true);
+        a.sync(&w, Presence::Front);
         a.play(Sound::Select);
         assert!(wait(|| WRITTEN.lock().iter().any(|s| s.unsigned_abs() > 1000)), "the sound reached the player");
         assert_eq!(OPENED.load(std::sync::atomic::Ordering::Relaxed), 1, "one player, kept open");
@@ -559,8 +693,302 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(OPENED.load(std::sync::atomic::Ordering::Relaxed), 1, "presses don't start processes");
         // Off again: the thread ends.
-        a.sync(&Wanted::default(), true);
+        a.sync(&Wanted::default(), Presence::Front);
         assert!(!a.running());
+    }
+
+    /// A player of its own for the video sound test (the other test's counts run alongside).
+    static V_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    static V_OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    struct VFake;
+    impl Output for VFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            V_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_micros(500));
+            Ok(())
+        }
+    }
+    struct VFakeOpener;
+    impl Opener for VFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            V_OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Box::new(VFake))
+        }
+    }
+
+    #[test]
+    fn a_game_videos_sound_opens_the_player_only_when_on_and_heard() {
+        let opened = || V_OPENED.load(std::sync::atomic::Ordering::Relaxed);
+        let a = Audio::with_opener(|| Box::new(VFakeOpener));
+        let stream = |blocks: usize| {
+            let (tx, rx) = crossbeam_channel::unbounded();
+            for _ in 0..blocks {
+                tx.send(vec![0.5; 960]).unwrap();
+            }
+            (tx, rx)
+        };
+        // Off: handed-over sound goes nowhere, nothing runs.
+        a.sync(&Wanted::default(), Presence::Front);
+        let (_t, rx) = stream(5);
+        a.video_sound(rx);
+        assert!(!a.running());
+        // On: the helper runs, but with nothing to hear no player is opened.
+        let w = Wanted { video_sound: true, video_volume: 100, ..Default::default() };
+        a.sync(&w, Presence::Front);
+        assert!(a.running());
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(opened(), 0, "no player for a video not heard (or without sound)");
+        // A video's sound handed over: the player opens and plays it.
+        let (tx, rx) = stream(10);
+        a.video_sound(rx);
+        assert!(wait(|| V_WRITTEN.lock().iter().any(|s| *s > 8000)), "the video's sound reached the player");
+        assert_eq!(opened(), 1);
+        // Lodestar not in front (a game launched, another window): nothing more of it is heard.
+        a.sync(&w, Presence::Off);
+        std::thread::sleep(Duration::from_millis(250));
+        V_WRITTEN.lock().clear();
+        for _ in 0..10 {
+            tx.send(vec![0.5; 960]).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(V_WRITTEN.lock().iter().all(|s| s.unsigned_abs() < 100), "silent while not in front");
+        a.sync(&Wanted::default(), Presence::Front);
+        assert!(!a.running());
+    }
+
+    static P_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    struct PFake;
+    impl Output for PFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            P_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_micros(500));
+            Ok(())
+        }
+    }
+    struct PFakeOpener;
+    impl Opener for PFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            Some(Box::new(PFake))
+        }
+    }
+
+    #[test]
+    fn a_song_previewed_plays_once_in_desktop_mode_and_stops_when_let_go() {
+        let d = tempfile::tempdir().unwrap();
+        let song = d.path().join("song.wav");
+        decode::write_wav(&song, 48_000, 2, &[30000; 48_000 * 2 * 2]); // two seconds
+        let a = Audio::with_opener(|| Box::new(PFakeOpener));
+        // Not in front in controller mode (desktop mode), music off: the preview alone plays.
+        let w = Wanted { volume: 100, preview: Some((7, song.clone())), ..Default::default() };
+        a.sync(&w, Presence::Off);
+        assert!(a.running());
+        assert!(wait(|| P_WRITTEN.lock().iter().any(|s| *s > 2000)), "the song reached the player");
+        assert!(wait(|| a.status().preview_ended == 7), "it plays to its end, once");
+        // Played again (a new number): it starts over; let go before its end, it stops.
+        P_WRITTEN.lock().clear();
+        let w = Wanted { volume: 100, preview: Some((8, song)), ..Default::default() };
+        a.sync(&w, Presence::Off);
+        assert!(wait(|| P_WRITTEN.lock().iter().any(|s| *s > 2000)), "played again");
+        a.sync(&Wanted::default(), Presence::Off);
+        assert!(!a.running(), "the screen closed: the helper stops");
+        assert_ne!(a.status().preview_ended, 8, "stopped before its end");
+    }
+
+    static S_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    struct SFake;
+    impl Output for SFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            S_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_micros(500));
+            Ok(())
+        }
+    }
+    struct SFakeOpener;
+    impl Opener for SFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            Some(Box::new(SFake))
+        }
+    }
+
+    #[test]
+    fn another_places_song_fades_in_and_a_shared_one_plays_on() {
+        let d = tempfile::tempdir().unwrap();
+        // Two long songs told apart by their samples: one high, one low.
+        let (high, low) = (d.path().join("high.wav"), d.path().join("low.wav"));
+        decode::write_wav(&high, 48_000, 2, &[30000; 48_000 * 2 * 20]);
+        decode::write_wav(&low, 48_000, 2, &[-30000; 48_000 * 2 * 20]);
+        let a = Audio::with_opener(|| Box::new(SFakeOpener));
+        let music = |from: Vec<PathBuf>| Wanted {
+            music: true,
+            volume: 100,
+            music_from: from,
+            place_song: true,
+            ..Default::default()
+        };
+        let written = |f: fn(&i16) -> bool| S_WRITTEN.lock().iter().any(f);
+        a.sync(&music(vec![high.clone()]), Presence::Front);
+        assert!(wait(|| written(|s| *s > 2000)), "the first place's song plays");
+        assert_eq!((a.status().song, a.status().songs_started), (Some(high.clone()), 1));
+        // The next place's music has that song too: it plays on, not started again.
+        a.sync(&music(vec![high.clone(), low.clone()]), Presence::Front);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!((a.status().song, a.status().songs_started), (Some(high.clone()), 1), "plays on");
+        // A place with another song: the first fades out, then the other comes in.
+        S_WRITTEN.lock().clear();
+        a.sync(&music(vec![low]), Presence::Front);
+        assert!(wait(|| written(|s| *s < -2000)), "the other song plays");
+        assert_eq!(a.status().song, Some(d.path().join("low.wav")));
+        let v = S_WRITTEN.lock().clone();
+        let first_low = v.iter().position(|s| *s < -2000).unwrap();
+        assert!(v[..first_low].iter().any(|s| s.abs() < 500), "a fade between the two");
+        a.sync(&Wanted::default(), Presence::Off);
+    }
+
+    static R_WRITTEN: Mutex<Vec<i16>> = Mutex::new(Vec::new());
+    static R_OPENED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    struct RFake;
+    impl Output for RFake {
+        fn write(&mut self, pcm: &[i16]) -> std::io::Result<()> {
+            R_WRITTEN.lock().extend_from_slice(pcm);
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(())
+        }
+    }
+    struct RFakeOpener;
+    impl Opener for RFakeOpener {
+        fn name(&self) -> Option<&'static str> {
+            Some("fake")
+        }
+        fn open(&mut self) -> Option<Box<dyn Output>> {
+            R_OPENED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Box::new(RFake))
+        }
+    }
+
+    #[test]
+    fn music_waits_in_the_background_and_comes_back_where_it_was() {
+        let d = tempfile::tempdir().unwrap();
+        // Songs whose first half second is low and the rest high: what is heard tells whether
+        // one started over.
+        let (song, other) = (d.path().join("song.wav"), d.path().join("other.wav"));
+        let mut pcm = vec![-30000i16; 48_000 * 2 / 2];
+        pcm.resize(48_000 * 2 * 20, 30000);
+        decode::write_wav(&song, 48_000, 2, &pcm);
+        decode::write_wav(&other, 48_000, 2, &pcm);
+        let a = Audio::with_opener(|| Box::new(RFakeOpener));
+        let opened = || R_OPENED.load(std::sync::atomic::Ordering::Relaxed);
+        let written = |f: fn(&i16) -> bool| R_WRITTEN.lock().iter().any(f);
+        let started = || a.status().songs_started;
+        let still = || {
+            let n = R_WRITTEN.lock().len();
+            std::thread::sleep(Duration::from_millis(150));
+            R_WRITTEN.lock().len() == n
+        };
+        // Away and back: did the music come back, and from its start?
+        let away_and_back = |w: &Wanted, meanwhile: Option<&Wanted>| {
+            a.sync(w, Presence::Away);
+            assert!(wait(still), "nothing more is written: the player is closed");
+            let w = meanwhile.unwrap_or(w);
+            a.sync(w, Presence::Away);
+            std::thread::sleep(Duration::from_millis(300)); // the helper takes it while away
+            R_WRITTEN.lock().clear();
+            a.sync(w, Presence::Front);
+            assert!(wait(|| written(|s| s.abs() > 2000)), "the music comes back");
+            wait(|| written(|s| *s > 2000));
+            written(|s| *s < -2000)
+        };
+        let music = |from: Vec<PathBuf>, place_song: bool| Wanted {
+            music: true,
+            volume: 100,
+            music_from: from,
+            place_song,
+            ..Default::default()
+        };
+        let w = music(vec![song.clone()], false);
+        a.sync(&w, Presence::Front);
+        assert!(wait(|| written(|s| *s > 2000)), "past the song's start");
+        // Another window in front, then back: the same song, from where it was.
+        assert!(!away_and_back(&w, None), "it went on where it was instead of starting over");
+        assert_eq!((a.status().song, started()), (Some(song.clone()), 1));
+        assert_eq!(opened(), 2, "the player was opened again");
+        // A place whose music has that song too, reached just before leaving: it goes on.
+        let place = music(vec![song.clone(), other.clone()], true);
+        assert!(!away_and_back(&w, Some(&place)), "the shared song went on");
+        assert_eq!(started(), 1);
+        // Other music chosen meanwhile: it starts anew.
+        let w = music(vec![other.clone()], false);
+        assert!(away_and_back(&place, Some(&w)), "the new music starts at its beginning");
+        assert_eq!((a.status().song, started()), (Some(other), 2));
+        // A game starts: the song ends; afterwards a song starts anew, as before.
+        a.sync(&w, Presence::Off);
+        assert!(wait(still));
+        R_WRITTEN.lock().clear();
+        a.sync(&w, Presence::Front);
+        assert!(wait(|| written(|s| *s < -2000)), "started over after the game");
+        assert_eq!(started(), 3);
+        a.sync(&Wanted::default(), Presence::Off);
+    }
+
+    #[test]
+    fn only_music_left_for_another_window_waits() {
+        let mut wk = Worker {
+            mixer: Mixer::default(),
+            wanted: Wanted { music: true, ..Default::default() },
+            presence: Presence::Away,
+            loaded: None,
+            last_sound: 0.0,
+            playing: None,
+            switching: false,
+        };
+        assert!(wk.paused());
+        wk.switching = true;
+        assert!(wk.paused(), "the music changed meanwhile: settled on coming back");
+        wk.presence = Presence::Off;
+        assert!(!wk.paused(), "a game or desktop mode ends it");
+        wk.presence = Presence::Away;
+        wk.wanted.music = false;
+        assert!(!wk.paused(), "music turned off ends it");
+    }
+
+    #[test]
+    fn only_a_places_song_fades_other_changes_cut_as_before() {
+        let mut wk = Worker {
+            mixer: Mixer::default(),
+            wanted: Wanted::default(),
+            presence: Presence::Front,
+            loaded: None,
+            last_sound: 0.0,
+            playing: None,
+            switching: false,
+        };
+        let (_tx, rx) = crossbeam_channel::bounded::<Vec<f32>>(1);
+        let playing = |wk: &mut Worker| {
+            wk.mixer.music = Some(Music::new(rx.clone()));
+            wk.playing = Some(PathBuf::from("a.mp3"));
+        };
+        let to = |from: &str, place_song: bool| {
+            Cmd::Wanted(Wanted { music: true, music_from: vec![PathBuf::from(from)], place_song, ..Default::default() })
+        };
+        // Another theme or music folder: cut at once.
+        playing(&mut wk);
+        wk.apply(to("theme", false));
+        assert!(wk.mixer.music.is_none() && !wk.switching);
+        // To a place's song, and from it: a fade.
+        playing(&mut wk);
+        wk.apply(to("game.mp3", true));
+        assert!(wk.mixer.music.is_some() && wk.switching);
+        wk.switching = false;
+        wk.apply(to("theme", false));
+        assert!(wk.mixer.music.is_some() && wk.switching);
     }
 
     #[test]
@@ -614,13 +1042,16 @@ mod tests {
         let t =
             crate::theme::Theme::new("t", file, Some(crate::theme::paths::ThemeFolder::open(d.path().to_path_buf())));
         // Automatic: the theme brings sounds and music, so both play.
-        let w = Wanted::from(&c, &t, Path::new("/home/u"));
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default(), &Default::default());
         assert!(w.sounds && w.music);
         let plain = crate::theme::Theme::new("p", Default::default(), None);
-        assert!(!Wanted::from(&c, &plain, Path::new("/home/u")).any(), "no theme audio: silent");
+        assert!(
+            !Wanted::from(&c, &plain, Path::new("/home/u"), &Default::default(), &Default::default()).any(),
+            "no theme audio: silent"
+        );
         c.nav_sounds = crate::config::AudioMode::Off;
         c.music = crate::config::AudioMode::Off;
-        let w = Wanted::from(&c, &t, Path::new("/home/u"));
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default(), &Default::default());
         assert!(!w.any());
         assert_eq!(w.sound_files, vec![(Sound::Scroll, d.path().join("snd/scroll.wav"))]);
         let music =
@@ -628,7 +1059,7 @@ mod tests {
         assert_eq!(w.music_from, music);
         c.music_folder = Some("/m".into());
         c.music = crate::config::AudioMode::On;
-        let w = Wanted::from(&c, &t, Path::new("/home/u"));
+        let w = Wanted::from(&c, &t, Path::new("/home/u"), &Default::default(), &Default::default());
         assert_eq!(w.music_from, vec![PathBuf::from("/m")]);
         assert!(w.any());
     }
