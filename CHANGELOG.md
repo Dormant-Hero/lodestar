@@ -19,8 +19,8 @@
 - A screen you chose that isn't connected is skipped (Automatic is used) until it is back. Some games pick their
   own screen when they start; with Gamescope they stay where Lodestar puts them. If you give Gamescope a screen
   yourself, that choice is kept.
-- These settings only work on KDE Plasma. On GNOME and other desktops they are shown greyed out; set your primary
-  display in your desktop's display settings instead.
+- These settings only work on KDE Plasma 6 or newer. On Plasma 5, GNOME and other desktops they are shown greyed
+  out; set your primary display in your desktop's display settings instead.
 
 ## 0.18.15 — 16 December 2026
 
