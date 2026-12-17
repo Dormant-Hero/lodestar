@@ -37,8 +37,9 @@ OUT = os.path.join(ROOT, "THIRD_PARTY_NOTICES.md")
 # Preferred order of the alternatives of an "A OR B" licence (only for sorting the groups).
 PREF = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "Zlib", "BSD-2-Clause",
         "BSD-3-Clause", "ISC", "0BSD", "Unlicense", "GPL-2.0-only"]
-# Copyleft alternatives Lodestar does not take (the other alternative is used instead).
-NOT_TAKEN = {"GPL-2.0-only"}
+# Alternatives Lodestar does not take where a library offers a choice (another one is used
+# instead): copyleft ones, and public-domain style ones offered next to Apache-2.0 / MIT.
+NOT_TAKEN = {"GPL-2.0-only", "CC0-1.0", "MIT-0"}
 
 # Files shipped by some libraries that must be reproduced as they are (crate name, relative path,
 # heading). Their content is printed verbatim under "Extra notices".

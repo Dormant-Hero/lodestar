@@ -1,0 +1,567 @@
+//! Ludusavi's save-location list (github.com/mtkennerly/ludusavi-manifest, MIT; compiled from
+//! PCGamingWiki): where ~22 000 games keep their saves.
+//!
+//! Traffic stays small: the list is fetched only while save backups are on, at most once every
+//! [`CHECK_EVERY`] (or when the player presses "Check now"), always as a conditional request
+//! (`If-None-Match` with the last ETag: GitHub answers 304 with no body when nothing changed),
+//! gzip-compressed, never per game, and never in screenshot runs (`net::check_allowed`). A failed
+//! check waits a day before the next try.
+//!
+//! The 18 MB YAML is read event by event once per download, and only what backups use (the games
+//! with save paths, their ids, install folder names and aliases) is kept in a compact JSON cache,
+//! which the backup thread loads when it needs it.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use yaml_rust2::parser::{Event, EventReceiver, Parser};
+
+pub const URL: &str =
+    "https://raw.githubusercontent.com/mtkennerly/ludusavi-manifest/refs/heads/data/data/manifest.yaml";
+/// The list is asked about at most this often.
+pub const CHECK_EVERY: i64 = 7 * 24 * 3600;
+/// After a failed check, the next try waits this long.
+const RETRY_AFTER: i64 = 24 * 3600;
+const MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+/// One path of a game's saves, as the list writes it (`<winAppData>/Game/*.sav`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileEntry {
+    pub path: String,
+    /// "save", "config".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// When it applies (any one is enough; none = always).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<When>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct When {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<String>,
+}
+
+/// A game of the list that has save paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub name: String,
+    pub files: Vec<FileEntry>,
+    /// Folder names under a store's library (`<game>`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub install_dirs: Vec<String>,
+    /// Steam app ids (`steam.id` and `id.steamExtra`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steam: Vec<u64>,
+    /// GOG ids (`gog.id` and `id.gogExtra`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gog: Vec<u64>,
+    /// Steam Cloud keeps its saves too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steam_cloud: bool,
+}
+
+/// The compact cache.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Data {
+    pub games: Vec<Entry>,
+    /// (alias, the title it stands for).
+    #[serde(default)]
+    pub aliases: Vec<(String, String)>,
+}
+
+/// The list in memory, with lookups.
+#[derive(Default)]
+pub struct Manifest {
+    pub data: Data,
+    by_steam: HashMap<u64, usize>,
+    by_gog: HashMap<u64, usize>,
+    by_name: HashMap<String, usize>,
+}
+
+impl Manifest {
+    pub fn new(data: Data) -> Manifest {
+        let mut m = Manifest { data, ..Default::default() };
+        for (i, g) in m.data.games.iter().enumerate() {
+            for id in &g.steam {
+                m.by_steam.entry(*id).or_insert(i);
+            }
+            for id in &g.gog {
+                m.by_gog.entry(*id).or_insert(i);
+            }
+            m.by_name.entry(fold(&g.name)).or_insert(i);
+        }
+        for (alias, target) in &m.data.aliases {
+            if let Some(&i) = m.by_name.get(&fold(target)) {
+                m.by_name.entry(fold(alias)).or_insert(i);
+            }
+        }
+        m
+    }
+
+    /// The game by Steam id, else GOG id, else by name (case, punctuation and ™ ignored).
+    pub fn find(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<&Entry> {
+        let i = steam
+            .and_then(|id| self.by_steam.get(&id))
+            .or_else(|| gog.and_then(|id| self.by_gog.get(&id)))
+            .or_else(|| names.iter().filter_map(|n| self.by_name.get(&fold(n))).next())?;
+        self.data.games.get(*i)
+    }
+}
+
+/// A title for matching: lower case, letters and digits only.
+pub fn fold(name: &str) -> String {
+    name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+// ---- reading the YAML ----------------------------------------------------------------------
+
+#[derive(Debug)]
+enum Node {
+    Str(String),
+    Seq(Vec<Node>),
+    Map(Vec<(String, Node)>),
+}
+
+impl Node {
+    fn get(&self, k: &str) -> Option<&Node> {
+        match self {
+            Node::Map(v) => v.iter().find(|(kk, _)| kk == k).map(|(_, n)| n),
+            _ => None,
+        }
+    }
+    fn str(&self) -> Option<&str> {
+        match self {
+            Node::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+    fn items(&self) -> &[Node] {
+        match self {
+            Node::Seq(v) => v,
+            _ => &[],
+        }
+    }
+    fn pairs(&self) -> &[(String, Node)] {
+        match self {
+            Node::Map(v) => v,
+            _ => &[],
+        }
+    }
+    fn num(&self) -> Option<u64> {
+        self.str()?.trim().parse().ok()
+    }
+}
+
+/// Builds one top-level entry at a time, turning it into an [`Entry`] and dropping the tree.
+#[derive(Default)]
+struct Reader {
+    /// Open containers; a map keeps its pending key.
+    stack: Vec<(Node, Option<String>)>,
+    depth_top: bool,
+    pending_top: Option<String>,
+    out: Data,
+    error: Option<String>,
+}
+
+impl Reader {
+    fn push_value(&mut self, n: Node) {
+        match self.stack.last_mut() {
+            None => {}
+            Some((Node::Seq(v), _)) => v.push(n),
+            Some((Node::Map(v), key)) => match key.take() {
+                Some(k) => v.push((k, n)),
+                None => {
+                    // A key: only scalars are keys here.
+                    *key = Some(match n {
+                        Node::Str(s) => s,
+                        _ => String::new(),
+                    });
+                }
+            },
+            Some(_) => {}
+        }
+    }
+
+    fn top_value(&mut self, name: String, n: Node) {
+        if let Some(target) = n.get("alias").and_then(Node::str) {
+            self.out.aliases.push((name, target.to_string()));
+            return;
+        }
+        let mut e = Entry { name, ..Default::default() };
+        for (path, info) in n.get("files").map(Node::pairs).unwrap_or(&[]) {
+            let tags = info.get("tags").map(Node::items).unwrap_or(&[]).iter().filter_map(Node::str);
+            let when = info.get("when").map(Node::items).unwrap_or(&[]).iter().map(|w| When {
+                os: w.get("os").and_then(Node::str).map(str::to_string),
+                store: w.get("store").and_then(Node::str).map(str::to_string),
+            });
+            e.files.push(FileEntry {
+                path: path.clone(),
+                tags: tags.map(str::to_string).collect(),
+                when: when.collect(),
+            });
+        }
+        if e.files.is_empty() {
+            return;
+        }
+        e.install_dirs = n.get("installDir").map(Node::pairs).unwrap_or(&[]).iter().map(|(k, _)| k.clone()).collect();
+        let ids = n.get("id");
+        e.steam = n.get("steam").and_then(|s| s.get("id")).and_then(Node::num).into_iter().collect();
+        e.steam
+            .extend(ids.and_then(|i| i.get("steamExtra")).map(Node::items).unwrap_or(&[]).iter().filter_map(Node::num));
+        e.gog = n.get("gog").and_then(|s| s.get("id")).and_then(Node::num).into_iter().collect();
+        e.gog.extend(ids.and_then(|i| i.get("gogExtra")).map(Node::items).unwrap_or(&[]).iter().filter_map(Node::num));
+        e.steam_cloud = n.get("cloud").and_then(|c| c.get("steam")).and_then(Node::str) == Some("true");
+        self.out.games.push(e);
+    }
+}
+
+impl EventReceiver for Reader {
+    fn on_event(&mut self, ev: Event) {
+        if self.error.is_some() {
+            return;
+        }
+        match ev {
+            Event::MappingStart(..) if !self.depth_top && self.stack.is_empty() => self.depth_top = true,
+            Event::SequenceStart(..) if !self.depth_top && self.stack.is_empty() => {
+                self.error = Some("the list isn't a mapping of games".into());
+            }
+            Event::MappingEnd if self.stack.is_empty() => self.depth_top = false,
+            Event::Scalar(s, ..) if self.stack.is_empty() => {
+                if !self.depth_top {
+                    self.error = Some("the list isn't a mapping of games".into());
+                } else if self.pending_top.take().is_none() {
+                    self.pending_top = Some(s);
+                }
+                // Otherwise a game with a plain value: nothing to keep.
+            }
+            Event::MappingStart(..) => self.stack.push((Node::Map(vec![]), None)),
+            Event::SequenceStart(..) => self.stack.push((Node::Seq(vec![]), None)),
+            Event::MappingEnd | Event::SequenceEnd => {
+                let Some((n, _)) = self.stack.pop() else { return };
+                if self.stack.is_empty() {
+                    if let Some(name) = self.pending_top.take() {
+                        self.top_value(name, n);
+                    }
+                } else {
+                    self.push_value(n);
+                }
+            }
+            Event::Scalar(s, ..) => self.push_value(Node::Str(s)),
+            Event::Alias(_) => self.push_value(Node::Str(String::new())),
+            _ => {}
+        }
+    }
+}
+
+/// Read the list's YAML into the compact form.
+pub fn parse(text: &str) -> Result<Data, String> {
+    let mut r = Reader::default();
+    Parser::new_from_str(text).load(&mut r, false).map_err(|e| format!("the save-location list didn't read: {e}"))?;
+    if let Some(e) = r.error {
+        return Err(e);
+    }
+    Ok(r.out)
+}
+
+// ---- the cache and its traffic -------------------------------------------------------------
+
+/// What Lodestar remembers about the list's last check (`manifest.meta.json`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Meta {
+    pub etag: Option<String>,
+    /// Unix seconds of the last check (also a failed one, see [`RETRY_AFTER`]).
+    pub checked: i64,
+    /// Unix seconds when the cached list last changed.
+    pub updated: i64,
+    /// Games with save paths in it.
+    #[serde(default)]
+    pub games: usize,
+    /// The last check failed (shown in Advanced).
+    #[serde(default)]
+    pub failed: bool,
+}
+
+pub fn dir(cache_dir: &Path) -> PathBuf {
+    cache_dir.join("save-backups")
+}
+fn data_path(cache_dir: &Path) -> PathBuf {
+    dir(cache_dir).join("manifest.json")
+}
+fn meta_path(cache_dir: &Path) -> PathBuf {
+    dir(cache_dir).join("manifest.meta.json")
+}
+
+pub fn read_meta(cache_dir: &Path) -> Meta {
+    std::fs::read(meta_path(cache_dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_meta(cache_dir: &Path, m: &Meta) {
+    if let Ok(b) = serde_json::to_vec(m) {
+        let _ = crate::fsutil::write_atomic(&meta_path(cache_dir), &b);
+    }
+}
+
+/// The cached list, when there is one.
+pub fn load(cache_dir: &Path) -> Option<Manifest> {
+    let b = std::fs::read(data_path(cache_dir)).ok()?;
+    let data: Data = serde_json::from_slice(&b).ok()?;
+    Some(Manifest::new(data))
+}
+
+/// A conditional GET's answer.
+pub struct Fetched {
+    pub status: u16,
+    pub etag: Option<String>,
+    pub body: Vec<u8>,
+}
+
+/// The transport (mocked in tests).
+pub trait Fetch {
+    fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String>;
+}
+
+/// The real one: ureq (gzip, a polite User-Agent), only where going online is allowed.
+pub struct Http;
+
+impl Fetch for Http {
+    fn fetch(&self, url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+        if cfg!(test) {
+            // Tests never go online; they pass their own fetcher.
+            return Err("tests stay offline".into());
+        }
+        crate::art::net::check_allowed(url)?;
+        let cfg = ureq::Agent::config_builder()
+            .timeout_connect(Some(std::time::Duration::from_secs(10)))
+            .timeout_global(Some(std::time::Duration::from_secs(300)))
+            .user_agent(crate::art::net::USER_AGENT)
+            .http_status_as_error(false)
+            .max_redirects(3)
+            .build();
+        let agent = ureq::Agent::new_with_config(cfg);
+        let mut req = agent.get(url);
+        if let Some(e) = etag {
+            req = req.header("If-None-Match", e);
+        }
+        let mut resp = req.call().map_err(|e| e.to_string())?;
+        let status = resp.status().as_u16();
+        let etag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let body = if status == 200 {
+            resp.body_mut().with_config().limit(MAX_BYTES).read_to_vec().map_err(|e| e.to_string())?
+        } else {
+            vec![]
+        };
+        Ok(Fetched { status, etag, body })
+    }
+}
+
+/// What a check did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checked {
+    /// Not asked: checked recently.
+    NotDue,
+    /// Asked; unchanged (304).
+    Unchanged,
+    /// A new list (games with save paths).
+    Updated(usize),
+    /// Asked and failed (the cached list stays).
+    Failed(String),
+}
+
+/// Check the list if it is due (or `force`): a conditional request, the cache replaced only by a
+/// list that reads.
+pub fn refresh(cache_dir: &Path, net: &dyn Fetch, now: i64, force: bool) -> Checked {
+    let mut meta = read_meta(cache_dir);
+    let have = data_path(cache_dir).is_file();
+    let wait = if meta.failed { RETRY_AFTER } else { CHECK_EVERY };
+    if have && !force && now - meta.checked < wait && now >= meta.checked {
+        return Checked::NotDue;
+    }
+    if !have && !force && meta.failed && now - meta.checked < RETRY_AFTER && now >= meta.checked {
+        return Checked::NotDue;
+    }
+    let etag = if have { meta.etag.clone() } else { None };
+    let fail = |meta: &mut Meta, why: String| {
+        meta.checked = now;
+        meta.failed = true;
+        write_meta(cache_dir, meta);
+        log::info!("save-location list: {why}");
+        Checked::Failed(why)
+    };
+    let got = match net.fetch(URL, etag.as_deref()) {
+        Ok(g) => g,
+        Err(e) => return fail(&mut meta, e),
+    };
+    match got.status {
+        304 if have => {
+            meta.checked = now;
+            meta.failed = false;
+            write_meta(cache_dir, &meta);
+            Checked::Unchanged
+        }
+        200 => {
+            let text = match std::str::from_utf8(&got.body) {
+                Ok(t) => t,
+                Err(_) => return fail(&mut meta, "the list wasn't text".into()),
+            };
+            let data = match parse(text) {
+                Ok(d) if !d.games.is_empty() => d,
+                Ok(_) => return fail(&mut meta, "the list had no games".into()),
+                Err(e) => return fail(&mut meta, e),
+            };
+            let n = data.games.len();
+            let bytes = match serde_json::to_vec(&data) {
+                Ok(b) => b,
+                Err(e) => return fail(&mut meta, e.to_string()),
+            };
+            if let Err(e) = crate::fsutil::write_atomic(&data_path(cache_dir), &bytes) {
+                return fail(&mut meta, e.to_string());
+            }
+            meta = Meta { etag: got.etag, checked: now, updated: now, games: n, failed: false };
+            write_meta(cache_dir, &meta);
+            Checked::Updated(n)
+        }
+        s => fail(&mut meta, format!("the server answered {s}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    pub const SAMPLE: &str = r#"---
+"Made-up Quest":
+  cloud:
+    steam: true
+  files:
+    "<winAppData>/MadeUp/Saves":
+      tags:
+        - save
+      when:
+        - os: windows
+    "<home>/.local/share/madeup":
+      when:
+        - os: linux
+          store: steam
+  id:
+    steamExtra:
+      - 999
+  installDir:
+    Made-up Quest: {}
+  launch:
+    "<base>/game.exe":
+      - when:
+          - os: windows
+  steam:
+    id: 123
+No Saves Game:
+  steam:
+    id: 5
+"MQ":
+  alias: Made-up Quest
+"Gog Thing™":
+  files:
+    "<base>/save":
+      tags:
+        - save
+  gog:
+    id: 1207658924
+"#;
+
+    #[test]
+    fn reads_what_backups_need() {
+        let d = parse(SAMPLE).unwrap();
+        assert_eq!(d.games.len(), 2, "games without save paths aren't kept");
+        let g = &d.games[0];
+        assert_eq!(g.name, "Made-up Quest");
+        assert_eq!(g.steam, [123, 999]);
+        assert_eq!(g.install_dirs, ["Made-up Quest"]);
+        assert!(g.steam_cloud);
+        assert_eq!(g.files[0].path, "<winAppData>/MadeUp/Saves");
+        assert_eq!(g.files[0].tags, ["save"]);
+        assert_eq!(g.files[0].when, [When { os: Some("windows".into()), store: None }]);
+        assert_eq!(g.files[1].when[0].store.as_deref(), Some("steam"));
+        assert_eq!(d.aliases, [("MQ".to_string(), "Made-up Quest".to_string())]);
+        let m = Manifest::new(d);
+        assert_eq!(m.find(Some(999), None, &[]).unwrap().name, "Made-up Quest");
+        assert_eq!(m.find(None, Some(1207658924), &[]).unwrap().name, "Gog Thing™");
+        assert_eq!(m.find(None, None, &["gog thing"]).unwrap().name, "Gog Thing™");
+        assert_eq!(m.find(None, None, &["mq"]).unwrap().name, "Made-up Quest");
+        assert!(m.find(Some(5), None, &["Nothing"]).is_none());
+    }
+
+    #[test]
+    fn broken_yaml_is_an_error() {
+        assert!(parse("a: [b").is_err());
+        assert!(parse("- just\n- a list\n").is_err());
+    }
+
+    struct Fake {
+        answers: RefCell<Vec<Result<Fetched, String>>>,
+        asked: RefCell<Vec<Option<String>>>,
+    }
+    impl Fake {
+        fn new(answers: Vec<Result<Fetched, String>>) -> Fake {
+            Fake { answers: RefCell::new(answers), asked: RefCell::new(vec![]) }
+        }
+    }
+    impl Fetch for Fake {
+        fn fetch(&self, _url: &str, etag: Option<&str>) -> Result<Fetched, String> {
+            self.asked.borrow_mut().push(etag.map(str::to_string));
+            self.answers.borrow_mut().remove(0)
+        }
+    }
+    fn ok(body: &str, etag: &str) -> Result<Fetched, String> {
+        Ok(Fetched { status: 200, etag: Some(etag.into()), body: body.as_bytes().to_vec() })
+    }
+
+    #[test]
+    fn asks_rarely_and_conditionally() {
+        let t = tempfile::tempdir().unwrap();
+        let c = t.path();
+        let day = 24 * 3600;
+        let net = Fake::new(vec![
+            ok(SAMPLE, "\"v1\""),
+            Ok(Fetched { status: 304, etag: None, body: vec![] }),
+            Err("offline".into()),
+            ok("not: [valid", "\"v2\""),
+            ok(SAMPLE, "\"v3\""),
+        ]);
+        assert_eq!(refresh(c, &net, 1000, false), Checked::Updated(2));
+        assert_eq!(load(c).unwrap().data.games.len(), 2);
+        // Within the week: not asked at all, however often backups run.
+        for d in 1..7 {
+            assert_eq!(refresh(c, &net, 1000 + d * day, false), Checked::NotDue);
+        }
+        assert_eq!(net.asked.borrow().len(), 1);
+        // A week on: asked with the ETag, unchanged.
+        assert_eq!(refresh(c, &net, 1000 + 7 * day, false), Checked::Unchanged);
+        assert_eq!(net.asked.borrow()[1].as_deref(), Some("\"v1\""));
+        // A failed check keeps the list and waits a day.
+        let t2 = 1000 + 14 * day;
+        assert!(matches!(refresh(c, &net, t2, false), Checked::Failed(_)));
+        assert_eq!(refresh(c, &net, t2 + day / 2, false), Checked::NotDue);
+        // A list that doesn't read never replaces the cached one.
+        assert!(matches!(refresh(c, &net, t2 + day, false), Checked::Failed(_)));
+        assert_eq!(load(c).unwrap().data.games.len(), 2);
+        assert_eq!(read_meta(c).etag.as_deref(), Some("\"v1\""));
+        // "Check now" asks at once.
+        assert_eq!(refresh(c, &net, t2 + day + 10, true), Checked::Updated(2));
+        assert_eq!(read_meta(c).etag.as_deref(), Some("\"v3\""));
+        assert_eq!(net.asked.borrow().len(), 5);
+    }
+
+    #[test]
+    fn the_real_list_reads_when_there_is_a_copy() {
+        // A one-off copy for checking the reader against the real format (not in the repo).
+        let Some(p) = std::env::var_os("LODESTAR_TEST_MANIFEST") else { return };
+        let text = std::fs::read_to_string(p).unwrap();
+        let t = std::time::Instant::now();
+        let d = parse(&text).unwrap();
+        eprintln!("{} games with saves, {} aliases, {:?}", d.games.len(), d.aliases.len(), t.elapsed());
+        assert!(d.games.len() > 10_000);
+    }
+}

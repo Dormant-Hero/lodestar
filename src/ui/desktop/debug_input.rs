@@ -253,6 +253,8 @@ impl DesktopUi {
     /// top bar's Sort, Group by and quick preset drop-downs), random (the random game pick),
     /// achievements-all (the page's Achievements with Show all open; made-up progress with
     /// LODESTAR_FAKE_ACHIEVEMENTS), settings-achievements[-checking|-signedin|-error],
+    /// settings-save-backups[-advanced], save-backups[-confirm][:<game name>] (a game's Save
+    /// backups; -confirm: the restore question for its newest backup),
     /// theme-creator[:<theme>[:<option>…]] (the theme creator; a built-in theme is copied first),
     /// update (Lodestar's own "What's new in <version>", made up with LODESTAR_FAKE_UPDATE),
     /// update-check (menu → Check for updates…, answered by LODESTAR_FAKE_UPDATE).
@@ -264,6 +266,8 @@ impl DesktopUi {
             // stats[-filter][-hidden][-time]: the Statistics page (on the current filter,
             // with hidden games, bars by play time).
             self.stats = Some(stats::StatsPage::debug(rest));
+        } else if let Some(rest) = what.strip_prefix("save-backups") {
+            self.debug_open_saves(st, rest, id);
         } else if what == "edit-video" {
             self.actions.push(Action::EditVideo(id));
         } else if let Some(rest) = what.strip_prefix("add-videos") {
@@ -478,6 +482,11 @@ impl DesktopUi {
             }
             d.ach = settings::AchPage::debug(rest);
             self.dlg.settings = Some(d);
+        } else if let Some(rest) = what.strip_prefix("settings-save-backups") {
+            // settings-save-backups[-advanced]: Settings → Save backups (its Advanced fold open).
+            let mut d = settings::SettingsDlg::new(settings::Tab::SaveBackups);
+            d.saves.open_advanced = rest == "-advanced";
+            self.dlg.settings = Some(d);
         } else if what == "settings-missing" {
             // Settings → Libraries → Missing games.
             let mut d = settings::SettingsDlg::new(settings::Tab::Library);
@@ -487,6 +496,17 @@ impl DesktopUi {
             return false;
         }
         true
+    }
+
+    /// save-backups[-confirm][:<game name>]: the Save backups dialog of the game with that name
+    /// (else the selected one).
+    fn debug_open_saves(&mut self, st: &mut AppState, rest: &str, id: GameId) {
+        let (flags, name) = rest.split_once(':').unwrap_or((rest, ""));
+        let named = st.library.games.iter().find(|g| g.display_name().eq_ignore_ascii_case(name)).map(|g| g.id);
+        self.dlg.saves = saves_ui::SavesDlg::open(st, named.unwrap_or(id));
+        if let Some(d) = &mut self.dlg.saves {
+            d.debug_confirm = flags == "-confirm";
+        }
     }
 
     /// Artwork: pencil, viewer…, art…, bulkart[-run].

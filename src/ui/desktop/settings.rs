@@ -1,5 +1,5 @@
 //! Settings dialog (General, Games, Libraries, Emulation, Appearance, Display, Controller,
-//! Metadata, Achievements). The
+//! Metadata, Achievements, Save backups). The
 //! Emulation page lives in `emulation_ui.rs`. Edits `st.config` in place
 //! and saves (debounced) through `st.save_config()`.
 
@@ -18,6 +18,7 @@ mod display;
 mod games;
 mod general;
 mod metadata;
+mod saves;
 mod sidebar;
 mod theme_options;
 mod your_choices;
@@ -37,10 +38,11 @@ pub(crate) enum Tab {
     Controller,
     Metadata,
     Achievements,
+    SaveBackups,
 }
 
 impl Tab {
-    const ALL: [Tab; 9] = [
+    const ALL: [Tab; 10] = [
         Tab::General,
         Tab::Games,
         Tab::Library,
@@ -50,6 +52,7 @@ impl Tab {
         Tab::Controller,
         Tab::Metadata,
         Tab::Achievements,
+        Tab::SaveBackups,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -62,6 +65,7 @@ impl Tab {
             Tab::Controller => "Controller",
             Tab::Metadata => "Metadata",
             Tab::Achievements => "Achievements",
+            Tab::SaveBackups => "Save backups",
         }
     }
 }
@@ -103,6 +107,8 @@ pub(crate) struct SettingsDlg {
     pub(super) emu: super::emulation_ui::EmuPage,
     /// Achievements page state.
     pub(super) ach: achievements::AchPage,
+    /// Save backups page state.
+    pub(super) saves: saves::SavesPage,
     /// Appearance: scroll to the Sidebar block once (opened from the sidebar's right-click menu).
     pub(super) to_sidebar: bool,
 }
@@ -129,6 +135,7 @@ impl SettingsDlg {
             scan_changed: false,
             emu: Default::default(),
             ach: Default::default(),
+            saves: Default::default(),
             to_sidebar: false,
         }
     }
@@ -197,6 +204,7 @@ impl DesktopUi {
                                 Tab::Controller => controller::page(ui, st, d, &pal),
                                 Tab::Metadata => metadata::page(ui, st, d, &pal),
                                 Tab::Achievements => achievements::page(ui, st, d, &pal),
+                                Tab::SaveBackups => saves::page(ui, st, d, &pal),
                             };
                         });
                 });
@@ -231,6 +239,15 @@ impl DesktopUi {
         }
         open
     }
+}
+
+/// A switch in a settings card: title, a sub-line, the switch at the right.
+fn switch_row(ui: &mut Ui, title: &str, sub: &str, on: &mut bool, pal: &Pal) -> bool {
+    let mut changed = false;
+    super::emulation_ui::row(ui, pal, title, &[(sub.to_string(), pal.dim)], |ui| {
+        changed = crate::ui::widgets::toggle_switch(ui, on, 20.0, pal.accent).changed();
+    });
+    changed
 }
 
 fn heading(ui: &mut Ui, text: &str, pal: &Pal) {

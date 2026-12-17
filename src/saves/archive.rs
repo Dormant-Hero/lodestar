@@ -1,0 +1,635 @@
+//! One backup = one zip: the files under `files/<root>/<relative path>` and an index,
+//! `lodestar-backup.json`, with the game, when and why it was made, the save folders, and every
+//! file's size, time, mode and SHA-256.
+//!
+//! Writing never touches the game's files: each is opened read-only without following a link,
+//! and read once while it is hashed and compressed. A file that changes while it is read fails
+//! the backup ([`Error::Changing`]). The zip is written as `<name>.part`, flushed to disk, read
+//! back and checked against the hashes, and only then renamed to its name, so a half-written or
+//! damaged backup never looks like a backup (a crash leaves only a `.part`).
+//!
+//! Reading never uses an entry's name as a path: restore takes the index's relative paths, which
+//! must be plain (`plain_rel`), and checks every byte against the index's hash.
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::{Read, Seek, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Component, Path, PathBuf};
+
+pub const INDEX_NAME: &str = "lodestar-backup.json";
+/// The index's format. A newer one is listed but never restored by this version.
+pub const FORMAT: u32 = 1;
+/// The largest index read (a backup of 50 000 files is a few MB).
+const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Why a backup was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    /// When the game closed.
+    AfterPlay,
+    /// Back up saves now (a game, a category or everything).
+    #[default]
+    Manual,
+    /// The saves that were there when a backup was restored (the restore's undo).
+    BeforeRestore,
+    /// A kind from a newer Lodestar.
+    #[serde(other)]
+    Other,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::AfterPlay => "After playing",
+            Kind::Manual => "Backed up by you",
+            Kind::BeforeRestore => "Before a restore",
+            Kind::Other => "Backup",
+        }
+    }
+}
+
+/// The game a backup belongs to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GameRef {
+    /// `Source::key()`.
+    pub source: String,
+    pub source_id: String,
+    pub name: String,
+}
+
+impl GameRef {
+    /// `<source>-<source id>`: the folder's key (names change, this doesn't).
+    pub fn key(&self) -> String {
+        format!("{}-{}", self.source, self.source_id)
+    }
+}
+
+/// A save folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RootRec {
+    /// The folder as found (no links in it).
+    pub path: String,
+    /// The same with the parts that differ between computers named (`<home>/…`,
+    /// `<prefix>/drive_c/…`, `<base>/…`), for restoring on another computer later.
+    #[serde(default)]
+    pub portable: String,
+}
+
+/// A file in the backup.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRec {
+    /// Index into `roots`.
+    pub root: usize,
+    /// Relative to its root, `/`-separated.
+    pub rel: String,
+    pub size: u64,
+    /// Unix seconds and nanoseconds of its last change.
+    pub mtime: i64,
+    #[serde(default)]
+    pub mtime_nsec: u32,
+    /// Permission bits.
+    pub mode: u32,
+    /// Lower-case hex.
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Index {
+    pub format: u32,
+    pub game: GameRef,
+    /// Unix seconds.
+    pub created: i64,
+    pub kind: Kind,
+    /// The Lodestar version that made it.
+    #[serde(default)]
+    pub lodestar: String,
+    pub roots: Vec<RootRec>,
+    pub files: Vec<FileRec>,
+    /// Links, special files and unreadable names that were left out.
+    #[serde(default)]
+    pub skipped: Vec<String>,
+}
+
+impl Index {
+    pub fn bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.size).sum()
+    }
+
+    /// Same folders and the same files with the same contents.
+    pub fn same_saves(&self, other: &Index) -> bool {
+        let set = |i: &Index| {
+            let mut v: Vec<(String, String, String)> = i
+                .files
+                .iter()
+                .map(|f| {
+                    let root = i.roots.get(f.root).map(|r| r.path.clone()).unwrap_or_default();
+                    (root, f.rel.clone(), f.sha256.clone())
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        let roots = |i: &Index| {
+            let mut v: Vec<String> = i.roots.iter().map(|r| r.path.clone()).collect();
+            v.sort();
+            v
+        };
+        roots(self) == roots(other) && set(self) == set(other)
+    }
+
+    /// The destination of a file: its root joined with its (checked) relative path.
+    pub fn dest(&self, f: &FileRec) -> Option<PathBuf> {
+        Some(Path::new(&self.roots.get(f.root)?.path).join(plain_rel(&f.rel)?))
+    }
+}
+
+/// The zip entry of a file.
+pub fn entry_name(f: &FileRec) -> String {
+    format!("files/{}/{}", f.root, f.rel)
+}
+
+/// A relative path made only of plain names (no `..`, `.`, root, empty or NUL parts).
+pub fn plain_rel(rel: &str) -> Option<PathBuf> {
+    if rel.is_empty() || rel.contains('\0') || rel.starts_with('/') {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for part in rel.split('/') {
+        if part.is_empty() {
+            return None;
+        }
+        let mut c = Path::new(part).components();
+        match (c.next(), c.next()) {
+            (Some(Component::Normal(n)), None) => out.push(n),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+#[derive(Debug)]
+pub enum Error {
+    /// A save file changed while it was read (the game is writing it).
+    Changing(PathBuf),
+    /// A save file couldn't be read.
+    Read(PathBuf, std::io::Error),
+    /// The backup couldn't be written (full drive, no permission …).
+    Write(std::io::Error),
+    /// The written backup didn't read back the same.
+    Damaged(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Changing(p) => write!(f, "{} changed while it was copied (is the game still running?)", p.display()),
+            Error::Read(p, e) => write!(f, "couldn't read {}: {e}", p.display()),
+            Error::Write(e) if e.raw_os_error() == Some(libc::ENOSPC) => {
+                write!(f, "the backup folder's drive is full")
+            }
+            Error::Write(e) => write!(f, "couldn't write the backup: {e}"),
+            Error::Damaged(why) => write!(f, "the backup didn't read back correctly ({why})"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+fn zerr(e: zip::result::ZipError) -> Error {
+    match e {
+        zip::result::ZipError::Io(io) => Error::Write(io),
+        other => Error::Write(std::io::Error::other(other.to_string())),
+    }
+}
+
+/// A save folder to back up and its files (relative to it).
+pub struct RootIn {
+    pub path: PathBuf,
+    pub portable: String,
+    pub files: Vec<PathBuf>,
+}
+
+/// What a backup is of, before it is written.
+pub struct Plan {
+    pub game: GameRef,
+    pub kind: Kind,
+    pub created: i64,
+    pub roots: Vec<RootIn>,
+    pub skipped: Vec<String>,
+}
+
+/// `<dest>.part`: the name a backup has until it is complete and checked.
+pub fn part_path(dest: &Path) -> PathBuf {
+    let mut s = dest.as_os_str().to_owned();
+    s.push(".part");
+    PathBuf::from(s)
+}
+
+/// Write `plan` as the zip `dest` (see the module notes). `dest` must not exist. On any
+/// failure nothing is left behind.
+pub fn write(dest: &Path, plan: &Plan) -> Result<Index, Error> {
+    write_with(dest, plan, |f| f)
+}
+
+/// [`write`] with the file wrapped (tests put a writer that fails part-way, like a full drive).
+pub fn write_with<W: Write + Seek>(
+    dest: &Path,
+    plan: &Plan,
+    wrap: impl FnOnce(std::fs::File) -> W,
+) -> Result<Index, Error> {
+    let part = part_path(dest);
+    if let Some(dir) = dest.parent() {
+        std::fs::create_dir_all(dir).map_err(Error::Write)?;
+    }
+    if dest.exists() {
+        return Err(Error::Write(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a backup of that name")));
+    }
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(Error::Write)?;
+    let done = (|| {
+        let index = write_zip(wrap(file), plan)?;
+        // On disk (fsync through any descriptor flushes the file), then read back before it
+        // gets its name.
+        std::fs::File::open(&part).and_then(|f| f.sync_all()).map_err(Error::Write)?;
+        let back = verify(&part).map_err(|e| Error::Damaged(e.to_string()))?;
+        if back != index {
+            return Err(Error::Damaged("its index differs".into()));
+        }
+        std::fs::rename(&part, dest).map_err(Error::Write)?;
+        sync_dir(dest.parent());
+        Ok(index)
+    })();
+    if done.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    done
+}
+
+fn write_zip<W: Write + Seek>(w: W, plan: &Plan) -> Result<Index, Error> {
+    let mut zip = zip::ZipWriter::new(w);
+    let mut index = Index {
+        format: FORMAT,
+        game: plan.game.clone(),
+        created: plan.created,
+        kind: plan.kind,
+        lodestar: env!("CARGO_PKG_VERSION").to_string(),
+        roots: vec![],
+        files: vec![],
+        skipped: plan.skipped.clone(),
+    };
+    for (ri, root) in plan.roots.iter().enumerate() {
+        index.roots.push(RootRec { path: root.path.to_string_lossy().into_owned(), portable: root.portable.clone() });
+        if root.path.to_str().is_none() {
+            index.skipped.push(format!("{} (a folder name Lodestar can't store)", root.path.display()));
+            continue;
+        }
+        for rel in &root.files {
+            let src = root.path.join(rel);
+            let Some(rel_s) = rel.to_str().filter(|s| plain_rel(s).is_some()) else {
+                index.skipped.push(format!("{} (a file name Lodestar can't store)", src.display()));
+                continue;
+            };
+            let rec = add_file(&mut zip, ri, rel_s, &src)?;
+            index.files.push(rec);
+        }
+    }
+    let json = serde_json::to_vec_pretty(&index).map_err(|e| Error::Write(std::io::Error::other(e)))?;
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file(INDEX_NAME, opts).map_err(zerr)?;
+    zip.write_all(&json).map_err(Error::Write)?;
+    let mut w = zip.finish().map_err(zerr)?;
+    w.flush().map_err(Error::Write)?;
+    Ok(index)
+}
+
+/// Open a save file for reading only, never through a link.
+pub fn open_nofollow(p: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NOCTTY | libc::O_NONBLOCK).open(p)
+}
+
+fn add_file<W: Write + Seek>(
+    zip: &mut zip::ZipWriter<W>,
+    root: usize,
+    rel: &str,
+    src: &Path,
+) -> Result<FileRec, Error> {
+    let mut f = open_nofollow(src).map_err(|e| Error::Read(src.to_path_buf(), e))?;
+    let before = f.metadata().map_err(|e| Error::Read(src.to_path_buf(), e))?;
+    if !before.file_type().is_file() {
+        return Err(Error::Read(src.to_path_buf(), std::io::Error::other("not a plain file")));
+    }
+    let mut rec = FileRec {
+        root,
+        rel: rel.to_string(),
+        size: before.len(),
+        mtime: before.mtime(),
+        mtime_nsec: before.mtime_nsec() as u32,
+        mode: before.mode() & 0o7777,
+        sha256: String::new(),
+    };
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .large_file(before.len() >= u32::MAX as u64 / 2)
+        .unix_permissions(rec.mode);
+    zip.start_file(entry_name(&rec), opts).map_err(zerr)?;
+    let mut hash = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut read = 0u64;
+    loop {
+        let n = match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(Error::Read(src.to_path_buf(), e)),
+        };
+        hash.update(&buf[..n]);
+        zip.write_all(&buf[..n]).map_err(Error::Write)?;
+        read += n as u64;
+    }
+    let after = f.metadata().map_err(|e| Error::Read(src.to_path_buf(), e))?;
+    if read != before.len()
+        || after.len() != before.len()
+        || after.mtime() != before.mtime()
+        || after.mtime_nsec() != before.mtime_nsec()
+    {
+        return Err(Error::Changing(src.to_path_buf()));
+    }
+    rec.sha256 = hex(&hash.finalize());
+    Ok(rec)
+}
+
+/// A file's SHA-256 (lower-case hex), never through a link; None when it can't be read.
+pub fn sha_file(p: &Path) -> Option<String> {
+    let mut f = open_nofollow(p).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        match f.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => h.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
+    }
+    Some(hex(&h.finalize()))
+}
+
+impl Plan {
+    /// Whether the files this plan would store hold, as they are now, the same saves as `idx`
+    /// (the same folders, files and contents). Read and hashed, nothing written; a file that
+    /// can't be read counts as a change (writing the backup then says why).
+    pub fn same_as(&self, idx: &Index) -> bool {
+        let mut roots: Vec<String> = self.roots.iter().map(|r| r.path.to_string_lossy().into_owned()).collect();
+        let mut theirs: Vec<String> = idx.roots.iter().map(|r| r.path.clone()).collect();
+        roots.sort();
+        theirs.sort();
+        if roots != theirs {
+            return false;
+        }
+        // The files `write_zip` would store: plain names only.
+        let files: Vec<(&str, &str, PathBuf)> = self
+            .roots
+            .iter()
+            .filter_map(|r| r.path.to_str().map(|root| (r, root)))
+            .flat_map(|(r, root)| {
+                r.files.iter().filter_map(move |f| {
+                    let rel = f.to_str().filter(|s| plain_rel(s).is_some())?;
+                    Some((root, rel, r.path.join(f)))
+                })
+            })
+            .collect();
+        if files.len() != idx.files.len() {
+            return false;
+        }
+        let mut want: Vec<(&str, &str, &str)> = idx
+            .files
+            .iter()
+            .map(|f| (idx.roots.get(f.root).map_or("", |r| r.path.as_str()), f.rel.as_str(), f.sha256.as_str()))
+            .collect();
+        want.sort();
+        let mut have = vec![];
+        for (root, rel, path) in &files {
+            let Some(sha) = sha_file(path) else { return false };
+            have.push((*root, *rel, sha));
+        }
+        have.sort();
+        have.iter().map(|(a, b, c)| (*a, *b, c.as_str())).eq(want.iter().copied())
+    }
+}
+
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// fsync a folder, so a rename in it is on disk (best effort).
+pub fn sync_dir(dir: Option<&Path>) {
+    if let Some(d) = dir
+        && let Ok(f) = std::fs::File::open(d)
+    {
+        let _ = f.sync_all();
+    }
+}
+
+/// An opened backup.
+pub struct Reader {
+    zip: zip::ZipArchive<std::fs::File>,
+}
+
+impl Reader {
+    pub fn open(path: &Path) -> std::io::Result<Reader> {
+        let f = std::fs::File::open(path)?;
+        let zip = zip::ZipArchive::new(f).map_err(|e| std::io::Error::other(e.to_string()))?;
+        Ok(Reader { zip })
+    }
+
+    pub fn index(&mut self) -> std::io::Result<Index> {
+        let e = self.zip.by_name(INDEX_NAME).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let mut bytes = vec![];
+        e.take(MAX_INDEX_BYTES).read_to_end(&mut bytes)?;
+        serde_json::from_slice(&bytes).map_err(|e| std::io::Error::other(e.to_string()))
+    }
+
+    /// Stream one file of the backup into `out`, checking its size and SHA-256 against `rec`.
+    pub fn extract(&mut self, rec: &FileRec, out: &mut dyn Write) -> std::io::Result<()> {
+        let mut e = self.zip.by_name(&entry_name(rec)).map_err(|e| std::io::Error::other(e.to_string()))?;
+        let mut hash = Sha256::new();
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut n_total = 0u64;
+        loop {
+            let n = match e.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(err),
+            };
+            n_total += n as u64;
+            if n_total > rec.size {
+                return Err(std::io::Error::other(format!("{} is longer than recorded", rec.rel)));
+            }
+            hash.update(&buf[..n]);
+            out.write_all(&buf[..n])?;
+        }
+        if n_total != rec.size || hex(&hash.finalize()) != rec.sha256 {
+            return Err(std::io::Error::other(format!("{} doesn't match its checksum", rec.rel)));
+        }
+        Ok(())
+    }
+}
+
+/// Read a backup's index.
+pub fn read_index(path: &Path) -> std::io::Result<Index> {
+    Reader::open(path)?.index()
+}
+
+/// Read every file of a backup and check it against the index (nothing is written).
+pub fn verify(path: &Path) -> std::io::Result<Index> {
+    let mut r = Reader::open(path)?;
+    let index = r.index()?;
+    for f in &index.files {
+        if plain_rel(&f.rel).is_none() || f.root >= index.roots.len() {
+            return Err(std::io::Error::other(format!("{} isn't a plain path", f.rel)));
+        }
+        r.extract(f, &mut std::io::sink())?;
+    }
+    Ok(index)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::fs;
+
+    pub fn game() -> GameRef {
+        GameRef { source: "steam".into(), source_id: "1145360".into(), name: "Made-up Game".into() }
+    }
+
+    pub fn plan_of(root: &Path, files: &[&str]) -> Plan {
+        Plan {
+            game: game(),
+            kind: Kind::Manual,
+            created: 1_766_000_000,
+            roots: vec![RootIn {
+                path: root.to_path_buf(),
+                portable: "<home>/saves".into(),
+                files: files.iter().map(PathBuf::from).collect(),
+            }],
+            skipped: vec![],
+        }
+    }
+
+    #[test]
+    fn writes_reads_and_verifies() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("a.sav"), b"slot one").unwrap();
+        fs::write(root.join("sub/b.sav"), vec![7u8; 300_000]).unwrap();
+        let before = fs::read(root.join("a.sav")).unwrap();
+        let dest = t.path().join("out/2026.zip");
+        let idx = write(&dest, &plan_of(&root, &["a.sav", "sub/b.sav"])).unwrap();
+        assert!(dest.is_file());
+        assert!(!part_path(&dest).exists());
+        assert_eq!(idx.files.len(), 2);
+        assert_eq!(idx.bytes(), 8 + 300_000);
+        assert_eq!(verify(&dest).unwrap(), idx);
+        let mut r = Reader::open(&dest).unwrap();
+        let mut out = vec![];
+        r.extract(&idx.files[0], &mut out).unwrap();
+        assert_eq!(out, b"slot one");
+        // The game's files are as they were.
+        assert_eq!(fs::read(root.join("a.sav")).unwrap(), before);
+        assert!(idx.same_saves(&verify(&dest).unwrap()));
+    }
+
+    #[test]
+    fn a_failing_write_leaves_nothing_behind() {
+        struct Full {
+            f: fs::File,
+            left: usize,
+        }
+        impl Write for Full {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                if self.left < b.len() {
+                    return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+                }
+                self.left -= b.len();
+                self.f.write(b)
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.f.flush()
+            }
+        }
+        impl Seek for Full {
+            fn seek(&mut self, p: std::io::SeekFrom) -> std::io::Result<u64> {
+                self.f.seek(p)
+            }
+        }
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        // Bytes that don't compress.
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let noise: Vec<u8> = (0..2_000_000)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x as u8
+            })
+            .collect();
+        fs::write(root.join("big.sav"), noise).unwrap();
+        let dest = t.path().join("out/x.zip");
+        let e = write_with(&dest, &plan_of(&root, &["big.sav"]), |f| Full { f, left: 10_000 }).unwrap_err();
+        assert!(e.to_string().contains("full"), "{e}");
+        assert!(!dest.exists() && !part_path(&dest).exists());
+        assert!(root.join("big.sav").is_file());
+    }
+
+    #[test]
+    fn links_are_refused_not_followed() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(t.path().join("elsewhere"), b"x").unwrap();
+        std::os::unix::fs::symlink(t.path().join("elsewhere"), root.join("l.sav")).unwrap();
+        let dest = t.path().join("o.zip");
+        assert!(matches!(write(&dest, &plan_of(&root, &["l.sav"])), Err(Error::Read(..))));
+        assert!(!dest.exists() && !part_path(&dest).exists());
+    }
+
+    #[test]
+    fn a_damaged_backup_fails_its_check() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.sav"), b"slot one, a longer text that deflates ok").unwrap();
+        let dest = t.path().join("o.zip");
+        let mut idx = write(&dest, &plan_of(&root, &["a.sav"])).unwrap();
+        // A wrong checksum in a copy of the index.
+        idx.files[0].sha256 = "00".repeat(32);
+        let mut r = Reader::open(&dest).unwrap();
+        assert!(r.extract(&idx.files[0], &mut std::io::sink()).is_err());
+        // Bytes flipped in the file on disk.
+        let mut bytes = fs::read(&dest).unwrap();
+        let at = bytes.windows(4).position(|w| w == b"PK\x03\x04").unwrap() + 60;
+        bytes[at] ^= 0xff;
+        fs::write(&dest, &bytes).unwrap();
+        assert!(verify(&dest).is_err());
+    }
+
+    #[test]
+    fn only_plain_relative_paths() {
+        assert_eq!(plain_rel("a/b.sav"), Some(PathBuf::from("a/b.sav")));
+        for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a/.", "a\0b"] {
+            assert_eq!(plain_rel(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn unknown_kinds_still_read() {
+        let k: Kind = serde_json::from_str("\"changed-files\"").unwrap();
+        assert_eq!(k, Kind::Other);
+        assert_eq!(serde_json::to_string(&Kind::BeforeRestore).unwrap(), "\"before-restore\"");
+    }
+}

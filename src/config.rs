@@ -545,6 +545,9 @@ pub struct Config {
     pub romm: RommConfig,
     /// Achievements on game pages (Settings → Achievements).
     pub achievements: AchievementsConfig,
+    /// Save backups (Settings → Save backups; off until switched on).
+    #[serde(skip_serializing_if = "crate::saves::SavesConfig::is_default")]
+    pub save_backups: crate::saves::SavesConfig,
     /// Ask GitHub once a day whether a newer Lodestar is out (Settings → General → Updates).
     pub check_updates: bool,
     /// The release the user chose to skip ("Skip this version"): automatic checks don't announce
@@ -935,6 +938,7 @@ impl Default for Config {
             emulation: EmulationConfig::default(),
             romm: RommConfig::default(),
             achievements: AchievementsConfig::default(),
+            save_backups: Default::default(),
             check_updates: true,
             skipped_update: None,
             welcome_pending: false,

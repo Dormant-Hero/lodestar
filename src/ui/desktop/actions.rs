@@ -64,6 +64,10 @@ pub(crate) enum Action {
     AddonItem(crate::addons::actions::MenuItem),
     CreateShortcut(GameId),
     CalcSize(GameId),
+    /// Right-click → Save backups…: the game's save folders and backups.
+    SaveBackups(GameId),
+    /// A sidebar entry's right-click → Back up saves of these games.
+    BackUpSaves(Vec<GameId>),
     Settings(settings::Tab),
     /// The Add-ons window on a page.
     Addons(addons::Section),
@@ -296,6 +300,8 @@ impl DesktopUi {
             Action::AddonItem(item) => st.run_addon_action(item),
             Action::CreateShortcut(id) => st.create_desktop_shortcut(id),
             Action::CalcSize(id) => st.calc_install_size(id),
+            Action::SaveBackups(id) => self.dlg.saves = saves_ui::SavesDlg::open(st, id),
+            Action::BackUpSaves(ids) => st.back_up_saves(&ids),
             Action::HideSidebarSection(key) => {
                 st.config.desktop.sidebar.set_section(key, false);
                 self.forget_hidden_picks(&st.config.desktop.sidebar);

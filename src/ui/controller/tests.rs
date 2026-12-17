@@ -1697,3 +1697,167 @@ fn screen_settings_in_controller_general() {
     ui.menu_act(&mut st, Act::Setting(Setting::IdentifyScreens), 0.0);
     assert_eq!(st.screens.identify.as_ref().map(|i| i.screens.len()), Some(2));
 }
+
+fn saves_setup() -> (tempfile::TempDir, AppState, ControllerUi) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut emu = g(3, "Charlie");
+    emu.source = Source::Emulator;
+    st.library.replace(vec![g(1, "Alpha"), g(2, "Bravo"), emu]);
+    let mut ui = ControllerUi::new();
+    ui.refresh_collections(&st.library);
+    (dir, st, ui)
+}
+
+fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backup {
+    crate::saves::store::Backup {
+        path: path.into(),
+        game: Default::default(),
+        created,
+        kind: crate::saves::archive::Kind::AfterPlay,
+        size: 12 * 1024 * 1024,
+        files: 3,
+        saves_bytes: 0,
+        newer,
+    }
+}
+
+/// Save backups are off until switched on: no game menu line, no Library line, only the switch.
+#[test]
+fn save_backups_show_nothing_until_switched_on() {
+    let (_d, mut st, mut ui) = saves_setup();
+    let has = |items: Vec<Item>, label: &str| items.iter().any(|i| i.label == label);
+    assert!(!has(ui.game_option_items(&st, 1), "Save backups"));
+    ui.open(&st.library);
+    assert!(!ui.library_items(&st).iter().any(|i| i.act == Some(Act::BackUpCategorySaves)));
+    let general = labels_of(&ControllerUi::settings_items(&st, 0));
+    assert!(general.iter().any(|l| l == "Back up game saves"));
+    assert!(!general.iter().any(|l| l == "Back up saves after playing" || l == "Back up all saves now"), "{general:?}");
+    // Switched on (the switch's own step; `saves_switched` would also check the list online).
+    settings::apply(&mut st.config, menu::Setting::SaveBackups);
+    assert!(st.config.save_backups.enabled);
+    let general = labels_of(&ControllerUi::settings_items(&st, 0));
+    for l in ["Back up game saves", "Back up saves after playing", "Back up all saves now"] {
+        assert!(general.iter().any(|g| g == l), "{l}: {general:?}");
+    }
+    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").expect("the line");
+    assert_eq!((line.value.as_deref(), line.act), (Some(""), Some(Act::SaveBackupsMenu(1))), "none yet");
+    // The count comes from the backup thread's last count, never from the folder on the spot.
+    let key = st.library.get(1).map(|g| format!("{}-{}", g.source.key(), g.source_id)).unwrap();
+    let mut totals = crate::saves::worker::Totals::default();
+    totals.per_game.insert(key, (3, 1_800_000_000));
+    st.saves.totals = Some(totals);
+    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").unwrap();
+    let want = format!("3 · {}", crate::saves::store::day_label(1_800_000_000));
+    assert_eq!(line.value.as_deref(), Some(want.as_str()));
+    assert!(!has(ui.game_option_items(&st, 3), "Save backups"), "an emulated game: not yet");
+    let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
+    assert_eq!(cat.label, "Back up saves");
+    // After playing is a switch, saved.
+    ui.open_settings(&st, 0.0);
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);
+    assert!(!crate::config::Config::load(&st.paths).save_backups.after_play);
+}
+
+impl ControllerUi {
+    /// Tests: the Games screen on the "All" collection.
+    fn open(&mut self, lib: &Library) {
+        let i = self.colls.iter().position(|c| c.collection.kind == CollectionKind::All).unwrap();
+        self.coll_sel = i;
+        self.enter_collection(lib, i, 0.0);
+    }
+}
+
+/// The Library menu backs up the category the player is in: its games.
+#[test]
+fn the_category_line_backs_up_the_category_on_screen() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    ui.open(&st.library);
+    let (name, mut ids) = ui.saves_category(&st).unwrap();
+    ids.sort();
+    assert_eq!(ids, [1, 2, 3], "{name}: its games (the emulated one is left out when backing up)");
+    let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).unwrap();
+    assert_eq!(cat.value, Some(name));
+}
+
+/// The game's Save backups menu: "Looking…" until the backup thread answers, then the backups
+/// newest first; A on one asks first, with Cancel selected; B closes the view.
+#[test]
+fn restoring_a_backup_asks_first() {
+    use crate::saves::worker::View;
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    st.saves.view = Some((1, None));
+    ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", ControllerUi::save_backup_items(&st, 1), 0.0));
+    let items = ControllerUi::save_backup_items(&st, 1);
+    assert_eq!(labels_of(&items), ["Back up saves now", "Backups"]);
+    assert_eq!(items[1].value.as_deref(), Some("Looking…"));
+    let view = View {
+        backups: vec![a_backup("/b/new.zip", 1_800_000_000, false), a_backup("/b/newer-format.zip", 1, true)],
+        known: true,
+        steam_cloud: true,
+        ..Default::default()
+    };
+    st.saves.view = Some((1, Some(view)));
+    ui.refresh_saves(&st);
+    let m = ui.menus.last().unwrap();
+    let when = crate::saves::store::when_label(1_800_000_000);
+    let row = m.items.iter().find(|i| i.label == when).expect("the backup");
+    assert_eq!(row.value.as_deref(), Some("12 MB · After playing"));
+    assert_eq!(row.act, Some(Act::AskRestoreSaves(1, "/b/new.zip".into())));
+    let newer = m.items.iter().find(|i| i.value.as_deref() == Some("Made by a newer Lodestar")).unwrap();
+    assert_eq!(newer.act, None, "shown, not restorable");
+    assert!(m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::STEAM_CLOUD_NOTE)));
+    ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/new.zip".into()), 0.0);
+    let c = ui.menus.last().unwrap();
+    assert_eq!(c.kind, MenuKind::RestoreSaves(1));
+    assert!(c.centred);
+    assert_eq!(c.title, format!("Restore the backup from {}?", crate::saves::store::when_in_text(1_800_000_000)));
+    assert!(c.items[0].value.as_deref().unwrap().starts_with(crate::saves::RESTORE_NOTE));
+    assert_eq!(c.selected_act(), Some(&Act::CloseMenu), "a double press doesn't restore");
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::SaveBackups(1)), "Cancel: back");
+    assert!(st.saves.restoring.is_none());
+    ui.menu_nav(&mut st, Nav::Back, 0.0);
+    assert!(ui.menus.is_empty());
+    assert!(st.saves.view.is_none(), "closing the menu closes the view");
+}
+
+/// While a game runs a restore is refused with the reason, and the menu says why first.
+#[test]
+fn restoring_is_refused_while_a_game_runs() {
+    use crate::saves::worker::View;
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    st.saves.view = Some((1, Some(View { backups: vec![a_backup("/b/x.zip", 5, false)], ..Default::default() })));
+    st.launcher.pretend_running(2);
+    let items = ControllerUi::save_backup_items(&st, 1);
+    assert_eq!(items[0].label, "Close the game first");
+    assert!(items[0].value.as_deref().unwrap().contains("Bravo"), "{:?}", items[0].value);
+    ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", items, 0.0));
+    ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/x.zip".into()), 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::SaveBackups(1)), "no question");
+    assert!(st.saves.restoring.is_none());
+    assert!(matches!(&st.saves.restored, Some((1, Err(why))) if why.contains("Close")), "{:?}", st.saves.restored);
+    let m = ui.menus.last().unwrap();
+    assert!(m.items.iter().any(|i| i.label == "Not restored"), "the menu says so too");
+    // The confirm's Restore, should a game start meanwhile: refused the same way.
+    st.saves.restored = None;
+    ui.menu_act(&mut st, Act::RestoreSaves(1, "/b/x.zip".into()), 0.0);
+    assert!(st.saves.restoring.is_none() && matches!(&st.saves.restored, Some((1, Err(_)))));
+}
+
+/// A game the list doesn't know, with no folders of the player's: said, with the way on (no dead
+/// end in controller mode).
+#[test]
+fn an_unknown_game_points_to_desktop_mode() {
+    use crate::saves::worker::View;
+    let (_d, mut st, _ui) = saves_setup();
+    st.saves.view = Some((1, Some(View::default())));
+    let items = ControllerUi::save_backup_items(&st, 1);
+    let note = items.iter().find(|i| i.label == "Where are its saves?").unwrap();
+    assert!(note.value.as_deref().unwrap().starts_with("Lodestar doesn't know where this game keeps its saves."));
+    assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
+    assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));
+}

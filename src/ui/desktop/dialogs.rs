@@ -60,6 +60,8 @@ pub(crate) struct Dialogs {
     pub viewer: Option<super::viewer::ViewerDlg>,
     /// The theme creator (theme_creator.rs).
     pub creator: Option<super::theme_creator::CreatorDlg>,
+    /// A game's Save backups (saves_ui.rs).
+    pub saves: Option<super::saves_ui::SavesDlg>,
 }
 
 impl Dialogs {
@@ -87,6 +89,7 @@ impl Dialogs {
             || self.exclude_like.is_some()
             || self.bulk_opts.is_some()
             || self.viewer.is_some()
+            || self.saves.is_some()
     }
 }
 
@@ -456,6 +459,7 @@ impl DesktopUi {
         }
         self.cleanup_dialogs(ctx, st);
         self.missing_dialog(ctx, st);
+        self.saves_dialog(ctx, st);
         if let Some(id) = self.dlg.remove
             && !remove_dialog(ctx, st, id, &pal, &fam)
         {

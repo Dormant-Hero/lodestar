@@ -124,6 +124,7 @@ it. Their content belongs to them and their contributors.
 | Wikipedia | game descriptions (text under CC BY-SA 4.0) | https://www.wikipedia.org |
 | GameTDB | covers for Wii / GameCube / DS / 3DS games | https://www.gametdb.com |
 | RomM | games on your own RomM server | https://romm.app |
+| Ludusavi Manifest (GitHub) | where games keep their saves, for save backups (MIT, by mtkennerly; compiled from PCGamingWiki, whose content is CC BY-NC-SA 3.0) | https://github.com/mtkennerly/ludusavi-manifest |
 
 Game names, console names, store names and logos are trademarks of their owners. Lodestar is
 not affiliated with or endorsed by any of them.

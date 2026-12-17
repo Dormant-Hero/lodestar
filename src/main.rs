@@ -43,6 +43,8 @@ mod procfs;
 mod romm;
 mod romm_app;
 mod running_app;
+mod saves;
+mod saves_app;
 mod scan;
 mod screens;
 mod screens_app;
