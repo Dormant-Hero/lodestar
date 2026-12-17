@@ -331,24 +331,66 @@ fn sfnt(mut tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
     out
 }
 
-/// Titillium Web's glyphs made `n` triangles whose hinting program jumps back to its start
-/// until the hinting interpreter's limit stops it: about a million instructions a glyph, and
-/// no glyph fails.
-fn slow_to_hint(n: u16) -> Vec<u8> {
+/// A TrueType font of `glyphs`, with Titillium Web's metrics and character map and with
+/// `hinting_functions`.
+fn truetype(glyphs: &[Vec<u8>]) -> Vec<u8> {
     let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
     let copy = |tag: &[u8; 4]| {
         let (at, len) = table(titillium, tag);
         titillium[at..at + len].to_vec()
     };
-    // Function 0: a run of SVTCA[y] (moves nothing) and a jump back to its start.
+    let n = glyphs.len() as u16;
+    let mut head = copy(b"head");
+    head[50..52].copy_from_slice(&1u16.to_be_bytes());
+    let mut hhea = copy(b"hhea");
+    hhea[34..36].copy_from_slice(&n.to_be_bytes());
+    let mut maxp = vec![];
+    for word in [1, 0, n, 3, 1, 0, 0, 2, 16, 64, 64, 0, 512, CALL_TO_HINT[0].len() as u16, 0, 0] {
+        maxp.extend(word.to_be_bytes());
+    }
+    let mut glyf = vec![];
+    let mut loca = vec![];
+    for glyph in glyphs {
+        loca.extend((glyf.len() as u32).to_be_bytes());
+        glyf.extend(glyph);
+        glyf.resize(glyf.len().next_multiple_of(4), 0);
+    }
+    loca.extend((glyf.len() as u32).to_be_bytes());
+    sfnt(vec![
+        (*b"cmap", copy(b"cmap")),
+        (*b"fpgm", hinting_functions()),
+        (*b"glyf", glyf),
+        (*b"head", head),
+        (*b"hhea", hhea),
+        (*b"hmtx", [600u16.to_be_bytes(), [0, 0]].concat().repeat(n.into())),
+        (*b"loca", loca),
+        (*b"maxp", maxp),
+    ])
+}
+
+/// The hinting program of a glyph that calls function 0 or 1 of `hinting_functions`.
+const CALL_TO_HINT: [[u8; 3]; 2] = [[0xB0, 0, 0x2B], [0xB0, 1, 0x2B]];
+
+/// Function 0: a run of SVTCA[y] (moves nothing) and a jump back to its start, until the hinting
+/// interpreter's limit stops it, about a million instructions. Function 1: a run of SVTCA[y]
+/// alone, `QUICK_RUN` instructions.
+fn hinting_functions() -> Vec<u8> {
     const RUN: i16 = 9000;
     let mut fpgm = vec![0xB0, 0, 0x2C];
     fpgm.extend([0; RUN as usize]);
     fpgm.push(0xB8);
     fpgm.extend((-(RUN + 3)).to_be_bytes());
-    fpgm.extend([0x1C, 0x2D]);
-    // One contour of three points; its program calls function 0.
-    let program = [0xB0, 0, 0x2B];
+    fpgm.extend([0x1C, 0x2D, 0xB0, 1, 0x2C]);
+    fpgm.extend([0; QUICK_RUN]);
+    fpgm.push(0x2D);
+    fpgm
+}
+
+const QUICK_RUN: usize = 4000;
+
+/// A triangle whose hinting program calls `function` of `hinting_functions`. No glyph fails.
+fn hinted_triangle(function: usize) -> Vec<u8> {
+    let program = CALL_TO_HINT[function];
     let mut glyph = vec![];
     for word in [1, 0, 0, 500, 700, 2, program.len() as i16] {
         glyph.extend(word.to_be_bytes());
@@ -358,26 +400,12 @@ fn slow_to_hint(n: u16) -> Vec<u8> {
     for delta in [0i16, 500, -250, 0, 0, 700] {
         glyph.extend(delta.to_be_bytes());
     }
-    glyph.resize(glyph.len().next_multiple_of(4), 0);
-    let mut head = copy(b"head");
-    head[50..52].copy_from_slice(&1u16.to_be_bytes());
-    let mut hhea = copy(b"hhea");
-    hhea[34..36].copy_from_slice(&n.to_be_bytes());
-    let mut maxp = vec![];
-    for word in [1, 0, n, 3, 1, 0, 0, 2, 16, 64, 64, 0, 512, program.len() as u16, 0, 0] {
-        maxp.extend(word.to_be_bytes());
-    }
-    let loca = (0..=u32::from(n)).flat_map(|i| (i * glyph.len() as u32).to_be_bytes()).collect();
-    sfnt(vec![
-        (*b"cmap", copy(b"cmap")),
-        (*b"fpgm", fpgm),
-        (*b"glyf", glyph.repeat(n.into())),
-        (*b"head", head),
-        (*b"hhea", hhea),
-        (*b"hmtx", [600u16.to_be_bytes(), [0, 0]].concat().repeat(n.into())),
-        (*b"loca", loca),
-        (*b"maxp", maxp),
-    ])
+    glyph
+}
+
+/// `n` triangles that each take about 10 ms to hint.
+fn slow_to_hint(n: u16) -> Vec<u8> {
+    truetype(&vec![hinted_triangle(0); n.into()])
 }
 
 #[test]
@@ -413,6 +441,14 @@ fn a_check_has_time_for_each_glyph_it_outlines() {
     // 40 glyphs of about 10 ms each: far over 100 ms, far under 100 ms a glyph.
     let ms = Duration::from_millis(1);
     assert!(super::within(&FontData::from_owned(slow_to_hint(40)), 100 * ms, 100 * ms).is_ok());
+}
+
+#[test]
+fn a_font_of_many_glyphs_quick_to_draw_passes() {
+    // 60,000 glyphs of about 16 us each: about a second in all, twice the time a check may take
+    // besides its glyphs, and a sixth of the time it may take for each glyph.
+    let font = FontData::from_owned(truetype(&vec![hinted_triangle(1); 60_000]));
+    assert!(super::font(&font).is_ok());
 }
 
 /// The processor time this thread had when it started `time` of work.
