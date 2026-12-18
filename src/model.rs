@@ -833,6 +833,14 @@ impl TimeToBeat {
     pub fn typical(&self) -> Option<u32> {
         self.main.or(self.extra).or(self.complete)
     }
+
+    /// `(label, seconds)` of each time known, in the order the game page lists them.
+    pub fn rows(&self) -> Vec<(&'static str, u32)> {
+        [("Main story", self.main), ("Main + extras", self.extra), ("Completionist", self.complete)]
+            .into_iter()
+            .filter_map(|(l, s)| Some((l, s?)))
+            .collect()
+    }
 }
 
 /// `Metadata::time_to_beat` as stored, or None when it can't be read (a newer build's shape):
@@ -1554,6 +1562,12 @@ mod tests {
         assert_eq!(format_time_to_beat(3 * h + 10 * 60), "3h");
         assert_eq!(format_time_to_beat(12 * h + 29 * 60), "12h");
         assert_eq!(format_time_to_beat(12 * h + 31 * 60), "13h");
+    }
+
+    #[test]
+    fn time_to_beat_rows_list_the_known_times_in_order() {
+        let t = TimeToBeat { main: Some(5), complete: Some(9), extra: None, source: None };
+        assert_eq!(t.rows(), [("Main story", 5), ("Completionist", 9)]);
     }
 
     /// The three times are one source's, kept or filled as a whole, and a stored shape this

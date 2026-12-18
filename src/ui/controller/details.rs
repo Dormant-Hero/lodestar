@@ -483,6 +483,10 @@ fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
     {
         stats.push(("ProtonDB", label.into(), Some(StatIcon::Chip(fill))));
     }
+    // How long the main story takes (IGDB's or an add-on's), when known.
+    if let Some(t) = game.meta.time_to_beat.as_ref().and_then(|t| t.typical()) {
+        stats.push(("Time to beat", crate::model::format_time_to_beat(t), None));
+    }
     if game.play_count > 0 {
         stats.push(("Launched", format!("{}×", game.play_count), None));
     }
@@ -835,6 +839,16 @@ mod tests {
         };
         // Blurred when it was decoded and drawn as one picture, not as copies of the plain one.
         assert_eq!(crate::ui::controller::look::blurred_picture_draws(BLURRED, paint), (1, 0));
+    }
+
+    #[test]
+    fn the_stats_name_the_time_to_beat_only_when_known() {
+        let mut game = Game::blank("Celeste");
+        assert!(!stats(&game).iter().any(|(l, _, _)| *l == "Time to beat"));
+        game.meta.time_to_beat = Some(crate::model::TimeToBeat { extra: Some(12 * 3600), ..Default::default() });
+        let s = stats(&game);
+        let t = s.iter().find(|(l, _, _)| *l == "Time to beat").unwrap();
+        assert_eq!(t.1, "12h", "no main story: the next time known");
     }
 
     #[test]
