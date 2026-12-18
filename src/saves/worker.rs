@@ -125,6 +125,8 @@ pub struct View {
     pub prefix: Option<PathBuf>,
     /// The player's own folders that have no files.
     pub own_missing: Vec<PathBuf>,
+    /// The folders were found in the game's own prefix (the list had nothing there).
+    pub guessed: bool,
     /// Links and special files skipped.
     pub skipped: usize,
     /// The list was there to look in.
@@ -457,6 +459,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         cloud: l.cloud,
         prefix: l.prefix,
         own_missing: l.own_missing,
+        guessed: l.guessed,
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,

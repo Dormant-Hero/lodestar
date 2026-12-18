@@ -26,14 +26,20 @@ pub struct GameInfo {
     pub launch_prefix: Option<PathBuf>,
     /// Heroic's app name (Heroic, Epic, GOG, Amazon games).
     pub heroic_app: Option<String>,
-    /// The player's own save folders for the game.
+    /// The player's own save folders (or files) for the game.
     pub own: Vec<PathBuf>,
+    /// Folders and files found for it that the player left out.
+    pub off: Vec<PathBuf>,
     /// The list's names for the game's store ([`list_stores`]).
     pub stores: &'static [&'static str],
 }
 
 impl GameInfo {
-    pub fn of(g: &crate::model::Game, own: Vec<PathBuf>) -> GameInfo {
+    /// The game, with the player's own folders and the ones they left out from the settings.
+    pub fn of(g: &crate::model::Game, c: &super::SavesConfig) -> GameInfo {
+        let key = super::SavesConfig::key(g);
+        let own = c.own.get(&key).cloned().unwrap_or_default();
+        let off = c.off.get(&key).cloned().unwrap_or_default();
         use crate::model::Source;
         let mut names = vec![g.display_name().to_string()];
         if g.name != names[0] {
@@ -56,6 +62,7 @@ impl GameInfo {
             launch_prefix: crate::launch::ActionVars::of(g).prefix.map(PathBuf::from),
             heroic_app: heroic,
             own,
+            off,
             stores: list_stores(g.source),
         }
     }
@@ -152,6 +159,7 @@ pub struct Located {
 pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     let mut out = Located { prefix: prefix_of(g, env), ..Default::default() };
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
+    // 1. The list's paths.
     if let Some((entry, how)) = manifest.and_then(|m| m.find_how(g.steam_appid, g.gog_id, &names)) {
         out.known = true;
         out.cloud = entry.cloud_of(g.stores);
@@ -163,16 +171,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             walk::walk(p, &broad, &mut out.found);
         }
     }
-    let own_broad = [env.home.clone(), PathBuf::from("/")];
-    for p in &g.own {
-        let before = out.found.file_count();
-        if p.is_absolute() && !own_broad.contains(p) {
-            walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &own_broad, &mut out.found);
-        }
-        if out.found.file_count() == before {
-            out.own_missing.push(p.clone());
-        }
-    }
+    // 2. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
         && g.own.is_empty()
         && let Some(p) = out.prefix.clone().filter(|p| own_prefix(g, env, p))
@@ -180,7 +179,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         guess(&p, env, &mut out.found);
         out.guessed = out.found.file_count() > 0;
     }
-    // A Steam game's own Steam Cloud folder (`userdata/<user>/<app id>/remote`), also when the
+    // 3. A Steam game's own Steam Cloud folder (`userdata/<user>/<app id>/remote`), also when the
     // list doesn't name it: Steam Cloud keeps those saves.
     if let Some(id) = g.steam_appid {
         for root in &env.steam_roots {
@@ -192,6 +191,27 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
                     out.cloud = out.cloud.or(Some("steam"));
                 }
             }
+        }
+    }
+    // 4. What the player left out of what was found.
+    for p in &g.off {
+        out.found.roots.retain(|root, _| !root.starts_with(p));
+        for (root, files) in out.found.roots.iter_mut() {
+            if p.starts_with(root) {
+                files.retain(|f| !root.join(f).starts_with(p));
+            }
+        }
+        out.found.roots.retain(|_, files| !files.is_empty());
+    }
+    // 5. The player's own folders and files (never left out).
+    let own_broad = [env.home.clone(), PathBuf::from("/")];
+    for p in &g.own {
+        let before = out.found.file_count();
+        if p.is_absolute() && !own_broad.contains(p) {
+            walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &own_broad, &mut out.found);
+        }
+        if out.found.file_count() == before {
+            out.own_missing.push(p.clone());
         }
     }
     out.found.roots.retain(|root, _| !env.never.iter().any(|n| root.starts_with(n) || n.starts_with(root)));
@@ -850,6 +870,34 @@ mod tests {
         assert!(l.found.roots[&own].contains(Path::new("s.dat")));
         assert_eq!(l.own_missing, [h.env.home.join("gone"), h.env.home.clone()]);
         assert!(l.prefix.is_none());
+    }
+
+    /// The player can leave out a folder or a file Lodestar found, and add a single file; their
+    /// own are never left out.
+    #[test]
+    fn folders_left_out_and_files_of_the_players_own() {
+        let h = home();
+        let pfx = h.lib.join("steamapps/compatdata/4242/pfx");
+        let roaming = pfx.join("drive_c/users/steamuser/AppData/Roaming");
+        touch(&roaming.join("MadeUp/Saves/slot1.sav"));
+        touch(&roaming.join("MadeUp/Saves/huge.cache"));
+        touch(&roaming.join("MadeUp/Logs/a.log"));
+        let elsewhere = h.env.home.join("Games/MadeUp/profile.dat");
+        touch(&elsewhere);
+        let m = Manifest::new(Data { games: vec![entry(&[("<winAppData>/MadeUp", None)])], aliases: vec![] });
+        let g = GameInfo {
+            off: vec![roaming.join("MadeUp/Logs"), roaming.join("MadeUp/Saves/huge.cache")],
+            own: vec![elsewhere.clone()],
+            ..steam_game(&h)
+        };
+        let l = locate(&g, &h.env, Some(&m));
+        let all: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
+        assert_eq!(all, [roaming.join("MadeUp/Saves/slot1.sav"), elsewhere.clone()]);
+        assert!(l.own_missing.is_empty());
+        // Leaving out the whole folder leaves the player's file; their own is never left out.
+        let g = GameInfo { off: vec![roaming.join("MadeUp"), elsewhere.clone()], ..g };
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&h.env.home.join("Games/MadeUp")]);
     }
 
     #[test]

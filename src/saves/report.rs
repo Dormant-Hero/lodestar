@@ -69,9 +69,7 @@ pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifes
         .iter()
         .filter(|g| crate::saves_app::can_back_up(g))
         .map(|g| {
-            let key = format!("{}-{}", g.source.key(), g.source_id);
-            let own = config.save_backups.own.get(&key).cloned().unwrap_or_default();
-            let info = GameInfo::of(g, own);
+            let info = GameInfo::of(g, &config.save_backups);
             let located = find::locate(&info, env, m);
             Row {
                 name: g.display_name().to_string(),

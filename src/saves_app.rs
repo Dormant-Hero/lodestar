@@ -82,9 +82,38 @@ impl AppState {
     }
 
     fn game_info(&self, g: &Game) -> GameInfo {
-        let key = format!("{}-{}", g.source.key(), g.source_id);
-        let own = self.config.save_backups.own.get(&key).cloned().unwrap_or_default();
-        GameInfo::of(g, own)
+        GameInfo::of(g, &self.config.save_backups)
+    }
+
+    /// Folders and files Lodestar found for a game that the player left out.
+    pub fn left_out_save_folders(&self, id: GameId) -> Vec<PathBuf> {
+        let Some(g) = self.library.get(id) else { return vec![] };
+        self.game_info(g).off
+    }
+
+    /// Leave a folder (or file) Lodestar found out of a game's backups (and look again).
+    pub fn leave_out_save_folder(&mut self, id: GameId, path: PathBuf) {
+        let Some(g) = self.library.get(id) else { return };
+        let v = self.config.save_backups.off.entry(crate::saves::SavesConfig::key(g)).or_default();
+        if !v.contains(&path) {
+            v.push(path);
+        }
+        self.save_config();
+        self.look_at_saves(id);
+    }
+
+    /// Back up a folder the player left out again.
+    pub fn include_save_folder(&mut self, id: GameId, path: &Path) {
+        let Some(g) = self.library.get(id) else { return };
+        let key = crate::saves::SavesConfig::key(g);
+        if let Some(v) = self.config.save_backups.off.get_mut(&key) {
+            v.retain(|p| p != path);
+            if v.is_empty() {
+                self.config.save_backups.off.remove(&key);
+            }
+        }
+        self.save_config();
+        self.look_at_saves(id);
     }
 
     /// The player's own save folders for a game.
@@ -504,6 +533,48 @@ mod tests {
             summary(&all, 0, 0, 0),
             "Save backups: nothing new to back up. 2 games had no changes since the last backup."
         );
+    }
+
+    /// Leave out / Back up again are kept in the settings by game, and a look follows them.
+    #[test]
+    fn a_folder_left_out_stays_out_until_backed_up_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        let saves = st.paths.home.join(".local/share/madeup");
+        std::fs::create_dir_all(saves.join("logs")).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+        std::fs::write(saves.join("logs/a.log"), b"log").unwrap();
+        // The list knows where the game keeps its saves.
+        let list = crate::saves::manifest::Data {
+            games: vec![crate::saves::manifest::Entry {
+                name: "Made-up Quest".into(),
+                files: vec![crate::saves::manifest::FileEntry {
+                    path: "<xdgData>/madeup".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        };
+        let cache = st.paths.cache_dir.join("save-backups");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("manifest.json"), serde_json::to_vec(&list).unwrap()).unwrap();
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.leave_out_save_folder(id, saves.join("logs"));
+        settle(&mut st);
+        assert_eq!(st.left_out_save_folders(id), [saves.join("logs")]);
+        let key = crate::saves::SavesConfig::key(st.library.get(id).unwrap());
+        assert_eq!(crate::config::Config::load(&st.paths).save_backups.off[&key], [saves.join("logs")]);
+        let view = st.saves.view.clone().unwrap().1.unwrap();
+        assert_eq!(view.folders.iter().map(|f| f.files).sum::<usize>(), 1);
+        st.include_save_folder(id, &saves.join("logs"));
+        settle(&mut st);
+        assert!(st.left_out_save_folders(id).is_empty());
+        assert!(crate::config::Config::load(&st.paths).save_backups.off.is_empty());
+        let view = st.saves.view.clone().unwrap().1.unwrap();
+        assert_eq!(view.folders.iter().map(|f| f.files).sum::<usize>(), 2);
     }
 
     #[test]

@@ -80,6 +80,10 @@ pub struct SavesConfig {
     /// folders are named), so they stay with the game as its backups do.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub own: std::collections::BTreeMap<String, Vec<PathBuf>>,
+    /// Folders and files Lodestar found for a game that the player left out of its backups, by
+    /// game key as `own`.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub off: std::collections::BTreeMap<String, Vec<PathBuf>>,
 }
 
 impl Default for SavesConfig {
@@ -93,6 +97,7 @@ impl Default for SavesConfig {
             game_limit_mb: Some(2048),
             total_limit_mb: Some(20 * 1024),
             own: Default::default(),
+            off: Default::default(),
         }
     }
 }
@@ -100,6 +105,11 @@ impl Default for SavesConfig {
 impl SavesConfig {
     pub fn is_default(&self) -> bool {
         *self == SavesConfig::default()
+    }
+
+    /// A game's key in `own` and `off` (`<source>-<source id>`).
+    pub fn key(g: &crate::model::Game) -> String {
+        format!("{}-{}", g.source.key(), g.source_id)
     }
 
     /// The folder backups go to.
