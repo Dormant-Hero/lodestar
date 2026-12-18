@@ -985,7 +985,7 @@ pub struct Tag<'a> {
 impl Tag<'_> {
     /// Launched from this Lodestar's library, so `id` means the same game here. A tag without a
     /// library counts: only an older Lodestar makes those (a game it launched before an update
-    /// is still picked up after it).
+    /// is still picked up after it), or an older test run, which [`find_running`] leaves out.
     pub fn is_this_library(&self) -> bool {
         self.library.is_none_or(|l| l == library_id())
     }
@@ -1089,6 +1089,18 @@ fn is_lodestar(procs: &[ProcInfo], proc_root: &Path, pid: i32) -> bool {
         || p.cmdline.as_ref().and_then(|c| c.first()).is_some_and(|a| named(Path::new(a)))
 }
 
+/// `pid` is a live test binary (cargo puts those in `target/<profile>/deps/`; a real Lodestar is
+/// never there), by its executable or argv[0]. A tag without a library launched from one is a
+/// stand-in game of a test run that predates library tags, not a game an older Lodestar started.
+fn is_test_binary(procs: &[ProcInfo], proc_root: &Path, pid: i32) -> bool {
+    let Some(p) = procs.iter().find(|p| p.pid == pid && !p.zombie) else {
+        return false;
+    };
+    let in_deps = |s: &Path| s.parent().and_then(Path::file_name).is_some_and(|n| n == "deps");
+    std::fs::read_link(proc_root.join(pid.to_string()).join("exe")).ok().is_some_and(|e| in_deps(&e))
+        || p.cmdline.as_ref().and_then(|c| c.first()).is_some_and(|a| in_deps(Path::new(a)))
+}
+
 /// A live Lodestar runs `--play <id>` (a desktop shortcut): it follows game `id` and keeps its
 /// session. `procs` must come with command lines.
 pub fn played_by_shortcut(procs: &[ProcInfo], proc_root: &Path, id: GameId) -> bool {
@@ -1102,7 +1114,8 @@ pub fn played_by_shortcut(procs: &[ProcInfo], proc_root: &Path, id: GameId) -> b
 /// Games running that this Lodestar (pid `me`) didn't start this run: processes tagged by an
 /// earlier (or another) Lodestar run, and Steam reapers. `procs` must come with command lines.
 /// Launches from another library are marked (`ours: false`: its game ids aren't this one's), and
-/// test runs' stand-in games ([`Tag::is_test_run`]) are left out.
+/// test runs' stand-in games ([`Tag::is_test_run`], or an older test run's tag without a library
+/// while that test binary still runs: [`is_test_binary`]) are left out.
 /// Tags of `me` are skipped (this run follows its own launches, or already saw them end), and so
 /// is Steam's game wrapper when it runs `me` ([`parent_pids`]).
 /// Reads each process' environment once (a few ms for a desktop's few hundred processes).
@@ -1132,6 +1145,9 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
     let mut out: Vec<Found> = steam.into_iter().map(|(appid, v)| found(FoundKind::Steam { appid }, v)).collect();
     for (tag, v) in tagged {
         let Some(t) = parse_tag(&tag) else { continue };
+        if t.library.is_none() && is_test_binary(procs, proc_root, t.lodestar) {
+            continue;
+        }
         let (id, ours) = (t.id, t.is_this_library());
         let foreign = is_lodestar(procs, proc_root, t.lodestar);
         out.push(found(FoundKind::Tagged { id, tag, foreign, ours }, v));
@@ -1801,6 +1817,40 @@ mod tests {
         let empty = tempfile::tempdir().unwrap();
         fake::add(empty.path(), P::new(FAKE + 30, 900, &["/usr/bin/firefox"]));
         assert!(find_running(&read_procs_in(empty.path(), true), empty.path(), me).is_empty());
+    }
+
+    #[test]
+    fn an_older_test_runs_stand_in_game_is_left_out() {
+        use crate::procfs::fake::P;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let me = FAKE + 99;
+        let (dead, real, test_argv, test_exe) = (FAKE + 1, FAKE + 2, FAKE + 3, FAKE + 4);
+        let tag = |by: i32, id: i32| format!("{TAG_VAR}={by}-{id}-1700000000000000000");
+        let tags = [tag(dead, 21), tag(real, 22), tag(test_argv, 23), tag(test_exe, 24)];
+        fake::boot(root, 1_700_000_000);
+        fake::add(root, P::new(me, 10, &["/usr/bin/lodestar"]));
+        // An older Lodestar that still runs, and two test binaries of a branch without library
+        // tags: one seen by its argv[0], one by its executable.
+        fake::add(root, P::new(real, 11, &["/home/u/Applications/Lodestar.AppImage"]));
+        fake::add(root, P::new(test_argv, 12, &["/w/target/release/deps/lodestar-0123abcd", "launch::"]));
+        fake::add(root, P::new(test_exe, 13, &["lodestar-0123abcd"]));
+        let exe = root.join(test_exe.to_string()).join("exe");
+        std::os::unix::fs::symlink("/w/target/debug/deps/lodestar-0123abcd", exe).unwrap();
+        for (i, t) in tags.iter().enumerate() {
+            fake::add(root, P::new(FAKE + 20 + i as i32, 500, &["/g/run"]).env(&[t]));
+        }
+        let found = find_running(&read_procs_in(root, true), root, me);
+        let ids: Vec<_> = found
+            .iter()
+            .filter_map(|f| match f.what {
+                FoundKind::Tagged { id, foreign, ours, .. } => Some((id, foreign, ours)),
+                FoundKind::Steam { .. } => None,
+            })
+            .collect();
+        // The game a Lodestar launched before an update is still picked up, whether that
+        // Lodestar is gone or still runs; the test runs' stand-ins are not.
+        assert_eq!(ids, [(21, false, true), (22, true, true)], "{found:#?}");
     }
 
     #[test]
