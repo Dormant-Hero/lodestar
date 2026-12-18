@@ -2350,3 +2350,101 @@ fn a_held_scan_needs_a_scripted_run() {
     }
     assert!(!st.scan.running);
 }
+
+/// A key press with these modifiers.
+fn key_with(key: egui::Key, modifiers: Modifiers) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+}
+
+/// The library after a few frames, ready for keys.
+fn settled_library() -> (DesktopUi, AppState) {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    (ui, st)
+}
+
+#[test]
+fn ctrl_q_quits_from_the_library() {
+    let (mut ui, mut st) = settled_library();
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn ctrl_q_quits_with_a_dialog_open() {
+    let (mut ui, mut st) = settled_library();
+    ui.push(Action::Settings(settings::Tab::General));
+    frame_with(&mut ui, &mut st, vec![]);
+    assert!(ui.dlg.settings.is_some());
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn ctrl_q_quits_while_typing_in_the_search() {
+    let (mut ui, mut st) = settled_library();
+    ui.focus_search = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("al".into())]);
+    assert_eq!(ui.filter.search, "al");
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn ctrl_q_quits_with_the_app_menu_open() {
+    let (mut ui, mut st) = settled_library();
+    ui.open_add_menu = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Manually…").is_some(), "the menu is open");
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn insert_opens_the_add_game_menu() {
+    let (mut ui, mut st) = settled_library();
+    let shown = frame_with(&mut ui, &mut st, vec![key_with(Key::Insert, Modifiers::NONE)]);
+    assert!(drawn_at(&shown, "Manually…").is_none());
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Manually…").is_some(), "Add game ▸ is open");
+}
+
+#[test]
+fn insert_waits_while_typing() {
+    let (mut ui, mut st) = settled_library();
+    ui.focus_search = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("a".into())]);
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Insert, Modifiers::NONE)]);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Manually…").is_none());
+    assert_eq!(ui.filter.search, "a");
+}
+
+#[test]
+fn ctrl_f_puts_the_keys_in_the_search() {
+    let (mut ui, mut st) = settled_library();
+    frame_with(&mut ui, &mut st, vec![key_with(Key::F, Modifiers::COMMAND)]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("ab".into())]);
+    assert_eq!(ui.filter.search, "ab");
+}
+
+#[test]
+fn ctrl_f_waits_while_a_dialog_has_the_keyboard() {
+    let (mut ui, mut st) = settled_library();
+    ui.push(Action::Settings(settings::Tab::General));
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![key_with(Key::F, Modifiers::COMMAND)]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("ab".into())]);
+    assert!(ui.dlg.settings.is_some());
+    assert_eq!(ui.filter.search, "");
+    assert!(!ui.focus_search);
+}
