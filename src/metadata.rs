@@ -402,7 +402,8 @@ impl Job {
     }
 
     /// IGDB time-to-beat lookup of a game looked up before (None when it has a time to beat
-    /// already, from IGDB or an add-on).
+    /// already, from IGDB or an add-on). `known` carries the game's IGDB page: the time is of the
+    /// game its metadata came from, the one the user picked included.
     pub fn time_to_beat(g: &Game) -> Option<Job> {
         if g.meta.time_to_beat.is_some() {
             return None;
@@ -410,6 +411,7 @@ impl Job {
         let mut j = Job::from_game(g);
         j.want = Wanted::default();
         j.only = Some(OnlySource::IgdbTimeToBeat);
+        j.known = Some(Box::new(g.meta.clone()));
         Some(j)
     }
 

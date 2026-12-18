@@ -174,6 +174,25 @@ pub fn parse_time_to_beat(body: &[u8]) -> Option<Option<crate::model::TimeToBeat
     }))
 }
 
+/// The slug of an IGDB game page (`https://www.igdb.com/games/<slug>`), as stored with a game's
+/// metadata (`Metadata::igdb_url`). None for anything else.
+pub fn slug_of(url: &str) -> Option<&str> {
+    let slug = url.strip_prefix("https://www.igdb.com/games/")?.trim_end_matches('/');
+    (!slug.is_empty() && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+        .then_some(slug)
+}
+
+/// The IGDB game with this slug (its page's game): `parse_ids` reads the answer.
+pub fn by_slug_body(slug: &str) -> String {
+    format!("fields id; where slug = {}; limit 1;", quoted(slug))
+}
+
+/// `/games` asked for ids only → the ids. None = malformed.
+pub fn parse_ids(body: &[u8]) -> Option<Vec<u64>> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    Some(v.as_array()?.iter().filter_map(|g| g.get("id").and_then(Value::as_u64)).collect())
+}
+
 pub fn steam_body(appid: u32) -> String {
     format!("fields game; where external_game_source = {EXTERNAL_STEAM} & uid = \"{appid}\"; limit 5;")
 }
@@ -586,6 +605,20 @@ mod tests {
             "fields game_id,hastily,normally,completely,count; where game_id = 26226; limit 1;"
         );
         assert_eq!(time_to_beat_url(), format!("{IGDB_API}/game_time_to_beats"));
+    }
+
+    #[test]
+    fn finds_a_game_by_its_page() {
+        assert_eq!(slug_of("https://www.igdb.com/games/doom--1"), Some("doom--1"));
+        assert_eq!(slug_of("https://www.igdb.com/games/celeste/"), Some("celeste"));
+        for not in
+            ["https://www.igdb.com/games/", "https://www.igdb.com/games/a\"b", "https://example.com/games/x", "x"]
+        {
+            assert_eq!(slug_of(not), None, "{not}");
+        }
+        assert_eq!(by_slug_body("doom--1"), "fields id; where slug = \"doom--1\"; limit 1;");
+        assert_eq!(parse_ids(br#"[{"id":7351},{"x":1}]"#), Some(vec![7351]));
+        assert_eq!(parse_ids(b"{}"), None);
     }
 
     #[test]

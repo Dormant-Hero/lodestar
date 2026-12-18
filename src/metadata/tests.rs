@@ -306,6 +306,42 @@ fn time_to_beat_lookup_asks_igdb_for_only_the_time() {
     crate::igdb::forget_token(id, secret);
 }
 
+/// The time to beat is of the game the metadata came from: by its stored IGDB page (the game
+/// the user picked in Download metadata… included), never another game of the same name; a
+/// game the user looked up without an IGDB page isn't guessed by name.
+#[test]
+fn time_to_beat_lookup_takes_the_game_the_metadata_came_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (id, secret) = ("md-cid-ttb3", "md-secret-ttb3");
+    crate::igdb::forget_token(id, secret);
+    let mut g = Game::blank("Doom");
+    g.id = 5;
+    g.meta.looked_up = true;
+    g.meta.igdb_url = Some("https://www.igdb.com/games/doom--1".into());
+    let slug = format!("POST {}\n{}", crate::igdb::games_url(), crate::igdb::by_slug_body("doom--1"));
+    let by_name = format!("POST {}\n{}", crate::igdb::games_url(), crate::igdb::search_body("Doom"));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&token_route(id, secret), fixture!("twitch_token.json"))
+            .ok(&slug, br#"[{"id":673}]"#)
+            .ok(&by_name, fixture!("igdb_games_celeste.json"))
+            .ok(&ttb_route(673), br#"[{"game_id":673,"hastily":25200}]"#),
+        tmp.path(),
+    );
+    let cfg = igdb_cfg(id, secret);
+    let job = Job::time_to_beat(&g).unwrap();
+    let r = w.process(&job, &cfg).unwrap();
+    assert_eq!(r.meta.time_to_beat.and_then(|t| t.main), Some(25200));
+    assert!(w.http.calls.iter().all(|(u, _)| *u != by_name), "never by name: {:?}", w.http.calls);
+    // Picked by the user from another source (no IGDB page): nothing is guessed, nothing asked.
+    g.meta.igdb_url = None;
+    w.http.calls.clear();
+    let r = w.process(&Job::time_to_beat(&g).unwrap(), &cfg).unwrap();
+    assert_eq!(r.meta.time_to_beat, None);
+    assert!(w.http.calls.iter().all(|(u, _)| !u.contains("api.igdb.com")), "{:?}", w.http.calls);
+    crate::igdb::forget_token(id, secret);
+}
+
 #[test]
 fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
     let tmp = tempfile::tempdir().unwrap();
