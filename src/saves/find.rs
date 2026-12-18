@@ -437,6 +437,15 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     // An install folder that is a whole library or home isn't the game's own.
     out.dirs.extend(g.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
     out.dirs.extend(g.own.iter().filter(|p| p.is_absolute() && **p != env.home && p.as_os_str() != "/").cloned());
+    // A file of the player's own: its folder holds it.
+    out.dirs.extend(
+        g.own
+            .iter()
+            .filter(|p| p.is_absolute() && walk::kind_of(p) != walk::Kind::Dir)
+            .filter_map(|p| p.parent())
+            .filter(|d| *d != env.home && d.parent().is_some())
+            .map(Path::to_path_buf),
+    );
     out.dirs.extend(l.found.roots.into_keys());
     out
 }
@@ -964,6 +973,8 @@ mod tests {
             [&h.env.xdg_config, &data.parent().unwrap().to_path_buf()]
         );
         assert_eq!(l.own_missing, [at_home]);
+        // The file's folder is one a restore may write to.
+        assert!(places(&g, &h.env, Some(&m)).hold(&h.env.xdg_config));
     }
 
     /// The player can leave out a folder or a file Lodestar found, and add a single file; their

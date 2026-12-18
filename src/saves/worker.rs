@@ -366,6 +366,13 @@ fn do_job(
             allowed.extend(game.install_dir.clone());
             allowed.extend(env.steam_libraries.iter().cloned());
             allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
+            // A file of the player's own is backed up with its folder: that folder's parent.
+            allowed.extend(
+                game.own
+                    .iter()
+                    .filter(|p| super::walk::kind_of(p) != super::walk::Kind::Dir)
+                    .filter_map(|p| p.parent()?.parent().map(Path::to_path_buf)),
+            );
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
             dirs.extend(game.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
             // The backup's own save folders are watched too (a program with a file open there).

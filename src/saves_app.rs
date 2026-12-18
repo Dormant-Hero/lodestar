@@ -536,6 +536,35 @@ mod tests {
     }
 
     /// Leave out / Back up again are kept in the settings by game, and a look follows them.
+    /// A save file the player added, on a games drive outside the home folder, is backed up with
+    /// its folder and restored there.
+    #[test]
+    fn a_save_file_of_the_players_own_restores() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        let saves = dir.path().join("mnt/games/madeup");
+        assert!(!saves.starts_with(&st.paths.home));
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("save.dat"), b"first").unwrap();
+        std::fs::write(saves.join("other.dat"), b"not the player's").unwrap();
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.add_own_save_folder(id, saves.join("save.dat"));
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        st.look_at_saves(id);
+        settle(&mut st);
+        let view = st.saves.view.clone().unwrap().1.unwrap();
+        assert_eq!(view.backups.len(), 1);
+        std::fs::write(saves.join("save.dat"), b"second").unwrap();
+        st.restore_saves(id, view.backups[0].path.clone());
+        settle(&mut st);
+        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
+        assert_eq!(std::fs::read(saves.join("save.dat")).unwrap(), b"first");
+        assert_eq!(std::fs::read(saves.join("other.dat")).unwrap(), b"not the player's");
+    }
+
     #[test]
     fn a_folder_left_out_stays_out_until_backed_up_again() {
         let dir = tempfile::tempdir().unwrap();
