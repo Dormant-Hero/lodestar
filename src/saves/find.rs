@@ -220,7 +220,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
 }
 
 /// Folders in a prefix's user folders that are Wine's, Windows' or a launcher's, never a game's
-/// saves (lower case; also anything with "cache" in its name).
+/// saves (lower case; also anything named like [`NOT_SAVES_PARTS`]).
 const NOT_SAVES: &[&str] = &[
     "microsoft",
     "temp",
@@ -267,6 +267,12 @@ const NOT_SAVES: &[&str] = &[
     "downloads",
 ];
 
+/// Parts of a folder's name that say it is a launcher's, a library's or a log, not saves.
+const NOT_SAVES_PARTS: &[&str] = &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
+
+/// A folder in a game's own prefix bigger than this is taken for a download or a cache, not saves.
+const GUESS_MAX_BYTES: u64 = 100 * 1024 * 1024;
+
 /// The game's prefix is its alone: Steam's compat data for its app id, or a Heroic prefix no other
 /// of Heroic's games uses. Its other folders can then be taken as the game's.
 fn own_prefix(g: &GameInfo, env: &Env, prefix: &Path) -> bool {
@@ -307,8 +313,9 @@ fn heroic_prefix(file: &Path, app: &str, env: &Env) -> Option<PathBuf> {
 
 /// Saves in a game's own prefix that the list doesn't name: each folder in its user folders'
 /// AppData (Roaming, Local, LocalLow), Documents, Documents/My Games and Saved Games that isn't
-/// Wine's, Windows' or a launcher's. Only real folders of the prefix: a link (Wine's Documents to
-/// the home folder's) leads to folders other programs share, and is never taken.
+/// Wine's, Windows', a launcher's or a library's, and holds at most [`GUESS_MAX_BYTES`]. Only real
+/// folders of the prefix: a link (Wine's Documents to the home folder's) leads to folders other
+/// programs share, and is never taken.
 fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
     for u in prefix_users(prefix, env) {
         let user = prefix.join("drive_c/users").join(&u);
@@ -330,13 +337,27 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                 .filter(|e| {
                     let n = e.file_name().to_string_lossy().to_lowercase();
                     !NOT_SAVES.contains(&n.as_str())
-                        && !n.contains("cache")
+                        && !NOT_SAVES_PARTS.iter().any(|p| n.contains(p))
                         && !(place == "Documents" && n == "my games")
                 })
                 .map(|e| e.path())
                 .collect();
             found.sort();
             for d in found {
+                let mut one = walk::Found::default();
+                walk::walk(&Pattern { base: d.clone(), rest: vec![], ci: false }, &[], &mut one);
+                let bytes: u64 = one
+                    .roots
+                    .iter()
+                    .flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)))
+                    .filter_map(|p| std::fs::symlink_metadata(p).ok().map(|m| m.len()))
+                    .sum();
+                if one.too_many || bytes > GUESS_MAX_BYTES {
+                    log::debug!(
+                        "save backups: a big folder in a game's own prefix isn't taken for saves: {bytes} bytes"
+                    );
+                    continue;
+                }
                 walk::walk(&Pattern { base: d, rest: vec![], ci: false }, &[], out);
             }
         }
@@ -948,9 +969,19 @@ mod tests {
         touch(&saves.join("Saved/SaveGames/1_Data.sav"));
         touch(&user.join("Saved Games/MadeUp/slot.sav"));
         touch(&user.join("Documents/My Games/MadeUp2/cfg.ini"));
-        for noise in ["AppData/Local/Microsoft/x", "AppData/Roaming/wine_gecko/x", "AppData/Local/D3DSCache/x"] {
+        for noise in [
+            "AppData/Local/Microsoft/x",
+            "AppData/Roaming/wine_gecko/x",
+            "AppData/Local/D3DSCache/x",
+            "AppData/Local/UniSDK/x",
+            "AppData/Local/MadeUpLauncher/x",
+        ] {
             touch(&user.join(noise));
         }
+        // A big folder is a download or a cache.
+        let big = user.join("AppData/Local/Assets/big.bin");
+        touch(&big);
+        fs::File::options().write(true).open(&big).unwrap().set_len(GUESS_MAX_BYTES + 1).unwrap();
         let shared = h.env.home.join("Documents");
         touch(&shared.join("Other Program/notes.txt"));
         std::os::unix::fs::symlink(&shared, user.join("My Documents")).unwrap();
