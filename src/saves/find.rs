@@ -324,13 +324,27 @@ const NOT_SAVES: &[&str] = &[
 const NOT_SAVES_PARTS: &[&str] = &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
 
 /// Files that mark a web browser's profile (a launcher's or an SDK's web view, with its cookies):
-/// a guessed folder holding one is never taken.
+/// the profile's folder is never taken.
 const BROWSER_PROFILE: &[&str] = &["cookies", "cookies-journal", "local state"];
 
-/// Inside a guessed folder, sub-folders that are a program's logs or a web view's stores, not
-/// saves (lower case; also anything named like [`NOT_SAVES_PARTS`]).
-const NOT_SAVES_INSIDE: &[&str] =
-    &["log", "logs", "network", "local storage", "session storage", "indexeddb", "blob_storage", "webview"];
+/// Inside a guessed folder, sub-folders that are a program's logs, caches or a web view's stores,
+/// not saves (whole names, lower case; also any name ending in "cache" or "sdk"). A game's own folder in a
+/// publisher's may be named anything ("Crash Drive 3"), so parts of names don't count here.
+const NOT_SAVES_INSIDE: &[&str] = &[
+    "log",
+    "logs",
+    "crashes",
+    "crashdumps",
+    "crashreports",
+    "crash reports",
+    "launcher",
+    "network",
+    "local storage",
+    "session storage",
+    "indexeddb",
+    "blob_storage",
+    "webview",
+];
 
 /// Whether a file in a guessed folder (`rel`, relative to it) may be a save: not in a log or
 /// cache folder, not a log or a crash dump.
@@ -338,7 +352,10 @@ fn guessed_save(rel: &Path) -> bool {
     let dirs = rel.parent().into_iter().flat_map(Path::components);
     let dir_ok = dirs.into_iter().all(|c| {
         let n = c.as_os_str().to_string_lossy().to_lowercase();
-        !NOT_SAVES_INSIDE.contains(&n.as_str()) && !NOT_SAVES_PARTS.iter().any(|p| n.contains(p))
+        !NOT_SAVES_INSIDE.contains(&n.as_str())
+            && !n.ends_with("cache")
+            && !n.ends_with("sdk")
+            && !n.starts_with("webcache")
     });
     let ext = rel.extension().map(|e| e.to_string_lossy().to_lowercase());
     dir_ok && !matches!(ext.as_deref(), Some("log" | "dmp" | "tmp"))
@@ -421,16 +438,24 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
             for d in found {
                 let mut one = walk::Found::default();
                 walk::walk(&Pattern { base: d.clone(), rest: vec![], ci: false }, &[], &mut one);
-                let profile = one.roots.values().flatten().any(|f| {
-                    f.file_name()
-                        .is_some_and(|n| BROWSER_PROFILE.contains(&n.to_string_lossy().to_lowercase().as_str()))
-                });
-                if profile {
-                    log::debug!("save backups: a web browser's profile in a game's own prefix isn't taken for saves");
-                    continue;
-                }
+                // A web browser's profile (the folder holding its cookies; above `Network`): left out
+                // whole, the game's saves beside it kept.
+                let profiles: Vec<PathBuf> = one
+                    .roots
+                    .values()
+                    .flatten()
+                    .filter(|f| {
+                        f.file_name()
+                            .is_some_and(|n| BROWSER_PROFILE.contains(&n.to_string_lossy().to_lowercase().as_str()))
+                    })
+                    .filter_map(|f| {
+                        let d = f.parent()?;
+                        let net = d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("network"));
+                        Some(if net { d.parent()? } else { d }.to_path_buf())
+                    })
+                    .collect();
                 for files in one.roots.values_mut() {
-                    files.retain(|f| guessed_save(f));
+                    files.retain(|f| guessed_save(f) && !profiles.iter().any(|p| f.starts_with(p)));
                 }
                 one.roots.retain(|_, fs| !fs.is_empty());
                 let bytes: u64 = one
@@ -1229,6 +1254,14 @@ mod tests {
         // A web view's profile (an SDK's consent page, with its cookies): never taken.
         touch(&user.join("AppData/Roaming/Pub/Mpay/Network/Cookies"));
         touch(&user.join("AppData/Roaming/Pub/Mpay/prefs.json"));
+        // … but the game's saves beside a launcher's web view are, and a game named like a crash.
+        let publisher = user.join("AppData/Local/Made Studios");
+        touch(&publisher.join("Launcher/CefCache/Network/Cookies"));
+        touch(&publisher.join("Made Game/PlayerProfiles/Public/s1.lsv"));
+        touch(&publisher.join("WebView Data/Local State"));
+        touch(&publisher.join("WebView Data/Default/prefs"));
+        let unity = user.join("AppData/LocalLow/M2H");
+        touch(&unity.join("Crash Drive 3/save.dat"));
         // Logs and caches inside a game's folder stay out; its saves go in.
         touch(&saves.join("Saved/Logs/run.log"));
         touch(&saves.join("Saved/webcache/f_0001"));
@@ -1242,10 +1275,15 @@ mod tests {
         assert!(l.guessed);
         assert_eq!(
             l.found.roots.keys().collect::<Vec<_>>(),
-            [&saves, &user.join("Documents/My Games/MadeUp2"), &user.join("Saved Games/MadeUp")],
+            [&publisher, &saves, &unity, &user.join("Documents/My Games/MadeUp2"), &user.join("Saved Games/MadeUp")],
             "{:?}",
             l.found
         );
+        assert_eq!(
+            l.found.roots[&publisher].iter().collect::<Vec<_>>(),
+            [Path::new("Made Game/PlayerProfiles/Public/s1.lsv")]
+        );
+        assert_eq!(l.found.roots[&unity].iter().collect::<Vec<_>>(), [Path::new("Crash Drive 3/save.dat")]);
         assert_eq!(l.found.roots[&saves].iter().collect::<Vec<_>>(), [Path::new("Saved/SaveGames/1_Data.sav")]);
         // Not in the list at all: the same.
         assert!(locate(&steam_game(&h), &h.env, Some(&Manifest::default())).guessed);
