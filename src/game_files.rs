@@ -162,6 +162,11 @@ pub struct Journal {
     /// another drive at the same path.
     #[serde(default)]
     pub dev: Option<u64>,
+    /// The filesystem the target folder is on, as the mount table names it (see
+    /// `apply::fs_id`): stable across restarts and replugs, unlike `dev`, which is only the
+    /// fallback when this is missing.
+    #[serde(default)]
+    pub fs: Option<String>,
 }
 
 pub const JOURNAL_VERSION: u32 = 1;

@@ -160,6 +160,7 @@ pub fn install(store: &Store, req: &Request, cancel: &AtomicBool, faults: &Fault
         at: now(),
         unfinished: false,
         dev: std::fs::metadata(&target).ok().map(|m| m.dev()),
+        fs: fs_id(&target),
     };
     if let Err(e) = save_journal(store, &journal) {
         let _ = std::fs::remove_dir_all(&backups);
@@ -322,6 +323,7 @@ pub fn relocate(store: &Store, new_target: &Path, new_root: &Path) -> Result<(),
         }
     }
     j.dev = std::fs::metadata(&target).ok().map(|m| m.dev());
+    j.fs = fs_id(&target);
     j.target = target;
     j.game_root = new_root.to_path_buf();
     save_journal(store, &j).map_err(|e| e.to_string())
@@ -554,10 +556,12 @@ fn folder_dev(target: &Path) -> Option<u64> {
 
 /// Whether `j.target` is provably the folder the files went into, so it is safe to put
 /// originals back and forget them. A drive mounted at the game's folder itself, not mounted
-/// yet, leaves an empty folder of the system drive in its place: an original put back there
+/// yet, leaves an empty folder of another filesystem in its place: an original put back there
 /// would be hidden once the drive mounts, with OptiScaler still beside the game. So: the same
-/// drive, and once installed at least one recorded file there as Lodestar wrote it or as the
-/// original was. On another drive (one renumbered after a restart) only when every file is
+/// filesystem (by the mount table; the device number only for a record without that, as it
+/// changes across restarts), and at least one recorded file there as Lodestar wrote it or as
+/// the original was (in any state when the record replaced a file, since a cut-off change
+/// leaves those in one form or the other). On another filesystem only when every file is
 /// exactly what Lodestar wrote.
 fn same_folder(j: &Journal, sha: impl Fn(&Path) -> Option<String>) -> bool {
     let Some(dev) = folder_dev(&j.target) else { return false };
@@ -565,21 +569,75 @@ fn same_folder(j: &Journal, sha: impl Fn(&Path) -> Option<String>) -> bool {
         let p = j.target.join(&e.rel);
         kind_of(&p) == Kind::File && sha(&p).is_some_and(|s| f(&s))
     };
-    if j.dev.is_some_and(|d| d != dev) {
+    let other = match (&j.fs, fs_id(&j.target)) {
+        (Some(was), Some(now)) => *was != now,
+        _ => j.dev.is_some_and(|d| d != dev),
+    };
+    if other {
         return j.state == State::Installed
             && !j.entries.is_empty()
             && j.entries.iter().all(|e| {
                 if e.editable { kind_of(&j.target.join(&e.rel)) == Kind::File } else { is(e, &|s| s == e.new.sha256) }
             });
     }
-    // An install or revert cut off may have left none of them: the drive decides.
-    if j.state != State::Installed {
+    // A cut-off change with only added files may have left none of them, and with nothing to
+    // put back nothing can land in a stand-in: the filesystem decides.
+    if j.state != State::Installed && !j.entries.iter().any(|e| e.action == Action::Replaced) {
         return true;
     }
     j.entries
         .iter()
         .filter(|e| !e.editable)
         .any(|e| is(e, &|s| s == e.new.sha256 || e.original.as_ref().is_some_and(|o| o.sha256 == s)))
+}
+
+/// The filesystem `p` is on, from `/proc/self/mountinfo`: the innermost mount holding it, as
+/// its mount point, type, source (by UUID when the source is a disk that has one: a replugged
+/// USB drive comes back as another /dev/sdX) and the folder of the filesystem mounted there (a
+/// btrfs subvolume). None when it can't be told.
+pub(super) fn fs_id(p: &Path) -> Option<String> {
+    let p = std::fs::canonicalize(p).ok()?;
+    let info = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    let (point, kind, source, root) = mount_of(&info, &p)?;
+    let source = disk_uuid(&source).unwrap_or(source);
+    Some(format!("{point} {kind} {source} {root}"))
+}
+
+/// The innermost mount of `mountinfo` holding `p`: (mount point, type, source, root). The
+/// last of mounts stacked on the same point wins, as it hides the others.
+pub(super) fn mount_of(mountinfo: &str, p: &Path) -> Option<(String, String, String, String)> {
+    let unescape =
+        |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\");
+    let mut best: Option<(String, String, String, String)> = None;
+    for line in mountinfo.lines() {
+        let f: Vec<&str> = line.split(' ').collect();
+        let Some(dash) = f.iter().position(|x| *x == "-") else { continue };
+        let (Some(root), Some(point), Some(kind), Some(source)) =
+            (f.get(3), f.get(4), f.get(dash + 1), f.get(dash + 2))
+        else {
+            continue;
+        };
+        let point = unescape(point);
+        if !p.starts_with(&point) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|b| Path::new(&point).components().count() >= Path::new(&b.0).components().count())
+        {
+            best = Some((point, kind.to_string(), unescape(source), unescape(root)));
+        }
+    }
+    best
+}
+
+/// `UUID=…` for a disk listed in /dev/disk/by-uuid.
+fn disk_uuid(source: &str) -> Option<String> {
+    if !source.starts_with("/dev/") {
+        return None;
+    }
+    let dev = std::fs::canonicalize(source).ok()?;
+    std::fs::read_dir("/dev/disk/by-uuid").ok()?.flatten().find_map(|e| {
+        (std::fs::canonicalize(e.path()).ok()? == dev).then(|| format!("UUID={}", e.file_name().to_string_lossy()))
+    })
 }
 
 fn save_journal(store: &Store, j: &Journal) -> std::io::Result<()> {

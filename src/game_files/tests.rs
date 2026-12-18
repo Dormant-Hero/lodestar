@@ -549,10 +549,9 @@ fn an_empty_folder_in_the_games_place_never_takes_its_originals() {
 fn another_drive_at_the_games_place_counts_only_with_every_file_the_same() {
     let f = fixture();
     f.install(&Faults::default()).unwrap();
-    // As if the folder were on another drive now (a drive renumbered after a restart, or
-    // another one mounted at the same place).
+    // As if another filesystem were mounted at the same place now.
     let mut j = f.store.journal().unwrap().unwrap();
-    j.dev = j.dev.map(|d| d + 1);
+    j.fs = Some("/elsewhere ext4 UUID=another /".into());
     std::fs::write(f.store.journal_path(), serde_json::to_vec(&j).unwrap()).unwrap();
     assert_eq!(check(&f.store), Check::Intact, "the same files: the same folder");
     std::fs::write(f.bin.join("libxess.dll"), b"a file of another game").unwrap();
@@ -601,4 +600,79 @@ fn a_file_that_cant_be_read_is_never_taken_for_gone() {
     assert_eq!(j.entries.iter().map(|e| e.rel.clone()).collect::<Vec<_>>(), [PathBuf::from("dxgi.dll")]);
     assert!(revert(&f.store, &Faults::default()).unwrap().clean());
     assert_eq!(snapshot(&f.root), before);
+}
+
+fn renumbered(f: &Fixture) {
+    // After a restart (btrfs) or a replug the drive's device number is another one; the
+    // filesystem is the same.
+    let mut j = f.store.journal().unwrap().unwrap();
+    assert!(j.fs.is_some(), "the filesystem is recorded");
+    j.dev = j.dev.map(|d| d + 1);
+    std::fs::write(f.store.journal_path(), serde_json::to_vec(&j).unwrap()).unwrap();
+}
+
+#[test]
+fn a_renumbered_drive_is_still_the_games_folder() {
+    // Steam's "Verify" put the game's own file back: Off still works.
+    let f = fixture();
+    let before = snapshot(&f.root);
+    f.install(&Faults::default()).unwrap();
+    renumbered(&f);
+    std::fs::write(f.bin.join("libxess.dll"), b"the game's own xess").unwrap();
+    assert!(matches!(check(&f.store), Check::Changed { .. }), "{:?}", check(&f.store));
+    let r = revert(&f.store, &Faults::default()).unwrap();
+    assert!(r.settled() && !f.bin.join("dxgi.dll").exists(), "{r:?}");
+    // A game update replaced a file: still "changed", not gone.
+    let f = fixture();
+    f.install(&Faults::default()).unwrap();
+    renumbered(&f);
+    std::fs::write(f.bin.join("libxess.dll"), b"xess from an update").unwrap();
+    assert!(matches!(check(&f.store), Check::Changed { .. }));
+    // A cut-off Off whose drive came back under a new number is finished at the next start.
+    let g = fixture();
+    g.install(&Faults::default()).unwrap();
+    assert!(revert(&g.store, &Faults { crash_revert_after: Some(2), ..Default::default() }).is_ok());
+    renumbered(&g);
+    assert!(recover(&g.store).unwrap().clean());
+    assert!(!g.bin.join("dxgi.dll").exists() && !g.store.dir.exists());
+    let _ = before;
+}
+
+#[test]
+fn a_cut_off_off_never_puts_originals_into_a_stand_in() {
+    // The folder went away mid-Off and an empty folder of the same filesystem stands in its
+    // place (a bind mount not made yet).
+    let f = fixture();
+    f.install(&Faults::default()).unwrap();
+    let r = revert(&f.store, &Faults { vanish_revert_after: Some(1), ..Default::default() }).unwrap();
+    assert!(r.folder_gone);
+    std::fs::create_dir(&f.bin).unwrap();
+    let r = recover(&f.store).unwrap();
+    assert!(r.folder_gone && !r.settled(), "{r:?}");
+    assert_eq!(walk_files(&f.bin), Vec::<PathBuf>::new(), "nothing was written into the stand-in");
+    assert!(f.store.backups_dir().join("2").exists());
+    // The real folder is back: finished.
+    std::fs::remove_dir(&f.bin).unwrap();
+    std::fs::rename(f.bin.with_extension("away"), &f.bin).unwrap();
+    assert!(recover(&f.store).unwrap().clean());
+}
+
+#[test]
+fn the_mount_table_tells_a_drive_from_the_folder_it_is_mounted_on() {
+    let info = "\
+22 1 0:21 / / rw - btrfs /dev/nvme0n1p2 rw,subvol=/@
+40 22 0:65 /@games /mnt/games rw - btrfs /dev/nvme0n1p2 rw,subvol=/@games
+41 40 8:17 / /mnt/games/Big\\040Game rw - ntfs3 /dev/sdb1 rw
+42 41 8:33 / /mnt/games/Big\\040Game rw - ext4 /dev/sdc1 rw
+";
+    let m = |p: &str| apply::mount_of(info, Path::new(p)).map(|(a, b, c, d)| format!("{a} {b} {c} {d}"));
+    // Stacked on the same point: the last hides the others.
+    assert_eq!(m("/mnt/games/Big Game/Bin").as_deref(), Some("/mnt/games/Big Game ext4 /dev/sdc1 /"));
+    // A folder beside it: the subvolume.
+    assert_eq!(m("/mnt/games/Other").as_deref(), Some("/mnt/games btrfs /dev/nvme0n1p2 /@games"));
+    // The drive not mounted: the same path is on another filesystem.
+    let unmounted: String = info.lines().take(2).map(|l| format!("{l}\n")).collect();
+    let u = apply::mount_of(&unmounted, Path::new("/mnt/games/Big Game/Bin")).unwrap();
+    assert_eq!(u.0, "/mnt/games");
+    assert_eq!(m("/elsewhere").as_deref(), Some("/ btrfs /dev/nvme0n1p2 /"));
 }
