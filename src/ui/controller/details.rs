@@ -455,6 +455,12 @@ fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
         ),
         ("Last played", format_last_played(game.last_played), None),
     ];
+    // How long the main story takes (IGDB's or an add-on's), when known. Next to the play time,
+    // as on the desktop page: the row is cut where the screen ends, and a stat at its end is
+    // gone on a game with many (the size gives way instead).
+    if let Some(t) = game.meta.time_to_beat.as_ref().and_then(|t| t.typical()) {
+        stats.push(("Time to beat", crate::model::format_time_to_beat(t), None));
+    }
     // The user's own verdicts, only when set.
     if let Some(c) = game.completion() {
         stats.push(("Completion", c.label().into(), None));
@@ -492,12 +498,6 @@ fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
         stats.push(("Status", "Installed".into(), None));
     }
     // Not installed: the pill on the meta line says so.
-
-    // How long the main story takes (IGDB's or an add-on's), when known: last, so the stats the
-    // page showed before keep their places when the row is full.
-    if let Some(t) = game.meta.time_to_beat.as_ref().and_then(|t| t.typical()) {
-        stats.push(("Time to beat", crate::model::format_time_to_beat(t), None));
-    }
     stats
 }
 
@@ -853,7 +853,8 @@ mod tests {
         assert_eq!(t.1, "12h", "no main story: the next time known");
         game.play_count = 3;
         game.installed = true;
-        assert_eq!(stats(&game).last().unwrap().0, "Time to beat", "after the stats shown before");
+        game.meta.deck = Some(DeckRating::Verified);
+        assert_eq!(stats(&game)[2].0, "Time to beat", "next to the play time, never cut off at the end");
     }
 
     #[test]
