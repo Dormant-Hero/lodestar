@@ -6,7 +6,8 @@ use crate::config::{DesktopConfig, DesktopView, GroupBy, QuickPreset, SortBy, To
 use crate::ui::widgets::{Icon, icon_button, paint_icon, readable_on};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Ui, vec2};
 
-const BAR_H: f32 = 28.0;
+/// The bar's height, and the size of the items on it.
+pub(super) const BAR_H: f32 = 28.0;
 
 /// The search box's width for the room left in the bar: up to 280 px, and None (a search button
 /// that opens the box below it) when less than 90 px is left, so the box never spills over the
@@ -29,10 +30,11 @@ const VIEWS: [(DesktopView, Icon, &str); 3] = [
 
 impl DesktopUi {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, st: &mut AppState) {
-        ui.set_height(BAR_H);
+        let f = self.sizes.topbar;
+        ui.set_height(f.height);
         // The whole bar, its margins too: a right-click anywhere on it, on a control as well,
         // offers "Customise top bar…".
-        let bar = ui.max_rect().expand2(vec2(8.0, 6.0));
+        let bar = ui.max_rect().expand2(f.margin.left_top());
         // Hover only: it takes no click or keyboard focus from anything.
         let bg = ui.interact(bar, egui::Id::unique("ls_topbar_bg"), Sense::hover());
         ui.horizontal_centered(|ui| {

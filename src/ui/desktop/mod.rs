@@ -25,6 +25,7 @@ mod emulation_import;
 mod emulation_ui;
 mod explorer;
 mod facets;
+mod frame;
 mod game_options_ui;
 mod grid;
 mod grouping;
@@ -146,6 +147,8 @@ pub struct DesktopUi {
     style_gen: u64,
     pub(crate) pal: Pal,
     pub(crate) fonts: style::Fonts,
+    /// The window's sizes (top bar, status bar, side panels).
+    sizes: frame::ResolvedFrame,
     cache: ViewCache,
     /// Library filter (search, sort, installed …). Its `sources` stays empty: the Sources entries
     /// are `src_sel` (they tell cloud services apart, which `Source` can't).
@@ -286,6 +289,7 @@ impl Default for DesktopUi {
             style_gen: 0,
             pal: Pal::default(),
             fonts: style::Fonts::default(),
+            sizes: frame::ResolvedFrame::default(),
             cache: ViewCache::default(),
             filter: Filter::default(),
             src_sel: vec![],
@@ -573,14 +577,14 @@ impl DesktopUi {
         let fills = self.fills;
         let slot = self.panel_slot(ui);
         let r = egui::Panel::top("ls_topbar")
-            .frame(egui::Frame::new().fill(fills.bar).inner_margin(egui::Margin::symmetric(8, 6)))
+            .frame(egui::Frame::new().fill(fills.bar).inner_margin(self.sizes.topbar.margin))
             .show_separator_line(false)
             .show(ui, |ui| self.top_bar(ui, st));
         let top_bar = r.response.rect;
         self.paint_panel(ui, slot, top_bar, ambient::Panel::Bar);
         let slot = self.panel_slot(ui);
         let r = egui::Panel::bottom("ls_status")
-            .frame(egui::Frame::new().fill(fills.bar).inner_margin(egui::Margin::symmetric(10, 4)))
+            .frame(egui::Frame::new().fill(fills.bar).inner_margin(self.sizes.status_margin))
             .show_separator_line(false)
             .show(ui, |ui| self.status_bar(ui, st, view));
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Bar);
@@ -590,17 +594,13 @@ impl DesktopUi {
     /// The explorer sidebar (collapsible; remembered in the config).
     fn draw_explorer_panel(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let mut show_sidebar = st.config.desktop.show_sidebar;
+        let f = self.sizes.explorer;
         let slot = self.panel_slot(ui);
         let r = egui::Panel::left("ls_explorer")
-            .frame(egui::Frame::new().fill(self.fills.sidebar).inner_margin(egui::Margin {
-                left: 0,
-                right: 0,
-                top: 8,
-                bottom: 8,
-            }))
+            .frame(egui::Frame::new().fill(self.fills.sidebar).inner_margin(self.sizes.explorer_margin))
             .resizable(true)
-            .default_size(220.0)
-            .size_range(160.0..=380.0)
+            .default_size(f.default)
+            .size_range(f.min..=f.max)
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_sidebar, |ui| self.explorer(ui, st));
         if let Some(r) = r {
@@ -622,15 +622,16 @@ impl DesktopUi {
     ) {
         let fills = self.fills;
         let mut show_details = st.config.desktop.show_details_panel;
-        // Leave the grid / list at least ~240 pt in narrow windows (big UI scale):
-        // the panel gives way down to 220 pt instead of squeezing the games out.
-        let max_details = (ui.available_width() - 240.0).clamp(220.0, 620.0);
+        // Leave the grid / list their room in narrow windows (big UI scale): the panel gives
+        // way down to its floor instead of squeezing the games out.
+        let f = self.sizes.panel;
+        let max_details = (ui.available_width() - f.games_room).clamp(f.floor, f.max);
         let slot = self.panel_slot(ui);
         let r = egui::Panel::right("ls_details_panel")
             .frame(egui::Frame::new().fill(fills.surface))
             .resizable(true)
-            .default_size(380.0_f32.min(max_details))
-            .size_range(300.0_f32.min(max_details)..=max_details)
+            .default_size(f.default.min(max_details))
+            .size_range(f.min.min(max_details)..=max_details)
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_details, |ui| self.details_panel(ui, st));
         if let Some(r) = r {
@@ -663,12 +664,13 @@ impl DesktopUi {
     fn draw_details_mode(&mut self, ui: &mut egui::Ui, st: &mut AppState, shown: &grouping::Shown) {
         let fills = self.fills;
         let pal = self.pal;
+        let f = self.sizes.details_list;
         let slot = self.panel_slot(ui);
         let r = egui::Panel::left("ls_details_list")
             .frame(egui::Frame::new().fill(fills.list))
             .resizable(true)
-            .default_size(290.0)
-            .size_range(200.0..=520.0)
+            .default_size(f.default)
+            .size_range(f.min..=f.max)
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.filter_chips(ui);
