@@ -2614,6 +2614,41 @@ fn the_games_are_recorded_for_the_keys_in_every_view() {
     }
 }
 
+/// A scripted run of `keys` (`LODESTAR_DESKTOP_KEYS`) in a 1480 × 900 window, the pointer
+/// events they make fed in as the app's input hook does, until they are all sent.
+fn run_keys(ui: &mut DesktopUi, st: &mut AppState, keys: &str) {
+    // The pointer events wait in one queue for the whole process: one run at a time.
+    static ONE_RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _run = ONE_RUN.lock().unwrap_or_else(|e| e.into_inner());
+    st.no_launch = true;
+    ui.debug_keys = keys.split(',').map(str::to_string).collect();
+    ui.targets.on = true;
+    for _ in 0..40 {
+        let events = take_debug_pointer(st.ctx()).unwrap_or_default();
+        frame_of(ui, st, egui::RawInput { events, ..window(1480.0) });
+    }
+    assert!(!ui.debug_keys_pending(), "every key sent");
+}
+
+/// `click:action:view:list` clicks the List button where the top bar drew it.
+#[test]
+fn a_key_clicks_an_action_where_it_was_drawn() {
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    run_keys(&mut ui, &mut st, "click:action:view:list");
+    assert_eq!(st.config.desktop.view, crate::config::DesktopView::List);
+}
+
+/// `ctrl+q` in the keys quits as the keyboard's Ctrl+Q does.
+#[test]
+fn a_scripted_ctrl_q_quits() {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    run_keys(&mut ui, &mut st, "ctrl+q");
+    assert!(st.quitting());
+}
+
 /// `LODESTAR_DESKTOP_HOMES` in a scripted run: every feature of the default bar once, at home
 /// on the top bar, and the view buttons' actions. The file is written again only when they
 /// changed.
