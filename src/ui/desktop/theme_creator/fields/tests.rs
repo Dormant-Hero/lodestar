@@ -137,6 +137,7 @@ fn gradient() -> Brush {
         stops: vec![GradientStop::new(Color::WHITE, 0.0), GradientStop::new(Color([0, 0, 0, 255]), 1.0)],
         angle: Some(45.0),
         radial: Some([0.5, 0.5, 0.5, 0.5]),
+        unread: Default::default(),
     })
 }
 
@@ -667,6 +668,7 @@ fn desktop() -> DesktopStyle {
             stops: vec![GradientStop::new(Color::WHITE, 0.0)],
             angle: Some(10.0),
             radial: Some([0.5, 0.5, 1.0, 1.0]),
+            unread: Default::default(),
         }],
         background_image_layers: vec![gradient()],
         background_image_below_bar: true,

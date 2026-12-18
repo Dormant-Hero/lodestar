@@ -232,6 +232,46 @@ fn a_row_names_a_palette_entry_exactly_when_the_model_reads_one_there() {
     assert!(rows_checked > 300, "{rows_checked}");
 }
 
+/// The key paths of the colour rows that take a gradient (`Widget::Brush`) in `rows` and in
+/// the tables they describe (`tiles.selector_color`).
+fn brush_paths(rows: &[&'static Row], at: &str, out: &mut Vec<String>) {
+    for row in rows {
+        match row.widget {
+            Widget::Brush => out.push(format!("{at}{}", row.path)),
+            Widget::Table(inner) => {
+                let inner: Vec<&'static Row> = inner.iter().collect();
+                brush_paths(&inner, &format!("{at}{}.", row.path), out);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_gradient_in_any_colour_row_of_an_element_keeps_a_key_it_doesnt_know_itself() {
+    let gradient: toml::Table =
+        toml::from_str("stops = [['#000000', 0.0], ['#ffffff', 1.0]]\nzzkey = 1").expect("a table");
+    let mut checked = 0;
+    for kind in kinds::KINDS {
+        let mut paths = vec![];
+        brush_paths(&rows_for_kind(kind.key), "", &mut paths);
+        for path in paths {
+            let mut e: toml::Table = toml::from_str(&format!("type = '{}'\nid = 'e'", kind.key)).expect("a table");
+            let (tables, last) = path.rsplit_once('.').map_or((None, path.as_str()), |(t, k)| (Some(t), k));
+            let mut at = &mut e;
+            for t in tables.into_iter().flat_map(|t| t.split('.')) {
+                at = at.entry(t).or_insert_with(|| toml::Table::new().into()).as_table_mut().expect("a table");
+            }
+            at.insert(last.into(), gradient.clone().into());
+            let (_, notes) = ThemeFile::load_table(&theme_for(kind.key, e)).expect("loads");
+            let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+            assert_eq!(keys, [format!("{}{path}.zzkey", element_prefix(kind.key))], "{}", kind.key);
+            checked += 1;
+        }
+    }
+    assert!(checked >= 20, "{checked}");
+}
+
 /// The range the model holds a number row to (a desktop part's own range aside).
 fn model_range(w: &Widget, points: bool) -> Option<Range> {
     match w {

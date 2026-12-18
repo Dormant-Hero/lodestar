@@ -481,7 +481,7 @@ pub struct Common {
     pub corner_radius: Option<Box<Corners>>,
     /// Carousel / grid / rows: the card behind each item, drawn where it has no picture. A
     /// gradient is drawn as its average colour until lists draw gradients.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient::opt_brush")]
     pub item_background: Option<Box<Brush>>,
     /// Carousel / grid: second line on text-styled cards, e.g. "{collection.count} games".
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -542,7 +542,7 @@ pub struct Common {
     pub uninstalled_scrim: Option<Ref<Color>>,
     /// Carousel / grid / rows: background of the `item_caption` strip (default a dark fade
     /// from the bottom).
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient::opt_brush")]
     pub caption_background: Option<Box<Brush>>,
     /// Animations on focus / unfocus (grid, carousel and rows items) and when the element
     /// appears / disappears (any element). See model_motion.rs.

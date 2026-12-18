@@ -1,4 +1,4 @@
-use crate::theme::model::{Common, Element, Own, TextStyle, Unread};
+use crate::theme::model::{Brush, Common, Element, Own, TextStyle, Unread};
 use std::mem::size_of;
 
 /// Every element is as big as the biggest kind, and a theme can hold tens of thousands of
@@ -11,6 +11,7 @@ fn element_sizes_stay_small() {
         ("Own", size_of::<Own>(), 8),
         ("TextStyle", size_of::<TextStyle>(), 144),
         ("Common", size_of::<Common>(), 608),
+        ("Brush", size_of::<Brush>(), 64),
         ("Element", size_of::<Element>(), 1_072),
     ] {
         assert!(size <= most, "{name} is {size} bytes, more than {most}: box a value that is usually unset");

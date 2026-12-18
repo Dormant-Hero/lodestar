@@ -318,7 +318,7 @@ fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
         ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow", "selected_glow.zzkey"),
         ("rect", "transitions = { zzkey = 1 }", "transitions", "transitions.zzkey"),
         ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions.appear.zzkey"),
-        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color"),
+        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color.zzkey"),
         ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries.0.zzkey"),
     ] {
         let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
@@ -440,6 +440,91 @@ fn a_rail_entry_is_read_key_by_key_and_never_without_its_key() {
     for i in 0..2 {
         assert_eq!(back["games"]["elements"][i]["entries"], want["games"]["elements"][i]["entries"]);
     }
+}
+
+/// Every colour key of every kind, by name.
+#[test]
+fn a_gradient_in_any_colour_key_of_an_element_keeps_a_key_it_doesnt_know_itself() {
+    let gradient = "{ stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], angle = 30, zzkey = 1 }";
+    for (kind, key) in [
+        ("image", "tint"),
+        ("image", "overlay"),
+        ("text", "background"),
+        ("rect", "color"),
+        ("carousel", "background"),
+        ("textlist", "selector_color"),
+        ("datetime", "background"),
+        ("rail", "selector_color"),
+        ("rail", "background"),
+        ("stack", "background"),
+        ("helpbar", "background"),
+        ("box", "background"),
+        ("scroll", "background"),
+        ("grid", "item_background"),
+        ("rows", "caption_background"),
+        ("grid", "tiles.selector_color"),
+    ] {
+        let line = match key.split_once('.') {
+            Some((table, key)) => format!("{table} = {{ {key} = {gradient} }}"),
+            None => format!("{key} = {gradient}"),
+        };
+        let e = Element::from_table(toml::from_str(&format!("type = \"{kind}\"\n{line}")).unwrap());
+        let unread: Vec<(String, &Value)> = e.unread_values().map(|(k, u)| (k.to_string(), &u.raw)).collect();
+        assert_eq!(unread, [(format!("{key}.zzkey"), &Value::Integer(1))], "{kind}");
+        let back = e.to_table().unwrap();
+        let written = match key.split_once('.') {
+            Some((table, key)) => &back[table][key],
+            None => &back[key],
+        };
+        assert_eq!(written["angle"].as_float(), Some(30.0), "{kind}.{key}: {written}");
+        assert_eq!(written["zzkey"].as_integer(), Some(1), "{kind}.{key}");
+    }
+    let e = Element::from_table(toml::from_str(&format!("type = \"rect\"\ncolor = {gradient}")).unwrap());
+    let Element::Rect { color: Brush::Gradient(g), .. } = &e else { panic!("{e:?}") };
+    assert_eq!((g.stops.len(), g.angle), (2, Some(30.0)));
+}
+
+/// A table read key by key is read up to three times by the element's own reading and three
+/// more by its own, and a gradient in `tiles` once more: so a stranger's theme with a wrong key
+/// at each level and a long gradient (past the 4 MB a file may be, so read as a table) must
+/// still load at once.
+#[test]
+fn a_wrong_key_at_every_level_of_an_elements_tables_costs_little() {
+    let stops = (0..200_000).map(|i| format!("[\"#000000\", {}]", i as f32 / 2e5)).collect::<Vec<_>>().join(",");
+    let src = format!(
+        "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\nopacity = \"half\"\n\
+         tiles = {{ imge_scale = 0.9, selector_color = {{ stops = [{stops}], zzkey = 1 }} }}\n"
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(ThemeFile::load_table(&toml::from_str(&src).unwrap()));
+    });
+    let (t, notes) = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("loaded").unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "[games] g.tiles.selector_color.stops",
+            "[games] g.opacity",
+            "[games] g.tiles.imge_scale",
+            "[games] g.tiles.selector_color.zzkey"
+        ]
+    );
+    let Element::Grid { tiles: Some(tiles), .. } = &t.games.elements[0] else { panic!() };
+    let Some(Brush::Gradient(g)) = &tiles.selector_color else { panic!("{tiles:?}") };
+    assert_eq!(g.stops.len(), crate::theme::model::limits::STOPS);
+}
+
+#[test]
+fn a_gradient_outside_elements_is_still_read_as_one_value() {
+    let src = "[desktop]\ntile_fill = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }\n";
+    let (t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[desktop] tile_fill"]);
+    assert_eq!(t.desktop.tile_fill, None);
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    assert_eq!(back["desktop"]["tile_fill"], want["desktop"]["tile_fill"]);
 }
 
 #[test]

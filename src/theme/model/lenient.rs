@@ -12,14 +12,18 @@
 //! An element whose kind can't be read becomes `Element::Unknown`, which keeps its whole table
 //! and is written back from it.
 //!
-//! The tables inside an element (a text style, a gradient, grid tiles, a glow, transitions, a
-//! rail's entries) refuse keys they don't know: a typo in one is a value that can't be read,
-//! kept and named like any other, where serde's default would drop it unseen. A text style,
-//! grid tiles, a glow, transitions (each of them too) and a rail's entry set aside just that
-//! key, keeping it themselves (`InnerTable`); the others are one value of the element.
+//! The tables inside an element refuse keys they don't know: a typo in one is a value that
+//! can't be read, kept and named like any other, where serde's default would drop it unseen.
+//! A text style, grid tiles, a glow, transitions and each of them, a rail's entry and a
+//! gradient in a colour key set aside just that key, keeping it themselves (`InnerTable`), and
+//! the rest of the table is used; any other (a shadow, an image's `tile`) is one value of the
+//! element. A gradient outside elements is one value of its section.
 
-use super::{Common, Element, Glow, GridTiles, RailEntry, TextStyle, ThemeFile, Transition, Transitions};
-use serde::{Deserialize, Serialize};
+use super::{
+    BoxKeys, Brush, Common, Element, Glow, Gradient, GridTiles, RailEntry, TextStyle, ThemeFile, Transition,
+    Transitions,
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 use toml::{Table, Value};
@@ -216,6 +220,23 @@ pub(super) fn read_apart<T>(
         unread(&mut out).insert(key.to_string(), raw, why);
     }
     Ok(out)
+}
+
+/// An element's colour key (`deserialize_with`): a colour, or a gradient read key by key, which
+/// keeps what it can't read itself. A gradient anywhere else is read as one value
+/// (`Brush::deserialize`).
+pub(super) fn brush<'de, D: Deserializer<'de>, B: From<Brush>>(d: D) -> Result<B, D::Error> {
+    match Value::deserialize(d)? {
+        v @ Value::Table(_) => read_section(v, Gradient::deserialize, |g| &mut g.unread)
+            .map(|g| Brush::Gradient(g).into())
+            .map_err(serde::de::Error::custom),
+        v => Brush::deserialize(v).map(Into::into).map_err(|e| serde::de::Error::custom(e.message())),
+    }
+}
+
+/// `brush` for a key that may be left out.
+pub(super) fn opt_brush<'de, D: Deserializer<'de>, B: From<Brush>>(d: D) -> Result<Option<B>, D::Error> {
+    brush(d).map(Some)
 }
 
 /// `[…views]`' elements, for `read_apart`.
@@ -583,7 +604,7 @@ macro_rules! inner_table {
         }
     )*};
 }
-inner_table!(TextStyle, GridTiles, Glow, Transitions, Transition, RailEntry);
+inner_table!(TextStyle, GridTiles, Glow, Transitions, Transition, RailEntry, Gradient);
 
 /// Where a table inside an element is: its key (`style`, `transitions.appear`), and for an
 /// entry of a list, its place in the list, counted from 0 (`entries.2`).
@@ -617,32 +638,82 @@ macro_rules! each_inner_table {
     ($e:expr, $common:ident, $visit:expr, $($r:tt)+) => {{
         let visit = &mut $visit;
         match $e {
-            Element::Image { fallback_style: Some(s), .. } => visit(At::key("fallback_style"), s),
-            Element::Text { style, .. }
-            | Element::TextList { style, .. }
-            | Element::DateTime { style, .. }
-            | Element::HelpBar { style, .. } => visit(At::key("style"), style),
-            Element::Rail { style, entries, .. } => {
+            Element::Image { fallback_style, tint, overlay, .. } => {
+                if let Some(s) = fallback_style {
+                    visit(At::key("fallback_style"), s);
+                }
+                if let Some(Brush::Gradient(g)) = tint {
+                    visit(At::key("tint"), g);
+                }
+                if let Some(Brush::Gradient(g)) = overlay {
+                    visit(At::key("overlay"), g);
+                }
+            }
+            Element::Text { style, background, .. }
+            | Element::DateTime { style, background, .. }
+            | Element::HelpBar { style, background, .. } => {
+                visit(At::key("style"), style);
+                if let Some(Brush::Gradient(g)) = background {
+                    visit(At::key("background"), g);
+                }
+            }
+            Element::TextList { style, selector_color, .. } => {
+                visit(At::key("style"), style);
+                if let Some(Brush::Gradient(g)) = selector_color {
+                    visit(At::key("selector_color"), g);
+                }
+            }
+            Element::Rail { style, entries, selector_color, background, .. } => {
                 visit(At::key("style"), style);
                 for (i, entry) in std::iter::zip(0.., entries) {
                     visit(At { key: "entries", entry: Some(i) }, entry);
                 }
+                if let Some(Brush::Gradient(g)) = selector_color {
+                    visit(At::key("selector_color"), g);
+                }
+                if let Some(Brush::Gradient(g)) = background {
+                    visit(At::key("background"), g);
+                }
             }
-            Element::Carousel { item_text_style, .. } => visit(At::key("item_text_style"), item_text_style),
+            Element::Carousel { item_text_style, background, .. } => {
+                visit(At::key("item_text_style"), item_text_style);
+                if let Some(Brush::Gradient(g)) = background {
+                    visit(At::key("background"), g);
+                }
+            }
             Element::Grid { item_text_style, tiles, .. } => {
                 visit(At::key("item_text_style"), item_text_style);
                 if let Some(t) = tiles {
                     visit(At::key("tiles"), $($r)+ **t);
+                    if let Some(Brush::Gradient(g)) = $($r)+ t.selector_color {
+                        visit(At::key("tiles.selector_color"), g);
+                    }
                 }
             }
             Element::Rows { title_style, item_text_style, .. } => {
                 visit(At::key("title_style"), title_style);
                 visit(At::key("item_text_style"), item_text_style);
             }
+            Element::Rect { color: Brush::Gradient(g), .. } => visit(At::key("color"), g),
+            Element::Stack { background: Some(Brush::Gradient(g)), .. }
+            | Element::Box { keys: BoxKeys { background: Some(Brush::Gradient(g)), .. }, .. }
+            | Element::Scroll { keys: BoxKeys { background: Some(Brush::Gradient(g)), .. }, .. } => {
+                visit(At::key("background"), g)
+            }
             _ => {}
         }
         if !matches!($e, Element::Unknown { .. }) {
             let common = $e.$common();
+            if let Some(b) = $($r)+ common.item_background
+                && let Brush::Gradient(g) = $($r)+ **b
+            {
+                visit(At::key("item_background"), g);
+            }
+            if let Some(b) = $($r)+ common.caption_background
+                && let Brush::Gradient(g) = $($r)+ **b
+            {
+                visit(At::key("caption_background"), g);
+            }
             if let Some(g) = $($r)+ common.selected_glow {
                 visit(At::key("selected_glow"), $($r)+ **g);
             }

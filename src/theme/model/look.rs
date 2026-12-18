@@ -41,9 +41,11 @@ impl<'de> Deserialize<'de> for GradientStop {
     }
 }
 
-/// A linear (any angle) or radial gradient with any number of stops.
+/// A linear (any angle) or radial gradient with any number of stops. In an element's colour
+/// key it is read key by key (`lenient::brush`); anywhere else it is one value, which a key it
+/// doesn't know makes unreadable as a whole.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct Gradient {
     pub stops: Vec<GradientStop>,
     /// Linear direction, degrees clockwise from left → right (None = 90: top → bottom).
@@ -52,6 +54,16 @@ pub struct Gradient {
     /// Radial: [cx, cy, rx, ry] as fractions of the box.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radial: Option<[f32; 4]>,
+    #[serde(skip)]
+    pub unread: Unread,
+}
+super::lenient_section!(@write Gradient);
+
+/// The derived reader (`remote = "Self"`), strict: the one used outside an element's colour keys.
+impl<'de> Deserialize<'de> for Gradient {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Gradient, D::Error> {
+        Gradient::deserialize(d)
+    }
 }
 
 impl Gradient {
@@ -61,13 +73,14 @@ impl Gradient {
             stops: vec![GradientStop::new(a, 0.0), GradientStop::new(b, 1.0)],
             angle: horizontal.then_some(0.0),
             radial: None,
+            unread: Unread::default(),
         }
     }
 
     /// A WPF `RadialGradientBrush` (relative Center / RadiusX / RadiusY).
     #[cfg(test)]
     pub fn radial(stops: Vec<GradientStop>, center: [f32; 2], radius: [f32; 2]) -> Gradient {
-        Gradient { stops, angle: None, radial: Some([center[0], center[1], radius[0], radius[1]]) }
+        Gradient { stops, radial: Some([center[0], center[1], radius[0], radius[1]]), ..Gradient::default() }
     }
 
     /// Stops sorted by offset (stable), non-finite offsets dropped.
@@ -331,7 +344,7 @@ pub struct GridTiles {
     /// Picture on the focused item (theme file); without one, a box in `selector_color`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selector_image: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::lenient::opt_brush")]
     pub selector_color: Option<Brush>,
     pub selector_scale: f32,
     pub selector_layer: TileLayer,
