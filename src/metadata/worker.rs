@@ -408,9 +408,8 @@ impl<H: Http> Worker<H> {
 
     /// Only the game's time to beat, for a game looked up before (`OnlySource::IgdbTimeToBeat`).
     /// The game is the one its metadata came from: by its stored IGDB page when it has one (the
-    /// game the user picked in Download metadata… included). A game the user looked up that has
-    /// no IGDB page isn't guessed by name (its pick wasn't IGDB's); others are found the way
-    /// `igdb` finds them. Trouble fails the job, so it is asked again another time.
+    /// game the user picked in Download metadata… included); one without is found the way `igdb`
+    /// finds it. Trouble fails the job, so it is asked again another time.
     pub(super) fn igdb_time_to_beat(&mut self, job: &Job, cfg: &MetadataConfig) -> R<Option<TimeToBeat>> {
         use crate::igdb::*;
         let known = job.known.as_deref();
@@ -419,7 +418,6 @@ impl<H: Http> Worker<H> {
                 Some(b) => parse_ids(&b).ok_or_else(|| Transient("IGDB: unexpected response".into()))?.first().copied(),
                 None => None,
             },
-            None if known.is_some_and(|k| k.looked_up) => None,
             None => self.igdb_game(job, cfg, &mut vec![])?.map(|g| g.id),
         };
         match id {
