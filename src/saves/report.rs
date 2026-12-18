@@ -1,0 +1,244 @@
+//! `lodestar --save-backups-report`: for every game "Back up all games now" looks at, where its
+//! saves are, or why none were found, in plain text a tester can send.
+//!
+//! Read-only: it reads the library (never migrating it), the cached save-location list, folder
+//! listings and file sizes. It never opens a save file, downloads anything, writes, or backs up.
+
+use super::find::{self, GameInfo, Located};
+use super::manifest::{self, Manifest};
+use crate::config::{Config, Paths};
+use crate::model::Game;
+use std::fmt::Write;
+use std::path::Path;
+
+/// Why a game has saves to back up, or hasn't.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// Saves were found.
+    Found,
+    /// The save-location list doesn't know the game (and the player added no folder).
+    NoEntry,
+    /// The list knows it, its saves are inside a Wine / Proton prefix, and Lodestar found none.
+    NoPrefix,
+    /// The list knows it, and nothing is at any of its save paths here.
+    NothingThere,
+}
+
+impl Why {
+    pub fn of(l: &Located) -> Why {
+        if l.found.file_count() > 0 {
+            Why::Found
+        } else if !l.known {
+            Why::NoEntry
+        } else if l.in_prefix && l.prefix.is_none() {
+            Why::NoPrefix
+        } else {
+            Why::NothingThere
+        }
+    }
+
+    /// The reason in plain words (a heading of the report, a line of the log).
+    pub fn words(&self) -> &'static str {
+        match self {
+            Why::Found => "saves found",
+            Why::NoEntry => "not in the save-location list",
+            Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
+            Why::NothingThere => "in the list, but nothing is at its save paths",
+        }
+    }
+}
+
+/// One game's line in the report.
+pub struct Row {
+    pub name: String,
+    pub store: String,
+    pub installed: bool,
+    pub why: Why,
+    pub located: Located,
+}
+
+/// Every game "Back up all" looks at, located (read-only).
+pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifest>) -> Vec<Row> {
+    games
+        .iter()
+        .filter(|g| crate::saves_app::can_back_up(g))
+        .map(|g| {
+            let key = format!("{}-{}", g.source.key(), g.source_id);
+            let own = config.save_backups.own.get(&key).cloned().unwrap_or_default();
+            let info = GameInfo::of(g, own);
+            let located = find::locate(&info, env, m);
+            Row {
+                name: g.display_name().to_string(),
+                store: format!("{} {}", g.source.key(), g.source_id),
+                installed: g.installed,
+                why: Why::of(&located),
+                located,
+            }
+        })
+        .collect()
+}
+
+fn size(root: &Path, files: &std::collections::BTreeSet<std::path::PathBuf>) -> u64 {
+    files.iter().filter_map(|f| std::fs::symlink_metadata(root.join(f)).ok()).map(|m| m.len()).sum()
+}
+
+/// The report's text.
+pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &Path) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "Lodestar {} — save backups report (read-only)", env!("CARGO_PKG_VERSION"));
+    let _ = writeln!(out, "Save backups: {}", if enabled { "on" } else { "off" });
+    match list {
+        Some(m) => {
+            let _ = writeln!(
+                out,
+                "Save-location list: {} games with save paths, updated {}",
+                m.games,
+                super::store::day_label(m.updated)
+            );
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "Save-location list: not downloaded yet (it is fetched once save backups are on), so only your own \
+                 save folders are used."
+            );
+        }
+    }
+    let count = |w: &Why| rows.iter().filter(|r| r.why == *w).count();
+    let _ = writeln!(out, "Games looked at: {}", rows.len());
+    for w in [Why::Found, Why::NoEntry, Why::NoPrefix, Why::NothingThere] {
+        let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
+    }
+    for w in [Why::Found, Why::NothingThere, Why::NoPrefix, Why::NoEntry] {
+        let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
+        if group.is_empty() {
+            continue;
+        }
+        group.sort_by_key(|r| (!r.installed, r.name.to_lowercase()));
+        let _ = writeln!(out, "\n== {} ({}) ==", w.words(), group.len());
+        for r in group {
+            let l = &r.located;
+            let mut head = format!("{} [{}]", r.name, r.store);
+            if !r.installed {
+                head.push_str(" (not installed)");
+            }
+            if let Some((name, how)) = &l.entry {
+                let _ = write!(head, " — list: \"{name}\" by {}", how.label());
+            }
+            let _ = writeln!(out, "{head}");
+            if let Some(p) = &l.prefix {
+                let _ = writeln!(out, "    prefix: {}", super::short_path(p, home));
+            }
+            for (root, files) in &l.found.roots {
+                let _ = writeln!(
+                    out,
+                    "    {} ({} file{}, {})",
+                    super::short_path(root, home),
+                    files.len(),
+                    if files.len() == 1 { "" } else { "s" },
+                    super::size_label(size(root, files))
+                );
+            }
+            if l.found.too_many {
+                let _ = writeln!(out, "    (stopped at {} files: not a save folder)", super::walk::MAX_FILES);
+            }
+            for p in &l.own_missing {
+                let _ = writeln!(out, "    your folder has no files: {}", super::short_path(p, home));
+            }
+        }
+    }
+    out
+}
+
+/// `lodestar --save-backups-report`.
+pub fn run(paths: &Paths, config: &Config) -> i32 {
+    let Some(db) = crate::db::Db::open_read_only(&paths.db_file()) else {
+        eprintln!("No library to read at {} (or it is from another version of Lodestar).", paths.db_file().display());
+        return 1;
+    };
+    let games = match db.load_all() {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("Couldn't read the library: {e:#}");
+            return 1;
+        }
+    };
+    let c = &config.save_backups;
+    let ctx = super::worker::Ctx {
+        folder: c.folder(paths),
+        limits: super::store::Limits::of(c),
+        paths: paths.clone(),
+        scan: config.scan.clone(),
+        online: false,
+    };
+    let env = ctx.env();
+    let m = manifest::load(&paths.cache_dir);
+    let meta = m.as_ref().map(|_| manifest::read_meta(&paths.cache_dir));
+    let rows = rows(&games, config, &env, m.as_ref());
+    print!("{}", text(&rows, meta.as_ref(), c.enabled, &paths.home));
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::manifest::{Data, Entry, FileEntry, Meta};
+    use super::*;
+    use crate::model::{ScannedGame, Source};
+
+    fn game(source: Source, id: &str, name: &str) -> Game {
+        let s = ScannedGame::new(source, id, name);
+        let mut db = crate::db::Db::open_memory().unwrap();
+        db.merge_scan(&[s], &[source]).unwrap();
+        db.load_all().unwrap().remove(0)
+    }
+
+    #[test]
+    fn says_for_every_game_where_its_saves_are_or_why_none_were_found() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let env = find::Env {
+            home: home.clone(),
+            xdg_data: home.join(".local/share"),
+            xdg_config: home.join(".config"),
+            ..Default::default()
+        };
+        let saves = home.join(".local/share/madeup");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"12345").unwrap();
+        let file = |p: &str| FileEntry { path: p.into(), ..Default::default() };
+        let m = Manifest::new(Data {
+            games: vec![
+                Entry { name: "Made-up Quest".into(), files: vec![file("<xdgData>/madeup")], ..Default::default() },
+                Entry { name: "Windows Only".into(), files: vec![file("<winAppData>/WinOnly")], ..Default::default() },
+                Entry { name: "Gone Saves".into(), files: vec![file("<xdgData>/gone")], ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        let games = [
+            game(Source::Desktop, "a.desktop", "Made-up Quest"),
+            game(Source::Desktop, "b.desktop", "Windows Only"),
+            game(Source::Desktop, "c.desktop", "Gone Saves"),
+            game(Source::Desktop, "d.desktop", "Nobody Knows"),
+        ];
+        let rows = rows(&games, &Config::default(), &env, Some(&m));
+        let why: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.why.clone())).collect();
+        assert_eq!(
+            why,
+            [
+                ("Made-up Quest", Why::Found),
+                ("Windows Only", Why::NoPrefix),
+                ("Gone Saves", Why::NothingThere),
+                ("Nobody Knows", Why::NoEntry),
+            ]
+        );
+        let meta = Meta { games: 3, updated: 0, ..Default::default() };
+        let text = text(&rows, Some(&meta), true, &home);
+        assert!(text.contains("Save-location list: 3 games with save paths"), "{text}");
+        assert!(text.contains("     1  saves found"), "{text}");
+        assert!(text.contains("Made-up Quest [desktop a.desktop] — list: \"Made-up Quest\" by title"), "{text}");
+        assert!(text.contains("~/.local/share/madeup (1 file, 5 bytes)"), "{text}");
+        assert!(text.contains("== not in the save-location list (1) ==\nNobody Knows [desktop d.desktop]"), "{text}");
+        // Without the list it says so.
+        assert!(super::text(&[], None, false, &home).contains("not downloaded yet"));
+    }
+}

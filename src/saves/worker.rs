@@ -44,7 +44,8 @@ impl Ctx {
             self.paths.cache_dir.clone(),
         ]
     }
-    fn env(&self) -> Env {
+    /// This computer's folders, as the backups see them.
+    pub fn env(&self) -> Env {
         let cfg = crate::config::Config { scan: self.scan.clone(), ..Default::default() };
         let mut ctx = crate::scan::ScanContext::from_config(&cfg);
         // Lodestar's own idea of home (a test's home in tests).

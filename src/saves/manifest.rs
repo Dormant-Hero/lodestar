@@ -103,11 +103,35 @@ impl Manifest {
 
     /// The game by Steam id, else GOG id, else by name (case, punctuation and ™ ignored).
     pub fn find(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<&Entry> {
-        let i = steam
+        self.find_how(steam, gog, names).map(|(e, _)| e)
+    }
+
+    /// [`Manifest::find`], and what matched.
+    pub fn find_how(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<(&Entry, Match)> {
+        let (i, how) = steam
             .and_then(|id| self.by_steam.get(&id))
-            .or_else(|| gog.and_then(|id| self.by_gog.get(&id)))
-            .or_else(|| names.iter().filter_map(|n| self.by_name.get(&fold(n))).next())?;
-        self.data.games.get(*i)
+            .map(|i| (i, Match::SteamId))
+            .or_else(|| gog.and_then(|id| self.by_gog.get(&id)).map(|i| (i, Match::GogId)))
+            .or_else(|| names.iter().filter_map(|n| self.by_name.get(&fold(n))).next().map(|i| (i, Match::Title)))?;
+        Some((self.data.games.get(*i)?, how))
+    }
+}
+
+/// How a game was matched with the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Match {
+    SteamId,
+    GogId,
+    Title,
+}
+
+impl Match {
+    pub fn label(self) -> &'static str {
+        match self {
+            Match::SteamId => "Steam id",
+            Match::GogId => "GOG id",
+            Match::Title => "title",
+        }
     }
 }
 

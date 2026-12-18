@@ -117,16 +117,25 @@ pub struct Located {
     pub prefix: Option<PathBuf>,
     /// The player's own folders that aren't there (or are a whole home folder).
     pub own_missing: Vec<PathBuf>,
+    /// The list's game, and what matched it.
+    pub entry: Option<(String, super::manifest::Match)>,
+    /// The list has paths for it that are only inside a Wine / Proton prefix.
+    pub in_prefix: bool,
+    /// The list's paths that could be looked for (placeholders filled in).
+    pub patterns: usize,
 }
 
 /// Find the game's saves.
 pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     let mut out = Located { prefix: prefix_of(g, env), ..Default::default() };
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
-    if let Some(entry) = manifest.and_then(|m| m.find(g.steam_appid, g.gog_id, &names)) {
+    if let Some((entry, how)) = manifest.and_then(|m| m.find_how(g.steam_appid, g.gog_id, &names)) {
         out.known = true;
         out.steam_cloud = entry.steam_cloud;
+        out.entry = Some((entry.name.clone(), how));
+        out.in_prefix = needs_prefix(entry);
         let (pats, broad) = patterns(entry, g, env, out.prefix.as_deref());
+        out.patterns = pats.len();
         for p in &pats {
             walk::walk(p, &broad, &mut out.found);
         }
@@ -236,6 +245,23 @@ fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
         }
     }
     v
+}
+
+/// The list's paths for `entry` are all inside a Windows game's prefix (none at home, in the
+/// install folder or in Steam's).
+fn needs_prefix(entry: &Entry) -> bool {
+    let head = |f: &super::manifest::FileEntry| f.path.split(['/', '\\']).next().unwrap_or("").to_string();
+    let in_prefix = |f: &super::manifest::FileEntry| {
+        let h = head(f);
+        allowed(f, "windows") && (h.starts_with("<win") || h.eq_ignore_ascii_case("C:") || h == "<home>")
+    };
+    let elsewhere = |f: &super::manifest::FileEntry| {
+        let h = head(f);
+        h == "<base>"
+            || h == "<root>"
+            || (allowed(f, "linux") && matches!(h.as_str(), "<home>" | "<xdgData>" | "<xdgConfig>"))
+    };
+    entry.files.iter().any(in_prefix) && !entry.files.iter().any(elsewhere)
 }
 
 /// Whether an entry's conditions allow this OS ("windows" in a prefix, "linux" at home).
