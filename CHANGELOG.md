@@ -14,6 +14,12 @@
   The screen showing Lodestar or the game is never covered, and a screen you connect later stays as it is until you
   tick it.
 
+### Fixes
+- A theme with a damaged font file no longer crashes Lodestar: that font is left out and its text is shown in the
+  default font. The same goes for a font that would take too long to draw or that is built to use up memory.
+- A theme can load at most 60 font files and 100 MB of fonts; text in any font past that uses the theme's regular
+  font.
+
 ## 0.18.19 — 17 December 2026
 
 ### Save backups
