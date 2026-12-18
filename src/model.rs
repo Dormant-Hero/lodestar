@@ -842,6 +842,22 @@ fn lenient_time_to_beat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option
     Ok(serde_json::from_value::<TimeToBeat>(v).ok().filter(|t| t.typical().is_some()))
 }
 
+/// A time to beat as people read it: "45m" under an hour, half hours under ten hours
+/// ("3h 30m"), whole hours after that ("12h").
+pub fn format_time_to_beat(secs: u32) -> String {
+    let secs = u64::from(secs);
+    if secs < 3600 {
+        let m = ((secs + 150) / 300 * 5).max(5);
+        return if m >= 60 { "1h".into() } else { format!("{m}m") };
+    }
+    if secs < 10 * 3600 {
+        let halves = (secs + 900) / 1800;
+        let (h, half) = (halves / 2, halves % 2 == 1);
+        return if half { format!("{h}h 30m") } else { format!("{h}h") };
+    }
+    format!("{}h", (secs + 1800) / 3600)
+}
+
 /// "1" / "1-4" / "1+" / "2+" from whether a game has a single-player mode, a multiplayer
 /// mode, and the most players a mode allows (0 = unknown). None when nothing is known.
 pub fn players_text(single: bool, multi: bool, max: u32) -> Option<String> {
@@ -1527,6 +1543,18 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_to_beat_reads_as_people_do() {
+        let h = 3600;
+        assert_eq!(format_time_to_beat(40 * 60), "40m");
+        assert_eq!(format_time_to_beat(60), "5m");
+        assert_eq!(format_time_to_beat(3500), "1h");
+        assert_eq!(format_time_to_beat(3 * h + 20 * 60), "3h 30m");
+        assert_eq!(format_time_to_beat(3 * h + 10 * 60), "3h");
+        assert_eq!(format_time_to_beat(12 * h + 29 * 60), "12h");
+        assert_eq!(format_time_to_beat(12 * h + 31 * 60), "13h");
+    }
 
     /// The three times are one source's, kept or filled as a whole, and a stored shape this
     /// build can't read drops only itself.
