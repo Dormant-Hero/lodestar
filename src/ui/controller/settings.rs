@@ -61,6 +61,19 @@ pub(crate) const MENU_BUTTON_LABEL: &str = "Lodestar's menu button";
 pub(crate) const MENU_COMBO_LABEL: &str = "Combination";
 pub(crate) const MENU_BUTTON_IN_GAME: &str = "During a game it brings up Lodestar";
 pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to controller mode";
+/// Pause game: the switch's name in controller Settings → Input and desktop Settings →
+/// Controller, and what it can do to a game, said wherever it's offered.
+pub(crate) const PAUSE_GAME_LABEL: &str = "Pause game in the in-game menu";
+pub(crate) const PAUSE_GAME_WARNING: &str = "Online games can lose their connection, anti-cheat may flag it, and sound can stutter or cut out when the game \
+     continues.";
+
+/// What the Pause game switch does, with its warning.
+pub(crate) fn pause_game_help() -> String {
+    format!(
+        "Adds Pause game to the in-game menu: the game and its play time stop until you resume it. {PAUSE_GAME_WARNING}"
+    )
+}
+
 /// The same switch in "Which button opens Lodestar's menu?", under the buttons it names.
 pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button switches to controller mode";
 /// Settings → Visuals: the games' own videos are added in desktop mode.
@@ -547,6 +560,10 @@ impl ControllerUi {
             on(c.guide_opens_controller_mode),
             Act::Setting(Setting::GuideDesktop),
         ));
+        v.push(
+            Item::value(PAUSE_GAME_LABEL, on(c.pause_game), Act::Setting(Setting::PauseGame))
+                .with_help(pause_game_help()),
+        );
     }
 
     /// Settings → Lodestar: Detailed logging and Save logs (logs_app.rs).
@@ -776,6 +793,7 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::ShowPower(p) => p.toggle(&mut c.power),
         Setting::AllowQuit => c.allow_quit = !c.allow_quit,
         Setting::GuideLodestar => c.guide_opens_lodestar = !c.guide_opens_lodestar,
+        Setting::PauseGame => c.pause_game = !c.pause_game,
         Setting::GuideDesktop => c.guide_opens_controller_mode = !c.guide_opens_controller_mode,
         Setting::HideCursor => c.hide_cursor = !c.hide_cursor,
         Setting::ForegroundOnly => c.background_input = !c.background_input,
@@ -972,6 +990,7 @@ text = "{system.battery}"
             Setting::ShowPower(Power::Lock),
             Setting::AllowQuit,
             Setting::GuideLodestar,
+            Setting::PauseGame,
             Setting::GuideDesktop,
             Setting::HideCursor,
             Setting::ForegroundOnly,

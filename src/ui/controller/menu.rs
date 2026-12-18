@@ -214,6 +214,8 @@ pub enum Setting {
     ShowPower(Power),
     AllowQuit,
     GuideLodestar,
+    /// Pause game in the in-game menu (off unless turned on).
+    PauseGame,
     GuideDesktop,
     HideCursor,
     ForegroundOnly,
