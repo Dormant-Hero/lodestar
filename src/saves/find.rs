@@ -450,6 +450,8 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
         out.patterns = patterns(entry, g, env, l.prefix.as_deref()).0;
     }
     out.dirs.extend(l.prefix);
+    // Its Steam Cloud folders, also once emptied (a restore is wanted most then).
+    out.dirs.extend(steam_cloud_dirs(g, env));
     // An install folder that is a whole library or home isn't the game's own.
     out.dirs.extend(g.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
     out.dirs.extend(g.own.iter().filter(|p| p.is_absolute() && **p != env.home && p.as_os_str() != "/").cloned());
@@ -1226,6 +1228,9 @@ mod tests {
         let off = GameInfo { off: vec![remote.clone()], ..g.clone() };
         let l = locate(&off, &h.env, Some(&m));
         assert_eq!((l.found.roots.keys().collect::<Vec<_>>(), l.cloud), (vec![&elsewhere], None));
+        // Emptied, it is still a folder a restore may write to.
+        fs::remove_file(remote.join("slot.sav")).unwrap();
+        assert!(places(&g, &h.env, Some(&m)).hold(&remote));
         // Steam Auto-Cloud keeps a folder outside `remote`.
         touch(&elsewhere.join("steam_autocloud.vdf"));
         assert_eq!(locate(&off, &h.env, Some(&m)).cloud, Some("steam"));
