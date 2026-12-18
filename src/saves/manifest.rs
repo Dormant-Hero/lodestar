@@ -61,7 +61,25 @@ pub struct Entry {
     /// Steam Cloud keeps its saves too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steam_cloud: bool,
+    /// The stores whose cloud keeps its saves (the list's names: steam, gog, epic, origin,
+    /// uplay …). Lists cached before this was read have only [`Entry::steam_cloud`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cloud: Vec<String>,
 }
+
+impl Entry {
+    /// Whether the cloud of one of `stores` (the list's names) keeps its saves: that store.
+    pub fn cloud_of(&self, stores: &[&str]) -> Option<&'static str> {
+        let has = |s: &str| self.cloud.iter().any(|c| c == s) || (s == "steam" && self.steam_cloud);
+        stores.iter().find(|s| has(s)).map(|s| CLOUDS.iter().find(|c| c == &s).copied().unwrap_or("other"))
+    }
+}
+
+/// The stores with a cloud the list names.
+const CLOUDS: &[&str] = &["steam", "gog", "gogGalaxy", "epic", "legendary", "origin", "ea", "uplay", "prime"];
+
+/// The cache's format: lists cached in an older one are fetched again in full, once.
+pub const FORMAT: u32 = 2;
 
 /// The compact cache.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +256,14 @@ impl Reader {
         e.gog = n.get("gog").and_then(|s| s.get("id")).and_then(Node::num).into_iter().collect();
         e.gog.extend(ids.and_then(|i| i.get("gogExtra")).map(Node::items).unwrap_or(&[]).iter().filter_map(Node::num));
         e.steam_cloud = n.get("cloud").and_then(|c| c.get("steam")).and_then(Node::str) == Some("true");
+        e.cloud = n
+            .get("cloud")
+            .map(Node::pairs)
+            .unwrap_or(&[])
+            .iter()
+            .filter(|(_, v)| v.str() == Some("true"))
+            .map(|(k, _)| k.clone())
+            .collect();
         self.out.games.push(e);
     }
 }
@@ -306,6 +332,9 @@ pub struct Meta {
     /// The last check failed (shown in Advanced).
     #[serde(default)]
     pub failed: bool,
+    /// The cache's format ([`FORMAT`]; 0 before it was written).
+    #[serde(default)]
+    pub format: u32,
 }
 
 pub fn dir(cache_dir: &Path) -> PathBuf {
@@ -398,7 +427,8 @@ pub enum Checked {
 /// list that reads.
 pub fn refresh(cache_dir: &Path, net: &dyn Fetch, now: i64, force: bool) -> Checked {
     let mut meta = read_meta(cache_dir);
-    let have = data_path(cache_dir).is_file();
+    // A list cached in an older format is fetched again in full (once), as if there were none.
+    let have = data_path(cache_dir).is_file() && meta.format >= FORMAT;
     let wait = if meta.failed { RETRY_AFTER } else { CHECK_EVERY };
     if have && !force && now - meta.checked < wait && now >= meta.checked {
         return Checked::NotDue;
@@ -443,7 +473,7 @@ pub fn refresh(cache_dir: &Path, net: &dyn Fetch, now: i64, force: bool) -> Chec
             if let Err(e) = crate::fsutil::write_atomic(&data_path(cache_dir), &bytes) {
                 return fail(&mut meta, e.to_string());
             }
-            meta = Meta { etag: got.etag, checked: now, updated: now, games: n, failed: false };
+            meta = Meta { etag: got.etag, checked: now, updated: now, games: n, failed: false, format: FORMAT };
             write_meta(cache_dir, &meta);
             Checked::Updated(n)
         }
@@ -459,6 +489,8 @@ mod tests {
     pub const SAMPLE: &str = r#"---
 "Made-up Quest":
   cloud:
+    epic: true
+    gog: false
     steam: true
   files:
     "<winAppData>/MadeUp/Saves":
@@ -504,6 +536,10 @@ No Saves Game:
         assert_eq!(g.steam, [123, 999]);
         assert_eq!(g.install_dirs, ["Made-up Quest"]);
         assert!(g.steam_cloud);
+        assert_eq!(g.cloud, ["epic", "steam"]);
+        assert_eq!(g.cloud_of(&["gog", "gogGalaxy"]), None);
+        assert_eq!(g.cloud_of(&["epic", "legendary"]), Some("epic"));
+        assert_eq!(d.games[1].cloud_of(&["steam"]), None);
         assert_eq!(g.files[0].path, "<winAppData>/MadeUp/Saves");
         assert_eq!(g.files[0].tags, ["save"]);
         assert_eq!(g.files[0].when, [When { os: Some("windows".into()), store: None }]);
@@ -576,6 +612,30 @@ No Saves Game:
         assert_eq!(refresh(c, &net, t2 + day + 10, true), Checked::Updated(2));
         assert_eq!(read_meta(c).etag.as_deref(), Some("\"v3\""));
         assert_eq!(net.asked.borrow().len(), 5);
+    }
+
+    /// A list cached before every store's cloud was read is fetched again in full, once; a cache
+    /// from then on still reads, with its Steam Cloud flag.
+    #[test]
+    fn a_list_cached_in_an_older_format_is_fetched_again_once() {
+        let t = tempfile::tempdir().unwrap();
+        let c = t.path();
+        let old =
+            r#"{"games":[{"name":"Made-up Quest","files":[{"path":"<base>/s"}],"steam":[123],"steam_cloud":true}]}"#;
+        std::fs::create_dir_all(dir(c)).unwrap();
+        std::fs::write(data_path(c), old).unwrap();
+        write_meta(
+            c,
+            &Meta { etag: Some("\"v1\"".into()), checked: 1000, updated: 1000, games: 1, ..Default::default() },
+        );
+        let m = load(c).unwrap();
+        assert_eq!(m.find(Some(123), None, &[]).unwrap().cloud_of(&["steam"]), Some("steam"));
+        let net = Fake::new(vec![ok(SAMPLE, "\"v2\""), Ok(Fetched { status: 304, etag: None, body: vec![] })]);
+        assert_eq!(refresh(c, &net, 1010, false), Checked::Updated(2), "due at once");
+        assert_eq!(net.asked.borrow()[0], None, "in full, without the old ETag");
+        assert_eq!(read_meta(c).format, FORMAT);
+        assert_eq!(refresh(c, &net, 1020, false), Checked::NotDue);
+        assert_eq!(net.asked.borrow().len(), 1);
     }
 
     #[test]

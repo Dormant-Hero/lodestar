@@ -654,6 +654,7 @@ mod tests {
             steam: vec![4242],
             gog: vec![],
             steam_cloud: true,
+            cloud: vec!["steam".into()],
         }
     }
 
