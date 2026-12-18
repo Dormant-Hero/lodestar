@@ -169,7 +169,7 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     let mut ch = false;
     let c = &mut st.config.save_backups;
     card(ui, pal, |ui| {
-        ch |= switch_row(ui, crate::saves::INCLUDE_CLOUD, crate::saves::INCLUDE_CLOUD_HELP, &mut c.include_cloud, pal);
+        ch |= switch_row(ui, crate::saves::INCLUDE_CLOUD, crate::saves::INCLUDE_CLOUD_SHORT, &mut c.include_cloud, pal);
     });
     ui.add_space(8.0);
     egui::Grid::new("ls_saves_limits").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {

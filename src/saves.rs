@@ -50,6 +50,8 @@ pub fn cloud_note(store: &str) -> String {
 
 /// The setting that includes games whose store keeps their saves in its cloud, in both modes.
 pub const INCLUDE_CLOUD: &str = "Include games with cloud saves";
+/// The switch's line in desktop Settings (one line: the row shows no more).
+pub const INCLUDE_CLOUD_SHORT: &str = "Also back up games whose store already keeps their saves in its cloud";
 pub const INCLUDE_CLOUD_HELP: &str = "Steam Cloud, GOG Galaxy and other stores already keep these games' saves, so \
                                       they are left out of \"Back up all\" and after playing unless this is on. You \
                                       can always back one up from its Save backups.";
