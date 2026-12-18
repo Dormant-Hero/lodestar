@@ -533,8 +533,12 @@ impl Launcher {
                 Ok(())
             }
             Err(PauseError::NoAnswer) => {
-                // The pause may still happen once the monitor gets to it: make sure it's undone.
-                let _ = self.ask_pause(id, false);
+                // The pause may still happen once the monitor gets to it: make sure it's undone
+                // (in order after it), without waiting a second time.
+                if let Some(tx) = &self.monitor {
+                    let (reply, _) = crossbeam_channel::bounded(1);
+                    let _ = tx.send(track::Msg::Pause { id, pause: false, reply });
+                }
                 Err(PauseError::NoAnswer)
             }
             Err(e) => Err(e),
