@@ -1252,6 +1252,13 @@ mod tests {
         assert!(!items.iter().any(|i| i.act == Some(Act::ResumeOther(b))));
         assert_eq!(crate::ui::launching::paused_others(&st, b), vec![a]);
         assert!(crate::ui::launching::paused_others(&st, a).is_empty(), "b isn't paused");
+        // Pressing it resumes that game and the row goes (no launch monitor in a test: nothing is
+        // signalled, the monitor's "not running" answer only shows as a notice).
+        st.no_launch = false;
+        ui.sys_act(&mut st, Act::ResumeOther(a), 0, 1.0);
+        assert!(!st.launcher.is_paused(a));
+        assert!(!ui.sys.menus[0].items.iter().any(|i| i.act == Some(Act::ResumeOther(a))));
+        assert!(crate::ui::launching::running(&st).is_some_and(|r| r == b), "the menu stays on the newer game");
     }
 
     #[test]
