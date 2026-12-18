@@ -83,8 +83,13 @@ pub struct Env {
 
 impl Env {
     pub fn detect(home: &Path, steam_roots: Vec<PathBuf>, never: Vec<PathBuf>) -> Env {
+        // XDG_DATA_HOME and XDG_CONFIG_HOME are the home folder's: a test's own home uses its own.
+        let real_home = std::env::var_os("HOME").is_some_and(|h| Path::new(&h) == home);
         let xdg = |var: &str, dflt: &str| {
-            std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home.join(dflt))
+            std::env::var_os(var)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute() && real_home)
+                .unwrap_or_else(|| home.join(dflt))
         };
         let mut libs = vec![];
         for r in &steam_roots {
@@ -1030,6 +1035,15 @@ mod tests {
         h.env.steam_users.clear();
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         assert_eq!(l.found.file_count(), 2);
+    }
+
+    /// Another home than the user's (a test's) never takes the user's XDG folders.
+    #[test]
+    fn another_home_uses_its_own_xdg_folders() {
+        let t = tempfile::tempdir().unwrap();
+        let env = Env::detect(t.path(), vec![], vec![]);
+        assert_eq!(env.xdg_data, t.path().join(".local/share"));
+        assert_eq!(env.xdg_config, t.path().join(".config"));
     }
 
     #[test]
