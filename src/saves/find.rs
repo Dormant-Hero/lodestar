@@ -32,6 +32,21 @@ pub struct GameInfo {
     pub off: Vec<PathBuf>,
     /// The list's names for the game's store ([`list_stores`]).
     pub stores: &'static [&'static str],
+    /// Folders the game's launcher keeps its saves in, which the list can't know: a Minecraft
+    /// instance's worlds ([`launcher_saves`]).
+    pub launcher_saves: Vec<PathBuf>,
+}
+
+/// Where a game's own launcher keeps its saves: a Minecraft instance (Prism Launcher, MultiMC,
+/// ATLauncher) keeps its worlds in `saves` in its game folder, `minecraft/` or `.minecraft/` in
+/// the instance's folder (ATLauncher: the instance's folder itself).
+pub fn launcher_saves(source: crate::model::Source, install_dir: Option<&Path>) -> Vec<PathBuf> {
+    match (source, install_dir) {
+        (crate::model::Source::Minecraft, Some(d)) => {
+            ["minecraft/saves", ".minecraft/saves", "saves"].iter().map(|s| d.join(s)).collect()
+        }
+        _ => vec![],
+    }
 }
 
 impl GameInfo {
@@ -64,6 +79,7 @@ impl GameInfo {
             own,
             off,
             stores: list_stores(g.source),
+            launcher_saves: launcher_saves(g.source, g.install_dir.as_deref()),
         }
     }
 }
@@ -170,6 +186,10 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         for p in &pats {
             walk::walk(p, &broad, &mut out.found);
         }
+    }
+    // The folders the game's launcher keeps its saves in.
+    for d in &g.launcher_saves {
+        walk::walk(&Pattern { base: d.clone(), rest: vec![], ci: false }, &[], &mut out.found);
     }
     // 2. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
@@ -1035,6 +1055,25 @@ mod tests {
 
     /// A Steam game's own Steam Cloud folder is found also when the list doesn't name it, and
     /// says Steam Cloud keeps its saves.
+    #[test]
+    fn a_minecraft_instances_worlds_are_its_saves() {
+        let h = home();
+        let inst = h.env.home.join(".local/share/PrismLauncher/instances/1.21");
+        touch(&inst.join("minecraft/saves/My World/level.dat"));
+        touch(&inst.join("minecraft/options.txt"));
+        let g = GameInfo {
+            names: vec!["Minecraft: 1.21".into()],
+            launcher_saves: launcher_saves(crate::model::Source::Minecraft, Some(&inst)),
+            ..Default::default()
+        };
+        let l = locate(&g, &h.env, Some(&Manifest::default()));
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&inst.join("minecraft/saves")]);
+        assert_eq!(l.found.file_count(), 1);
+        // Only a Minecraft instance's folder is read so.
+        assert!(launcher_saves(crate::model::Source::Steam, Some(&inst)).is_empty());
+        assert!(launcher_saves(crate::model::Source::Minecraft, None).is_empty());
+    }
+
     #[test]
     fn a_steam_games_cloud_folder_is_found_and_marks_it_cloud_saved() {
         let mut h = home();
