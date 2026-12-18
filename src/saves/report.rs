@@ -16,8 +16,8 @@ use std::path::Path;
 pub enum Why {
     /// Saves were found.
     Found,
-    /// Left out of backups of many games and after playing: its store keeps its saves in its
-    /// cloud (backed up one by one, by hand, or with the setting on).
+    /// Saves were found, and it is left out of backups of many games and after playing: its
+    /// store keeps its saves in its cloud (backed up one by one, by hand, or with the setting on).
     Cloud,
     /// The save-location list doesn't know the game (and the player added no folder).
     NoEntry,
@@ -29,10 +29,8 @@ pub enum Why {
 
 impl Why {
     pub fn of(l: &Located, g: &GameInfo, include_cloud: bool) -> Why {
-        if find::left_out(l, g, include_cloud).is_some() {
-            Why::Cloud
-        } else if l.found.file_count() > 0 {
-            Why::Found
+        if l.found.file_count() > 0 {
+            if find::left_out(l, g, include_cloud).is_some() { Why::Cloud } else { Why::Found }
         } else if !l.known {
             Why::NoEntry
         } else if l.in_prefix && l.prefix.is_none() {
@@ -46,7 +44,7 @@ impl Why {
     pub fn words(&self) -> &'static str {
         match self {
             Why::Found => "saves found",
-            Why::Cloud => "left out: its store keeps its saves in the cloud",
+            Why::Cloud => "saves found, left out: its store keeps them in the cloud",
             Why::NoEntry => "not in the save-location list",
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
             Why::NothingThere => "in the list, but nothing is at its save paths",
@@ -266,7 +264,7 @@ mod tests {
         let text = text(&rows, Some(&meta), true, &home);
         assert!(text.contains("Save-location list: 3 games with save paths"), "{text}");
         assert!(text.contains("     1  saves found"), "{text}");
-        assert!(text.contains("     1  left out: its store keeps its saves in the cloud"), "{text}");
+        assert!(text.contains("     1  saves found, left out: its store keeps them in the cloud"), "{text}");
         assert!(text.contains("Cloudy [steam 4242] — list: \"Cloudy\" by Steam id — cloud: Steam Cloud"), "{text}");
         assert!(text.contains("Made-up Quest [desktop a.desktop] — list: \"Made-up Quest\" by title"), "{text}");
         assert!(text.contains("~/.local/share/madeup (1 file, 5 bytes)"), "{text}");

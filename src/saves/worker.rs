@@ -489,11 +489,11 @@ pub fn back_up(
         said.push_str(if l.guessed { ", in its own prefix)" } else { ")" });
     }
     log::info!("{said}");
-    if let Some(store) = find::left_out(&l, g, !skip_cloud) {
-        return Outcome::Cloud(store);
-    }
     if l.found.file_count() == 0 {
         return Outcome::NoSaves { known: l.known, why };
+    }
+    if let Some(store) = find::left_out(&l, g, !skip_cloud) {
+        return Outcome::Cloud(store);
     }
     let bytes: u64 = l
         .found
