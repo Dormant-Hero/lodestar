@@ -151,6 +151,11 @@ impl AppState {
     }
 
     fn opti_done(&mut self, d: Done) {
+        // A job that changed the game's folder: what the dialog shows of the folder is stale.
+        let changed = match &d {
+            Done::Off(id, ..) | Done::Installed(id, _) | Done::Reinstalled(id, ..) => Some(*id),
+            _ => None,
+        };
         let o = &mut self.optiscaler;
         match d {
             Done::Started(settled) => {
@@ -209,6 +214,23 @@ impl AppState {
                 }
             }
         }
+        if let Some(id) = changed {
+            self.opti_resurvey(id);
+        }
+    }
+
+    /// The game's folder changed (OptiScaler went in or out): the dialog's look at it is taken
+    /// again, keeping the message about the change.
+    fn opti_resurvey(&mut self, id: GameId) {
+        if !self.optiscaler.survey.as_ref().is_some_and(|(s, _)| *s == id) || self.optiscaler.busy.is_some() {
+            return;
+        }
+        let Some(g) = self.library.get(id) else { return };
+        let (root, named) = game_place(g);
+        let chosen = self.opti_settings(id).exe;
+        self.optiscaler.survey = None;
+        self.optiscaler.busy = Some((id, Busy::Looking));
+        self.opti_send(Job::Survey { id, root, named, chosen });
     }
 
     pub fn opti_settings(&self, id: GameId) -> Settings {
@@ -325,6 +347,7 @@ impl AppState {
             Err(e) => Err(format!("Lodestar couldn't set its record aside: {e}")),
         };
         self.optiscaler.outcome = Some((id, r));
+        self.opti_resurvey(id);
     }
 
     /// Stop a download or install (an install undoes what it did).
@@ -599,6 +622,21 @@ mod tests {
         std::fs::remove_file(&journal).unwrap();
         st.remove_game(id);
         assert!(st.library.get(id).is_none());
+    }
+
+    #[test]
+    fn after_off_the_dialog_looks_at_the_folder_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        let id = sh_game(&mut st, "Upscaled", &tmp.path().join("unused"));
+        // Looked at while OptiScaler was in the folder.
+        let mut s = os::survey(None, None, None, &[]);
+        s.blockers.push("OptiScaler is already in this game's folder".into());
+        st.optiscaler.survey = Some((id, s));
+        st.opti_done(Done::Off(id, Ok(Reverted::default()), false));
+        assert!(st.optiscaler.survey.is_none(), "the old look is gone");
+        assert_eq!(st.optiscaler.busy, Some((id, Busy::Looking)), "and a new one asked for");
+        assert!(st.optiscaler.outcome.as_ref().is_some_and(|(_, r)| r.as_ref().is_ok_and(|m| m.contains("is off"))));
     }
 
     #[test]
