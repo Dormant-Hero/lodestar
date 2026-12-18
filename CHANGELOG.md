@@ -27,6 +27,9 @@
   **Back up again** to take it back, and **Add folder…** or **Add file…** for saves Lodestar can't find
   itself.
 - Paths the save-location list gives only for another store's version of a game are no longer looked in.
+- **A save file in a folder other programs use too** (your home folder, `~/.config`) is backed up on its own
+  and listed as a file: a restore puts back only the game's own files there, and another program using that
+  folder no longer holds a restore up.
 
 ## 0.18.20 — 18 December 2026
 
