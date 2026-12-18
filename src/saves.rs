@@ -48,6 +48,11 @@ pub fn cloud_note(store: &str) -> String {
     )
 }
 
+/// The setting that includes games whose store keeps their saves in its cloud, in both modes.
+pub const INCLUDE_CLOUD: &str = "Include games with cloud saves";
+pub const INCLUDE_CLOUD_HELP: &str = "Steam Cloud, GOG Galaxy and other stores already keep these games' saves, so \
+                                      they are left out of \"Back up all\" and after playing unless this is on. You \
+                                      can always back one up from its Save backups.";
 pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its saves. Add its save folder.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
 pub const RESTORE_NOTE: &str = "Your current saves are backed up first, so you can undo this.";

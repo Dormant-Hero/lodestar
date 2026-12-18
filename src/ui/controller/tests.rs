@@ -1866,6 +1866,11 @@ fn save_backups_show_nothing_until_switched_on() {
     ui.open_settings(&st, 0.0);
     ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);
     assert!(!crate::config::Config::load(&st.paths).save_backups.after_play);
+    // So is including games with cloud saves (off at first).
+    let row = ui.menus.last().unwrap().items.iter().find(|i| i.label == crate::saves::INCLUDE_CLOUD).cloned();
+    assert_eq!(row.and_then(|r| r.value).as_deref(), Some(settings::on(false)));
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesIncludeCloud), 0.0);
+    assert!(crate::config::Config::load(&st.paths).save_backups.include_cloud);
 }
 
 impl ControllerUi {

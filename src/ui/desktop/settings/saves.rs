@@ -1,6 +1,7 @@
 //! Settings → Save backups: the switch (off until the player turns it on), backing up after
 //! playing, the backup folder, how much space they may use, what they use and "Back up all games
-//! now"; keep-N, the limit per game, the save-location list and its credit under Advanced.
+//! now"; games with cloud saves, keep-N, the limit per game, the save-location list and its credit
+//! under Advanced.
 
 use super::*;
 use crate::saves::{short_path, size_label};
@@ -163,10 +164,14 @@ fn uses_line(st: &AppState) -> (String, String) {
     (format!("Backups use {}", size_label(t.bytes)), sub)
 }
 
-/// Advanced: the limits, the save-location list and where it comes from.
+/// Advanced: games with cloud saves, the limits, the save-location list and where it comes from.
 fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     let mut ch = false;
     let c = &mut st.config.save_backups;
+    card(ui, pal, |ui| {
+        ch |= switch_row(ui, crate::saves::INCLUDE_CLOUD, crate::saves::INCLUDE_CLOUD_HELP, &mut c.include_cloud, pal);
+    });
+    ui.add_space(8.0);
     egui::Grid::new("ls_saves_limits").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Keep the last");
         let keep = (c.keep > 0).then_some(u64::from(c.keep));

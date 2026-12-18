@@ -168,6 +168,14 @@ impl ControllerUi {
             )
             .with_help("A game's saves are backed up when it closes."),
         );
+        v.push(
+            Item::value(
+                crate::saves::INCLUDE_CLOUD,
+                settings::on(c.include_cloud),
+                Act::Setting(menu::Setting::SavesIncludeCloud),
+            )
+            .with_help(crate::saves::INCLUDE_CLOUD_HELP),
+        );
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
@@ -236,7 +244,7 @@ impl ControllerUi {
             &s.restored,
             s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games)),
             &s.notice,
-            (st.config.save_backups.enabled, st.config.save_backups.after_play),
+            (st.config.save_backups.enabled, st.config.save_backups.after_play, st.config.save_backups.include_cloud),
             st.launcher.active_games(),
             crate::ui::launching::running(st),
         ));
