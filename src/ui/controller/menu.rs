@@ -160,8 +160,10 @@ pub enum Act {
     Read,
     /// Copy this text to the clipboard (an install command).
     CopyText(String),
-    /// In-game menu (ingame.rs).
+    /// In-game menu (ingame.rs). Resume also continues a paused game.
     Resume,
+    /// Pause game (offered once turned on in Settings).
+    PauseGame(GameId),
     Screenshot,
     /// ← / → change it, A mutes / unmutes.
     Volume,

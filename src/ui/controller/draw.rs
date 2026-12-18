@@ -418,7 +418,10 @@ impl ControllerUi {
         // Launched but not seen running yet: a store client may be starting, updating or waiting
         // for a sign-in.
         let status = crate::ui::launching::status(st, id);
-        let y = playing_text(ui, &game, status.as_deref(), screen, look, y, since);
+        // Paused (Pause game): said, and the time played stands still.
+        let paused = crate::ui::launching::is_paused(st, id);
+        let since = since.without(crate::ui::launching::paused_for(st, id));
+        let y = playing_text(ui, &game, (status.as_deref(), paused), screen, look, y, since);
         let starting = status.is_some();
         let armed = self.stop_armed.is_some_and(|t| now - t < STOP_CONFIRM_SECS);
         let a = look.prompts.name(Button::A);
@@ -445,6 +448,8 @@ impl ControllerUi {
         let hint = p.layout_no_wrap(
             if starting {
                 format!("The game starts as soon as its launcher is ready. {menu_button}: menu and library.")
+            } else if paused {
+                format!("The game is paused. {menu_button} opens the menu, where Resume game continues it.")
             } else {
                 format!("The game runs outside Lodestar; this screen returns when it exits. {menu_button}: menu and library.")
             },
@@ -500,12 +505,12 @@ fn playing_backdrop(
     y
 }
 
-/// NOW PLAYING / STARTING (with a spinner), the game's name, and since when it runs (or the
-/// launch status). Returns where the button goes.
+/// NOW PLAYING / STARTING (with a spinner) / PAUSED, the game's name, and since when it runs
+/// (or the launch status). Returns where the button goes.
 fn playing_text(
     ui: &egui::Ui,
     game: &Game,
-    status: Option<&str>,
+    (status, paused): (Option<&str>, bool),
     screen: Rect,
     look: &Look,
     mut y: f32,
@@ -514,7 +519,14 @@ fn playing_text(
     let p = ui.painter();
     let c = screen.center();
     let label = p.layout_no_wrap(
-        if status.is_some() { "STARTING" } else { "NOW PLAYING" }.into(),
+        if status.is_some() {
+            "STARTING"
+        } else if paused {
+            "PAUSED"
+        } else {
+            "NOW PLAYING"
+        }
+        .into(),
         look.bold(0.018),
         look.accent,
     );

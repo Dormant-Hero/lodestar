@@ -2,10 +2,12 @@
 //! * the status of a launch still on its way ("Starting Diablo IV via Battle.net… sign in there
 //!   if asked"), shown in the desktop status bar / details panel and controller mode's overlay;
 //! * the "another game is running" prompt (`one_game_at_a_time = Ask`);
-//! * the "quit while a game runs?" prompt (`when_closing = Ask`).
+//! * the "quit while a game runs?" prompt (`when_closing = Ask`);
+//! * Pause game (Settings: off unless turned on): whether it's offered, paused or not.
 //!
 //! Screenshot runs can fake these for the selected game (`LODESTAR_DESKTOP_OPEN=starting`
-//! / `switch` / `close`, controller mode: `LODESTAR_CONTROLLER_OPEN=…` likewise); the fake never
+//! / `switch` / `close` / `playing` / `paused`, controller mode: `LODESTAR_CONTROLLER_OPEN=…`
+//! likewise); the fake never
 //! starts or stops anything and only exists in runs that can't launch (`AppState::no_launch`).
 
 use crate::app::AppState;
@@ -134,9 +136,7 @@ pub(crate) fn answer_switch(st: &mut AppState, close_and_start: bool) {
 /// The game the UIs show as launching / running: one waiting for another game to close first,
 /// else the most recent one launched.
 pub(crate) fn running(st: &AppState) -> Option<GameId> {
-    st.switch_pending()
-        .or_else(|| st.running_game())
-        .or_else(|| fake(st).filter(|f| f.kind == FakeKind::Starting).map(|f| f.id))
+    st.switch_pending().or_else(|| st.running_game()).or_else(|| fake(st).filter(|f| f.kind.runs()).map(|f| f.id))
 }
 
 /// `id` is being launched, runs, or waits for another game to close (several can, with
@@ -144,7 +144,7 @@ pub(crate) fn running(st: &AppState) -> Option<GameId> {
 pub(crate) fn is_active(st: &AppState, id: GameId) -> bool {
     st.launcher.active_games().contains(&id)
         || st.switch_pending() == Some(id)
-        || fake(st).is_some_and(|f| f.kind == FakeKind::Starting && f.id == id)
+        || fake(st).is_some_and(|f| f.kind.runs() && f.id == id)
 }
 
 /// `id` is on its way but not seen running yet (a store client may sit on a login, update or
@@ -181,6 +181,41 @@ pub(crate) fn stop(st: &mut AppState, id: GameId) {
     }
 }
 
+/// Pause game is offered for `id`: turned on in Settings, and the game is seen running (not
+/// still starting).
+pub(crate) fn pause_offered(st: &AppState, id: GameId) -> bool {
+    st.config.controller.pause_game
+        && (st.launcher.is_started(id) || fake(st).is_some_and(|f| f.id == id && f.kind.playing()))
+        && !starting(st, id)
+}
+
+/// `id` is paused (Pause game).
+pub(crate) fn is_paused(st: &AppState, id: GameId) -> bool {
+    match fake(st) {
+        Some(f) if f.id == id => f.kind == FakeKind::Paused,
+        _ => st.launcher.is_paused(id),
+    }
+}
+
+/// How long `id` has been paused this session in all: its session time leaves that out.
+pub(crate) fn paused_for(st: &AppState, id: GameId) -> std::time::Duration {
+    st.launcher.paused_for(id)
+}
+
+/// Pause (`pause`) or continue `id`. A screenshot run only switches its fake.
+pub(crate) fn set_paused(st: &mut AppState, id: GameId, pause: bool) -> Result<(), crate::launch::pause::PauseError> {
+    if fake(st).is_some_and(|f| f.id == id && f.kind.playing()) {
+        set_fake(Some(Fake { id, kind: if pause { FakeKind::Paused } else { FakeKind::Playing } }));
+        return Ok(());
+    }
+    if st.no_launch {
+        // Screenshot runs never signal anything (a game they picked up may be a real one).
+        log::warn!("screenshot run: not pausing game {id}");
+        return Ok(());
+    }
+    if pause { st.launcher.pause_game(id) } else { st.launcher.resume_game(id) }
+}
+
 fn name(st: &AppState, id: GameId) -> String {
     st.library.get(id).map(|g| g.display_name().to_string()).unwrap_or_else(|| "the game".into())
 }
@@ -193,6 +228,22 @@ pub(crate) enum FakeKind {
     Switch,
     /// The "quit while a game runs?" prompt, `id` being the game.
     Close,
+    /// `id` runs (seen running), and with Pause game on can be paused.
+    Playing,
+    /// `id` runs and is paused.
+    Paused,
+}
+
+impl FakeKind {
+    /// The game counts as launching or running.
+    fn runs(self) -> bool {
+        matches!(self, FakeKind::Starting | FakeKind::Playing | FakeKind::Paused)
+    }
+
+    /// The game counts as seen running.
+    fn playing(self) -> bool {
+        matches!(self, FakeKind::Playing | FakeKind::Paused)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -220,13 +271,16 @@ fn set_fake(f: Option<Fake>) {
     }
 }
 
-/// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`). Returns false for
+/// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close` /
+/// `playing` / `paused`). Returns false for
 /// another `what` or a run that could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     let kind = match what {
         "starting" => FakeKind::Starting,
         "switch" => FakeKind::Switch,
         "close" => FakeKind::Close,
+        "playing" => FakeKind::Playing,
+        "paused" => FakeKind::Paused,
         _ => return false,
     };
     if !st.no_launch {
