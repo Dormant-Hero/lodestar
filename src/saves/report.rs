@@ -129,6 +129,10 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             if let Some(p) = &l.prefix {
                 let _ = writeln!(out, "    prefix: {}", super::short_path(p, home));
             }
+            if l.guessed {
+                let _ =
+                    writeln!(out, "    (the list has nothing here: these are the folders in the game's own prefix)");
+            }
             for (root, files) in &l.found.roots {
                 let _ = writeln!(
                     out,

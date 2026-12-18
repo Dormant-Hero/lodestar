@@ -137,6 +137,9 @@ pub struct Located {
     pub in_prefix: bool,
     /// The list's paths that could be looked for (placeholders filled in).
     pub patterns: usize,
+    /// The save folders were found by looking in the game's own prefix (the list had nothing
+    /// there), not from the list.
+    pub guessed: bool,
 }
 
 /// Find the game's saves.
@@ -164,9 +167,140 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             out.own_missing.push(p.clone());
         }
     }
+    if out.found.file_count() == 0
+        && g.own.is_empty()
+        && let Some(p) = out.prefix.clone().filter(|p| own_prefix(g, env, p))
+    {
+        guess(&p, env, &mut out.found);
+        out.guessed = out.found.file_count() > 0;
+    }
     out.found.roots.retain(|root, _| !env.never.iter().any(|n| root.starts_with(n) || n.starts_with(root)));
     out.found.merge_nested();
     out
+}
+
+/// Folders in a prefix's user folders that are Wine's, Windows' or a launcher's, never a game's
+/// saves (lower case; also anything with "cache" in its name).
+const NOT_SAVES: &[&str] = &[
+    "microsoft",
+    "temp",
+    "crashdumps",
+    "crashreportclient",
+    "nvidia",
+    "nvidia corporation",
+    "amd",
+    "wine",
+    "wine_gecko",
+    "wine_mono",
+    "packages",
+    "connecteddevicesplatform",
+    "comms",
+    "history",
+    "temporary internet files",
+    "easyanticheat",
+    "easyanticheat_eos",
+    "mod.io",
+    "unrealengine",
+    "unrealenginelauncher",
+    "epicgameslauncher",
+    "cef",
+    "steam",
+    "origin",
+    "ea desktop",
+    "eadesktop",
+    "ealaunchhelper",
+    "ubisoft game launcher",
+    "battle.net",
+    "squirrel",
+    "openal",
+    "vulkan",
+    "dxvk",
+    "vkd3d",
+    "nvapi",
+    "programs",
+    "publishers",
+    "logs",
+    "my music",
+    "my pictures",
+    "my videos",
+    "desktop",
+    "downloads",
+];
+
+/// The game's prefix is its alone: Steam's compat data for its app id, or a Heroic prefix no other
+/// of Heroic's games uses. Its other folders can then be taken as the game's.
+fn own_prefix(g: &GameInfo, env: &Env, prefix: &Path) -> bool {
+    if let Some(id) = g.steam_appid {
+        let compat = Path::new("steamapps/compatdata").join(id.to_string()).join("pfx");
+        if prefix.ends_with(&compat) {
+            return true;
+        }
+    }
+    let Some(app) = &g.heroic_app else { return false };
+    let mut mine = false;
+    let mut others = false;
+    for dir in &env.heroic {
+        let Ok(rd) = std::fs::read_dir(dir.join("GamesConfig")) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let Some(key) = name.strip_suffix(".json") else { continue };
+            let Some(p) = heroic_prefix(&e.path(), key, env) else { continue };
+            if p == prefix || p.join("pfx") == prefix {
+                if key == app { mine = true } else { others = true }
+            }
+        }
+    }
+    mine && !others
+}
+
+/// The `winePrefix` a Heroic game's settings file names.
+fn heroic_prefix(file: &Path, app: &str, env: &Env) -> Option<PathBuf> {
+    let b = std::fs::read(file).ok()?;
+    let v = serde_json::from_slice::<serde_json::Value>(&b).ok()?;
+    let cfg = v.get(app).unwrap_or(&v);
+    let p = cfg.get("winePrefix")?.as_str()?;
+    Some(match p.strip_prefix("~/") {
+        Some(rest) => env.home.join(rest),
+        None => PathBuf::from(p),
+    })
+}
+
+/// Saves in a game's own prefix that the list doesn't name: each folder in its user folders'
+/// AppData (Roaming, Local, LocalLow), Documents, Documents/My Games and Saved Games that isn't
+/// Wine's, Windows' or a launcher's. Only real folders of the prefix: a link (Wine's Documents to
+/// the home folder's) leads to folders other programs share, and is never taken.
+fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
+    for u in prefix_users(prefix, env) {
+        let user = prefix.join("drive_c/users").join(&u);
+        for place in
+            ["AppData/Roaming", "AppData/Local", "AppData/LocalLow", "Documents", "Documents/My Games", "Saved Games"]
+        {
+            let dir = user.join(place);
+            let real = (0..=place.matches('/').count()).all(|i| {
+                let part: PathBuf = place.split('/').take(i + 1).collect();
+                walk::kind_of(&user.join(part)) == walk::Kind::Dir
+            });
+            if !real {
+                continue;
+            }
+            let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+            let mut found: Vec<PathBuf> = rd
+                .flatten()
+                .filter(|e| walk::kind_of(&e.path()) == walk::Kind::Dir)
+                .filter(|e| {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    !NOT_SAVES.contains(&n.as_str())
+                        && !n.contains("cache")
+                        && !(place == "Documents" && n == "my games")
+                })
+                .map(|e| e.path())
+                .collect();
+            found.sort();
+            for d in found {
+                walk::walk(&Pattern { base: d, rest: vec![], ci: false }, &[], out);
+            }
+        }
+    }
 }
 
 /// Where a game may keep its saves, for checking a backup's folders before a restore.
@@ -219,14 +353,7 @@ pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
     }
     if let Some(app) = &g.heroic_app {
         for dir in &env.heroic {
-            let Ok(b) = std::fs::read(dir.join("GamesConfig").join(format!("{app}.json"))) else { continue };
-            let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { continue };
-            let cfg = v.get(app).unwrap_or(&v);
-            if let Some(p) = cfg.get("winePrefix").and_then(|p| p.as_str()) {
-                let p = match p.strip_prefix("~/") {
-                    Some(rest) => env.home.join(rest),
-                    None => PathBuf::from(p),
-                };
+            if let Some(p) = heroic_prefix(&dir.join("GamesConfig").join(format!("{app}.json")), app, env) {
                 // Heroic's Proton prefixes keep Wine's in `pfx`.
                 for cand in [p.join("pfx"), p] {
                     if is_prefix(&cand) {
@@ -728,6 +855,72 @@ mod tests {
         touch(&remote.join("cloud.sav"));
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote], "{:?}", l.found.roots);
+    }
+
+    /// A game the list doesn't know, or whose list paths hold nothing: in a prefix that is its
+    /// alone, its folders there are its saves; never Wine's or a launcher's, never what a link
+    /// leads to, and never in a prefix other games share.
+    #[test]
+    fn the_games_own_prefix_is_looked_in_when_the_list_finds_nothing() {
+        let h = home();
+        let pfx = h.lib.join("steamapps/compatdata/4242/pfx");
+        let user = pfx.join("drive_c/users/steamuser");
+        let saves = user.join("AppData/Local/TheDarken");
+        touch(&saves.join("Saved/SaveGames/1_Data.sav"));
+        touch(&user.join("Saved Games/MadeUp/slot.sav"));
+        touch(&user.join("Documents/My Games/MadeUp2/cfg.ini"));
+        for noise in ["AppData/Local/Microsoft/x", "AppData/Roaming/wine_gecko/x", "AppData/Local/D3DSCache/x"] {
+            touch(&user.join(noise));
+        }
+        let shared = h.env.home.join("Documents");
+        touch(&shared.join("Other Program/notes.txt"));
+        std::os::unix::fs::symlink(&shared, user.join("My Documents")).unwrap();
+        // The list knows the game, but its path holds nothing here.
+        let m = Manifest::new(Data { games: vec![entry(&[("<base>/TheDarken/Saved", None)])], aliases: vec![] });
+        let l = locate(&steam_game(&h), &h.env, Some(&m));
+        assert!(l.guessed);
+        assert_eq!(
+            l.found.roots.keys().collect::<Vec<_>>(),
+            [&saves, &user.join("Documents/My Games/MadeUp2"), &user.join("Saved Games/MadeUp")],
+            "{:?}",
+            l.found
+        );
+        // Not in the list at all: the same.
+        assert!(locate(&steam_game(&h), &h.env, Some(&Manifest::default())).guessed);
+        // The player's own folders win: nothing is guessed.
+        let own = h.env.home.join("mine");
+        touch(&own.join("a"));
+        let l = locate(&GameInfo { own: vec![own], ..steam_game(&h) }, &h.env, None);
+        assert!(!l.guessed && l.found.roots.len() == 1);
+        // A prefix a launcher's games share (the game is installed inside it): nothing guessed.
+        let launcher = h.env.home.join("Games/battlenet");
+        touch(&launcher.join("drive_c/users/steamuser/AppData/Local/Blizzard/x"));
+        let g = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            install_dir: Some(launcher.join("drive_c/Program Files/MadeUp")),
+            ..Default::default()
+        };
+        let l = locate(&g, &h.env, None);
+        assert_eq!(l.prefix.as_deref(), Some(launcher.as_path()));
+        assert!(!l.guessed && l.found.file_count() == 0);
+    }
+
+    #[test]
+    fn a_heroic_prefix_is_the_games_own_only_when_no_other_game_uses_it() {
+        let h = home();
+        let cfg = h.env.heroic[0].join("GamesConfig");
+        fs::create_dir_all(&cfg).unwrap();
+        let pfx = h.env.home.join("Games/Heroic/Prefixes/Thing");
+        touch(&pfx.join("drive_c/users/player/AppData/Roaming/Thing/s.sav"));
+        let write = |app: &str, p: &Path| {
+            fs::write(cfg.join(format!("{app}.json")), format!(r#"{{"{app}":{{"winePrefix":"{}"}}}}"#, p.display()))
+                .unwrap()
+        };
+        write("abc", &pfx);
+        let g = GameInfo { heroic_app: Some("abc".into()), ..Default::default() };
+        assert!(locate(&g, &h.env, None).guessed);
+        write("other", &pfx);
+        assert!(!locate(&g, &h.env, None).guessed, "another Heroic game uses the same prefix");
     }
 
     /// A path the list gives only for another store's version of the game isn't looked at.
