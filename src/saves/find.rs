@@ -28,6 +28,8 @@ pub struct GameInfo {
     pub heroic_app: Option<String>,
     /// The player's own save folders for the game.
     pub own: Vec<PathBuf>,
+    /// The list's names for the game's store ([`list_stores`]).
+    pub stores: &'static [&'static str],
 }
 
 impl GameInfo {
@@ -54,6 +56,7 @@ impl GameInfo {
             launch_prefix: crate::launch::ActionVars::of(g).prefix.map(PathBuf::from),
             heroic_app: heroic,
             own,
+            stores: list_stores(g.source),
         }
     }
 }
@@ -327,7 +330,31 @@ fn needs_prefix(entry: &Entry) -> bool {
 
 /// Whether an entry's conditions allow this OS ("windows" in a prefix, "linux" at home).
 fn allowed(f: &super::manifest::FileEntry, os: &str) -> bool {
-    f.when.is_empty() || f.when.iter().any(|w| w.os.as_deref().is_none_or(|o| o == os))
+    allowed_for(f, os, &[])
+}
+
+/// [`allowed`], for a game from one of `stores` (the list's names; none: from any store).
+fn allowed_for(f: &super::manifest::FileEntry, os: &str, stores: &[&str]) -> bool {
+    f.when.is_empty()
+        || f.when.iter().any(|w| {
+            w.os.as_deref().is_none_or(|o| o == os)
+                && w.store.as_deref().is_none_or(|s| stores.is_empty() || stores.contains(&s))
+        })
+}
+
+/// The list's names for the store a game is from (`when: store:`); none when it isn't a store
+/// the list names.
+pub fn list_stores(source: crate::model::Source) -> &'static [&'static str] {
+    use crate::model::Source;
+    match source {
+        Source::Steam => &["steam"],
+        Source::Gog => &["gog", "gogGalaxy"],
+        Source::Epic => &["epic", "legendary"],
+        Source::Ea => &["ea", "origin"],
+        Source::Ubisoft => &["uplay"],
+        Source::Amazon => &["prime"],
+        _ => &[],
+    }
 }
 
 /// The list's paths of `entry` as patterns for this game, and the whole folders that are never
@@ -385,8 +412,8 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
                 }
             }
         };
-        let win = allowed(f, "windows");
-        let linux = allowed(f, "linux");
+        let win = allowed_for(f, "windows", g.stores);
+        let linux = allowed_for(f, "linux", g.stores);
         match head.as_str() {
             "<base>" => add(g.install_dir.iter().cloned().collect(), &rest, prefix.is_some(), &env.user, &mut broad),
             // Steam's user ids filled in, so a match is the game's own folder, not all of `userdata`.
@@ -701,6 +728,37 @@ mod tests {
         touch(&remote.join("cloud.sav"));
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote], "{:?}", l.found.roots);
+    }
+
+    /// A path the list gives only for another store's version of the game isn't looked at.
+    #[test]
+    fn paths_for_another_stores_version_are_left_out() {
+        let h = home();
+        let pfx = h.lib.join("steamapps/compatdata/4242/pfx");
+        let local = pfx.join("drive_c/users/steamuser/AppData/Local");
+        touch(&local.join("Packages/MadeUp_xyz/SystemAppData/wgs/a"));
+        touch(&local.join("MadeUp/Steam/s.sav"));
+        touch(&local.join("MadeUp/Any/a.sav"));
+        let mut e = entry(&[("<winLocalAppData>/Packages/MadeUp_xyz/SystemAppData/wgs", None)]);
+        e.files[0].when = vec![When { os: Some("windows".into()), store: Some("microsoft".into()) }];
+        e.files.push(FileEntry {
+            path: "<winLocalAppData>/MadeUp/Steam".into(),
+            when: vec![When { os: None, store: Some("steam".into()) }],
+            ..Default::default()
+        });
+        e.files.push(FileEntry { path: "<winLocalAppData>/MadeUp/Any".into(), ..Default::default() });
+        let m = Manifest::new(Data { games: vec![e], aliases: vec![] });
+        let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!(
+            l.found.roots.keys().collect::<Vec<_>>(),
+            [&local.join("MadeUp/Any"), &local.join("MadeUp/Steam")],
+            "{:?}",
+            l.found
+        );
+        // A game from no store the list names (Lutris, Faugus …): every path is looked at.
+        let any = GameInfo { stores: &[], ..steam_game(&h) };
+        assert_eq!(locate(&any, &h.env, Some(&m)).found.roots.len(), 3);
     }
 
     /// `<storeUserId>` under Steam's folder is each Steam user here: the save folder is the game's
