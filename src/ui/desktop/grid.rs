@@ -2,6 +2,7 @@
 
 use super::frame::GridFrame;
 use super::grouping::{Blocks, Shown, run_of};
+use super::targets::Target;
 use super::{Action, DesktopUi, Pal, game_menu, multi_menu};
 use crate::app::AppState;
 use crate::images::{ImageCache, ImgSize};
@@ -188,6 +189,7 @@ impl DesktopUi {
                             vec2(lay.item_w, lay.cover_h + lay.name_h),
                         )
                         .translate(origin);
+                        self.targets.record(Target::Item(pos), rect);
                         self.grid_item(
                             ui,
                             &mut st.images,

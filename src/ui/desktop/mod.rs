@@ -51,6 +51,7 @@ mod sources_ui;
 mod stats;
 mod statusbar;
 mod style;
+mod targets;
 mod theme_creator;
 mod topbar;
 mod undo;
@@ -266,6 +267,8 @@ pub struct DesktopUi {
     /// Testing hook (`LODESTAR_DESKTOP_SCAN=hold`): a made-up scan runs all through a
     /// scripted run.
     debug_scan_hold: bool,
+    /// Where the top bar's items and the games were drawn, for the screenshot keys.
+    targets: targets::Targets,
     frame: u64,
     /// Screen size (points) and zoom of the previous frame: when they change (window resized,
     /// UI scale applied after the first frame), the selection is scrolled back into view.
@@ -353,6 +356,7 @@ impl Default for DesktopUi {
             debug_keys: vec![],
             debug_open_now: false,
             debug_scan_hold: false,
+            targets: Default::default(),
             frame: 0,
             saved_selected: None,
             sel_changed: None,
@@ -435,6 +439,7 @@ impl DesktopUi {
             self.first_frame(st);
         }
         self.hold_scan(&ctx, st);
+        self.targets.next_frame();
         self.refresh_look(&ctx, st);
         self.refresh_counts(st);
         st.fonts.request_coverage(&self.filter.search);

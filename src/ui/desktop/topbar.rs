@@ -1,5 +1,6 @@
 //! Thin top bar: app menu, view switcher, cover size, filters, sort, search, panel toggles.
 
+use super::targets::Target;
 use super::{Action, DesktopUi, settings::Tab};
 use crate::app::{AppState, Mode};
 use crate::config::{DesktopConfig, DesktopView, GroupBy, QuickPreset, SortBy, TopBarChoice, TopBarItem};
@@ -41,20 +42,28 @@ impl DesktopUi {
             ui.spacing_mut().item_spacing.x = 6.0;
             let fit = BarFit::for_width(ui.available_width());
             let tb = st.config.desktop.topbar.clone();
-            self.app_menu(ui, st);
+            let menu = self.app_menu(ui, st);
+            self.targets.record(Target::Feature("menu"), menu.rect);
             ui.add_space(4.0);
             if fit.wordmark && tb.shows(TopBarItem::Name) {
-                self.wordmark(ui);
+                let name = self.wordmark(ui);
+                self.targets.record(Target::Feature("name"), name.rect);
                 ui.add_space(10.0);
             }
             // The view this frame started with.
             let view = st.config.desktop.view;
             if tb.shows(TopBarItem::Views) {
-                self.view_buttons(ui, &mut st.config.desktop, fit);
+                let buttons = self.view_buttons(ui, &mut st.config.desktop, fit);
+                let views = buttons.iter().fold(buttons[0].rect, |all, b| all.union(b.rect));
+                self.targets.record(Target::Feature("views"), views);
+                for (b, action) in buttons.iter().zip(["view:details", "view:grid", "view:list"]) {
+                    self.targets.record(Target::Action(action), b.rect);
+                }
             }
             if view == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
                 ui.add_space(10.0);
-                self.cover_size(ui, &mut st.config.desktop);
+                let zoom = self.cover_size(ui, &mut st.config.desktop);
+                self.targets.record(Target::Feature("zoom"), zoom.rect);
             }
 
             // ---- right side, from the right edge
@@ -62,17 +71,21 @@ impl DesktopUi {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let d = &mut st.config.desktop;
                 if view != DesktopView::Details && tb.shows(TopBarItem::Details) {
-                    self.details_panel_button(ui, d);
+                    let panel = self.details_panel_button(ui, d);
+                    self.targets.record(Target::Feature("panel_toggle"), panel.rect);
                 }
                 if tb.shows(TopBarItem::Sidebar) {
-                    self.sidebar_button(ui, d);
+                    let sidebar = self.sidebar_button(ui, d);
+                    self.targets.record(Target::Feature("explorer_toggle"), sidebar.rect);
                 }
                 ui.add_space(4.0);
                 if tb.shows(TopBarItem::Reverse) {
-                    self.reverse_button(ui, d);
+                    let reverse = self.reverse_button(ui, d);
+                    self.targets.record(Target::Feature("reverse"), reverse.rect);
                 }
                 if tb.shows(TopBarItem::Sort) {
-                    self.sort_combo(ui, d, fit);
+                    let sort = self.sort_combo(ui, d, fit);
+                    self.targets.record(Target::Feature("sort"), sort.rect);
                 }
                 // Group by (every view; shown anyway while grouping).
                 let group_w = (tb.shows(TopBarItem::Group) && (fit.group || d.group_by != GroupBy::None))
@@ -83,14 +96,18 @@ impl DesktopUi {
                 let buttons = usize::from(dice) + usize::from(more.any());
                 if extras_fit(ui.available_width(), group_w, preset_w, buttons) {
                     if group_w.is_some() {
-                        self.group_by_combo(ui, d, fit);
+                        let group = self.group_by_combo(ui, d, fit);
+                        self.targets.record(Target::Feature("group"), group.rect);
                     }
                     if dice {
-                        self.random_button(ui);
+                        let random = self.random_button(ui);
+                        self.targets.record(Target::Feature("random"), random.rect);
                     }
                     ui.add_space(4.0);
-                    if tb.shows(TopBarItem::Show) {
-                        self.quick_presets(ui, d, fit);
+                    if tb.shows(TopBarItem::Show)
+                        && let Some(show) = self.quick_presets(ui, d, fit)
+                    {
+                        self.targets.record(Target::Feature("show"), show.rect);
                     }
                 } else {
                     // A bar too short for them (a small window at a large UI scale): in a menu
@@ -98,12 +115,14 @@ impl DesktopUi {
                     more.too_short();
                 }
                 if more.any() {
-                    self.more_menu(ui, d, more);
+                    let more = self.more_menu(ui, d, more);
+                    self.targets.record(Target::Feature("more"), more.rect);
                 }
                 ui.add_space(4.0);
                 // Taken off the bar: back while a search is on or being typed (Ctrl+F).
                 if tb.shows(TopBarItem::Search) || self.search_in_use(ui) {
-                    self.search_box(ui);
+                    let search = self.search_box(ui);
+                    self.targets.record(Target::Feature("search"), search.rect);
                 }
             });
         });

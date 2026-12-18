@@ -2538,3 +2538,70 @@ fn the_game_page_starts_below_the_top_inset() {
     let (plain, inset) = tops_with_and_without_inset(DesktopView::Details, &[], "Play");
     assert_eq!(inset - plain, 40.0);
 }
+
+/// One frame of a 1480 × 900 window (the screenshots' size); the texts drawn.
+fn frame_1480(ui: &mut DesktopUi, st: &mut AppState) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let ctx = st.ctx().clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1480.0, 900.0))),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+    out.textures_delta.clear();
+    texts(&out.shapes)
+}
+
+#[test]
+fn nothing_is_recorded_for_the_keys_unless_a_hook_asks() {
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    for _ in 0..4 {
+        frame_1480(&mut ui, &mut st);
+    }
+    assert!(ui.targets.last.is_empty());
+}
+
+/// With a screenshot hook on, every item of the default top bar is recorded once, and each
+/// game's tile by its place in the shown list.
+#[test]
+fn the_bar_and_the_games_are_recorded_for_the_keys() {
+    use targets::Target;
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    frame_1480(&mut ui, &mut st);
+    ui.targets.on = true;
+    let mut shown = vec![];
+    for _ in 0..4 {
+        shown = frame_1480(&mut ui, &mut st);
+    }
+    frame_1480(&mut ui, &mut st);
+    let features = [
+        "menu",
+        "name",
+        "views",
+        "zoom",
+        "panel_toggle",
+        "explorer_toggle",
+        "reverse",
+        "sort",
+        "group",
+        "random",
+        "show",
+        "search",
+    ];
+    for name in features {
+        let rects: Vec<_> = ui.targets.last.iter().filter(|(t, _)| *t == Target::Feature(name)).collect();
+        assert_eq!(rects.len(), 1, "{name}");
+        assert!(rects[0].1.width() > 0.0 && rects[0].1.height() > 0.0, "{name}: {:?}", rects[0].1);
+    }
+    let recorded = ui.targets.last.iter().filter(|(t, _)| matches!(t, Target::Feature(_))).count();
+    assert_eq!(recorded, features.len(), "nothing else: {:?}", ui.targets.last);
+    for view in ["view:details", "view:grid", "view:list"] {
+        assert!(ui.targets.centre(Target::Action(view)).is_some(), "{view}");
+    }
+    let first = ui.targets.last.iter().find(|(t, _)| *t == Target::Item(0)).expect("the first tile").1;
+    let name = leftmost(&shown, "Alpha");
+    assert!(first.contains_rect(name), "{first:?} holds {name:?}");
+}

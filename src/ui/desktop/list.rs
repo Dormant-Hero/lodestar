@@ -1,6 +1,7 @@
 //! List view (sortable table) and the compact list used by the Details view. Both virtualised.
 
 use super::grouping::{Blocks, Shown, Span, run_of};
+use super::targets::Target;
 use super::{Action, DesktopUi, Pal, game_menu, multi_menu};
 use crate::app::AppState;
 use crate::config::SortBy;
@@ -263,6 +264,7 @@ impl DesktopUi {
             for (pos, local, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
                 let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
+                self.targets.record(Target::Item(pos), rect);
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_row", g.id), span.map(|si| spans[si].key.as_str())),
@@ -421,6 +423,7 @@ impl DesktopUi {
             for (pos, _, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
                 let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
+                self.targets.record(Target::Item(pos), rect);
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_crow", g.id), span.map(|si| spans[si].key.as_str())),

@@ -178,6 +178,7 @@ impl DesktopUi {
         self.debug_bulk_cancel = std::env::var("LODESTAR_DESKTOP_BULK_CANCEL_AT").ok().and_then(|v| v.parse().ok());
         if let Ok(keys) = std::env::var("LODESTAR_DESKTOP_KEYS") {
             self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
+            self.targets.on = true;
         }
         self.debug_scan_hold = std::env::var("LODESTAR_DESKTOP_SCAN").is_ok_and(|v| v == "hold");
     }
@@ -211,7 +212,15 @@ impl DesktopUi {
                 self.debug_open_now = true;
             }
             None if self.pad_script_key(st, &k) => ctx.request_repaint(),
-            None => inject_debug_key(ctx, &k),
+            // "click:slot:<name>", "click:action:<action>", "hover:item:<n>": at the centre of
+            // where that was drawn in the last frame.
+            None => match targets::named(&k) {
+                Some((kind, target)) => match self.targets.centre(target) {
+                    Some(at) => inject_debug_key(ctx, &format!("{kind}:{}:{}", at.x, at.y)),
+                    None => log::warn!("screenshot key {k}: not drawn in the last frame"),
+                },
+                None => inject_debug_key(ctx, &k),
+            },
         }
     }
 
