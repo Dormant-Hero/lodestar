@@ -937,7 +937,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     for r in &index.roots {
         let root = PathBuf::from(&r.path);
         let inside = allowed.iter().any(|a| root.starts_with(a) && &root != a);
-        let barred = never.iter().any(|n| root.starts_with(n) || n.starts_with(&root));
+        // A save folder holding one of these (`~/.config`) is fine: no file may go into it (below).
+        let barred = never.iter().any(|n| root.starts_with(n));
         if !plain_abs(&root) || !inside || barred || !(req.fits)(&root) {
             return Err(Error::NotAllowed(root));
         }
@@ -958,6 +959,9 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             .filter(|_| f.root < roots.len())
             .ok_or_else(|| Error::Unreadable(format!("{} isn't a plain path", f.rel)))?;
         let dest = resolve_ci(&roots[f.root].join(rel))?;
+        if never.iter().any(|n| dest.starts_with(n)) {
+            return Err(Error::NotAllowed(dest));
+        }
         if !seen.insert(dest.clone()) {
             return Err(Error::Ambiguous(dest));
         }

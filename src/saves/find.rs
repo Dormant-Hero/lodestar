@@ -226,16 +226,33 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // 5. The player's own folders and files (never left out).
     let own_broad = [env.home.clone(), PathBuf::from("/")];
     for p in &g.own {
-        let before = out.found.file_count();
         if p.is_absolute() && !own_broad.contains(p) {
             walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &own_broad, &mut out.found);
         }
-        if out.found.file_count() == before {
+    }
+    // 6. Never the backup folder or Lodestar's own: a root inside one goes, and a root holding one
+    // (`~/.config` for a game's single file there) keeps its other files.
+    for n in &env.never {
+        out.found.roots.retain(|root, _| !root.starts_with(n));
+        for (root, files) in out.found.roots.iter_mut() {
+            if n.starts_with(root) {
+                files.retain(|f| !root.join(f).starts_with(n));
+            }
+        }
+    }
+    // A file right in the home folder would make all of home a save folder, which a restore
+    // never writes into: it isn't taken.
+    out.found.roots.retain(|root, files| !files.is_empty() && *root != env.home && root.parent().is_some());
+    let shared = |r: &Path| r == env.xdg_data || r == env.xdg_config || env.never.iter().any(|n| n.starts_with(r));
+    out.found.merge_nested(shared);
+    for p in &g.own {
+        let there = p.is_absolute()
+            && !own_broad.contains(p)
+            && out.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
+        if !there {
             out.own_missing.push(p.clone());
         }
     }
-    out.found.roots.retain(|root, _| !env.never.iter().any(|n| root.starts_with(n) || n.starts_with(root)));
-    out.found.merge_nested();
     out
 }
 
@@ -911,6 +928,42 @@ mod tests {
         assert!(l.found.roots[&own].contains(Path::new("s.dat")));
         assert_eq!(l.own_missing, [h.env.home.join("gone"), h.env.home.clone()]);
         assert!(l.prefix.is_none());
+    }
+
+    /// A single save file next to Lodestar's own folders (in `~/.config`, `~/.local/share`) is
+    /// found, without anything of Lodestar's; one right in the home folder isn't.
+    #[test]
+    fn single_files_beside_lodestars_own_folders() {
+        let mut h = home();
+        let lodestar = h.env.xdg_config.join("lodestar");
+        h.env.never.push(lodestar.clone());
+        touch(&lodestar.join("config.toml"));
+        let cfg = h.env.xdg_config.join("madeup.cfg");
+        touch(&cfg);
+        let data = h.env.xdg_data.join("madeup/save.json");
+        touch(&data);
+        let own = h.env.xdg_config.join("other.ini");
+        touch(&own);
+        let at_home = h.env.home.join("madeup.sav");
+        touch(&at_home);
+        let m = Manifest::new(Data {
+            games: vec![entry(&[
+                ("<xdgConfig>/madeup.cfg", Some("linux")),
+                ("<xdgConfig>/lodestar", Some("linux")),
+                ("<xdgData>/madeup", Some("linux")),
+            ])],
+            aliases: vec![],
+        });
+        let g = GameInfo { own: vec![own.clone(), at_home.clone()], ..steam_game(&h) };
+        let l = locate(&g, &h.env, Some(&m));
+        let all: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
+        assert_eq!(all, [cfg.clone(), own.clone(), data.clone()]);
+        // `~/.config` takes no other folder in: each stays its own save folder.
+        assert_eq!(
+            l.found.roots.keys().collect::<Vec<_>>(),
+            [&h.env.xdg_config, &data.parent().unwrap().to_path_buf()]
+        );
+        assert_eq!(l.own_missing, [at_home]);
     }
 
     /// The player can leave out a folder or a file Lodestar found, and add a single file; their

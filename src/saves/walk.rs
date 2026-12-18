@@ -79,11 +79,21 @@ impl Found {
         self.roots.values().map(BTreeSet::len).sum()
     }
 
-    /// Fold roots that sit inside another root into it (their files keep their place).
-    pub fn merge_nested(&mut self) {
+    /// Fold roots that sit inside another root into it (their files keep their place). A root
+    /// `apart` says is a shared folder (the home folder's `.config` holding one game's file) takes
+    /// no other root in: it only gives up the files the inner root has too.
+    pub fn merge_nested(&mut self, apart: impl Fn(&Path) -> bool) {
         let keys: Vec<PathBuf> = self.roots.keys().cloned().collect();
         for k in &keys {
-            let outer = keys.iter().filter(|o| *o != k && k.starts_with(o)).min_by_key(|o| o.components().count());
+            let outer =
+                keys.iter().filter(|o| *o != k && k.starts_with(o) && !apart(o)).min_by_key(|o| o.components().count());
+            let inner = self.roots.get(k).cloned().unwrap_or_default();
+            for o in keys.iter().filter(|o| *o != k && k.starts_with(o) && apart(o)) {
+                let sub = k.strip_prefix(o).unwrap_or(Path::new("")).to_path_buf();
+                if let Some(files) = self.roots.get_mut(o) {
+                    files.retain(|f| f.strip_prefix(&sub).map_or(true, |rest| !inner.contains(rest)));
+                }
+            }
             if let Some(outer) = outer {
                 let inner = self.roots.remove(k).unwrap_or_default();
                 let sub = k.strip_prefix(outer).unwrap_or(Path::new("")).to_path_buf();
@@ -496,7 +506,20 @@ mod tests {
         f.add(Path::new("/a"), "1".into());
         f.add(Path::new("/a/b/c"), "2".into());
         f.add(Path::new("/z"), "3".into());
-        f.merge_nested();
+        f.merge_nested(|_| false);
+        // A shared root takes nothing in and gives up only what the inner root holds too.
+        let mut s = Found::default();
+        s.roots.insert(
+            "/h/.config".into(),
+            ["Game/settings.ini", "Game/a.sav", "x.cfg"].iter().map(PathBuf::from).collect(),
+        );
+        s.roots.insert("/h/.config/Game".into(), [PathBuf::from("a.sav")].into());
+        s.merge_nested(|r| r == Path::new("/h/.config"));
+        assert_eq!(
+            s.roots[Path::new("/h/.config")],
+            ["Game/settings.ini", "x.cfg"].iter().map(PathBuf::from).collect()
+        );
+        assert_eq!(s.roots[Path::new("/h/.config/Game")], [PathBuf::from("a.sav")].into());
         assert_eq!(f.roots.len(), 2);
         assert!(f.roots[Path::new("/a")].contains(Path::new("b/c/2")));
     }

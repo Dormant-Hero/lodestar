@@ -571,6 +571,16 @@ fn only_inside_the_games_folders() {
     let mut r = req(&f, &idle);
     r.never.push(f.home.join(".local"));
     assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    // A save folder that holds one of Lodestar's (`~/.config` for a game's single file there):
+    // restored, as long as no file goes into Lodestar's.
+    let before = snapshot(&f.home);
+    let mut r = req(&f, &idle);
+    r.never.push(f.saves.join("sub"));
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.join("sub/b.sav"))));
+    assert_eq!(snapshot(&f.home), before);
+    let mut r = req(&f, &idle);
+    r.never.push(f.saves.join("lodestar"));
+    assert!(restore(&r, Faults::default()).is_ok());
 }
 
 #[test]
