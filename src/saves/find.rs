@@ -68,6 +68,8 @@ pub struct Env {
     pub steam_roots: Vec<PathBuf>,
     /// Steam's library folders (where `steamapps` is).
     pub steam_libraries: Vec<PathBuf>,
+    /// Steam's user ids on this computer (the folders in `userdata`), for `<storeUserId>`.
+    pub steam_users: Vec<String>,
     /// Heroic's config folders (`…/heroic`).
     pub heroic: Vec<PathBuf>,
     /// The login name (a Wine prefix's user folder).
@@ -92,7 +94,16 @@ impl Env {
                 libs.push(r.clone());
             }
         }
+        let mut users: Vec<String> = steam_roots
+            .iter()
+            .flat_map(|r| std::fs::read_dir(r.join("userdata")).into_iter().flatten().flatten())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "0" && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .collect();
+        users.sort();
+        users.dedup();
         Env {
+            steam_users: users,
             home: home.to_path_buf(),
             xdg_data: xdg("XDG_DATA_HOME", ".local/share"),
             xdg_config: xdg("XDG_CONFIG_HOME", ".config"),
@@ -378,6 +389,14 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
         let linux = allowed(f, "linux");
         match head.as_str() {
             "<base>" => add(g.install_dir.iter().cloned().collect(), &rest, prefix.is_some(), &env.user, &mut broad),
+            // Steam's user ids filled in, so a match is the game's own folder, not all of `userdata`.
+            "<root>" if rest.contains("<storeUserId>") && !env.steam_users.is_empty() => {
+                // Only the first is Steam's (`…/remote/<storeUserId>/Saves`: a later one is
+                // another service's id, matched as any folder).
+                for id in &env.steam_users {
+                    add(roots.clone(), &rest.replacen("<storeUserId>", id, 1), false, &env.user, &mut broad);
+                }
+            }
             "<root>" => add(roots.clone(), &rest, false, &env.user, &mut broad),
             "<xdgData>" if linux => add(vec![env.xdg_data.clone()], &rest, false, &env.user, &mut broad),
             "<xdgConfig>" if linux => add(vec![env.xdg_config.clone()], &rest, false, &env.user, &mut broad),
@@ -504,6 +523,7 @@ mod tests {
             heroic: vec![h.join(".config/heroic")],
             user: "player".into(),
             never: vec![h.join("Lodestar Save Backups")],
+            ..Default::default()
         };
         Home { _t: t, env, lib: steam }
     }
@@ -681,6 +701,35 @@ mod tests {
         touch(&remote.join("cloud.sav"));
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote], "{:?}", l.found.roots);
+    }
+
+    /// `<storeUserId>` under Steam's folder is each Steam user here: the save folder is the game's
+    /// own `remote`, never all of `userdata`.
+    #[test]
+    fn steam_user_ids_are_filled_in() {
+        let mut h = home();
+        let remote = h.lib.join("userdata/77/4242/remote");
+        touch(&remote.join("cloud.sav"));
+        touch(&h.lib.join("userdata/77/9999/remote/other.sav"));
+        let xbox = h.lib.join("userdata/77/4242/remote/2535463543622774/Saves");
+        touch(&xbox.join("s.sav"));
+        let m = Manifest::new(Data {
+            games: vec![entry(&[
+                ("<root>/userdata/<storeUserId>/<storeGameId>/remote", None),
+                ("<root>/userdata/<storeUserId>/<storeGameId>/remote/<storeUserId>/Saves", None),
+            ])],
+            aliases: vec![],
+        });
+        let env = Env::detect(&h.env.home, h.env.steam_roots.clone(), h.env.never.clone());
+        assert_eq!(env.steam_users, ["77"]);
+        h.env.steam_users = env.steam_users;
+        let l = locate(&steam_game(&h), &h.env, Some(&m));
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote]);
+        assert_eq!(l.found.file_count(), 2, "a later <storeUserId> (another service's id) is any folder");
+        // Without them known, any user's folder is still found.
+        h.env.steam_users.clear();
+        let l = locate(&steam_game(&h), &h.env, Some(&m));
+        assert_eq!(l.found.file_count(), 2);
     }
 
     #[test]
