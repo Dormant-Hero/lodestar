@@ -95,6 +95,36 @@ columns = "lots"
     }
 }
 
+/// A patch value that a table read key by key can't read keeps the theme's own value for that
+/// key, as one of the element itself does; the rest of the patch's table is used.
+#[test]
+fn a_patch_value_inside_a_table_that_cant_be_read_keeps_the_themes_own() {
+    let src = r##"
+[[games.elements]]
+type = "grid"
+id = "g"
+tiles = { image_scale = 0.7, background_scale = 1.2 }
+item_text_style = { font_size = 0.03 }
+[[games.elements]]
+type = "rail"
+id = "r"
+entries = [{ key = "home" }]
+[variants.v.games.g]
+tiles = { image_scale = 0.8, zzkey = 3, background_scale = "big" }
+item_text_style = { font_size = "big" }
+[variants.v.games.r]
+entries = [{ key = "all", icon = 5 }]
+"##;
+    let file = ThemeFile::parse(src).unwrap();
+    let p = prepare_view(&file, ViewKind::Games, None, Some("v")).unwrap();
+    let Element::Grid { tiles: Some(tiles), item_text_style, .. } = &p.view.elements[0] else { panic!() };
+    assert_eq!((tiles.image_scale, tiles.background_scale), (0.8, 1.2));
+    assert_eq!(item_text_style.font_size.get(), 0.03);
+    let Element::Rail { entries, .. } = &p.view.elements[1] else { panic!() };
+    assert_eq!(entries.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["home"]);
+    assert!(p.view.elements.iter().all(|e| e.unread_values().count() == 0));
+}
+
 #[test]
 fn approach_converges() {
     let mut v = 0.0;

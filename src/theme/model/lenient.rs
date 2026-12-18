@@ -622,6 +622,11 @@ impl At {
     fn key(key: &'static str) -> At {
         At { key, entry: None }
     }
+
+    /// The keys from the element's table down to this one, an entry by its place.
+    pub fn steps(&self) -> impl Iterator<Item = String> {
+        self.key.split('.').map(str::to_string).chain(self.entry.map(|i| i.to_string()))
+    }
 }
 
 impl fmt::Display for At {

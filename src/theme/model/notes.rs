@@ -289,6 +289,14 @@ pub struct UnreadKey<'a> {
     pub key: &'a str,
 }
 
+impl UnreadKey<'_> {
+    /// The keys from the element's table down to the value (`tiles`, `selector_color`,
+    /// `zzkey`; an entry of a list by its place).
+    pub fn steps(&self) -> Vec<String> {
+        self.at.iter().flat_map(At::steps).chain([self.key.to_string()]).collect()
+    }
+}
+
 impl std::fmt::Display for UnreadKey<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self.at {

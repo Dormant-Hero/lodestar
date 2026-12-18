@@ -49,21 +49,21 @@ impl Prepared {
 }
 
 /// Apply a partial table to an element (serialize → merge → deserialize). A patch value that
-/// can't be read is left out, so the element keeps its own value for that key.
+/// can't be read is left out, so the element keeps its own value for that key, also inside a
+/// table read key by key (`tiles.background_scale`). A list is laid over whole, so a value
+/// that can't be read in one leaves the patch's whole list out.
 pub fn merge_element(el: &Element, patch: &toml::Table) -> anyhow::Result<Element> {
     let own = el.to_table()?;
     let mut merged = own.clone();
     merge_table(&mut merged, patch);
     let mut out = Element::from_table(merged.clone());
-    let bad: Vec<String> =
-        out.common().unread.iter().map(|(k, _)| k.clone()).filter(|k| patch.contains_key(k)).collect();
+    let mut bad: Vec<Vec<String>> = out.unread_values().filter_map(|(k, _)| patched(patch, k.steps())).collect();
+    bad.dedup();
     if !bad.is_empty() {
-        log::warn!("theme patch values that can't be read were left out: {}", bad.join(", "));
-        for k in &bad {
-            match own.get(k) {
-                Some(v) => merged.insert(k.clone(), v.clone()),
-                None => merged.remove(k),
-            };
+        let names: Vec<String> = bad.iter().map(|path| path.join(".")).collect();
+        log::warn!("theme patch values that can't be read were left out: {}", names.join(", "));
+        for path in &bad {
+            put_back(&mut merged, &own, path);
         }
         out = Element::from_table(merged);
     }
@@ -71,6 +71,35 @@ pub fn merge_element(el: &Element, patch: &toml::Table) -> anyhow::Result<Elemen
         anyhow::bail!("{reason}");
     }
     Ok(out)
+}
+
+/// The part of `steps`, the place of a value the element couldn't read, that `patch` sets:
+/// all of it, or the list it is in. None when the value is the element's own.
+fn patched(patch: &toml::Table, steps: Vec<String>) -> Option<Vec<String>> {
+    let mut t = patch;
+    for (i, step) in steps.iter().enumerate() {
+        match t.get(step)? {
+            toml::Value::Table(inner) if i + 1 < steps.len() => t = inner,
+            _ => return Some(steps[..=i].to_vec()),
+        }
+    }
+    None
+}
+
+/// Put the element's own value at `path` back into `merged`, or take the key out where it has
+/// none.
+fn put_back(merged: &mut toml::Table, own: &toml::Table, path: &[String]) {
+    let Some((last, on_the_way)) = path.split_last() else { return };
+    let (mut merged, mut own) = (merged, Some(own));
+    for step in on_the_way {
+        let Some(toml::Value::Table(next)) = merged.get_mut(step) else { return };
+        merged = next;
+        own = own.and_then(|t| t.get(step)).and_then(toml::Value::as_table);
+    }
+    match own.and_then(|t| t.get(last)) {
+        Some(v) => merged.insert(last.clone(), v.clone()),
+        None => merged.remove(last),
+    };
 }
 
 pub(super) fn apply_tables(view: &mut View, tables: &std::collections::BTreeMap<String, toml::Table>) {
