@@ -17,8 +17,9 @@
 //! A text style, grid tiles, a glow, transitions and each of them, a rail's entry and a
 //! gradient in a colour key set aside just that key, keeping it themselves (`InnerTable`), and
 //! the rest of the table is used; any other (a shadow, an image's `tile`) is one value of the
-//! element, and so is a glow without its colour, a rail entry without its key and a gradient
-//! without its stops. A gradient outside elements is one value of its section.
+//! element, and so is a glow without its colour and a gradient with something it can't read
+//! and no stops it can. A rail entry without its key sets the whole `entries` list aside. A
+//! gradient outside elements is one value of its section.
 
 use super::{
     BoxKeys, Brush, Common, Element, Glow, Gradient, GridTiles, RailEntry, TextStyle, ThemeFile, Transition,
