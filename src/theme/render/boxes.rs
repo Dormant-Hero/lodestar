@@ -279,14 +279,14 @@ impl Renderer {
         place_keys(&mut n, c, &sizes);
         match el {
             Element::Box { keys, common, children } => {
-                n.padding = sides(common.padding.as_ref());
+                n.padding = sides(common.padding.as_deref());
                 n.border = sides(keys.border_width.as_ref());
                 n.data.lays_out = Some(keys);
                 n.children = self.box_children(f, b, keys, children, key);
                 lay_out_as(&mut n, keys, &sizes);
             }
             Element::Scroll { keys, common, children } => {
-                n.padding = sides(common.padding.as_ref());
+                n.padding = sides(common.padding.as_deref());
                 n.border = sides(keys.border_width.as_ref());
                 // Its content is laid out as a box's children are, measured at its full length
                 // along `direction`, and shown from its start (scrolling it is still to come).
@@ -357,7 +357,7 @@ impl Renderer {
                 // Pills side by side, as `draw_chips` paints them, each with the padding inside.
                 let parts = stack::chip_parts(&f.base, text);
                 collapse_when(parts.is_empty(), n);
-                let [left, top, ..] = sides(common.padding.as_ref());
+                let [left, top, ..] = sides(common.padding.as_deref());
                 let family = f.fonts.family(f.theme, style.font.as_deref());
                 let px = style.font_size.get().max(4.0);
                 let size = chips_size(&f.painter, &parts, family, px, style, background.is_some(), vec2(left, top));
@@ -726,7 +726,7 @@ fn lines_height(spec: &TextSpec) -> f32 {
 
 /// The keys that place an element in its box.
 fn place_keys(n: &mut BoxNode, c: &Common, sizes: &Sizes) {
-    n.margin = sides(c.margin.as_ref());
+    n.margin = sides(c.margin.as_deref());
     n.width = c.width.as_ref().and_then(|l| sizes.points(l));
     n.height = c.height.as_ref().and_then(|l| sizes.points(l));
     if let Some(m) = &c.min {
@@ -823,7 +823,7 @@ fn sides(s: Option<&Sides>) -> [f32; 4] {
 
 /// A text's padding as `draw_text` applies it: the left on both sides, the top above and below.
 fn text_padding(c: &Common) -> [f32; 4] {
-    let [left, top, ..] = sides(c.padding.as_ref());
+    let [left, top, ..] = sides(c.padding.as_deref());
     [left, top, left, top]
 }
 

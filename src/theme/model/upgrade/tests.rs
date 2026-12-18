@@ -247,7 +247,7 @@ padding = [7, 8]
     // A patch is upgraded too, whether or not it reaches an element.
     assert_eq!(pad(&t["variants"]["Big"]["games"]["title"]), ints(7, 8));
     let f = ThemeFile::parse(src).unwrap();
-    assert_eq!(f.games.elements[0].common().padding, Some(crate::theme::model::Sides::symmetric(0.02, 0.01)));
+    assert_eq!(f.games.elements[0].common().padding, Some(Box::new(crate::theme::model::Sides::symmetric(0.02, 0.01))));
     assert_eq!(f.desktop.controls.looks["button"].padding, Some(crate::theme::model::Sides::symmetric(10.0, 4.0)));
 }
 

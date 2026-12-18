@@ -382,7 +382,7 @@ fn datetime_background_parses() {
     match el {
         Element::DateTime { background, common, .. } => {
             assert_eq!(background, Some(Brush::solid(Color([0, 0, 0, 0x80]))));
-            assert_eq!(common.padding, Some(Sides::symmetric(0.01, 0.005)));
+            assert_eq!(common.padding, Some(Box::new(Sides::symmetric(0.01, 0.005))));
         }
         _ => panic!("not a datetime"),
     }
@@ -613,7 +613,7 @@ fn look_fields_parse_and_round_trip() {
     assert_eq!(c.selected_radius.as_ref().map(Ref::get), Some(0.02));
     assert_eq!(
         c.selected_glow,
-        Some(Glow { color: Ref::new(Color::parse("#ff880080").unwrap()), blur: Ref::new(0.03) })
+        Some(Box::new(Glow { color: Ref::new(Color::parse("#ff880080").unwrap()), blur: Ref::new(0.03) }))
     );
     assert_eq!(c.uninstalled_scrim.as_ref().map(Ref::get), Color::parse("#00000099"));
     assert!(c.caption_background.as_ref().unwrap().gradient().is_some());
@@ -631,7 +631,7 @@ fn look_fields_parse_and_round_trip() {
     assert_eq!(along.two_colours(), Some(([Color::BLACK, Color::WHITE], true)));
     // Rows: a solid caption strip and a glow turned off.
     let rows = file.games.elements[6].common();
-    assert!(matches!(rows.caption_background, Some(Brush::Solid(_))));
+    assert!(matches!(rows.caption_background.as_deref(), Some(Brush::Solid(_))));
     assert_eq!(rows.selected_glow.as_ref().unwrap().blur.get(), 0.02);
     let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);

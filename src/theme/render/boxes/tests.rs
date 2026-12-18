@@ -586,7 +586,7 @@ fn boxes_32_deep_lay_out_on_a_small_stack() {
     let view = file.desktop.views.get_mut(DeskPart::Page).unwrap();
     let mut el = view.elements.remove(0);
     for _ in 0..32 {
-        let common = Common { padding: Some(Sides::all(1.0)), ..Common::default() };
+        let common = Common { padding: Some(Box::new(Sides::all(1.0))), ..Common::default() };
         let keys = BoxKeys { layout: BoxLayout::Overlay, ..BoxKeys::default() };
         el = Element::Box { keys, common, children: vec![el] };
     }
@@ -2300,10 +2300,10 @@ fn hostile_sizes_neither_break_nor_stall_a_layout() {
             id: format!("odd{i}"),
             width: Some(Length::Fixed(*v)),
             height: Some(Length::Fixed(*v)),
-            min: Some([Ref::new(*v), Ref::new(*v)]),
-            max: Some([Ref::new(*v), Ref::new(*v)]),
-            margin: Some(side.clone()),
-            padding: Some(side),
+            min: Some(Box::new([Ref::new(*v), Ref::new(*v)])),
+            max: Some(Box::new([Ref::new(*v), Ref::new(*v)])),
+            margin: Some(Box::new(side.clone())),
+            padding: Some(Box::new(side)),
             ..Common::default()
         };
         kids.push(rect_el(common));
@@ -2314,11 +2314,11 @@ fn hostile_sizes_neither_break_nor_stall_a_layout() {
         id: "far".into(),
         pos: [f32::MAX; 2],
         size: [3e38; 2],
-        margin: Some(Sides::all(3e38)),
+        margin: Some(Box::new(Sides::all(3e38))),
         ..Common::default()
     };
     let keys = BoxKeys { layout: BoxLayout::Canvas, gap: Some(Ref::new(3e38)), ..BoxKeys::default() };
-    let padded = Common { padding: Some(Sides::all(3e38)), ..Common::default() };
+    let padded = Common { padding: Some(Box::new(Sides::all(3e38))), ..Common::default() };
     let canvas = Element::Box { keys, common: padded, children: vec![rect_el(huge)] };
     let share = Track::Size(Length::Word("3e38*".into()));
     let keys = BoxKeys { layout: BoxLayout::Grid, column_sizes: vec![share.clone(), share], ..BoxKeys::default() };

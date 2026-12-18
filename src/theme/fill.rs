@@ -511,8 +511,8 @@ impl Walk<'_> {
     }
 
     fn common(&mut self, c: &mut Common) {
-        self.opt_brush("item_background", c.item_background.as_mut());
-        self.opt_brush("caption_background", c.caption_background.as_mut());
+        self.opt_brush("item_background", c.item_background.as_deref_mut());
+        self.opt_brush("caption_background", c.caption_background.as_deref_mut());
         self.opt_color("uninstalled_scrim", c.uninstalled_scrim.as_mut());
         let glow_blur = limits::GLOW_BLUR.of(self.unit);
         if let Some(g) = &mut c.selected_glow {
@@ -524,13 +524,13 @@ impl Walk<'_> {
         self.number("opacity", &mut c.opacity);
         let blur = limits::BLUR.of(self.unit);
         self.held("blur", &mut c.blur, blur);
-        self.sides("padding", c.padding.as_mut());
-        self.sides("margin", c.margin.as_mut());
-        self.corners("corner_radius", c.corner_radius.as_mut());
+        self.sides("padding", c.padding.as_deref_mut());
+        self.sides("margin", c.margin.as_deref_mut());
+        self.corners("corner_radius", c.corner_radius.as_deref_mut());
         self.opt_number("selected_border_width", c.selected_border_width.as_mut());
         self.opt_number("selected_radius", c.selected_radius.as_mut());
-        self.pair("min", c.min.as_mut());
-        self.pair("max", c.max.as_mut());
+        self.pair("min", c.min.as_deref_mut());
+        self.pair("max", c.max.as_deref_mut());
     }
 
     fn tiles(&mut self, t: &mut GridTiles) {

@@ -478,11 +478,11 @@ pub struct Common {
     /// and picture), fractions of the screen height. Unset: the kind's default, square but for
     /// chips, which are pills.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub corner_radius: Option<Corners>,
+    pub corner_radius: Option<Box<Corners>>,
     /// Carousel / grid / rows: the card behind each item, drawn where it has no picture. A
     /// gradient is drawn as its average colour until lists draw gradients.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub item_background: Option<Brush>,
+    pub item_background: Option<Box<Brush>>,
     /// Carousel / grid: second line on text-styled cards, e.g. "{collection.count} games".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item_subtext: Option<String>,
@@ -492,7 +492,7 @@ pub struct Common {
     /// Text, help bar, stack: room inside `background` (`Sides`), fractions of the screen
     /// height.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub padding: Option<Sides>,
+    pub padding: Option<Box<Sides>>,
     /// Image: how long the cross-fade takes when the resolved path changes, in milliseconds.
     /// Default: 250 for paths with bindings, 0 for fixed paths.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -535,7 +535,7 @@ pub struct Common {
     /// Carousel / grid / rows: glow around the focused item (default a soft glow in the
     /// `selected_border` colour; a fully transparent colour turns it off).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_glow: Option<Glow>,
+    pub selected_glow: Option<Box<Glow>>,
     /// Carousel / grid / rows: colour laid over games that aren't installed (when the user's
     /// "Darken not-installed games" is on) instead of the default grey dimming.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -543,7 +543,7 @@ pub struct Common {
     /// Carousel / grid / rows: background of the `item_caption` strip (default a dark fade
     /// from the bottom).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub caption_background: Option<Brush>,
+    pub caption_background: Option<Box<Brush>>,
     /// Animations on focus / unfocus (grid, carousel and rows items) and when the element
     /// appears / disappears (any element). See model_motion.rs.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -551,7 +551,7 @@ pub struct Common {
     /// Inside a `stack`: room kept around the element (`Sides`), fractions of the screen
     /// height. Ignored elsewhere.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub margin: Option<Sides>,
+    pub margin: Option<Box<Sides>>,
     /// Grid / carousel / rows: elements drawn over each item (Playnite's item template:
     /// overlays, badges, a title strip …). Their `pos` / `size` and font sizes are fractions
     /// of the item's box (it is their "screen"), their bindings resolve to that item, and
@@ -584,9 +584,9 @@ pub struct Common {
     pub height: Option<Length>,
     /// Inside a box: the smallest and largest [width, height] it takes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub min: Option<[Ref<f32>; 2]>,
+    pub min: Option<Box<[Ref<f32>; 2]>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<[Ref<f32>; 2]>,
+    pub max: Option<Box<[Ref<f32>; 2]>>,
     /// Inside a box: where it sits across its cell.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub halign: Option<HPlace>,
