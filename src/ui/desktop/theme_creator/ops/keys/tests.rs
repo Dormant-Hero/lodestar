@@ -198,53 +198,64 @@ fn leaves(t: &Table) -> Vec<(String, &Value)> {
 }
 
 /// For each table inside an element that is read key by key: the table as the theme writes
-/// it, with a key Lodestar doesn't know, and a key of the table a screen shape sets.
+/// it, with a key Lodestar doesn't know, and a key of the table a variant, a screen shape or a
+/// console look sets.
 #[test]
 fn a_layer_sets_a_key_of_a_table_beside_a_key_the_table_cant_read() {
-    let shape = Layer::Aspect(SHAPE.into());
-    for (kind, own, key, value) in [
-        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles.background_scale", float(0.8)),
-        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow.blur", float(0.05)),
-        (
-            "rect",
-            "transitions = { zzkey = 1, appear = { opacity = 0.0 } }",
-            "transitions.appear.delay_ms",
-            Value::Integer(90),
-        ),
-        (
-            "rect",
-            "transitions = { focus = { scale = 1.1, zzkey = 1 } }",
-            "transitions.focus.duration_ms",
-            Value::Integer(90),
-        ),
-    ] {
-        let mut doc = doc(&format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{own}\n"));
-        set(&mut doc, &shape, 0, key, value.clone(), 1);
-        let own: Table = toml::from_str(own).expect("a table");
-        let (table, inner) = key.split_once('.').expect("a key inside a table");
-        // The layer holds that key alone; the theme's own table keeps its values and the key it
-        // can't read (beside the defaults it is written with).
-        let patch = &doc.file.aspects[SHAPE].games["e"];
-        assert_eq!(patch.keys().collect::<Vec<_>>(), [table], "{key}");
-        assert_eq!(patch[table].as_table().map(Table::len), Some(1), "{key}: {patch}");
-        assert_eq!(value_at(patch, key), Some(&value), "{key}");
-        let saved: Table = toml::from_str(&doc.text().expect("text")).expect("a theme");
-        let saved = saved["games"]["elements"][0][table].as_table().expect("a table");
-        for (at, v) in leaves(own[table].as_table().expect("a table")) {
-            assert_eq!(value_at(saved, &at), Some(v), "{key}: saved {table}.{at}");
-        }
-        // The screen shape draws its value with the rest of the theme's table.
-        let p = crate::theme::render::prepare_view_for(&doc.file, ViewKind::Games.into(), None, None, Some(SHAPE))
-            .expect("the view");
-        let drawn = p.view.elements[0].to_table().expect("a table");
-        assert_eq!(value_at(&drawn, key), Some(&value), "{key}");
-        let drawn = drawn[table].as_table().expect("a table");
-        for (at, v) in leaves(own[table].as_table().expect("a table")).into_iter().filter(|(at, _)| at != inner) {
-            assert_eq!(value_at(drawn, &at), Some(v), "{key}: the theme's {table}.{at}");
+    use crate::library::{Collection, CollectionKind};
+    let console = Collection { kind: CollectionKind::Platform("x".into()), name: "X".into() };
+    for layer in [Layer::Variant("V".into()), Layer::Aspect(SHAPE.into()), Layer::Console("platform:x".into())] {
+        let (coll, variant, shape) = match &layer {
+            Layer::Variant(v) => (None, Some(v.as_str()), None),
+            Layer::Aspect(a) => (None, None, Some(a.as_str())),
+            Layer::Console(_) => (Some(&console), None, None),
+            Layer::Base => unreachable!("a layer"),
+        };
+        for (kind, own, key, value) in [
+            ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles.background_scale", float(0.8)),
+            ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow.blur", float(0.05)),
+            (
+                "rect",
+                "transitions = { zzkey = 1, appear = { opacity = 0.0 } }",
+                "transitions.appear.delay_ms",
+                Value::Integer(90),
+            ),
+            (
+                "rect",
+                "transitions = { focus = { scale = 1.1, zzkey = 1 } }",
+                "transitions.focus.duration_ms",
+                Value::Integer(90),
+            ),
+        ] {
+            let mut doc = doc(&format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{own}\n"));
+            set(&mut doc, &layer, 0, key, value.clone(), 1);
+            let own: Table = toml::from_str(own).expect("a table");
+            let (table, inner) = key.split_once('.').expect("a key inside a table");
+            // The layer holds that key alone; the theme's own table keeps its values and the key
+            // it can't read (beside the defaults it is written with).
+            let patch = &layer.set(&doc.file).expect("the layer").games["e"];
+            assert_eq!(patch.keys().collect::<Vec<_>>(), [table], "{layer:?} {key}");
+            assert_eq!(patch[table].as_table().map(Table::len), Some(1), "{layer:?} {key}: {patch}");
+            assert_eq!(value_at(patch, key), Some(&value), "{layer:?} {key}");
+            let saved: Table = toml::from_str(&doc.text().expect("text")).expect("a theme");
+            let saved = saved["games"]["elements"][0][table].as_table().expect("a table");
+            for (at, v) in leaves(own[table].as_table().expect("a table")) {
+                assert_eq!(value_at(saved, &at), Some(v), "{layer:?} {key}: saved {table}.{at}");
+            }
+            // The layer draws its value with the rest of the theme's table.
+            let p = crate::theme::render::prepare_view_for(&doc.file, ViewKind::Games.into(), coll, variant, shape)
+                .expect("the view");
+            let drawn = p.view.elements[0].to_table().expect("a table");
+            assert_eq!(value_at(&drawn, key), Some(&value), "{layer:?} {key}");
+            let drawn = drawn[table].as_table().expect("a table");
+            for (at, v) in leaves(own[table].as_table().expect("a table")).into_iter().filter(|(at, _)| at != inner) {
+                assert_eq!(value_at(drawn, &at), Some(v), "{layer:?} {key}: the theme's {table}.{at}");
+            }
         }
     }
 
     // A value of the theme's own that can't be read still can't be changed in a layer.
+    let shape = Layer::Aspect(SHAPE.into());
     let mut doc = doc(GRID);
     let mut out = Ok(vec![]);
     doc.change("x", |f| {
