@@ -1,5 +1,15 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Time to beat
+- **How long a game takes to finish**, on the game page and in controller mode: the main story, the main story
+  with extras, and everything (completionist). The times come from IGDB, so they show once you have set up IGDB
+  in Settings → Metadata; games already in your library get theirs quietly in the background.
+- **Sort by time to beat** (shortest first) and filter by it in the sidebar: under 5 hours, 5–15, 15–40, or 40
+  hours or more.
+- Add-ons can supply the times too, for example from HowLongToBeat; the game page says where they come from.
+
 ## 0.18.20 — 18 December 2026
 
 ### OptiScaler (experimental)
