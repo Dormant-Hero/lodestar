@@ -647,5 +647,16 @@ No Saves Game:
         let d = parse(&text).unwrap();
         eprintln!("{} games with saves, {} aliases, {:?}", d.games.len(), d.aliases.len(), t.elapsed());
         assert!(d.games.len() > 10_000);
+        // And a cache of it, as a download would write it, for a test home (LODESTAR_TEST_MANIFEST_OUT:
+        // its cache folder), so checks there use this reader without going online.
+        let Some(out) = std::env::var_os("LODESTAR_TEST_MANIFEST_OUT") else { return };
+        struct Local(String);
+        impl Fetch for Local {
+            fn fetch(&self, _url: &str, _etag: Option<&str>) -> Result<Fetched, String> {
+                Ok(Fetched { status: 200, etag: None, body: self.0.clone().into_bytes() })
+            }
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+        assert!(matches!(refresh(Path::new(&out), &Local(text), now, true), Checked::Updated(_)));
     }
 }
