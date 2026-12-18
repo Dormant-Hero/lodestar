@@ -378,7 +378,11 @@ impl AppState {
                 };
                 match &line {
                     Ok(t) => self.notify_long(t.clone()),
-                    Err(t) => self.notify_error(t.clone()),
+                    Err(t) => {
+                        // Not the reason: it may name a save file in a folder from the settings.
+                        log::info!("save backups: {name}: the restore didn't go ahead");
+                        self.notify_error_unlogged(t.clone())
+                    }
                 }
                 self.saves.restored = Some((id, line));
                 self.saves_tidied(tidy);
@@ -426,7 +430,8 @@ impl AppState {
                     self.notify_long(summary(&outcomes, made, bytes, failed.len()));
                 }
                 for f in failed.iter().take(3) {
-                    self.notify_error(format!("Save backup failed: {f}"));
+                    // The worker logged each without the file it names.
+                    self.notify_error_unlogged(format!("Save backup failed: {f}"));
                 }
                 self.saves_tidied(tidy);
                 self.count_saves();
