@@ -85,6 +85,19 @@ impl AppState {
         GameInfo::of(g, &self.config.save_backups)
     }
 
+    /// Whether a folder can be kept in the settings: one whose name isn't text (not UTF-8) can't,
+    /// and keeping it would make every later save of the settings fail.
+    fn keepable(&mut self, path: &Path) -> bool {
+        if path.to_str().is_some() {
+            return true;
+        }
+        self.notify_error(
+            "Lodestar can't keep a folder or file whose name has characters it can't read: rename it, or add the \
+             folder it is in.",
+        );
+        false
+    }
+
     /// Folders and files Lodestar found for a game that the player left out.
     pub fn left_out_save_folders(&self, id: GameId) -> Vec<PathBuf> {
         let Some(g) = self.library.get(id) else { return vec![] };
@@ -93,6 +106,9 @@ impl AppState {
 
     /// Leave a folder (or file) Lodestar found out of a game's backups (and look again).
     pub fn leave_out_save_folder(&mut self, id: GameId, path: PathBuf) {
+        if !self.keepable(&path) {
+            return;
+        }
         let Some(g) = self.library.get(id) else { return };
         let v = self.config.save_backups.off.entry(crate::saves::SavesConfig::key(g)).or_default();
         if !v.contains(&path) {
@@ -124,6 +140,9 @@ impl AppState {
 
     /// Add one of the player's own save folders to a game (and look again).
     pub fn add_own_save_folder(&mut self, id: GameId, path: PathBuf) {
+        if !self.keepable(&path) {
+            return;
+        }
         let Some(g) = self.library.get(id) else { return };
         let key = format!("{}-{}", g.source.key(), g.source_id);
         let v = self.config.save_backups.own.entry(key).or_default();
@@ -535,7 +554,23 @@ mod tests {
         );
     }
 
-    /// Leave out / Back up again are kept in the settings by game, and a look follows them.
+    /// A folder whose name isn't text is refused with a word, and the settings still save.
+    #[test]
+    fn a_folder_name_that_isnt_text_is_refused() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"saves-\xff"));
+        st.leave_out_save_folder(id, odd.clone());
+        st.add_own_save_folder(id, odd);
+        assert!(st.config.save_backups.off.is_empty() && st.config.save_backups.own.is_empty());
+        assert_eq!(st.toasts.iter().filter(|t| t.error).count(), 2);
+        st.config.save_backups.enabled = true;
+        st.save_config();
+        assert!(std::fs::read_to_string(st.paths.config_file()).unwrap().contains("enabled = true"));
+    }
+
     /// A save file the player added, on a games drive outside the home folder, is backed up with
     /// its folder and restored there.
     #[test]
@@ -565,6 +600,7 @@ mod tests {
         assert_eq!(std::fs::read(saves.join("other.dat")).unwrap(), b"not the player's");
     }
 
+    /// Leave out / Back up again are kept in the settings by game, and a look follows them.
     #[test]
     fn a_folder_left_out_stays_out_until_backed_up_again() {
         let dir = tempfile::tempdir().unwrap();
