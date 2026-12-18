@@ -124,8 +124,32 @@ entries = [{ key = "all", icon = 5 }]
     let Element::Rail { entries, .. } = &p.view.elements[1] else { panic!() };
     assert_eq!(entries.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["home"]);
     let kept: Vec<String> = p.view.elements[0].unread_values().map(|(k, _)| k.to_string()).collect();
-    assert_eq!(kept, ["item_text_style.font_size", "tiles.background_scale", "tiles.zzkey"]);
+    assert_eq!(kept, ["tiles.zzkey"]);
     assert_eq!(p.view.elements[1].unread_values().count(), 0);
+}
+
+/// A screen shape laid over a variant starts from what the variant drew, so a variant's value
+/// that can't be read still draws the theme's own under any later layer that patches the element.
+#[test]
+fn a_patch_value_that_cant_be_read_keeps_the_themes_own_under_a_later_layer() {
+    let theme = r##"
+[[games.elements]]
+type = "grid"
+id = "g"
+tiles = { image_scale = 0.7, background_scale = 1.2 }
+item_text_style = { font_size = 0.03 }
+[variants.v.games.g]
+tiles = { background_scale = "big" }
+item_text_style = { font_size = "big" }
+"##;
+    let shapes = ["opacity = 0.5", "z = 1", "tiles = { image_scale = 0.5 }", "tiles = { background_scale = \"huge\" }"];
+    for shape in shapes {
+        let file = ThemeFile::parse(&format!("{theme}[aspects.\"4:3\".games.g]\n{shape}\n")).unwrap();
+        let p = prepare_view_for(&file, ViewKind::Games.into(), None, Some("v"), Some("4:3")).unwrap();
+        let Element::Grid { tiles: Some(tiles), item_text_style, .. } = &p.view.elements[0] else { panic!() };
+        assert_eq!(tiles.background_scale, 1.2, "{shape}");
+        assert_eq!(item_text_style.font_size.get(), 0.03, "{shape}");
+    }
 }
 
 #[test]

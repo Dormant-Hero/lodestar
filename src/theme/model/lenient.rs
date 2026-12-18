@@ -534,15 +534,17 @@ impl Element {
     }
 
     /// For an element read from its own table `own` with `patch` laid over it: where a value
-    /// the patch sets can't be read and the element has its own there, its own is drawn. Inside
-    /// a table the patch's value is still kept as one that can't be read, so the creator writes
-    /// it back as it was. A key of the element itself, or a list such as a rail's `entries`
-    /// (laid over whole), takes the element's own value outright: the creator also sets those
-    /// keys directly (a drag sets `pos`), and a kept value would be written over the change. A
-    /// value the element has none of stays as it was read. Returns the places of own values.
-    pub fn draw_own_under(&mut self, own: &Table, patch: &Table) -> Vec<String> {
+    /// the patch sets can't be read and the element has its own there, its own is drawn. With
+    /// `keep`, for the creator, the patch's value inside a table is still kept as one that
+    /// can't be read, so it is written back as it was. Without it, for drawing, it is not: a
+    /// later layer starts from the drawn element's table, which would hold it again. A key of
+    /// the element itself, or a list such as a rail's `entries` (laid over whole), takes the
+    /// element's own value outright: the creator also sets those keys directly (a drag sets
+    /// `pos`), and a kept value would be written over the change. A value the element has none
+    /// of stays as it was read. Returns the places of own values.
+    pub fn draw_own_under(&mut self, own: &Table, patch: &Table, keep: bool) -> Vec<String> {
         let mut places: Vec<Vec<String>> = vec![];
-        let mut keep: Vec<(At, String, UnreadValue)> = vec![];
+        let mut kept: Vec<(At, String, UnreadValue)> = vec![];
         for (k, u) in self.unread_values() {
             let steps = k.steps();
             let Some(path) = patched(patch, &steps) else { continue };
@@ -550,9 +552,10 @@ impl Element {
                 continue;
             }
             if let Some(at) = k.at
+                && keep
                 && path == steps
             {
-                keep.push((at, k.key.to_string(), u.clone()));
+                kept.push((at, k.key.to_string(), u.clone()));
             }
             places.push(path);
         }
@@ -567,7 +570,7 @@ impl Element {
         }
         *self = Element::from_table(t);
         let mut put = |at: At, t: &mut dyn InnerTable| {
-            for (_, key, u) in keep.iter().filter(|(kept_at, ..)| *kept_at == at) {
+            for (_, key, u) in kept.iter().filter(|(kept_at, ..)| *kept_at == at) {
                 t.unread_mut().insert(key.clone(), u.raw.clone(), u.reason.clone());
             }
         };

@@ -49,13 +49,15 @@ impl Prepared {
 }
 
 /// Apply a partial table to an element (serialize → merge → deserialize). A patch value that
-/// can't be read draws the element's own value for that key (`Element::draw_own_under`).
+/// can't be read draws the element's own value for that key (`Element::draw_own_under`), and
+/// inside a table it is kept for saving.
 pub fn merge_element(el: &Element, patch: &toml::Table) -> anyhow::Result<Element> {
-    lay_over(el, patch).map(|(e, _)| e)
+    lay_over(el, patch, true).map(|(e, _)| e)
 }
 
-/// `merge_element`, and the places where the element's own value is drawn for the patch's.
-fn lay_over(el: &Element, patch: &toml::Table) -> anyhow::Result<(Element, Vec<String>)> {
+/// `merge_element`, keeping a patch's values that can't be read inside a table or not, and
+/// the places where the element's own value is drawn for the patch's.
+fn lay_over(el: &Element, patch: &toml::Table, keep: bool) -> anyhow::Result<(Element, Vec<String>)> {
     let own = el.to_table()?;
     let mut merged = own.clone();
     merge_table(&mut merged, patch);
@@ -63,7 +65,7 @@ fn lay_over(el: &Element, patch: &toml::Table) -> anyhow::Result<(Element, Vec<S
     if let Element::Unknown { reason, .. } = &out {
         anyhow::bail!("{reason}");
     }
-    let left_out = out.draw_own_under(&own, patch);
+    let left_out = out.draw_own_under(&own, patch, keep);
     Ok((out, left_out))
 }
 
@@ -79,7 +81,7 @@ pub(super) fn apply_tables(view: &mut View, tables: &std::collections::BTreeMap<
         if let Some(t) = tables.get(id) {
             // Named here, once per prepared view, not by `merge_element`, which the creator
             // calls for every element of a layer on every frame.
-            match lay_over(el, t) {
+            match lay_over(el, t, false) {
                 Ok((e, left_out)) => {
                     if !left_out.is_empty() {
                         log::warn!(
