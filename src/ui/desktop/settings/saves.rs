@@ -81,6 +81,9 @@ fn poll_pick(st: &mut AppState, p: &mut SavesPage) -> bool {
     let Some(picked) = p.pick.as_ref().and_then(Pick::poll) else { return false };
     p.pick = None;
     let Some(dir) = picked.into_iter().next() else { return false };
+    if !st.keepable(&dir) {
+        return false;
+    }
     let c = &mut st.config.save_backups;
     c.folder = (dir != crate::saves::default_folder(&st.paths)).then_some(dir);
     st.count_saves();

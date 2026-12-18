@@ -87,13 +87,13 @@ impl AppState {
 
     /// Whether a folder can be kept in the settings: one whose name isn't text (not UTF-8) can't,
     /// and keeping it would make every later save of the settings fail.
-    fn keepable(&mut self, path: &Path) -> bool {
+    pub(crate) fn keepable(&mut self, path: &Path) -> bool {
         if path.to_str().is_some() {
             return true;
         }
         self.notify_error(
-            "Lodestar can't keep a folder or file whose name has characters it can't read: rename it, or add the \
-             folder it is in.",
+            "Lodestar can't keep a folder or file whose name has characters it can't read: rename it, or choose \
+             another.",
         );
         false
     }
