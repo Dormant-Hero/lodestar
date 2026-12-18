@@ -260,6 +260,9 @@ pub struct DesktopUi {
     debug_keys: Vec<String>,
     /// Testing hook: `debug_open` was set by an "open:<what>" key (open it before the rest).
     debug_open_now: bool,
+    /// Testing hook (`LODESTAR_DESKTOP_SCAN=hold`): a made-up scan runs all through a
+    /// scripted run.
+    debug_scan_hold: bool,
     frame: u64,
     /// Screen size (points) and zoom of the previous frame: when they change (window resized,
     /// UI scale applied after the first frame), the selection is scrolled back into view.
@@ -345,6 +348,7 @@ impl Default for DesktopUi {
             last_screen: None,
             debug_keys: vec![],
             debug_open_now: false,
+            debug_scan_hold: false,
             frame: 0,
             saved_selected: None,
             sel_changed: None,
@@ -426,6 +430,7 @@ impl DesktopUi {
         if !self.initialized {
             self.first_frame(st);
         }
+        self.hold_scan(&ctx, st);
         self.refresh_look(&ctx, st);
         self.refresh_counts(st);
         st.fonts.request_coverage(&self.filter.search);

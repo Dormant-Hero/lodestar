@@ -2304,3 +2304,49 @@ fn a_right_click_on_the_top_bar_opens_its_settings() {
         assert_eq!(d.tab, settings::Tab::Appearance);
     }
 }
+
+/// One frame of the whole window (1400 × 900) at `time` seconds; the texts drawn.
+fn frame_at(ui: &mut DesktopUi, st: &mut AppState, time: f64) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let ctx = st.ctx().clone();
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))),
+        time: Some(time),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+    out.textures_delta.clear();
+    texts(&out.shapes)
+}
+
+/// `LODESTAR_DESKTOP_SCAN=hold` in a scripted run: a scan shows as running in every frame, and
+/// each pass's clock is a whole second, so the spinner keeps one step.
+#[test]
+fn a_held_scan_stays_on_and_its_spinner_keeps_one_step() {
+    let mut st = sort_lib();
+    st.no_launch = true;
+    let mut ui = DesktopUi::new();
+    frame_at(&mut ui, &mut st, 100.0);
+    ui.debug_scan_hold = true;
+    for n in 0..10 {
+        let shown = frame_at(&mut ui, &mut st, 100.0 + f64::from(n) * 0.37);
+        assert!(drawn_at(&shown, "Scanning library…").is_some(), "frame {n}");
+        let time = st.ctx().input(|i| i.time);
+        assert_eq!(time, time.floor(), "frame {n}");
+    }
+    assert!(st.scan.running);
+}
+
+/// The scan hold is for scripted runs only: anywhere else it changes nothing.
+#[test]
+fn a_held_scan_needs_a_scripted_run() {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    frame_at(&mut ui, &mut st, 100.0);
+    ui.debug_scan_hold = true;
+    for n in 0..10 {
+        let shown = frame_at(&mut ui, &mut st, 100.25 + f64::from(n) * 0.37);
+        assert!(drawn_at(&shown, "Scanning library…").is_none(), "frame {n}");
+        assert_eq!(st.ctx().input(|i| i.time), 100.25 + f64::from(n) * 0.37);
+    }
+    assert!(!st.scan.running);
+}

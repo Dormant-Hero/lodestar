@@ -178,6 +178,17 @@ impl DesktopUi {
         if let Ok(keys) = std::env::var("LODESTAR_DESKTOP_KEYS") {
             self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
         }
+        self.debug_scan_hold = std::env::var("LODESTAR_DESKTOP_SCAN").is_ok_and(|v| v == "hold");
+    }
+
+    /// `LODESTAR_DESKTOP_SCAN=hold` in a scripted run: a scan shows as running (no scan is
+    /// started), and the pass's clock is rounded down to whole seconds, so that the spinner
+    /// keeps one step while animations still finish.
+    pub(super) fn hold_scan(&self, ctx: &egui::Context, st: &mut AppState) {
+        if self.debug_scan_hold && st.no_launch {
+            st.scan.running = true;
+            ctx.input_mut(|i| i.time = i.time.floor());
+        }
     }
 
     /// Send the next `LODESTAR_DESKTOP_KEYS` key, one every third frame once the window has
