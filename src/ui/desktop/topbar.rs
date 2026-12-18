@@ -40,9 +40,6 @@ impl DesktopUi {
             let fit = BarFit::for_width(ui.available_width());
             let tb = st.config.desktop.topbar.clone();
             self.app_menu(ui, st);
-            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q)) {
-                st.quit();
-            }
             ui.add_space(4.0);
             if fit.wordmark && tb.shows(TopBarItem::Name) {
                 ui.label(

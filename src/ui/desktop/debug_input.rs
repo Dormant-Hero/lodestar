@@ -154,6 +154,7 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         "end" => Key::End,
         "f" => Key::F,
         "a" => Key::A,
+        "q" => Key::Q,
         "tab" => Key::Tab,
         "plus" => Key::Plus,
         "minus" => Key::Minus,
