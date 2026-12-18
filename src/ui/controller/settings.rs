@@ -64,13 +64,18 @@ pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to con
 /// Pause game: the switch's name in controller Settings → Input and desktop Settings →
 /// Controller, and what it can do to a game, said wherever it's offered.
 pub(crate) const PAUSE_GAME_LABEL: &str = "Pause game in the in-game menu";
+/// What a pause does to play time: Lodestar's own count leaves it out; a store that times the
+/// game itself (Steam …) keeps counting.
+pub(crate) const PAUSE_GAME_PLAY_TIME: &str =
+    "Lodestar doesn't count the paused time as play (Steam and other stores keep their own count).";
 pub(crate) const PAUSE_GAME_WARNING: &str = "Online games can lose their connection, anti-cheat may flag it, and sound can stutter or cut out when the game \
      continues.";
 
 /// What the Pause game switch does, with its warning.
 pub(crate) fn pause_game_help() -> String {
     format!(
-        "Adds Pause game to the in-game menu: the game and its play time stop until you resume it. {PAUSE_GAME_WARNING}"
+        "Adds Pause game to the in-game menu: the game freezes until you resume it. {PAUSE_GAME_PLAY_TIME} \
+         {PAUSE_GAME_WARNING}"
     )
 }
 

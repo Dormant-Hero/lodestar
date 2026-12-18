@@ -88,12 +88,12 @@ impl DesktopUi {
                     let paused = crate::ui::launching::is_paused(st, id);
                     if paused || crate::ui::launching::pause_offered(st, id) {
                         let (label, tip) = if paused {
-                            ("Resume", "The game and its play time continue".to_string())
+                            ("Resume", "The game continues where it stopped.".to_string())
                         } else {
                             (
                                 "Pause",
                                 format!(
-                                    "Stop the game and its play time until you resume it. {}",
+                                    "Freeze the game until you resume it. {}",
                                     crate::ui::controller::settings::PAUSE_GAME_WARNING
                                 ),
                             )

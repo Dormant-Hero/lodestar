@@ -457,8 +457,9 @@ impl ControllerUi {
             fade(look.dim, 0.8),
         );
         p.galley(pos2(c.x - hint.size().x / 2.0, br.bottom() + look.h(0.025)), hint, look.dim);
+        let keep = if paused { "Keep it paused" } else { "Keep playing" };
         let hints = match (armed, starting) {
-            (true, false) => vec![Hint::new(Button::A, "Quit game"), Hint::new(Button::B, "Keep playing")],
+            (true, false) => vec![Hint::new(Button::A, "Quit game"), Hint::new(Button::B, keep)],
             (false, false) => vec![Hint::new(Button::A, "Quit game…")],
             (true, true) => vec![Hint::new(Button::A, "Cancel launch"), Hint::new(Button::B, "Keep waiting")],
             (false, true) => vec![Hint::new(Button::A, "Cancel launch…")],

@@ -280,10 +280,11 @@ impl ControllerUi {
         let starting = crate::ui::launching::starting(st, id);
         let mut v = vec![Item::action(if starting { "Back to the launch" } else { "Resume game" }, Act::Resume)];
         if crate::ui::launching::is_paused(st, id) {
-            v[0].help = Some("The game and its play time continue where they stopped.".into());
+            v[0].help = Some("The game continues where it stopped.".into());
         } else if crate::ui::launching::pause_offered(st, id) {
             v.push(Item::action("Pause game", Act::PauseGame(id)).with_help(format!(
-                "Stops the game and its play time until you resume it. {}",
+                "Freezes the game until you resume it. {} {}",
+                settings::PAUSE_GAME_PLAY_TIME,
                 settings::PAUSE_GAME_WARNING
             )));
         }

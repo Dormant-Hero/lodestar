@@ -177,14 +177,14 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         ch |= ui.checkbox(&mut c.guide_opens_controller_mode, MENU_BUTTON_DESKTOP).changed();
     }
     {
-        use crate::ui::controller::settings::{PAUSE_GAME_LABEL, PAUSE_GAME_WARNING};
+        use crate::ui::controller::settings::{PAUSE_GAME_LABEL, PAUSE_GAME_PLAY_TIME, PAUSE_GAME_WARNING};
         let c = &mut st.config.controller;
         ch |= ui.checkbox(&mut c.pause_game, PAUSE_GAME_LABEL).changed();
         hint_text(
             ui,
             &format!(
-                "The game and its play time stop until you resume it (the status bar gets a Pause button too). \
-                 {PAUSE_GAME_WARNING}"
+                "The game freezes until you resume it, and the status bar gets a Pause button too. \
+                 {PAUSE_GAME_PLAY_TIME} {PAUSE_GAME_WARNING}"
             ),
             pal,
         );
