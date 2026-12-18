@@ -10,6 +10,15 @@
   hours or more.
 - Add-ons can supply the times too, for example from HowLongToBeat; the game page says where they come from.
 
+### Pause game
+- **Pause a game from Lodestar's menu** (off until you turn it on: Settings → Input in controller mode, Settings →
+  Controller on the desktop). **Pause game** in the in-game menu freezes the game, and its play time stops counting
+  until you pick **Resume game**. On the desktop, the status bar gets a Pause button too.
+- Best for single-player games: online games can lose their connection, anti-cheat may flag it, and sound can
+  stutter or cut out when the game continues.
+- A paused game always continues when you go back to it, stop it or quit Lodestar, even if Lodestar closes
+  unexpectedly.
+
 ## 0.18.20 — 18 December 2026
 
 ### OptiScaler (experimental)
