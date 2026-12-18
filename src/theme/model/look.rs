@@ -367,7 +367,9 @@ pub struct GridTiles {
     #[serde(skip)]
     pub unread: Unread,
 }
-super::lenient_section!(GridTiles);
+super::lenient_section!(GridTiles, ["selector_color"] => |t: &mut GridTiles, _, v| {
+    super::lenient::set_brush(&mut t.selector_color, v)
+});
 
 impl Default for GridTiles {
     fn default() -> Self {

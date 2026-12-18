@@ -284,7 +284,15 @@ pub struct Transitions {
     #[serde(skip)]
     pub unread: Unread,
 }
-super::lenient_section!(Transitions);
+super::lenient_section!(Transitions, ["focus", "unfocus", "appear", "disappear"] => |t: &mut Transitions, key, v| {
+    let slot = match key {
+        "focus" => &mut t.focus,
+        "unfocus" => &mut t.unfocus,
+        "appear" => &mut t.appear,
+        _ => &mut t.disappear,
+    };
+    super::lenient::set_read(slot, v)
+});
 
 impl Transitions {
     /// Timing of the way back from focus: `unfocus`, else the focus transition's own.

@@ -348,6 +348,9 @@ fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
         ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color.zzkey"),
         ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries.0.zzkey"),
         ("image", "tint = { stop = [[\"#ffffff\", 0.0]] }", "tint", "tint"),
+        ("grid", "tiles = 5", "tiles", "tiles"),
+        ("grid", "tiles = { selector_color = 5 }", "tiles", "tiles.selector_color"),
+        ("rect", "transitions = { focus = 5 }", "transitions", "transitions.focus"),
     ] {
         let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
         let (mut t, notes) = ThemeFile::load(&src).unwrap();
@@ -361,6 +364,23 @@ fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
         assert_eq!(back["games"]["elements"][0][key], want[key], "{text}");
         assert_eq!(written[key], want[key]);
     }
+}
+
+/// `tiles` and `transitions` are read apart from the rest of an element; on an element without
+/// tiles, and on one of a kind Lodestar doesn't know, they stay what they were.
+#[test]
+fn keys_read_apart_from_an_element_stay_put_where_it_has_no_such_table() {
+    let src = "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\ntiles = { image_scale = 0.5 }\n\
+               [[games.elements]]\ntype = \"later\"\nid = \"l\"\ntiles = { image_scale = 0.5 }\n\
+               transitions = { zzkey = 1 }\n";
+    let (t, _) = ThemeFile::load(src).unwrap();
+    let rect = &t.games.elements[0];
+    assert!(rect.common().extra.contains_key("tiles") && rect.unread_values().count() == 0, "{rect:?}");
+    let Element::Unknown { raw, .. } = &t.games.elements[1] else { panic!() };
+    assert!(raw.contains_key("tiles") && raw.contains_key("transitions"), "{raw:?}");
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    assert_eq!(back["games"]["elements"], want["games"]["elements"]);
 }
 
 #[test]
@@ -556,16 +576,22 @@ fn a_gradient_whose_stops_cant_be_read_is_set_aside_whole() {
     }
 }
 
-/// A table read key by key is read up to three times by the element's own reading and three
-/// more by its own, and a gradient in `tiles` once more: so a stranger's theme with a wrong key
-/// at each level and a long gradient (past the 4 MB a file may be, so read as a table) must
-/// still load at once.
+/// A table read key by key is read up to three times by the table it is in, so the ones that
+/// hold more such tables (grid tiles, transitions) are read apart from the element, and those
+/// inside them apart from them. A stranger's theme with a wrong key at each level and a long
+/// value at the deepest (past the 4 MB a file may be, so read as a table) must still load at
+/// once: a long gradient, a long one whose stops are misspelt (nothing trims those), and a long
+/// value in a transition.
 #[test]
 fn a_wrong_key_at_every_level_of_an_elements_tables_costs_little() {
     let stops = (0..200_000).map(|i| format!("[\"#000000\", {}]", i as f32 / 2e5)).collect::<Vec<_>>().join(",");
     let src = format!(
         "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\nopacity = \"half\"\n\
-         tiles = {{ imge_scale = 0.9, selector_color = {{ stops = [{stops}], zzkey = 1 }} }}\n"
+         tiles = {{ imge_scale = 0.9, selector_color = {{ stops = [{stops}], zzkey = 1 }} }}\n\
+         [[games.elements]]\ntype = \"grid\"\nid = \"h\"\nopacity = \"half\"\n\
+         tiles = {{ image_scale = 0.9, zz_t = 1, selector_color = {{ stop = [{stops}], zz_g = 1 }} }}\n\
+         [[games.elements]]\ntype = \"rect\"\nid = \"r\"\nopacity = \"half\"\n\
+         transitions = {{ zz = 1, focus = {{ scale = 1.1, zz = [{stops}] }} }}\n"
     );
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -579,12 +605,24 @@ fn a_wrong_key_at_every_level_of_an_elements_tables_costs_little() {
             "[games] g.tiles.selector_color.stops",
             "[games] g.opacity",
             "[games] g.tiles.imge_scale",
-            "[games] g.tiles.selector_color.zzkey"
+            "[games] g.tiles.selector_color.zzkey",
+            "[games] h.opacity",
+            "[games] h.tiles.selector_color",
+            "[games] h.tiles.zz_t",
+            "[games] r.opacity",
+            "[games] r.transitions.zz",
+            "[games] r.transitions.focus.zz",
         ]
     );
     let Element::Grid { tiles: Some(tiles), .. } = &t.games.elements[0] else { panic!() };
     let Some(Brush::Gradient(g)) = &tiles.selector_color else { panic!("{tiles:?}") };
     assert_eq!(g.stops.len(), crate::theme::model::limits::STOPS);
+    let Element::Grid { tiles: Some(tiles), .. } = &t.games.elements[1] else { panic!() };
+    assert_eq!((tiles.image_scale, &tiles.selector_color), (0.9, &None));
+    let whole = &tiles.unread.iter().find(|(k, _)| *k == "selector_color").expect("set aside whole").1.raw;
+    assert_eq!(whole.get("stop").and_then(Value::as_array).map(Vec::len), Some(200_000));
+    let focus = t.games.elements[2].common().transitions.as_ref().and_then(|t| t.focus.as_ref()).expect("focus");
+    assert_eq!(focus.scale, Some(1.1));
 }
 
 #[test]

@@ -116,9 +116,10 @@ pub(super) fn shorten_floats(v: &mut Value) {
 /// fail are set aside, and the rest is read. Fails only when no single key is to blame.
 ///
 /// A table is read up to three times here, so the keys that hold other tables read this way
-/// (an element's children, a view's elements) must be taken out first and read once on their
-/// own (`read_apart`): left in, a tree whose tables each hold one wrong key would cost three
-/// reads per level, and a stranger's theme could keep Lodestar busy for hours.
+/// (an element's children, its grid tiles and transitions, a view's elements) must be taken out
+/// first and read once on their own (`read_apart`): left in, a tree whose tables each hold one
+/// wrong key would cost three reads per level, and a stranger's theme could keep Lodestar busy
+/// for hours.
 pub(super) fn isolate<T>(
     table: &Table,
     fixed: &[&str],
@@ -223,13 +224,27 @@ pub(super) fn read_apart<T>(
     Ok(out)
 }
 
+/// A value read apart (`read_apart`) with its type's own reader, into `slot`.
+pub(super) fn set_read<T: serde::de::DeserializeOwned>(slot: &mut Option<T>, v: Value) -> Result<(), (Value, String)> {
+    *slot = Some(T::deserialize(v.clone()).map_err(|e| (v, reason(&e)))?);
+    Ok(())
+}
+
+/// `set_read` for a colour key (`brush`).
+pub(super) fn set_brush(slot: &mut Option<Brush>, v: Value) -> Result<(), (Value, String)> {
+    *slot = Some(brush(v.clone()).map_err(|e| (v, reason(&e)))?);
+    Ok(())
+}
+
 /// An element's colour key (`deserialize_with`): a colour, or a gradient read key by key, which
 /// keeps what it can't read itself. A gradient means nothing without its stops, so one whose
 /// stops can't be read is read as one value, as a gradient anywhere else is
-/// (`Brush::deserialize`), and kept whole.
+/// (`Brush::deserialize`), and kept whole; one without a list of stops at all is read that way
+/// at once.
 pub(super) fn brush<'de, D: Deserializer<'de>, B: From<Brush>>(d: D) -> Result<B, D::Error> {
     let v = Value::deserialize(d)?;
     if let Value::Table(t) = &v
+        && t.get("stops").is_some_and(Value::is_array)
         && let Ok((mut g, unread)) = isolate(t, &[], Gradient::deserialize)
         && (unread.is_empty() || !g.stops.is_empty())
     {
@@ -377,6 +392,8 @@ impl Element {
         // Read once each, after the rest (see `isolate`).
         let children = t.remove("children");
         let items = t.remove("item_elements");
+        let apart: Vec<(&str, Value)> =
+            ["tiles", "transitions"].into_iter().filter_map(|k| t.remove(k).map(|v| (k, v))).collect();
         let reason = match t.get("type") {
             None => "it has no type".to_string(),
             Some(Value::String(k)) if !KINDS.contains(&k.as_str()) => {
@@ -392,6 +409,9 @@ impl Element {
                     }
                     if let Some(v) = children {
                         e.set_children(v);
+                    }
+                    for (key, v) in apart {
+                        e.set_apart(key, v);
                     }
                     if let Some(v) = items {
                         let common = e.common_mut();
@@ -411,6 +431,7 @@ impl Element {
         common.extra.clear();
         t.extend(children.map(|v| ("children".to_string(), v)));
         t.extend(items.map(|v| ("item_elements".to_string(), v)));
+        t.extend(apart.into_iter().map(|(k, v)| (k.to_string(), v)));
         Element::Unknown { common, raw: t, reason }
     }
 
@@ -428,6 +449,22 @@ impl Element {
         };
         if let Err((raw, why)) = set_elements(slot, v) {
             common.unread.insert("children".into(), raw, why);
+        }
+    }
+
+    /// Put a table's `tiles` or `transitions` value in place: a grid's tiles, any element's
+    /// transitions, and an unknown key otherwise.
+    fn set_apart(&mut self, key: &str, v: Value) {
+        let read = match (key, &mut *self) {
+            ("tiles", Element::Grid { tiles, .. }) => set_read(tiles, v),
+            ("tiles", e) => {
+                e.common_mut().extra.insert(key.into(), v);
+                return;
+            }
+            (_, e) => set_read(&mut e.common_mut().transitions, v),
+        };
+        if let Err((raw, why)) = read {
+            self.common_mut().unread.insert(key.into(), raw, why);
         }
     }
 
