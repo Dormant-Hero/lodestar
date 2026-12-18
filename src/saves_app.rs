@@ -353,7 +353,12 @@ impl AppState {
                         Outcome::Same if one && kind == Kind::Manual => {
                             self.notify(format!("{name}: no changes since the last backup."))
                         }
-                        Outcome::NoSaves { known } if one && kind == Kind::Manual => self.notify(if *known {
+                        Outcome::Cloud(c) if one && kind == Kind::Manual => self.notify(format!(
+                            "{name}: left out, {} keeps its saves. Back it up from its Save backups to keep a copy \
+                             here too.",
+                            crate::saves::cloud_name(c)
+                        )),
+                        Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
                             format!("No saves of {name} were found on this computer.")
                         } else {
                             format!(
@@ -368,15 +373,9 @@ impl AppState {
                         self.look_at_saves(*id);
                     }
                 }
-                if !one && made == 0 && failed.is_empty() {
-                    self.notify("Save backups: no changes since the last backups.");
-                } else if !one {
-                    self.notify_long(format!(
-                        "Save backups: saves of {made} game{} backed up ({}){}.",
-                        if made == 1 { "" } else { "s" },
-                        crate::saves::size_label(bytes),
-                        if failed.is_empty() { String::new() } else { format!(", {} couldn't be", failed.len()) }
-                    ));
+                if !one {
+                    let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();
+                    self.notify_long(summary(&outcomes, made, bytes, failed.len()));
                 }
                 for f in failed.iter().take(3) {
                     self.notify_error(format!("Save backup failed: {f}"));
@@ -409,6 +408,49 @@ impl AppState {
     }
 }
 
+/// What a backup of many games did, in plain words: what was backed up, then each kind of game
+/// left out and why.
+fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> String {
+    use crate::saves::report::Why;
+    let games = |n: usize| if n == 1 { "1 game".to_string() } else { format!("{n} games") };
+    let count = |f: &dyn Fn(&Outcome) -> bool| results.iter().filter(|r| f(r)).count();
+    let same = count(&|r| *r == Outcome::Same);
+    let cloud = count(&|r| matches!(r, Outcome::Cloud(_)));
+    let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
+    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown;
+    let mut t = if made > 0 {
+        format!("Save backups: saves of {} backed up ({}).", games(made), crate::saves::size_label(bytes))
+    } else {
+        "Save backups: nothing new to back up.".to_string()
+    };
+    if same > 0 {
+        t.push_str(&format!(" {} had no changes since the last backup.", games(same)));
+    }
+    if failed > 0 {
+        t.push_str(&format!(" {} couldn't be backed up.", games(failed)));
+    }
+    let mut out = vec![];
+    if cloud > 0 {
+        out.push(format!(
+            "{} whose store already keeps their saves in the cloud (Settings → Save backups → Advanced can include \
+             them)",
+            cloud
+        ));
+    }
+    if none > 0 {
+        out.push(format!("{none} with no saves on this computer"));
+    }
+    if unknown > 0 {
+        out.push(format!(
+            "{unknown} that Lodestar doesn't know where their saves are (add the folder in a game's Save backups…)"
+        ));
+    }
+    if !out.is_empty() {
+        t.push_str(&format!(" Left out: {}.", out.join("; ")));
+    }
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,6 +475,35 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         panic!("the save-backups thread didn't finish");
+    }
+
+    #[test]
+    fn back_up_all_says_what_it_left_out_and_why() {
+        use crate::saves::report::Why;
+        let r = [
+            Outcome::Made(1024),
+            Outcome::Same,
+            Outcome::Cloud("steam"),
+            Outcome::Cloud("gog"),
+            Outcome::NoSaves { known: true, why: Why::NothingThere },
+            Outcome::NoSaves { known: true, why: Why::NoPrefix },
+            Outcome::NoSaves { known: false, why: Why::NoEntry },
+            Outcome::Failed("disk".into()),
+        ];
+        let all: Vec<&Outcome> = r.iter().collect();
+        assert_eq!(
+            summary(&all, 1, 1024, 1),
+            "Save backups: saves of 1 game backed up (1 KB). 1 game had no changes since the last backup. 1 game \
+             couldn't be backed up. Left out: 2 whose store already keeps their saves in the cloud (Settings → Save \
+             backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
+             where their saves are (add the folder in a game's Save backups…)."
+        );
+        let same = [Outcome::Same, Outcome::Same];
+        let all: Vec<&Outcome> = same.iter().collect();
+        assert_eq!(
+            summary(&all, 0, 0, 0),
+            "Save backups: nothing new to back up. 2 games had no changes since the last backup."
+        );
     }
 
     #[test]

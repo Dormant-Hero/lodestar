@@ -91,9 +91,11 @@ pub enum Outcome {
     Made(u64),
     /// The saves are the same as the newest backup: none made.
     Same,
-    /// No saves found.
+    /// No saves found (`why`: the list doesn't know the game, its prefix wasn't found, or
+    /// nothing is at its save paths).
     NoSaves {
         known: bool,
+        why: super::report::Why,
     },
     /// Left out: this store's cloud keeps its saves (the list's name for it).
     Cloud(&'static str),
@@ -342,6 +344,12 @@ fn do_job(
                 if let Outcome::Changing(why) = r {
                     r = Outcome::Failed(why);
                 }
+                match &r {
+                    Outcome::Made(b) => log::info!("save backups: {}: backed up ({b} bytes)", g.game.name),
+                    Outcome::Same => log::info!("save backups: {}: no changes since the last backup", g.game.name),
+                    Outcome::Failed(why) => log::info!("save backups: {}: failed: {why}", g.game.name),
+                    _ => {}
+                }
                 results.push((g.id, g.game.name.clone(), r));
             }
             let tidy = store::enforce(&ctx.folder, ctx.limits, None);
@@ -467,11 +475,22 @@ pub fn back_up(
     skip_cloud: bool,
 ) -> Outcome {
     let l = find::locate(g, env, m);
+    // Why, for Save logs (the game's name and counts only: a folder may be a setting's value).
+    let why = super::report::Why::of(&l, g, !skip_cloud);
+    let mut said = format!("save backups: {}: {}", g.game.name, why.words());
+    if let Some(c) = l.cloud {
+        said.push_str(&format!(" ({} keeps them too)", super::cloud_name(c)));
+    }
+    if why == super::report::Why::Found {
+        said.push_str(&format!(" ({} folder(s), {} file(s)", l.found.roots.len(), l.found.file_count()));
+        said.push_str(if l.guessed { ", in its own prefix)" } else { ")" });
+    }
+    log::info!("{said}");
     if let Some(store) = find::left_out(&l, g, !skip_cloud) {
         return Outcome::Cloud(store);
     }
     if l.found.file_count() == 0 {
-        return Outcome::NoSaves { known: l.known };
+        return Outcome::NoSaves { known: l.known, why };
     }
     let bytes: u64 = l
         .found
@@ -725,7 +744,10 @@ mod tests {
         assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 300, true), Outcome::Made(_)));
         assert_eq!(store::list_game(&folder, &g.game).len(), 4);
         let nothing = GameInfo { game: g.game.clone(), ..Default::default() };
-        assert_eq!(back_up(&nothing, &env, None, &folder, Kind::Manual, 400, true), Outcome::NoSaves { known: false });
+        assert_eq!(
+            back_up(&nothing, &env, None, &folder, Kind::Manual, 400, true),
+            Outcome::NoSaves { known: false, why: super::super::report::Why::NoEntry }
+        );
         // The game's files are as they were.
         assert_eq!(fs::read(saves.join("a.sav")).unwrap(), b"two");
     }
