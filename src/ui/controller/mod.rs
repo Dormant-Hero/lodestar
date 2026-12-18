@@ -24,6 +24,7 @@ mod lists;
 mod look;
 mod menu;
 mod music_place;
+mod optiscaler;
 mod osk;
 mod power;
 mod prompt;
@@ -158,6 +159,8 @@ pub struct ControllerUi {
     music_place: music_place::Settle,
     /// The save backups' state the menus were last built for (saves.rs).
     saves_sig: u64,
+    /// What the OptiScaler menus last showed (optiscaler.rs).
+    opti_sig: u64,
 }
 
 /// Presses of A right after a launch (a double-tap on Play) must not arm "Quit game".
@@ -289,6 +292,7 @@ impl ControllerUi {
             hearing: Default::default(),
             music_place: Default::default(),
             saves_sig: 0,
+            opti_sig: 0,
         }
     }
 
@@ -1219,6 +1223,7 @@ impl ControllerUi {
         self.follow_prompts(st);
         self.refresh_update(st, now);
         self.refresh_saves(st);
+        self.refresh_optiscaler(st, now);
         self.follow_screens(st);
     }
 

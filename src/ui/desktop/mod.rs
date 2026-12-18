@@ -35,6 +35,7 @@ mod libraries;
 mod list;
 mod menus;
 mod missing_ui;
+mod optiscaler_ui;
 mod own_window;
 mod pad;
 mod persist;

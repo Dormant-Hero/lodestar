@@ -90,6 +90,11 @@ pub fn run(paths: &Paths, config: &Config, id_arg: &str) -> anyhow::Result<PlayR
     let game = db.get(id)?.ok_or_else(|| {
         anyhow!("there is no game with id {id} in the library (removed?); `lodestar --list` shows the ids")
     })?;
+    // The same check before a launch as the library window's: OptiScaler's files must still be
+    // the ones Lodestar put in (and its launch table filled, for its DLL override).
+    if let Some(p) = crate::optiscaler::before_launch(&paths.data_dir, id, game.install_dir.as_deref()) {
+        return Err(anyhow!("{} Open Lodestar to choose what to do.", p.why));
+    }
     publish_headless(paths, config);
     let ctx = egui::Context::default();
     let mut l = Launcher::with_log_dir(&ctx, paths.cache_dir.join("logs"));
@@ -270,6 +275,29 @@ mod tests {
         assert_eq!((g.play_count, g.last_played, g.playtime_secs), (0, None, 0));
         assert!(db.sessions().unwrap().is_empty(), "a failed start is no session");
         assert_eq!(g.completion(), Some(CompletionStatus::Beaten), "a set status isn't touched");
+    }
+
+    #[test]
+    fn a_desktop_shortcut_launch_checks_optiscaler_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+        };
+        paths.ensure();
+        let marker = dir.path().join("launched");
+        let mut db = Db::open(&paths.db_file()).unwrap();
+        let g = sh_game(&mut db, "Upscaled", &format!("touch '{}'", marker.display()));
+        drop(db);
+        let (_, bin, _) = crate::optiscaler::tests::turned_on(dir.path(), g.id);
+        // A game update replaced one of OptiScaler's files.
+        std::fs::write(bin.join("libxess.dll"), b"xess from an update").unwrap();
+        let e = run(&paths, &Config::default(), &g.id.to_string()).unwrap_err().to_string();
+        assert!(e.contains("changed") && e.contains("Open Lodestar"), "{e}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "the game wasn't started");
     }
 
     #[test]

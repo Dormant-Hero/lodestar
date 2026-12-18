@@ -175,6 +175,14 @@ pub enum Act {
     RecordComboAgain,
     /// The game menu's "Save backups" (saves.rs): its side menu.
     SaveBackupsMenu(GameId),
+    /// The game menu's "OptiScaler" (optiscaler.rs): its side menu.
+    OptiScalerMenu(GameId),
+    /// Its Turn off: ask first (a centred confirm).
+    AskOptiOff(GameId),
+    /// The confirm's Turn off.
+    OptiOff(GameId),
+    /// The answer to "OptiScaler changed" before a launch.
+    OptiAnswer(crate::optiscaler_app::Answer),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
     /// A on one of its backups: ask first (a centred confirm).
@@ -339,6 +347,12 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
+    /// A game's OptiScaler (optiscaler.rs).
+    OptiScaler(GameId),
+    /// "Turn OptiScaler off?" over it.
+    OptiOff(GameId),
+    /// "OptiScaler changed": the question before a launch.
+    OptiAsk(GameId),
 }
 
 pub struct Menu {

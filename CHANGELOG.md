@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### OptiScaler (experimental)
+- **OptiScaler for Windows games** (a game's right-click menu → **OptiScaler…**, Launch options, or the game's menu
+  in controller mode; off until you turn it on for a game): it swaps the game's own upscaler (DLSS, FSR 2 or newer,
+  XeSS) for FSR 3.1 or FSR 4 in games run through Proton or Wine. Lodestar finds the game's program, shows the
+  files it will add or replace before anything changes, keeps copies of the game's own files, and puts them back
+  when you turn it off.
+- OptiScaler is a separate program (GPL-3.0, by the OptiScaler team), downloaded only when you turn it on.
+  Lodestar warns before games with anti-cheat or online play, where it can get your account banned.
+- Before each launch Lodestar checks OptiScaler's files are still the ones it put in. After a game update or
+  Steam's "Verify" it asks whether to reinstall it or play without it, and it never changes a game's files while
+  the game runs.
+
 ### Top bar
 - **Choose what the desktop top bar shows**: right-click the top bar and pick **Customise top bar…** (or go to
   Settings → Appearance → Top bar) and untick the controls you don't use, such as Random game, Group or the view

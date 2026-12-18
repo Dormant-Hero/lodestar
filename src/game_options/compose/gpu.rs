@@ -186,6 +186,7 @@ impl Composer<'_> {
             self.unavailable(I, &why);
             return;
         }
+        self.fsr4_possible = var;
         self.fsr4_effective = t.is_on() || (t == Tri::Default && self.runner.family() == RunnerFamily::Cachyos);
         match t {
             Tri::Default => return,

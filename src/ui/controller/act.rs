@@ -338,6 +338,10 @@ impl ControllerUi {
             }
             Act::Read => {}
             Act::SaveBackupsMenu(id) => self.open_save_backups(st, id, now),
+            Act::OptiScalerMenu(id) => self.open_optiscaler(st, id, now),
+            Act::AskOptiOff(id) => self.ask_opti_off(id, now),
+            Act::OptiOff(id) => self.opti_off(st, id),
+            Act::OptiAnswer(a) => self.opti_answer(st, a),
             Act::BackUpSaves(id) => st.back_up_saves(&[id]),
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
