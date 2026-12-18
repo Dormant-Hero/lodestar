@@ -323,6 +323,27 @@ const NOT_SAVES: &[&str] = &[
 /// Parts of a folder's name that say it is a launcher's, a library's or a log, not saves.
 const NOT_SAVES_PARTS: &[&str] = &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
 
+/// Files that mark a web browser's profile (a launcher's or an SDK's web view, with its cookies):
+/// a guessed folder holding one is never taken.
+const BROWSER_PROFILE: &[&str] = &["cookies", "cookies-journal", "local state"];
+
+/// Inside a guessed folder, sub-folders that are a program's logs or a web view's stores, not
+/// saves (lower case; also anything named like [`NOT_SAVES_PARTS`]).
+const NOT_SAVES_INSIDE: &[&str] =
+    &["log", "logs", "network", "local storage", "session storage", "indexeddb", "blob_storage", "webview"];
+
+/// Whether a file in a guessed folder (`rel`, relative to it) may be a save: not in a log or
+/// cache folder, not a log or a crash dump.
+fn guessed_save(rel: &Path) -> bool {
+    let dirs = rel.parent().into_iter().flat_map(Path::components);
+    let dir_ok = dirs.into_iter().all(|c| {
+        let n = c.as_os_str().to_string_lossy().to_lowercase();
+        !NOT_SAVES_INSIDE.contains(&n.as_str()) && !NOT_SAVES_PARTS.iter().any(|p| n.contains(p))
+    });
+    let ext = rel.extension().map(|e| e.to_string_lossy().to_lowercase());
+    dir_ok && !matches!(ext.as_deref(), Some("log" | "dmp" | "tmp"))
+}
+
 /// A folder in a game's own prefix bigger than this is taken for a download or a cache, not saves.
 const GUESS_MAX_BYTES: u64 = 100 * 1024 * 1024;
 
@@ -366,7 +387,8 @@ fn heroic_prefix(file: &Path, app: &str, env: &Env) -> Option<PathBuf> {
 
 /// Saves in a game's own prefix that the list doesn't name: each folder in its user folders'
 /// AppData (Roaming, Local, LocalLow), Documents, Documents/My Games and Saved Games that isn't
-/// Wine's, Windows', a launcher's or a library's, and holds at most [`GUESS_MAX_BYTES`]. Only real
+/// Wine's, Windows', a launcher's or a library's, and holds at most [`GUESS_MAX_BYTES`]; never a
+/// web browser's profile, and inside it no logs or caches ([`guessed_save`]). Only real
 /// folders of the prefix: a link (Wine's Documents to the home folder's) leads to folders other
 /// programs share, and is never taken.
 fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
@@ -399,6 +421,18 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
             for d in found {
                 let mut one = walk::Found::default();
                 walk::walk(&Pattern { base: d.clone(), rest: vec![], ci: false }, &[], &mut one);
+                let profile = one.roots.values().flatten().any(|f| {
+                    f.file_name()
+                        .is_some_and(|n| BROWSER_PROFILE.contains(&n.to_string_lossy().to_lowercase().as_str()))
+                });
+                if profile {
+                    log::debug!("save backups: a web browser's profile in a game's own prefix isn't taken for saves");
+                    continue;
+                }
+                for files in one.roots.values_mut() {
+                    files.retain(|f| guessed_save(f));
+                }
+                one.roots.retain(|_, fs| !fs.is_empty());
                 let bytes: u64 = one
                     .roots
                     .iter()
@@ -411,7 +445,9 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                     );
                     continue;
                 }
-                walk::walk(&Pattern { base: d, rest: vec![], ci: false }, &[], out);
+                for (root, files) in one.roots {
+                    out.roots.entry(root).or_default().extend(files);
+                }
             }
         }
     }
@@ -1101,6 +1137,13 @@ mod tests {
         let big = user.join("AppData/Local/Assets/big.bin");
         touch(&big);
         fs::File::options().write(true).open(&big).unwrap().set_len(GUESS_MAX_BYTES + 1).unwrap();
+        // A web view's profile (an SDK's consent page, with its cookies): never taken.
+        touch(&user.join("AppData/Roaming/Pub/Mpay/Network/Cookies"));
+        touch(&user.join("AppData/Roaming/Pub/Mpay/prefs.json"));
+        // Logs and caches inside a game's folder stay out; its saves go in.
+        touch(&saves.join("Saved/Logs/run.log"));
+        touch(&saves.join("Saved/webcache/f_0001"));
+        touch(&saves.join("Saved/crash.dmp"));
         let shared = h.env.home.join("Documents");
         touch(&shared.join("Other Program/notes.txt"));
         std::os::unix::fs::symlink(&shared, user.join("My Documents")).unwrap();
@@ -1114,6 +1157,7 @@ mod tests {
             "{:?}",
             l.found
         );
+        assert_eq!(l.found.roots[&saves].iter().collect::<Vec<_>>(), [Path::new("Saved/SaveGames/1_Data.sav")]);
         // Not in the list at all: the same.
         assert!(locate(&steam_game(&h), &h.env, Some(&Manifest::default())).guessed);
         // The player's own folders win: nothing is guessed.
