@@ -247,6 +247,56 @@ fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
     v
 }
 
+/// Windows' own folders in a prefix's user folder that may be links (Wine links `Documents` to the
+/// home folder's; Proton links the Windows XP names to today's).
+const SHELL: &[&str] = &["Documents", "My Documents", "Saved Games", "AppData", "Application Data", "Local Settings"];
+
+/// `user` (a prefix's `drive_c/users/<name>`) joined with Windows' own folder names
+/// (`Documents`, `AppData/Roaming`, the XP names `My Documents`, `Application Data` …), each
+/// looked up without case. A link among these names is followed once, here, to the folder it names:
+/// Wine links `Documents` to the home folder's, and Proton links the XP names to today's, so a
+/// folder reached by two names is the same folder and is looked at once. Nothing below these
+/// names is ever followed. None when it isn't a folder.
+pub(crate) fn shell_dir(user: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let mut p = user.to_path_buf();
+    for part in parts {
+        let exact = p.join(part);
+        let next = match walk::kind_of(&exact) {
+            walk::Kind::Missing => walk::find_ci(&p, part)?,
+            _ => exact,
+        };
+        let meta = std::fs::symlink_metadata(&next).ok()?;
+        p = if meta.is_dir() {
+            next
+        } else if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&next).ok()?;
+            let t = if target.is_absolute() {
+                std::fs::canonicalize(&target).ok()?
+            } else {
+                // Inside the prefix (`My Documents` → `./Documents`): by name, never a second link.
+                let mut t = p.clone();
+                for c in target.components() {
+                    match c {
+                        std::path::Component::ParentDir => {
+                            t.pop();
+                        }
+                        std::path::Component::Normal(n) => t.push(n),
+                        _ => {}
+                    }
+                }
+                t
+            };
+            if walk::kind_of(&t) != walk::Kind::Dir {
+                return None;
+            }
+            t
+        } else {
+            return None;
+        };
+    }
+    Some(p)
+}
+
 /// The list's paths for `entry` are all inside a Windows game's prefix (none at home, in the
 /// install folder or in Steam's).
 fn needs_prefix(entry: &Entry) -> bool {
@@ -309,31 +359,42 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
                 .replace("<game>", &game_dir)
                 .replace("<osUserName>", user)
         };
-        let mut add = |bases: Vec<PathBuf>, ci: bool, user: &str, broad: &mut Vec<PathBuf>| {
+        let mut add = |bases: Vec<PathBuf>, rest: &str, ci: bool, user: &str, broad: &mut Vec<PathBuf>| {
             for b in bases {
                 broad.push(b.clone());
-                let r = fill(&rest, user);
+                let r = fill(rest, user);
                 if r.contains('<') {
                     // A placeholder Lodestar doesn't know: not guessed.
                     continue;
                 }
-                pats.push(Pattern::new(b, &r, ci));
+                let pat = Pattern::new(b, &r, ci);
+                // The same folder by two names (Windows XP's and today's) is looked at once.
+                if !pats.contains(&pat) {
+                    pats.push(pat);
+                }
             }
         };
         let win = allowed(f, "windows");
         let linux = allowed(f, "linux");
         match head.as_str() {
-            "<base>" => add(g.install_dir.iter().cloned().collect(), prefix.is_some(), &env.user, &mut broad),
-            "<root>" => add(roots.clone(), false, &env.user, &mut broad),
-            "<xdgData>" if linux => add(vec![env.xdg_data.clone()], false, &env.user, &mut broad),
-            "<xdgConfig>" if linux => add(vec![env.xdg_config.clone()], false, &env.user, &mut broad),
+            "<base>" => add(g.install_dir.iter().cloned().collect(), &rest, prefix.is_some(), &env.user, &mut broad),
+            "<root>" => add(roots.clone(), &rest, false, &env.user, &mut broad),
+            "<xdgData>" if linux => add(vec![env.xdg_data.clone()], &rest, false, &env.user, &mut broad),
+            "<xdgConfig>" if linux => add(vec![env.xdg_config.clone()], &rest, false, &env.user, &mut broad),
             "<home>" => {
                 if linux {
-                    add(vec![env.home.clone()], false, &env.user, &mut broad);
+                    add(vec![env.home.clone()], &rest, false, &env.user, &mut broad);
                 }
                 if win && let Some(p) = prefix {
                     for u in &users {
-                        add(vec![p.join("drive_c/users").join(u)], true, u, &mut broad);
+                        let user = p.join("drive_c/users").join(u);
+                        // `<home>/Documents/…`: Windows' own folder, which Wine may have made a link.
+                        let (first, after) = rest.split_once('/').unwrap_or((rest.as_str(), ""));
+                        if SHELL.iter().any(|s| s.eq_ignore_ascii_case(first)) {
+                            add(shell_dir(&user, &[first]).into_iter().collect(), after, true, u, &mut broad);
+                        } else {
+                            add(vec![user], &rest, true, u, &mut broad);
+                        }
                     }
                 }
             }
@@ -349,8 +410,15 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
                 };
                 if !per_user.is_empty() {
                     for u in &users {
-                        let bases = per_user.iter().map(|s| c.join("users").join(u).join(s)).collect();
-                        add(bases, true, u, &mut broad);
+                        let user = c.join("users").join(u);
+                        let mut bases: Vec<PathBuf> = vec![];
+                        for s in per_user {
+                            let parts: Vec<&str> = s.split('/').collect();
+                            if let Some(b) = shell_dir(&user, &parts).filter(|b| !bases.contains(b)) {
+                                bases.push(b);
+                            }
+                        }
+                        add(bases, &rest, true, u, &mut broad);
                     }
                 } else {
                     let base = match h {
@@ -359,12 +427,12 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
                         "<winDir>" => c.join("windows"),
                         _ => continue,
                     };
-                    add(vec![base], true, &env.user, &mut broad);
+                    add(vec![base], &rest, true, &env.user, &mut broad);
                 }
             }
             h if win && (h.eq_ignore_ascii_case("C:")) => {
                 if let Some(p) = prefix {
-                    add(vec![p.join("drive_c")], true, &env.user, &mut broad);
+                    add(vec![p.join("drive_c")], &rest, true, &env.user, &mut broad);
                 }
             }
             _ => {}
@@ -469,6 +537,97 @@ mod tests {
         assert_eq!(l.prefix.as_deref(), Some(pfx.as_path()));
         assert!(l.found.roots[&saves].contains(Path::new("slot1.sav")), "{:?}", l.found.roots);
         assert_eq!(l.found.roots.len(), 2);
+    }
+
+    /// Proton links the Windows XP names to today's folders: each save folder is found once, by
+    /// its real path, and a backup never walks through a link.
+    #[test]
+    fn the_xp_names_proton_links_find_each_folder_once() {
+        let h = home();
+        let pfx = h.lib.join("steamapps/compatdata/4242/pfx");
+        let user = pfx.join("drive_c/users/steamuser");
+        touch(&user.join("AppData/Roaming/MadeUp/Saves/slot1.sav"));
+        touch(&user.join("Documents/My Games/MadeUp/cfg.ini"));
+        touch(&user.join("AppData/Local/MadeUp/local.sav"));
+        std::os::unix::fs::symlink("./Documents", user.join("My Documents")).unwrap();
+        std::os::unix::fs::symlink("AppData/Roaming", user.join("Application Data")).unwrap();
+        fs::create_dir_all(user.join("Local Settings")).unwrap();
+        std::os::unix::fs::symlink("../AppData/Local", user.join("Local Settings/Application Data")).unwrap();
+        let m = Manifest::new(Data {
+            games: vec![entry(&[
+                ("<winAppData>/madeup/saves", Some("windows")),
+                ("<winDocuments>/My Games/<game>", Some("windows")),
+                ("<winLocalAppData>/MadeUp", Some("windows")),
+                ("<home>/My Documents/My Games/MadeUp", Some("windows")),
+            ])],
+            aliases: vec![],
+        });
+        let l = locate(&steam_game(&h), &h.env, Some(&m));
+        let roots: Vec<_> = l.found.roots.keys().cloned().collect();
+        assert_eq!(
+            roots,
+            [
+                user.join("AppData/Local/MadeUp"),
+                user.join("AppData/Roaming/MadeUp/Saves"),
+                user.join("Documents/My Games/MadeUp")
+            ],
+            "{:?}",
+            l.found
+        );
+        assert!(
+            l.found.skipped.is_empty(),
+            "the XP names aren't links met inside a save folder: {:?}",
+            l.found.skipped
+        );
+    }
+
+    /// Wine (Lutris, Heroic, Bottles, plain Wine) links a prefix's Documents to the home folder's:
+    /// saves kept in Documents are found there.
+    #[test]
+    fn a_prefixs_documents_linked_to_the_home_folders_is_followed_once() {
+        let h = home();
+        let docs = h.env.home.join("Documents");
+        touch(&docs.join("My Games/MadeUp/save1.sav"));
+        let pfx = h.env.home.join("Games/lutris-madeup");
+        let user = pfx.join("drive_c/users/player");
+        fs::create_dir_all(&user).unwrap();
+        std::os::unix::fs::symlink(&docs, user.join("Documents")).unwrap();
+        // A link inside the save folder is still never followed.
+        std::os::unix::fs::symlink("/etc", docs.join("My Games/MadeUp/elsewhere")).unwrap();
+        let m = Manifest::new(Data {
+            games: vec![entry(&[("<winDocuments>/My Games/MadeUp", Some("windows")), ("<winDocuments>", None)])],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            install_dir: Some(pfx.join("drive_c/Games/MadeUp")),
+            ..Default::default()
+        };
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!(l.prefix.as_deref(), Some(pfx.as_path()));
+        let saves = docs.join("My Games/MadeUp");
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&saves], "{:?}", l.found);
+        assert_eq!(l.found.roots[&saves].iter().collect::<Vec<_>>(), [Path::new("save1.sav")]);
+        assert_eq!(l.found.skipped, [saves.join("elsewhere")]);
+        // The places a restore may write to hold it, and never all of Documents.
+        let pl = places(&g, &h.env, Some(&m));
+        assert!(pl.hold(&saves) && !pl.hold(&docs));
+    }
+
+    #[test]
+    fn shell_folders_resolve_without_case_and_refuse_what_isnt_a_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let user = t.path().join("drive_c/users/steamuser");
+        fs::create_dir_all(user.join("appdata/roaming")).unwrap();
+        assert_eq!(shell_dir(&user, &["AppData", "Roaming"]), Some(user.join("appdata/roaming")));
+        assert_eq!(shell_dir(&user, &["Saved Games"]), None);
+        touch(&user.join("Documents"));
+        assert_eq!(shell_dir(&user, &["Documents"]), None, "a file isn't a folder");
+        std::os::unix::fs::symlink(t.path().join("nowhere"), user.join("My Documents")).unwrap();
+        assert_eq!(shell_dir(&user, &["My Documents"]), None, "a broken link");
+        // A relative link to another link isn't followed a second time.
+        std::os::unix::fs::symlink("My Documents", user.join("Saved Games")).unwrap();
+        assert_eq!(shell_dir(&user, &["Saved Games"]), None);
     }
 
     #[test]

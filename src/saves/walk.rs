@@ -182,7 +182,7 @@ fn resolve_literal(base: &Path, parts: &[String], ci: bool, out: &mut Found) -> 
 }
 
 /// The entry of `dir` named `name` in any case.
-fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     let want = name.to_lowercase();
     let rd = std::fs::read_dir(dir).ok()?;
     let mut hits: Vec<PathBuf> =
