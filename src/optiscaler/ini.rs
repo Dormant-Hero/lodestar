@@ -41,26 +41,45 @@ impl Default for Choices {
 /// One key Lodestar sets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Edit {
+    /// The section the key must be in, for a key name several sections use (`Enabled`). None:
+    /// the first line with the key, in any section.
+    pub section: Option<&'static str>,
     pub key: &'static str,
     pub value: &'static str,
 }
 
-/// The keys behind `c`. `Auto` writes OptiScaler's own `auto`, so switching back really goes
-/// back to OptiScaler's choice.
-pub fn edits(c: &Choices) -> Vec<Edit> {
-    let up = |dx12: &'static str, dx11: &'static str| {
-        vec![Edit { key: "Dx12Upscaler", value: dx12 }, Edit { key: "Dx11Upscaler", value: dx11 }]
-    };
+impl Edit {
+    const fn new(key: &'static str, value: &'static str) -> Self {
+        Edit { section: None, key, value }
+    }
+}
+
+/// The keys behind `c` in `text` (the settings file they go into). `Auto` writes OptiScaler's
+/// own `auto`, so switching back really goes back to OptiScaler's choice.
+///
+/// Frame generation is one key (`FGType`) before OptiScaler 0.9 and three from 0.9 on: the
+/// source (`FGInput`, `upscaler` for OptiScaler's own), the generator (`FGOutput`, FSR's) and
+/// the switch (`[FrameGen] Enabled`). The file says which it reads.
+pub fn edits(c: &Choices, text: &str) -> Vec<Edit> {
+    let up =
+        |dx12: &'static str, dx11: &'static str| vec![Edit::new("Dx12Upscaler", dx12), Edit::new("Dx11Upscaler", dx11)];
     let mut v = match c.upscaler {
         Upscaler::Auto => up("auto", "auto"),
         Upscaler::Fsr => up("fsr31", "fsr31_12"),
         Upscaler::Xess => up("xess", "xess"),
     };
-    v.push(Edit { key: "Fsr4Update", value: if c.fsr4 { "true" } else { "auto" } });
-    v.push(Edit { key: "FGType", value: if c.frame_gen { "optifg" } else { "nofg" } });
+    v.push(Edit::new("Fsr4Update", if c.fsr4 { "true" } else { "auto" }));
+    if find(text, &Edit::new("FGType", "")).is_some() {
+        v.push(Edit::new("FGType", if c.frame_gen { "optifg" } else { "nofg" }));
+    } else {
+        let (on, input, output) = if c.frame_gen { ("true", "upscaler", "fsrfg") } else { ("false", "nofg", "nofg") };
+        v.push(Edit { section: Some("FrameGen"), key: "Enabled", value: on });
+        v.push(Edit::new("FGInput", input));
+        v.push(Edit::new("FGOutput", output));
+    }
     // With frame generation OptiScaler hides overlays, Steam Input's included (the controller
     // stops working in some games): "false" keeps them.
-    v.push(Edit { key: "DisableOverlays", value: if c.keep_overlays { "false" } else { "auto" } });
+    v.push(Edit::new("DisableOverlays", if c.keep_overlays { "false" } else { "auto" }));
     v
 }
 
@@ -72,13 +91,33 @@ pub fn apply(text: &str, edits: &[Edit]) -> (String, Vec<&'static str>) {
     let mut lines: Vec<String> = split_keep_ends(text).map(str::to_string).collect();
     let mut missing = vec![];
     for e in edits {
-        let hit = lines.iter_mut().find_map(|l| set_line(l, e.key, e.value).map(|new| (l, new)));
+        let hit = find(&lines.concat(), e);
         match hit {
-            Some((l, new)) => *l = new,
+            Some(i) => lines[i] = set_line(&lines[i], e.key, e.value).expect("found as that key"),
             None => missing.push(e.key),
         }
     }
     (lines.concat(), missing)
+}
+
+/// The index of the line `e` goes on: the first with its key, in its section when it has one.
+fn find(text: &str, e: &Edit) -> Option<usize> {
+    let mut section = "";
+    split_keep_ends(text).position(|l| {
+        if let Some(name) = section_of(l) {
+            section = name;
+            return false;
+        }
+        e.section.is_none_or(|s| s.eq_ignore_ascii_case(section))
+            && key_of(l).is_some_and(|(k, _)| k.eq_ignore_ascii_case(e.key))
+    })
+}
+
+/// The name of a `[Section]` line.
+fn section_of(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let name = t.strip_prefix('[')?;
+    Some(name[..name.find(']')?].trim())
 }
 
 /// The value of `key` (first match).
@@ -138,7 +177,7 @@ mod tests {
     #[test]
     fn only_the_chosen_values_change() {
         let c = Choices { upscaler: Upscaler::Fsr, fsr4: true, frame_gen: true, keep_overlays: true };
-        let (out, missing) = apply(SAMPLE, &edits(&c));
+        let (out, missing) = apply(SAMPLE, &edits(&c, SAMPLE));
         assert!(missing.is_empty(), "{missing:?}");
         let want = SAMPLE
             .replace("Dx11Upscaler=auto", "Dx11Upscaler=fsr31_12")
@@ -152,20 +191,20 @@ mod tests {
 
     #[test]
     fn comments_are_never_edited() {
-        let (out, _) = apply(SAMPLE, &[Edit { key: "Fsr4Update", value: "false" }]);
+        let (out, _) = apply(SAMPLE, &[Edit::new("Fsr4Update", "false")]);
         assert!(out.contains("; Fsr4Update=true\r\nFsr4Update=false\r\n"));
     }
 
     #[test]
     fn a_key_the_file_lacks_is_reported_not_added() {
-        let (out, missing) = apply("[A]\nB=1\n", &[Edit { key: "FGType", value: "optifg" }]);
+        let (out, missing) = apply("[A]\nB=1\n", &[Edit::new("FGType", "optifg")]);
         assert_eq!(out, "[A]\nB=1\n");
         assert_eq!(missing, ["FGType"]);
     }
 
     #[test]
     fn applying_twice_changes_nothing_more() {
-        let e = edits(&Choices::default());
+        let e = edits(&Choices::default(), SAMPLE);
         let (once, _) = apply(SAMPLE, &e);
         let (twice, _) = apply(&once, &e);
         assert_eq!(once, twice);
@@ -173,7 +212,53 @@ mod tests {
 
     #[test]
     fn a_last_line_without_an_ending_is_kept_that_way() {
-        let (out, _) = apply("FGType=auto", &[Edit { key: "FGType", value: "nofg" }]);
+        let (out, _) = apply("FGType=auto", &[Edit::new("FGType", "nofg")]);
         assert_eq!(out, "FGType=nofg");
+    }
+
+    /// OptiScaler 0.9's layout (as in the 0.9.5 release): frame generation is a switch, a source
+    /// and a generator, and `Enabled` is a key of several sections.
+    const SAMPLE_09: &str = "[Upscalers]\r\nDx11Upscaler=auto\r\nDx12Upscaler=auto\r\n\r\n[FrameGen]\r\n; Enables Frame Generation\r\nEnabled=auto\r\n; nofg, dlssg, nukems, fsrfg, upscaler, fsrfg30 - Default (auto) is nofg\r\nFGInput=auto\r\n; nofg, fsrfg, xefg, nukems - Default (auto) is nofg\r\nFGOutput=auto\r\n[FSR]\r\nFsr4Update=auto\r\n[OutputScaling]\r\nEnabled=auto\r\n[CAS]\r\nEnabled=auto\r\n[Hotfix]\r\nDisableOverlays=auto\r\n";
+
+    #[test]
+    fn frame_generation_is_written_the_way_optiscaler_0_9_reads_it() {
+        let on = Choices { frame_gen: true, ..Choices::default() };
+        let (out, missing) = apply(SAMPLE_09, &edits(&on, SAMPLE_09));
+        assert!(missing.is_empty(), "{missing:?}");
+        let want = SAMPLE_09
+            .replacen("Enabled=auto", "Enabled=true", 1)
+            .replace("FGInput=auto", "FGInput=upscaler")
+            .replace("FGOutput=auto", "FGOutput=fsrfg")
+            .replace("Dx11Upscaler=auto", "Dx11Upscaler=fsr31_12")
+            .replace("Dx12Upscaler=auto", "Dx12Upscaler=fsr31")
+            .replace("Fsr4Update=auto", "Fsr4Update=true")
+            .replace("DisableOverlays=auto", "DisableOverlays=false");
+        assert_eq!(out, want, "only [FrameGen]'s Enabled is switched on");
+        assert!(!out.contains("FGType"), "never added");
+
+        // Off is written out too, so turning it off after OptiScaler's own menu turned it on works.
+        let (off, missing) = apply(&out, &edits(&Choices::default(), &out));
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(off.contains("[FrameGen]\r\n; Enables Frame Generation\r\nEnabled=false\r\n"));
+        assert_eq!(get(&off, "FGInput"), Some("nofg"));
+        assert_eq!(get(&off, "FGOutput"), Some("nofg"));
+        assert!(off.contains("[OutputScaling]\r\nEnabled=auto\r\n[CAS]\r\nEnabled=auto\r\n"));
+    }
+
+    #[test]
+    fn a_settings_file_with_fgtype_keeps_getting_fgtype() {
+        let on = Choices { frame_gen: true, ..Choices::default() };
+        let e = edits(&on, SAMPLE);
+        assert!(e.contains(&Edit::new("FGType", "optifg")));
+        assert!(!e.iter().any(|e| e.key == "FGInput" || e.key == "Enabled"));
+    }
+
+    #[test]
+    fn a_key_only_counts_in_its_own_section() {
+        let e = Edit { section: Some("FrameGen"), key: "Enabled", value: "true" };
+        let (out, missing) = apply("[CAS]\nEnabled=auto\n", std::slice::from_ref(&e));
+        assert_eq!((out.as_str(), missing), ("[CAS]\nEnabled=auto\n", vec!["Enabled"]));
+        let (out, _) = apply("[CAS]\nEnabled=auto\n[ framegen ]\nEnabled=auto\n", &[e]);
+        assert_eq!(out, "[CAS]\nEnabled=auto\n[ framegen ]\nEnabled=true\n");
     }
 }

@@ -259,7 +259,7 @@ pub fn prepare(
     if let Some(base) = base_ini {
         let text = std::fs::read(&base).map_err(|e| format!("Couldn't read OptiScaler's settings file: {e}"))?;
         let text = String::from_utf8_lossy(&text);
-        let (out, missing) = ini::apply(&text, &ini::edits(choices));
+        let (out, missing) = ini::apply(&text, &ini::edits(choices, &text));
         ini_missing = missing;
         let staged = work.join("OptiScaler.ini");
         crate::fsutil::write_atomic(&staged, out.as_bytes())
