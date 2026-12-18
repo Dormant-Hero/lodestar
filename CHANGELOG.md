@@ -10,6 +10,24 @@
   hours or more.
 - Add-ons can supply the times too, for example from HowLongToBeat; the game page says where they come from.
 
+### Save backups
+- **Saves are found in many more places**: Wine, Lutris and Bottles prefixes whose Documents folder is your
+  home folder's, Steam's own cloud folder for each game, Steam paths that use your Steam account, and the
+  game's own Proton prefix when the save-location list doesn't know the game. Minecraft instances (Prism
+  Launcher, MultiMC, ATLauncher) have their worlds backed up too.
+- Games whose saves were found twice through Proton's old Windows folder names are now backed up once, and
+  backups made that way restore each folder once.
+- **Games whose store already keeps their saves in the cloud** (Steam Cloud, GOG Galaxy, Epic, the EA app,
+  Ubisoft Connect, Amazon) are left out of "Back up all", category backups and backups after playing. Turn on
+  Settings → Save backups → Advanced → **Include games with cloud saves** to back them up as well. Backing up
+  one game by hand always backs it up.
+- **"Back up all" says what it left out and why**: games kept in their store's cloud, games with no saves on
+  this computer, and games Lodestar doesn't know where to look for.
+- **Choose what each game's backups hold**: in a game's Save backups, **Leave out** a folder Lodestar found,
+  **Back up again** to take it back, and **Add folder…** or **Add file…** for saves Lodestar can't find
+  itself.
+- Paths the save-location list gives only for another store's version of a game are no longer looked in.
+
 ## 0.18.20 — 18 December 2026
 
 ### OptiScaler (experimental)
