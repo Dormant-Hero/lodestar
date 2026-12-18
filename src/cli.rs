@@ -77,7 +77,8 @@ ENVIRONMENT
   LODESTAR_COVER_TEST=1     screenshot runs: black covers on every made-up screen but the first
                             (the ticked ones only, when screens to black out are ticked;
                             checking they go with the process)
-  RUST_LOG=lodestar=debug   more logging
+  RUST_LOG=lodestar=debug   more logging on stderr (the window also writes its log to
+                            ~/.cache/lodestar/logs/lodestar.log; Settings → General → Troubleshooting)
 ";
 
 /// `--launch`'s default `--timeout`, in seconds.

@@ -289,6 +289,8 @@ pub struct AppState {
     pub autostart: crate::autostart_app::AutostartState,
     /// Where keys and passwords are kept (secrets_app.rs).
     pub secrets: crate::secrets_app::SecretsState,
+    /// Detailed logging and Save logs (logs_app.rs).
+    pub logs: crate::logs_app::LogsState,
 }
 
 /// After a game ends, only the Home button reaches Lodestar for this long.
@@ -406,6 +408,7 @@ impl AppState {
             welcome: Default::default(),
             autostart,
             secrets: Default::default(),
+            logs: Default::default(),
             paths,
             config,
             db,
@@ -1061,6 +1064,7 @@ impl AppState {
         self.poll_secrets();
         self.poll_saves();
         self.poll_optiscaler();
+        self.poll_logs();
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::ScanDone { report, added, only } => self.scan_done(&report, added, only),

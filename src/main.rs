@@ -34,6 +34,8 @@ mod instance;
 mod launch;
 mod launchtest;
 mod library;
+mod logs;
+mod logs_app;
 mod main_window;
 mod media;
 mod metadata;
@@ -76,9 +78,7 @@ use config::{Config, Paths};
 
 fn main() {
     images::tune_allocator();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("lodestar=info,warn"))
-        .format_timestamp_millis()
-        .init();
+    logs::init();
 
     let cli::Cli { mut opts, windowed, size, command } = cli::parse(std::env::args().skip(1));
     if opts.screenshot.is_some() {
@@ -134,7 +134,7 @@ fn rerun_headless() {
 }
 
 /// Open the window (desktop or controller mode) and run until it closes.
-fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f32; 2]>) {
+fn run_window(paths: Paths, mut config: Config, opts: LaunchOptions, size: Option<[f32; 2]>) {
     // One window per library: a second start shows the running one and exits (instance.rs).
     // Screenshot runs are always their own.
     let instance = if opts.screenshot.is_none() {
@@ -151,6 +151,13 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
     } else {
         None
     };
+
+    // Lodestar's own log file (logs.rs): only now that this is the one Lodestar of this library.
+    if opts.screenshot.is_none() {
+        logs::start_file(&paths.cache_dir.join("logs"));
+    }
+    config.troubleshooting.expire(logs::now());
+    logs::set_detailed(config.troubleshooting.detailed_logging_until);
 
     let db = match db::Db::open(&paths.db_file()) {
         Ok(db) => db,
@@ -194,7 +201,17 @@ fn run_window(paths: Paths, config: Config, opts: LaunchOptions, size: Option<[f
     let result = eframe::run_native(
         "lodestar",
         native,
-        Box::new(move |cc| Ok(Box::new(app::App::new(cc, paths, config, db, opts, instance)))),
+        Box::new(move |cc| {
+            if let Some(gl) = &cc.gl {
+                use eframe::glow::HasContext;
+                // SAFETY: plain glGetString calls on the context eframe just made current.
+                let (renderer, version) = unsafe {
+                    (gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION))
+                };
+                log::info!("OpenGL: {renderer} ({version}), Lodestar {}", env!("CARGO_PKG_VERSION"));
+            }
+            Ok(Box::new(app::App::new(cc, paths, config, db, opts, instance)))
+        }),
     );
     // A library add-on may still be answering a scan: it doesn't outlive the app.
     addons::run::kill_running();

@@ -1066,6 +1066,10 @@ impl ControllerUi {
             l.hold_ends(ui.input(|i| (i.keys_down.contains(&egui::Key::Home), i.keys_down.contains(&egui::Key::End))));
         }
         self.frame_start(ui, st, !navs.is_empty(), now);
+        // A logs save started or finished: Settings → Lodestar shows it.
+        if st.logs.take_changed() {
+            self.refresh_settings(st);
+        }
         for &nav in navs {
             log::debug!("controller nav {nav:?} on {:?}", self.screen);
             let before =

@@ -164,7 +164,7 @@ fetched from the Steam store once per game (Settings → Metadata, on by default
 | `~/.local/share/lodestar/library.db` | library (SQLite) |
 | `~/.local/share/lodestar/themes/` | your own and imported themes |
 | `~/.local/share/lodestar/art/` | downloaded art |
-| `~/.cache/lodestar/` | thumbnails, game logs |
+| `~/.cache/lodestar/` | thumbnails, game logs, Lodestar's own log (`logs/lodestar.log`) |
 
 Set `LODESTAR_HOME=/some/dir` to keep config, library and cache in one separate folder (handy for testing).
 
@@ -234,7 +234,7 @@ share them on the [Discord](https://discord.gg/vdykSBfcB4) or as a suggestion in
 
 - **Chat, questions, sharing themes:** join the [Lodestar Discord](https://discord.gg/vdykSBfcB4).
 - **Bugs and suggestions:** [Issues](https://github.com/Dormant-Hero/lodestar/issues), using the bug report or
-  suggestion template.
+  suggestion template. Settings → General → Troubleshooting → **Save logs…** makes one file to attach.
 
 Lodestar doesn't accept pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md).
 

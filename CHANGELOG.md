@@ -26,6 +26,17 @@
   The screen showing Lodestar or the game is never covered, and a screen you connect later stays as it is until you
   tick it.
 
+### Troubleshooting
+- **Save logs…** makes one text file to attach to a bug report or a Discord message: your system, the settings
+  you changed, Lodestar's log of its last 3 starts and the end of the last game's log. Keys, tokens and passwords,
+  your home folder, user and computer names, account names and e-mail addresses are hidden in it. It's in
+  Settings → General → Troubleshooting and in About Lodestar; in controller mode, Settings → Lodestar saves it to
+  your Downloads folder.
+- **Detailed logging** (off until you turn it on) makes Lodestar write more about what it does. It switches itself
+  off after a week.
+- Lodestar now keeps its own log in `~/.cache/lodestar/logs/lodestar.log` (the last 3 starts), including a crash's
+  message.
+
 ### Fixes
 - A theme with a damaged font file no longer crashes Lodestar: that font is left out and its text is shown in the
   default font. The same goes for a font that would take too long to draw or that is built to use up memory.
