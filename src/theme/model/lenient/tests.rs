@@ -297,16 +297,43 @@ fn a_key_a_style_doesnt_know_is_kept_and_named() {
     assert_eq!(back["games"]["elements"][0]["style"]["colour"].as_str(), Some("#ff0000"));
 }
 
-/// `have` holds every value of `want`; a table read key by key is written with its defaults
-/// beside them.
-fn holds(have: &Value, want: &Value) -> bool {
-    match (have, want) {
-        (Value::Table(have), Value::Table(want)) => want.iter().all(|(k, w)| have.get(k).is_some_and(|h| holds(h, w))),
-        (Value::Array(have), Value::Array(want)) => {
-            have.len() == want.len() && have.iter().zip(want).all(|(h, w)| holds(h, w))
-        }
-        _ => have == want,
+/// The value at `steps` of `v`, through tables and lists.
+fn at_mut<'a>(v: &'a mut Value, steps: &[&str]) -> Option<&'a mut Value> {
+    steps.iter().try_fold(v, |v, step| match v {
+        Value::Table(t) => t.get_mut(*step),
+        Value::Array(a) => a.get_mut(step.parse::<usize>().ok()?),
+        _ => None,
+    })
+}
+
+/// Put `v` at `steps` of `root`, or take that key out.
+fn put_at(root: &mut Value, steps: &[&str], v: Option<Value>) {
+    let (last, on_the_way) = steps.split_last().expect("a key");
+    let Some(Value::Table(t)) = at_mut(root, on_the_way) else { panic!("no table at {steps:?}") };
+    match v {
+        Some(v) => t.insert(last.to_string(), v),
+        None => t.remove(*last),
+    };
+}
+
+/// The element table `src` as the element read from it writes it, and as it should: what the
+/// element read without its values that couldn't be read writes, with those put back at their
+/// places. So a table read key by key adds nothing beside its own defaults.
+fn written_and_wanted(src: &Table) -> (Value, Value) {
+    let e = Element::from_table(src.clone());
+    let unread: Vec<(String, Value)> = e.unread_values().map(|(k, u)| (k.to_string(), u.raw.clone())).collect();
+    let mut clean = Value::Table(src.clone());
+    for (k, _) in &unread {
+        put_at(&mut clean, &k.split('.').collect::<Vec<_>>(), None);
     }
+    let Value::Table(clean) = clean else { unreachable!() };
+    let clean = Element::from_table(clean);
+    assert_eq!(clean.unread_values().count(), 0, "{clean:?}");
+    let mut want = Value::Table(clean.to_table().unwrap());
+    for (k, raw) in unread {
+        put_at(&mut want, &k.split('.').collect::<Vec<_>>(), Some(raw));
+    }
+    (Value::Table(e.to_table().unwrap()), want)
 }
 
 /// The note names the key itself where its table is read key by key (a text style, `tiles`),
@@ -320,6 +347,7 @@ fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
         ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions.appear.zzkey"),
         ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color.zzkey"),
         ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries.0.zzkey"),
+        ("image", "tint = { stop = [[\"#ffffff\", 0.0]] }", "tint", "tint"),
     ] {
         let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
         let (mut t, notes) = ThemeFile::load(&src).unwrap();
@@ -329,8 +357,9 @@ fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
         t.games.elements[0].drop_edited_unread();
         let text = t.to_theme_toml(None).unwrap();
         let back: Table = toml::from_str(&text).unwrap();
-        let want: Table = toml::from_str(line).unwrap();
-        assert!(holds(&back["games"]["elements"][0][key], &want[key]), "{text}");
+        let (written, want) = written_and_wanted(&toml::from_str(&format!("type = \"{kind}\"\n{line}")).unwrap());
+        assert_eq!(back["games"]["elements"][0][key], want[key], "{text}");
+        assert_eq!(written[key], want[key]);
     }
 }
 
@@ -414,8 +443,10 @@ fn transitions_are_read_key_by_key_and_so_is_each_of_them() {
     t.games.elements[0].common_mut().pos[0] = 0.3;
     t.drop_edited_unread();
     let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
-    let want: Table = toml::from_str(src).unwrap();
-    assert!(holds(&back["games"]["elements"][0]["transitions"], &want["games"]["elements"][0]["transitions"]));
+    let src: Table = toml::from_str(src).unwrap();
+    let Value::Table(src) = &src["games"]["elements"][0] else { panic!() };
+    let (_, want) = written_and_wanted(src);
+    assert_eq!(back["games"]["elements"][0]["transitions"], want["transitions"]);
 }
 
 #[test]
@@ -443,45 +474,86 @@ fn a_rail_entry_is_read_key_by_key_and_never_without_its_key() {
 }
 
 /// Every colour key of every kind, by name.
+const COLOUR_KEYS: [(&str, &str); 16] = [
+    ("image", "tint"),
+    ("image", "overlay"),
+    ("text", "background"),
+    ("rect", "color"),
+    ("carousel", "background"),
+    ("textlist", "selector_color"),
+    ("datetime", "background"),
+    ("rail", "selector_color"),
+    ("rail", "background"),
+    ("stack", "background"),
+    ("helpbar", "background"),
+    ("box", "background"),
+    ("scroll", "background"),
+    ("grid", "item_background"),
+    ("rows", "caption_background"),
+    ("grid", "tiles.selector_color"),
+];
+
+/// An element of `kind` with `gradient` at its colour key `key`, and the value written back
+/// at that key.
+fn with_gradient(kind: &str, key: &str, gradient: &str) -> (Element, Value) {
+    let line = match key.split_once('.') {
+        Some((table, key)) => format!("{table} = {{ {key} = {gradient} }}"),
+        None => format!("{key} = {gradient}"),
+    };
+    let e = Element::from_table(toml::from_str(&format!("type = \"{kind}\"\n{line}")).unwrap());
+    let back = e.to_table().unwrap();
+    let written = match key.split_once('.') {
+        Some((table, key)) => back[table][key].clone(),
+        None => back[key].clone(),
+    };
+    (e, written)
+}
+
 #[test]
 fn a_gradient_in_any_colour_key_of_an_element_keeps_a_key_it_doesnt_know_itself() {
-    let gradient = "{ stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], angle = 30, zzkey = 1 }";
-    for (kind, key) in [
-        ("image", "tint"),
-        ("image", "overlay"),
-        ("text", "background"),
-        ("rect", "color"),
-        ("carousel", "background"),
-        ("textlist", "selector_color"),
-        ("datetime", "background"),
-        ("rail", "selector_color"),
-        ("rail", "background"),
-        ("stack", "background"),
-        ("helpbar", "background"),
-        ("box", "background"),
-        ("scroll", "background"),
-        ("grid", "item_background"),
-        ("rows", "caption_background"),
-        ("grid", "tiles.selector_color"),
-    ] {
-        let line = match key.split_once('.') {
-            Some((table, key)) => format!("{table} = {{ {key} = {gradient} }}"),
-            None => format!("{key} = {gradient}"),
-        };
-        let e = Element::from_table(toml::from_str(&format!("type = \"{kind}\"\n{line}")).unwrap());
+    let gradient = "{ stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], angle = 30.0, zzkey = 1 }";
+    for (kind, key) in COLOUR_KEYS {
+        let (e, written) = with_gradient(kind, key, gradient);
         let unread: Vec<(String, &Value)> = e.unread_values().map(|(k, u)| (k.to_string(), &u.raw)).collect();
         assert_eq!(unread, [(format!("{key}.zzkey"), &Value::Integer(1))], "{kind}");
-        let back = e.to_table().unwrap();
-        let written = match key.split_once('.') {
-            Some((table, key)) => &back[table][key],
-            None => &back[key],
-        };
-        assert_eq!(written["angle"].as_float(), Some(30.0), "{kind}.{key}: {written}");
-        assert_eq!(written["zzkey"].as_integer(), Some(1), "{kind}.{key}");
+        let want: Value = toml::from_str::<Table>(&format!("g = {gradient}")).unwrap()["g"].clone();
+        assert_eq!(written, want, "{kind}.{key}: no key is added");
     }
     let e = Element::from_table(toml::from_str(&format!("type = \"rect\"\ncolor = {gradient}")).unwrap());
     let Element::Rect { color: Brush::Gradient(g), .. } = &e else { panic!("{e:?}") };
     assert_eq!((g.stops.len(), g.angle), (2, Some(30.0)));
+}
+
+/// A gradient means nothing without its stops: one whose stops can't be read is one value
+/// that can't be read, kept and written back as it was, and the key draws as if it were left
+/// out (a picture untinted, not made invisible by an empty gradient).
+#[test]
+fn a_gradient_whose_stops_cant_be_read_is_set_aside_whole() {
+    for gradient in [
+        "{ stop = [[\"#ffffff\", 0.0], [\"#ffffff\", 1.0]] }",
+        "{ stops = 5, angle = 30 }",
+        "{ stops = [], zzkey = 1 }",
+        "{ angle = 30, zzkey = 1 }",
+    ] {
+        for (kind, key) in COLOUR_KEYS {
+            let (e, written) = with_gradient(kind, key, gradient);
+            let raw: Value = toml::from_str::<Table>(&format!("g = {gradient}")).unwrap()["g"].clone();
+            let unread: Vec<(String, &Value)> = e.unread_values().map(|(k, u)| (k.to_string(), &u.raw)).collect();
+            assert_eq!(unread, [(key.to_string(), &raw)], "{kind}.{key} = {gradient}");
+            assert_eq!(written, raw, "{kind}.{key} = {gradient}");
+        }
+    }
+    let (e, _) = with_gradient("image", "tint", "{ stop = [[\"#ffffff\", 0.0]] }");
+    assert!(matches!(e, Element::Image { tint: None, .. }), "{e:?}");
+    let (e, _) = with_gradient("grid", "item_background", "{ stop = [[\"#ffffff\", 0.0]] }");
+    assert!(e.common().item_background.is_none());
+
+    // One left empty on purpose reads as before.
+    for gradient in ["{}", "{ angle = 30 }"] {
+        let (e, _) = with_gradient("rect", "color", gradient);
+        assert_eq!(e.unread_values().count(), 0, "{gradient}");
+        assert!(matches!(&e, Element::Rect { color: Brush::Gradient(g), .. } if g.stops.is_empty()), "{e:?}");
+    }
 }
 
 /// A table read key by key is read up to three times by the element's own reading and three

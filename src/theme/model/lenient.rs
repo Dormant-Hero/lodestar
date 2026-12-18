@@ -223,15 +223,19 @@ pub(super) fn read_apart<T>(
 }
 
 /// An element's colour key (`deserialize_with`): a colour, or a gradient read key by key, which
-/// keeps what it can't read itself. A gradient anywhere else is read as one value
-/// (`Brush::deserialize`).
+/// keeps what it can't read itself. A gradient means nothing without its stops, so one whose
+/// stops can't be read is read as one value, as a gradient anywhere else is
+/// (`Brush::deserialize`), and kept whole.
 pub(super) fn brush<'de, D: Deserializer<'de>, B: From<Brush>>(d: D) -> Result<B, D::Error> {
-    match Value::deserialize(d)? {
-        v @ Value::Table(_) => read_section(v, Gradient::deserialize, |g| &mut g.unread)
-            .map(|g| Brush::Gradient(g).into())
-            .map_err(serde::de::Error::custom),
-        v => Brush::deserialize(v).map(Into::into).map_err(|e| serde::de::Error::custom(e.message())),
+    let v = Value::deserialize(d)?;
+    if let Value::Table(t) = &v
+        && let Ok((mut g, unread)) = isolate(t, &[], Gradient::deserialize)
+        && (unread.is_empty() || !g.stops.is_empty())
+    {
+        g.unread = unread;
+        return Ok(Brush::Gradient(g).into());
     }
+    Brush::deserialize(v).map(Into::into).map_err(|e| serde::de::Error::custom(e.message()))
 }
 
 /// `brush` for a key that may be left out.

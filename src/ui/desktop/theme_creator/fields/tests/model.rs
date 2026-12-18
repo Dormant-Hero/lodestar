@@ -247,29 +247,47 @@ fn brush_paths(rows: &[&'static Row], at: &str, out: &mut Vec<String>) {
     }
 }
 
+/// A key a gradient doesn't know is its own, and stops it can't read make it one value that
+/// can't be read; either way the file is written back as it was.
 #[test]
 fn a_gradient_in_any_colour_row_of_an_element_keeps_a_key_it_doesnt_know_itself() {
-    let gradient: toml::Table =
-        toml::from_str("stops = [['#000000', 0.0], ['#ffffff', 1.0]]\nzzkey = 1").expect("a table");
+    let table = |src: &str| toml::Value::Table(toml::from_str(src).expect("a table"));
+    let gradients = [
+        (table("stops = [['#000000', 0.0], ['#ffffff', 1.0]]\nzzkey = 1"), ".zzkey"),
+        (table("stop = [['#000000', 0.0], ['#ffffff', 1.0]]"), ""),
+    ];
     let mut checked = 0;
     for kind in kinds::KINDS {
         let mut paths = vec![];
         brush_paths(&rows_for_kind(kind.key), "", &mut paths);
-        for path in paths {
+        for (path, (gradient, note)) in paths.iter().flat_map(|p| gradients.iter().map(move |g| (p, g))) {
             let mut e: toml::Table = toml::from_str(&format!("type = '{}'\nid = 'e'", kind.key)).expect("a table");
             let (tables, last) = path.rsplit_once('.').map_or((None, path.as_str()), |(t, k)| (Some(t), k));
             let mut at = &mut e;
             for t in tables.into_iter().flat_map(|t| t.split('.')) {
                 at = at.entry(t).or_insert_with(|| toml::Table::new().into()).as_table_mut().expect("a table");
             }
-            at.insert(last.into(), gradient.clone().into());
-            let (_, notes) = ThemeFile::load_table(&theme_for(kind.key, e)).expect("loads");
+            at.insert(last.into(), gradient.clone());
+            let (file, notes) = ThemeFile::load_table(&theme_for(kind.key, e)).expect("loads");
             let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
-            assert_eq!(keys, [format!("{}{path}.zzkey", element_prefix(kind.key))], "{}", kind.key);
+            // A desktop part whose element holds a value it can't read is named as a whole.
+            let want = match (note.is_empty(), desktop_only(kind.key)) {
+                (true, true) => "[desktop.views.topbar]".to_string(),
+                _ => format!("{}{path}{note}", element_prefix(kind.key)),
+            };
+            assert_eq!(keys, [want], "{}", kind.key);
+            let back: toml::Table = toml::from_str(&file.to_theme_toml(None).expect("written")).expect("a table");
+            let element = if desktop_only(kind.key) {
+                &back["desktop"]["views"]["topbar"]["elements"][0]
+            } else {
+                &back["games"]["elements"][0]
+            };
+            let written = path.split('.').fold(element, |v, k| &v[k]);
+            assert_eq!(written, gradient, "{}.{path}", kind.key);
             checked += 1;
         }
     }
-    assert!(checked >= 20, "{checked}");
+    assert!(checked >= 40, "{checked}");
 }
 
 /// The range the model holds a number row to (a desktop part's own range aside).
