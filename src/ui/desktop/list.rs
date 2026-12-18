@@ -9,12 +9,6 @@ use crate::model::{Game, format_last_played, format_playtime};
 use crate::ui::widgets::{Icon, mix, name_tint, paint_contain, paint_cover, paint_icon, star, truncated};
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
 
-const ROW_H: f32 = 32.0;
-const COMPACT_ROW_H: f32 = 30.0;
-/// Group header rows (List / Details list).
-const GROUP_H: f32 = 34.0;
-const COMPACT_GROUP_H: f32 = 30.0;
-
 /// Content y range that shows row `p` (with its group header when it is the group's first),
 /// `margin` around it.
 fn row_range(b: &Blocks, spans: &[Span], n: usize, p: usize, row_h: f32, margin: f32) -> (f32, f32) {
@@ -249,22 +243,23 @@ impl DesktopUi {
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let (to_top, scroll_to) = self.take_scroll();
         let stripe = self.fills.stripe;
-        let b = Blocks::new(spans, items.len(), 1, ROW_H, GROUP_H, (0.0, 0.0));
+        let row_h = self.sizes.rows.row_h;
+        let b = Blocks::new(spans, items.len(), 1, row_h, self.sizes.rows.group_h, (0.0, 0.0));
         let content_h = b.total_h;
         let range = if to_top {
             Some((0.0, 0.0))
         } else {
-            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, ROW_H, 0.0))
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, row_h, 0.0))
         };
         let area = egui::ScrollArea::vertical().id_salt("ls_list").auto_shrink([false, false]);
         let out = self.list_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
             let (content, _) = ui.allocate_exact_size(vec2(w, content_h), Sense::hover());
-            self.page_rows = ((vp.height() / ROW_H) as usize).max(1);
+            self.page_rows = ((vp.height() / row_h) as usize).max(1);
             let rows = self.visible_rows(ui, st, &b, spans, (vp, content.min, w));
             for (pos, local, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
-                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, ROW_H));
+                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_row", g.id), span.map(|si| spans[si].key.as_str())),
@@ -298,7 +293,7 @@ impl DesktopUi {
                     paint_cell(p, &mut st.images, g, (c, &value), cell, &pal, ach);
                 }
                 if running == Some(g.id) {
-                    p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, ROW_H)), 0.0, pal.accent);
+                    p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, row_h)), 0.0, pal.accent);
                 }
                 self.row_clicks(ui, st, &resp, g, pos, view);
             }
@@ -314,7 +309,7 @@ impl DesktopUi {
     /// shows the direction.
     fn list_header(&mut self, ui: &mut Ui, st: &mut AppState, cols: &Columns, full_w: f32) {
         let pal = self.pal;
-        let (hrect, _) = ui.allocate_exact_size(vec2(full_w, 30.0), Sense::hover());
+        let (hrect, _) = ui.allocate_exact_size(vec2(full_w, self.sizes.rows.header_h), Sense::hover());
         ui.painter().rect_filled(hrect, 0.0, self.fills.header);
         ui.painter().hline(hrect.x_range(), hrect.bottom() - 0.5, egui::Stroke::new(1.0, pal.border));
         let (eff_sort, eff_rev, locked) = self.effective_sort(&st.config.desktop);
@@ -401,22 +396,23 @@ impl DesktopUi {
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let (to_top, scroll_to) = self.take_scroll();
-        let b = Blocks::new(spans, items.len(), 1, COMPACT_ROW_H, COMPACT_GROUP_H, (6.0, 6.0));
+        let row_h = self.sizes.rows.compact_row_h;
+        let b = Blocks::new(spans, items.len(), 1, row_h, self.sizes.rows.compact_group_h, (6.0, 6.0));
         let content_h = b.total_h;
         let range = if to_top {
             Some((0.0, 0.0))
         } else {
-            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, COMPACT_ROW_H, 6.0))
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, row_h, 6.0))
         };
         let area = egui::ScrollArea::vertical().id_salt("ls_compact").auto_shrink([false, false]);
         let out = self.compact_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
             let (content, _) = ui.allocate_exact_size(vec2(w, content_h), Sense::hover());
-            self.page_rows = ((vp.height() / COMPACT_ROW_H) as usize).max(1);
+            self.page_rows = ((vp.height() / row_h) as usize).max(1);
             let rows = self.visible_rows(ui, st, &b, spans, (vp, content.min, w));
             for (pos, _, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
-                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, COMPACT_ROW_H));
+                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_crow", g.id), span.map(|si| spans[si].key.as_str())),
@@ -468,7 +464,7 @@ impl DesktopUi {
                 }
                 if running == Some(g.id) {
                     p.rect_filled(
-                        Rect::from_min_size(inner.min + vec2(0.0, 6.0), vec2(3.0, COMPACT_ROW_H - 14.0)),
+                        Rect::from_min_size(inner.min + vec2(0.0, 6.0), vec2(3.0, row_h - 14.0)),
                         1.5,
                         pal.accent,
                     );

@@ -147,7 +147,7 @@ pub struct DesktopUi {
     style_gen: u64,
     pub(crate) pal: Pal,
     pub(crate) fonts: style::Fonts,
-    /// The window's sizes (top bar, status bar, side panels).
+    /// The window's sizes (bars, side panels, grid tiles, list rows).
     sizes: frame::ResolvedFrame,
     cache: ViewCache,
     /// Library filter (search, sort, installed …). Its `sources` stays empty: the Sources entries

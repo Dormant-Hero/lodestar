@@ -1,5 +1,5 @@
-//! The window's sizes: the top bar, the status bar, the side panels and their room, and the
-//! grid's covers and headers.
+//! The window's sizes: the top bar, the status bar, the side panels and their room, the grid's
+//! covers and headers, and the lists' rows.
 //! `ResolvedFrame::default()` is the window Lodestar draws.
 
 use egui::Margin;
@@ -16,6 +16,7 @@ pub(crate) struct ResolvedFrame {
     /// The details panel beside the grid and the list.
     pub panel: PanelFrame,
     pub grid: GridFrame,
+    pub rows: RowFrame,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,6 +59,22 @@ impl Default for GridFrame {
     }
 }
 
+/// The List view's rows, group headers and column header, and the Details view's list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct RowFrame {
+    pub row_h: f32,
+    pub group_h: f32,
+    pub header_h: f32,
+    pub compact_row_h: f32,
+    pub compact_group_h: f32,
+}
+
+impl Default for RowFrame {
+    fn default() -> Self {
+        RowFrame { row_h: 32.0, group_h: 34.0, header_h: 30.0, compact_row_h: 30.0, compact_group_h: 30.0 }
+    }
+}
+
 impl Default for ResolvedFrame {
     fn default() -> Self {
         ResolvedFrame {
@@ -68,6 +85,7 @@ impl Default for ResolvedFrame {
             details_list: SideFrame { default: 290.0, min: 200.0, max: 520.0 },
             panel: PanelFrame { default: 380.0, min: 300.0, max: 620.0, games_room: 240.0, floor: 220.0 },
             grid: GridFrame::default(),
+            rows: RowFrame::default(),
         }
     }
 }
@@ -88,5 +106,8 @@ mod tests {
         let p = f.panel;
         assert_eq!((p.default, p.min, p.max, p.games_room, p.floor), (380.0, 300.0, 620.0, 240.0, 220.0));
         assert_eq!((f.grid.cover_aspect, f.grid.name_h, f.grid.group_h), (1.5, 24.0, 36.0));
+        let r = f.rows;
+        assert_eq!((r.row_h, r.group_h, r.header_h), (32.0, 34.0, 30.0));
+        assert_eq!((r.compact_row_h, r.compact_group_h), (30.0, 30.0));
     }
 }
