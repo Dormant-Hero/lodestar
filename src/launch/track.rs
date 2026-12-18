@@ -847,7 +847,10 @@ fn pause_entry(e: &mut Entry) -> Result<(), PauseError> {
 fn resume_entry(e: &mut Entry) {
     let Some(mut f) = e.paused.take() else { return };
     f.end_watchdog();
-    e.paused_total += f.at.elapsed();
+    // A game whose last process went while paused (killed from outside) is paused only until
+    // then, not through the grace period after it.
+    let end = e.gone_since.map_or_else(Instant::now, |g| g.max(f.at));
+    e.paused_total += end.saturating_duration_since(f.at);
     let procs = read_procs(matches!(e.mode, Mode::Steam { .. }));
     let alive: BTreeSet<(i32, u64)> = procs.iter().map(|p| (p.pid, p.start)).filter(|k| f.pids.contains(k)).collect();
     for &g in &f.groups {
@@ -2323,6 +2326,37 @@ mod tests {
         assert!(is_reaper_for(&game_args, "AppId=10"));
         let not_reaper = v(&["/g/run", "AppId=570", "SteamLaunch"]);
         assert!(!is_reaper_for(&not_reaper, "AppId=570"));
+    }
+
+    /// Resumed (or stopped) during the grace period after a paused game went: the pause counts
+    /// only up to when it went. (Steam mode with no reapers: nothing is signalled.)
+    #[test]
+    fn a_pause_resumed_after_the_game_went_counts_up_to_its_end() {
+        let now = Instant::now();
+        let ago = |s| now.checked_sub(Duration::from_secs(s)).unwrap();
+        let mut e = adopted_entry(
+            1,
+            Adopt {
+                id: 9,
+                mode: Mode::Steam { appid: 570 },
+                tag: String::new(),
+                folder: None,
+                known: HashSet::new(),
+                since: 0,
+                age: Duration::from_secs(60),
+            },
+            now,
+        );
+        e.paused = Some(Frozen::new(ago(20)));
+        e.gone_since = Some(ago(12));
+        resume_entry(&mut e);
+        assert!(e.paused.is_none());
+        assert_eq!(e.paused_total.as_secs(), 8);
+        // Still there (no `gone_since`): counted to now.
+        e.paused = Some(Frozen::new(ago(5)));
+        e.gone_since = None;
+        resume_entry(&mut e);
+        assert_eq!(e.paused_total.as_secs(), 13);
     }
 
     #[test]
