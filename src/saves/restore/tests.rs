@@ -496,6 +496,62 @@ fn never_through_a_link() {
     assert!(matches!(restore(&req(&h, &idle), Faults::default()), Err(Error::Link(_))));
 }
 
+/// A backup from 0.18.19 / 0.18.20 that holds a Proton save folder twice (once through the
+/// `My Documents` link) restores, once, through the real folder.
+#[test]
+fn an_earlier_backup_with_a_folder_twice_through_a_link_restores_once() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let user = home.join("pfx/drive_c/users/steamuser");
+    let real = user.join("Documents/My Games/MadeUp");
+    put(&real.join("slot.sav"), b"NEW slot");
+    put(&real.join("cfg/x.ini"), b"NEW cfg");
+    std::os::unix::fs::symlink("./Documents", user.join("My Documents")).unwrap();
+    let twin = user.join("My Documents/My Games/MadeUp");
+    let files: Vec<PathBuf> = ["slot.sav", "cfg/x.ini"].iter().map(PathBuf::from).collect();
+    let plan = Plan {
+        game: game(),
+        kind: archive::Kind::Manual,
+        created: 1_000,
+        roots: vec![
+            RootIn { path: real.clone(), portable: String::new(), files: files.clone() },
+            RootIn { path: twin.clone(), portable: String::new(), files },
+        ],
+        skipped: vec![],
+    };
+    let folder = home.join("backups");
+    let backup = super::super::store::new_path(&super::super::store::game_dir(&folder, &game()), 1_000);
+    archive::write(&backup, &plan).unwrap();
+    put(&real.join("slot.sav"), b"old slot");
+    let journal = home.join("data");
+    fs::create_dir_all(&journal).unwrap();
+    let f = Fx { _t: t, home: home.clone(), saves: real.clone(), folder, journal, backup };
+    let r = restore(&req(&f, &idle), Faults::default()).unwrap();
+    assert_eq!(r.written, 1);
+    assert_eq!(fs::read(real.join("slot.sav")).unwrap(), b"NEW slot");
+    let undo = undo_backups(&f);
+    assert_eq!(undo[0].roots.len(), 1, "the undo holds the real folder only");
+    assert_eq!(undo[0].roots[0].path, real.to_string_lossy());
+    assert!(fs::symlink_metadata(user.join("My Documents")).unwrap().file_type().is_symlink(), "the link stays");
+    no_leftovers(&f);
+
+    // A folder through a link that isn't the same files as the real one is still refused.
+    let plan2 = Plan {
+        roots: vec![
+            RootIn { path: real.clone(), portable: String::new(), files: vec![PathBuf::from("slot.sav")] },
+            RootIn { path: twin.clone(), portable: String::new(), files: vec![PathBuf::from("cfg/x.ini")] },
+        ],
+        created: 3_000,
+        ..plan
+    };
+    let b2 = super::super::store::new_path(&super::super::store::game_dir(&f.folder, &game()), 3_000);
+    archive::write(&b2, &plan2).unwrap();
+    let f2 = Fx { backup: b2, ..f };
+    let before = snapshot(&home.join("pfx"));
+    assert!(matches!(restore(&req(&f2, &idle), Faults::default()), Err(Error::Link(_))));
+    assert_eq!(snapshot(&home.join("pfx")), before);
+}
+
 #[test]
 fn a_folder_where_a_file_goes_is_refused() {
     let f = fx();

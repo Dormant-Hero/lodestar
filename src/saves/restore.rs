@@ -719,6 +719,46 @@ fn sha_of(p: &Path) -> Option<String> {
     archive::sha_file(p)
 }
 
+/// Lodestar 0.18.19 and 0.18.20 found a Proton game's save folders twice: once more through the
+/// links Proton makes for the Windows XP names (`My Documents` → `Documents`). Such a folder, whose
+/// real path is another folder of the same backup with exactly the same files, is left out: those
+/// files are restored once, through the real folder. Any other folder with a link on its way is
+/// still refused ([`check_root`]).
+fn without_link_twins(mut index: archive::Index) -> archive::Index {
+    let files_of = |i: usize| -> std::collections::BTreeSet<(&str, &str)> {
+        index.files.iter().filter(|f| f.root == i).map(|f| (f.rel.as_str(), f.sha256.as_str())).collect()
+    };
+    let mut twins = vec![];
+    for (i, r) in index.roots.iter().enumerate() {
+        let path = Path::new(&r.path);
+        let Ok(real) = std::fs::canonicalize(path) else { continue };
+        if real == path {
+            continue;
+        }
+        let other = index.roots.iter().position(|o| Path::new(&o.path) == real);
+        if let Some(j) = other
+            && j != i
+            && !twins.contains(&j)
+            && files_of(i) == files_of(j)
+        {
+            twins.push(i);
+        }
+    }
+    if twins.is_empty() {
+        return index;
+    }
+    let keep: Vec<usize> = (0..index.roots.len()).filter(|i| !twins.contains(i)).collect();
+    index.files = std::mem::take(&mut index.files)
+        .into_iter()
+        .filter_map(|mut f| {
+            f.root = keep.iter().position(|k| *k == f.root)?;
+            Some(f)
+        })
+        .collect();
+    index.roots = keep.iter().map(|k| index.roots[*k].clone()).collect();
+    index
+}
+
 // ---- checks ----------------------------------------------------------------------------------
 
 /// A plain absolute path (no `.`/`..` parts).
@@ -887,6 +927,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if index.game.key() != req.game.key() {
         return Err(Error::OtherGame(index.game.name.clone()));
     }
+    let index = without_link_twins(index);
     let canon = |v: &[PathBuf]| -> Vec<PathBuf> {
         v.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect()
     };
