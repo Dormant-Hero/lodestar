@@ -221,6 +221,46 @@ fn igdb_backfill_asks_only_igdb_and_only_fills_gaps() {
     crate::igdb::forget_token(id, secret);
 }
 
+fn ttb_route(game: u64) -> String {
+    format!("POST {}\n{}", crate::igdb::time_to_beat_url(), crate::igdb::time_to_beat_body(game))
+}
+
+/// A game IGDB matches gets its time to beat with the rest; trouble asking for the time to beat
+/// costs only that.
+#[test]
+fn igdb_brings_the_time_to_beat_along() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (id, secret) = ("md-cid-ttb", "md-secret-ttb");
+    crate::igdb::forget_token(id, secret);
+    let search = format!("POST {}\n{}", crate::igdb::games_url(), crate::igdb::search_body("Celeste"));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&token_route(id, secret), fixture!("twitch_token.json"))
+            .ok(&search, fixture!("igdb_games_celeste.json"))
+            .ok(&ttb_route(26226), fixture!("igdb_time_to_beat_celeste.json")),
+        tmp.path(),
+    );
+    let mut g = Game::blank("Celeste");
+    g.id = 3;
+    let mut job = Job::from_game(&g);
+    job.want = Wanted { meta: true, extra: true, ..Default::default() };
+    let cfg = igdb_cfg(id, secret);
+    let r = w.process(&job, &cfg).unwrap();
+    let t = r.meta.time_to_beat.clone().unwrap();
+    assert_eq!((t.main, t.extra, t.complete), (Some(8 * 3600), Some(12 * 3600), Some(38 * 3600)));
+    assert_eq!(t.source.as_deref(), Some("IGDB"));
+    assert_eq!(r.meta.series.as_deref(), Some("Celeste"));
+    // The time-to-beat request fails: the rest of IGDB's answer still comes.
+    w.http = std::mem::take(&mut w.http).net_err(&ttb_route(26226));
+    let r = w.process(&job, &cfg).unwrap();
+    assert_eq!((r.meta.time_to_beat, r.meta.series.as_deref()), (None, Some("Celeste")));
+    // IGDB has no time for it: none, and nothing else changes.
+    w.http = std::mem::take(&mut w.http).ok(&ttb_route(26226), b"[]");
+    let r = w.process(&job, &cfg).unwrap();
+    assert_eq!((r.meta.time_to_beat, r.meta.critic_score), (None, Some(92)));
+    crate::igdb::forget_token(id, secret);
+}
+
 #[test]
 fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
     let tmp = tempfile::tempdir().unwrap();

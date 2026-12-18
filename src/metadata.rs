@@ -35,6 +35,7 @@
 //!   description, companies, genres or year, or every IGDB-only fact (scores, series, themes,
 //!   modes), are matched by Steam appid (IGDB external games) or exact name, and IGDB's answer
 //!   only fills what the Steam store left empty (`Metadata::fill_from`; user edits always win).
+//!   A matched game's time to beat comes with it (`game_time_to_beats`, one more request).
 //! - Metadata add-ons (`set_addons`): after the built-in sources, games still missing a
 //!   description or art are looked up through the enabled metadata add-ons
 //!   (`addons::metadata::lookup`). Their fields only fill gaps; their art URLs are downloaded

@@ -153,6 +153,27 @@ pub fn by_ids_body(ids: &[u64]) -> String {
     format!("fields {FIELDS}; where id = ({}); limit 10;", ids.join(","))
 }
 
+/// IGDB's time to beat of one game (its own endpoint, keyed by the game's IGDB id).
+pub fn time_to_beat_url() -> String {
+    format!("{IGDB_API}/game_time_to_beats")
+}
+
+pub fn time_to_beat_body(game: u64) -> String {
+    format!("fields game_id,hastily,normally,completely,count; where game_id = {game}; limit 1;")
+}
+
+/// `/game_time_to_beats` → the game's times, "IGDB" as their source (Ok(None): IGDB has none
+/// for it). None = malformed.
+pub fn parse_time_to_beat(body: &[u8]) -> Option<Option<crate::model::TimeToBeat>> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let Some(row) = v.as_array()?.first() else { return Some(None) };
+    let secs = |k: &str| row.get(k).and_then(Value::as_u64);
+    Some(crate::model::TimeToBeat::checked(secs("hastily"), secs("normally"), secs("completely")).map(|mut t| {
+        t.source = Some("IGDB".into());
+        t
+    }))
+}
+
 pub fn steam_body(appid: u32) -> String {
     format!("fields game; where external_game_source = {EXTERNAL_STEAM} & uid = \"{appid}\"; limit 5;")
 }
@@ -543,6 +564,24 @@ mod tests {
         assert_eq!(calls, 2);
         forget_token("cid", "sec");
         assert!(cached_token("cid", "sec").is_none());
+    }
+
+    #[test]
+    fn parses_time_to_beat() {
+        let t = parse_time_to_beat(fixture!("igdb_time_to_beat_celeste.json")).unwrap().unwrap();
+        assert_eq!((t.main, t.extra, t.complete), (Some(8 * 3600), Some(12 * 3600), Some(38 * 3600)));
+        assert_eq!(t.source.as_deref(), Some("IGDB"));
+        assert_eq!(parse_time_to_beat(b"[]"), Some(None), "IGDB has none for the game");
+        assert_eq!(parse_time_to_beat(br#"[{"game_id":1,"count":0}]"#), Some(None));
+        // A missing or nonsense time drops only itself.
+        let t = parse_time_to_beat(br#"[{"normally":-5,"completely":7200}]"#).unwrap().unwrap();
+        assert_eq!((t.main, t.extra, t.complete), (None, None, Some(7200)));
+        assert_eq!(parse_time_to_beat(b"{\"message\":\"x\"}"), None);
+        assert_eq!(
+            time_to_beat_body(26226),
+            "fields game_id,hastily,normally,completely,count; where game_id = 26226; limit 1;"
+        );
+        assert_eq!(time_to_beat_url(), format!("{IGDB_API}/game_time_to_beats"));
     }
 
     #[test]

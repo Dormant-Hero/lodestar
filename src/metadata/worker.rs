@@ -385,14 +385,32 @@ impl<H: Http> Worker<H> {
     }
 
     /// `igdb`; for a lookup the user asked for, the game they picked, and an ambiguous name
-    /// search fills `candidates` instead of guessing.
+    /// search fills `candidates` instead of guessing. The game's time to beat comes with it
+    /// (one more request); trouble there costs only the time to beat.
     pub(super) fn igdb_with(
         &mut self,
         job: &Job,
         cfg: &MetadataConfig,
         candidates: &mut Vec<Candidate>,
     ) -> R<Option<Metadata>> {
-        Ok(self.igdb_game(job, cfg, candidates)?.as_ref().map(crate::igdb::to_metadata))
+        let Some(g) = self.igdb_game(job, cfg, candidates)? else {
+            return Ok(None);
+        };
+        let mut m = crate::igdb::to_metadata(&g);
+        match self.igdb_time_to_beat_of(g.id, cfg) {
+            Ok(t) => m.time_to_beat = t,
+            Err(Transient(e)) => log::info!("IGDB time to beat: {} ({}): {e}", job.name, job.id),
+        }
+        Ok(Some(m))
+    }
+
+    /// IGDB's time to beat of the IGDB game `id` (None: IGDB has none).
+    fn igdb_time_to_beat_of(&mut self, id: u64, cfg: &MetadataConfig) -> R<Option<TimeToBeat>> {
+        use crate::igdb::*;
+        match self.igdb_post(&time_to_beat_url(), &time_to_beat_body(id), cfg)? {
+            Some(b) => parse_time_to_beat(&b).ok_or_else(|| Transient("IGDB: unexpected response".into())),
+            None => Ok(None),
+        }
     }
 
     /// The IGDB game `igdb_with` describes (see there).

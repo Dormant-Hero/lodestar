@@ -792,6 +792,54 @@ pub struct Metadata {
     /// the add-on can do for its other games.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub can_install: Option<bool>,
+    /// How long the game takes to finish (IGDB's time to beat, or an add-on's `time_to_beat`).
+    /// Read leniently: a value this build can't read drops only itself, never the rest of the
+    /// game's metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "lenient_time_to_beat")]
+    pub time_to_beat: Option<TimeToBeat>,
+}
+
+/// How long players take to finish a game, in seconds: IGDB's "time to beat" (its `hastily`,
+/// `normally` and `completely`), or a metadata add-on's (`time_to_beat`, in hours).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TimeToBeat {
+    /// The main story ("hastily" on IGDB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main: Option<u32>,
+    /// The main story and the extras ("normally").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<u32>,
+    /// Everything ("completely": completionist).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complete: Option<u32>,
+    /// Where the numbers come from ("IGDB", an add-on's name), credited on the game page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+impl TimeToBeat {
+    /// The longest time accepted (10,000 hours): anything longer is a typo or a joke entry.
+    pub const MAX_SECS: u32 = 10_000 * 3600;
+
+    /// The three times with the ones out of range dropped (None when none is left).
+    pub fn checked(main: Option<u64>, extra: Option<u64>, complete: Option<u64>) -> Option<TimeToBeat> {
+        let ok = |s: Option<u64>| s.filter(|&s| s > 0 && s <= u64::from(Self::MAX_SECS)).map(|s| s as u32);
+        let t = TimeToBeat { main: ok(main), extra: ok(extra), complete: ok(complete), source: None };
+        t.typical().is_some().then_some(t)
+    }
+
+    /// The time the sort, the filter and the game page's quick fact go by: the main story, or
+    /// the nearest one known when that is missing (main + extras, then completionist).
+    pub fn typical(&self) -> Option<u32> {
+        self.main.or(self.extra).or(self.complete)
+    }
+}
+
+/// `Metadata::time_to_beat` as stored, or None when it can't be read (a newer build's shape):
+/// `json_or_default` would otherwise drop the game's whole fetched metadata.
+fn lenient_time_to_beat<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<TimeToBeat>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value::<TimeToBeat>(v).ok().filter(|t| t.typical().is_some()))
 }
 
 /// "1" / "1-4" / "1+" / "2+" from whether a game has a single-player mode, a multiplayer
@@ -943,6 +991,7 @@ impl Metadata {
         drop_list(&mut self.tags, &known.tags);
         drop(&mut self.store_url, &known.store_url);
         drop(&mut self.age_rating, &known.age_rating);
+        drop(&mut self.time_to_beat, &known.time_to_beat);
         if !known.links.is_empty() {
             self.links.clear();
         }
@@ -1022,6 +1071,10 @@ impl Metadata {
         }
         if self.can_install.is_none() {
             self.can_install = other.can_install;
+        }
+        // The three times belong together: one source's, never mixed with another's.
+        if self.time_to_beat.is_none() {
+            self.time_to_beat.clone_from(&other.time_to_beat);
         }
     }
 }
@@ -1474,6 +1527,35 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The three times are one source's, kept or filled as a whole, and a stored shape this
+    /// build can't read drops only itself.
+    #[test]
+    fn time_to_beat_merges_whole_and_reads_leniently() {
+        // Out of range times are dropped; nothing left is no time at all.
+        let h = 3600u32;
+        assert_eq!(TimeToBeat::checked(Some(0), None, Some(u64::MAX)), None);
+        let t = TimeToBeat::checked(None, Some(u64::from(20 * h)), Some(u64::from(41 * h))).unwrap();
+        assert_eq!((t.main, t.extra, t.complete), (None, Some(20 * h), Some(41 * h)));
+        assert_eq!(t.typical(), Some(20 * h), "no main story: the next one known");
+        let igdb = TimeToBeat { main: Some(7200), source: Some("IGDB".into()), ..Default::default() };
+        let addon =
+            TimeToBeat { main: Some(3600), extra: Some(9000), source: Some("HLTB".into()), ..Default::default() };
+        let mut m = Metadata { time_to_beat: Some(addon.clone()), ..Default::default() };
+        m.fill_from(&Metadata { time_to_beat: Some(igdb.clone()), ..Default::default() });
+        assert_eq!(m.time_to_beat, Some(addon.clone()), "the first source keeps all three");
+        let mut found = Metadata { time_to_beat: Some(igdb.clone()), ..Default::default() };
+        found.keep_only_missing(&m);
+        assert_eq!(found.time_to_beat, None);
+        let back: Metadata = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+        let odd: Metadata =
+            serde_json::from_str(r#"{"description":"kept","genres":[],"time_to_beat":{"main":"soon"}}"#).unwrap();
+        assert_eq!((odd.description.as_deref(), odd.time_to_beat), (Some("kept"), None));
+        let empty: Metadata = serde_json::from_str(r#"{"genres":[],"time_to_beat":{"source":"IGDB"}}"#).unwrap();
+        assert_eq!(empty.time_to_beat, None);
+        assert!(!serde_json::to_string(&Metadata::default()).unwrap().contains("time_to_beat"));
+    }
 
     #[test]
     fn sort_keys() {
