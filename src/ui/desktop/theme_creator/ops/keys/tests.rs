@@ -202,9 +202,10 @@ fn leaves(t: &Table) -> Vec<(String, &Value)> {
 #[test]
 fn a_layer_sets_a_key_of_a_table_beside_a_key_the_table_cant_read() {
     let shape = Layer::Aspect(SHAPE.into());
-    for (kind, own, key, value) in
-        [("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles.background_scale", float(0.8))]
-    {
+    for (kind, own, key, value) in [
+        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles.background_scale", float(0.8)),
+        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow.blur", float(0.05)),
+    ] {
         let mut doc = doc(&format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{own}\n"));
         set(&mut doc, &shape, 0, key, value.clone(), 1);
         let own: Table = toml::from_str(own).expect("a table");

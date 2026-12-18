@@ -14,11 +14,11 @@
 //!
 //! The tables inside an element (a text style, a gradient, grid tiles, a glow, transitions, a
 //! rail's entries) refuse keys they don't know: a typo in one is a value that can't be read,
-//! kept and named like any other, where serde's default would drop it unseen. A text style
-//! and grid tiles set aside just that key, keeping it themselves (`InnerTable`); the others are
-//! one value of the element.
+//! kept and named like any other, where serde's default would drop it unseen. A text style,
+//! grid tiles and a glow set aside just that key, keeping it themselves (`InnerTable`); the
+//! others are one value of the element.
 
-use super::{Common, Element, GridTiles, TextStyle, ThemeFile};
+use super::{Common, Element, Glow, GridTiles, TextStyle, ThemeFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -176,10 +176,21 @@ pub(super) fn read_section<T>(
     strict: impl Fn(Value) -> Result<T, toml::de::Error>,
     unread: impl FnOnce(&mut T) -> &mut Unread,
 ) -> Result<T, String> {
+    read_with(v, &[], strict, unread)
+}
+
+/// `read_section` for a table that means nothing without its `fixed` keys (a glow's colour, a
+/// rail entry's key): every key is tried with them, so a wrong or missing one fails the table.
+pub(super) fn read_with<T>(
+    v: Value,
+    fixed: &[&str],
+    strict: impl Fn(Value) -> Result<T, toml::de::Error>,
+    unread: impl FnOnce(&mut T) -> &mut Unread,
+) -> Result<T, String> {
     let Value::Table(t) = v else {
         return Err(format!("expected a table, found {}", v.type_str()));
     };
-    let (mut out, bad) = isolate(&t, &[], strict).map_err(|e| reason(&e))?;
+    let (mut out, bad) = isolate(&t, fixed, strict).map_err(|e| reason(&e))?;
     *unread(&mut out) = bad;
     Ok(out)
 }
@@ -239,13 +250,17 @@ pub(super) fn read_map<V: serde::de::DeserializeOwned>(
 /// Implements `Serialize` and `Deserialize` for a section type whose serde derive is
 /// `#[serde(remote = "Self")]` and which has an `unread: Unread` field: reading is lenient
 /// (`read_section`), writing puts the unread values back. `lenient_section!(T, "key" => set)`
-/// reads `key` apart from the rest (`read_apart`).
+/// reads `key` apart from the rest (`read_apart`), and `lenient_section!(T, fixed ["key"])`
+/// with the keys it can't be read without (`read_with`).
 macro_rules! lenient_section {
     ($t:ty) => {
+        $crate::theme::model::lenient::lenient_section!($t, fixed []);
+    };
+    ($t:ty, fixed [$($fixed:literal),*]) => {
         impl<'de> serde::Deserialize<'de> for $t {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 let v = <toml::Value as serde::Deserialize>::deserialize(d)?;
-                $crate::theme::model::lenient::read_section(v, |v| <$t>::deserialize(v), |s| &mut s.unread)
+                $crate::theme::model::lenient::read_with(v, &[$($fixed),*], |v| <$t>::deserialize(v), |s| &mut s.unread)
                     .map_err(serde::de::Error::custom)
             }
         }
@@ -431,7 +446,7 @@ impl Element {
     /// tables inside it: a key whose field no longer holds the default the loader left in it
     /// was set on purpose.
     pub fn drop_edited_unread(&mut self) {
-        each_inner_table!(self, |_, t: &mut dyn InnerTable| t.drop_edited_unread(), &mut);
+        each_inner_table!(self, common_mut, |_, t: &mut dyn InnerTable| t.drop_edited_unread(), &mut);
         if self.common().unread.is_empty() || matches!(self, Element::Unknown { .. }) {
             return;
         }
@@ -444,7 +459,7 @@ impl Element {
     /// their places.
     pub(super) fn inner_tables<'a>(&'a self) -> Vec<(At, &'a Unread)> {
         let mut out = vec![];
-        each_inner_table!(self, |at, t: &'a dyn InnerTable| out.push((at, t.unread())), &);
+        each_inner_table!(self, common, |at, t: &'a dyn InnerTable| out.push((at, t.unread())), &);
         out
     }
 
@@ -568,7 +583,7 @@ macro_rules! inner_table {
         }
     )*};
 }
-inner_table!(TextStyle, GridTiles);
+inner_table!(TextStyle, GridTiles, Glow);
 
 /// Where a table inside an element is: its key (`style`, `transitions.appear`), and for an
 /// entry of a list, its place in the list, counted from 0 (`entries.2`).
@@ -594,10 +609,12 @@ impl fmt::Display for At {
 }
 
 /// Gives `$visit` every table inside the element `$e` that keeps what it couldn't read, with
-/// its place, borrowed with `$($r)+` (`&` or `&mut`): the one list behind both what the notes
-/// name (`inner_tables`) and what an edit drops (`drop_edited_unread`).
+/// its place, borrowed with `$($r)+` (`&` or `&mut`; `$common` is `common` or `common_mut`):
+/// the one list behind both what the notes name (`inner_tables`) and what an edit drops
+/// (`drop_edited_unread`). An element of a kind Lodestar doesn't know is written back from its
+/// own table, so it has none.
 macro_rules! each_inner_table {
-    ($e:expr, $visit:expr, $($r:tt)+) => {{
+    ($e:expr, $common:ident, $visit:expr, $($r:tt)+) => {{
         let visit = &mut $visit;
         match $e {
             Element::Image { fallback_style: Some(s), .. } => visit(At::key("fallback_style"), s),
@@ -618,6 +635,12 @@ macro_rules! each_inner_table {
                 visit(At::key("item_text_style"), item_text_style);
             }
             _ => {}
+        }
+        if !matches!($e, Element::Unknown { .. }) {
+            let common = $e.$common();
+            if let Some(g) = $($r)+ common.selected_glow {
+                visit(At::key("selected_glow"), $($r)+ **g);
+            }
         }
     }};
 }

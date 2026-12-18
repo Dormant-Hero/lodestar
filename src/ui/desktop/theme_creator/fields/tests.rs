@@ -199,7 +199,11 @@ fn common() -> Common {
         placeholder: true,
         selected_border_width: Some(Ref::new(0.005)),
         selected_radius: Some(Ref::new(0.01)),
-        selected_glow: Some(Box::new(Glow { color: Ref::new(Color::WHITE), blur: Ref::new(0.03) })),
+        selected_glow: Some(Box::new(Glow {
+            color: Ref::new(Color::WHITE),
+            blur: Ref::new(0.03),
+            unread: Default::default(),
+        })),
         uninstalled_scrim: Some(Ref::new(Color([0, 0, 0, 99]))),
         caption_background: Some(Box::new(gradient())),
         transitions: Some(Box::new(Transitions {
@@ -316,7 +320,11 @@ fn every_shared_block_has_one_row_per_key_and_no_more() {
     let tile = Tile { size: Some([0.1, 0.1]), anchor: Some([0.5, 0.5]) };
     assert_described("tile", common::TILE, &table_of(&tile));
     assert_described("shadow", common::SHADOW, &table_of(&shadow()));
-    assert_described("glow", common::GLOW, &table_of(&Glow { color: Ref::new(Color::WHITE), blur: Ref::new(0.01) }));
+    assert_described(
+        "glow",
+        common::GLOW,
+        &table_of(&Glow { color: Ref::new(Color::WHITE), blur: Ref::new(0.01), unread: Default::default() }),
+    );
     let Brush::Gradient(g) = gradient() else { unreachable!() };
     assert_described("gradient", common::GRADIENT, &table_of(&g));
 }

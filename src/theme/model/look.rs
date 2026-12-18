@@ -271,9 +271,10 @@ impl From<Shadow> for ShadowForm {
     }
 }
 
-/// A soft glow around a focused item (WPF `DropShadowEffect` with no offset).
+/// A soft glow around a focused item (WPF `DropShadowEffect` with no offset). Read key by key
+/// (lenient.rs), always with its colour: one without a colour it can read is no glow.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct Glow {
     /// Glow colour; its alpha is the glow's strength.
     pub color: Ref<Color>,
@@ -281,6 +282,17 @@ pub struct Glow {
     /// (WPF BlurRadius px / 1080).
     #[serde(default = "default_glow_blur")]
     pub blur: Ref<f32>,
+    #[serde(skip)]
+    pub unread: Unread,
+}
+super::lenient_section!(Glow, fixed["color"]);
+
+/// What a glow's keys hold when it leaves them out, for `drop_edited_unread` (its colour is
+/// never left out).
+impl Default for Glow {
+    fn default() -> Self {
+        Glow { color: Ref::new(Color::TRANSPARENT), blur: default_glow_blur(), unread: Unread::default() }
+    }
 }
 
 fn default_glow_blur() -> Ref<f32> {

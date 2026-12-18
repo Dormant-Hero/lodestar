@@ -613,7 +613,11 @@ fn look_fields_parse_and_round_trip() {
     assert_eq!(c.selected_radius.as_ref().map(Ref::get), Some(0.02));
     assert_eq!(
         c.selected_glow,
-        Some(Box::new(Glow { color: Ref::new(Color::parse("#ff880080").unwrap()), blur: Ref::new(0.03) }))
+        Some(Box::new(Glow {
+            color: Ref::new(Color::parse("#ff880080").unwrap()),
+            blur: Ref::new(0.03),
+            unread: Default::default()
+        }))
     );
     assert_eq!(c.uninstalled_scrim.as_ref().map(Ref::get), Color::parse("#00000099"));
     assert!(c.caption_background.as_ref().unwrap().gradient().is_some());

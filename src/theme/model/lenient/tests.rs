@@ -315,7 +315,7 @@ fn holds(have: &Value, want: &Value) -> bool {
 fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
     for (kind, line, key, note) in [
         ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles", "tiles.zzkey"),
-        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow", "selected_glow"),
+        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow", "selected_glow.zzkey"),
         ("rect", "transitions = { zzkey = 1 }", "transitions", "transitions"),
         ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions"),
         ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color"),
@@ -366,6 +366,28 @@ fn grid_tiles_are_read_key_by_key() {
     let written = &back["games"]["elements"][0]["tiles"];
     assert_eq!(written["background_scale"].as_float(), Some(0.8));
     assert_eq!(written["zzkey"].as_integer(), Some(1));
+}
+
+#[test]
+fn a_glow_is_read_key_by_key_and_never_without_its_colour() {
+    let src = "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\n\
+               selected_glow = { color = \"#ffffff\", blur = 0.03, zzkey = 1 }\n\
+               [[games.elements]]\ntype = \"grid\"\nid = \"h\"\nselected_glow = { blur = 0.03, zzkey = 1 }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] g.selected_glow.zzkey", "[games] h.selected_glow"]);
+    let glow = t.games.elements[0].common().selected_glow.as_deref().expect("a glow");
+    assert_eq!((glow.color.get(), glow.blur.get()), (crate::theme::model::Color::WHITE, 0.03));
+    assert!(t.games.elements[1].common().selected_glow.is_none());
+
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    for i in 0..2 {
+        let (back, want) = (&back["games"]["elements"][i], &want["games"]["elements"][i]);
+        assert_eq!(back["selected_glow"], want["selected_glow"]);
+    }
 }
 
 #[test]
