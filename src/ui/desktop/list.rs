@@ -264,7 +264,7 @@ impl DesktopUi {
             for (pos, local, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
                 let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
-                self.targets.record(Target::Item(pos), rect);
+                self.targets.record_shown(Target::Item(pos), rect, ui.clip_rect());
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_row", g.id), span.map(|si| spans[si].key.as_str())),
@@ -420,10 +420,12 @@ impl DesktopUi {
             let (content, _) = ui.allocate_exact_size(vec2(w, content_h), Sense::hover());
             self.page_rows = ((vp.height() / row_h) as usize).max(1);
             let rows = self.visible_rows(ui, st, &b, spans, (vp, content.min, w));
+            // What a bar drawn over the band at the top leaves in view.
+            let seen = ui.clip_rect().with_min_y(ui.clip_rect().min.y + top_inset);
             for (pos, _, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
                 let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
-                self.targets.record(Target::Item(pos), rect);
+                self.targets.record_shown(Target::Item(pos), rect, seen);
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_crow", g.id), span.map(|si| spans[si].key.as_str())),

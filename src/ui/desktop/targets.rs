@@ -38,6 +38,15 @@ impl Targets {
         }
     }
 
+    /// Records the part of `rect` inside `shown` (none when it is all hidden), so that a key
+    /// aims at what can be seen of a game half scrolled out of view.
+    pub fn record_shown(&mut self, target: Target<'static>, rect: Rect, shown: Rect) {
+        let part = rect.intersect(shown);
+        if part.is_positive() {
+            self.record(target, part);
+        }
+    }
+
     /// The centre of where `target` was drawn in the last frame.
     pub fn centre(&self, target: Target<'_>) -> Option<Pos2> {
         self.last.iter().find(|(t, _)| *t == target).map(|(_, r)| r.center())
@@ -110,6 +119,19 @@ mod tests {
         assert_eq!(t.centre(Target::Feature("menu")), Some(pos2(20.0, 32.0)));
         t.next_frame();
         assert_eq!(t.centre(Target::Feature("menu")), Some(pos2(60.0, 32.0)));
+    }
+
+    #[test]
+    fn only_the_shown_part_is_recorded() {
+        let mut t = recording();
+        let shown = Rect::from_min_max(pos2(0.0, 40.0), pos2(500.0, 300.0));
+        t.record_shown(Target::Item(0), Rect::from_min_max(pos2(10.0, 20.0), pos2(110.0, 60.0)), shown);
+        t.record_shown(Target::Item(1), Rect::from_min_max(pos2(10.0, 250.0), pos2(110.0, 350.0)), shown);
+        t.record_shown(Target::Item(2), Rect::from_min_max(pos2(10.0, 300.0), pos2(110.0, 400.0)), shown);
+        t.next_frame();
+        assert_eq!(t.centre(Target::Item(0)), Some(pos2(60.0, 50.0)));
+        assert_eq!(t.centre(Target::Item(1)), Some(pos2(60.0, 275.0)));
+        assert_eq!(t.centre(Target::Item(2)), None, "all hidden");
     }
 
     #[test]

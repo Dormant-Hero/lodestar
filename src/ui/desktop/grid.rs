@@ -163,6 +163,8 @@ impl DesktopUi {
             self.page_rows = ((vp.height() / lay.row_h).floor() as usize).max(1);
             let (content, _) = ui.allocate_exact_size(vec2(w, b.total_h), Sense::hover());
             let origin = content.min.to_vec2();
+            // What a bar drawn over the band at the top leaves in view.
+            let seen = ui.clip_rect().with_min_y(ui.clip_rect().min.y + top_inset);
             self.first_shown = None;
             for (bi, rows) in b.visible(vp.min.y, vp.max.y) {
                 let (span, start, len, top) = b.blocks[bi];
@@ -189,7 +191,7 @@ impl DesktopUi {
                             vec2(lay.item_w, lay.cover_h + lay.name_h),
                         )
                         .translate(origin);
-                        self.targets.record(Target::Item(pos), rect);
+                        self.targets.record_shown(Target::Item(pos), rect, seen);
                         self.grid_item(
                             ui,
                             &mut st.images,

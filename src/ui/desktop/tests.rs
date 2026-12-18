@@ -2614,6 +2614,33 @@ fn the_games_are_recorded_for_the_keys_in_every_view() {
     }
 }
 
+/// A game only partly shown is recorded as the part that is shown, so that `hover:item:<n>`
+/// lands on it: never under the status bar, nor in the band left at the top for a bar.
+#[test]
+fn a_game_partly_shown_is_recorded_as_its_shown_part() {
+    use crate::config::DesktopView;
+    use targets::Target;
+    for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
+        let mut cut = false;
+        for (inset, key) in [(0.0, Key::Home), (40.0, Key::End)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut ui, mut st) = inset_library(dir.path(), view, inset);
+            ui.targets.on = true;
+            let shown = press_and_settle(&mut ui, &mut st, key);
+            let games: Vec<egui::Rect> =
+                ui.targets.last.iter().filter(|(t, _)| matches!(t, Target::Item(_))).map(|(_, r)| *r).collect();
+            let top = ui.sizes.topbar.height + inset;
+            let bottom = leftmost(&shown, "40 games").top();
+            let full = games.iter().map(|r| r.height()).fold(0.0, f32::max);
+            cut |= games.iter().any(|r| r.height() < full);
+            for r in &games {
+                assert!(r.top() >= top && r.bottom() <= bottom, "{view:?} {inset}: {r:?} not in {top}..{bottom}");
+            }
+        }
+        assert!(cut, "{view:?}: a game is shown in part");
+    }
+}
+
 /// A scripted run of `keys` (`LODESTAR_DESKTOP_KEYS`) in a 1480 × 900 window, the pointer
 /// events they make fed in as the app's input hook does, until they are all sent.
 fn run_keys(ui: &mut DesktopUi, st: &mut AppState, keys: &str) {
