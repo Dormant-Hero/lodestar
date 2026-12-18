@@ -83,9 +83,10 @@ impl DesktopUi {
                     {
                         self.push(Action::Stop(id));
                     }
-                    // Pause game, once turned on in Settings → Controller.
+                    // Pause game, once turned on in Settings → Controller. A paused game keeps its
+                    // Resume even if the switch was turned off meanwhile.
                     let paused = crate::ui::launching::is_paused(st, id);
-                    if crate::ui::launching::pause_offered(st, id) {
+                    if paused || crate::ui::launching::pause_offered(st, id) {
                         let (label, tip) = if paused {
                             ("Resume", "The game and its play time continue".to_string())
                         } else {
