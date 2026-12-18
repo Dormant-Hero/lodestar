@@ -85,6 +85,7 @@ pub fn map_reply(mgr: &AddonManager, info: &AddonInfo, reply: &Value, ctx: &Scan
         sg.launch = own_launch.or_else(|| mgr.direct_launch(info, &gid, &ctx.addons));
         sg.art = art_from(g, &info.dir).local;
         sg.meta = meta_from(g);
+        crate::addons::metadata::credit(&mut sg.meta, &info.manifest.name);
         sg.playtime_secs = u64_field(g, "playtime_secs");
         sg.last_played = i64_field(g, "last_played").filter(|t| *t > 0);
         sg.size_bytes = u64_field(g, "size_bytes");
