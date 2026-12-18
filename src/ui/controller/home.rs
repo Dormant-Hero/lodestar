@@ -961,6 +961,39 @@ mod tests {
     }
 
     #[test]
+    fn a_game_page_takes_the_song_of_the_category_it_was_opened_from() {
+        use crate::config::SongFor;
+        use crate::media::music::place_song;
+        let (_d, mut st, mut ui) = setup();
+        crate::test_support::write_file(&st.own_music.dir.join("ps2.mp3"), b"x");
+        st.own_music.refresh();
+        st.choose_song(&SongFor::Category("platform:sony_playstation2".into()), Some("ps2.mp3".into()));
+        let settled = |ui: &mut ControllerUi, st: &mut AppState, t: f64| {
+            ui.settle_music_place(st, t);
+            ui.settle_music_place(st, t + super::super::music_place::CATEGORY_SECS + 0.01);
+            let song = place_song(&st.config.controller.place_songs, &st.own_music, &st.music_place);
+            (st.music_place.category.clone(), song.map(|p| st.own_music.name(&p)))
+        };
+        // Charlie, a PS2 game, from Continue Playing: that row's category, so no PS2 song.
+        nav(&mut ui, &mut st, &[Nav::Right, Nav::Right]);
+        assert_eq!(ui.home_game(&st).map(|g| g.id), Some(3));
+        nav(&mut ui, &mut st, &[Nav::Accept]);
+        assert_eq!(ui.screen, Screen::Details);
+        assert_eq!(settled(&mut ui, &mut st, 10.0), (Some("recent".into()), None));
+        // The same game from the PS2 row: the PS2 song.
+        nav(&mut ui, &mut st, &[Nav::Back, Nav::Down, Nav::Accept]);
+        assert_eq!(ui.details.as_ref().map(|d| d.game), Some(3));
+        let ps2 = (Some("platform:sony_playstation2".into()), Some("ps2.mp3".into()));
+        assert_eq!(settled(&mut ui, &mut st, 20.0), ps2);
+        // From the All games list: All's category, not the game's console.
+        let all = ui.all_index().unwrap();
+        ui.enter_collection(&st.library, all, 30.0);
+        ui.game_sel = ui.list_ids.iter().position(|&g| g == 3).unwrap();
+        ui.open_details(&st, 30.0);
+        assert_eq!(settled(&mut ui, &mut st, 30.0), (Some("all".into()), None));
+    }
+
+    #[test]
     fn random_game_from_home_comes_back_home() {
         let (_d, mut st, mut ui) = setup();
         // A one-game grid left behind: Random must not be stuck on it.
