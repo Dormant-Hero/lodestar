@@ -20,6 +20,7 @@
 use super::{Common, Element, TextStyle, ThemeFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt;
 use toml::{Table, Value};
 
 /// A value the loader couldn't read, and why.
@@ -425,13 +426,11 @@ impl Element {
         Ok(t)
     }
 
-    /// Drop the unread values whose keys the creator has edited, in this element and its
-    /// text styles: a key whose field no longer holds the default the loader left in it was
-    /// set on purpose.
+    /// Drop the unread values whose keys the creator has edited, in this element and the
+    /// tables inside it: a key whose field no longer holds the default the loader left in it
+    /// was set on purpose.
     pub fn drop_edited_unread(&mut self) {
-        for style in self.text_styles_mut() {
-            style.drop_edited_unread();
-        }
+        each_inner_table!(self, |_, t: &mut dyn InnerTable| t.drop_edited_unread(), &mut);
         if self.common().unread.is_empty() || matches!(self, Element::Unknown { .. }) {
             return;
         }
@@ -440,18 +439,12 @@ impl Element {
         }
     }
 
-    fn text_styles_mut(&mut self) -> Vec<&mut TextStyle> {
-        match self {
-            Element::Image { fallback_style, .. } => fallback_style.iter_mut().collect(),
-            Element::Text { style, .. }
-            | Element::TextList { style, .. }
-            | Element::DateTime { style, .. }
-            | Element::Rail { style, .. }
-            | Element::HelpBar { style, .. } => vec![style],
-            Element::Carousel { item_text_style, .. } | Element::Grid { item_text_style, .. } => vec![item_text_style],
-            Element::Rows { title_style, item_text_style, .. } => vec![title_style, item_text_style],
-            _ => vec![],
-        }
+    /// The tables inside the element that keep the keys they couldn't read themselves, with
+    /// their places.
+    pub(super) fn inner_tables<'a>(&'a self) -> Vec<(At, &'a Unread)> {
+        let mut out = vec![];
+        each_inner_table!(self, |at, t: &'a dyn InnerTable| out.push((at, t.unread())), &);
+        out
     }
 
     fn without_unread(&self) -> Result<Table, toml::ser::Error> {
@@ -527,7 +520,7 @@ impl ThemeFile {
     /// What couldn't be read outside elements, by the section it is in (`[palette]`,
     /// `[overrides.steam]` …; the file's own top level is `""`). Every lenient value of the
     /// model outside elements has its place here, as it does in `drop_edited_unread` above, and
-    /// every one in an element or its text styles is in `Element::unread_values`: one left out
+    /// every one in an element or the tables inside it is in `Element::unread_values`: one left out
     /// is dropped on edit but never named to the creator (the Check page, and the log line).
     pub fn unread_sections(&self) -> Vec<(String, &Unread)> {
         let mut out = vec![
@@ -554,6 +547,76 @@ impl ThemeFile {
         out
     }
 }
+
+/// A table inside an element that keeps the keys it couldn't read itself, as a section does
+/// (`read_section`): a typo in it costs that key, not the table.
+pub(super) trait InnerTable {
+    fn unread(&self) -> &Unread;
+    fn drop_edited_unread(&mut self);
+}
+
+macro_rules! inner_table {
+    ($($t:ty),*) => {$(
+        impl InnerTable for $t {
+            fn unread(&self) -> &Unread {
+                &self.unread
+            }
+            fn drop_edited_unread(&mut self) {
+                <$t>::drop_edited_unread(self)
+            }
+        }
+    )*};
+}
+inner_table!(TextStyle);
+
+/// Where a table inside an element is: its key (`style`, `transitions.appear`), and for an
+/// entry of a list, its place in the list, counted from 0 (`entries.2`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct At {
+    key: &'static str,
+    entry: Option<usize>,
+}
+
+impl At {
+    fn key(key: &'static str) -> At {
+        At { key, entry: None }
+    }
+}
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self.entry {
+            Some(i) => write!(f, "{}.{i}", self.key),
+            None => f.write_str(self.key),
+        }
+    }
+}
+
+/// Gives `$visit` every table inside the element `$e` that keeps what it couldn't read, with
+/// its place, borrowed with `$($r)+` (`&` or `&mut`): the one list behind both what the notes
+/// name (`inner_tables`) and what an edit drops (`drop_edited_unread`).
+macro_rules! each_inner_table {
+    ($e:expr, $visit:expr, $($r:tt)+) => {{
+        let visit = &mut $visit;
+        match $e {
+            Element::Image { fallback_style: Some(s), .. } => visit(At::key("fallback_style"), s),
+            Element::Text { style, .. }
+            | Element::TextList { style, .. }
+            | Element::DateTime { style, .. }
+            | Element::Rail { style, .. }
+            | Element::HelpBar { style, .. } => visit(At::key("style"), style),
+            Element::Carousel { item_text_style, .. } | Element::Grid { item_text_style, .. } => {
+                visit(At::key("item_text_style"), item_text_style)
+            }
+            Element::Rows { title_style, item_text_style, .. } => {
+                visit(At::key("title_style"), title_style);
+                visit(At::key("item_text_style"), item_text_style);
+            }
+            _ => {}
+        }
+    }};
+}
+use each_inner_table;
 
 /// Every element of `els` and the elements nested in them (stack children, item templates).
 fn each_element_mut(els: &mut [Element], f: &mut dyn FnMut(&mut Element)) {
