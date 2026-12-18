@@ -477,7 +477,12 @@ fn every_kind() -> Vec<Element> {
         },
         Element::Rail {
             common: c(),
-            entries: vec![RailEntry { key: "home".into(), label: "Start".into(), icon: Some("star".into()) }],
+            entries: vec![RailEntry {
+                key: "home".into(),
+                label: "Start".into(),
+                icon: Some("star".into()),
+                unread: Default::default(),
+            }],
             style: text_style(),
             row_height: 3.0,
             current_color: Some(color()),

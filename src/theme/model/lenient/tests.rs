@@ -319,7 +319,7 @@ fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
         ("rect", "transitions = { zzkey = 1 }", "transitions", "transitions.zzkey"),
         ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions.appear.zzkey"),
         ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color"),
-        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries"),
+        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries.0.zzkey"),
     ] {
         let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
         let (mut t, notes) = ThemeFile::load(&src).unwrap();
@@ -416,6 +416,30 @@ fn transitions_are_read_key_by_key_and_so_is_each_of_them() {
     let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
     let want: Table = toml::from_str(src).unwrap();
     assert!(holds(&back["games"]["elements"][0]["transitions"], &want["games"]["elements"][0]["transitions"]));
+}
+
+#[test]
+fn a_rail_entry_is_read_key_by_key_and_never_without_its_key() {
+    let src = "[[games.elements]]\ntype = \"rail\"\nid = \"r\"\nentries = [\n\
+               { key = \"home\" },\n\
+               { key = \"all\", label = \"Everything\", icon = \"star\", zzkey = 1, colour = \"#fff\" },\n]\n\
+               [[games.elements]]\ntype = \"rail\"\nid = \"s\"\n\
+               entries = [{ key = \"home\" }, { label = \"No key\", zzkey = 1 }]\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] r.entries.1.colour", "[games] r.entries.1.zzkey", "[games] s.entries"]);
+    let Element::Rail { entries, .. } = &t.games.elements[0] else { panic!() };
+    assert_eq!((entries[1].key.as_str(), entries[1].label(), entries[1].icon()), ("all", "Everything", "star"));
+    let Element::Rail { entries, .. } = &t.games.elements[1] else { panic!() };
+    assert!(entries.is_empty(), "an entry without its key leaves the whole list unread");
+
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    for i in 0..2 {
+        assert_eq!(back["games"]["elements"][i]["entries"], want["games"]["elements"][i]["entries"]);
+    }
 }
 
 #[test]

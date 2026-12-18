@@ -3,7 +3,7 @@
 
 use super::{
     Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Ref, Shadow, Sides,
-    StackAlign, TextStyle, Tile, is_false, is_zero, is_zero_u32,
+    StackAlign, TextStyle, Tile, Unread, is_false, is_zero, is_zero_u32,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -511,9 +511,10 @@ fn default_row_title() -> String {
     "{collection.name}".into()
 }
 
-/// One section of a `rail`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// One section of a `rail`, read key by key (lenient.rs), always with its `key`: an entry
+/// without one it can read leaves the rail's `entries` unread as a whole.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct RailEntry {
     /// What it opens: "home", "all", "platforms", "sources", "collections", "filters",
     /// "search", "menu".
@@ -525,7 +526,10 @@ pub struct RailEntry {
     /// "menu", "star", "clock") or an image path (theme-relative). None = the key's icon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+super::lenient_section!(RailEntry, fixed["key"]);
 
 impl RailEntry {
     pub const KEYS: [&'static str; 8] =
@@ -533,7 +537,7 @@ impl RailEntry {
 
     /// The default rail: every section that browses the library.
     pub fn defaults() -> Vec<RailEntry> {
-        Self::KEYS[..6].iter().map(|k| RailEntry { key: (*k).into(), label: String::new(), icon: None }).collect()
+        Self::KEYS[..6].iter().map(|k| RailEntry { key: (*k).into(), ..RailEntry::default() }).collect()
     }
 
     pub fn label(&self) -> &str {
