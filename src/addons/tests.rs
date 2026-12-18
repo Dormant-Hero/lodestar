@@ -1206,6 +1206,11 @@ fn contract_2_reply_fields() {
     let mut m = metadata::meta_from(&serde_json::json!({"time_to_beat": {"main": 2}}));
     metadata::credit(&mut m, "My Add-on");
     assert_eq!(m.time_to_beat.unwrap().source.as_deref(), Some("My Add-on"));
+    // IGDB's credit (and its link) is only Lodestar's own lookup's: an add-on gets "add-on".
+    let mut m = metadata::meta_from(&serde_json::json!({"time_to_beat": {"main": 2, "source": "igdb"}}));
+    assert_eq!(m.time_to_beat.as_ref().unwrap().source, None);
+    metadata::credit(&mut m, " IGDB ");
+    assert_eq!(m.time_to_beat.unwrap().source, None);
     // A contract 1 reply: nothing new is set.
     let m = metadata::meta_from(&serde_json::json!({"description": "x"}));
     assert!(m.tags.is_empty() && m.store_url.is_none() && m.links.is_empty() && m.extra.is_empty());

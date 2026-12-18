@@ -105,14 +105,20 @@ fn time_to_beat(v: &Value) -> Option<crate::model::TimeToBeat> {
         (h.is_finite() && h > 0.0).then(|| (h * 3600.0).round().min(u64::MAX as f64) as u64)
     };
     let mut out = crate::model::TimeToBeat::checked(secs("main"), secs("extra"), secs("complete"))?;
-    out.source = str_field(t, "source", 40).filter(|s| !s.chars().any(char::is_control));
+    out.source = str_field(t, "source", 40).filter(|s| creditable(s));
     Some(out)
+}
+
+/// A source an add-on's time to beat may be credited to: plain text, and never IGDB (whose
+/// credit links to the game's IGDB page: only Lodestar's own IGDB lookup earns it).
+fn creditable(s: &str) -> bool {
+    !s.is_empty() && !s.chars().any(char::is_control) && !s.eq_ignore_ascii_case("igdb")
 }
 
 /// Credit an add-on's time to beat that names no source to the add-on itself.
 pub fn credit(meta: &mut Metadata, addon_name: &str) {
     if let Some(t) = meta.time_to_beat.as_mut().filter(|t| t.source.is_none()) {
-        t.source = Some(super::run::clip(addon_name.trim(), 40)).filter(|s| !s.is_empty());
+        t.source = Some(super::run::clip(addon_name.trim(), 40)).filter(|s| creditable(s));
     }
 }
 
