@@ -30,10 +30,16 @@ impl Frozen {
     }
 
     /// Start the watchdog for what is stopped now (see the module docs). Lodestar keeps the
-    /// write end of its stdin; nothing is ever written to it.
-    pub fn watch(&mut self) {
+    /// write end of its stdin; nothing is ever written to it. False when it couldn't start: the
+    /// pause is then called off (no pause without the watchdog).
+    pub fn watch(&mut self) -> bool {
+        self.watch_with(SHELL)
+    }
+
+    fn watch_with(&mut self, shell: &str) -> bool {
         self.end_watchdog();
-        self.watchdog = spawn_watchdog(&watchdog_script(&self.groups, &self.pids));
+        self.watchdog = spawn_watchdog(shell, &watchdog_script(&self.groups, &self.pids));
+        self.watchdog.is_some()
     }
 
     /// The pause is over (continued by Lodestar itself): the watchdog goes without signalling.
@@ -88,9 +94,12 @@ pub(super) fn watchdog_script(groups: &BTreeSet<i32>, pids: &BTreeSet<(i32, u64)
     s
 }
 
-fn spawn_watchdog(script: &str) -> Option<Child> {
+/// The watchdog's shell.
+const SHELL: &str = "/bin/sh";
+
+fn spawn_watchdog(shell: &str, script: &str) -> Option<Child> {
     use std::os::unix::process::CommandExt;
-    let mut cmd = Command::new("/bin/sh");
+    let mut cmd = Command::new(shell);
     cmd.args(["-c", script])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -173,6 +182,8 @@ pub enum PauseError {
     NothingFound,
     /// The launch monitor didn't answer in time.
     NoAnswer,
+    /// The watchdog couldn't start, so the pause was called off.
+    NoWatchdog,
 }
 
 impl std::fmt::Display for PauseError {
@@ -183,6 +194,10 @@ impl std::fmt::Display for PauseError {
             PauseError::Closing => "The game is closing.",
             PauseError::NothingFound => "Lodestar couldn't find the game's processes to pause.",
             PauseError::NoAnswer => "Lodestar didn't get an answer in time. Try again.",
+            PauseError::NoWatchdog => {
+                "Lodestar couldn't start the helper that makes sure a paused game always continues, so the game \
+                 keeps running."
+            }
         })
     }
 }
@@ -269,6 +284,16 @@ mod tests {
         assert_ne!(wait_state(pid, |s| s != Some('T')), Some('T'));
         let _ = game.kill();
         let _ = game.wait();
+    }
+
+    #[test]
+    fn no_watchdog_is_reported_so_the_pause_can_be_called_off() {
+        let mut f = Frozen::new(Instant::now());
+        f.pids.insert((999_999, 0));
+        assert!(!f.watch_with("/nonexistent/sh"));
+        assert_eq!(f.watchdog_pid(), None);
+        assert!(f.watch());
+        f.end_watchdog();
     }
 
     #[test]

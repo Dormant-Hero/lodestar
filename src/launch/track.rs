@@ -822,7 +822,15 @@ fn pause_entry(e: &mut Entry) -> Result<(), PauseError> {
     if f.pids.is_empty() {
         return Err(PauseError::NothingFound);
     }
-    f.watch();
+    if !f.watch() {
+        // No pause without the watchdog: what was stopped continues, and no time was paused.
+        let total = e.paused_total;
+        e.paused = Some(f);
+        resume_entry(e);
+        e.paused_total = total;
+        log::warn!("not pausing game {}: the watchdog couldn't start", e.id);
+        return Err(PauseError::NoWatchdog);
+    }
     log::info!(
         "paused game {} (groups {:?}, pids {:?})",
         e.id,
