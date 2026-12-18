@@ -1,14 +1,14 @@
-//! Settings → Save backups: the switch (off until the player turns it on), when to back up, the backup folder, how long backups are kept, how much space they may use, what they use and "Back up all games
-//! now"; every game's backups (the newest ten, then "Show all"), each with what it holds and
-//! Restore…; games with cloud saves, the limit per game, the save-location list and its
-//! credit under Advanced.
+//! Settings → Save backups: the switch (off until the player turns it on), backing up after
+//! playing, the backup folder, how much space they may use, what they use and "Back up all games
+//! now"; keep-N, the limit per game, the save-location list and its credit under Advanced.
 
 use super::*;
-use crate::saves::rules::{Keep, When};
 use crate::saves::{short_path, size_label};
 use crate::ui::desktop::add::{Pick, PickKind};
 use crate::ui::desktop::emulation_ui::{card, empty_row, plural, row, row_separator, tone};
 
+/// Choices for "Keep the last … backups per game" (0 = no limit).
+const KEEP_CHOICES: [u64; 5] = [3, 5, 10, 20, 0];
 /// Choices for the limit per game and in total, in MB.
 const GAME_LIMITS_MB: [u64; 5] = [512, 1024, 2048, 5 * 1024, 10 * 1024];
 const TOTAL_LIMITS_MB: [u64; 5] = [5 * 1024, 10 * 1024, 20 * 1024, 50 * 1024, 100 * 1024];
@@ -22,19 +22,7 @@ pub(crate) struct SavesPage {
     pick: Option<Pick>,
     /// Testing hook (`settings-save-backups-advanced`): open the Advanced fold once.
     pub(crate) open_advanced: bool,
-    /// "Show backups" was clicked: Settings closes and the Save backups page opens.
-    pub(crate) show: bool,
-    /// The list of backups: its search, "Show all", the games and backups open in it.
-    search: String,
-    all: bool,
-    open_games: std::collections::HashSet<String>,
-    open_backups: std::collections::HashSet<std::path::PathBuf>,
-    /// Restore… or Restore latest was clicked: Settings closes and the game's Save backups asks.
-    pub(crate) restore: Option<(crate::model::GameId, Option<std::path::PathBuf>)>,
 }
-
-/// Games listed before "Show all".
-const LISTED: usize = 10;
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     let p = &mut d.saves;
@@ -52,19 +40,11 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         );
         if c.enabled {
             row_separator(ui, pal);
-            let when = c.when();
-            choice_row(ui, pal, "When to back up", &when.says(), |ui| {
-                if let Some(w) = pick_combo(ui, "ls_saves_when", when, &When::CHOICES, When::label) {
-                    c.set_when(w);
-                    ch = true;
-                }
-            });
-            row_separator(ui, pal);
             ch |= switch_row(
                 ui,
-                "Mark games that are backed up",
-                "A floppy disk with a tick beside the game's name, and on its page.",
-                &mut c.show_mark,
+                "Back up saves after playing",
+                "A game's saves are backed up when it closes.",
+                &mut c.after_play,
                 pal,
             );
         }
@@ -80,12 +60,10 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     if !p.counted {
         p.counted = true;
         st.count_saves();
-        st.count_cloud_games();
     }
     ch |= poll_pick(st, p);
     ui.add_space(14.0);
     ch |= folder_and_totals(ui, st, p, pal);
-    backups_list(ui, st, p, pal);
     ui.add_space(10.0);
     let mut fold = egui::CollapsingHeader::new(RichText::new("Advanced").strong().color(pal.text))
         .id_salt("ls_saves_advanced")
@@ -102,9 +80,6 @@ fn poll_pick(st: &mut AppState, p: &mut SavesPage) -> bool {
     let Some(picked) = p.pick.as_ref().and_then(Pick::poll) else { return false };
     p.pick = None;
     let Some(dir) = picked.into_iter().next() else { return false };
-    if !st.keepable(&dir) {
-        return false;
-    }
     let c = &mut st.config.save_backups;
     c.folder = (dir != crate::saves::default_folder(&st.paths)).then_some(dir);
     st.count_saves();
@@ -117,7 +92,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     let mut ch = false;
     let folder = st.config.save_backups.folder(&st.paths);
     let shown = short_path(&folder, &st.paths.home);
-    let (mut open, mut change, mut all, mut show) = (false, false, false, false);
+    let (mut open, mut change, mut all) = (false, false, false);
     let picking = p.pick.is_some();
     let (uses, sub) = uses_line(st);
     let progress = st.saves.progress.clone();
@@ -133,14 +108,6 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
             open = ui.button("Open").clicked();
         });
         row_separator(ui, pal);
-        let keep = st.config.save_backups.keep_rule();
-        choice_row(ui, pal, "How long to keep backups", &keep.says(), |ui| {
-            if let Some(k) = pick_combo(ui, "ls_saves_keep", keep, &Keep::CHOICES, Keep::label) {
-                st.config.save_backups.set_keep_rule(k);
-                ch = true;
-            }
-        });
-        row_separator(ui, pal);
         let total = st.config.save_backups.total_limit_mb;
         let mut picked = None;
         row(ui, pal, "Space for backups", &[("The oldest go first when it's full".into(), pal.dim)], |ui| {
@@ -153,7 +120,6 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         row_separator(ui, pal);
         row(ui, pal, &uses, &[(sub, pal.dim)], |ui| {
             all = ui.add_enabled(progress.is_none(), egui::Button::new("Back up all saves now")).clicked();
-            show = ui.button("Show backups").on_hover_text("Every game's backups: what each holds, restore").clicked();
         });
         if let Some((done, of, name)) = &progress {
             row_separator(ui, pal);
@@ -175,139 +141,8 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     if all {
         st.back_up_all_saves();
     }
-    if show {
-        p.show = true;
-    }
     if change {
         p.pick = Some(Pick::start(ui.ctx(), PickKind::Folder, "Choose where save backups go", Some(folder)));
-    }
-    ch
-}
-
-/// Every game's backups, newest first, with search: the newest ten, then "Show all". A game opens
-/// to its backups (what each holds, Restore…), and has Restore latest. The Save backups page's list.
-fn backups_list(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pal) {
-    use crate::saves::store::day_label;
-    use crate::ui::desktop::backups::{BackupClick, backup_list};
-    let games = st.backed_up_games();
-    if games.is_empty() {
-        return;
-    }
-    ui.add_space(14.0);
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Your backups").strong().color(pal.text));
-        ui.add_space(8.0);
-        ui.add(
-            egui::TextEdit::singleline(&mut p.search)
-                .hint_text("Search")
-                .desired_width(200.0)
-                .id_salt("ls_saves_settings_search"),
-        );
-    });
-    ui.add_space(4.0);
-    let q = p.search.trim().to_lowercase();
-    let shown: Vec<&crate::saves_app::BackedUp> =
-        games.iter().filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q)).collect();
-    if shown.is_empty() {
-        card(ui, pal, |ui| empty_row(ui, "No game with backups matches.", false, pal));
-        return;
-    }
-    let busy = st.saves.progress.is_some()
-        || st.saves.restoring.is_some()
-        || st.saves.batch.as_ref().is_some_and(|b| !b.queue.is_empty());
-    let blocked = busy || !st.launcher.active_games().is_empty();
-    let limit = if p.all || !q.is_empty() { usize::MAX } else { LISTED };
-    for e in shown.iter().take(limit) {
-        let open = p.open_games.contains(&e.key);
-        for b in e.backups.iter().filter(|b| open && p.open_backups.contains(&b.path)) {
-            st.backup_contents(&b.path);
-        }
-        let mut sub = format!(
-            "{} · {} · {}",
-            day_label(e.newest),
-            plural(e.backups.len(), "backup", "backups"),
-            size_label(e.bytes)
-        );
-        if e.id.is_none() {
-            sub.push_str(" · not in your library");
-        }
-        let (mut toggle, mut latest) = (false, false);
-        card(ui, pal, |ui| {
-            row(ui, pal, &e.name, &[(sub, pal.dim)], |ui| {
-                toggle = ui.button(if open { "Hide" } else { "Backups" }).clicked();
-                if e.id.is_some() && e.latest().is_some() {
-                    latest = ui
-                        .add_enabled(!blocked, egui::Button::new("Restore latest"))
-                        .on_hover_text("Restore its newest backup (asks first)")
-                        .on_disabled_hover_text("Not while a game runs, or another backup or restore")
-                        .clicked();
-                }
-            });
-        });
-        if toggle && !p.open_games.remove(&e.key) {
-            p.open_games.insert(e.key.clone());
-        }
-        if latest && let Some(id) = e.id {
-            p.restore = Some((id, None));
-        }
-        if open {
-            ui.indent(("ls_saves_settings_game", &e.key), |ui| {
-                ui.add_space(4.0);
-                let shown = |_: usize, b: &crate::saves::store::Backup| p.open_backups.contains(&b.path);
-                match backup_list(
-                    ui,
-                    &st.saves.contents,
-                    &st.paths.home,
-                    &e.backups,
-                    shown,
-                    e.id.is_some(),
-                    blocked,
-                    pal,
-                ) {
-                    Some(BackupClick::Contents(path, show)) => {
-                        if show {
-                            p.open_backups.insert(path);
-                        } else {
-                            p.open_backups.remove(&path);
-                        }
-                    }
-                    Some(BackupClick::Restore(b)) => {
-                        if let Some(id) = e.id {
-                            p.restore = Some((id, Some(b.path)));
-                        }
-                    }
-                    None => {}
-                }
-            });
-        }
-        ui.add_space(4.0);
-    }
-    if shown.len() > limit && ui.button(format!("Show all {}", shown.len())).clicked() {
-        p.all = true;
-    }
-}
-
-/// "Also back up games whose saves are kept in the cloud": a box per source.
-fn cloud_sources(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
-    let mut ch = false;
-    ui.label(RichText::new(crate::saves::CLOUD_HEADING).color(pal.text));
-    hint_text(ui, crate::saves::CLOUD_HELP, pal);
-    ui.add_space(2.0);
-    let counts = st.saves.cloud_counts.as_deref();
-    let choices = crate::saves::cloud_choices(&st.config.save_backups, counts);
-    let c = &mut st.config.save_backups;
-    let backed = c.cloud_backed();
-    for (s, n) in choices.iter().copied() {
-        let mut on = backed.contains(&s);
-        if ui.checkbox(&mut on, s.label(n)).changed() {
-            c.set_cloud(s, on);
-            ch = true;
-        }
-    }
-    if counts.is_none() {
-        hint_text(ui, crate::saves::CLOUD_COUNTING, pal);
-    } else if choices.is_empty() {
-        hint_text(ui, crate::saves::CLOUD_NONE, pal);
     }
     ch
 }
@@ -328,12 +163,18 @@ fn uses_line(st: &AppState) -> (String, String) {
     (format!("Backups use {}", size_label(t.bytes)), sub)
 }
 
-/// Advanced: games with cloud saves, the limits, the save-location list and where it comes from.
+/// Advanced: the limits, the save-location list and where it comes from.
 fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
-    let mut ch = cloud_sources(ui, st, pal);
+    let mut ch = false;
     let c = &mut st.config.save_backups;
-    ui.add_space(8.0);
     egui::Grid::new("ls_saves_limits").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+        ui.label("Keep the last");
+        let keep = (c.keep > 0).then_some(u64::from(c.keep));
+        if let Some(v) = limit_combo(ui, "ls_saves_keep", keep, &KEEP_CHOICES, keep_label) {
+            c.keep = v.and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+            ch = true;
+        }
+        ui.end_row();
         ui.label("Limit per game");
         if let Some(v) = limit_combo(ui, "ls_saves_game", c.game_limit_mb, &GAME_LIMITS_MB, mb_label) {
             c.game_limit_mb = v;
@@ -344,7 +185,7 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     hint_text(
         ui,
         "Over a limit, the oldest backups go first. Each game's newest backup, and the backups made before a \
-         restore, are always kept. This page notes the latest removal until Lodestar closes.",
+         restore, are always kept, and you're told whenever one is removed.",
         pal,
     );
     ui.add_space(8.0);
@@ -383,37 +224,6 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     ch
 }
 
-/// A [`row`] with a drop-down, and under both what the choice in use does, in full (a row's own
-/// sub-line is cut to the room beside the drop-down).
-fn choice_row(ui: &mut Ui, pal: &Pal, title: &str, says: &str, right: impl FnOnce(&mut Ui)) {
-    row(ui, pal, title, &[], right);
-    egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(says).size(11.5).color(pal.dim)).wrap());
-    });
-}
-
-/// A drop-down of `choices` (one set by hand that isn't among them is listed first). Returns the
-/// new one when it was picked.
-pub(crate) fn pick_combo<T: Copy + PartialEq>(
-    ui: &mut Ui,
-    id: &str,
-    cur: T,
-    choices: &[T],
-    label: impl Fn(T) -> String,
-) -> Option<T> {
-    let mut picked = None;
-    egui::ComboBox::from_id_salt(id).width(230.0).height(340.0).selected_text(label(cur)).show_ui(ui, |ui| {
-        let other = (!choices.contains(&cur)).then_some(cur);
-        for v in other.into_iter().chain(choices.iter().copied()) {
-            if ui.selectable_label(v == cur, label(v)).clicked() && v != cur {
-                picked = Some(v);
-            }
-        }
-    });
-    picked
-}
-
 /// A drop-down of `choices` plus "No limit" (0 in `choices`, or None). Returns the new value
 /// when one was picked. A value set by hand that isn't a choice is listed too.
 fn limit_combo(
@@ -438,6 +248,10 @@ fn limit_combo(
         }
     });
     picked
+}
+
+fn keep_label(n: u64) -> String {
+    format!("{n} backups per game")
 }
 
 /// "512 MB", "2 GB".

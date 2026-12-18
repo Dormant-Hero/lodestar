@@ -1,14 +1,12 @@
 //! Thin top bar: app menu, view switcher, cover size, filters, sort, search, panel toggles.
 
-use super::targets::Target;
 use super::{Action, DesktopUi, settings::Tab};
 use crate::app::{AppState, Mode};
 use crate::config::{DesktopConfig, DesktopView, GroupBy, QuickPreset, SortBy, TopBarChoice, TopBarItem};
 use crate::ui::widgets::{Icon, icon_button, paint_icon, readable_on};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Ui, vec2};
 
-/// The bar's height, and the size of the items on it.
-pub(super) const BAR_H: f32 = 28.0;
+const BAR_H: f32 = 28.0;
 
 /// The search box's width for the room left in the bar: up to 280 px, and None (a search button
 /// that opens the box below it) when less than 90 px is left, so the box never spills over the
@@ -31,62 +29,54 @@ const VIEWS: [(DesktopView, Icon, &str); 3] = [
 
 impl DesktopUi {
     pub(super) fn top_bar(&mut self, ui: &mut Ui, st: &mut AppState) {
-        let f = self.sizes.topbar;
-        ui.set_height(f.height);
+        ui.set_height(BAR_H);
         // The whole bar, its margins too: a right-click anywhere on it, on a control as well,
         // offers "Customise top bar…".
-        let bar = ui.max_rect().expand2(f.margin.left_top());
+        let bar = ui.max_rect().expand2(vec2(8.0, 6.0));
         // Hover only: it takes no click or keyboard focus from anything.
         let bg = ui.interact(bar, egui::Id::unique("ls_topbar_bg"), Sense::hover());
         ui.horizontal_centered(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             let fit = BarFit::for_width(ui.available_width());
             let tb = st.config.desktop.topbar.clone();
-            let menu = self.app_menu(ui, st);
-            self.targets.record(Target::Feature("menu"), menu.rect);
+            self.app_menu(ui, st);
+            if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Q)) {
+                st.quit();
+            }
             ui.add_space(4.0);
             if fit.wordmark && tb.shows(TopBarItem::Name) {
-                let name = self.wordmark(ui);
-                self.targets.record(Target::Feature("name"), name.rect);
+                ui.label(
+                    RichText::new("LODESTAR")
+                        .family(self.fonts.title.clone())
+                        .size(13.0)
+                        .strong()
+                        .color(self.pal.text)
+                        .extra_letter_spacing(1.5),
+                );
                 ui.add_space(10.0);
             }
-            // The view this frame started with.
-            let view = st.config.desktop.view;
-            if tb.shows(TopBarItem::Views) {
-                let buttons = self.view_buttons(ui, &mut st.config.desktop, fit);
-                let views = buttons.iter().fold(buttons[0].rect, |all, b| all.union(b.rect));
-                self.targets.record(Target::Feature("views"), views);
-                for (b, action) in buttons.iter().zip(["view:details", "view:grid", "view:list"]) {
-                    self.targets.record(Target::Action(action), b.rect);
-                }
-            }
-            if view == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
-                ui.add_space(10.0);
-                let zoom = self.cover_size(ui, &mut st.config.desktop);
-                self.targets.record(Target::Feature("zoom"), zoom.rect);
-            }
+            let view = self.view_switcher(ui, st, fit, &tb);
 
             // ---- right side, from the right edge
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let d = &mut st.config.desktop;
-                if view != DesktopView::Details && tb.shows(TopBarItem::Details) {
-                    let panel = self.details_panel_button(ui, d);
-                    self.targets.record(Target::Feature("panel_toggle"), panel.rect);
+                if view != DesktopView::Details
+                    && tb.shows(TopBarItem::Details)
+                    && icon_button(ui, Icon::Panel, d.show_details_panel, BAR_H, "Show or hide the details panel")
+                        .clicked()
+                {
+                    d.show_details_panel = !d.show_details_panel;
+                    self.mark_config_dirty();
                 }
-                if tb.shows(TopBarItem::Sidebar) {
-                    let sidebar = self.sidebar_button(ui, d);
-                    self.targets.record(Target::Feature("explorer_toggle"), sidebar.rect);
+                if tb.shows(TopBarItem::Sidebar)
+                    && icon_button(ui, Icon::Sidebar, d.show_sidebar, BAR_H, "Show or hide the sidebar").clicked()
+                {
+                    d.show_sidebar = !d.show_sidebar;
+                    self.mark_config_dirty();
                 }
                 ui.add_space(4.0);
-                if tb.shows(TopBarItem::Reverse) {
-                    let reverse = self.reverse_button(ui, d);
-                    self.targets.record(Target::Feature("reverse"), reverse.rect);
-                }
-                if tb.shows(TopBarItem::Sort) {
-                    let sort = self.sort_combo(ui, d, fit);
-                    self.targets.record(Target::Feature("sort"), sort.rect);
-                }
+                self.sort_controls(ui, d, fit, &tb);
                 // Group by (every view; shown anyway while grouping).
                 let group_w = (tb.shows(TopBarItem::Group) && (fit.group || d.group_by != GroupBy::None))
                     .then(|| group_combo_width(fit));
@@ -96,18 +86,14 @@ impl DesktopUi {
                 let buttons = usize::from(dice) + usize::from(more.any());
                 if extras_fit(ui.available_width(), group_w, preset_w, buttons) {
                     if group_w.is_some() {
-                        let group = self.group_by_combo(ui, d, fit);
-                        self.targets.record(Target::Feature("group"), group.rect);
+                        self.group_by_combo(ui, d, fit);
                     }
-                    if dice {
-                        let random = self.random_button(ui);
-                        self.targets.record(Target::Feature("random"), random.rect);
+                    if dice && icon_button(ui, Icon::Dice, false, BAR_H, "Random game (Ctrl+R)").clicked() {
+                        self.push(Action::RandomGame);
                     }
                     ui.add_space(4.0);
-                    if tb.shows(TopBarItem::Show)
-                        && let Some(show) = self.quick_presets(ui, d, fit)
-                    {
-                        self.targets.record(Target::Feature("show"), show.rect);
+                    if tb.shows(TopBarItem::Show) {
+                        self.quick_presets(ui, d, fit);
                     }
                 } else {
                     // A bar too short for them (a small window at a large UI scale): in a menu
@@ -115,14 +101,12 @@ impl DesktopUi {
                     more.too_short();
                 }
                 if more.any() {
-                    let more = self.more_menu(ui, d, more);
-                    self.targets.record(Target::Feature("more"), more.rect);
+                    self.more_menu(ui, d, more);
                 }
                 ui.add_space(4.0);
                 // Taken off the bar: back while a search is on or being typed (Ctrl+F).
                 if tb.shows(TopBarItem::Search) || self.search_in_use(ui) {
-                    let search = self.search_box(ui);
-                    self.targets.record(Target::Feature("search"), search.rect);
+                    self.search_box(ui);
                 }
             });
         });
@@ -148,7 +132,7 @@ impl DesktopUi {
     }
 
     /// The ☰ app menu (Insert opens it with its Add game submenu).
-    fn app_menu(&mut self, ui: &mut Ui, st: &mut AppState) -> Response {
+    fn app_menu(&mut self, ui: &mut Ui, st: &mut AppState) {
         let menu_resp = icon_button(ui, Icon::Menu, false, BAR_H, "Menu");
         if self.debug_menu.as_deref() == Some("appmenu") {
             self.debug_menu = None;
@@ -198,23 +182,6 @@ impl DesktopUi {
             if ui.button("Statistics").on_hover_text("Play time, completion, sources and more").clicked() {
                 self.push(Action::Statistics);
             }
-            // Once switched on (Settings → Save backups), as in controller mode.
-            if st.config.save_backups.enabled
-                && ui
-                    .button("Save backups")
-                    .on_hover_text("Every game's backups: see what each holds, restore")
-                    .clicked()
-            {
-                self.push(Action::BackupsPage);
-            }
-            if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements)
-                && ui
-                    .button("Gamer card")
-                    .on_hover_text("Your level and tiers from the achievements you earned")
-                    .clicked()
-            {
-                self.push(Action::GamerCard);
-            }
             ui.separator();
             if ui.button("Settings…").clicked() {
                 self.push(Action::Settings(Tab::General));
@@ -238,19 +205,6 @@ impl DesktopUi {
                 st.quit();
             }
         });
-        menu_resp
-    }
-
-    /// The LODESTAR wordmark.
-    fn wordmark(&self, ui: &mut Ui) -> Response {
-        ui.label(
-            RichText::new("LODESTAR")
-                .family(self.fonts.title.clone())
-                .size(13.0)
-                .strong()
-                .color(self.pal.text)
-                .extra_letter_spacing(1.5),
-        )
     }
 
     /// App menu → Add game ▸.
@@ -289,56 +243,28 @@ impl DesktopUi {
         }
     }
 
-    /// Details / Grid / List, in the order of `VIEWS`.
-    fn view_buttons(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) -> [Response; 3] {
-        let cur = d.view;
-        VIEWS.map(|(v, icon, label)| {
-            let r = seg_button(ui, icon, label, fit.view_labels, cur == v, &self.pal);
-            if r.clicked() && cur != v {
-                self.set_view(d, v);
+    /// Details / Grid / List, and the cover size slider in the grid. Returns the view this
+    /// frame started with.
+    fn view_switcher(&mut self, ui: &mut Ui, st: &mut AppState, fit: BarFit, tb: &TopBarChoice) -> DesktopView {
+        let cur = st.config.desktop.view;
+        for (v, icon, label) in VIEWS.into_iter().filter(|_| tb.shows(TopBarItem::Views)) {
+            if seg_button(ui, icon, label, fit.view_labels, cur == v, &self.pal).clicked() && cur != v {
+                self.set_view(&mut st.config.desktop, v);
             }
-            r
-        })
-    }
-
-    /// The cover size slider (the grid).
-    fn cover_size(&mut self, ui: &mut Ui, d: &mut DesktopConfig) -> Response {
-        let mut w = d.cover_width;
-        let r = ui
-            .add(egui::Slider::new(&mut w, 100.0..=320.0).show_value(false).trailing_fill(true))
-            .on_hover_text("Cover size (Ctrl + mouse wheel over the covers)");
-        if r.changed() {
-            d.cover_width = w;
-            self.scroll_to_sel = true;
-            self.mark_config_dirty();
         }
-        r
-    }
-
-    fn details_panel_button(&mut self, ui: &mut Ui, d: &mut DesktopConfig) -> Response {
-        let r = icon_button(ui, Icon::Panel, d.show_details_panel, BAR_H, "Show or hide the details panel");
-        if r.clicked() {
-            d.show_details_panel = !d.show_details_panel;
-            self.mark_config_dirty();
+        if cur == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
+            ui.add_space(10.0);
+            let mut w = st.config.desktop.cover_width;
+            let r = ui
+                .add(egui::Slider::new(&mut w, 100.0..=320.0).show_value(false).trailing_fill(true))
+                .on_hover_text("Cover size (Ctrl + mouse wheel over the covers)");
+            if r.changed() {
+                st.config.desktop.cover_width = w;
+                self.scroll_to_sel = true;
+                self.mark_config_dirty();
+            }
         }
-        r
-    }
-
-    fn sidebar_button(&mut self, ui: &mut Ui, d: &mut DesktopConfig) -> Response {
-        let r = icon_button(ui, Icon::Sidebar, d.show_sidebar, BAR_H, "Show or hide the sidebar");
-        if r.clicked() {
-            d.show_sidebar = !d.show_sidebar;
-            self.mark_config_dirty();
-        }
-        r
-    }
-
-    fn random_button(&mut self, ui: &mut Ui) -> Response {
-        let r = icon_button(ui, Icon::Dice, false, BAR_H, "Random game (Ctrl+R)");
-        if r.clicked() {
-            self.push(Action::RandomGame);
-        }
-        r
+        cur
     }
 
     fn set_view(&mut self, d: &mut DesktopConfig, v: DesktopView) {
@@ -347,31 +273,29 @@ impl DesktopUi {
         self.mark_config_dirty();
     }
 
-    /// The sort direction button.
-    fn reverse_button(&mut self, ui: &mut Ui, d: &mut DesktopConfig) -> Response {
+    /// The sort direction button and the Sort drop-down (each unless taken off the bar).
+    fn sort_controls(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit, tb: &TopBarChoice) {
         // "Normal" order is each field's natural one (A→Z, most recent / most played /
         // newest first), so talk about reversing rather than ascending/descending.
         // "Recently played" always sorts newest first: show that, and lock the controls.
-        let (_, eff_rev, locked) = self.effective_sort(d);
+        let (eff_sort, eff_rev, locked) = self.effective_sort(d);
         let locked_tip = self.sort_lock_tip(d);
         let (icon, tip) = if eff_rev {
             (Icon::SortDesc, "Reversed order — click for the normal order")
         } else {
             (Icon::SortAsc, "Normal order — click to reverse")
         };
-        let r = ui.add_enabled_ui(!locked, |ui| icon_button(ui, icon, false, BAR_H, if locked { "" } else { tip }));
-        let r = r.inner.on_disabled_hover_text(locked_tip);
-        if !locked && r.clicked() {
-            d.sort_descending = !d.sort_descending;
-            self.mark_config_dirty();
+        if tb.shows(TopBarItem::Reverse) {
+            let r = ui.add_enabled_ui(!locked, |ui| icon_button(ui, icon, false, BAR_H, if locked { "" } else { tip }));
+            let r = r.inner.on_disabled_hover_text(locked_tip);
+            if !locked && r.clicked() {
+                d.sort_descending = !d.sort_descending;
+                self.mark_config_dirty();
+            }
         }
-        r
-    }
-
-    /// The Sort drop-down.
-    fn sort_combo(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) -> Response {
-        let (eff_sort, _, locked) = self.effective_sort(d);
-        let locked_tip = self.sort_lock_tip(d);
+        if !tb.shows(TopBarItem::Sort) {
+            return;
+        }
         let before = d.sort;
         // Locked: say so on the control itself, not only in its hover text.
         let sort_text = match (fit.sort_prefix, locked) {
@@ -401,10 +325,9 @@ impl DesktopUi {
         if d.sort != before {
             self.mark_config_dirty();
         }
-        combo
     }
 
-    fn group_by_combo(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) -> Response {
+    fn group_by_combo(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) {
         let before = d.group_by;
         let r = egui::ComboBox::from_id_salt("ls_group")
             .selected_text(format!("Group: {}", d.group_by.label()))
@@ -426,30 +349,23 @@ impl DesktopUi {
             self.scroll_to_sel = true;
             self.mark_config_dirty();
         }
-        r
     }
 
     /// The quick presets: chips in a wide bar, else a "Show:" drop-down (always shown while one
-    /// is active, so it never hides itself). None when neither shows.
-    fn quick_presets(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) -> Option<Response> {
+    /// is active, so it never hides itself).
+    fn quick_presets(&mut self, ui: &mut Ui, d: &mut DesktopConfig, fit: BarFit) {
         let cur_preset = d.preset;
         let mut want = cur_preset;
-        let mut shown: Option<Response> = None;
         if fit.preset_chips {
             // Right to left: the last one first.
             for p in QuickPreset::ALL.into_iter().rev() {
                 let mut on = cur_preset == p;
                 let overridden = self.preset_overridden(p).filter(|_| on);
                 let label = if overridden.is_some() { format!("{} (overridden)", p.label()) } else { p.label().into() };
-                let r = chip(ui, &label, &mut on, &self.pal).on_hover_text(overridden.unwrap_or(p.tip()));
-                if r.clicked() {
+                if chip(ui, &label, &mut on, &self.pal).on_hover_text(overridden.unwrap_or(p.tip())).clicked() {
                     // Clicking the active preset again goes back to All.
                     want = if cur_preset == p { QuickPreset::All } else { p };
                 }
-                shown = Some(match shown {
-                    Some(all) => all.union(r),
-                    None => r,
-                });
             }
         } else if let Some(width) = self.preset_combo_width(d, fit) {
             let overridden = self.preset_overridden(cur_preset);
@@ -467,12 +383,10 @@ impl DesktopUi {
                 self.debug_menu = None;
                 egui::Popup::open_id(ui.ctx(), r.id.with("popup"));
             }
-            shown = Some(r);
         }
         if want != cur_preset {
             self.set_preset(d, want);
         }
-        shown
     }
 
     /// The Show: drop-down's width, when it is the drop-down that shows (not the chips of a wide
@@ -493,7 +407,7 @@ impl DesktopUi {
     /// Group by, Show: and Random game on a bar too short for them. Its button is lit while
     /// grouping or a Show: choice is on and that control is in the menu, so a filter never
     /// hides itself.
-    fn more_menu(&mut self, ui: &mut Ui, d: &mut DesktopConfig, more: More) -> Response {
+    fn more_menu(&mut self, ui: &mut Ui, d: &mut DesktopConfig, more: More) {
         let on = (more.group && d.group_by != GroupBy::None) || (more.show && d.preset != QuickPreset::All);
         let btn = icon_button(ui, Icon::More, on, BAR_H, &more.tip());
         let (group_before, preset_before, sort_before, view_before) = (d.group_by, d.preset, d.sort, d.view);
@@ -604,7 +518,6 @@ impl DesktopUi {
             d.show_details_panel = !d.show_details_panel;
             self.mark_config_dirty();
         }
-        btn
     }
 
     pub(super) fn set_preset(&mut self, d: &mut DesktopConfig, p: QuickPreset) {
@@ -613,10 +526,10 @@ impl DesktopUi {
         self.mark_config_dirty();
     }
 
-    /// The search box, or on a short bar a search button that opens it below.
-    fn search_box(&mut self, ui: &mut Ui) -> Response {
+    fn search_box(&mut self, ui: &mut Ui) {
         if let Some(width) = search_width(ui.available_width() - 12.0) {
-            return self.search_field(ui, width).response;
+            self.search_field(ui, width);
+            return;
         }
         let q = self.filter.search.trim();
         let tip = if q.is_empty() { "Search library (Ctrl+F)".to_string() } else { format!("Search: “{q}”") };
@@ -631,25 +544,24 @@ impl DesktopUi {
                 if btn.clicked() {
                     self.focus_search = true;
                 }
-                self.search_field(ui, 260.0).inner
+                self.search_field(ui, 260.0)
             })
             .is_some_and(|r| r.inner);
         // Enter, Down or Esc gave the keyboard back to the games: the box gets out of their way.
         if done {
             egui::Popup::close_id(ui.ctx(), popup);
         }
-        btn
     }
 
-    /// The search box itself, `width` wide. Its inner value is true when the box gave up the
-    /// keyboard this frame (Enter, Esc, Down or Page Down).
-    fn search_field(&mut self, ui: &mut Ui, width: f32) -> egui::InnerResponse<bool> {
+    /// The search box itself, `width` wide. True when the box gave up the keyboard this frame
+    /// (Enter, Esc, Down or Page Down).
+    fn search_field(&mut self, ui: &mut Ui, width: f32) -> bool {
         let mut done = false;
         let pal = self.pal;
         let fill = ui.visuals().text_edit_bg_color();
         let id = search_id();
         let focused = ui.memory(|m| m.has_focus(id));
-        let field = egui::Frame::new()
+        egui::Frame::new()
             .fill(fill)
             .corner_radius(5)
             .stroke(egui::Stroke::new(1.0, if focused { pal.accent } else { pal.border }))
@@ -699,7 +611,7 @@ impl DesktopUi {
                     }
                 });
             });
-        egui::InnerResponse::new(done, field.response)
+        done
     }
 }
 

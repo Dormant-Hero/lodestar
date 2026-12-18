@@ -901,39 +901,6 @@ fn the_library_pass_takes_the_signed_in_accounts_file_over_a_newer_one_of_anothe
     assert_eq!(counts[&APPID], Some((4, 6)));
 }
 
-#[test]
-fn the_card_pass_lists_each_played_games_achievements_with_their_unlock_times() {
-    let fx = Fx::new();
-    fx.schema(&standard_schema()).user(ACCOUNT, &standard_user()).library_json(&library_json(&[("FIRST", 50.0)]));
-    let roots = [fx.root.clone()];
-    let mut memo = bulk::DetailMemo::default();
-    let d = bulk::details(&roots, &[APPID, 999], "english", &mut memo);
-    let g = d.get(&APPID).expect("a played game");
-    let ids: Vec<(&str, Option<i64>)> = g.list.iter().map(|i| (i.id.as_str(), i.unlocked_at)).collect();
-    assert_eq!(
-        ids,
-        [
-            ("FIRST", Some(1_000)),
-            ("SECOND", None),
-            ("SECRET", None),
-            ("SECRET_DONE", Some(3_000)),
-            ("LAST", Some(2_000)),
-            ("OLD", Some(4_000))
-        ],
-        "the page's order and unlocks; the retired bit isn't one"
-    );
-    assert_eq!(g.list[0].icon.as_deref(), Some("firstc0ffee.jpg"));
-    assert_eq!(g.library_json, Some(fx.root.join(format!("userdata/{ACCOUNT}/config/librarycache/{APPID}.json"))));
-    assert!(!d.contains_key(&999));
-    // Unchanged files: the same answer without parsing again.
-    let again = bulk::details(&roots, &[APPID], "english", &mut memo);
-    assert!(Arc::ptr_eq(&again[&APPID], g));
-    // Nothing earned: not on the card.
-    let fx = Fx::new();
-    fx.schema(&standard_schema()).user(ACCOUNT, &user_bytes(&[("1", 0, &[])]));
-    assert!(bulk::details(std::slice::from_ref(&fx.root), &[APPID], "english", &mut Default::default()).is_empty());
-}
-
 /// The library pass against the user's real Steam files (read-only, offline): run with
 /// `cargo test --release real_steam_library_pass -- --ignored --nocapture`. Prints counts and time
 /// only; every count must equal the game page's.

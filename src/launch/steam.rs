@@ -166,19 +166,9 @@ pub fn claim_pids(rec: &SteamStarted, procs: &[Proc]) -> Vec<SteamPid> {
     mains().filter(|p| p.tag.is_none()).map(|p| SteamPid { pid: p.pid, start: p.start }).collect()
 }
 
-/// A Steam game still runs (its reaper `… SteamLaunch AppId=<id> -- …` is alive): its AppId. A
-/// setup step Steam runs for a game isn't one.
+/// A Steam game still runs (its reaper `… SteamLaunch AppId=<id> -- …` is alive): its AppId.
 pub fn other_game(procs: &[Proc]) -> Option<u32> {
-    procs.iter().filter(|p| !p.zombie).find_map(|p| super::track::game_reaper_appid(&p.cmdline))
-}
-
-/// Steam works on a game now: its setup step for it (install scripts) or its shaders
-/// (`fossilize_replay`, for this game or in the background). Closing Steam would break it off.
-pub fn busy(procs: &[Proc]) -> bool {
-    procs.iter().filter(|p| !p.zombie).any(|p| {
-        super::track::setup_reaper_appid(&p.cmdline).is_some()
-            || p.cmdline.first().is_some_and(|a| base_name(a) == "fossilize_replay")
-    })
+    procs.iter().filter(|p| !p.zombie).find_map(|p| super::track::reaper_appid(&p.cmdline))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -273,10 +263,6 @@ pub struct SteamTiming {
     pub quiet: Duration,
     /// Close anyway after this (`-shutdown` lets Steam finish its sync itself).
     pub max_wait: Duration,
-    /// After a launch whose game never started (the player stopped the wait while Steam set the
-    /// game up or processed its shaders), a Steam launch this soon takes over the Steam Lodestar
-    /// started for it, which then closes after that game. Later, it stays open.
-    pub retry: Duration,
 }
 
 impl Default for SteamTiming {
@@ -286,7 +272,6 @@ impl Default for SteamTiming {
             min_wait: Duration::from_secs(3),
             quiet: Duration::from_secs(5),
             max_wait: Duration::from_secs(120),
-            retry: Duration::from_secs(600),
         }
     }
 }
@@ -312,11 +297,6 @@ pub struct IdleWatch {
 impl IdleWatch {
     pub fn new(now: Instant) -> IdleWatch {
         IdleWatch { since: now, last_change: now, last: None }
-    }
-
-    /// Steam is working on something now (a game's setup step, shaders): not idle yet.
-    pub fn busy(&mut self, now: Instant) {
-        self.last_change = now;
     }
 
     pub fn poll(&mut self, now: Instant, t: &SteamTiming, sig: LogSig, pending: &[u32]) -> Idle {
@@ -400,8 +380,6 @@ pub fn shutdown(flatpak: bool) {
         Err(e) => log::warn!("couldn't run {program} -shutdown: {e}"),
     }
 }
-
-pub mod logs;
 
 #[cfg(test)]
 mod tests;

@@ -235,21 +235,10 @@ pub(crate) fn fill_window<R>(
     (r, close)
 }
 
-/// The window icon, rendered again only when the icon in use changes (the same `Arc` until
-/// then, so egui sends it to the window once).
+/// The window icon, rendered once.
 fn icon() -> Option<std::sync::Arc<egui::IconData>> {
-    type Cached = Option<(u64, Option<std::sync::Arc<egui::IconData>>)>;
-    static ICON: parking_lot::Mutex<Cached> = parking_lot::Mutex::new(None);
-    let generation = crate::icon::generation();
-    let mut cached = ICON.lock();
-    match &*cached {
-        Some((g, icon)) if *g == generation => icon.clone(),
-        _ => {
-            let icon = crate::icon::window_icon(&crate::icon::current()).map(std::sync::Arc::new);
-            *cached = Some((generation, icon.clone()));
-            icon
-        }
-    }
+    static ICON: std::sync::OnceLock<Option<std::sync::Arc<egui::IconData>>> = std::sync::OnceLock::new();
+    ICON.get_or_init(|| crate::icon::window_icon().map(std::sync::Arc::new)).clone()
 }
 
 /// Screenshot runs use the windows only when asked (`LODESTAR_OWN_WINDOWS=1`); the main

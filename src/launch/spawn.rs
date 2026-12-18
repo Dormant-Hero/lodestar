@@ -116,24 +116,9 @@ impl SpawnJob {
                 Ok(())
             });
         }
-        // Steam's logs from where they end now, before Steam is asked to start the game: its
-        // first lines (a licence question comes at once) are written right after.
-        let steam_logs = matches!(mode, track::Mode::Steam { .. }).then(track::steam_log_tail);
         let child = scope::spawn(cmd, &scope).with_context(|| format!("couldn't start {}", r.program))?;
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
-        // `lodestar --epic-launch …` says why when it gives up.
-        let helper = r.args.first().is_some_and(|a| a == super::epic::FLAG);
-        let _ = monitor.send(track::Msg::Track {
-            id,
-            child,
-            mode,
-            log: log_path,
-            tag,
-            folder,
-            announced,
-            helper,
-            steam_logs,
-        });
+        let _ = monitor.send(track::Msg::Track { id, child, mode, log: log_path, tag, folder, announced });
         Ok(())
     }
 }

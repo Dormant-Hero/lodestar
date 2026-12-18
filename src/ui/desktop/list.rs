@@ -1,7 +1,6 @@
 //! List view (sortable table) and the compact list used by the Details view. Both virtualised.
 
 use super::grouping::{Blocks, Shown, Span, run_of};
-use super::targets::Target;
 use super::{Action, DesktopUi, Pal, game_menu, multi_menu};
 use crate::app::AppState;
 use crate::config::SortBy;
@@ -9,6 +8,12 @@ use crate::images::{ImageCache, ImgSize};
 use crate::model::{Game, format_last_played, format_playtime};
 use crate::ui::widgets::{Icon, mix, name_tint, paint_contain, paint_cover, paint_icon, star, truncated};
 use egui::{Color32, Rect, Sense, Ui, pos2, vec2};
+
+const ROW_H: f32 = 32.0;
+const COMPACT_ROW_H: f32 = 30.0;
+/// Group header rows (List / Details list).
+const GROUP_H: f32 = 34.0;
+const COMPACT_GROUP_H: f32 = 30.0;
 
 /// Content y range that shows row `p` (with its group header when it is the group's first),
 /// `margin` around it.
@@ -226,9 +231,7 @@ impl DesktopUi {
         rows
     }
 
-    /// The List view. `top_inset`: the column header goes that much lower, so neither the
-    /// header nor the rows are ever under a bar drawn over the top.
-    pub(super) fn list_view(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown, top_inset: f32) {
+    pub(super) fn list_view(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown) {
         let (view, items, spans) = (shown.view, shown.items, shown.spans);
         self.note_input(ui);
         let pal = self.pal;
@@ -239,7 +242,6 @@ impl DesktopUi {
         let cols = columns(full.width(), !counts.is_empty(), sort);
         // Rows start right under the header (no item spacing between them).
         ui.spacing_mut().item_spacing.y = 0.0;
-        ui.add_space(top_inset);
         self.list_header(ui, st, &cols, full.width());
 
         let running = st.running_game();
@@ -247,24 +249,22 @@ impl DesktopUi {
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let (to_top, scroll_to) = self.take_scroll();
         let stripe = self.fills.stripe;
-        let row_h = self.sizes.rows.row_h;
-        let b = Blocks::new(spans, items.len(), 1, row_h, self.sizes.rows.group_h, (0.0, 0.0));
+        let b = Blocks::new(spans, items.len(), 1, ROW_H, GROUP_H, (0.0, 0.0));
         let content_h = b.total_h;
         let range = if to_top {
             Some((0.0, 0.0))
         } else {
-            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, row_h, 0.0))
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, ROW_H, 0.0))
         };
         let area = egui::ScrollArea::vertical().id_salt("ls_list").auto_shrink([false, false]);
         let out = self.list_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
             let (content, _) = ui.allocate_exact_size(vec2(w, content_h), Sense::hover());
-            self.page_rows = ((vp.height() / row_h) as usize).max(1);
+            self.page_rows = ((vp.height() / ROW_H) as usize).max(1);
             let rows = self.visible_rows(ui, st, &b, spans, (vp, content.min, w));
             for (pos, local, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
-                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
-                self.targets.record_shown(Target::Item(pos), rect, ui.clip_rect());
+                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, ROW_H));
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_row", g.id), span.map(|si| spans[si].key.as_str())),
@@ -295,12 +295,10 @@ impl DesktopUi {
                     let cell = Rect::from_x_y_ranges(rect.left() + x0..=rect.left() + x1, rect.y_range());
                     let ach = if c == Col::Achievements { counts.get(&g.id).copied() } else { None };
                     let value = if c == Col::Value { value_text(&st.library, g, sort) } else { String::new() };
-                    let saved =
-                        c == Col::Name && crate::saves_app::mark_of(&st.saves, &st.config.save_backups, g).is_some();
-                    paint_cell(p, &mut st.images, g, (c, &value, saved), cell, &pal, ach);
+                    paint_cell(p, &mut st.images, g, (c, &value), cell, &pal, ach);
                 }
                 if running == Some(g.id) {
-                    p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, row_h)), 0.0, pal.accent);
+                    p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, ROW_H)), 0.0, pal.accent);
                 }
                 self.row_clicks(ui, st, &resp, g, pos, view);
             }
@@ -316,7 +314,7 @@ impl DesktopUi {
     /// shows the direction.
     fn list_header(&mut self, ui: &mut Ui, st: &mut AppState, cols: &Columns, full_w: f32) {
         let pal = self.pal;
-        let (hrect, _) = ui.allocate_exact_size(vec2(full_w, self.sizes.rows.header_h), Sense::hover());
+        let (hrect, _) = ui.allocate_exact_size(vec2(full_w, 30.0), Sense::hover());
         ui.painter().rect_filled(hrect, 0.0, self.fills.header);
         ui.painter().hline(hrect.x_range(), hrect.bottom() - 0.5, egui::Stroke::new(1.0, pal.border));
         let (eff_sort, eff_rev, locked) = self.effective_sort(&st.config.desktop);
@@ -394,10 +392,8 @@ impl DesktopUi {
         self.actions.extend(acts);
     }
 
-    /// Compact list (icon + name) for the Details view's left side. `top_inset`: the first row
-    /// starts that much lower inside the scrolled content, so the rows scroll under a bar drawn
-    /// over their top, and a selection brought into view is kept out from under that band.
-    pub(super) fn compact_list(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown, top_inset: f32) {
+    /// Compact list (icon + name) for the Details view's left side.
+    pub(super) fn compact_list(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown) {
         let (view, items, spans) = (shown.view, shown.items, shown.spans);
         self.note_input(ui);
         let pal = self.pal;
@@ -405,29 +401,22 @@ impl DesktopUi {
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let (to_top, scroll_to) = self.take_scroll();
-        let row_h = self.sizes.rows.compact_row_h;
-        let b = Blocks::new(spans, items.len(), 1, row_h, self.sizes.rows.compact_group_h, (6.0 + top_inset, 6.0));
+        let b = Blocks::new(spans, items.len(), 1, COMPACT_ROW_H, COMPACT_GROUP_H, (6.0, 6.0));
         let content_h = b.total_h;
         let range = if to_top {
             Some((0.0, 0.0))
         } else {
-            sel_pos.filter(|_| scroll_to).map(|p| {
-                let (top, bottom) = row_range(&b, spans, items.len(), p, row_h, 6.0);
-                (top - top_inset, bottom)
-            })
+            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, COMPACT_ROW_H, 6.0))
         };
         let area = egui::ScrollArea::vertical().id_salt("ls_compact").auto_shrink([false, false]);
         let out = self.compact_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
             let (content, _) = ui.allocate_exact_size(vec2(w, content_h), Sense::hover());
-            self.page_rows = ((vp.height() / row_h) as usize).max(1);
+            self.page_rows = ((vp.height() / COMPACT_ROW_H) as usize).max(1);
             let rows = self.visible_rows(ui, st, &b, spans, (vp, content.min, w));
-            // What a bar drawn over the band at the top leaves in view.
-            let seen = ui.clip_rect().with_min_y(ui.clip_rect().min.y + top_inset);
             for (pos, _, y, span) in rows {
                 let Some(g) = items.get(pos).map(|&i| &st.library.games[i]) else { continue };
-                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, row_h));
-                self.targets.record_shown(Target::Item(pos), rect, seen);
+                let rect = Rect::from_min_size(content.min + vec2(0.0, y), vec2(w, COMPACT_ROW_H));
                 let resp = ui.interact(
                     rect,
                     row_id(ui, ("ls_crow", g.id), span.map(|si| spans[si].key.as_str())),
@@ -465,31 +454,21 @@ impl DesktopUi {
                         mix(pal.dim, pal.bg, 0.1),
                     );
                 }
-                let saved = crate::saves_app::mark_of(&st.saves, &st.config.save_backups, g).is_some();
                 let gal = truncated(
                     p,
                     g.display_name(),
                     egui::FontId::proportional(13.5),
                     fg,
-                    inner.right()
-                        - ir.right()
-                        - 10.0
-                        - right_pad
-                        - if g.favorite { 18.0 } else { 0.0 }
-                        - if saved { 18.0 } else { 0.0 },
+                    inner.right() - ir.right() - 10.0 - right_pad - if g.favorite { 18.0 } else { 0.0 },
                 );
-                let mut star_x = ir.right() + 9.0 + gal.size().x + 9.0;
+                let star_x = ir.right() + 9.0 + gal.size().x + 9.0;
                 p.galley(pos2(ir.right() + 9.0, inner.center().y - gal.size().y / 2.0), gal, fg);
                 if g.favorite {
                     star(p, pos2(star_x, inner.center().y), 5.5, pal.fav);
-                    star_x += 16.0;
-                }
-                if saved {
-                    saved_mark(p, pos2(star_x, inner.center().y), &pal);
                 }
                 if running == Some(g.id) {
                     p.rect_filled(
-                        Rect::from_min_size(inner.min + vec2(0.0, 6.0), vec2(3.0, row_h - 14.0)),
+                        Rect::from_min_size(inner.min + vec2(0.0, 6.0), vec2(3.0, COMPACT_ROW_H - 14.0)),
                         1.5,
                         pal.accent,
                     );
@@ -529,12 +508,6 @@ impl DesktopUi {
     }
 }
 
-/// The quiet mark after a game's name: its saves are backed up (centred at `c`).
-fn saved_mark(p: &egui::Painter, c: egui::Pos2, pal: &Pal) {
-    let r = Rect::from_center_size(c + vec2(1.0, 0.0), vec2(13.0, 13.0));
-    crate::ui::widgets::paint_icon(p, r, crate::ui::widgets::Icon::SavedCheck, mix(pal.dim, pal.bg, 0.15));
-}
-
 /// Small square icon: the game's icon, else a cropped cover, else a tinted initial.
 pub(crate) fn paint_small_icon(p: &egui::Painter, images: &mut ImageCache, g: &Game, rect: Rect, pal: &Pal, dim: bool) {
     let tint = if dim { Color32::from_gray(130) } else { Color32::WHITE };
@@ -563,7 +536,7 @@ fn paint_cell(
     p: &egui::Painter,
     images: &mut ImageCache,
     g: &Game,
-    (c, value, saved): (Col, &str, bool),
+    (c, value): (Col, &str),
     cell: Rect,
     pal: &Pal,
     achievements: Option<(u32, u32)>,
@@ -577,17 +550,13 @@ fn paint_cell(
         }
         Col::Name => {
             let mut x = cell.left() + 6.0;
-            let maxw = cell.width() - 12.0 - if g.favorite { 18.0 } else { 0.0 } - if saved { 18.0 } else { 0.0 };
+            let maxw = cell.width() - 12.0 - if g.favorite { 18.0 } else { 0.0 };
             let gal = truncated(p, g.display_name(), egui::FontId::proportional(14.0), fg, maxw);
             let gw = gal.size().x;
             p.galley(pos2(x, cell.center().y - gal.size().y / 2.0), gal, fg);
             x += gw + 10.0;
             if g.favorite {
                 star(p, pos2(x, cell.center().y), 6.0, pal.fav);
-                x += 17.0;
-            }
-            if saved {
-                saved_mark(p, pos2(x, cell.center().y), pal);
             }
         }
         Col::Platform => {

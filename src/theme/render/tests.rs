@@ -95,63 +95,6 @@ columns = "lots"
     }
 }
 
-/// A patch value that a table read key by key can't read draws the theme's own value for that
-/// key, as one of the element itself does, and is kept as it is; the rest of the patch's table
-/// is used.
-#[test]
-fn a_patch_value_inside_a_table_that_cant_be_read_keeps_the_themes_own() {
-    let src = r##"
-[[games.elements]]
-type = "grid"
-id = "g"
-tiles = { image_scale = 0.7, background_scale = 1.2 }
-item_text_style = { font_size = 0.03 }
-[[games.elements]]
-type = "rail"
-id = "r"
-entries = [{ key = "home" }]
-[variants.v.games.g]
-tiles = { image_scale = 0.8, zzkey = 3, background_scale = "big" }
-item_text_style = { font_size = "big" }
-[variants.v.games.r]
-entries = [{ key = "all", icon = 5 }]
-"##;
-    let file = ThemeFile::parse(src).unwrap();
-    let p = prepare_view(&file, ViewKind::Games, None, Some("v")).unwrap();
-    let Element::Grid { tiles: Some(tiles), item_text_style, .. } = &p.view.elements[0] else { panic!() };
-    assert_eq!((tiles.image_scale, tiles.background_scale), (0.8, 1.2));
-    assert_eq!(item_text_style.font_size.get(), 0.03);
-    let Element::Rail { entries, .. } = &p.view.elements[1] else { panic!() };
-    assert_eq!(entries.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["home"]);
-    let kept: Vec<String> = p.view.elements[0].unread_values().map(|(k, _)| k.to_string()).collect();
-    assert_eq!(kept, ["tiles.zzkey"]);
-    assert_eq!(p.view.elements[1].unread_values().count(), 0);
-}
-
-/// A screen shape laid over a variant starts from what the variant drew, so a variant's value
-/// that can't be read still draws the theme's own under any later layer that patches the element.
-#[test]
-fn a_patch_value_that_cant_be_read_keeps_the_themes_own_under_a_later_layer() {
-    let theme = r##"
-[[games.elements]]
-type = "grid"
-id = "g"
-tiles = { image_scale = 0.7, background_scale = 1.2 }
-item_text_style = { font_size = 0.03 }
-[variants.v.games.g]
-tiles = { background_scale = "big" }
-item_text_style = { font_size = "big" }
-"##;
-    let shapes = ["opacity = 0.5", "z = 1", "tiles = { image_scale = 0.5 }", "tiles = { background_scale = \"huge\" }"];
-    for shape in shapes {
-        let file = ThemeFile::parse(&format!("{theme}[aspects.\"4:3\".games.g]\n{shape}\n")).unwrap();
-        let p = prepare_view_for(&file, ViewKind::Games.into(), None, Some("v"), Some("4:3")).unwrap();
-        let Element::Grid { tiles: Some(tiles), item_text_style, .. } = &p.view.elements[0] else { panic!() };
-        assert_eq!(tiles.background_scale, 1.2, "{shape}");
-        assert_eq!(item_text_style.font_size.get(), 0.03, "{shape}");
-    }
-}
-
 #[test]
 fn approach_converges() {
     let mut v = 0.0;
@@ -439,7 +382,7 @@ fn datetime_background_parses() {
     match el {
         Element::DateTime { background, common, .. } => {
             assert_eq!(background, Some(Brush::solid(Color([0, 0, 0, 0x80]))));
-            assert_eq!(common.padding, Some(Box::new(Sides::symmetric(0.01, 0.005))));
+            assert_eq!(common.padding, Some(Sides::symmetric(0.01, 0.005)));
         }
         _ => panic!("not a datetime"),
     }
@@ -670,11 +613,7 @@ fn look_fields_parse_and_round_trip() {
     assert_eq!(c.selected_radius.as_ref().map(Ref::get), Some(0.02));
     assert_eq!(
         c.selected_glow,
-        Some(Box::new(Glow {
-            color: Ref::new(Color::parse("#ff880080").unwrap()),
-            blur: Ref::new(0.03),
-            unread: Default::default()
-        }))
+        Some(Glow { color: Ref::new(Color::parse("#ff880080").unwrap()), blur: Ref::new(0.03) })
     );
     assert_eq!(c.uninstalled_scrim.as_ref().map(Ref::get), Color::parse("#00000099"));
     assert!(c.caption_background.as_ref().unwrap().gradient().is_some());
@@ -692,7 +631,7 @@ fn look_fields_parse_and_round_trip() {
     assert_eq!(along.two_colours(), Some(([Color::BLACK, Color::WHITE], true)));
     // Rows: a solid caption strip and a glow turned off.
     let rows = file.games.elements[6].common();
-    assert!(matches!(rows.caption_background.as_deref(), Some(Brush::Solid(_))));
+    assert!(matches!(rows.caption_background, Some(Brush::Solid(_))));
     assert_eq!(rows.selected_glow.as_ref().unwrap().blur.get(), 0.02);
     let again = ThemeFile::parse(&file.to_theme_toml(None).unwrap()).unwrap();
     assert_eq!(file, again);

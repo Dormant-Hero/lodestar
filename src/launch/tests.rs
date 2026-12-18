@@ -515,6 +515,130 @@ fn stop_terminates_the_session() {
     assert!(!evs.iter().any(|e| matches!(e, LaunchEvent::Failed { .. })), "{evs:?}");
 }
 
+/// A stand-in game for Pause game: a shell that writes its own pid and two `sleep`s' to files in
+/// `dir`, then waits. Returns the three pids once they are all there.
+fn launch_stand_in(l: &mut Launcher, id: GameId, dir: &Path) -> Vec<i32> {
+    let d = dir.display();
+    let script = format!("echo $$ > {d}/p0; sleep 30 & echo $! > {d}/p1; sleep 30 & echo $! > {d}/p2; wait");
+    l.launch_resolved(id, "Stand-in", &sh(&script, ResolvedKind::Process)).unwrap();
+    let t0 = Instant::now();
+    loop {
+        l.poll();
+        let pids: Vec<i32> = (0..3)
+            .filter_map(|i| std::fs::read_to_string(dir.join(format!("p{i}"))).ok()?.trim().parse().ok())
+            .collect();
+        if pids.len() == 3 && l.is_started(id) {
+            return pids;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(5), "the stand-in didn't start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// State letter of a process (`T` stopped), None once it has gone.
+fn proc_state(pid: i32) -> Option<char> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    s.rsplit_once(')')?.1.trim_start().chars().next()
+}
+
+/// Waits (a moment at most) until every pid is stopped (`stopped`) or not.
+fn all_stopped(pids: &[i32], stopped: bool) -> bool {
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(3) {
+        if pids.iter().all(|&p| (proc_state(p) == Some('T')) == stopped) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+#[test]
+fn pause_stops_every_process_of_the_game_and_its_play_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    let t0 = Instant::now();
+    let pids = launch_stand_in(&mut l, 21, dir.path());
+    assert!(!l.is_paused(21));
+    l.pause_game(21).unwrap();
+    assert!(l.is_paused(21));
+    assert!(all_stopped(&pids, true), "{:?}", pids.iter().map(|&p| proc_state(p)).collect::<Vec<_>>());
+    // Pausing again changes nothing.
+    l.pause_game(21).unwrap();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(l.paused_for(21) >= Duration::from_millis(2400));
+    l.resume_game(21).unwrap();
+    assert!(!l.is_paused(21));
+    assert!(all_stopped(&pids, false));
+    // The session time stands still while paused: the pause isn't counted.
+    let still = l.paused_for(21);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(l.paused_for(21), still);
+    l.stop();
+    let (evs, _) = wait_exit(&mut l, 21, Duration::from_secs(6));
+    let ran = t0.elapsed().as_secs_f64();
+    let secs = exited_secs(&evs) as f64;
+    assert!(secs <= ran - 2.0, "played {secs} s of {ran:.1} s, 2.5 s of it paused");
+    assert_eq!(l.paused_for(21), Duration::ZERO, "forgotten with the session");
+}
+
+#[test]
+fn stopping_a_paused_game_continues_it_so_it_can_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    let pids = launch_stand_in(&mut l, 22, dir.path());
+    l.pause_game(22).unwrap();
+    assert!(all_stopped(&pids, true));
+    l.stop();
+    let (evs, took) = wait_exit(&mut l, 22, Duration::from_secs(8));
+    // Asked politely and quit (a stopped process would only have gone at the SIGKILL).
+    assert!(took < Duration::from_secs(4), "{took:?}");
+    assert!(!evs.iter().any(|e| matches!(e, LaunchEvent::Failed { .. })), "{evs:?}");
+    assert!(pids.iter().all(|&p| proc_state(p).is_none_or(|s| s == 'Z')));
+    assert!(!l.is_paused(22));
+}
+
+#[test]
+fn quitting_lodestar_continues_every_paused_game() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    let a = dir.path().join("a");
+    let b = dir.path().join("b");
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let pa = launch_stand_in(&mut l, 23, &a);
+    let pb = launch_stand_in(&mut l, 24, &b);
+    l.pause_game(23).unwrap();
+    l.pause_game(24).unwrap();
+    assert!(all_stopped(&pa, true) && all_stopped(&pb, true));
+    l.resume_all();
+    assert!(!l.is_paused(23) && !l.is_paused(24));
+    assert!(all_stopped(&pa, false) && all_stopped(&pb, false));
+    l.stop_game(23);
+    l.stop_game(24);
+    let t0 = Instant::now();
+    let mut ended = vec![];
+    while ended.len() < 2 {
+        assert!(t0.elapsed() < Duration::from_secs(6), "only {ended:?} ended");
+        for e in l.poll() {
+            if let LaunchEvent::Exited { id, .. } = e {
+                ended.push(id);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn only_a_running_game_can_be_paused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    assert_eq!(l.pause_game(25), Err(crate::launch::pause::PauseError::NotRunning));
+    // Resuming what isn't paused is harmless.
+    assert!(l.resume_game(25).is_err());
+    l.resume_all();
+}
+
 #[test]
 fn open_url_is_untracked() {
     let dir = tempfile::tempdir().unwrap();
@@ -1944,51 +2068,6 @@ fn store_link_games_end_with_the_game_not_the_client_the_link_opened() {
     assert!(marker.exists(), "the store client was closed");
 }
 
-/// A launch helper (`lodestar --epic-launch …`) that gives up ends the launch at once, with the
-/// reason on its last line; any other store-client command that fails keeps being waited for.
-#[test]
-fn a_launch_helper_that_gives_up_ends_the_launch_with_its_reason() {
-    let dir = tempfile::tempdir().unwrap();
-    let game_dir = dir.path().join("Game");
-    std::fs::create_dir_all(&game_dir).unwrap();
-    let mut l = launcher(dir.path());
-    let plan = LaunchPlan { install_dir: Some(game_dir.clone()), via_client: true, ..Default::default() };
-    // A stand-in for `lodestar --epic-launch`, called as the helper is: works a while, says why
-    // on its last line, gives up.
-    let helper = dir.path().join("lodestar");
-    write_exe(
-        &helper,
-        format!(
-            "#!/bin/sh\nsleep 1; echo 'waiting…' >&2; echo 'The launcher closed. Press Play to try again.' >&2; exit {}\n",
-            track::EXIT_GAVE_UP
-        )
-        .as_bytes(),
-    );
-    let as_helper = |program: &Path| {
-        let mut r = sh("", ResolvedKind::Process);
-        r.program = program.display().to_string();
-        r.args = vec![epic::FLAG.into(), "com.epicgames.launcher://apps/x?action=launch".into()];
-        r
-    };
-    l.launch_planned(81, "Gives up", &as_helper(&helper), &plan).unwrap();
-    let (evs, took) = wait_exit(&mut l, 81, Duration::from_secs(10));
-    assert!(took < Duration::from_secs(5), "{took:?} {evs:?}");
-    let failed = evs.iter().find_map(|e| match e {
-        LaunchEvent::Failed { id: 81, error } => Some(error.clone()),
-        _ => None,
-    });
-    assert_eq!(failed.as_deref(), Some("The launcher closed. Press Play to try again."), "{evs:?}");
-    // Another store client's command ending with the same code still waits for the game (a
-    // client may hand over and quit, or need minutes): only the helper's own word ends it.
-    let mut l = launcher(dir.path());
-    l.launch_planned(82, "Other", &sh(&format!("exit {}", track::EXIT_GAVE_UP), ResolvedKind::Process), &plan).unwrap();
-    std::thread::sleep(Duration::from_millis(1500));
-    let evs = l.poll();
-    assert!(!evs.iter().any(|e| matches!(e, LaunchEvent::Exited { id: 82, .. })), "{evs:?}");
-    l.stop_game(82);
-    wait_exit(&mut l, 82, Duration::from_secs(10));
-}
-
 /// One game at a time may stop a store-client launch still waiting for its client (login …):
 /// the launch's own helper ends too, so it can't start that game later; a "client" it started in
 /// a process group of its own stays.
@@ -2143,41 +2222,4 @@ fn actions_know_the_rom() {
     let mut g = game(None, None);
     g.edits.actions = vec![GameAction { play: true, ..action(ActionKind::Command, "/bin/x", "'{Rom}'") }];
     assert!(r(&g).notes.iter().any(|n| n.contains("{Rom}")));
-}
-
-#[test]
-fn a_second_play_of_a_launched_game() {
-    assert_eq!(second_play(true, Some(Via::Steam)), Some("is already running"));
-    assert_eq!(second_play(true, Some(Via::EpicLauncher)), Some("is already running"));
-    // Steam asked again while it is still pending: fine.
-    assert_eq!(second_play(false, Some(Via::Steam)), None);
-    assert_eq!(second_play(false, Some(Via::Direct)), None);
-    // Epic's launcher being got ready, or the game awaited: one link per Play.
-    assert_eq!(second_play(false, Some(Via::EpicLauncher)), Some("is already starting"));
-}
-
-#[test]
-fn an_epic_launch_is_handed_over_once_its_helper_says_so() {
-    let dir = tempfile::tempdir().unwrap();
-    let l = &mut launcher(dir.path());
-    let note = |id: GameId, word: Option<&str>| {
-        let p = dir.path().join(format!("{id}.epic-status"));
-        if let Some(w) = word {
-            std::fs::write(&p, w).unwrap();
-        }
-        p
-    };
-    // Not an Epic helper launch: nothing to wait for.
-    assert!(!l.epic_handing_over(1));
-    for (id, word, waiting) in [
-        (2, None, true),
-        (3, Some("starting"), true),
-        (4, Some("slow"), true),
-        (5, Some("sent"), false),
-        (6, Some("failed"), false),
-    ] {
-        let p = note(id, word);
-        l.epic_notes.insert(id, p);
-        assert_eq!(l.epic_handing_over(id), waiting, "{word:?}");
-    }
 }

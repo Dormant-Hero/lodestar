@@ -598,12 +598,7 @@ mod tests {
         assert_eq!(keys, ["home", "all", "platforms", "sources", "collections", "filters"]);
         assert_eq!(d[1].label(), "All games");
         assert_eq!(d[5].icon(), "filter");
-        let own = [RailEntry {
-            key: "menu".into(),
-            label: " Settings ".into(),
-            icon: Some("star".into()),
-            unread: Default::default(),
-        }];
+        let own = [RailEntry { key: "menu".into(), label: " Settings ".into(), icon: Some("star".into()) }];
         assert_eq!(rail_entries(&own).len(), 1);
         assert_eq!((own[0].label(), own[0].icon()), ("Settings", "star"));
     }

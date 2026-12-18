@@ -485,11 +485,7 @@ impl App {
         let buttons = !controller && self.st.toasts.iter().any(|t| t.action.is_some());
         // Room for the button next to the text.
         let width = toast_width(widest + if buttons { TOAST_BUTTON_ROOM } else { 0.0 }, screen_w);
-        let update_label = self.st.update.button_label();
-        let label = |a: crate::app::ToastAction| match a {
-            crate::app::ToastAction::Update => update_label,
-            crate::app::ToastAction::SaveBackups => "Show",
-        };
+        let label = self.st.update.button_label();
         let (accent, accent_text) = (pal.accent.to_egui(), pal.accent_text.to_egui());
         let mut clicked = None;
         egui::Area::new(egui::Id::unique("lodestar_toasts"))
@@ -509,10 +505,9 @@ impl App {
                                 Some(a) => {
                                     // The text on the left, the button at the right edge.
                                     ui.horizontal(|ui| {
-                                        let b = egui::Button::new(
-                                            egui::RichText::new(label(a)).color(accent_text).strong(),
-                                        )
-                                        .fill(accent);
+                                        let b =
+                                            egui::Button::new(egui::RichText::new(label).color(accent_text).strong())
+                                                .fill(accent);
                                         ui.allocate_ui(
                                             egui::vec2((ui.available_width() - TOAST_BUTTON_ROOM).max(80.0), 0.0),
                                             |ui| ui.add(egui::Label::new(text).wrap()),
@@ -581,7 +576,7 @@ impl App {
             return;
         }
         let hide_test_pending = !matches!(self.hide_test, HideTest::Done) && hide_test_wanted();
-        let busy = self.st.screenshot_waits()
+        let busy = self.st.scan.running
             || !self.opts.inject.is_empty()
             || hide_test_pending
             || self.desktop.debug_keys_pending();
@@ -713,6 +708,8 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if self.st.quit || (close && !cancel) {
+            // A paused game never stays frozen after Lodestar (its watchdog covers a crash).
+            self.st.launcher.resume_all();
             self.desktop.on_quit(&mut self.st);
             // After the settings' last save: keys still on their way are kept.
             self.st.finish_secrets();

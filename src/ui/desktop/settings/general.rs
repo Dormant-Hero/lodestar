@@ -324,12 +324,8 @@ fn launchers(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     ui.label(RichText::new("Steam").strong().color(pal.text));
     hint_text(ui, "When Steam isn't open yet, Lodestar starts it quietly in the background: no library window.", pal);
     ch |= ui
-        .checkbox(&mut l.hide_steam, "Minimise Steam while a Steam game starts and runs")
-        .on_hover_text(
-            "While Steam gets the game ready, its windows stay under Lodestar, which shows how far it is \
-             (Show Steam's window brings them back; Steam's questions still come up). Once the game runs, \
-             Steam's library and pop-ups go out of sight.",
-        )
+        .checkbox(&mut l.hide_steam, "Minimise Steam while a Steam game runs")
+        .on_hover_text("Steam's library and pop-ups go out of sight once the game is running.")
         .changed();
     let mut close = l.close_steam_after;
     if ui

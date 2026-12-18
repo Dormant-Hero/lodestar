@@ -136,29 +136,7 @@ pub(crate) fn answer_switch(st: &mut AppState, close_and_start: bool) {
 pub(crate) fn running(st: &AppState) -> Option<GameId> {
     st.switch_pending()
         .or_else(|| st.running_game())
-        .or_else(|| fake(st).filter(|f| matches!(f.kind, FakeKind::Starting | FakeKind::Running)).map(|f| f.id))
-}
-
-/// The Steam app id game `id` runs under, for finding its processes (Steam's reaper names it):
-/// the launch's own (a non-Steam shortcut's too, and the one Steam was asked for); None for a
-/// launch not through Steam (a Steam game's own Play action that starts its program directly).
-/// Not launched (yet): the library's (`<appid>` or `shortcut:<appid>`).
-pub(crate) fn steam_appid(st: &AppState, id: GameId) -> Option<u32> {
-    use crate::launch::ResolvedKind;
-    match st.launcher.launch_kind(id) {
-        Some(ResolvedKind::Steam { appid } | ResolvedKind::SteamShortcut { appid }) => Some(appid),
-        Some(_) => None,
-        None => {
-            let g = st.library.get(id).filter(|g| g.source == crate::model::Source::Steam)?;
-            g.source_id.strip_prefix("shortcut:").unwrap_or(&g.source_id).parse().ok().filter(|&n: &u32| n != 0)
-        }
-    }
-}
-
-/// Lodestar knows the processes of game `id` for sure while it runs
-/// ([`crate::launch::Launcher::follows_processes`]): no process found for it then means it ended.
-pub(crate) fn processes_known(st: &AppState, id: GameId) -> bool {
-    st.launcher.follows_processes(id)
+        .or_else(|| fake(st).filter(|f| f.kind == FakeKind::Starting).map(|f| f.id))
 }
 
 /// `id` is being launched, runs, or waits for another game to close (several can, with
@@ -166,7 +144,7 @@ pub(crate) fn processes_known(st: &AppState, id: GameId) -> bool {
 pub(crate) fn is_active(st: &AppState, id: GameId) -> bool {
     st.launcher.active_games().contains(&id)
         || st.switch_pending() == Some(id)
-        || fake(st).is_some_and(|f| matches!(f.kind, FakeKind::Starting | FakeKind::Running) && f.id == id)
+        || fake(st).is_some_and(|f| f.kind == FakeKind::Starting && f.id == id)
 }
 
 /// `id` is on its way but not seen running yet (a store client may sit on a login, update or
@@ -178,60 +156,12 @@ pub(crate) fn starting(st: &AppState, id: GameId) -> bool {
 /// What a launch on its way waits for, one line ("Starting Diablo IV via Battle.net… sign in
 /// there if asked", "Closing A to start B…"). None when `id` isn't starting.
 pub(crate) fn status(st: &AppState, id: GameId) -> Option<String> {
-    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        if let Some(step) = f.step {
-            return Some(step.line(&name(st, id)));
-        }
+    if fake(st).is_some_and(|f| f.kind == FakeKind::Starting && f.id == id) {
         // The real line's wording, with the game's own store as the client.
         let via = st.library.get(id).map(|g| g.source.display()).unwrap_or("its launcher");
         return Some(format!("Starting {} via {via}… sign in there if asked", name(st, id)));
     }
     st.launch_status(id)
-}
-
-/// How far what the launch of `id` waits for is (0–1), when known: Steam's shader processing or
-/// its update of the game, from Steam's logs.
-pub(crate) fn progress(st: &AppState, id: GameId) -> Option<f32> {
-    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        return f.step.and_then(|s| s.progress());
-    }
-    st.launch_progress(id)
-}
-
-/// The launch of `id` goes through Steam and waits for it: offer to show Steam's windows.
-pub(crate) fn offers_steam(st: &AppState, id: GameId) -> bool {
-    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        return f.step.is_some();
-    }
-    st.starting_via_steam(id)
-}
-
-/// Steam's window is for the player while `id` starts: it asks something (a licence agreement, a
-/// launch option …) or says why it couldn't start the game.
-pub(crate) fn steam_asks(st: &AppState, id: GameId) -> bool {
-    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        return f.step.is_some_and(|s| s.needs_player());
-    }
-    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some_and(|s| s.needs_player())
-}
-
-/// Steam named a step of its own for `id` (getting it ready, its shaders …): from then on its
-/// windows are kept under Lodestar (while it doesn't need the player). Before (a sign-in, Steam
-/// updating itself) they're left alone.
-pub(crate) fn steam_working(st: &AppState, id: GameId) -> bool {
-    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        return f.step.is_some();
-    }
-    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some()
-}
-
-/// Bring Steam's windows to the front for the launch of `id` (the player asked).
-pub(crate) fn show_steam(st: &mut AppState, id: GameId) {
-    if fake(st).is_some() || st.no_launch {
-        log::info!("screenshot run: not showing Steam's windows for game {id}");
-        return;
-    }
-    st.launcher.show_steam(id);
 }
 
 /// Stop / cancel `id`: a launch waiting for another game to close is dropped, a launching or
@@ -263,17 +193,12 @@ pub(crate) enum FakeKind {
     Switch,
     /// The "quit while a game runs?" prompt, `id` being the game.
     Close,
-    /// The game runs (`resume-missed` / `resume-gone`: the in-game menu's message that Resume
-    /// found none of its windows, or none of its processes either).
-    Running,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Fake {
     id: GameId,
     kind: FakeKind,
-    /// `starting-setup` / `starting-shaders` …: what Steam does for the game meanwhile.
-    step: Option<crate::launch::SteamStep>,
 }
 
 static FAKE: Mutex<Option<Fake>> = Mutex::new(None);
@@ -295,29 +220,18 @@ fn set_fake(f: Option<Fake>) {
     }
 }
 
-/// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
-/// `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
-/// `starting-launching`: Steam getting the game ready, downloading for it, processing its
-/// shaders with Steam's progress, asking the player, starting it; `running`, `resume-missed` /
-/// `resume-gone`: the game runs, and the controller UI shows Resume's message). Returns false
-/// for another `what` or a run that could launch.
+/// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`). Returns false for
+/// another `what` or a run that could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
-    use crate::launch::SteamStep;
-    let (kind, step) = match what {
-        "starting" => (FakeKind::Starting, None),
-        "starting-setup" => (FakeKind::Starting, Some(SteamStep::Setup)),
-        "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders(Some(34)))),
-        "starting-download" => (FakeKind::Starting, Some(SteamStep::Downloading)),
-        "starting-asks" => (FakeKind::Starting, Some(SteamStep::Asks(crate::launch::SteamAsk::Licence))),
-        "starting-launching" => (FakeKind::Starting, Some(SteamStep::Launching)),
-        "switch" => (FakeKind::Switch, None),
-        "close" => (FakeKind::Close, None),
-        "running" | "resume-missed" | "resume-gone" => (FakeKind::Running, None),
+    let kind = match what {
+        "starting" => FakeKind::Starting,
+        "switch" => FakeKind::Switch,
+        "close" => FakeKind::Close,
         _ => return false,
     };
     if !st.no_launch {
         return false;
     }
-    set_fake(Some(Fake { id, kind, step }));
+    set_fake(Some(Fake { id, kind }));
     true
 }

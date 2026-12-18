@@ -57,8 +57,6 @@ pub struct Toast {
 pub enum ToastAction {
     /// Lodestar's own update: "What's new" / Restart now (update_app.rs).
     Update,
-    /// "Back up all" finished: Show opens the Save backups page (saves_app.rs).
-    SaveBackups,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -163,10 +161,6 @@ pub struct AppState {
     pub achievements: crate::achievements::Hub,
     /// Screenshot runs: the library generation the made-up counts were made for.
     achievements_fake_for: Option<u64>,
-    /// The gamer card's numbers, worked out when its records change (ui/gamer_card.rs).
-    pub card_cache: crate::ui::gamer_card::CardCache,
-    /// The gamer card generation the level-up toast last looked at.
-    card_level_checked: u64,
     /// The library's counts were handed to the theme bindings at least once.
     achievements_published: bool,
     /// Artwork search / download service (see art.rs) and the UI-facing state it feeds.
@@ -198,8 +192,6 @@ pub struct AppState {
     pub fonts: FontRegistry,
     pub desktop_theme: Arc<Theme>,
     pub controller_theme: Arc<Theme>,
-    /// User themes being loaded off the UI thread (app/themes.rs).
-    pub(crate) theme_loads: themes::ThemeLoads,
     pub mode: Mode,
     pub scan: ScanStatus,
     pub toasts: Vec<Toast>,
@@ -301,8 +293,6 @@ pub struct AppState {
     pub secrets: crate::secrets_app::SecretsState,
     /// Detailed logging and Save logs (logs_app.rs).
     pub logs: crate::logs_app::LogsState,
-    /// The app icon and the menu icon (app_icon_app.rs).
-    pub app_icon: crate::app_icon_app::AppIconState,
 }
 
 /// After a game ends, only the Home button reaches Lodestar for this long.
@@ -317,15 +307,13 @@ impl AppState {
     pub(crate) fn new(
         ctx: &egui::Context,
         paths: Paths,
-        mut config: Config,
+        config: Config,
         db: Db,
         mode: Mode,
         autostart: crate::autostart_app::AutostartState,
     ) -> (AppState, Option<String>) {
         crate::ui::desktop::zoom::set_up(ctx, config.ui_scale);
         let themes = ThemeManager::new(paths.themes_dir());
-        themes::resolve_saved(&themes, &mut config.desktop_theme, &mut config.desktop_theme_id);
-        themes::resolve_saved(&themes, &mut config.controller.theme, &mut config.controller.theme_id);
         let (desktop_theme, desktop_problem) =
             themes.load_with_scheme(&config.desktop_theme, config.desktop_color_scheme.as_deref());
         let (controller_theme, controller_problem) =
@@ -336,11 +324,6 @@ impl AppState {
             desktop_problem.or(controller_problem)
         };
         let (bg_tx, bg_rx) = unbounded();
-        let repaint = ctx.clone();
-        let theme_loads = themes::ThemeLoads::new(crate::theme::worker::Worker::thread(
-            Box::new(crate::theme::load_info),
-            Box::new(move || repaint.request_repaint()),
-        ));
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
         let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
@@ -353,8 +336,6 @@ impl AppState {
             metadata: MetadataFetcher::new(ctx, paths.art_dir(), &config.metadata),
             achievements: crate::achievements::Hub::new(ctx, paths.cache_dir.join("achievements")),
             achievements_fake_for: None,
-            card_cache: Default::default(),
-            card_level_checked: 0,
             achievements_published: false,
             art: crate::art::ArtService::new(
                 ctx,
@@ -384,7 +365,6 @@ impl AppState {
             themes,
             desktop_theme,
             controller_theme,
-            theme_loads,
             mode,
             scan: ScanStatus::default(),
             toasts: vec![],
@@ -432,10 +412,6 @@ impl AppState {
             autostart,
             secrets: Default::default(),
             logs: Default::default(),
-            app_icon: crate::app_icon_app::AppIconState::new(
-                crate::icon::menu::user_hicolor(&paths.home),
-                !cfg!(test) && std::env::var_os("LODESTAR_HOME").is_some(),
-            ),
             paths,
             config,
             db,
@@ -531,12 +507,14 @@ impl AppState {
         self.switch.windowed = None;
         self.switch.play_with = None;
         self.switch.play_choice = None;
-        // Same game, a second Play (double click, A pressed twice).
-        if self.launcher.active_games().contains(&id)
-            && let Some(what) = crate::launch::second_play(self.launcher.is_started(id), self.launcher.launched_via(id))
-        {
-            self.notify(format!("{} {what}", game.display_name()));
-            return;
+        if self.launcher.active_games().contains(&id) {
+            // Same game: once it is up, a second Play (double click, A pressed twice) must not
+            // start a second instance. While a Steam launch is still pending, asking Steam again
+            // is harmless and can nudge a stuck client.
+            if self.launcher.is_started(id) {
+                self.notify(format!("{} is already running", game.display_name()));
+                return;
+            }
         }
         // Right after startup the capability probe may still run: wait for it (bounded), or
         // Gamescope / MangoHud / GameMode would be dropped as "not installed".
@@ -805,19 +783,12 @@ impl AppState {
         self.ctx.request_repaint();
     }
 
-    /// A library scan or a theme read is still running: a screenshot run waits for it before
-    /// its shot.
-    pub(crate) fn screenshot_waits(&self) -> bool {
-        self.scan.running || self.theme_loads_pending()
-    }
-
     /// `quit()` was asked for.
     pub(crate) fn quitting(&self) -> bool {
         self.quit
     }
 
     pub fn save_config(&mut self) {
-        self.saves_limits_changed();
         self.apply_launcher_settings();
         self.apply_tray_setting();
         self.publish_game_option_defaults();
@@ -842,6 +813,142 @@ impl AppState {
         self.store_secrets();
     }
 
+    /// The controller theme `key` with the colour scheme the user picked for it.
+    pub fn load_controller_theme(&self, key: &str) -> (Arc<Theme>, Option<String>) {
+        self.themes.load_with_scheme(key, self.config.controller.color_scheme.as_deref())
+    }
+
+    /// Switch `part`'s mode to listed theme `key`. When it can't be loaded the player is told
+    /// why, and the theme shown and the saved choice stay as they were (no other theme is
+    /// saved in its place). Whether it switched.
+    pub fn use_theme(&mut self, part: Part, key: &str) -> bool {
+        let scheme = match part {
+            Part::Desktop => self.config.desktop_color_scheme.as_deref(),
+            Part::Controller => self.config.controller.color_scheme.as_deref(),
+        };
+        match self.themes.try_load_with_scheme(key, scheme) {
+            Ok(theme) => {
+                self.show_theme(part, theme);
+                true
+            }
+            Err(problem) => {
+                self.notify_error(problem);
+                false
+            }
+        }
+    }
+
+    /// Pick colour scheme `scheme` (None: the theme's own) for `part`'s mode and show it.
+    pub fn set_color_scheme(&mut self, part: Part, scheme: Option<String>) {
+        match part {
+            Part::Desktop => self.config.desktop_color_scheme = scheme,
+            Part::Controller => self.config.controller.color_scheme = scheme,
+        }
+        self.reshow_theme(part);
+    }
+
+    /// Load the theme `part`'s mode is set to again, with its colour scheme (the scheme or the
+    /// theme's files changed). While that theme can't be loaded, Lodestar's own theme is drawn
+    /// in its place, as at start, and the choice stays saved: a change to something else never
+    /// swaps a broken theme for Lodestar.
+    pub fn reshow_theme(&mut self, part: Part) {
+        let (saved, scheme) = match part {
+            Part::Desktop => (&self.config.desktop_theme, self.config.desktop_color_scheme.as_deref()),
+            Part::Controller => (&self.config.controller.theme, self.config.controller.color_scheme.as_deref()),
+        };
+        let (theme, problem) = self.themes.load_with_scheme(saved, scheme);
+        match problem {
+            None => self.show_theme(part, theme),
+            Some(p) => {
+                self.notify_error(p);
+                self.draw_theme(part, theme);
+                self.save_config();
+            }
+        }
+    }
+
+    /// Show `theme` in `part`'s mode and save it as that mode's choice.
+    fn show_theme(&mut self, part: Part, theme: Arc<Theme>) {
+        match part {
+            Part::Desktop => self.config.desktop_theme = theme.key.clone(),
+            Part::Controller => self.config.controller.theme = theme.key.clone(),
+        }
+        self.draw_theme(part, theme);
+        self.save_config();
+    }
+
+    /// Draw `part`'s mode with `theme`, leaving the saved choice as it is.
+    fn draw_theme(&mut self, part: Part, theme: Arc<Theme>) {
+        match part {
+            Part::Desktop => {
+                self.desktop_theme = theme;
+                self.style_generation += 1;
+            }
+            Part::Controller => self.controller_theme = theme,
+        }
+    }
+
+    /// The key of the theme `part`'s mode shows, as the theme list knows it (the pickers mark
+    /// it chosen): the saved choice, also when it was saved under a theme's older name or in
+    /// other case ("Playnite Classic", "meridian"). While that names no installed theme, or
+    /// one that fails to load, Lodestar's own theme, which is drawn in its place. Never the
+    /// theme a live preview shows.
+    pub fn theme_key(&self, part: Part) -> &str {
+        match self.set_to(part) {
+            Some(key) if !self.themes.failed_to_load(key) => key,
+            _ => crate::theme::builtin::SOURCES[0].0,
+        }
+    }
+
+    /// The identity of the controller theme drawn, which the player's choices for it are kept
+    /// by (`ControllerConfig::theme_choices`). None for a theme the list doesn't hold (the
+    /// creator's test run).
+    pub fn controller_identity(&self) -> Option<&str> {
+        let key = &self.controller_theme.key;
+        self.themes.list().iter().find(|i| i.key == *key).map(|i| i.identity.as_str())
+    }
+
+    /// The player's "Game background" for the controller theme drawn.
+    pub fn game_background(&self) -> crate::config::GameBackground {
+        self.controller_identity().map(|id| self.config.controller.game_background(id)).unwrap_or_default()
+    }
+
+    /// The listed theme `part`'s mode is set to, also when it fails to load (None: the saved
+    /// choice names no installed theme). Removing, deleting and reloading a theme go by this.
+    fn set_to(&self, part: Part) -> Option<&str> {
+        let saved = match part {
+            Part::Desktop => &self.config.desktop_theme,
+            Part::Controller => &self.config.controller.theme,
+        };
+        self.themes.find(saved).map(|i| i.key.as_str())
+    }
+
+    /// Whether either mode is set to theme `key`.
+    pub fn uses_theme(&self, key: &str) -> bool {
+        [Part::Desktop, Part::Controller].into_iter().any(|p| self.set_to(p) == Some(key))
+    }
+
+    /// Before theme `key` goes: each mode set to it switches to Lodestar's own theme, so
+    /// nothing is left pointing at a folder that is gone.
+    pub fn leave_theme(&mut self, key: &str) {
+        for part in [Part::Desktop, Part::Controller] {
+            if self.set_to(part) == Some(key) {
+                self.use_theme(part, "Lodestar");
+            }
+        }
+    }
+
+    /// Theme `key`'s files changed (installed again, options rebuilt): each mode set to it
+    /// loads it again, so the change shows at once. When it no longer loads, the mode stays
+    /// set to it (`reshow_theme`).
+    pub fn reload_theme(&mut self, key: &str) {
+        for part in [Part::Desktop, Part::Controller] {
+            if self.set_to(part) == Some(key) {
+                self.reshow_theme(part);
+            }
+        }
+    }
+
     pub fn notify(&mut self, text: impl Into<String>) {
         self.push_toast(text.into(), false);
     }
@@ -850,12 +957,6 @@ impl AppState {
         let t = text.into();
         log::warn!("{t}");
         self.push_toast(t, true);
-    }
-
-    /// An error notice that isn't written to the log: its text may name a file in a folder from
-    /// the player's settings (a save backup's error). Log what happened without it.
-    pub(crate) fn notify_error_unlogged(&mut self, text: impl Into<String>) {
-        self.push_toast(text.into(), true);
     }
 
     /// A notice that stays up longer (10 s), for one the user may only see a little later.
@@ -953,7 +1054,6 @@ impl AppState {
         if crate::theme::identities::take_away_notice(self.themes.themes_dir()) {
             self.notify_long(crate::theme::identities::AWAY_NOTICE);
         }
-        self.poll_theme_loads();
         self.achievements.poll();
         self.sync_achievement_counts();
         self.poll_art();
@@ -996,8 +1096,6 @@ impl AppState {
                 LaunchEvent::Started { id } => self.game_started(id),
                 LaunchEvent::Exited { id, secs } => self.game_exited(id, secs),
                 LaunchEvent::Failed { id, error } => self.launch_failed(id, &error),
-                // Read through `Launcher::steam_step` for the Starting line.
-                LaunchEvent::Preparing { .. } => self.ctx.request_repaint(),
             }
         }
         self.advance_switch();
@@ -1017,30 +1115,6 @@ impl AppState {
         self.run_auto_art();
     }
 
-    /// The gamer card's level went up (a game was played): say so once. Nothing is said until
-    /// the card has gathered everything it had to, and only soon after a game exits: opening
-    /// the card, switching a service on or rarity filled in later raise the level quietly. The
-    /// level seen is only ever raised.
-    fn card_level_up(&mut self) {
-        let generation = self.achievements.card_generation();
-        if generation == self.card_level_checked || !self.achievements.card_settled() {
-            return;
-        }
-        self.card_level_checked = generation;
-        let Some(card) = crate::ui::gamer_card::card(self) else { return };
-        let (level, seen) = (card.level.level, self.achievements.card_level_seen());
-        if level <= seen {
-            return;
-        }
-        if seen > 0
-            && self.achievements.card_played_lately()
-            && crate::ui::gamer_card::shown(&self.config.gamer_card, &self.config.achievements)
-        {
-            self.notify(format!("Gamer card: you reached level {level}"));
-        }
-        self.achievements.set_card_level_seen(level);
-    }
-
     /// The library's achievement counts follow the library and the settings; controller themes
     /// get them through the `{game.achievements…}` bindings.
     fn sync_achievement_counts(&mut self) {
@@ -1050,22 +1124,9 @@ impl AppState {
             self.achievements_fake_for = Some(self.library.generation);
             let fake = crate::ui::achievements::fake_counts(&self.library.games, &kind);
             self.achievements.set_fake_counts(fake);
-            if kind.split(',').any(|k| k.trim() == "card") {
-                let level_seen =
-                    std::env::var("LODESTAR_FAKE_CARD_SEEN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-                self.achievements.set_fake_card(crate::ui::gamer_card::fake_records(&self.library.games), level_seen);
-            }
-        }
-        // The gamer card keeps up from the start once it was opened, and stops when switched off.
-        let running = self.config.gamer_card.running(&self.config.achievements);
-        if running && !self.achievements.card_started() {
-            self.achievements.card_start();
-        } else if !running && self.achievements.card_started() && !self.achievements.card_fake() {
-            self.achievements.card_stop();
         }
         let before = self.achievements.counts_generation();
         self.achievements.sync(&self.library.games, self.library.generation, &self.config.achievements);
-        self.card_level_up();
         if self.achievements.counts_generation() != before || !self.achievements_published {
             self.achievements_published = true;
             crate::theme::render::bind::set_library_achievements(self.achievements.counts().clone());
@@ -1155,14 +1216,6 @@ impl AppState {
 
     /// A game ended: count its playtime (when Lodestar is the one counting) and bring the window back.
     fn game_exited(&mut self, id: GameId, secs: u64) {
-        // Launched but never seen running (the wait stopped while Steam got the game ready or
-        // processed its shaders, or a store client never started it): no play. It isn't
-        // counted, keeps no session and makes no backup.
-        if self.launcher.ended_unstarted(id) {
-            log::info!("game {id}: its launch ended before the game started");
-            self.launch_never_started(id);
-            return;
-        }
         log::info!("game {id} exited after {secs}s");
         // New unlocks show when the player comes back to the game's page.
         if let Some(g) = self.library.get(id) {
@@ -1225,21 +1278,9 @@ impl AppState {
         }
     }
 
-    /// A launch whose game never started ended: the play count and last played it took back,
-    /// Lodestar's window back as after a game, nothing else.
-    fn launch_never_started(&mut self, id: GameId) {
-        self.undo_launch_count(id);
-        self.failed_launches.remove(&id);
-        self.non_play_sessions.remove(&id);
-        self.session_starts.remove(&id);
-        if std::mem::take(&mut self.minimized_for_game) && !self.shell.hidden {
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-        }
-        self.game_ended_at = Some(Instant::now());
-    }
-
-    /// Take back what launching `id` counted (its play count and last played).
-    fn undo_launch_count(&mut self, id: GameId) {
+    fn launch_failed(&mut self, id: GameId, error: &str) {
+        self.failed_launches.insert(id);
+        // Failed at once (bad command, crash on start): not a play.
         if let Some((prev_db, prev_mem)) = self.launch_undo.remove(&id)
             && self.db.undo_launch(id, prev_db).is_ok()
         {
@@ -1248,12 +1289,6 @@ impl AppState {
                 g.last_played = prev_mem;
             });
         }
-    }
-
-    fn launch_failed(&mut self, id: GameId, error: &str) {
-        self.failed_launches.insert(id);
-        // Failed at once (bad command, crash on start): not a play.
-        self.undo_launch_count(id);
         let name = self.library.get(id).map(|g| g.display_name().to_string()).unwrap_or_default();
         self.notify_error(format!("{name}: {error}"));
     }
@@ -1447,37 +1482,18 @@ pub(crate) fn time_to_beat_settled(only: Option<crate::metadata::OnlySource>, ha
 impl AppState {
     /// A full state on a temporary root (no window, no scan). Spawns the usual worker threads.
     pub(crate) fn for_test(root: &std::path::Path) -> AppState {
-        let mut config = Config::default();
-        config.metadata.steam_store = false;
-        config.metadata.steamgriddb_key = None;
-        AppState::for_test_with(root, config)
-    }
-
-    /// `for_test` starting from the settings saved in `root`, as the app starts.
-    pub(crate) fn for_test_from_saved(root: &std::path::Path) -> AppState {
-        let config = Config::load(&AppState::test_paths(root));
-        AppState::for_test_with(root, config)
-    }
-
-    fn test_paths(root: &std::path::Path) -> Paths {
-        Paths {
+        let paths = Paths {
             home: root.join("home"),
             config_dir: root.join("config"),
             data_dir: root.join("data"),
             cache_dir: root.join("cache"),
-        }
-    }
-
-    fn for_test_with(root: &std::path::Path, config: Config) -> AppState {
-        let paths = AppState::test_paths(root);
+        };
+        let mut config = Config::default();
+        config.metadata.steam_store = false;
+        config.metadata.steamgriddb_key = None;
         let db = Db::open(&paths.db_file()).unwrap();
         let autostart = crate::autostart_app::AutostartState::new(root.join("autostart"), false);
         let (mut st, _) = AppState::new(&egui::Context::default(), paths, config, db, Mode::Desktop, autostart);
-        // Theme loads finish before the call that asks for them returns.
-        st.theme_loads = themes::ThemeLoads::new(crate::theme::worker::Worker::inline(
-            Box::new(crate::theme::load_info),
-            Box::new(|| {}),
-        ));
         st.force_windowed = true;
         st.no_minimize = true;
         let games = st.db.load_all().unwrap();
@@ -1504,8 +1520,6 @@ impl AppState {
 }
 
 mod probe;
-mod themes;
-pub use themes::{ThemeTicket, Then};
 
 /// [`ScanSummary::elsewhere`] of a scan.
 fn elsewhere(report: &ScanReport) -> Vec<(Source, Vec<Source>)> {

@@ -42,8 +42,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 pub(crate) mod detached;
-pub(crate) mod epic;
 pub(crate) mod game_pids;
+pub(crate) mod pause;
 pub(crate) mod scope;
 pub(crate) mod track;
 
@@ -98,98 +98,6 @@ pub enum LaunchEvent {
         id: GameId,
         error: String,
     },
-    /// A Steam game that hasn't started yet: what Steam does for it now (None: nothing Lodestar
-    /// can see, such as an update or a dialog). Sent when it changes.
-    Preparing {
-        id: GameId,
-        step: Option<SteamStep>,
-    },
-}
-
-/// What Steam does for a game it was asked to start, before the game itself runs: read from
-/// Steam's own logs as it writes them (`launch::steam::logs`), else seen in `/proc`
-/// (`launch::track`: its setup step, its shader work).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SteamStep {
-    /// Getting the game ready: its install scripts (first-run installers, redistributables),
-    /// checking its shader depot, stats, controller layout and the like.
-    Setup,
-    /// Downloading what the game needs first: an update, or its shader depot (Steam's logs don't
-    /// say how far).
-    Downloading,
-    /// Checking the game's files.
-    Verifying,
-    /// Syncing the game's cloud saves.
-    Cloud,
-    /// Processing the game's shaders (Vulkan shader pre-caching, `fossilize_replay`): Steam's
-    /// "Processing Vulkan shaders" window, which can take minutes and offers to skip. How far,
-    /// when Steam logs it.
-    Shaders(Option<u8>),
-    /// Waiting for the game's last run to end.
-    WaitingPrevious,
-    /// Starting the game's process.
-    Launching,
-    /// Waiting for the player to answer a question in Steam's window.
-    Asks(SteamAsk),
-    /// Steam gave up starting the game (its error number, `AppError_<n>`).
-    Failed(u32),
-}
-
-/// A question Steam asks in its window before it starts a game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SteamAsk {
-    /// Accept the game's licence agreement.
-    Licence,
-    /// Which way to start the game (its launch options).
-    LaunchOption,
-    /// The game's cloud saves couldn't be synced: what to do.
-    CloudConflict,
-    /// Something else.
-    Other,
-}
-
-impl SteamStep {
-    /// The Starting line for game `name` while Steam does this.
-    pub fn line(self, name: &str) -> String {
-        match self {
-            SteamStep::Setup => format!("Steam is getting {name} ready…"),
-            SteamStep::Downloading => format!("Steam is downloading what {name} needs…"),
-            SteamStep::Verifying => format!("Steam is checking {name}'s files…"),
-            SteamStep::Cloud => format!("Steam is syncing {name}'s cloud saves…"),
-            SteamStep::Shaders(Some(p)) => format!("Steam is processing shaders for {name}… {p}%"),
-            SteamStep::Shaders(None) => format!("Steam is processing shaders for {name}… this can take a few minutes"),
-            SteamStep::WaitingPrevious => format!("Steam is waiting for {name}'s last run to close…"),
-            SteamStep::Launching => format!("Steam is starting {name}…"),
-            SteamStep::Asks(SteamAsk::Licence) => {
-                format!("Steam asks you to accept {name}'s licence agreement in its window")
-            }
-            SteamStep::Asks(SteamAsk::LaunchOption) => format!("Steam asks how to start {name}: choose in its window"),
-            SteamStep::Asks(SteamAsk::CloudConflict) => {
-                format!("Steam couldn't sync {name}'s cloud saves and asks what to do in its window")
-            }
-            SteamStep::Asks(SteamAsk::Other) => format!("Steam is waiting for you in its window to start {name}"),
-            SteamStep::Failed(n) => format!("Steam couldn't start {name} (Steam error {n})"),
-        }
-    }
-
-    /// How far along (0–1), when Steam logs it.
-    pub fn progress(self) -> Option<f32> {
-        match self {
-            SteamStep::Shaders(Some(p)) => Some(f32::from(p.min(100)) / 100.0),
-            _ => None,
-        }
-    }
-
-    /// The same step, whatever its progress (Steam's shader percentage moves every ten seconds).
-    pub fn same_step(self, other: SteamStep) -> bool {
-        std::mem::discriminant(&self) == std::mem::discriminant(&other)
-    }
-
-    /// Steam's window is for the player now: it asks something, or says why it couldn't start
-    /// the game. Steam's windows then come to the front and through the black-out.
-    pub fn needs_player(self) -> bool {
-        matches!(self, SteamStep::Asks(_) | SteamStep::Failed(_))
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -861,9 +769,6 @@ pub struct Launcher {
     hygiene_ids: std::collections::HashSet<GameId>,
     /// What each game was last started through (for "Starting X via Y…").
     via: HashMap<GameId, Via>,
-    /// How the monitor follows each game's last launch or adoption (whether Lodestar knows its
-    /// processes, or only its folder).
-    modes: HashMap<GameId, track::Mode>,
     /// Adopted games another running Lodestar follows (it records their sessions).
     foreign: std::collections::HashSet<GameId>,
     /// Launch tags of adopted games that are followed now…
@@ -875,22 +780,14 @@ pub struct Launcher {
     /// Games the player asked Lodestar to stop (`stop_game`) since their launch: their session
     /// ended by a Stop, not in the game (play history).
     stop_asked: std::collections::HashSet<GameId>,
+    /// Paused games' clocks (Pause game, see `pause_game`).
+    pauses: HashMap<GameId, pause::Clock>,
     /// A scan for running games in progress (`start_running_scan`).
     running_scan: Option<Receiver<RunningScan>>,
     /// When the last scan for running games finished, and whether it saw something that looks
     /// like a game this run may not follow (`track::other_game`): the background
     /// controller's safety check.
     others_look: Option<(std::time::Instant, bool)>,
-    /// Epic launcher games on their way: the helper's note file (`epic::Note`), and the last
-    /// note read with when (read at most once a second).
-    epic_notes: HashMap<GameId, PathBuf>,
-    /// What Steam does for a Steam game that hasn't started yet (`LaunchEvent::Preparing`).
-    steam_steps: HashMap<GameId, SteamStep>,
-    /// Steam launches not started yet whose player asked to see Steam's windows.
-    steam_shown: std::collections::HashSet<GameId>,
-    /// Launches that ended before their game was ever seen running (`ended_unstarted`).
-    unstarted_ends: std::collections::HashSet<GameId>,
-    epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,
 }
 
 /// What a launch went through, for status lines.
@@ -906,20 +803,6 @@ pub enum Via {
     Steam,
     /// Lodestar started the game itself (or handed a URL to the desktop).
     Direct,
-}
-
-/// What Play says instead of launching a game Lodestar launched and still follows (None: go
-/// ahead). Once it runs: no second instance. While a Steam launch is still pending, asking
-/// Steam again is harmless and can nudge a stuck client; while Epic's launcher is being got
-/// ready, or the game awaited, a second link would start the game twice.
-pub fn second_play(started: bool, via: Option<Via>) -> Option<&'static str> {
-    if started {
-        Some("is already running")
-    } else if via == Some(Via::EpicLauncher) {
-        Some("is already starting")
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]

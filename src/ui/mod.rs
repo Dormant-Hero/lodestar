@@ -8,7 +8,6 @@ pub mod controller;
 pub mod credits;
 pub mod desktop;
 pub mod game_background;
-pub mod gamer_card;
 pub(crate) mod launching;
 pub mod platform_icons;
 pub(crate) mod screen_windows;

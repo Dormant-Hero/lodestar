@@ -10,8 +10,6 @@ pub(crate) enum Action {
     Install(GameId),
     /// Stop / cancel this game's launch (ui/launching.rs `stop`).
     Stop(GameId),
-    /// Bring Steam's windows to the front while this game starts through it.
-    ShowSteam(GameId),
     ToggleFavorite(GameId),
     Hide(GameId),
     Unhide(GameId),
@@ -68,18 +66,6 @@ pub(crate) enum Action {
     CalcSize(GameId),
     /// Right-click → Save backups…: the game's save folders and backups.
     SaveBackups(GameId),
-    /// Right-click → Restore saves…: its newest backup, after one question.
-    RestoreSaves(GameId),
-    /// A game's Saves section: Restore… on one of its backups (asked first).
-    RestoreBackup(GameId, std::path::PathBuf),
-    /// A game's Saves section: Back up now (also when its store's cloud keeps its saves).
-    BackUpGame(GameId),
-    /// A game's Saves section: when it is backed up, how long its backups are kept (None: the
-    /// same as all games).
-    SavesWhen(GameId, Option<crate::saves::rules::When>),
-    SavesKeep(GameId, Option<crate::saves::rules::Keep>),
-    /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
-    BackupsPage,
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
     OptiScaler(GameId),
     /// A sidebar entry's right-click → Back up saves of these games.
@@ -147,8 +133,6 @@ pub(crate) enum Action {
     UpdateSmartCollection(u64),
     /// Menu → Statistics (stats.rs).
     Statistics,
-    /// Menu → Gamer card (card_page.rs).
-    GamerCard,
     /// A section header's right-click → Hide this section (by its id, `SidebarChoice`).
     HideSidebarSection(&'static str),
     /// A LIBRARY entry's right-click → Hide from the sidebar.
@@ -218,7 +202,6 @@ impl DesktopUi {
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),
-            Action::ShowSteam(id) => crate::ui::launching::show_steam(st, id),
             Action::ToggleFavorite(id) => st.toggle_favorite(id),
             Action::Hide(id) => {
                 if st.library.get(id).is_some_and(|g| g.hidden) {
@@ -323,22 +306,6 @@ impl DesktopUi {
             Action::CreateShortcut(id) => st.create_desktop_shortcut(id),
             Action::CalcSize(id) => st.calc_install_size(id),
             Action::SaveBackups(id) => self.dlg.saves = saves_ui::SavesDlg::open(st, id),
-            Action::RestoreSaves(id) => {
-                self.dlg.saves = saves_ui::SavesDlg::open(st, id);
-                if let Some(d) = &mut self.dlg.saves {
-                    d.ask_latest = true;
-                }
-            }
-            Action::RestoreBackup(id, path) => {
-                self.dlg.saves = saves_ui::SavesDlg::open(st, id);
-                if let Some(d) = &mut self.dlg.saves {
-                    d.ask_backup = Some(path);
-                }
-            }
-            Action::BackUpGame(id) => st.back_up_game_saves(id),
-            Action::SavesWhen(id, w) => st.set_game_when(id, w),
-            Action::SavesKeep(id, k) => st.set_game_keep(id, k),
-            Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),
             Action::HideSidebarSection(key) => {
@@ -391,12 +358,7 @@ impl DesktopUi {
             Action::About => self.dlg.about = true,
             Action::Credits => self.dlg.credits = Some(credits::CreditsDlg::default()),
             Action::WhatsNew => self.dlg.whats_new = true,
-            Action::Statistics => {
-                self.backups = None;
-                self.card = None;
-                self.stats = Some(stats::StatsPage::default());
-            }
-            Action::GamerCard => self.open_card_page(st),
+            Action::Statistics => self.stats = Some(stats::StatsPage::default()),
         }
     }
 

@@ -583,8 +583,15 @@ impl CreatorDlg {
 
     /// The theme in use in controller mode / on the desktop is this one: show the saved changes.
     fn reload_in_use(&self, st: &mut AppState) {
-        if let Some(doc) = &self.doc {
-            st.reload_drawn(&doc.key);
+        let Some(doc) = &self.doc else { return };
+        if st.controller_theme.key == doc.key {
+            let (t, _) = st.load_controller_theme(&doc.key);
+            st.controller_theme = t;
+        }
+        if st.desktop_theme.key == doc.key {
+            let (t, _) = st.themes.load_with_scheme(&doc.key, st.config.desktop_color_scheme.as_deref());
+            st.desktop_theme = t;
+            st.style_generation += 1;
         }
     }
 
@@ -726,10 +733,6 @@ pub(crate) fn show(
             editor(ui, st, d, pal, fam, height);
         }
     });
-    // The themes the start page asked to read and didn't take are of no use once it is left.
-    if (d.doc.is_some() || close || d.close) && std::mem::take(&mut d.start.reading) {
-        st.cancel_looks();
-    }
     if let Some(e) = &mut d.export {
         let keep = pages::export_window(ctx, st, d.doc.as_ref(), e, pal);
         if let Some(req) = std::mem::take(&mut e.request) {

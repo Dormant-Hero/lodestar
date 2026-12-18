@@ -110,8 +110,6 @@ pub enum Act {
     Achievements(GameId),
     /// The game's play sessions (history.rs).
     PlayHistory(GameId),
-    /// The gamer card (card.rs).
-    GamerCard,
     /// Run `edits.actions[index]` of the game ("Play: Settings" …).
     LaunchAction(GameId, usize),
     CompletionMenu(GameId),
@@ -169,13 +167,6 @@ pub enum Act {
     Volume,
     Library,
     QuitGameAsk(GameId),
-    /// Bring Steam's windows to the front while the game starts through it.
-    ShowSteam(GameId),
-    /// Lodestar minimises itself (the game is under it): Resume's way out when it finds no window.
-    HideLodestar,
-    /// Every window of the game's processes to the front, Steam's among them: what Resume did
-    /// before it looked only for the game's own window (offered when it finds none).
-    ShowGameWindows(GameId),
     QuitGameDo(GameId),
     /// "Which button opens Lodestar's menu?"'s answers (ingame.rs).
     MenuButtonPick(crate::config::MenuButton),
@@ -196,13 +187,6 @@ pub enum Act {
     OptiOff(GameId),
     /// The answer to "OptiScaler changed" before a launch.
     OptiAnswer(crate::optiscaler_app::Answer),
-    /// Settings: "When to back up", and one picked.
-    /// (for all games, or a game's own in its Saves menu; None picked: the same as all games).
-    SavesWhenMenu(Option<GameId>),
-    SavesWhen(Option<GameId>, Option<crate::saves::rules::When>),
-    /// Settings: "How long to keep backups", and one picked.
-    SavesKeepMenu(Option<GameId>),
-    SavesKeep(Option<GameId>, Option<crate::saves::rules::Keep>),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
     /// A on one of its backups: ask first (a centred confirm).
@@ -213,18 +197,6 @@ pub enum Act {
     BackUpAllSaves,
     /// Menu → Library: back up the saves of the category the player is in.
     BackUpCategorySaves,
-    /// Menu → Library → Save backups: the page of every game's backups (backups.rs).
-    BackupsPageMenu,
-    /// A game on that page (`GameRef::key`): its Restore saves and backups.
-    BackupsGame(String),
-    /// A backup on it: what it holds, and Restore this backup.
-    BackupContents(std::path::PathBuf),
-    /// "Restore latest for several games": tick games, then the question.
-    RestorePickMenu,
-    RestoreTick(GameId),
-    AskRestoreLatest,
-    /// The question's Restore.
-    RestoreLatest,
 }
 
 /// The controller settings' switches and choices.
@@ -255,8 +227,6 @@ pub enum Setting {
     VideoVolume(i8),
     /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
     GameBackground,
-    /// Settings → Visuals: the app icon (the next one, app_icon_app.rs).
-    AppIcon,
     /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).
     StoreClips,
     /// Settings → Visuals: the store clip tried first (short loop ↔ trailer).
@@ -279,12 +249,6 @@ pub enum Setting {
     Achievements,
     /// Settings → Visuals: achievement counts in the library (game lists, covers).
     AchievementCounts,
-    /// The gamer card in the menus.
-    GamerCard,
-    /// The gamer card's level chip next to the clock.
-    GamerCardChip,
-    /// The gamer card's icon set (the next one).
-    GamerCardIcons,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
     /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).
@@ -298,12 +262,9 @@ pub enum Setting {
     BlackoutScreen(u8),
     /// Show each screen's number on it.
     IdentifyScreens,
-    /// Settings → General: save backups on / off.
+    /// Settings → General: save backups on / off, and backing up after playing.
     SaveBackups,
-    /// Mark the games that are backed up.
-    SavesMark,
-    /// Back up this cloud source's games with the others too, or not.
-    SavesCloud(crate::saves::CloudSource),
+    SavesAfterPlay,
 }
 
 #[derive(Clone, Debug)]
@@ -378,8 +339,6 @@ pub enum MenuKind {
     InGame,
     /// "Quit <game>?" of the in-game menu.
     InGameConfirm,
-    /// Resume found no window of the game's own: what the player can do instead (ingame.rs).
-    ResumeMissed,
     /// "Which button opens Lodestar's menu?": asked once, on the first press.
     MenuButtonAsk,
     /// "Change combination": the presets and "Record a combination".
@@ -392,16 +351,6 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
-    /// Settings: "When to back up", "How long to keep backups".
-    SavesWhen,
-    SavesKeep,
-    /// Menu → Library → Save backups (backups.rs), a game on it, a backup's contents.
-    BackupsPage,
-    BackupsGame(String),
-    BackupContents(std::path::PathBuf),
-    /// "Restore latest for several games" and its question.
-    RestorePick,
-    RestoreLatestAsk,
     /// A game's OptiScaler (optiscaler.rs).
     OptiScaler(GameId),
     /// "Turn OptiScaler off?" over it.
