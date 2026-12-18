@@ -2073,21 +2073,33 @@ fn add_on_menu_items_only_for_its_games_while_it_is_on() {
     assert!(labels(&st, 1).is_empty(), "switched off");
 }
 
-/// One frame of the whole window (1400 × 900) with these events; the texts drawn.
+/// The input of a window `width` × 900 pt.
+fn window(width: f32) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0))),
+        ..Default::default()
+    }
+}
+
+/// One frame of the whole window with this input; the texts drawn.
+fn frame_of(
+    ui: &mut DesktopUi,
+    st: &mut AppState,
+    input: egui::RawInput,
+) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let ctx = st.ctx().clone();
+    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+    out.textures_delta.clear();
+    texts(&out.shapes)
+}
+
+/// One frame of a 1400 × 900 window with these events; the texts drawn.
 fn frame_with(
     ui: &mut DesktopUi,
     st: &mut AppState,
     events: Vec<egui::Event>,
 ) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
-    let ctx = st.ctx().clone();
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))),
-        events,
-        ..Default::default()
-    };
-    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
-    out.textures_delta.clear();
-    texts(&out.shapes)
+    frame_of(ui, st, egui::RawInput { events, ..window(1400.0) })
 }
 
 /// Where `text` was drawn in `shown`, if it was.
@@ -2305,17 +2317,9 @@ fn a_right_click_on_the_top_bar_opens_its_settings() {
     }
 }
 
-/// One frame of the whole window (1400 × 900) at `time` seconds; the texts drawn.
-fn frame_at(ui: &mut DesktopUi, st: &mut AppState, time: f64) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
-    let ctx = st.ctx().clone();
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))),
-        time: Some(time),
-        ..Default::default()
-    };
-    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
-    out.textures_delta.clear();
-    texts(&out.shapes)
+/// The input of a 1400 × 900 window at `time` seconds.
+fn window_at(time: f64) -> egui::RawInput {
+    egui::RawInput { time: Some(time), ..window(1400.0) }
 }
 
 /// `LODESTAR_DESKTOP_SCAN=hold` in a scripted run: a scan shows as running in every frame, and
@@ -2325,10 +2329,10 @@ fn a_held_scan_stays_on_and_its_spinner_keeps_one_step() {
     let mut st = sort_lib();
     st.no_launch = true;
     let mut ui = DesktopUi::new();
-    frame_at(&mut ui, &mut st, 100.0);
+    frame_of(&mut ui, &mut st, window_at(100.0));
     ui.debug_scan_hold = true;
     for n in 0..10 {
-        let shown = frame_at(&mut ui, &mut st, 100.0 + f64::from(n) * 0.37);
+        let shown = frame_of(&mut ui, &mut st, window_at(100.0 + f64::from(n) * 0.37));
         assert!(drawn_at(&shown, "Scanning library…").is_some(), "frame {n}");
         let time = st.ctx().input(|i| i.time);
         assert_eq!(time, time.floor(), "frame {n}");
@@ -2341,10 +2345,10 @@ fn a_held_scan_stays_on_and_its_spinner_keeps_one_step() {
 fn a_held_scan_needs_a_scripted_run() {
     let mut st = sort_lib();
     let mut ui = DesktopUi::new();
-    frame_at(&mut ui, &mut st, 100.0);
+    frame_of(&mut ui, &mut st, window_at(100.0));
     ui.debug_scan_hold = true;
     for n in 0..10 {
-        let shown = frame_at(&mut ui, &mut st, 100.25 + f64::from(n) * 0.37);
+        let shown = frame_of(&mut ui, &mut st, window_at(100.25 + f64::from(n) * 0.37));
         assert!(drawn_at(&shown, "Scanning library…").is_none(), "frame {n}");
         assert_eq!(st.ctx().input(|i| i.time), 100.25 + f64::from(n) * 0.37);
     }
@@ -2539,25 +2543,13 @@ fn the_game_page_starts_below_the_top_inset() {
     assert_eq!(inset - plain, 40.0);
 }
 
-/// One frame of a 1480 × 900 window (the screenshots' size); the texts drawn.
-fn frame_1480(ui: &mut DesktopUi, st: &mut AppState) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
-    let ctx = st.ctx().clone();
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1480.0, 900.0))),
-        ..Default::default()
-    };
-    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
-    out.textures_delta.clear();
-    texts(&out.shapes)
-}
-
 #[test]
 fn nothing_is_recorded_for_the_keys_unless_a_hook_asks() {
     let mut st = sort_lib();
     st.config.desktop.view = crate::config::DesktopView::Grid;
     let mut ui = DesktopUi::new();
     for _ in 0..4 {
-        frame_1480(&mut ui, &mut st);
+        frame_of(&mut ui, &mut st, window(1480.0));
     }
     assert!(ui.targets.last.is_empty());
 }
@@ -2570,13 +2562,13 @@ fn the_bar_and_the_games_are_recorded_for_the_keys() {
     let mut st = sort_lib();
     st.config.desktop.view = crate::config::DesktopView::Grid;
     let mut ui = DesktopUi::new();
-    frame_1480(&mut ui, &mut st);
+    frame_of(&mut ui, &mut st, window(1480.0));
     ui.targets.on = true;
     let mut shown = vec![];
     for _ in 0..4 {
-        shown = frame_1480(&mut ui, &mut st);
+        shown = frame_of(&mut ui, &mut st, window(1480.0));
     }
-    frame_1480(&mut ui, &mut st);
+    frame_of(&mut ui, &mut st, window(1480.0));
     let features = [
         "menu",
         "name",
@@ -2616,14 +2608,14 @@ fn the_homes_file_names_each_feature_once_and_follows_changes() {
     let mut st = sort_lib();
     st.config.desktop.view = crate::config::DesktopView::Grid;
     let mut ui = DesktopUi::new();
-    frame_1480(&mut ui, &mut st);
+    frame_of(&mut ui, &mut st, window(1480.0));
     ui.targets.on = true;
     ui.debug_homes = Some((file.clone(), String::new()));
-    frame_1480(&mut ui, &mut st);
+    frame_of(&mut ui, &mut st, window(1480.0));
     assert!(!file.exists(), "only in a scripted run");
     st.no_launch = true;
     for _ in 0..4 {
-        frame_1480(&mut ui, &mut st);
+        frame_of(&mut ui, &mut st, window(1480.0));
     }
     let read = || -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
     let names = |homes: &serde_json::Value, list: &str| -> Vec<String> {
@@ -2657,10 +2649,10 @@ fn the_homes_file_names_each_feature_once_and_follows_changes() {
     );
     assert_eq!(names(&homes, "actions"), ["view:details", "view:grid", "view:list"]);
     std::fs::remove_file(&file).unwrap();
-    frame_1480(&mut ui, &mut st);
+    frame_of(&mut ui, &mut st, window(1480.0));
     assert!(!file.exists(), "nothing changed: not written again");
     // The List view has no cover size.
     st.config.desktop.view = crate::config::DesktopView::List;
-    frame_1480(&mut ui, &mut st);
+    frame_of(&mut ui, &mut st, window(1480.0));
     assert!(!names(&read(), "features").contains(&"zoom".to_string()));
 }
