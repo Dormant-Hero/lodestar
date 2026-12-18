@@ -55,6 +55,8 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     // The library window's game options (Settings → Games, per library, detected tools), so
     // this prints and runs what the UI would.
     launch::play::publish_headless(&crate::config::Paths::detect(), config);
+    // OptiScaler's launch table (only read from its record), so "will run" shows its override.
+    crate::optiscaler::refresh(&crate::config::Paths::detect().data_dir, game.id);
     // "Choose what to play": the remembered line, else the first (what Play does without a UI).
     let entries = crate::emu_app::play_entries_now(&game);
     if entries.len() > 1 {
