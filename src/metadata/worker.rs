@@ -392,6 +392,16 @@ impl<H: Http> Worker<H> {
         cfg: &MetadataConfig,
         candidates: &mut Vec<Candidate>,
     ) -> R<Option<Metadata>> {
+        Ok(self.igdb_game(job, cfg, candidates)?.as_ref().map(crate::igdb::to_metadata))
+    }
+
+    /// The IGDB game `igdb_with` describes (see there).
+    fn igdb_game(
+        &mut self,
+        job: &Job,
+        cfg: &MetadataConfig,
+        candidates: &mut Vec<Candidate>,
+    ) -> R<Option<crate::igdb::IgdbGame>> {
         use crate::igdb::*;
         let bad = || Transient("IGDB: unexpected response".into());
         let lookup = job.lookup.as_ref();
@@ -399,7 +409,7 @@ impl<H: Http> Worker<H> {
             let Some(b) = self.igdb_post(&games_url(), &by_ids_body(&[*id]), cfg)? else {
                 return Ok(None);
             };
-            return Ok(parse_games(&b).ok_or_else(bad)?.first().map(to_metadata));
+            return Ok(parse_games(&b).ok_or_else(bad)?.into_iter().next());
         }
         if let Some(appid) = job.steam_appid {
             let ids = match self.igdb_post(&external_games_url(), &steam_body(appid), cfg)? {
@@ -408,9 +418,9 @@ impl<H: Http> Worker<H> {
             };
             if !ids.is_empty()
                 && let Some(b) = self.igdb_post(&games_url(), &by_ids_body(&ids), cfg)?
-                && let Some(g) = parse_games(&b).ok_or_else(bad)?.first()
+                && let Some(g) = parse_games(&b).ok_or_else(bad)?.into_iter().next()
             {
-                return Ok(Some(to_metadata(g)));
+                return Ok(Some(g));
             }
         }
         let name = parse::search_name(&job.name);
@@ -422,7 +432,7 @@ impl<H: Http> Worker<H> {
         };
         let games = parse_games(&b).ok_or_else(bad)?;
         if lookup.is_none_or(|l| l.pick.is_some()) {
-            return Ok(confident(&job.name, &games).map(to_metadata));
+            return Ok(confident(&job.name, &games).cloned());
         }
         // The user asked: one game of that name is the answer; several (or only other names)
         // are offered to pick from.
@@ -437,7 +447,7 @@ impl<H: Http> Worker<H> {
             }
         }
         if same.len() == 1 {
-            return Ok(Some(to_metadata(same[0])));
+            return Ok(Some(same[0].clone()));
         }
         let offer: Vec<&IgdbGame> = if same.is_empty() { games.iter().collect() } else { same };
         candidates.extend(offer.into_iter().take(MAX_CANDIDATES).map(|g| Candidate {
