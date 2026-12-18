@@ -349,7 +349,8 @@ fn do_job(
                 match &r {
                     Outcome::Made(b) => log::info!("save backups: {}: backed up ({b} bytes)", g.game.name),
                     Outcome::Same => log::info!("save backups: {}: no changes since the last backup", g.game.name),
-                    Outcome::Failed(why) => log::info!("save backups: {}: failed: {why}", g.game.name),
+                    // Not why: it may name a file in a folder of the player's settings.
+                    Outcome::Failed(_) => log::info!("save backups: {}: couldn't be backed up", g.game.name),
                     _ => {}
                 }
                 results.push((g.id, g.game.name.clone(), r));
@@ -556,7 +557,17 @@ pub fn back_up(
             Outcome::Made(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0))
         }
         Err(e @ archive::Error::Changing(_)) => Outcome::Changing(e.to_string()),
-        Err(e) => Outcome::Failed(e.to_string()),
+        Err(e) => {
+            // What went wrong, without the file (it may be in a folder of the player's settings).
+            let what = match &e {
+                archive::Error::Read(_, io) => format!("a save file couldn't be read ({:?})", io.kind()),
+                archive::Error::Write(io) => format!("the backup couldn't be written ({:?})", io.kind()),
+                archive::Error::Damaged(_) => "the backup didn't read back correctly".into(),
+                archive::Error::Changing(_) => "a save file changed while it was copied".into(),
+            };
+            log::info!("save backups: {}: {what}", g.game.name);
+            Outcome::Failed(e.to_string())
+        }
     }
 }
 
