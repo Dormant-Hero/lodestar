@@ -10,6 +10,8 @@ pub(crate) enum Action {
     Install(GameId),
     /// Stop / cancel this game's launch (ui/launching.rs `stop`).
     Stop(GameId),
+    /// Pause game (`true`) or continue it (the status bar, once turned on in Settings).
+    Pause(GameId, bool),
     ToggleFavorite(GameId),
     Hide(GameId),
     Unhide(GameId),
@@ -202,6 +204,12 @@ impl DesktopUi {
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),
+            Action::Pause(id, pause) => {
+                if let Err(e) = crate::ui::launching::set_paused(st, id, pause) {
+                    let what = if pause { "pause" } else { "resume" };
+                    st.notify_error(format!("Couldn't {what} the game. {e}"));
+                }
+            }
             Action::ToggleFavorite(id) => st.toggle_favorite(id),
             Action::Hide(id) => {
                 if st.library.get(id).is_some_and(|g| g.hidden) {

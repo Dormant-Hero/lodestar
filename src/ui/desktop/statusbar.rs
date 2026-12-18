@@ -83,15 +83,42 @@ impl DesktopUi {
                     {
                         self.push(Action::Stop(id));
                     }
+                    // Pause game, once turned on in Settings → Controller.
+                    let paused = crate::ui::launching::is_paused(st, id);
+                    if crate::ui::launching::pause_offered(st, id) {
+                        let (label, tip) = if paused {
+                            ("Resume", "The game and its play time continue".to_string())
+                        } else {
+                            (
+                                "Pause",
+                                format!(
+                                    "Stop the game and its play time until you resume it. {}",
+                                    crate::ui::controller::settings::PAUSE_GAME_WARNING
+                                ),
+                            )
+                        };
+                        if ui
+                            .add(egui::Button::new(RichText::new(label).size(12.0)).small())
+                            .on_hover_text(tip)
+                            .clicked()
+                        {
+                            self.push(Action::Pause(id, !paused));
+                        }
+                    }
                     if let Some(text) = status {
                         // Right to left: the text, then its spinner on the left.
                         capped_label(ui, &text, pal.text, cap);
                         lazy_spinner(ui, 12.0, pal.accent);
                     } else {
                         let name = st.library.get(id).map(|g| g.display_name()).unwrap_or("game");
-                        capped_label(ui, &format!("Playing {name}"), pal.text, cap);
+                        let (text, dot) = if paused {
+                            (format!("Paused {name}"), pal.dim)
+                        } else {
+                            (format!("Playing {name}"), pal.accent)
+                        };
+                        capped_label(ui, &text, pal.text, cap);
                         let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                        ui.painter().circle_filled(r.center(), 4.0, pal.accent);
+                        ui.painter().circle_filled(r.center(), 4.0, dot);
                     }
                     ui.add_space(8.0);
                 }
