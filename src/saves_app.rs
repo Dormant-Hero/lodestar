@@ -571,6 +571,85 @@ mod tests {
         assert!(std::fs::read_to_string(st.paths.config_file()).unwrap().contains("enabled = true"));
     }
 
+    /// A game's single save files in folders others share (the home folder, `~/.config`) are
+    /// backed up and restored, and a restore there writes only the game's files: another
+    /// program's file in a backup (one altered or made by hand) is refused, and another program
+    /// with a file open there doesn't hold the restore up.
+    #[test]
+    fn single_save_files_in_shared_folders_restore_only_themselves() {
+        use crate::saves::{archive, store};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        let home = st.paths.home.clone();
+        let cfg = home.join(".config");
+        st.paths.config_dir = cfg.join("lodestar");
+        std::fs::create_dir_all(&st.paths.config_dir).unwrap();
+        std::fs::create_dir_all(cfg.join("otherapp")).unwrap();
+        std::fs::write(cfg.join("otherapp/state"), b"another program's").unwrap();
+        let in_cfg = cfg.join("madeup.cfg");
+        let in_home = home.join("madeup.sav");
+        std::fs::write(&in_cfg, b"first").unwrap();
+        std::fs::write(&in_home, b"first").unwrap();
+        let folder = dir.path().join("backups");
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(folder.clone());
+        st.add_own_save_folder(id, in_cfg.clone());
+        st.add_own_save_folder(id, in_home.clone());
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        st.look_at_saves(id);
+        settle(&mut st);
+        let view = st.saves.view.clone().unwrap().1.unwrap();
+        assert_eq!(view.backups.len(), 1);
+        assert!(view.own_missing.is_empty());
+        // Shown as the files, never as all of home or `~/.config`.
+        let mut shown: Vec<PathBuf> = view.folders.iter().map(|f| f.path.clone()).collect();
+        shown.sort();
+        assert_eq!(shown, [in_cfg.clone(), in_home.clone()]);
+        std::fs::write(&in_cfg, b"second").unwrap();
+        std::fs::write(&in_home, b"second").unwrap();
+        // Another program has a file open in ~/.config.
+        let mut other = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("exec 3<\"$0\"; exec sleep 30")
+            .arg(cfg.join("otherapp/state"))
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        st.restore_saves(id, view.backups[0].path.clone());
+        settle(&mut st);
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
+        assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
+        assert_eq!(std::fs::read(&in_home).unwrap(), b"first");
+        // A backup with another program's file in ~/.config: refused, nothing written.
+        let g = st.game_info(st.library.get(id).unwrap());
+        let evil = cfg.join("autostart/evil.desktop");
+        std::fs::create_dir_all(evil.parent().unwrap()).unwrap();
+        std::fs::write(&evil, b"[Desktop Entry]").unwrap();
+        let plan = archive::Plan {
+            game: g.game.clone(),
+            kind: Kind::Manual,
+            created: 1_700_000_000,
+            roots: vec![archive::RootIn {
+                path: cfg.clone(),
+                portable: "<home>/.config".into(),
+                files: vec!["madeup.cfg".into(), "autostart/evil.desktop".into()],
+            }],
+            skipped: vec![],
+        };
+        let path = store::new_path(&store::game_dir(&folder, &g.game), 1_700_000_000);
+        archive::write(&path, &plan).unwrap();
+        std::fs::remove_file(&evil).unwrap();
+        st.restore_saves(id, path);
+        settle(&mut st);
+        assert!(matches!(&st.saves.restored, Some((_, Err(_)))), "{:?}", st.saves.restored);
+        assert!(!evil.exists());
+        assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
+    }
+
     /// A save file the player added, on a games drive outside the home folder, is backed up with
     /// its folder and restored there.
     #[test]

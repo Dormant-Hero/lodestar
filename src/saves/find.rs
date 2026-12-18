@@ -244,11 +244,11 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             }
         }
     }
-    // A file right in the home folder would make all of home a save folder, which a restore
-    // never writes into: it isn't taken.
-    out.found.roots.retain(|root, files| !files.is_empty() && *root != env.home && root.parent().is_some());
-    let shared = |r: &Path| r == env.xdg_data || r == env.xdg_config || env.never.iter().any(|n| n.starts_with(r));
-    out.found.merge_nested(shared);
+    out.found.roots.retain(|root, files| !files.is_empty() && root.parent().is_some());
+    // A folder others share (home, `.config`, the folder of a file of the player's own) takes no
+    // other save folder into itself: a restore writes only the game's own files there.
+    let own_files = own_file_dirs(g);
+    out.found.merge_nested(|r| shared_folder(env, r) || own_files.iter().any(|d| d == r));
     for p in &g.own {
         let there = p.is_absolute()
             && !own_broad.contains(p)
@@ -460,20 +460,66 @@ pub fn left_out(l: &Located, g: &GameInfo, include_cloud: bool) -> Option<&'stat
     l.cloud.filter(|_| !include_cloud && g.own.is_empty())
 }
 
+/// A folder other programs keep their files in too: the home folder, `.config`, `.local/share`
+/// (or above them), or one holding the backup folder or Lodestar's own. A save folder there is
+/// the game's only file by file.
+pub fn shared_folder(env: &Env, d: &Path) -> bool {
+    env.home.starts_with(d)
+        || env.xdg_config.starts_with(d)
+        || env.xdg_data.starts_with(d)
+        || env.never.iter().any(|n| n.starts_with(d))
+}
+
+/// The folders of the player's own files for `g` (not their folders): such a folder may hold
+/// anything else, so it is the game's only file by file.
+pub fn own_file_dirs(g: &GameInfo) -> Vec<PathBuf> {
+    g.own
+        .iter()
+        .filter(|p| p.is_absolute() && walk::kind_of(p) == walk::Kind::File)
+        .filter_map(|p| p.parent().map(Path::to_path_buf))
+        .collect()
+}
+
 /// Where a game may keep its saves, for checking a backup's folders before a restore.
 #[derive(Clone, Debug, Default)]
 pub struct Places {
     /// The list's paths for it.
     pub patterns: Vec<Pattern>,
     /// Folders all its own: its prefix, its install folder, the player's folders for it, and the
-    /// save folders found now.
+    /// save folders found now (not those in folders others share).
     pub dirs: Vec<PathBuf>,
+    /// Save folders that are the game's only file by file ([`shared_folder`], the folders of
+    /// the player's own files), and its files there: the ones found now and the player's own.
+    pub shared: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
+    /// This computer's shared folders (see [`shared_folder`]).
+    pub env: Env,
 }
 
 impl Places {
-    /// `root` is one of the game's save folders (or inside one of its own folders).
+    /// `root` is one of the game's save folders (or inside one of its own folders). A shared
+    /// one ([`Places::shared_root`]) never is: its files are checked one by one.
     pub fn hold(&self, root: &Path) -> bool {
-        self.dirs.iter().any(|d| root.starts_with(d)) || self.patterns.iter().any(|p| p.holds(root))
+        !self.shared_root(root)
+            && (self.dirs.iter().any(|d| root.starts_with(d)) || self.patterns.iter().any(|p| p.holds(root)))
+    }
+
+    /// A save folder that is the game's only file by file: each file a restore puts there must be
+    /// one of [`Places::holds_file`].
+    pub fn shared_root(&self, root: &Path) -> bool {
+        shared_folder(&self.env, root) || self.shared.iter().any(|s| s == root)
+    }
+
+    /// `file` is one of the game's: found there now, the player's own, one the list names, or in
+    /// a folder of the game's own that isn't shared.
+    pub fn holds_file(&self, file: &Path) -> bool {
+        if self.files.iter().any(|f| f == file) || self.patterns.iter().any(|p| p.holds(file)) {
+            return true;
+        }
+        file.parent().is_some_and(|d| {
+            !self.shared_root(d)
+                && (self.dirs.iter().any(|x| d.starts_with(x)) || self.patterns.iter().any(|p| p.holds(d)))
+        })
     }
 }
 
@@ -490,17 +536,24 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     out.dirs.extend(steam_cloud_dirs(g, env));
     // An install folder that is a whole library or home isn't the game's own.
     out.dirs.extend(g.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
-    out.dirs.extend(g.own.iter().filter(|p| p.is_absolute() && **p != env.home && p.as_os_str() != "/").cloned());
-    // A file of the player's own: its folder holds it.
+    // The player's own folders (a file of theirs: that file, in its folder).
     out.dirs.extend(
         g.own
             .iter()
-            .filter(|p| p.is_absolute() && walk::kind_of(p) != walk::Kind::Dir)
-            .filter_map(|p| p.parent())
-            .filter(|d| *d != env.home && d.parent().is_some())
-            .map(Path::to_path_buf),
+            .filter(|p| p.is_absolute() && !shared_folder(env, p) && walk::kind_of(p) != walk::Kind::File)
+            .cloned(),
     );
-    out.dirs.extend(l.found.roots.into_keys());
+    out.shared = own_file_dirs(g);
+    out.files.extend(g.own.iter().filter(|p| p.is_absolute() && walk::kind_of(p) == walk::Kind::File).cloned());
+    out.env = env.clone();
+    for (root, files) in l.found.roots {
+        if out.shared_root(&root) {
+            out.files.extend(files.iter().map(|f| root.join(f)));
+            out.shared.push(root);
+        } else {
+            out.dirs.push(root);
+        }
+    }
     out
 }
 
@@ -1033,8 +1086,9 @@ mod tests {
         assert!(l.prefix.is_none());
     }
 
-    /// A single save file next to Lodestar's own folders (in `~/.config`, `~/.local/share`) is
-    /// found, without anything of Lodestar's; one right in the home folder isn't.
+    /// A single save file next to Lodestar's own folders (in `~/.config`, `~/.local/share`, the
+    /// home folder) is found, without anything of Lodestar's; a restore may put back only the
+    /// game's files there.
     #[test]
     fn single_files_beside_lodestars_own_folders() {
         let mut h = home();
@@ -1060,15 +1114,27 @@ mod tests {
         let g = GameInfo { own: vec![own.clone(), at_home.clone()], ..steam_game(&h) };
         let l = locate(&g, &h.env, Some(&m));
         let all: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
-        assert_eq!(all, [cfg.clone(), own.clone(), data.clone()]);
-        // `~/.config` takes no other folder in: each stays its own save folder.
+        assert_eq!(all, [at_home.clone(), cfg.clone(), own.clone(), data.clone()]);
+        // A shared folder takes no other folder in: each stays its own save folder.
         assert_eq!(
             l.found.roots.keys().collect::<Vec<_>>(),
-            [&h.env.xdg_config, &data.parent().unwrap().to_path_buf()]
+            [&h.env.home, &h.env.xdg_config, &data.parent().unwrap().to_path_buf()]
         );
-        assert_eq!(l.own_missing, [at_home]);
-        // The file's folder is one a restore may write to.
-        assert!(places(&g, &h.env, Some(&m)).hold(&h.env.xdg_config));
+        assert!(l.own_missing.is_empty());
+        // A restore: the game's own files there, never anything else in `.config` or home.
+        let p = places(&g, &h.env, Some(&m));
+        assert!(p.shared_root(&h.env.xdg_config) && p.shared_root(&h.env.home));
+        assert!(!p.hold(&h.env.xdg_config) && !p.hold(&h.env.xdg_config.join("autostart")));
+        for f in [&cfg, &own, &at_home, &data] {
+            assert!(p.holds_file(f), "{f:?}");
+        }
+        for f in ["autostart/evil.desktop", "evil.cfg", "lodestar/config.toml"] {
+            assert!(!p.holds_file(&h.env.xdg_config.join(f)), "{f}");
+        }
+        assert!(!p.holds_file(&h.env.home.join(".bashrc")));
+        // The game's own folder isn't shared: anything in it is the game's.
+        assert!(!p.shared_root(data.parent().unwrap()) && p.hold(data.parent().unwrap()));
+        assert!(p.holds_file(&data.parent().unwrap().join("slot2.json")));
     }
 
     /// The player can leave out a folder or a file Lodestar found, and add a single file; their

@@ -367,18 +367,23 @@ fn do_job(
             allowed.extend(game.install_dir.clone());
             allowed.extend(env.steam_libraries.iter().cloned());
             allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
-            // A file of the player's own is backed up with its folder: that folder's parent.
-            allowed.extend(
-                game.own
-                    .iter()
-                    .filter(|p| super::walk::kind_of(p) != super::walk::Kind::Dir)
-                    .filter_map(|p| p.parent()?.parent().map(Path::to_path_buf)),
-            );
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
             dirs.extend(game.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
             // The backup's own save folders are watched too (a program with a file open there).
+            // In a folder others share (`~/.config`), only the game's files there.
             let roots: Vec<PathBuf> = restore::peek(&backup)
-                .map(|i| i.roots.iter().map(|r| PathBuf::from(&r.path)).collect())
+                .map(|i| {
+                    let mut v = vec![];
+                    for (n, r) in i.roots.iter().enumerate() {
+                        let root = PathBuf::from(&r.path);
+                        if places.shared_root(&root) {
+                            v.extend(i.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
+                        } else {
+                            v.push(root);
+                        }
+                    }
+                    v
+                })
                 .unwrap_or_default();
             let watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
             let idle = || -> Result<(), String> {
@@ -391,10 +396,14 @@ fn do_job(
                 busy_check(running, &watch)
             };
             let fits = |root: &Path| places.hold(root);
+            let shared = |root: &Path| places.shared_root(root);
+            let fits_file = |file: &Path| places.holds_file(file);
             let req = restore::Request {
                 backup: &backup,
                 game: game.game.clone(),
                 fits: &fits,
+                shared: &shared,
+                fits_file: &fits_file,
                 watch_dirs: dirs,
                 steam_appid: game.steam_appid,
                 folder: &ctx.folder,
@@ -450,16 +459,21 @@ fn totals(folder: &Path) -> Totals {
 
 fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list: bool) -> View {
     let l = find::locate(g, env, m);
-    let folders = l
-        .found
-        .roots
-        .iter()
-        .map(|(root, files)| Folder {
-            path: root.clone(),
-            files: files.len(),
-            bytes: files.iter().filter_map(|f| std::fs::symlink_metadata(root.join(f)).ok()).map(|m| m.len()).sum(),
-        })
-        .collect();
+    let size = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
+    let mut folders = vec![];
+    for (root, files) in &l.found.roots {
+        if find::shared_folder(env, root) || find::own_file_dirs(g).contains(root) {
+            // A folder others share (`~/.config`): only the game's files there, each its own line,
+            // so leaving one out leaves out that file, not the folder.
+            folders.extend(files.iter().map(|f| Folder { path: root.join(f), files: 1, bytes: size(&root.join(f)) }));
+        } else {
+            folders.push(Folder {
+                path: root.clone(),
+                files: files.len(),
+                bytes: files.iter().map(|f| size(&root.join(f))).sum(),
+            });
+        }
+    }
     View {
         folders,
         backups: store::list_game(folder, &g.game),

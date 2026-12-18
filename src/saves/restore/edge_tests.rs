@@ -87,6 +87,8 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         backup: &f.backup,
         game: game(),
         fits: &|_| true,
+        shared: &|_| false,
+        fits_file: &|_| false,
         watch_dirs: vec![],
         steam_appid: None,
         folder: &f.folder,

@@ -54,6 +54,11 @@ pub struct Request<'a> {
     /// Whether a save folder is one of this game's (its list paths, its own folders, its prefix
     /// or install folder).
     pub fits: &'a dyn Fn(&Path) -> bool,
+    /// Whether a save folder is one others share (the home folder, `.config` …): then it needn't
+    /// [`fits`](Self::fits), but every file the backup puts there must [`fits_file`](Self::fits_file),
+    /// and only those files are watched and counted.
+    pub shared: &'a dyn Fn(&Path) -> bool,
+    pub fits_file: &'a dyn Fn(&Path) -> bool,
     /// The backup folder (the undo backup goes into the game's folder there).
     pub folder: &'a Path,
     /// Where the journal is kept (`<data>/save-backups`).
@@ -248,6 +253,10 @@ struct Journal {
     /// Every save folder of the backup (older journals: the staging folders' parents).
     #[serde(default)]
     roots: Vec<PathBuf>,
+    /// What to watch for a program with a file open: the save folders, but in a shared one only
+    /// the restore's files (older journals: [`Journal::roots`]).
+    #[serde(default)]
+    watch: Vec<PathBuf>,
     #[serde(default)]
     steam_appid: Option<u64>,
 }
@@ -383,7 +392,8 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
         return Some(r);
     }
     let roots = journal_roots(&j);
-    let watched = Watched { roots: roots.clone(), dirs: j.watch_dirs.clone(), steam_appid: j.steam_appid };
+    let watch = if j.watch.is_empty() { roots.clone() } else { j.watch.clone() };
+    let watched = Watched { roots: watch, dirs: j.watch_dirs.clone(), steam_appid: j.steam_appid };
     if let Err(why) = idle(&watched) {
         r.held = Some(why);
         return Some(r);
@@ -934,14 +944,27 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     let allowed = canon(&req.allowed);
     let never = canon(&req.never);
     let mut roots: Vec<PathBuf> = vec![];
-    for r in &index.roots {
+    let mut shared: Vec<bool> = vec![];
+    for (i, r) in index.roots.iter().enumerate() {
         let root = PathBuf::from(&r.path);
-        let inside = allowed.iter().any(|a| root.starts_with(a) && &root != a);
+        let is_shared = (req.shared)(&root);
+        // A shared one may be one of these itself (the home folder): its files are checked.
+        let inside = allowed.iter().any(|a| root.starts_with(a) && (&root != a || is_shared));
         // A save folder holding one of these (`~/.config`) is fine: no file may go into it (below).
         let barred = never.iter().any(|n| root.starts_with(n));
-        if !plain_abs(&root) || !inside || barred || !(req.fits)(&root) {
+        let fits = if is_shared {
+            index
+                .files
+                .iter()
+                .filter(|f| f.root == i)
+                .all(|f| archive::plain_rel(&f.rel).is_some_and(|rel| (req.fits_file)(&root.join(rel))))
+        } else {
+            (req.fits)(&root)
+        };
+        if !plain_abs(&root) || !inside || barred || !fits {
             return Err(Error::NotAllowed(root));
         }
+        shared.push(is_shared);
         let root = resolve_ci(&root)?;
         check_root(&root)?;
         roots.push(root);
@@ -1030,7 +1053,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     }
     let left_alone = {
         let mut there = walk::Found::default();
-        for root in &roots {
+        // Not in a shared folder: everything else there is other programs'.
+        for root in roots.iter().zip(&shared).filter(|(_, s)| !**s).map(|(r, _)| r) {
             if walk::kind_of(root) == FsKind::Dir {
                 walk::walk(&walk::Pattern { base: root.clone(), rest: vec![], ci: false }, &[], &mut there);
             }
@@ -1078,6 +1102,17 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         entries: vec![],
         watch_dirs: req.watch_dirs.clone(),
         roots: roots.clone(),
+        watch: roots
+            .iter()
+            .enumerate()
+            .flat_map(|(i, r)| {
+                if shared[i] {
+                    todo.iter().filter(|t| t.root == i).map(|t| t.dest.clone()).collect()
+                } else {
+                    vec![r.clone()]
+                }
+            })
+            .collect(),
         steam_appid: req.steam_appid,
     };
     j.stages.sort();

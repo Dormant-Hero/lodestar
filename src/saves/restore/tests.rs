@@ -102,6 +102,8 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         backup: &f.backup,
         game: game(),
         fits: &|_| true,
+        shared: &|_| false,
+        fits_file: &|_| false,
         watch_dirs: vec![],
         steam_appid: None,
         folder: &f.folder,
@@ -464,6 +466,7 @@ fn a_finished_restore_only_tidies() {
         }],
         watch_dirs: vec![],
         roots: vec![],
+        watch: vec![],
         steam_appid: None,
     };
     write_journal(&f.journal, &j).unwrap();
@@ -560,6 +563,32 @@ fn a_folder_where_a_file_goes_is_refused() {
     let before = snapshot(&f.home);
     assert_eq!(restore(&req(&f, &idle), Faults::default()), Err(Error::NotAFile(f.saves.join("a.sav"))));
     assert_eq!(snapshot(&f.home), before);
+}
+
+/// A save folder others share (the home folder, `.config`): restored file by file, each file one
+/// of the game's; nothing else there is counted or touched.
+#[test]
+fn a_shared_save_folder_takes_only_the_games_files() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    let mut r = req(&f, &idle);
+    r.allowed = vec![f.saves.clone()];
+    // Not a shared one: the whole allowed folder itself is refused.
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    let shared = |p: &Path| p == f.saves;
+    r.shared = &shared;
+    // One file that isn't the game's: refused, nothing written.
+    let all_but_c = |p: &Path| !p.ends_with("c.sav");
+    r.fits_file = &all_but_c;
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    assert_eq!(snapshot(&f.home), before);
+    // Each the game's: restored, and the other file there isn't counted as left alone.
+    let every = |_: &Path| true;
+    r.fits_file = &every;
+    let done = restore(&r, Faults::default()).unwrap();
+    assert_eq!(done.left_alone, 0);
+    assert_eq!(fs::read(f.saves.join("c.sav")).unwrap(), b"NEW file C");
+    assert_eq!(fs::read(f.saves.join("extra.sav")).unwrap(), b"a newer slot the backup doesn't have");
 }
 
 #[test]
