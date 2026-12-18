@@ -295,9 +295,14 @@ fn time_to_beat_lookup_asks_igdb_for_only_the_time() {
     assert_eq!(r.meta, Metadata { time_to_beat: r.meta.time_to_beat.clone(), ..Default::default() }, "only the time");
     assert_eq!(r.meta.time_to_beat.as_ref().and_then(|t| t.main), Some(8 * 3600));
     assert!(w.http.calls.iter().all(|(u, _)| !u.contains("steampowered")), "{:?}", w.http.calls);
-    // Trouble: the job fails, so the game is asked again another time.
+    // Trouble, or no answer at all from the time-to-beat request: the job fails, so the game
+    // is asked again another time (only IGDB's empty answer means it has none).
     w.http = std::mem::take(&mut w.http).net_err(&ttb_route(26226));
     assert!(w.process(&job, &cfg).is_err());
+    w.http = std::mem::take(&mut w.http).status(&ttb_route(26226), 400);
+    assert!(w.process(&job, &cfg).is_err());
+    w.http = std::mem::take(&mut w.http).ok(&ttb_route(26226), b"[]");
+    assert_eq!(w.process(&job, &cfg).unwrap().meta.time_to_beat, None);
     // Without IGDB set up (or switched off) it isn't the fetcher's.
     assert!(!eligible(&job, &MetadataConfig::default()));
     let mut off = cfg.clone();

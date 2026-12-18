@@ -1303,12 +1303,11 @@ impl AppState {
             }
             match r.only {
                 Some(crate::metadata::OnlySource::Igdb) => {
-                    // IGDB's answer carried the time to beat too (or IGDB doesn't know the game).
                     self.igdb_backfill_done(r.id);
-                    self.ttb_backfill.mark_done(&self.db, r.id);
+                    self.time_to_beat_answered(&r);
                 }
                 Some(crate::metadata::OnlySource::IgdbTimeToBeat) => {
-                    self.ttb_backfill.mark_done(&self.db, r.id);
+                    self.time_to_beat_answered(&r);
                     if r.meta.time_to_beat.is_none() {
                         continue; // nothing learned: no DB write
                     }
@@ -1451,6 +1450,16 @@ impl AppState {
         }
     }
 
+    /// A background IGDB answer came: the game's time-to-beat lookups end when it settles them
+    /// (`time_to_beat_settled`).
+    fn time_to_beat_answered(&mut self, r: &crate::metadata::FetchResult) {
+        let m = &self.config.metadata;
+        let unusable = m.igdb_credentials().is_none_or(|(id, secret)| crate::igdb::is_rejected(id, secret));
+        if time_to_beat_settled(r.only, r.meta.time_to_beat.is_some(), unusable) {
+            self.ttb_backfill.mark_done(&self.db, r.id);
+        }
+    }
+
     fn expire_toasts(&mut self) {
         let now = Instant::now();
         self.toasts.retain(|t| t.until > now);
@@ -1458,6 +1467,15 @@ impl AppState {
             self.ctx.request_repaint_after(next.saturating_duration_since(now));
         }
     }
+}
+
+/// Does a background IGDB answer end a game's time-to-beat lookups (for this Twitch app)? Yes
+/// when a time came, or a time-to-beat-only lookup found none (IGDB has none for the game, or
+/// doesn't know it). Not when the time was missing from an IGDB metadata lookup (its request may
+/// have failed: the time-to-beat lookup asks once more), nor while the Twitch app is rejected or
+/// gone (nothing could be asked).
+pub(crate) fn time_to_beat_settled(only: Option<crate::metadata::OnlySource>, has_time: bool, unusable: bool) -> bool {
+    !unusable && (has_time || only == Some(crate::metadata::OnlySource::IgdbTimeToBeat))
 }
 
 #[cfg(test)]

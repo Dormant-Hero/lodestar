@@ -423,7 +423,12 @@ impl<H: Http> Worker<H> {
             None => self.igdb_game(job, cfg, &mut vec![])?.map(|g| g.id),
         };
         match id {
-            Some(id) => self.igdb_time_to_beat_of(id, cfg),
+            // No answer at all (a refused request, rejected credentials) isn't "IGDB has none":
+            // the job fails and the game is asked again another time.
+            Some(id) => match self.igdb_post(&time_to_beat_url(), &time_to_beat_body(id), cfg)? {
+                Some(b) => parse_time_to_beat(&b).ok_or_else(|| Transient("IGDB: unexpected response".into())),
+                None => Err(Transient("IGDB: no time-to-beat answer".into())),
+            },
             None => Ok(None),
         }
     }
