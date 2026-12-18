@@ -582,7 +582,8 @@ pub(crate) fn shell_dir(user: &Path, parts: &[&str]) -> Option<PathBuf> {
             let t = if target.is_absolute() {
                 std::fs::canonicalize(&target).ok()?
             } else {
-                // Inside the prefix (`My Documents` → `./Documents`): by name, never a second link.
+                // Inside the prefix (`My Documents` → `./Documents`): by name, each folder on the
+                // way a real one of the prefix's drive, never a second link.
                 let mut t = p.clone();
                 for c in target.components() {
                     match c {
@@ -591,6 +592,15 @@ pub(crate) fn shell_dir(user: &Path, parts: &[&str]) -> Option<PathBuf> {
                         }
                         std::path::Component::Normal(n) => t.push(n),
                         _ => {}
+                    }
+                }
+                let drive = user.parent().and_then(Path::parent)?;
+                let rel = t.strip_prefix(drive).ok()?;
+                let mut at = drive.to_path_buf();
+                for c in rel.components() {
+                    at.push(c);
+                    if walk::kind_of(&at) != walk::Kind::Dir {
+                        return None;
                     }
                 }
                 t
@@ -991,6 +1001,19 @@ mod tests {
         // A relative link to another link isn't followed a second time.
         std::os::unix::fs::symlink("My Documents", user.join("Saved Games")).unwrap();
         assert_eq!(shell_dir(&user, &["Saved Games"]), None);
+        // A relative link never leads out of the prefix's drive, nor on through a second link.
+        let outside = t.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink("../../../outside", user.join("Application Data")).unwrap();
+        assert_eq!(shell_dir(&user, &["Application Data"]), None);
+        let shared = t.path().join("shared/AppData");
+        fs::create_dir_all(shared.join("Local")).unwrap();
+        fs::remove_dir_all(user.join("AppData")).ok();
+        std::os::unix::fs::symlink(&shared, user.join("AppData")).unwrap();
+        fs::create_dir_all(user.join("Local Settings")).unwrap();
+        std::os::unix::fs::symlink("../AppData/Local", user.join("Local Settings/Application Data")).unwrap();
+        assert_eq!(shell_dir(&user, &["Local Settings", "Application Data"]), None);
+        assert_eq!(shell_dir(&user, &["AppData", "Local"]), Some(fs::canonicalize(shared.join("Local")).unwrap()));
     }
 
     #[test]
