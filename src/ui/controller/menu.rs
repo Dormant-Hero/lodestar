@@ -252,6 +252,10 @@ pub enum Setting {
     /// Black out the other screens in controller mode / while playing.
     BlackoutController,
     BlackoutPlaying,
+    /// "Screens to black out": all the other screens ↔ only the ones ticked.
+    BlackoutChosen,
+    /// Tick or untick a row under it (`ScreensConfig::blackout_rows`).
+    BlackoutScreen(u8),
     /// Show each screen's number on it.
     IdentifyScreens,
     /// Settings → General: save backups on / off, and backing up after playing.

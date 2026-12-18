@@ -2241,3 +2241,66 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
 }
+
+/// The top bar's texts in a 1400 px window after a few frames.
+fn top_bar_texts(ui: &mut DesktopUi, st: &mut AppState) -> Vec<String> {
+    let mut shown = vec![];
+    for _ in 0..4 {
+        shown = frame_with(ui, st, vec![]);
+    }
+    shown.into_iter().filter(|(r, _)| r.center().y < 40.0).map(|(_, g)| g.text().to_owned()).collect()
+}
+
+/// By default every control is on the top bar; one taken off in Settings → Appearance → Top
+/// bar is no longer drawn there.
+#[test]
+fn a_control_taken_off_the_top_bar_is_not_drawn() {
+    use crate::config::TopBarItem;
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    let all = top_bar_texts(&mut ui, &mut st);
+    for t in ["Grid", "Sort: Name", "Group: None", "Show: All", "Search library  (Ctrl+F)"] {
+        assert!(all.iter().any(|s| s == t), "{t} by default: {all:?}");
+    }
+    for item in [TopBarItem::Views, TopBarItem::Sort, TopBarItem::Group, TopBarItem::Show, TopBarItem::Search] {
+        st.config.desktop.topbar.set(item, false);
+    }
+    let fewer = top_bar_texts(&mut ui, &mut st);
+    for t in ["Grid", "Sort: Name", "Group: None", "Show: All", "Search library  (Ctrl+F)"] {
+        assert!(!fewer.iter().any(|s| s == t), "{t} taken off: {fewer:?}");
+    }
+    // Ctrl+F still opens the search box, which stays while a search is on.
+    ui.focus_search = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("al".into())]);
+    assert_eq!(ui.filter.search, "al");
+    let searching = top_bar_texts(&mut ui, &mut st);
+    assert!(searching.iter().any(|s| s == "al"), "{searching:?}");
+}
+
+/// A right-click on the top bar, on an empty part or on a control, offers "Customise top
+/// bar…", which opens Settings → Appearance at the Top bar block.
+#[test]
+fn a_right_click_on_the_top_bar_opens_its_settings() {
+    // Between the view buttons and the search box; on the ☰ menu button.
+    for at in [egui::pos2(420.0, 18.0), egui::pos2(20.0, 18.0)] {
+        let mut st = sort_lib();
+        let mut ui = DesktopUi::new();
+        top_bar_texts(&mut ui, &mut st);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+        frame_with(&mut ui, &mut st, vec![press(true)]);
+        frame_with(&mut ui, &mut st, vec![press(false)]);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let item = drawn_at(&shown, "Customise top bar…").unwrap_or_else(|| panic!("menu at {at:?}"));
+        assert!(ui.dlg.settings.is_none());
+        click_at(&mut ui, &mut st, item);
+        let d = ui.dlg.settings.as_ref().expect("Settings opened");
+        assert_eq!(d.tab, settings::Tab::Appearance);
+    }
+}

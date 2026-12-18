@@ -304,6 +304,21 @@ impl ControllerUi {
             )
             .with_help("They go away as soon as another program is in front, and when the game ends."),
         );
+        if c.blackout_controller || c.blackout_playing {
+            v.push(
+                Item::value("Screens to black out", c.blackout_choice_label(), Act::Setting(Setting::BlackoutChosen))
+                    .with_help(if c.blackout_chosen {
+                        crate::screens::BLACKOUT_CHOSEN_HELP
+                    } else {
+                        "Or choose them one by one, to leave a screen as it is (a touchscreen, say)."
+                    }),
+            );
+            if c.blackout_chosen {
+                for (i, row) in c.blackout_rows(list).into_iter().enumerate().take(u8::MAX as usize) {
+                    v.push(Item::value(row.label, on(row.ticked), Act::Setting(Setting::BlackoutScreen(i as u8))));
+                }
+            }
+        }
         if !list.is_empty() {
             v.push(Item::action("Identify screens", Act::Setting(Setting::IdentifyScreens)));
         }
@@ -541,6 +556,18 @@ impl ControllerUi {
         }
     }
 
+    /// Per frame: Settings' screen rows follow a screen plugged in or out, so A on a "Screens to
+    /// black out" row (which names its row by number) always changes the screen it shows.
+    pub(super) fn follow_screens(&mut self, st: &AppState) {
+        let list = &st.screens.list;
+        let seen = &self.screens_seen;
+        if seen.len() == list.len() && seen.iter().zip(list).all(|((o, id), s)| *o == s.output && *id == s.id) {
+            return;
+        }
+        self.screens_seen = list.iter().map(|s| (s.output.clone(), s.id.clone())).collect();
+        self.refresh_settings(st);
+    }
+
     /// LB / RB or a click on a tab.
     pub(super) fn settings_tab(&mut self, st: &AppState, tab: usize) {
         if let Some(m) = self.menus.last_mut().filter(|m| m.kind == MenuKind::Settings) {
@@ -574,6 +601,16 @@ impl ControllerUi {
         match s {
             Setting::IdentifyScreens => {
                 st.identify_screens();
+                return;
+            }
+            Setting::BlackoutChosen | Setting::BlackoutScreen(_) => {
+                let (c, list) = (&mut st.config.screens, &st.screens.list);
+                match s {
+                    Setting::BlackoutScreen(i) => c.toggle_blackout_row(i as usize, list),
+                    _ => c.set_blackout_chosen(!c.blackout_chosen, list),
+                }
+                st.save_config();
+                self.refresh_settings(st);
                 return;
             }
             Setting::ControllerScreen => {
@@ -736,7 +773,11 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
         Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
         // Per theme / with the screen list: `apply_setting` does them.
-        Setting::GameBackground | Setting::ControllerScreen | Setting::IdentifyScreens => {}
+        Setting::GameBackground
+        | Setting::ControllerScreen
+        | Setting::IdentifyScreens
+        | Setting::BlackoutChosen
+        | Setting::BlackoutScreen(_) => {}
     }
 }
 

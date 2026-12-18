@@ -134,6 +134,8 @@ pub struct ControllerUi {
     overlay_hidden: bool,
     /// Button prompt style drawn last frame: the quick menu's "Automatic (…)" follows a change.
     prompt_style: Option<crate::input::ButtonStyle>,
+    /// The screens (connector, EDID identifier) Settings' screen rows were last built for.
+    screens_seen: Vec<(String, Option<String>)>,
     /// Prompts drawn last frame (the pad's or the keys): text naming buttons follows a switch.
     shown_prompts: Option<crate::input::Prompts>,
     /// `st.update.generation` the menus were last refreshed for (update.rs).
@@ -278,6 +280,7 @@ impl ControllerUi {
             debug_launch: std::env::var("LODESTAR_CONTROLLER_OPEN").ok().filter(|v| !v.is_empty()),
             overlay_hidden: false,
             prompt_style: None,
+            screens_seen: Vec::new(),
             shown_prompts: None,
             update_gen: 0,
             viewer: None,
@@ -1221,6 +1224,7 @@ impl ControllerUi {
         self.refresh_update(st, now);
         self.refresh_saves(st);
         self.refresh_optiscaler(st, now);
+        self.follow_screens(st);
     }
 
     /// The hints switched between the pad's buttons and the keys: the theme menu's line naming

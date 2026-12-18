@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Top bar
+- **Choose what the desktop top bar shows**: right-click the top bar and pick **Customise top bar…** (or go to
+  Settings → Appearance → Top bar) and untick the controls you don't use, such as Random game, Group or the view
+  buttons. Anything you take off is still in the bar's More menu (the three dots), and Ctrl+F still opens the search
+  (the cover size is under Settings → Appearance → Grid). Nothing changes until you untick something.
+
+### Screens
+- **Screens to black out** (KDE Plasma, Settings → Display, and Settings → General in controller mode): black out
+  all the other screens as before, or tick only the ones you want covered, so a touchscreen, say, stays visible.
+  The screen showing Lodestar or the game is never covered, and a screen you connect later stays as it is until you
+  tick it.
+
+### Fixes
+- A theme with a damaged font file no longer crashes Lodestar: that font is left out and its text is shown in the
+  default font. The same goes for a font that would take too long to draw or that is built to use up memory.
+- A theme can load at most 60 font files and 100 MB of fonts; text in any font past that uses the theme's regular
+  font.
+
+## 0.18.19 — 17 December 2026
+
 ### Save backups
 - **Save backups**, built in (Settings → Save backups; off until you switch it on): Lodestar keeps zipped copies
   of your games' saves in a folder you choose (`~/Lodestar Save Backups` to start with), so you can go back to an

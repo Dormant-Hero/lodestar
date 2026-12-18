@@ -170,6 +170,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     });
     hint_text(ui, "Ctrl + mouse wheel over the covers changes it too.", pal);
 
+    ch |= super::topbar::block(ui, st, d, pal);
     ch |= super::sidebar::block(ui, st, d, pal, desk);
 
     ui.add_space(10.0);

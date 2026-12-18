@@ -46,6 +46,9 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
             pal,
         );
     }
+    ui.add_space(4.0);
+    let either = st.config.screens.blackout_controller || st.config.screens.blackout_playing;
+    ui.add_enabled_ui(on && either, |ui| ch |= blackout_screens(ui, &mut st.config.screens, &list, pal));
     ui.add_space(6.0);
     let identify = egui::Button::new("Identify screens").min_size(vec2(140.0, 28.0));
     if ui
@@ -56,6 +59,40 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         st.identify_screens();
     }
     ch
+}
+
+/// "Screens to black out", for both switches: all the other screens, or only the ones ticked
+/// (each connected screen, then any ticked one that isn't connected now).
+fn blackout_screens(ui: &mut Ui, c: &mut crate::screens::ScreensConfig, list: &[Screen], pal: &Pal) -> bool {
+    use crate::screens::{BLACKOUT_ALL, BLACKOUT_CHOSEN, BLACKOUT_CHOSEN_HELP};
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        row_label(ui, "Screens to black out");
+        for (chosen, text) in [(false, BLACKOUT_ALL), (true, BLACKOUT_CHOSEN)] {
+            if ui.radio(c.blackout_chosen == chosen, text).clicked() && c.blackout_chosen != chosen {
+                c.set_blackout_chosen(chosen, list);
+                changed = true;
+            }
+        }
+    });
+    if !c.blackout_chosen {
+        return changed;
+    }
+    for (i, row) in c.blackout_rows(list).into_iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_W + 8.0);
+            let mut ticked = row.ticked;
+            if ui.checkbox(&mut ticked, &row.label).changed() {
+                c.toggle_blackout_row(i, list);
+                changed = true;
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_W + 8.0);
+        ui.vertical(|ui| hint_text(ui, BLACKOUT_CHOSEN_HELP, pal));
+    });
+    changed
 }
 
 /// "Games open on": the Screen game option for every game (libraries and games can choose their
