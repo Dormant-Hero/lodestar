@@ -336,6 +336,12 @@ fn time_to_beat_lookup_takes_the_game_the_metadata_came_from() {
     let r = w.process(&job, &cfg).unwrap();
     assert_eq!(r.meta.time_to_beat.and_then(|t| t.main), Some(25200));
     assert!(w.http.calls.iter().all(|(u, _)| *u != by_name), "never by name: {:?}", w.http.calls);
+    // No answer for the page (a refused request): the job fails, so it's asked again later.
+    w.http = std::mem::take(&mut w.http).status(&slug, 400);
+    assert!(w.process(&job, &cfg).is_err());
+    // IGDB doesn't know the page: no time, and the lookup is settled.
+    w.http = std::mem::take(&mut w.http).ok(&slug, b"[]");
+    assert_eq!(w.process(&job, &cfg).unwrap().meta.time_to_beat, None);
     crate::igdb::forget_token(id, secret);
 }
 

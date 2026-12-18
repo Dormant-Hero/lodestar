@@ -416,7 +416,8 @@ impl<H: Http> Worker<H> {
         let id = match known.and_then(|k| k.igdb_url.as_deref()).and_then(slug_of) {
             Some(slug) => match self.igdb_post(&games_url(), &by_slug_body(slug), cfg)? {
                 Some(b) => parse_ids(&b).ok_or_else(|| Transient("IGDB: unexpected response".into()))?.first().copied(),
-                None => None,
+                // No answer at all isn't "IGDB doesn't know the page": asked again another time.
+                None => return Err(Transient("IGDB: no answer for the game's page".into())),
             },
             None => self.igdb_game(job, cfg, &mut vec![])?.map(|g| g.id),
         };
