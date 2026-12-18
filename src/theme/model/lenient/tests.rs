@@ -597,7 +597,7 @@ fn a_wrong_key_at_every_level_of_an_elements_tables_costs_little() {
     std::thread::spawn(move || {
         let _ = tx.send(ThemeFile::load_table(&toml::from_str(&src).unwrap()));
     });
-    let (t, notes) = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("loaded").unwrap();
+    let (t, notes) = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("loaded").unwrap();
     let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
     assert_eq!(
         keys,
@@ -623,6 +623,36 @@ fn a_wrong_key_at_every_level_of_an_elements_tables_costs_little() {
     assert_eq!(whole.get("stop").and_then(Value::as_array).map(Vec::len), Some(200_000));
     let focus = t.games.elements[2].common().transitions.as_ref().and_then(|t| t.focus.as_ref()).expect("focus");
     assert_eq!(focus.scale, Some(1.1));
+}
+
+/// The same long value costs about as much deep in an element's tables as among the element's
+/// own keys. Timed against each other, the quickest of a few rounds taken in turn, so the
+/// machine's load weighs on both alike.
+#[test]
+fn a_long_value_deep_in_an_elements_tables_costs_what_it_does_at_its_top() {
+    let long = (0..200_000).map(|i| format!("[\"#000000\", {}]", i as f32 / 2e5)).collect::<Vec<_>>().join(",");
+    let grid = |keys: String| -> Table {
+        toml::from_str(&format!("[[games.elements]]\ntype = \"grid\"\nopacity = \"half\"\n{keys}\n")).unwrap()
+    };
+    let themes = [
+        grid(format!("zz = [{long}]")),
+        grid(format!("tiles = {{ zz_t = 1, selector_color = {{ stop = [{long}], zz_g = 1 }} }}")),
+        grid(format!("tiles = {{ selector_color = {{ stops = [[\"#000000\", 0.0]], zz = [{long}] }} }}")),
+        grid(format!("transitions = {{ zz = 1, focus = {{ scale = 1.1, zz = [{long}] }} }}")),
+    ];
+    let mut best = [f64::MAX; 4];
+    for _ in 0..3 {
+        for (best, theme) in best.iter_mut().zip(&themes) {
+            let start = std::time::Instant::now();
+            let loaded = ThemeFile::load_table(theme);
+            *best = best.min(start.elapsed().as_secs_f64());
+            loaded.unwrap();
+        }
+    }
+    let [top, deep @ ..] = best;
+    for (i, secs) in deep.into_iter().enumerate() {
+        assert!(secs < 2.5 * top, "theme {}: {secs:.2} s against {top:.2} s", i + 1);
+    }
 }
 
 #[test]
