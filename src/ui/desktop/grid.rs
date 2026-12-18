@@ -1,10 +1,8 @@
 //! Grid view: virtualised cover wall. Only visible rows are laid out.
 
+use super::frame::GridFrame;
 use super::grouping::{Blocks, Shown, run_of};
 use super::{Action, DesktopUi, Pal, game_menu, multi_menu};
-
-/// Height of a group header above its covers.
-const GROUP_H: f32 = 36.0;
 use crate::app::AppState;
 use crate::images::{ImageCache, ImgSize};
 use crate::model::{ControllerSupport, Game};
@@ -29,20 +27,27 @@ pub(crate) struct GridLayout {
 impl GridLayout {
     #[cfg(test)]
     pub fn new(avail_w: f32, cover_w: f32, n: usize, show_names: bool) -> GridLayout {
-        Self::styled(avail_w, cover_w, n, show_names, None)
+        Self::styled(avail_w, cover_w, n, show_names, None, &GridFrame::default())
     }
 
     /// `names`: room for a name under each cover; `gap`: the theme's gap (None = from the
-    /// cover width).
-    pub fn styled(avail_w: f32, cover_w: f32, n: usize, show_names: bool, gap: Option<f32>) -> GridLayout {
+    /// cover width); `f`: the covers' shape and the names' height.
+    pub fn styled(
+        avail_w: f32,
+        cover_w: f32,
+        n: usize,
+        show_names: bool,
+        gap: Option<f32>,
+        f: &GridFrame,
+    ) -> GridLayout {
         let cover_w = cover_w.clamp(60.0, 600.0);
         let gap = gap.unwrap_or_else(|| (cover_w * 0.1).clamp(10.0, 22.0));
         let avail_w = avail_w.max(cover_w + 2.0 * gap);
         let cols = (((avail_w - gap) / (cover_w + gap)).floor() as usize).max(1);
         // Stretch items so the grid fills the width with even gaps.
         let item_w = ((avail_w - gap * (cols as f32 + 1.0)) / cols as f32).max(40.0);
-        let cover_h = (item_w * 1.5).round();
-        let name_h = if show_names { 24.0 } else { 0.0 };
+        let cover_h = (item_w * f.cover_aspect).round();
+        let name_h = if show_names { f.name_h } else { 0.0 };
         let row_h = cover_h + name_h + gap;
         let rows = n.div_ceil(cols);
         GridLayout { cols, rows, gap, item_w, cover_h, name_h, row_h, total_h: rows as f32 * row_h + gap }
@@ -101,9 +106,10 @@ impl DesktopUi {
         let counts = st.achievements.counts().clone();
         let sel_pos = self.sel_pos;
         let (to_top, scroll_to) = self.take_scroll();
+        let f = self.sizes.grid;
         // Rows of covers under group headers (one block without groups).
         let blocks_for =
-            |lay: &GridLayout| Blocks::new(spans, items.len(), lay.cols, lay.row_h, GROUP_H, (lay.gap, 0.0));
+            |lay: &GridLayout| Blocks::new(spans, items.len(), lay.cols, lay.row_h, f.group_h, (lay.gap, 0.0));
 
         // Bring the selection into view by setting the scroll offset directly, computed from the
         // same layout the grid uses. (egui's `scroll_to_rect` animates through a stored target
@@ -118,7 +124,7 @@ impl DesktopUi {
             area = area.vertical_scroll_offset(0.0);
         }
         if scroll_to && let Some(p) = sel_pos {
-            let lay = GridLayout::styled(content_w, cover_w, items.len(), show_names, look.gap);
+            let lay = GridLayout::styled(content_w, cover_w, items.len(), show_names, look.gap, &f);
             let b = blocks_for(&lay);
             let (_, y) = b.item_pos(p);
             // The first row of a group: show its header too.
@@ -139,7 +145,7 @@ impl DesktopUi {
 
         let out = area.show_viewport(ui, |ui, vp| {
             let w = ui.available_width();
-            let lay = GridLayout::styled(w, cover_w, items.len(), show_names, look.gap);
+            let lay = GridLayout::styled(w, cover_w, items.len(), show_names, look.gap, &f);
             let b = blocks_for(&lay);
             // The column count / width changes while the side panels settle after startup (and
             // when they are resized or toggled): the selected item moves to another row, so
@@ -683,7 +689,7 @@ mod tests {
     fn visible_rows_are_bounded() {
         let l = GridLayout::new(1200.0, 170.0, 3000, true);
         // A theme's gap replaces the automatic one.
-        let g = GridLayout::styled(1200.0, 170.0, 10, true, Some(30.0));
+        let g = GridLayout::styled(1200.0, 170.0, 10, true, Some(30.0), &super::GridFrame::default());
         assert_eq!(g.gap, 30.0);
         assert!((g.cols as f32 * g.item_w + (g.cols as f32 + 1.0) * 30.0 - 1200.0).abs() < 0.5);
         let r = l.visible_rows(10_000.0, 10_900.0);
