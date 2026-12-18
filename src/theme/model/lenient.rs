@@ -29,36 +29,57 @@ pub struct UnreadValue {
     pub reason: String,
 }
 
-/// The keys of one table that couldn't be read, by key.
+/// The keys of one table that couldn't be read, by key. Almost every table has none, so the
+/// map is kept behind a pointer, and only while it has an entry: an empty one would make two
+/// tables that hold the same values compare unequal.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Unread(BTreeMap<String, UnreadValue>);
+pub struct Unread(Option<Box<Entries>>);
+
+/// The map of an `Unread` that has entries (a type of its own, so the box holds the map's
+/// three words and an empty `Unread` is one null pointer).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Entries(BTreeMap<String, UnreadValue>);
 
 impl Unread {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.is_none()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &UnreadValue)> {
-        self.0.iter()
+        self.0.iter().flat_map(|m| m.0.iter())
     }
 
     #[cfg(test)]
     pub fn contains(&self, key: &str) -> bool {
-        self.0.contains_key(key)
+        self.0.as_ref().is_some_and(|m| m.0.contains_key(key))
     }
 
     /// Forget the raw value of `key` (the creator's "Use the default", or an edit of it).
     pub fn remove(&mut self, key: &str) -> bool {
-        self.0.remove(key).is_some()
+        let Some(m) = &mut self.0 else { return false };
+        let gone = m.0.remove(key).is_some();
+        if m.0.is_empty() {
+            self.0 = None;
+        }
+        gone
     }
 
     pub(super) fn insert(&mut self, key: String, raw: Value, reason: String) {
-        self.0.insert(key, UnreadValue { raw, reason });
+        self.0.get_or_insert_default().0.insert(key, UnreadValue { raw, reason });
+    }
+
+    pub(super) fn retain(&mut self, f: impl FnMut(&String, &mut UnreadValue) -> bool) {
+        if let Some(m) = &mut self.0 {
+            m.0.retain(f);
+            if m.0.is_empty() {
+                self.0 = None;
+            }
+        }
     }
 
     /// Put the raw values into `t`, in place of whatever the fields wrote for those keys.
     pub(super) fn write_into(&self, t: &mut Table) {
-        for (k, u) in &self.0 {
+        for (k, u) in self.iter() {
             t.insert(k.clone(), u.raw.clone());
         }
     }
@@ -281,7 +302,7 @@ macro_rules! lenient_section {
 /// field differs from the default, so it was set on purpose. (Setting it back to the default
 /// changes nothing; that is what the creator's "Use the default" is for.)
 pub(super) fn drop_edited(unread: &mut Unread, now: &Table, default: &Table) {
-    unread.0.retain(|k, _| now.get(k) == default.get(k));
+    unread.retain(|k, _| now.get(k) == default.get(k));
 }
 pub(super) use lenient_section;
 
@@ -452,7 +473,7 @@ impl ThemeFile {
         looks.values_mut().for_each(|c| c.drop_edited_unread());
         // A control whose whole entry couldn't be read is edited once the map has it again
         // (the rule the root's map sections follow, one level down).
-        unread.0.retain(|k, _| !looks.contains_key(k));
+        unread.retain(|k, _| !looks.contains_key(k));
         let views = [Some(&mut self.collections), Some(&mut self.games), self.details.as_mut(), self.home.as_mut()];
         for view in views.into_iter().flatten() {
             view.drop_edited_unread();
@@ -479,7 +500,7 @@ impl ThemeFile {
         if let (Ok(Value::Table(now)), Ok(Value::Table(default))) =
             (self.without_root_unread(), Value::try_from(ThemeFile::default()))
         {
-            self.unread.0.retain(|k, _| match k.split_once('.') {
+            self.unread.retain(|k, _| match k.split_once('.') {
                 // An entry of a map section: kept until the map has that entry again. Not the
                 // comparison below — the default theme's maps are empty, so any other entry
                 // added to the map would drop this one.

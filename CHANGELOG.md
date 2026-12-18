@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## 0.18.20 — 18 December 2026
+## Unreleased
 
 ### OptiScaler (experimental)
 - **OptiScaler for Windows games** (a game's right-click menu → **OptiScaler…**, Launch options, or the game's menu

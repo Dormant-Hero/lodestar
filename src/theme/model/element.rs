@@ -797,3 +797,6 @@ impl Element {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;
