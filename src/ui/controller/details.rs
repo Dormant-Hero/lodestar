@@ -483,10 +483,6 @@ fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
     {
         stats.push(("ProtonDB", label.into(), Some(StatIcon::Chip(fill))));
     }
-    // How long the main story takes (IGDB's or an add-on's), when known.
-    if let Some(t) = game.meta.time_to_beat.as_ref().and_then(|t| t.typical()) {
-        stats.push(("Time to beat", crate::model::format_time_to_beat(t), None));
-    }
     if game.play_count > 0 {
         stats.push(("Launched", format!("{}×", game.play_count), None));
     }
@@ -496,6 +492,12 @@ fn stats(game: &Game) -> Vec<(&'static str, String, Option<StatIcon>)> {
         stats.push(("Status", "Installed".into(), None));
     }
     // Not installed: the pill on the meta line says so.
+
+    // How long the main story takes (IGDB's or an add-on's), when known: last, so the stats the
+    // page showed before keep their places when the row is full.
+    if let Some(t) = game.meta.time_to_beat.as_ref().and_then(|t| t.typical()) {
+        stats.push(("Time to beat", crate::model::format_time_to_beat(t), None));
+    }
     stats
 }
 
@@ -849,6 +851,9 @@ mod tests {
         let s = stats(&game);
         let t = s.iter().find(|(l, _, _)| *l == "Time to beat").unwrap();
         assert_eq!(t.1, "12h", "no main story: the next time known");
+        game.play_count = 3;
+        game.installed = true;
+        assert_eq!(stats(&game).last().unwrap().0, "Time to beat", "after the stats shown before");
     }
 
     #[test]
