@@ -297,27 +297,75 @@ fn a_key_a_style_doesnt_know_is_kept_and_named() {
     assert_eq!(back["games"]["elements"][0]["style"]["colour"].as_str(), Some("#ff0000"));
 }
 
+/// `have` holds every value of `want`; a table read key by key is written with its defaults
+/// beside them.
+fn holds(have: &Value, want: &Value) -> bool {
+    match (have, want) {
+        (Value::Table(have), Value::Table(want)) => want.iter().all(|(k, w)| have.get(k).is_some_and(|h| holds(h, w))),
+        (Value::Array(have), Value::Array(want)) => {
+            have.len() == want.len() && have.iter().zip(want).all(|(h, w)| holds(h, w))
+        }
+        _ => have == want,
+    }
+}
+
+/// The note names the key itself where its table is read key by key (a text style, `tiles`),
+/// and the whole table where it is read as one value.
 #[test]
 fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
-    for (kind, line, key) in [
-        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles"),
-        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow"),
-        ("rect", "transitions = { zzkey = 1 }", "transitions"),
-        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions"),
-        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color"),
-        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries"),
+    for (kind, line, key, note) in [
+        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles", "tiles.zzkey"),
+        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow", "selected_glow"),
+        ("rect", "transitions = { zzkey = 1 }", "transitions", "transitions"),
+        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions"),
+        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color"),
+        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries"),
     ] {
         let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
         let (mut t, notes) = ThemeFile::load(&src).unwrap();
         let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
-        assert_eq!(keys, [format!("[games] e.{key}")], "{line}");
+        assert_eq!(keys, [format!("[games] e.{note}")], "{line}");
         t.games.elements[0].common_mut().pos[0] = 0.3;
         t.games.elements[0].drop_edited_unread();
         let text = t.to_theme_toml(None).unwrap();
         let back: Table = toml::from_str(&text).unwrap();
         let want: Table = toml::from_str(line).unwrap();
-        assert_eq!(back["games"]["elements"][0][key], want[key], "{text}");
+        assert!(holds(&back["games"]["elements"][0][key], &want[key]), "{text}");
     }
+}
+
+#[test]
+fn grid_tiles_are_read_key_by_key() {
+    let src = "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\n\
+               tiles = { image_scale = 0.9, background_scale = \"big\", zzkey = 1 }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] g.tiles.background_scale", "[games] g.tiles.zzkey"]);
+    let tiles = |t: &ThemeFile| match &t.games.elements[0] {
+        Element::Grid { tiles: Some(tiles), .. } => (**tiles).clone(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!((tiles(&t).image_scale, tiles(&t).background_scale), (0.9, 1.0), "the rest of the tiles are read");
+
+    // An unrelated edit writes both back as they were.
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let written = &back["games"]["elements"][0]["tiles"];
+    assert_eq!(written["background_scale"].as_str(), Some("big"));
+    assert_eq!(written["zzkey"].as_integer(), Some(1));
+    assert_eq!(written["image_scale"].as_float(), Some(0.9));
+
+    // Setting the key that couldn't be read replaces its raw value; the unknown key stays.
+    if let Element::Grid { tiles: Some(tiles), .. } = &mut t.games.elements[0] {
+        tiles.background_scale = 0.8;
+    }
+    t.drop_edited_unread();
+    assert!(!tiles(&t).unread.contains("background_scale") && tiles(&t).unread.contains("zzkey"));
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let written = &back["games"]["elements"][0]["tiles"];
+    assert_eq!(written["background_scale"].as_float(), Some(0.8));
+    assert_eq!(written["zzkey"].as_integer(), Some(1));
 }
 
 #[test]

@@ -304,9 +304,10 @@ pub enum TileLayer {
 
 /// Grid tiles (`Element::Grid::tiles`): a background behind every item, a selector
 /// on the focused one, and pictures smaller than the item box. Sizes are fractions of the item
-/// box; colours of pictures multiply them.
+/// box; colours of pictures multiply them. Read key by key (lenient.rs): a key it doesn't know
+/// or can't read is kept and named, and the rest is used.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct GridTiles {
     /// Picture behind every item, stretched over its box (theme file).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -338,7 +339,10 @@ pub struct GridTiles {
     /// `item_background`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_text_background: Option<Ref<Color>>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+super::lenient_section!(GridTiles);
 
 impl Default for GridTiles {
     fn default() -> Self {
@@ -356,6 +360,7 @@ impl Default for GridTiles {
             selected_image_color: None,
             selected_text_color: None,
             selected_text_background: None,
+            unread: Unread::default(),
         }
     }
 }

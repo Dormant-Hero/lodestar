@@ -165,6 +165,99 @@ fn a_value_that_couldnt_be_read_is_gone_once_the_key_is_set_even_to_its_default(
     assert_eq!(out, Err(Refused("The theme itself can't read this setting; fix it there first.".into())));
 }
 
+/// A grid whose tiles hold a key Lodestar doesn't know, and one it can't read.
+const GRID: &str = r##"
+[[games.elements]]
+type = "grid"
+id = "grid"
+tiles = { image_scale = 0.9, zzkey = 1 }
+
+[[games.elements]]
+type = "grid"
+id = "typo"
+tiles = { background_scale = "big" }
+"##;
+
+fn tiles(e: &Element) -> &crate::theme::GridTiles {
+    match e {
+        Element::Grid { tiles: Some(t), .. } => t,
+        e => panic!("{e:?}"),
+    }
+}
+
+/// Every value of `t` that isn't a table, by its dotted key.
+fn leaves(t: &Table) -> Vec<(String, &Value)> {
+    let mut out = vec![];
+    for (k, v) in t {
+        match v {
+            Value::Table(inner) => out.extend(leaves(inner).into_iter().map(|(at, v)| (format!("{k}.{at}"), v))),
+            v => out.push((k.clone(), v)),
+        }
+    }
+    out
+}
+
+/// For each table inside an element that is read key by key: the table as the theme writes
+/// it, with a key Lodestar doesn't know, and a key of the table a screen shape sets.
+#[test]
+fn a_layer_sets_a_key_of_a_table_beside_a_key_the_table_cant_read() {
+    let shape = Layer::Aspect(SHAPE.into());
+    for (kind, own, key, value) in
+        [("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles.background_scale", float(0.8))]
+    {
+        let mut doc = doc(&format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{own}\n"));
+        set(&mut doc, &shape, 0, key, value.clone(), 1);
+        let own: Table = toml::from_str(own).expect("a table");
+        let (table, inner) = key.split_once('.').expect("a key inside a table");
+        // The layer holds that key alone; the theme's own table keeps its values and the key it
+        // can't read (beside the defaults it is written with).
+        let patch = &doc.file.aspects[SHAPE].games["e"];
+        assert_eq!(patch.keys().collect::<Vec<_>>(), [table], "{key}");
+        assert_eq!(patch[table].as_table().map(Table::len), Some(1), "{key}: {patch}");
+        assert_eq!(value_at(patch, key), Some(&value), "{key}");
+        let saved: Table = toml::from_str(&doc.text().expect("text")).expect("a theme");
+        let saved = saved["games"]["elements"][0][table].as_table().expect("a table");
+        for (at, v) in leaves(own[table].as_table().expect("a table")) {
+            assert_eq!(value_at(saved, &at), Some(v), "{key}: saved {table}.{at}");
+        }
+        // The screen shape draws its value with the rest of the theme's table.
+        let p = crate::theme::render::prepare_view_for(&doc.file, ViewKind::Games.into(), None, None, Some(SHAPE))
+            .expect("the view");
+        let drawn = p.view.elements[0].to_table().expect("a table");
+        assert_eq!(value_at(&drawn, key), Some(&value), "{key}");
+        let drawn = drawn[table].as_table().expect("a table");
+        for (at, v) in leaves(own[table].as_table().expect("a table")).into_iter().filter(|(at, _)| at != inner) {
+            assert_eq!(value_at(drawn, &at), Some(v), "{key}: the theme's {table}.{at}");
+        }
+    }
+
+    // A value of the theme's own that can't be read still can't be changed in a layer.
+    let mut doc = doc(GRID);
+    let mut out = Ok(vec![]);
+    doc.change("x", |f| {
+        out = set_key(f, &shape, ViewKind::Games, &ElPath::top(1), "tiles.background_scale", Some(float(0.5)))
+    });
+    assert_eq!(out, Err(Refused("The theme itself can't read this setting; fix it there first.".into())));
+}
+
+#[test]
+fn the_theme_itself_sets_or_resets_a_key_of_a_table_and_keeps_what_it_cant_read() {
+    let mut doc = doc(GRID);
+    set(&mut doc, &Layer::Base, 0, "tiles.image_scale", float(0.5), 1);
+    let t = tiles(&doc.file.games.elements[0]);
+    assert_eq!(t.image_scale, 0.5);
+    assert!(t.unread.contains("zzkey"));
+    assert_eq!(element(&doc, 0)["tiles"]["zzkey"], Value::Integer(1));
+
+    let mut out = Ok(vec![]);
+    doc.change("Use the default", |f| {
+        out = reset_key(f, &Layer::Base, ViewKind::Games, &ElPath::top(1), "tiles.background_scale")
+    });
+    assert_eq!(out, Ok(vec![]));
+    assert!(tiles(&doc.file.games.elements[1]).unread.is_empty());
+    assert!(!doc.text().expect("text").contains("big"));
+}
+
 #[test]
 fn a_key_inside_a_short_form_switches_it_to_the_long_form_first() {
     let mut doc = doc(THEME);

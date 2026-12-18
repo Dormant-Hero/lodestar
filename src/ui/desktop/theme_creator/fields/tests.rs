@@ -282,6 +282,7 @@ fn grid_tiles() -> GridTiles {
         selected_image_color: Some(Ref::new(Color::WHITE)),
         selected_text_color: Some(Ref::new(Color::WHITE)),
         selected_text_background: Some(Ref::new(Color::WHITE)),
+        unread: Default::default(),
     }
 }
 

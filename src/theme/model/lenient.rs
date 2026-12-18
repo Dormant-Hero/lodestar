@@ -15,9 +15,10 @@
 //! The tables inside an element (a text style, a gradient, grid tiles, a glow, transitions, a
 //! rail's entries) refuse keys they don't know: a typo in one is a value that can't be read,
 //! kept and named like any other, where serde's default would drop it unseen. A text style
-//! sets aside just that key; the others are one value of the element.
+//! and grid tiles set aside just that key, keeping it themselves (`InnerTable`); the others are
+//! one value of the element.
 
-use super::{Common, Element, TextStyle, ThemeFile};
+use super::{Common, Element, GridTiles, TextStyle, ThemeFile};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -567,7 +568,7 @@ macro_rules! inner_table {
         }
     )*};
 }
-inner_table!(TextStyle);
+inner_table!(TextStyle, GridTiles);
 
 /// Where a table inside an element is: its key (`style`, `transitions.appear`), and for an
 /// entry of a list, its place in the list, counted from 0 (`entries.2`).
@@ -605,8 +606,12 @@ macro_rules! each_inner_table {
             | Element::DateTime { style, .. }
             | Element::Rail { style, .. }
             | Element::HelpBar { style, .. } => visit(At::key("style"), style),
-            Element::Carousel { item_text_style, .. } | Element::Grid { item_text_style, .. } => {
-                visit(At::key("item_text_style"), item_text_style)
+            Element::Carousel { item_text_style, .. } => visit(At::key("item_text_style"), item_text_style),
+            Element::Grid { item_text_style, tiles, .. } => {
+                visit(At::key("item_text_style"), item_text_style);
+                if let Some(t) = tiles {
+                    visit(At::key("tiles"), $($r)+ **t);
+                }
             }
             Element::Rows { title_style, item_text_style, .. } => {
                 visit(At::key("title_style"), title_style);
