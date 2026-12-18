@@ -2554,21 +2554,18 @@ fn nothing_is_recorded_for_the_keys_unless_a_hook_asks() {
     assert!(ui.targets.last.is_empty());
 }
 
-/// With a screenshot hook on, every item of the default top bar is recorded once, and each
-/// game's tile by its place in the shown list.
+/// With a screenshot hook on, every item of the default top bar is recorded once.
 #[test]
-fn the_bar_and_the_games_are_recorded_for_the_keys() {
+fn the_bar_is_recorded_for_the_keys() {
     use targets::Target;
     let mut st = sort_lib();
     st.config.desktop.view = crate::config::DesktopView::Grid;
     let mut ui = DesktopUi::new();
     frame_of(&mut ui, &mut st, window(1480.0));
     ui.targets.on = true;
-    let mut shown = vec![];
-    for _ in 0..4 {
-        shown = frame_of(&mut ui, &mut st, window(1480.0));
+    for _ in 0..5 {
+        frame_of(&mut ui, &mut st, window(1480.0));
     }
-    frame_of(&mut ui, &mut st, window(1480.0));
     let features = [
         "menu",
         "name",
@@ -2593,9 +2590,28 @@ fn the_bar_and_the_games_are_recorded_for_the_keys() {
     for view in ["view:details", "view:grid", "view:list"] {
         assert!(ui.targets.centre(Target::Action(view)).is_some(), "{view}");
     }
-    let first = ui.targets.last.iter().find(|(t, _)| *t == Target::Item(0)).expect("the first tile").1;
-    let name = leftmost(&shown, "Alpha");
-    assert!(first.contains_rect(name), "{first:?} holds {name:?}");
+}
+
+/// With a screenshot hook on, each game's tile or row is recorded by its place in the shown
+/// list, in every view.
+#[test]
+fn the_games_are_recorded_for_the_keys_in_every_view() {
+    use crate::config::DesktopView;
+    use targets::Target;
+    for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
+        let mut st = sort_lib();
+        st.config.desktop.view = view;
+        let mut ui = DesktopUi::new();
+        ui.targets.on = true;
+        let mut shown = vec![];
+        for _ in 0..5 {
+            shown = frame_of(&mut ui, &mut st, window(1480.0));
+        }
+        let first = ui.targets.last.iter().find(|(t, _)| *t == Target::Item(0));
+        let first = first.unwrap_or_else(|| panic!("{view:?}: the first game")).1;
+        let name = leftmost(&shown, "Alpha");
+        assert!(first.contains_rect(name), "{view:?}: {first:?} holds {name:?}");
+    }
 }
 
 /// `LODESTAR_DESKTOP_HOMES` in a scripted run: every feature of the default bar once, at home
