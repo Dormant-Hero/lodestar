@@ -191,27 +191,19 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     for d in &g.launcher_saves {
         walk::walk(&Pattern { base: d.clone(), rest: vec![], ci: false }, &[], &mut out.found);
     }
-    // 2. Nothing there, and no folder of the player's: the game's own prefix.
+    // 2. A Steam game's own Steam Cloud folder (`userdata/<user>/<app id>/remote`), also when
+    // the list doesn't name it: Steam Cloud keeps those saves.
+    let remotes = steam_cloud_dirs(g, env);
+    for remote in &remotes {
+        walk::walk(&Pattern { base: remote.clone(), rest: vec![], ci: false }, &[], &mut out.found);
+    }
+    // 3. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
         && g.own.is_empty()
         && let Some(p) = out.prefix.clone().filter(|p| own_prefix(g, env, p))
     {
         guess(&p, env, &mut out.found);
         out.guessed = out.found.file_count() > 0;
-    }
-    // 3. A Steam game's own Steam Cloud folder (`userdata/<user>/<app id>/remote`), also when the
-    // list doesn't name it: Steam Cloud keeps those saves.
-    if let Some(id) = g.steam_appid {
-        for root in &env.steam_roots {
-            for u in &env.steam_users {
-                let remote = root.join("userdata").join(u).join(id.to_string()).join("remote");
-                let before = out.found.file_count();
-                walk::walk(&Pattern { base: remote, rest: vec![], ci: false }, &[], &mut out.found);
-                if out.found.file_count() > before {
-                    out.cloud = out.cloud.or(Some("steam"));
-                }
-            }
-        }
     }
     // 4. What the player left out of what was found.
     for p in &g.off {
@@ -222,6 +214,18 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             }
         }
         out.found.roots.retain(|_, files| !files.is_empty());
+    }
+    // Steam Cloud keeps what is left in its folder, and a folder Steam Auto-Cloud keeps (it puts a
+    // `steam_autocloud.vdf` there).
+    if g.steam_appid.is_some()
+        && out.found.roots.iter().any(|(r, fs)| {
+            fs.iter().any(|f| {
+                remotes.iter().any(|d| r.join(f).starts_with(d))
+                    || f.file_name().is_some_and(|n| n == "steam_autocloud.vdf")
+            })
+        })
+    {
+        out.cloud = out.cloud.or(Some("steam"));
     }
     // 5. The player's own folders and files (never left out).
     let own_broad = [env.home.clone(), PathBuf::from("/")];
@@ -254,6 +258,18 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         }
     }
     out
+}
+
+/// A Steam game's Steam Cloud folders here (`userdata/<user>/<app id>/remote`, each Steam user).
+fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
+    let Some(id) = g.steam_appid else { return vec![] };
+    let mut v = vec![];
+    for root in &env.steam_roots {
+        for u in &env.steam_users {
+            v.push(root.join("userdata").join(u).join(id.to_string()).join("remote"));
+        }
+    }
+    v
 }
 
 /// Folders in a prefix's user folders that are Wine's, Windows' or a launcher's, never a game's
@@ -1174,6 +1190,45 @@ mod tests {
         // Not a Steam game: never looked at.
         let l = locate(&GameInfo { steam_appid: None, ..g }, &h.env, Some(&m));
         assert_eq!((l.found.file_count(), l.cloud), (0, None));
+    }
+
+    /// The list naming the Steam Cloud folder itself, or a folder Steam Auto-Cloud keeps, marks
+    /// the game cloud-saved; the Steam Cloud folder is looked in before the prefix is guessed at;
+    /// and a left-out Steam Cloud folder no longer counts.
+    #[test]
+    fn steam_cloud_is_seen_however_its_folder_was_found() {
+        let mut h = home();
+        h.env.steam_users = vec!["77".into()];
+        let remote = h.lib.join("userdata/77/4242/remote");
+        touch(&remote.join("slot.sav"));
+        let user = h.lib.join("steamapps/compatdata/4242/pfx/drive_c/users/steamuser");
+        touch(&user.join("AppData/Local/SomeEngine/settings.ini"));
+        let steam = list_stores(crate::model::Source::Steam);
+        let quiet = |paths: &[(&str, Option<&str>)]| {
+            let mut e = entry(paths);
+            e.cloud.clear();
+            e.steam_cloud = false;
+            Manifest::new(Data { games: vec![e], aliases: vec![] })
+        };
+        // The list names the folder (no cloud flag).
+        let m = quiet(&[("<root>/userdata/<storeUserId>/4242/remote", None)]);
+        let g = GameInfo { stores: steam, ..steam_game(&h) };
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!((l.found.roots.keys().collect::<Vec<_>>(), l.cloud), (vec![&remote], Some("steam")));
+        // The list's paths miss: Steam Cloud's folder, and nothing guessed from the prefix.
+        let m = quiet(&[("<winDocuments>/Nowhere", Some("windows"))]);
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!((l.found.roots.keys().collect::<Vec<_>>(), l.guessed), (vec![&remote], false));
+        // Left out: the game is no longer taken for cloud-saved.
+        let elsewhere = h.env.xdg_data.join("madeup");
+        touch(&elsewhere.join("s.sav"));
+        let m = quiet(&[("<xdgData>/madeup", Some("linux"))]);
+        let off = GameInfo { off: vec![remote.clone()], ..g.clone() };
+        let l = locate(&off, &h.env, Some(&m));
+        assert_eq!((l.found.roots.keys().collect::<Vec<_>>(), l.cloud), (vec![&elsewhere], None));
+        // Steam Auto-Cloud keeps a folder outside `remote`.
+        touch(&elsewhere.join("steam_autocloud.vdf"));
+        assert_eq!(locate(&off, &h.env, Some(&m)).cloud, Some("steam"));
     }
 
     /// A path the list gives only for another store's version of the game isn't looked at.
