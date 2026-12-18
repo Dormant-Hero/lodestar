@@ -316,8 +316,8 @@ fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
     for (kind, line, key, note) in [
         ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles", "tiles.zzkey"),
         ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow", "selected_glow.zzkey"),
-        ("rect", "transitions = { zzkey = 1 }", "transitions", "transitions"),
-        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions"),
+        ("rect", "transitions = { zzkey = 1 }", "transitions", "transitions.zzkey"),
+        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions.appear.zzkey"),
         ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color"),
         ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries"),
     ] {
@@ -388,6 +388,34 @@ fn a_glow_is_read_key_by_key_and_never_without_its_colour() {
         let (back, want) = (&back["games"]["elements"][i], &want["games"]["elements"][i]);
         assert_eq!(back["selected_glow"], want["selected_glow"]);
     }
+}
+
+#[test]
+fn transitions_are_read_key_by_key_and_so_is_each_of_them() {
+    let src = "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\n\
+               transitions = { zzkey = 1, appear = 5, focus = { scale = 1.1, zzkey = 2 }, \
+               disappear = { opacity = 0.0, easing = \"wobbly\" } }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "[games] r.transitions.appear",
+            "[games] r.transitions.zzkey",
+            "[games] r.transitions.focus.zzkey",
+            "[games] r.transitions.disappear.easing",
+        ]
+    );
+    let all = t.games.elements[0].common().transitions.as_deref().expect("transitions").clone();
+    assert!(all.appear.is_none());
+    assert_eq!(all.focus.as_ref().and_then(|f| f.scale), Some(1.1));
+    assert_eq!(all.disappear.as_ref().and_then(|d| d.opacity), Some(0.0));
+
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    assert!(holds(&back["games"]["elements"][0]["transitions"], &want["games"]["elements"][0]["transitions"]));
 }
 
 #[test]

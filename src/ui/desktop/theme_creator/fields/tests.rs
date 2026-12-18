@@ -119,6 +119,7 @@ fn transition() -> Transition {
         delay_ms: 50,
         easing: Easing::CubicOut,
         replay: Replay::Select,
+        unread: Default::default(),
     }
 }
 
@@ -211,6 +212,7 @@ fn common() -> Common {
             unfocus: Some(transition()),
             appear: Some(transition()),
             disappear: Some(transition()),
+            unread: Default::default(),
         })),
         margin: Some(Box::new(Sides::new([0.01, 0.02, 0.03, 0.04]))),
         item_elements: vec![Element::Text {

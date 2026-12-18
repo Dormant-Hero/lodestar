@@ -205,6 +205,18 @@ fn a_layer_sets_a_key_of_a_table_beside_a_key_the_table_cant_read() {
     for (kind, own, key, value) in [
         ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles.background_scale", float(0.8)),
         ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow.blur", float(0.05)),
+        (
+            "rect",
+            "transitions = { zzkey = 1, appear = { opacity = 0.0 } }",
+            "transitions.appear.delay_ms",
+            Value::Integer(90),
+        ),
+        (
+            "rect",
+            "transitions = { focus = { scale = 1.1, zzkey = 1 } }",
+            "transitions.focus.duration_ms",
+            Value::Integer(90),
+        ),
     ] {
         let mut doc = doc(&format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{own}\n"));
         set(&mut doc, &shape, 0, key, value.clone(), 1);

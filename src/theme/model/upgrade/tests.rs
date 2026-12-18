@@ -359,7 +359,9 @@ fn every_older_spelling_of_an_easing_curve_has_one_name() {
     let src = format!(
         "[theme]\nformat = {FORMAT}\n[[games.elements]]\ntype = \"grid\"\ntransitions = {{ focus = {{ easing = \"ease\" }} }}\n"
     );
-    assert!(ThemeFile::parse(&src).unwrap().games.elements[0].common().unread.contains("transitions"));
+    let f = ThemeFile::parse(&src).unwrap();
+    let focus = f.games.elements[0].common().transitions.as_ref().and_then(|t| t.focus.as_ref()).expect("focus");
+    assert!(focus.unread.contains("easing"));
 }
 
 #[test]

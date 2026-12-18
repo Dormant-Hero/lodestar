@@ -15,10 +15,10 @@
 //! The tables inside an element (a text style, a gradient, grid tiles, a glow, transitions, a
 //! rail's entries) refuse keys they don't know: a typo in one is a value that can't be read,
 //! kept and named like any other, where serde's default would drop it unseen. A text style,
-//! grid tiles and a glow set aside just that key, keeping it themselves (`InnerTable`); the
-//! others are one value of the element.
+//! grid tiles, a glow and transitions (each of them too) set aside just that key, keeping it
+//! themselves (`InnerTable`); the others are one value of the element.
 
-use super::{Common, Element, Glow, GridTiles, TextStyle, ThemeFile};
+use super::{Common, Element, Glow, GridTiles, TextStyle, ThemeFile, Transition, Transitions};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -583,7 +583,7 @@ macro_rules! inner_table {
         }
     )*};
 }
-inner_table!(TextStyle, GridTiles, Glow);
+inner_table!(TextStyle, GridTiles, Glow, Transitions, Transition);
 
 /// Where a table inside an element is: its key (`style`, `transitions.appear`), and for an
 /// entry of a list, its place in the list, counted from 0 (`entries.2`).
@@ -640,6 +640,21 @@ macro_rules! each_inner_table {
             let common = $e.$common();
             if let Some(g) = $($r)+ common.selected_glow {
                 visit(At::key("selected_glow"), $($r)+ **g);
+            }
+            if let Some(t) = $($r)+ common.transitions {
+                visit(At::key("transitions"), $($r)+ **t);
+                let Transitions { focus, unfocus, appear, disappear, .. } = $($r)+ **t;
+                let each = [
+                    ("transitions.focus", focus),
+                    ("transitions.unfocus", unfocus),
+                    ("transitions.appear", appear),
+                    ("transitions.disappear", disappear),
+                ];
+                for (key, t) in each {
+                    if let Some(t) = t {
+                        visit(At::key(key), t);
+                    }
+                }
             }
         }
     }};
