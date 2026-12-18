@@ -610,11 +610,20 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
         .or_else(|| g.install_dir.as_ref().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| entry.name.clone());
     let store_id = g.steam_appid.or(g.gog_id).map(|i| i.to_string()).unwrap_or_else(|| "*".into());
-    // <root>: Steam's roots and the game's library; <base>: the install folder.
-    let mut roots: Vec<PathBuf> = env.steam_roots.clone();
+    // <root>: the store's folder: Steam's roots (for a Steam game, or one from no store the list
+    // names), and the game's library; <base>: the install folder.
+    let steam = g.stores.is_empty() || g.stores.contains(&"steam");
+    let mut roots: Vec<PathBuf> = if steam { env.steam_roots.clone() } else { vec![] };
     if let Some(d) = &g.install_dir {
         let lib = match d.parent() {
             Some(common) if common.ends_with("steamapps/common") => common.parent().and_then(Path::parent),
+            // Ubisoft Connect: `<launcher>/games/<game>`, its saves in `<launcher>/savegames`.
+            Some(games)
+                if g.stores.contains(&"uplay")
+                    && games.file_name().is_some_and(|n| n.eq_ignore_ascii_case("games")) =>
+            {
+                games.parent()
+            }
             other => other,
         };
         roots.extend(lib.map(Path::to_path_buf));
@@ -655,10 +664,18 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
         };
         let win = allowed_for(f, "windows", g.stores);
         let linux = allowed_for(f, "linux", g.stores);
+        // `<root>` and `<base>` are the store's and the game's folders, whatever the OS: only the
+        // store counts.
+        let store = f.when.is_empty()
+            || f.when.iter().any(|w| w.store.as_deref().is_none_or(|s| g.stores.is_empty() || g.stores.contains(&s)));
+        // A path for Steam (or for no store in particular) holds Steam's user id.
+        let steam_path = steam
+            && (f.when.iter().all(|w| w.store.is_none()) || f.when.iter().any(|w| w.store.as_deref() == Some("steam")));
         match head.as_str() {
+            "<base>" | "<root>" if !store => {}
             "<base>" => add(g.install_dir.iter().cloned().collect(), &rest, prefix.is_some(), &env.user, &mut broad),
             // Steam's user ids filled in, so a match is the game's own folder, not all of `userdata`.
-            "<root>" if rest.contains("<storeUserId>") && !env.steam_users.is_empty() => {
+            "<root>" if steam_path && rest.contains("<storeUserId>") && !env.steam_users.is_empty() => {
                 // Only the first is Steam's (`…/remote/<storeUserId>/Saves`: a later one is
                 // another service's id, matched as any folder).
                 for id in &env.steam_users {
@@ -1188,6 +1205,51 @@ mod tests {
         // A game from no store the list names (Lutris, Faugus …): every path is looked at.
         let any = GameInfo { stores: &[], ..steam_game(&h) };
         assert_eq!(locate(&any, &h.env, Some(&m)).found.roots.len(), 3);
+    }
+
+    /// `<root>` is the store's own folder: a GOG game never takes the Steam copy's Steam Cloud
+    /// folder, and a Ubisoft Connect game's saves are in the launcher's `savegames`.
+    #[test]
+    fn root_paths_are_the_games_own_stores() {
+        let mut h = home();
+        h.env.steam_users = vec!["77".into()];
+        let steam_copy = h.lib.join("userdata/77/4242/remote");
+        touch(&steam_copy.join("steam-copy.sav"));
+        let mut e = entry(&[]);
+        e.gog = vec![1111];
+        e.files.push(FileEntry {
+            path: "<root>/userdata/<storeUserId>/4242/remote".into(),
+            when: vec![When { os: None, store: Some("steam".into()) }],
+            ..Default::default()
+        });
+        e.files.push(FileEntry {
+            path: "<root>/savegames/<storeUserId>/46".into(),
+            when: vec![When { os: Some("windows".into()), store: Some("uplay".into()) }],
+            ..Default::default()
+        });
+        let m = Manifest::new(Data { games: vec![e], aliases: vec![] });
+        let gog = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            gog_id: Some(1111),
+            install_dir: Some(h.env.home.join("Games/Heroic/MadeUp")),
+            stores: list_stores(crate::model::Source::Gog),
+            ..Default::default()
+        };
+        assert_eq!(locate(&gog, &h.env, Some(&m)).found.file_count(), 0);
+        // The Steam copy itself still finds it.
+        let steam = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
+        assert_eq!(locate(&steam, &h.env, Some(&m)).found.roots.keys().collect::<Vec<_>>(), [&steam_copy]);
+        // Ubisoft Connect, with Steam installed too: the launcher's folder, any Ubisoft user.
+        let launcher = h.env.home.join("Games/ubisoft/drive_c/Program Files (x86)/Ubisoft/Ubisoft Game Launcher");
+        let saves = launcher.join("savegames/0f1e2d3c-aaaa-bbbb-cccc-0123456789ab/46");
+        touch(&saves.join("1.save"));
+        let ubi = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            install_dir: Some(launcher.join("games/MadeUp")),
+            stores: list_stores(crate::model::Source::Ubisoft),
+            ..Default::default()
+        };
+        assert_eq!(locate(&ubi, &h.env, Some(&m)).found.roots.keys().collect::<Vec<_>>(), [&saves]);
     }
 
     /// `<storeUserId>` under Steam's folder is each Steam user here: the save folder is the game's
