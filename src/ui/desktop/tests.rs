@@ -2448,3 +2448,93 @@ fn ctrl_f_waits_while_a_dialog_has_the_keyboard() {
     assert_eq!(ui.filter.search, "");
     assert!(!ui.focus_search);
 }
+
+/// 40 games ("Game 1" … "Game 40") in `view`, with `inset` left at the top of the games, after
+/// a few frames.
+fn inset_library(dir: &std::path::Path, view: crate::config::DesktopView, inset: f32) -> (DesktopUi, AppState) {
+    let mut st = AppState::for_test(dir);
+    st.library = Library::new((1..=40).map(|i| fake_game(i, &format!("Game {i}"), Source::Steam)).collect());
+    st.config.desktop.view = view;
+    let mut ui = DesktopUi::new();
+    ui.sizes.content_top = inset;
+    for _ in 0..4 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    (ui, st)
+}
+
+/// The leftmost place `text` was drawn (in the games, not the page or the panel beside them).
+fn leftmost(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> egui::Rect {
+    let found = shown.iter().filter(|(_, g)| g.text() == text).map(|(r, _)| *r);
+    found.min_by(|a, b| a.left().total_cmp(&b.left())).unwrap_or_else(|| panic!("{text} is drawn"))
+}
+
+/// Press `key` and let the games scroll; the texts of the last frame.
+fn press_and_settle(
+    ui: &mut DesktopUi,
+    st: &mut AppState,
+    key: Key,
+) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    frame_with(ui, st, vec![key_with(key, Modifiers::NONE)]);
+    let mut shown = vec![];
+    for _ in 0..4 {
+        shown = frame_with(ui, st, vec![]);
+    }
+    shown
+}
+
+/// Where `text` is drawn in `view` without an inset and with a 40 pt one, after `keys`.
+fn tops_with_and_without_inset(view: crate::config::DesktopView, keys: &[Key], text: &str) -> (f32, f32) {
+    let top = |inset| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ui, mut st) = inset_library(dir.path(), view, inset);
+        let mut shown = frame_with(&mut ui, &mut st, vec![]);
+        for &k in keys {
+            shown = press_and_settle(&mut ui, &mut st, k);
+        }
+        leftmost(&shown, text).top()
+    };
+    (top(0.0), top(40.0))
+}
+
+#[test]
+fn the_grid_starts_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Grid, &[], "Game 1");
+    assert_eq!(inset - plain, 40.0, "the first tile");
+    // Home after End scrolls back up to the first game: it is shown clear of the band.
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Grid, &[Key::End, Key::Home], "Game 1");
+    assert_eq!(inset - plain, 40.0, "back at the first game");
+}
+
+#[test]
+fn the_list_header_goes_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::List, &[], "Name");
+    assert_eq!(inset - plain, 40.0, "the column header");
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::List, &[], "Game 1");
+    assert_eq!(inset - plain, 40.0, "the first row, under the header");
+}
+
+#[test]
+fn the_details_list_starts_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Details, &[], "Game 1");
+    assert_eq!(inset - plain, 40.0, "the first row");
+    // Home after End scrolls back up to the first game: it is shown clear of the band.
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Details, &[Key::End, Key::Home], "Game 1");
+    assert_eq!(inset - plain, 40.0, "back at the first game");
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, mut st) = inset_library(dir.path(), DesktopView::Details, 40.0);
+    let shown = press_and_settle(&mut ui, &mut st, Key::End);
+    let last = leftmost(&shown, "Game 40");
+    let status = leftmost(&shown, "40 games");
+    assert!(last.bottom() <= status.top(), "End keeps the last row in view: {last:?}");
+}
+
+#[test]
+fn the_game_page_starts_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Details, &[], "Play");
+    assert_eq!(inset - plain, 40.0);
+}

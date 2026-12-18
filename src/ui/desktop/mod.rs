@@ -653,9 +653,9 @@ impl DesktopUi {
                 if shown.view.is_empty() {
                     self.empty_view(ui, st);
                 } else if view_mode == DesktopView::Grid {
-                    self.grid_view(ui, st, shown);
+                    self.grid_view(ui, st, shown, self.sizes.content_top);
                 } else {
-                    self.list_view(ui, st, shown);
+                    self.list_view(ui, st, shown, self.sizes.content_top);
                 }
             });
     }
@@ -678,7 +678,7 @@ impl DesktopUi {
                     ui.add_space(16.0);
                     ui.vertical_centered(|ui| ui.label(egui::RichText::new("No games").color(pal.dim)));
                 } else {
-                    self.compact_list(ui, st, shown);
+                    self.compact_list(ui, st, shown, self.sizes.content_top);
                 }
             });
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::List);
@@ -687,7 +687,7 @@ impl DesktopUi {
             if shown.view.is_empty() {
                 self.empty_view(ui, st);
             } else {
-                self.details_view(ui, st);
+                self.details_view(ui, st, self.sizes.content_top);
             }
         });
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Page);

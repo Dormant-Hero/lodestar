@@ -73,7 +73,10 @@ impl GridLayout {
 }
 
 impl DesktopUi {
-    pub(super) fn grid_view(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown) {
+    /// The covers. `top_inset`: the first row starts that much lower inside the scrolled
+    /// content, so the covers scroll under a bar drawn over their top, and a selection brought
+    /// into view is kept out from under that band.
+    pub(super) fn grid_view(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown, top_inset: f32) {
         let (view, items, spans) = (shown.view, shown.items, shown.spans);
         self.note_input(ui);
         // Ctrl + wheel resizes covers (elsewhere it zooms the interface, zoom.rs).
@@ -108,8 +111,9 @@ impl DesktopUi {
         let (to_top, scroll_to) = self.take_scroll();
         let f = self.sizes.grid;
         // Rows of covers under group headers (one block without groups).
-        let blocks_for =
-            |lay: &GridLayout| Blocks::new(spans, items.len(), lay.cols, lay.row_h, f.group_h, (lay.gap, 0.0));
+        let blocks_for = |lay: &GridLayout| {
+            Blocks::new(spans, items.len(), lay.cols, lay.row_h, f.group_h, (lay.gap + top_inset, 0.0))
+        };
 
         // Bring the selection into view by setting the scroll offset directly, computed from the
         // same layout the grid uses. (egui's `scroll_to_rect` animates through a stored target
@@ -129,7 +133,7 @@ impl DesktopUi {
             let (_, y) = b.item_pos(p);
             // The first row of a group: show its header too.
             let first_row = p - run_of(spans, items.len(), p).0 < lay.cols;
-            let top = y - lay.gap * 0.5 - if first_row { b.header_h } else { 0.0 };
+            let top = y - lay.gap * 0.5 - if first_row { b.header_h } else { 0.0 } - top_inset;
             let bottom = y + lay.cover_h + lay.name_h + lay.gap * 0.5;
             if let Some(off) = super::offset_to_show(self.grid_offset, vp_h, top, bottom, b.total_h) {
                 // Never past last frame's end: the scroll area would take that as overscroll and

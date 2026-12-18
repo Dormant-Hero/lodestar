@@ -225,7 +225,9 @@ impl DesktopUi {
         rows
     }
 
-    pub(super) fn list_view(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown) {
+    /// The List view. `top_inset`: the column header goes that much lower, so neither the
+    /// header nor the rows are ever under a bar drawn over the top.
+    pub(super) fn list_view(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown, top_inset: f32) {
         let (view, items, spans) = (shown.view, shown.items, shown.spans);
         self.note_input(ui);
         let pal = self.pal;
@@ -236,6 +238,7 @@ impl DesktopUi {
         let cols = columns(full.width(), !counts.is_empty(), sort);
         // Rows start right under the header (no item spacing between them).
         ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add_space(top_inset);
         self.list_header(ui, st, &cols, full.width());
 
         let running = st.running_game();
@@ -387,8 +390,10 @@ impl DesktopUi {
         self.actions.extend(acts);
     }
 
-    /// Compact list (icon + name) for the Details view's left side.
-    pub(super) fn compact_list(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown) {
+    /// Compact list (icon + name) for the Details view's left side. `top_inset`: the first row
+    /// starts that much lower inside the scrolled content, so the rows scroll under a bar drawn
+    /// over their top, and a selection brought into view is kept out from under that band.
+    pub(super) fn compact_list(&mut self, ui: &mut Ui, st: &mut AppState, shown: &Shown, top_inset: f32) {
         let (view, items, spans) = (shown.view, shown.items, shown.spans);
         self.note_input(ui);
         let pal = self.pal;
@@ -397,12 +402,15 @@ impl DesktopUi {
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let (to_top, scroll_to) = self.take_scroll();
         let row_h = self.sizes.rows.compact_row_h;
-        let b = Blocks::new(spans, items.len(), 1, row_h, self.sizes.rows.compact_group_h, (6.0, 6.0));
+        let b = Blocks::new(spans, items.len(), 1, row_h, self.sizes.rows.compact_group_h, (6.0 + top_inset, 6.0));
         let content_h = b.total_h;
         let range = if to_top {
             Some((0.0, 0.0))
         } else {
-            sel_pos.filter(|_| scroll_to).map(|p| row_range(&b, spans, items.len(), p, row_h, 6.0))
+            sel_pos.filter(|_| scroll_to).map(|p| {
+                let (top, bottom) = row_range(&b, spans, items.len(), p, row_h, 6.0);
+                (top - top_inset, bottom)
+            })
         };
         let area = egui::ScrollArea::vertical().id_salt("ls_compact").auto_shrink([false, false]);
         let out = self.compact_keep.apply(area, ui.available_height(), range, content_h).show_viewport(ui, |ui, vp| {

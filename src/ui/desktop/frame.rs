@@ -17,6 +17,8 @@ pub(crate) struct ResolvedFrame {
     pub panel: PanelFrame,
     pub grid: GridFrame,
     pub rows: RowFrame,
+    /// Room left at the top of the games and of the game page, for a bar drawn over them.
+    pub content_top: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,6 +88,7 @@ impl Default for ResolvedFrame {
             panel: PanelFrame { default: 380.0, min: 300.0, max: 620.0, games_room: 240.0, floor: 220.0 },
             grid: GridFrame::default(),
             rows: RowFrame::default(),
+            content_top: 0.0,
         }
     }
 }
@@ -109,5 +112,6 @@ mod tests {
         let r = f.rows;
         assert_eq!((r.row_h, r.group_h, r.header_h), (32.0, 34.0, 30.0));
         assert_eq!((r.compact_row_h, r.compact_group_h), (30.0, 30.0));
+        assert_eq!(f.content_top, 0.0);
     }
 }
