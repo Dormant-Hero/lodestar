@@ -233,6 +233,7 @@ impl<H: Http> Worker<H> {
                     res.meta.fill_from(&m);
                 }
             }
+            Some(OnlySource::IgdbTimeToBeat) => res.meta.time_to_beat = self.igdb_time_to_beat(job, cfg)?,
             Some(OnlySource::Wikipedia) => {
                 if let Some((text, url)) = self.wikipedia(job)? {
                     res.meta.description = Some(text);
@@ -386,7 +387,8 @@ impl<H: Http> Worker<H> {
 
     /// `igdb`; for a lookup the user asked for, the game they picked, and an ambiguous name
     /// search fills `candidates` instead of guessing. The game's time to beat comes with it
-    /// (one more request); trouble there costs only the time to beat.
+    /// (one more request); trouble there costs only the time to beat, asked again later
+    /// (`OnlySource::IgdbTimeToBeat`).
     pub(super) fn igdb_with(
         &mut self,
         job: &Job,
@@ -402,6 +404,15 @@ impl<H: Http> Worker<H> {
             Err(Transient(e)) => log::info!("IGDB time to beat: {} ({}): {e}", job.name, job.id),
         }
         Ok(Some(m))
+    }
+
+    /// Only the game's time to beat, for a game looked up before (`OnlySource::IgdbTimeToBeat`):
+    /// found the way `igdb` finds it. Trouble fails the job, so it is asked again another time.
+    pub(super) fn igdb_time_to_beat(&mut self, job: &Job, cfg: &MetadataConfig) -> R<Option<TimeToBeat>> {
+        match self.igdb_game(job, cfg, &mut vec![])? {
+            Some(g) => self.igdb_time_to_beat_of(g.id, cfg),
+            None => Ok(None),
+        }
     }
 
     /// IGDB's time to beat of the IGDB game `id` (None: IGDB has none).

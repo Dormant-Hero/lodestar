@@ -493,6 +493,10 @@ pub fn headers<'a>(client_id: &'a str, token: &'a str) -> [(&'static str, String
 /// The DB `kv` key of the IGDB backfill's list (`metadata::backfill`, keyed by `cache_key`).
 pub const BACKFILL_KV: &str = "igdb_backfill";
 
+/// The DB `kv` key of the time-to-beat lookups' list (games looked up before without one,
+/// keyed by `cache_key`).
+pub const TIME_TO_BEAT_KV: &str = "igdb_ttb_backfill";
+
 #[cfg(test)]
 mod tests {
     use super::*;
