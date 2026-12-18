@@ -197,9 +197,11 @@ impl Entry {
         pause::paused_for(self.paused_total, self.paused.as_ref(), now)
     }
 
-    /// Seconds played in `ran` (the session's length): paused time left out.
-    fn played_secs(&self, ran: Duration) -> u64 {
-        ran.saturating_sub(self.paused_for(Instant::now())).as_secs_f64().round() as u64
+    /// Seconds played in `ran`, the session's length up to `end` (when its last process went):
+    /// paused time left out, a pause going on counted only up to `end`, so a game that ended
+    /// while paused isn't short of the grace period after it.
+    fn played_secs(&self, ran: Duration, end: Instant) -> u64 {
+        ran.saturating_sub(self.paused_for(end)).as_secs_f64().round() as u64
     }
 }
 
@@ -475,13 +477,13 @@ fn update_session(e: &mut Entry, procs: &[ProcInfo], events: &mut Vec<LaunchEven
         // The child is gone from /proc listings only as a zombie; wait for its waiter thread.
         return false;
     };
-    finish_entry(e, status, e.created.elapsed(), events);
+    finish_entry(e, status, e.created.elapsed(), Instant::now(), events);
     true
 }
 
 /// The session is over: `Failed` first when the command failed right away, then `Exited`.
-fn finish_entry(e: &Entry, status: Option<ExitStatus>, ran: Duration, events: &mut Vec<LaunchEvent>) {
-    let secs = e.played_secs(ran);
+fn finish_entry(e: &Entry, status: Option<ExitStatus>, ran: Duration, end: Instant, events: &mut Vec<LaunchEvent>) {
+    let secs = e.played_secs(ran, end);
     if let Some(st) = status
         && !st.success()
         && !e.stopping
@@ -509,7 +511,7 @@ fn update_process(e: &mut Entry, procs: &[ProcInfo], events: &mut Vec<LaunchEven
     let Some(status) = e.child_done else {
         return false;
     };
-    finish_entry(e, status, e.created.elapsed(), events);
+    finish_entry(e, status, e.created.elapsed(), Instant::now(), events);
     true
 }
 
@@ -560,7 +562,7 @@ fn update_folder(
             let status = e.child_done.flatten();
             // Only a launch that never got as far as the folder can have failed.
             let status = if e.folder_seen { None } else { status };
-            finish_entry(e, status, gone.saturating_duration_since(t), events);
+            finish_entry(e, status, gone.saturating_duration_since(t), gone, events);
             true
         }
         None => {
@@ -680,7 +682,7 @@ fn update_steam(
             if !e.stopping && now.duration_since(gone) < STEAM_GRACE {
                 return false;
             }
-            events.push(LaunchEvent::Exited { id: e.id, secs: e.played_secs(gone.saturating_duration_since(t)) });
+            events.push(LaunchEvent::Exited { id: e.id, secs: e.played_secs(gone.saturating_duration_since(t), gone) });
             true
         }
         (true, None) => {
@@ -2367,6 +2369,12 @@ mod tests {
         assert!(update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(101) + STEAM_GRACE, to));
         assert_eq!(ev[1], LaunchEvent::Exited { id: 9, secs: 65 });
         e.paused_total = Duration::ZERO;
+        // Ended while paused (killed from outside): the pause counts up to when it went, not
+        // through the grace period after.
+        e.paused = Some(Frozen::new(t0 + Duration::from_secs(95)));
+        assert_eq!(e.played_secs(Duration::from_secs(90), t0 + Duration::from_secs(100)), 85);
+        assert_eq!(e.played_secs(Duration::from_secs(90), t0 + Duration::from_secs(150)), 35);
+        e.paused = None;
         e.gone_since = None;
         // Never seen -> silent stop after the timeout.
         e.started = None;
