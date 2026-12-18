@@ -4,7 +4,7 @@
 //! category". Nothing shows while save backups are off, except the switch in Settings.
 
 use super::*;
-use crate::saves::{RESTORE_NOTE, STEAM_CLOUD_NOTE, UNKNOWN_GAME, size_label, store};
+use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
 use std::path::PathBuf;
 
 /// The game menu's value: how many backups the game has and the newest one's day ("3 · 17 Dec";
@@ -85,8 +85,8 @@ impl ControllerUi {
                 v.push(Item::value(label, value, Act::AskRestoreSaves(id, b.path.clone())));
             }
         }
-        if view.steam_cloud {
-            v.push(Item::info("Steam Cloud", STEAM_CLOUD_NOTE));
+        if let Some(c) = view.cloud {
+            v.push(Item::info(cloud_name(c), cloud_note(c)));
         }
         if !view.folders.is_empty() {
             let lines: Vec<String> = view
@@ -113,8 +113,8 @@ impl ControllerUi {
         let view = st.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)) else { return };
         let mut text = RESTORE_NOTE.to_string();
-        if view.is_some_and(|v| v.steam_cloud) {
-            text = format!("{text}\n\n{STEAM_CLOUD_NOTE}");
+        if let Some(c) = view.and_then(|v| v.cloud) {
+            text = format!("{text}\n\n{}", cloud_note(c));
         }
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),

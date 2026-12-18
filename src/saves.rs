@@ -26,9 +26,28 @@ pub mod store;
 pub mod walk;
 pub mod worker;
 
-/// Words both modes use.
-pub const STEAM_CLOUD_NOTE: &str = "Steam Cloud also keeps this game's saves. After a restore, if Steam asks which \
-                                    saves to keep, choose the ones on this computer.";
+/// A store's cloud by the list's name for it: "Steam Cloud", "GOG Galaxy" …
+pub fn cloud_name(store: &str) -> &'static str {
+    match store {
+        "steam" => "Steam Cloud",
+        "gog" | "gogGalaxy" => "GOG Galaxy",
+        "epic" | "legendary" => "Epic Games' cloud",
+        "origin" | "ea" => "The EA app",
+        "uplay" => "Ubisoft Connect",
+        "prime" => "Amazon Games",
+        _ => "The store's cloud",
+    }
+}
+
+/// Words both modes use: the note on a game whose store's cloud keeps its saves too.
+pub fn cloud_note(store: &str) -> String {
+    format!(
+        "{} also keeps this game's saves. After a restore, if it asks which saves to keep, choose the ones on this \
+         computer.",
+        cloud_name(store)
+    )
+}
+
 pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its saves. Add its save folder.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
 pub const RESTORE_NOTE: &str = "Your current saves are backed up first, so you can undo this.";
@@ -41,6 +60,9 @@ pub struct SavesConfig {
     pub enabled: bool,
     /// Back up a game's saves when it closes.
     pub after_play: bool,
+    /// Also back up, with the others and after playing, games whose store keeps their saves in
+    /// its cloud (Steam Cloud, GOG Galaxy …). Off: those are backed up only one by one, by hand.
+    pub include_cloud: bool,
     /// The backup folder (None: [`default_folder`]).
     pub folder: Option<PathBuf>,
     /// Backups kept per game (0 = no limit).
@@ -60,6 +82,7 @@ impl Default for SavesConfig {
         SavesConfig {
             enabled: false,
             after_play: true,
+            include_cloud: false,
             folder: None,
             keep: 5,
             game_limit_mb: Some(2048),
@@ -138,6 +161,7 @@ mod tests {
         let c = SavesConfig::default();
         assert!(!c.enabled);
         assert!(c.after_play);
+        assert!(!c.include_cloud, "games whose store keeps their saves in its cloud are left out");
         assert_eq!((c.keep, c.game_limit_mb, c.total_limit_mb), (5, Some(2048), Some(20480)));
         let read: SavesConfig = toml::from_str("enabled = true").unwrap();
         assert!(read.enabled && read.after_play && read.keep == 5);

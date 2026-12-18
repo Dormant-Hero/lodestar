@@ -1905,7 +1905,7 @@ fn restoring_a_backup_asks_first() {
     let view = View {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false), a_backup("/b/newer-format.zip", 1, true)],
         known: true,
-        steam_cloud: true,
+        cloud: Some("steam"),
         ..Default::default()
     };
     st.saves.view = Some((1, Some(view)));
@@ -1917,7 +1917,7 @@ fn restoring_a_backup_asks_first() {
     assert_eq!(row.act, Some(Act::AskRestoreSaves(1, "/b/new.zip".into())));
     let newer = m.items.iter().find(|i| i.value.as_deref() == Some("Made by a newer Lodestar")).unwrap();
     assert_eq!(newer.act, None, "shown, not restorable");
-    assert!(m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::STEAM_CLOUD_NOTE)));
+    assert!(m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam").as_str())));
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/new.zip".into()), 0.0);
     let c = ui.menus.last().unwrap();
     assert_eq!(c.kind, MenuKind::RestoreSaves(1));

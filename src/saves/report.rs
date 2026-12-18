@@ -16,6 +16,9 @@ use std::path::Path;
 pub enum Why {
     /// Saves were found.
     Found,
+    /// Left out of backups of many games and after playing: its store keeps its saves in its
+    /// cloud (backed up one by one, by hand, or with the setting on).
+    Cloud,
     /// The save-location list doesn't know the game (and the player added no folder).
     NoEntry,
     /// The list knows it, its saves are inside a Wine / Proton prefix, and Lodestar found none.
@@ -25,8 +28,10 @@ pub enum Why {
 }
 
 impl Why {
-    pub fn of(l: &Located) -> Why {
-        if l.found.file_count() > 0 {
+    pub fn of(l: &Located, g: &GameInfo, include_cloud: bool) -> Why {
+        if find::left_out(l, g, include_cloud).is_some() {
+            Why::Cloud
+        } else if l.found.file_count() > 0 {
             Why::Found
         } else if !l.known {
             Why::NoEntry
@@ -41,6 +46,7 @@ impl Why {
     pub fn words(&self) -> &'static str {
         match self {
             Why::Found => "saves found",
+            Why::Cloud => "left out: its store keeps its saves in the cloud",
             Why::NoEntry => "not in the save-location list",
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
             Why::NothingThere => "in the list, but nothing is at its save paths",
@@ -71,7 +77,7 @@ pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifes
                 name: g.display_name().to_string(),
                 store: format!("{} {}", g.source.key(), g.source_id),
                 installed: g.installed,
-                why: Why::of(&located),
+                why: Why::of(&located, &info, config.save_backups.include_cloud),
                 located,
             }
         })
@@ -106,10 +112,17 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     }
     let count = |w: &Why| rows.iter().filter(|r| r.why == *w).count();
     let _ = writeln!(out, "Games looked at: {}", rows.len());
-    for w in [Why::Found, Why::NoEntry, Why::NoPrefix, Why::NothingThere] {
+    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::NoPrefix, Why::NothingThere] {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
     }
-    for w in [Why::Found, Why::NothingThere, Why::NoPrefix, Why::NoEntry] {
+    if count(&Why::Cloud) > 0 {
+        let _ = writeln!(
+            out,
+            "        (backed up when you back the game up by hand, or with Settings → Save backups → Advanced → \
+             \"Include games with cloud saves\")"
+        );
+    }
+    for w in [Why::Found, Why::Cloud, Why::NothingThere, Why::NoPrefix, Why::NoEntry] {
         let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
         if group.is_empty() {
             continue;
@@ -124,6 +137,9 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             }
             if let Some((name, how)) = &l.entry {
                 let _ = write!(head, " — list: \"{name}\" by {}", how.label());
+            }
+            if let Some(c) = l.cloud {
+                let _ = write!(head, " — cloud: {}", super::cloud_name(c));
             }
             let _ = writeln!(out, "{head}");
             if let Some(p) = &l.prefix {
@@ -174,6 +190,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
         paths: paths.clone(),
         scan: config.scan.clone(),
         online: false,
+        include_cloud: c.include_cloud,
     };
     let env = ctx.env();
     let m = manifest::load(&paths.cache_dir);
@@ -215,6 +232,13 @@ mod tests {
                 Entry { name: "Made-up Quest".into(), files: vec![file("<xdgData>/madeup")], ..Default::default() },
                 Entry { name: "Windows Only".into(), files: vec![file("<winAppData>/WinOnly")], ..Default::default() },
                 Entry { name: "Gone Saves".into(), files: vec![file("<xdgData>/gone")], ..Default::default() },
+                Entry {
+                    name: "Cloudy".into(),
+                    files: vec![file("<xdgData>/madeup")],
+                    steam: vec![4242],
+                    cloud: vec!["steam".into()],
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         });
@@ -223,6 +247,7 @@ mod tests {
             game(Source::Desktop, "b.desktop", "Windows Only"),
             game(Source::Desktop, "c.desktop", "Gone Saves"),
             game(Source::Desktop, "d.desktop", "Nobody Knows"),
+            game(Source::Steam, "4242", "Cloudy"),
         ];
         let rows = rows(&games, &Config::default(), &env, Some(&m));
         let why: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.why.clone())).collect();
@@ -233,12 +258,18 @@ mod tests {
                 ("Windows Only", Why::NoPrefix),
                 ("Gone Saves", Why::NothingThere),
                 ("Nobody Knows", Why::NoEntry),
+                ("Cloudy", Why::Cloud),
             ]
         );
+        let mut with_cloud = Config::default();
+        with_cloud.save_backups.include_cloud = true;
+        assert_eq!(super::rows(&games[4..], &with_cloud, &env, Some(&m))[0].why, Why::Found);
         let meta = Meta { games: 3, updated: 0, ..Default::default() };
         let text = text(&rows, Some(&meta), true, &home);
         assert!(text.contains("Save-location list: 3 games with save paths"), "{text}");
         assert!(text.contains("     1  saves found"), "{text}");
+        assert!(text.contains("     1  left out: its store keeps its saves in the cloud"), "{text}");
+        assert!(text.contains("Cloudy [steam 4242] — list: \"Cloudy\" by Steam id — cloud: Steam Cloud"), "{text}");
         assert!(text.contains("Made-up Quest [desktop a.desktop] — list: \"Made-up Quest\" by title"), "{text}");
         assert!(text.contains("~/.local/share/madeup (1 file, 5 bytes)"), "{text}");
         assert!(text.contains("== not in the save-location list (1) ==\nNobody Knows [desktop d.desktop]"), "{text}");

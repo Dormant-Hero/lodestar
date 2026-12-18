@@ -125,8 +125,9 @@ pub struct Located {
     pub found: Found,
     /// The list knows the game.
     pub known: bool,
-    /// Steam Cloud keeps its saves too.
-    pub steam_cloud: bool,
+    /// The store whose cloud keeps its saves too (the list's name: steam, gog, epic …): the list
+    /// says so, or a Steam game's own Steam Cloud folder holds files.
+    pub cloud: Option<&'static str>,
     /// The game's Wine / Proton prefix, when it has one.
     pub prefix: Option<PathBuf>,
     /// The player's own folders that aren't there (or are a whole home folder).
@@ -148,7 +149,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
     if let Some((entry, how)) = manifest.and_then(|m| m.find_how(g.steam_appid, g.gog_id, &names)) {
         out.known = true;
-        out.steam_cloud = entry.steam_cloud;
+        out.cloud = entry.cloud_of(g.stores);
         out.entry = Some((entry.name.clone(), how));
         out.in_prefix = needs_prefix(entry);
         let (pats, broad) = patterns(entry, g, env, out.prefix.as_deref());
@@ -173,6 +174,20 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     {
         guess(&p, env, &mut out.found);
         out.guessed = out.found.file_count() > 0;
+    }
+    // A Steam game's own Steam Cloud folder (`userdata/<user>/<app id>/remote`), also when the
+    // list doesn't name it: Steam Cloud keeps those saves.
+    if let Some(id) = g.steam_appid {
+        for root in &env.steam_roots {
+            for u in &env.steam_users {
+                let remote = root.join("userdata").join(u).join(id.to_string()).join("remote");
+                let before = out.found.file_count();
+                walk::walk(&Pattern { base: remote, rest: vec![], ci: false }, &[], &mut out.found);
+                if out.found.file_count() > before {
+                    out.cloud = out.cloud.or(Some("steam"));
+                }
+            }
+        }
     }
     out.found.roots.retain(|root, _| !env.never.iter().any(|n| root.starts_with(n) || n.starts_with(root)));
     out.found.merge_nested();
@@ -301,6 +316,13 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
             }
         }
     }
+}
+
+/// Why the game is left out of a backup of many games, or after playing (`include_cloud`: the
+/// setting): its store keeps its saves in its cloud. Never when the player added a save folder of
+/// their own for it.
+pub fn left_out(l: &Located, g: &GameInfo, include_cloud: bool) -> Option<&'static str> {
+    l.cloud.filter(|_| !include_cloud && g.own.is_empty())
 }
 
 /// Where a game may keep its saves, for checking a backup's folders before a restore.
@@ -708,7 +730,10 @@ mod tests {
             aliases: vec![],
         });
         let l = locate(&steam_game(&h), &h.env, Some(&m));
-        assert!(l.known && l.steam_cloud);
+        assert!(l.known);
+        assert_eq!(l.cloud, None, "a game from no store");
+        let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
+        assert_eq!(locate(&g, &h.env, Some(&m)).cloud, Some("steam"));
         assert_eq!(l.prefix.as_deref(), Some(pfx.as_path()));
         assert!(l.found.roots[&saves].contains(Path::new("slot1.sav")), "{:?}", l.found.roots);
         assert_eq!(l.found.roots.len(), 2);
@@ -922,6 +947,29 @@ mod tests {
         assert!(locate(&g, &h.env, None).guessed);
         write("other", &pfx);
         assert!(!locate(&g, &h.env, None).guessed, "another Heroic game uses the same prefix");
+    }
+
+    /// A Steam game's own Steam Cloud folder is found also when the list doesn't name it, and
+    /// says Steam Cloud keeps its saves.
+    #[test]
+    fn a_steam_games_cloud_folder_is_found_and_marks_it_cloud_saved() {
+        let mut h = home();
+        h.env.steam_users = vec!["77".into()];
+        let remote = h.lib.join("userdata/77/4242/remote");
+        touch(&remote.join("profile/slot.sav"));
+        let mut e = entry(&[("<winDocuments>/MadeUp", Some("windows"))]);
+        e.cloud.clear();
+        e.steam_cloud = false;
+        let m = Manifest::new(Data { games: vec![e], aliases: vec![] });
+        let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote]);
+        assert_eq!(l.cloud, Some("steam"));
+        assert_eq!(left_out(&l, &g, false), Some("steam"));
+        assert_eq!(left_out(&l, &g, true), None);
+        // Not a Steam game: never looked at.
+        let l = locate(&GameInfo { steam_appid: None, ..g }, &h.env, Some(&m));
+        assert_eq!((l.found.file_count(), l.cloud), (0, None));
     }
 
     /// A path the list gives only for another store's version of the game isn't looked at.

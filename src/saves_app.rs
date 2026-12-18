@@ -50,6 +50,7 @@ impl AppState {
             paths: self.paths.clone(),
             scan: self.config.scan.clone(),
             online: c.enabled,
+            include_cloud: c.include_cloud,
         }
     }
 
@@ -117,12 +118,19 @@ impl AppState {
         self.look_at_saves(id);
     }
 
-    /// Back up these games' saves now.
+    /// Back up these games' saves now (a category, all games). Games whose store keeps their
+    /// saves in its cloud are left out unless the settings include them.
     pub fn back_up_saves(&mut self, ids: &[GameId]) {
-        self.back_up_as(ids, Kind::Manual);
+        self.back_up_as(ids, Kind::Manual, false);
     }
 
-    fn back_up_as(&mut self, ids: &[GameId], kind: Kind) {
+    /// Back up one game's saves now, by hand (its Save backups dialog / menu): also when its
+    /// store's cloud keeps them.
+    pub fn back_up_game_saves(&mut self, id: GameId) {
+        self.back_up_as(&[id], Kind::Manual, true);
+    }
+
+    fn back_up_as(&mut self, ids: &[GameId], kind: Kind, by_hand: bool) {
         if !self.config.save_backups.enabled {
             return;
         }
@@ -145,7 +153,7 @@ impl AppState {
         if games.len() > 1 {
             self.saves.progress = Some((0, games.len(), String::new()));
         }
-        self.saves_send(Job::Backup { games, kind });
+        self.saves_send(Job::Backup { games, kind, by_hand });
     }
 
     /// Back up every game's saves.
@@ -158,7 +166,7 @@ impl AppState {
     pub(crate) fn saves_after_play(&mut self, id: GameId) {
         let c = &self.config.save_backups;
         if c.enabled && c.after_play {
-            self.back_up_as(&[id], Kind::AfterPlay);
+            self.back_up_as(&[id], Kind::AfterPlay, false);
         }
     }
 

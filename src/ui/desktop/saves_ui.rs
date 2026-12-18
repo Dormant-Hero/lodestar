@@ -11,7 +11,7 @@ use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
-use crate::saves::{RESTORE_NOTE, STEAM_CLOUD_NOTE, UNKNOWN_GAME, short_path, size_label};
+use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -157,7 +157,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
 fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     if asked.back_up {
         d.backing_up = true;
-        st.back_up_saves(&[d.id]);
+        st.back_up_game_saves(d.id);
     }
     if asked.open_folder {
         st.open_saves_folder(Some(d.id));
@@ -303,8 +303,8 @@ fn in_prefix(path: &Path, prefix: Option<&Path>) -> Option<String> {
 fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool, pal: &Pal, asked: &mut Asked) {
     group_title(ui, "BACKUPS", pal);
     ui.add_space(4.0);
-    if v.steam_cloud {
-        ui.add(egui::Label::new(RichText::new(STEAM_CLOUD_NOTE).size(12.0).color(pal.dim)).wrap());
+    if let Some(c) = v.cloud {
+        ui.add(egui::Label::new(RichText::new(cloud_note(c)).size(12.0).color(pal.dim)).wrap());
         ui.add_space(4.0);
     }
     let restoring = st.saves.restoring == Some(id);
