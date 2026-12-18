@@ -264,6 +264,53 @@ fn a_layer_sets_a_key_of_a_table_beside_a_key_the_table_cant_read() {
     assert_eq!(out, Err(Refused("The theme itself can't read this setting; fix it there first.".into())));
 }
 
+/// A layer's values that a table inside the element can't read stay in the layer through an
+/// edit of another key, and the layer shows them as kept, as the theme's own are.
+#[test]
+fn a_layer_keeps_the_values_its_tables_cant_read_through_an_edit() {
+    let mut doc = doc(r##"
+[[games.elements]]
+type = "grid"
+id = "g"
+tiles = { image_scale = 0.7, background_scale = 1.2 }
+item_text_style = { font_size = 0.03 }
+
+[variants.V.games.g]
+tiles = { image_scale = 0.8, background_scale = "big", zzkey = 3 }
+item_text_style = { font_size = "big", font_weight = 700, zzkey = 1 }
+"##);
+    let layer = Layer::Variant("V".into());
+    let kept = |doc: &Doc| -> Vec<String> {
+        let shown = super::super::shown_in_layer(&doc.file, &layer, ViewKind::Games, &doc.file.games.elements[0]);
+        shown.unread_values().map(|(k, _)| k.to_string()).collect()
+    };
+    let patch = |doc: &Doc| layer.set(&doc.file).expect("the layer").games["g"].clone();
+    let before = patch(&doc);
+    let all = [
+        "item_text_style.font_size",
+        "item_text_style.font_weight",
+        "item_text_style.zzkey",
+        "tiles.background_scale",
+        "tiles.zzkey",
+    ];
+    assert_eq!(kept(&doc), all);
+
+    set(&mut doc, &layer, 0, "opacity", float(0.25), 1);
+    let after = patch(&doc);
+    assert_eq!(after["opacity"], float(0.25));
+    for table in ["tiles", "item_text_style"] {
+        assert_eq!(after[table], before[table], "{table}");
+    }
+    assert_eq!(kept(&doc), all);
+
+    // Setting one of them in the layer takes the place of its kept value, and only of that.
+    set(&mut doc, &layer, 0, "tiles.background_scale", float(0.9), 2);
+    let after = patch(&doc);
+    assert_eq!(after["tiles"]["background_scale"], float(0.9));
+    assert_eq!(after["tiles"]["zzkey"], Value::Integer(3));
+    assert_eq!(kept(&doc).len(), all.len() - 1);
+}
+
 #[test]
 fn the_theme_itself_sets_or_resets_a_key_of_a_table_and_keeps_what_it_cant_read() {
     let mut doc = doc(GRID);

@@ -95,8 +95,9 @@ columns = "lots"
     }
 }
 
-/// A patch value that a table read key by key can't read keeps the theme's own value for that
-/// key, as one of the element itself does; the rest of the patch's table is used.
+/// A patch value that a table read key by key can't read draws the theme's own value for that
+/// key, as one of the element itself does, and is kept as it is; the rest of the patch's table
+/// is used.
 #[test]
 fn a_patch_value_inside_a_table_that_cant_be_read_keeps_the_themes_own() {
     let src = r##"
@@ -122,7 +123,9 @@ entries = [{ key = "all", icon = 5 }]
     assert_eq!(item_text_style.font_size.get(), 0.03);
     let Element::Rail { entries, .. } = &p.view.elements[1] else { panic!() };
     assert_eq!(entries.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["home"]);
-    assert!(p.view.elements.iter().all(|e| e.unread_values().count() == 0));
+    let kept: Vec<String> = p.view.elements[0].unread_values().map(|(k, _)| k.to_string()).collect();
+    assert_eq!(kept, ["item_text_style.font_size", "tiles.background_scale", "tiles.zzkey"]);
+    assert_eq!(p.view.elements[1].unread_values().count(), 0);
 }
 
 #[test]

@@ -494,6 +494,72 @@ impl Element {
         bare.common_mut().unread = Unread::default();
         bare.to_table()
     }
+
+    /// For an element read from its own table `own` with `patch` laid over it: where a value
+    /// the patch sets can't be read and the element has its own there, its own is drawn. Inside
+    /// a table the patch's value is still kept as one that can't be read, so the creator writes
+    /// it back as it was. A key of the element itself, or a list such as a rail's `entries`
+    /// (laid over whole), takes the element's own value outright: the creator also sets those
+    /// keys directly (a drag sets `pos`), and a kept value would be written over the change. A
+    /// value the element has none of stays as it was read. Returns the places of own values.
+    pub fn draw_own_under(&mut self, own: &Table, patch: &Table) -> Vec<String> {
+        let mut places: Vec<Vec<String>> = vec![];
+        let mut keep: Vec<(At, String, UnreadValue)> = vec![];
+        for (k, u) in self.unread_values() {
+            let steps = k.steps();
+            let Some(path) = patched(patch, &steps) else { continue };
+            if place(own, &path).is_none() || places.contains(&path) {
+                continue;
+            }
+            if let Some(at) = k.at
+                && path == steps
+            {
+                keep.push((at, k.key.to_string(), u.clone()));
+            }
+            places.push(path);
+        }
+        if places.is_empty() {
+            return vec![];
+        }
+        let Ok(mut t) = self.to_table() else { return vec![] };
+        for path in &places {
+            if let (Some(v), Some(slot)) = (place(own, path), place_mut(&mut t, path)) {
+                *slot = v.clone();
+            }
+        }
+        *self = Element::from_table(t);
+        let mut put = |at: At, t: &mut dyn InnerTable| {
+            for (_, key, u) in keep.iter().filter(|(kept_at, ..)| *kept_at == at) {
+                t.unread_mut().insert(key.clone(), u.raw.clone(), u.reason.clone());
+            }
+        };
+        each_inner_table!(self, common_mut, put, &mut);
+        places.iter().map(|path| path.join(".")).collect()
+    }
+}
+
+/// The part of `steps`, the place of a value an element couldn't read, that `patch` sets: all
+/// of it, or the list it is in. None when the patch doesn't set it.
+fn patched(patch: &Table, steps: &[String]) -> Option<Vec<String>> {
+    let mut t = patch;
+    for (i, step) in steps.iter().enumerate() {
+        match t.get(step)? {
+            Value::Table(inner) if i + 1 < steps.len() => t = inner,
+            _ => return Some(steps[..=i].to_vec()),
+        }
+    }
+    None
+}
+
+/// The value at `path` in `t`, through the tables on the way.
+fn place<'a>(t: &'a Table, path: &[String]) -> Option<&'a Value> {
+    let (last, on_the_way) = path.split_last()?;
+    on_the_way.iter().try_fold(t, |t, k| t.get(k)?.as_table())?.get(last)
+}
+
+fn place_mut<'a>(t: &'a mut Table, path: &[String]) -> Option<&'a mut Value> {
+    let (last, on_the_way) = path.split_last()?;
+    on_the_way.iter().try_fold(t, |t, k| t.get_mut(k)?.as_table_mut())?.get_mut(last)
 }
 
 impl ThemeFile {
@@ -594,6 +660,7 @@ impl ThemeFile {
 /// (`read_section`): a typo in it costs that key, not the table.
 pub(super) trait InnerTable {
     fn unread(&self) -> &Unread;
+    fn unread_mut(&mut self) -> &mut Unread;
     fn drop_edited_unread(&mut self);
 }
 
@@ -602,6 +669,9 @@ macro_rules! inner_table {
         impl InnerTable for $t {
             fn unread(&self) -> &Unread {
                 &self.unread
+            }
+            fn unread_mut(&mut self) -> &mut Unread {
+                &mut self.unread
             }
             fn drop_edited_unread(&mut self) {
                 <$t>::drop_edited_unread(self)
@@ -625,7 +695,7 @@ impl At {
     }
 
     /// The keys from the element's table down to this one, an entry by its place.
-    pub fn steps(&self) -> impl Iterator<Item = String> {
+    pub(super) fn steps(&self) -> impl Iterator<Item = String> {
         self.key.split('.').map(str::to_string).chain(self.entry.map(|i| i.to_string()))
     }
 }

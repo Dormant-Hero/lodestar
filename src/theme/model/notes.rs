@@ -292,7 +292,7 @@ pub struct UnreadKey<'a> {
 impl UnreadKey<'_> {
     /// The keys from the element's table down to the value (`tiles`, `selector_color`,
     /// `zzkey`; an entry of a list by its place).
-    pub fn steps(&self) -> Vec<String> {
+    pub(super) fn steps(&self) -> Vec<String> {
         self.at.iter().flat_map(At::steps).chain([self.key.to_string()]).collect()
     }
 }
