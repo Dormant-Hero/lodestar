@@ -110,6 +110,7 @@ impl App {
         }
         st.auto_art = crate::art_app::AutoArt::new(!scripted);
         st.igdb_backfill.enabled = !scripted;
+        st.ttb_backfill.enabled = !scripted;
         st.wiki_backfill.enabled = !scripted;
         st.title_backfill.enabled = !scripted;
         st.clip_backfill.enabled = !scripted;

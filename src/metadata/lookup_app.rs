@@ -70,6 +70,11 @@ impl AppState {
         if r.wiki_backfill {
             self.wikipedia_backfill_done(id);
         }
+        if r.meta.time_to_beat.is_none() {
+            // The lookup replaced the time to beat with none (IGDB had none, or its request
+            // failed): the background lookup may ask for it once more.
+            self.ttb_backfill.unmark(&self.db, id);
+        }
         self.rich_forget(id);
         if let Ok(Some(g)) = self.db.get(id) {
             self.library.update(id, |old| *old = g);

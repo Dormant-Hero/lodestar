@@ -13,8 +13,9 @@ pub enum DesktopView {
 }
 
 /// Sort order of game lists. The normal (not reversed, `descending = false`) direction is the
-/// useful one for each: A→Z for `Name`, `Source`, `InstallFolder` and `RomPath`, newest / most /
-/// biggest / best first for the others, `Completion` in its status order (see `Library::sort`).
+/// useful one for each: A→Z for `Name`, `Source`, `InstallFolder` and `RomPath`, shortest first
+/// for `TimeToBeat`, newest / most / biggest / best first for the others, `Completion` in its
+/// status order (see `Library::sort`).
 /// Games without the value (no size, no score …) stay at the end in both directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -39,11 +40,14 @@ pub enum SortBy {
     RomPath,
     /// Share of achievements unlocked (games without any last).
     Achievements,
+    /// How long the main story takes (`TimeToBeat::typical`), shortest first: what can I finish
+    /// this weekend. Games without one last.
+    TimeToBeat,
 }
 
 impl SortBy {
     /// In menu order.
-    pub const ALL: [SortBy; 14] = [
+    pub const ALL: [SortBy; 15] = [
         SortBy::Name,
         SortBy::LastPlayed,
         SortBy::Playtime,
@@ -54,6 +58,7 @@ impl SortBy {
         SortBy::UserScore,
         SortBy::Completion,
         SortBy::Achievements,
+        SortBy::TimeToBeat,
         SortBy::InstallSize,
         SortBy::Source,
         SortBy::InstallFolder,
@@ -75,6 +80,7 @@ impl SortBy {
             SortBy::InstallFolder => "Install folder",
             SortBy::RomPath => "ROM file",
             SortBy::Achievements => "Achievements",
+            SortBy::TimeToBeat => "Time to beat",
         }
     }
 }

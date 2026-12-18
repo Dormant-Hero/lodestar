@@ -80,16 +80,39 @@ pub(crate) enum Facet {
     Size,
     /// The user's score in stars ([`SCORES`]).
     Score,
+    /// How long the main story takes, in buckets ([`TIME_TO_BEAT`]); only games with a time.
+    TimeToBeat,
 }
 
 /// Number of [`Facet`]s.
-pub(crate) const N_FACETS: usize = 10;
+pub(crate) const N_FACETS: usize = 11;
 
 /// "Time played" values, in display order (see [`playtime_bucket`]).
 pub(crate) const PLAYTIME: [&str; 5] = ["Never", "Under 1 h", "1–10 h", "10–50 h", "50 h or more"];
 
 /// "Install size" values, in display order (see [`size_bucket`]).
 pub(crate) const SIZES: [&str; 5] = ["Under 1 GB", "1–10 GB", "10–50 GB", "50–100 GB", "100 GB or more"];
+
+/// "Time to beat" values, in display order (see [`time_to_beat_bucket`]). The edges follow how
+/// people pick a game by its length: an evening or a weekend (under 5 h: most indie and arcade
+/// games), a week or two of evenings (5–15 h: most action and adventure games), a month of
+/// evenings (15–40 h: bigger story games), and the long ones (40 h or more: big RPGs and open
+/// worlds).
+pub(crate) const TIME_TO_BEAT: [&str; 4] = ["Under 5 h", "5–15 h", "15–40 h", "40 h or more"];
+
+/// The [`TIME_TO_BEAT`] bucket of a game (None: no time to beat known).
+pub(crate) fn time_to_beat_bucket(g: &Game) -> Option<&'static str> {
+    const H: u32 = 3600;
+    let s = g.meta.time_to_beat.as_ref()?.typical()?;
+    Some(
+        TIME_TO_BEAT[match s {
+            s if s < 5 * H => 0,
+            s if s < 15 * H => 1,
+            s if s < 40 * H => 2,
+            _ => 3,
+        }],
+    )
+}
 
 /// "User score" values, in display order (see [`score_bucket`]).
 pub(crate) const SCORES: [&str; 6] = ["★★★★★", "★★★★", "★★★", "★★", "★", "Not rated"];
@@ -141,6 +164,7 @@ impl Facet {
         Facet::Feature,
         Facet::Completion,
         Facet::Playtime,
+        Facet::TimeToBeat,
         Facet::Score,
         Facet::Size,
         Facet::Developer,
@@ -170,6 +194,7 @@ impl Facet {
             Facet::Playtime => Some(&PLAYTIME),
             Facet::Size => Some(&SIZES),
             Facet::Score => Some(&SCORES),
+            Facet::TimeToBeat => Some(&TIME_TO_BEAT),
             _ => None,
         }
     }
@@ -187,6 +212,7 @@ impl Facet {
             Facet::Playtime => "Played",
             Facet::Size => "Size",
             Facet::Score => "Score",
+            Facet::TimeToBeat => "Time to beat",
         }
     }
 
@@ -202,6 +228,7 @@ impl Facet {
             Facet::Playtime => "PLAY TIME",
             Facet::Size => "INSTALL SIZE",
             Facet::Score => "USER SCORE",
+            Facet::TimeToBeat => "TIME TO BEAT",
         }
     }
 
@@ -217,6 +244,7 @@ impl Facet {
             Facet::Playtime => "playtime",
             Facet::Size => "size",
             Facet::Score => "score",
+            Facet::TimeToBeat => "time_to_beat",
         }
     }
 
@@ -262,6 +290,11 @@ impl Facet {
                 }
             }
             Facet::Score => f(score_bucket(g)),
+            Facet::TimeToBeat => {
+                if let Some(b) = time_to_beat_bucket(g) {
+                    f(b)
+                }
+            }
         }
     }
 
@@ -723,6 +756,44 @@ mod tests {
         assert_eq!(score_bucket(&g), "★★★");
         g.user_rating = Some(2); // the star rating wins
         assert_eq!(score_bucket(&g), "★★");
+    }
+
+    /// Time to beat: buckets of the main story (else the nearest time known); a library without
+    /// any time shows no section, and the filter keeps games in the bucket picked.
+    #[test]
+    fn time_to_beat_buckets_and_section() {
+        let h = 3600;
+        let with = |main: Option<u32>, extra: Option<u32>| {
+            let mut g = Game::blank("x");
+            g.meta.time_to_beat = Some(crate::model::TimeToBeat { main, extra, ..Default::default() });
+            g
+        };
+        assert_eq!(time_to_beat_bucket(&Game::blank("x")), None);
+        for (secs, want) in [
+            (h, "Under 5 h"),
+            (5 * h - 1, "Under 5 h"),
+            (5 * h, "5–15 h"),
+            (15 * h, "15–40 h"),
+            (40 * h, "40 h or more"),
+        ] {
+            assert_eq!(time_to_beat_bucket(&with(Some(secs), None)), Some(want), "{secs}");
+        }
+        assert_eq!(time_to_beat_bucket(&with(None, Some(20 * h))), Some("15–40 h"), "no main story");
+        let c = Counts::compute(&lib());
+        assert!(!c.shows(Facet::TimeToBeat), "no game has a time: no section");
+        let mut games = vec![game(1, &[], 0, None), game(2, &[], 0, None), game(3, &[], 0, None)];
+        games[0].meta.time_to_beat = with(Some(3 * h), None).meta.time_to_beat;
+        games[2].meta.time_to_beat = with(Some(60 * h), None).meta.time_to_beat;
+        let l = Library::new(games);
+        let c = Counts::compute(&l);
+        assert!(c.shows(Facet::TimeToBeat));
+        let shown: Vec<(String, usize)> =
+            c.facets[Facet::TimeToBeat.index()].iter().map(|(_, d, n)| (d.clone(), *n)).collect();
+        assert_eq!(shown, [("Under 5 h".into(), 1), ("40 h or more".into(), 1)]);
+        let short = ["under 5 h".to_string()];
+        assert!(Facet::TimeToBeat.matches(&l.games[0], &short));
+        assert!(!Facet::TimeToBeat.matches(&l.games[1], &short) && !Facet::TimeToBeat.matches(&l.games[2], &short));
+        assert_eq!(Facet::ALL.iter().filter(|f| f.key() == "time_to_beat").count(), 1);
     }
 
     #[test]

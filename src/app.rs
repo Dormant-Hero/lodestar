@@ -172,6 +172,8 @@ pub struct AppState {
     pub auto_art: crate::art_app::AutoArt,
     /// IGDB-only background lookups of games looked up before IGDB was set up.
     pub igdb_backfill: crate::metadata::backfill::Backfill<u64>,
+    /// IGDB time-to-beat lookups of games looked up before without one (`queue_time_to_beat`).
+    pub ttb_backfill: crate::metadata::backfill::Backfill<u64>,
     /// Wikipedia descriptions for games looked up before (metadata/wikipedia.rs).
     pub wiki_backfill: crate::metadata::backfill::Backfill<bool>,
     /// Exact-title matching switched on after games were looked up (`queue_title_backfill`).
@@ -345,6 +347,7 @@ impl AppState {
             videos: Default::default(),
             auto_art: Default::default(),
             igdb_backfill: crate::metadata::backfill::Backfill::new(crate::igdb::BACKFILL_KV, "IGDB"),
+            ttb_backfill: crate::metadata::backfill::Backfill::new(crate::igdb::TIME_TO_BEAT_KV, "IGDB time to beat"),
             wiki_backfill: crate::metadata::backfill::Backfill::new(
                 crate::metadata::wikipedia::BACKFILL_KV,
                 "Wikipedia",
@@ -795,6 +798,7 @@ impl AppState {
         self.art.set_config(&self.config.metadata);
         self.rich_prune();
         self.queue_igdb_backfill();
+        self.queue_time_to_beat();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
         self.store_clips_switched();
@@ -1298,7 +1302,16 @@ impl AppState {
                 continue;
             }
             match r.only {
-                Some(crate::metadata::OnlySource::Igdb) => self.igdb_backfill_done(r.id),
+                Some(crate::metadata::OnlySource::Igdb) => {
+                    self.igdb_backfill_done(r.id);
+                    self.time_to_beat_answered(&r);
+                }
+                Some(crate::metadata::OnlySource::IgdbTimeToBeat) => {
+                    self.time_to_beat_answered(&r);
+                    if r.meta.time_to_beat.is_none() {
+                        continue; // nothing learned: no DB write
+                    }
+                }
                 Some(crate::metadata::OnlySource::SteamTitle) => self.title_backfill_done(r.id),
                 Some(crate::metadata::OnlySource::Rich) => {
                     self.rich_answered(r.id, r.rich.as_deref());
@@ -1383,6 +1396,7 @@ impl AppState {
             }
         }
         self.queue_igdb_backfill();
+        self.queue_time_to_beat();
         self.queue_wikipedia_backfill();
         self.queue_title_backfill();
         // A clip that arrived after store clips were switched off goes now.
@@ -1415,6 +1429,37 @@ impl AppState {
         self.igdb_backfill.mark_done(&self.db, id);
     }
 
+    /// IGDB is set up: give every game looked up before that has no time to beat one quiet
+    /// IGDB lookup of only that (once per game and Twitch app; games never looked up get theirs
+    /// with their first lookup). Runs after `queue_igdb_backfill`, whose lookups bring the time
+    /// to beat along.
+    fn queue_time_to_beat(&mut self) {
+        let m = &self.config.metadata;
+        if !m.igdb_metadata {
+            return;
+        }
+        let Some((id, secret)) = m.igdb_credentials() else {
+            return;
+        };
+        if crate::igdb::is_rejected(id, secret) {
+            return;
+        }
+        let key = crate::igdb::cache_key(id, secret);
+        for g in self.ttb_backfill.games_to_ask(&self.db, key, &self.library.games, false) {
+            self.metadata.request_time_to_beat(g);
+        }
+    }
+
+    /// A background IGDB answer came: the game's time-to-beat lookups end when it settles them
+    /// (`time_to_beat_settled`).
+    fn time_to_beat_answered(&mut self, r: &crate::metadata::FetchResult) {
+        let m = &self.config.metadata;
+        let unusable = m.igdb_credentials().is_none_or(|(id, secret)| crate::igdb::is_rejected(id, secret));
+        if time_to_beat_settled(r.only, r.meta.time_to_beat.is_some(), unusable) {
+            self.ttb_backfill.mark_done(&self.db, r.id);
+        }
+    }
+
     fn expire_toasts(&mut self) {
         let now = Instant::now();
         self.toasts.retain(|t| t.until > now);
@@ -1422,6 +1467,15 @@ impl AppState {
             self.ctx.request_repaint_after(next.saturating_duration_since(now));
         }
     }
+}
+
+/// Does a background IGDB answer end a game's time-to-beat lookups (for this Twitch app)? Yes
+/// when a time came, or a time-to-beat-only lookup found none (IGDB has none for the game, or
+/// doesn't know it). Not when the time was missing from an IGDB metadata lookup (its request may
+/// have failed: the time-to-beat lookup asks once more), nor while the Twitch app is rejected or
+/// gone (nothing could be asked).
+pub(crate) fn time_to_beat_settled(only: Option<crate::metadata::OnlySource>, has_time: bool, unusable: bool) -> bool {
+    !unusable && (has_time || only == Some(crate::metadata::OnlySource::IgdbTimeToBeat))
 }
 
 #[cfg(test)]

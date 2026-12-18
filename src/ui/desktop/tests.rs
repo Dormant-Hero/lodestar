@@ -535,6 +535,7 @@ fn explorer_state_round_trips() {
     ui.facet_sel[Facet::Genre.index()] = vec!["rpg".into()];
     ui.facet_sel[Facet::Platform.index()] = vec!["linux".into()];
     ui.facet_sel[Facet::Feature.index()] = vec!["steam deck verified".into()];
+    ui.facet_sel[Facet::TimeToBeat.index()] = vec!["under 5 h".into()];
     ui.collapsed = vec!["tags".into()];
     let h = ui.explorer_hash();
     let json = serde_json::to_string(&ui.explorer_state()).unwrap();

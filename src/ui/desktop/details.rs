@@ -495,6 +495,7 @@ impl DesktopUi {
             if let Some(y) = g.meta.release_year {
                 quick_fact(ui, "Released", &y.to_string(), &pal);
             }
+            time_to_beat_fact(ui, g, &pal);
         });
     }
 
@@ -1251,6 +1252,28 @@ fn quick_fact(ui: &mut Ui, label: &str, value: &str, pal: &Pal) {
     quick_fact_icon(ui, label, value, None, pal);
 }
 
+/// Where a game's time to beat comes from: (short credit, the hover's words, the source's page).
+fn time_to_beat_source(g: &Game, t: &crate::model::TimeToBeat) -> (String, String, Option<String>) {
+    const WHAT: &str = "how long players took to finish it";
+    match t.source.as_deref() {
+        Some("IGDB") => ("IGDB".into(), format!("From IGDB: {WHAT}"), g.meta.igdb_url.clone()),
+        Some(name) => (name.to_string(), format!("From {name}: {WHAT}"), None),
+        None => ("add-on".into(), format!("From an add-on: {WHAT}"), None),
+    }
+}
+
+/// The quick fact of a game's time to beat (the main story, or the nearest time known), with
+/// every time and its source on hover. Nothing when it has none.
+fn time_to_beat_fact(ui: &mut Ui, g: &Game, pal: &Pal) {
+    let Some(t) = &g.meta.time_to_beat else { return };
+    let Some(main) = t.typical() else { return };
+    let r = ui.scope(|ui| quick_fact(ui, "Time to beat", &crate::model::format_time_to_beat(main), pal)).response;
+    let mut tip: Vec<String> =
+        t.rows().into_iter().map(|(l, s)| format!("{l}: {}", crate::model::format_time_to_beat(s))).collect();
+    tip.push(time_to_beat_source(g, t).1);
+    r.on_hover_text(tip.join("\n"));
+}
+
 /// A quick fact whose value may lead with a small picture (an add-on game's add-on icon).
 fn quick_fact_icon(ui: &mut Ui, label: &str, value: &str, icon: Option<std::path::PathBuf>, pal: &Pal) {
     ui.vertical(|ui| {
@@ -1286,7 +1309,7 @@ enum Val {
     /// clicking opens the source's page when there is one.
     Sourced {
         text: String,
-        source: &'static str,
+        source: String,
         from: String,
         url: Option<String>,
     },
@@ -1405,7 +1428,15 @@ fn stats_grid(ui: &mut Ui, g: &Game, pal: &Pal, id: &str, acts: &mut Vec<Action>
             } else {
                 ("IGDB", format!("From IGDB: {what}"), g.meta.igdb_url.clone())
             };
-            rows.push((label, Val::Sourced { text: format!("{s} / 100"), source, from, url }));
+            rows.push((label, Val::Sourced { text: format!("{s} / 100"), source: source.into(), from, url }));
+        }
+    }
+    // How long it takes to finish, with where the times come from (IGDB or an add-on).
+    if let Some(t) = &g.meta.time_to_beat {
+        let (source, from, url) = time_to_beat_source(g, t);
+        for (label, secs) in t.rows() {
+            let text = crate::model::format_time_to_beat(secs);
+            rows.push((label, Val::Sourced { text, source: source.clone(), from: from.clone(), url: url.clone() }));
         }
     }
     if !g.tags.is_empty() {
