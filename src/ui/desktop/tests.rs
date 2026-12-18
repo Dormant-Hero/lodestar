@@ -2648,8 +2648,7 @@ fn run_keys(ui: &mut DesktopUi, st: &mut AppState, keys: &str) {
     static ONE_RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _run = ONE_RUN.lock().unwrap_or_else(|e| e.into_inner());
     st.no_launch = true;
-    ui.debug_keys = keys.split(',').map(str::to_string).collect();
-    ui.targets.on = true;
+    ui.script_keys(keys);
     for _ in 0..40 {
         let events = take_debug_pointer(st.ctx()).unwrap_or_default();
         frame_of(ui, st, egui::RawInput { events, ..window(1480.0) });

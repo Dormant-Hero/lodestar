@@ -177,14 +177,20 @@ impl DesktopUi {
         }
         self.debug_bulk_cancel = std::env::var("LODESTAR_DESKTOP_BULK_CANCEL_AT").ok().and_then(|v| v.parse().ok());
         if let Ok(keys) = std::env::var("LODESTAR_DESKTOP_KEYS") {
-            self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
-            self.targets.on = true;
+            self.script_keys(&keys);
         }
         self.debug_scan_hold = std::env::var("LODESTAR_DESKTOP_SCAN").is_ok_and(|v| v == "hold");
         if let Some(path) = std::env::var_os("LODESTAR_DESKTOP_HOMES").filter(|p| !p.is_empty()) {
             self.debug_homes = Some((path.into(), String::new()));
             self.targets.on = true;
         }
+    }
+
+    /// Queue the comma-separated `LODESTAR_DESKTOP_KEYS` and record where things are drawn,
+    /// so that keys can name them.
+    pub(super) fn script_keys(&mut self, keys: &str) {
+        self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
+        self.targets.on = true;
     }
 
     /// `LODESTAR_DESKTOP_HOMES=<file>` in a scripted run: where this frame drew the top bar's
