@@ -269,6 +269,8 @@ pub struct DesktopUi {
     debug_scan_hold: bool,
     /// Where the top bar's items and the games were drawn, for the screenshot keys.
     targets: targets::Targets,
+    /// Testing hook (`LODESTAR_DESKTOP_HOMES=<file>`): the file, and what was last written to it.
+    debug_homes: Option<(std::path::PathBuf, String)>,
     frame: u64,
     /// Screen size (points) and zoom of the previous frame: when they change (window resized,
     /// UI scale applied after the first frame), the selection is scrolled back into view.
@@ -357,6 +359,7 @@ impl Default for DesktopUi {
             debug_open_now: false,
             debug_scan_hold: false,
             targets: Default::default(),
+            debug_homes: None,
             frame: 0,
             saved_selected: None,
             sel_changed: None,
@@ -466,6 +469,7 @@ impl DesktopUi {
         self.video_batch_done(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);
+        self.write_homes(st);
 
         self.dialogs(&ctx, st);
         emulation_ui::allow_prompt(&ctx, st, &self.pal);

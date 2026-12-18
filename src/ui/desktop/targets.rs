@@ -1,8 +1,9 @@
 //! Where the top bar's items, the view buttons and the shown games were drawn, for the
-//! screenshot keys `click:slot:<name>`, `click:action:<action>` and `hover:item:<n>`. Recorded
-//! only while a hook asks for it (`LODESTAR_DESKTOP_KEYS`).
+//! screenshot keys `click:slot:<name>`, `click:action:<action>` and `hover:item:<n>`, and for
+//! the file `LODESTAR_DESKTOP_HOMES` names. Recorded only while one of those hooks is set.
 
 use egui::{Pos2, Rect};
+use serde_json::{Value, json};
 
 /// Something drawn that a screenshot key can point at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +41,20 @@ impl Targets {
     /// The centre of where `target` was drawn in the last frame.
     pub fn centre(&self, target: Target<'_>) -> Option<Pos2> {
         self.last.iter().find(|(t, _)| *t == target).map(|(_, r)| r.center())
+    }
+
+    /// Where this frame drew the top bar's features and actions, as JSON:
+    /// `{"features":[{"name","home","rect":[x0,y0,x1,y1]}],"actions":[…]}`. Their home is
+    /// `topbar`, the native top bar.
+    pub fn homes_json(&self) -> String {
+        let list = |name_of: fn(Target<'static>) -> Option<&'static str>| -> Vec<Value> {
+            let entry =
+                |name, r: &Rect| json!({"name": name, "home": "topbar", "rect": [r.min.x, r.min.y, r.max.x, r.max.y]});
+            self.this.iter().filter_map(|(t, r)| name_of(*t).map(|name| entry(name, r))).collect()
+        };
+        let features = list(|t| if let Target::Feature(name) = t { Some(name) } else { None });
+        let actions = list(|t| if let Target::Action(name) = t { Some(name) } else { None });
+        json!({"features": features, "actions": actions}).to_string()
     }
 }
 

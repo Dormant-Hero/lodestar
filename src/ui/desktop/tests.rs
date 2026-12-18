@@ -2605,3 +2605,62 @@ fn the_bar_and_the_games_are_recorded_for_the_keys() {
     let name = leftmost(&shown, "Alpha");
     assert!(first.contains_rect(name), "{first:?} holds {name:?}");
 }
+
+/// `LODESTAR_DESKTOP_HOMES` in a scripted run: every feature of the default bar once, at home
+/// on the top bar, and the view buttons' actions. The file is written again only when they
+/// changed.
+#[test]
+fn the_homes_file_names_each_feature_once_and_follows_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("homes.json");
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    frame_1480(&mut ui, &mut st);
+    ui.targets.on = true;
+    ui.debug_homes = Some((file.clone(), String::new()));
+    frame_1480(&mut ui, &mut st);
+    assert!(!file.exists(), "only in a scripted run");
+    st.no_launch = true;
+    for _ in 0..4 {
+        frame_1480(&mut ui, &mut st);
+    }
+    let read = || -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
+    let names = |homes: &serde_json::Value, list: &str| -> Vec<String> {
+        let entries = homes[list].as_array().expect("a list");
+        for e in entries {
+            assert_eq!(e["home"], "topbar", "{e}");
+            let r: Vec<f64> = e["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+            assert!(r.len() == 4 && r[2] > r[0] && r[3] > r[1], "{e}");
+        }
+        let mut names: Vec<String> = entries.iter().map(|e| e["name"].as_str().unwrap().to_owned()).collect();
+        names.sort();
+        names
+    };
+    let homes = read();
+    assert_eq!(
+        names(&homes, "features"),
+        [
+            "explorer_toggle",
+            "group",
+            "menu",
+            "name",
+            "panel_toggle",
+            "random",
+            "reverse",
+            "search",
+            "show",
+            "sort",
+            "views",
+            "zoom"
+        ]
+    );
+    assert_eq!(names(&homes, "actions"), ["view:details", "view:grid", "view:list"]);
+    std::fs::remove_file(&file).unwrap();
+    frame_1480(&mut ui, &mut st);
+    assert!(!file.exists(), "nothing changed: not written again");
+    // The List view has no cover size.
+    st.config.desktop.view = crate::config::DesktopView::List;
+    frame_1480(&mut ui, &mut st);
+    assert!(!names(&read(), "features").contains(&"zoom".to_string()));
+}

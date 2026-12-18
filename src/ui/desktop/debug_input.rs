@@ -181,6 +181,26 @@ impl DesktopUi {
             self.targets.on = true;
         }
         self.debug_scan_hold = std::env::var("LODESTAR_DESKTOP_SCAN").is_ok_and(|v| v == "hold");
+        if let Some(path) = std::env::var_os("LODESTAR_DESKTOP_HOMES").filter(|p| !p.is_empty()) {
+            self.debug_homes = Some((path.into(), String::new()));
+            self.targets.on = true;
+        }
+    }
+
+    /// `LODESTAR_DESKTOP_HOMES=<file>` in a scripted run: where this frame drew the top bar's
+    /// features and actions, written whenever it changed.
+    pub(super) fn write_homes(&mut self, st: &AppState) {
+        let Some((path, written)) = &mut self.debug_homes else { return };
+        if !st.no_launch {
+            return;
+        }
+        let homes = self.targets.homes_json();
+        if *written != homes {
+            if let Err(e) = std::fs::write(&*path, &homes) {
+                log::warn!("could not write {}: {e}", path.display());
+            }
+            *written = homes;
+        }
     }
 
     /// `LODESTAR_DESKTOP_SCAN=hold` in a scripted run: a scan shows as running (no scan is
