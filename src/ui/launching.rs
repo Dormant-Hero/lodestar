@@ -197,6 +197,12 @@ pub(crate) fn is_paused(st: &AppState, id: GameId) -> bool {
     }
 }
 
+/// Paused games other than `id` (with "Allow several", or a game picked up while another was
+/// paused): the UIs offer to resume each, as the menu and the status bar act on `id`.
+pub(crate) fn paused_others(st: &AppState, id: GameId) -> Vec<GameId> {
+    st.launcher.active_games().iter().copied().filter(|&g| g != id && st.launcher.is_paused(g)).collect()
+}
+
 /// How long `id` has been paused this session in all: its session time leaves that out.
 pub(crate) fn paused_for(st: &AppState, id: GameId) -> std::time::Duration {
     st.launcher.paused_for(id)

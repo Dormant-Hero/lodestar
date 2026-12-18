@@ -120,6 +120,22 @@ impl DesktopUi {
                         let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                         ui.painter().circle_filled(r.center(), 4.0, dot);
                     }
+                    // Another game left paused (the bar shows only the newest): resume it here.
+                    for other in crate::ui::launching::paused_others(st, id) {
+                        let name = crate::ui::game_name(st, other);
+                        let short: String = if name.chars().count() > 24 {
+                            name.chars().take(23).chain(['…']).collect()
+                        } else {
+                            name.clone()
+                        };
+                        if ui
+                            .add(egui::Button::new(RichText::new(format!("Resume {short}")).size(12.0)).small())
+                            .on_hover_text(format!("{name} is paused. It continues where it stopped."))
+                            .clicked()
+                        {
+                            self.push(Action::Pause(other, false));
+                        }
+                    }
                     ui.add_space(8.0);
                 }
                 let pads = st.input.gamepads();

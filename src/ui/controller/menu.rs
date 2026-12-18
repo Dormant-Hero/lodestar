@@ -164,6 +164,8 @@ pub enum Act {
     Resume,
     /// Pause game (offered once turned on in Settings).
     PauseGame(GameId),
+    /// Continue another paused game (one that isn't the menu's game), staying in the menu.
+    ResumeOther(GameId),
     Screenshot,
     /// ← / → change it, A mutes / unmutes.
     Volume,

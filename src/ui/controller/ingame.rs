@@ -287,6 +287,13 @@ impl ControllerUi {
                 settings::PAUSE_GAME_WARNING
             )));
         }
+        // Another game left paused (it never shows here otherwise): resume it from here.
+        for other in crate::ui::launching::paused_others(st, id) {
+            v.push(
+                Item::action(format!("Resume {}", crate::ui::game_name(st, other)), Act::ResumeOther(other))
+                    .with_help("This game is paused. It continues in the background; you stay here."),
+            );
+        }
         if self.sys.shot.flatten().is_some() {
             v.push(Item::action("Take a screenshot", Act::Screenshot));
         }
@@ -471,6 +478,10 @@ impl ControllerUi {
             Act::RecordComboAgain => self.record_combo_again(st, now),
             Act::Resume => self.resume(st),
             Act::PauseGame(id) => self.pause_game(st, id),
+            Act::ResumeOther(id) => {
+                self.continue_game(st, id);
+                self.refresh_ingame(st);
+            }
             Act::Screenshot => self.screenshot(st),
             Act::Volume => {
                 let op = match dir {
@@ -1209,6 +1220,37 @@ mod tests {
         ui.sys_nav(&mut st, Nav::Accept, 1.1);
         assert!(!crate::ui::launching::is_paused(&st, id));
         crate::ui::launching::stop(&mut st, id);
+    }
+
+    /// Another game left paused while a newer one runs ("Allow several", or a game picked up):
+    /// the menu acts on the newer one, and offers to resume the paused one.
+    #[test]
+    fn a_game_left_paused_behind_another_keeps_its_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        for name in ["Paused One", "Newer One"] {
+            st.add_manual_game(
+                name,
+                LaunchSpec::Command { program: "/bin/true".into(), args: vec![], cwd: None, env: vec![] },
+                Art::default(),
+            );
+        }
+        let (a, b) = (st.library.games[0].id, st.library.games[1].id);
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        st.config.controller.menu_button_asked = true;
+        st.config.controller.pause_game = true;
+        st.launcher.pretend_paused(a);
+        st.launcher.pretend_running(b);
+        let mut ui = ControllerUi::new();
+        ui.open_ingame(&mut st, b, 0.0);
+        let name_a = crate::ui::game_name(&st, a);
+        let items = &ui.sys.menus[0].items;
+        let row = items.iter().find(|i| i.act == Some(Act::ResumeOther(a))).expect("a Resume for the paused game");
+        assert_eq!(row.label, format!("Resume {name_a}"));
+        assert!(!items.iter().any(|i| i.act == Some(Act::ResumeOther(b))));
+        assert_eq!(crate::ui::launching::paused_others(&st, b), vec![a]);
+        assert!(crate::ui::launching::paused_others(&st, a).is_empty(), "b isn't paused");
     }
 
     #[test]

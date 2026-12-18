@@ -355,6 +355,7 @@ impl ControllerUi {
             // combo.rs).
             Act::Resume
             | Act::PauseGame(_)
+            | Act::ResumeOther(_)
             | Act::Screenshot
             | Act::Volume
             | Act::Library

@@ -620,6 +620,14 @@ impl Launcher {
         self.active.push(id);
     }
 
+    /// Tests: `id` counts as running and paused, with nothing started or signalled.
+    #[cfg(test)]
+    pub fn pretend_paused(&mut self, id: GameId) {
+        self.active.push(id);
+        self.started.push(id);
+        self.pauses.entry(id).or_default().pause(Instant::now());
+    }
+
     /// Log file (stdout/stderr) of the last launch of `id` this session.
     #[cfg(test)]
     pub fn last_log(&self, id: GameId) -> Option<&Path> {
