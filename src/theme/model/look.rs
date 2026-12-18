@@ -618,7 +618,7 @@ pub struct DesktopStyle {
 fn is_default_frame(f: &DesktopFrame) -> bool {
     *f == DesktopFrame::default()
 }
-super::lenient_section!(DesktopStyle, "views" => |s: &mut DesktopStyle, v| s.views.read(v));
+super::lenient_section!(DesktopStyle, ["views"] => |s: &mut DesktopStyle, _, v| s.views.read(v));
 
 impl Default for DesktopStyle {
     fn default() -> Self {

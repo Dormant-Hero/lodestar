@@ -200,25 +200,25 @@ pub(super) fn read_with<T>(
     Ok(out)
 }
 
-/// `read_section` for a section whose `key` holds tables that are read leniently themselves
-/// (see `isolate`): the rest is read first, then `key` once, by `set`, which hands the value
-/// back with the reason when it has the wrong shape.
+/// `read_section` for a section whose `keys` hold tables that are read leniently themselves
+/// (see `isolate`): the rest is read first, then each of `keys` once, by `set`, which hands the
+/// value back with the reason when it can't be read.
 pub(super) fn read_apart<T>(
     v: Value,
     strict: impl Fn(Value) -> Result<T, toml::de::Error>,
     unread: impl Fn(&mut T) -> &mut Unread,
-    key: &str,
-    set: impl FnOnce(&mut T, Value) -> Result<(), (Value, String)>,
+    keys: &[&str],
+    mut set: impl FnMut(&mut T, &str, Value) -> Result<(), (Value, String)>,
 ) -> Result<T, String> {
     let Value::Table(mut t) = v else {
         return Err(format!("expected a table, found {}", v.type_str()));
     };
-    let apart = t.remove(key);
+    let apart: Vec<(&str, Value)> = keys.iter().filter_map(|&k| t.remove(k).map(|v| (k, v))).collect();
     let mut out = read_section(Value::Table(t), strict, &unread)?;
-    if let Some(v) = apart
-        && let Err((raw, why)) = set(&mut out, v)
-    {
-        unread(&mut out).insert(key.to_string(), raw, why);
+    for (key, v) in apart {
+        if let Err((raw, why)) = set(&mut out, key, v) {
+            unread(&mut out).insert(key.to_string(), raw, why);
+        }
     }
     Ok(out)
 }
@@ -275,8 +275,8 @@ pub(super) fn read_map<V: serde::de::DeserializeOwned>(
 
 /// Implements `Serialize` and `Deserialize` for a section type whose serde derive is
 /// `#[serde(remote = "Self")]` and which has an `unread: Unread` field: reading is lenient
-/// (`read_section`), writing puts the unread values back. `lenient_section!(T, "key" => set)`
-/// reads `key` apart from the rest (`read_apart`), and `lenient_section!(T, fixed ["key"])`
+/// (`read_section`), writing puts the unread values back. `lenient_section!(T, ["key"] => set)`
+/// reads those keys apart from the rest (`read_apart`), and `lenient_section!(T, fixed ["key"])`
 /// with the keys it can't be read without (`read_with`).
 macro_rules! lenient_section {
     ($t:ty) => {
@@ -292,11 +292,11 @@ macro_rules! lenient_section {
         }
         $crate::theme::model::lenient::lenient_section!(@write $t);
     };
-    ($t:ty, $key:literal => $set:expr) => {
+    ($t:ty, [$($key:literal),*] => $set:expr) => {
         impl<'de> serde::Deserialize<'de> for $t {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 let v = <toml::Value as serde::Deserialize>::deserialize(d)?;
-                $crate::theme::model::lenient::read_apart(v, |v| <$t>::deserialize(v), |s| &mut s.unread, $key, $set)
+                $crate::theme::model::lenient::read_apart(v, |v| <$t>::deserialize(v), |s| &mut s.unread, &[$($key),*], $set)
                     .map_err(serde::de::Error::custom)
             }
         }
