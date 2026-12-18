@@ -544,7 +544,7 @@ fn look(keys: &BoxKeys, k: f32) -> Look {
         order: _,
         modal: _,
     } = keys;
-    let mut shadow = shadow.clone();
+    let mut shadow = shadow.as_deref().cloned();
     points::shadow_lengths(shadow.as_mut(), k);
     // A gradient's stops, angle and centre are fractions of the box.
     let background = background.clone();

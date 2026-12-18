@@ -9,9 +9,9 @@ fn element_sizes_stay_small() {
     for (name, size, most) in [
         ("Unread", size_of::<Unread>(), 8),
         ("Own", size_of::<Own>(), 8),
-        ("TextStyle", size_of::<TextStyle>(), 248),
+        ("TextStyle", size_of::<TextStyle>(), 144),
         ("Common", size_of::<Common>(), 992),
-        ("Element", size_of::<Element>(), 1_664),
+        ("Element", size_of::<Element>(), 1_456),
     ] {
         assert!(size <= most, "{name} is {size} bytes, more than {most}: box a value that is usually unset");
     }

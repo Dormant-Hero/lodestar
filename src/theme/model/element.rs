@@ -44,7 +44,7 @@ pub enum Element {
         fallback_style: Option<TextStyle>,
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shadow: Option<Shadow>,
+        shadow: Option<Box<Shadow>>,
         /// Seconds the picture shows before the video starts, each time the video's game is
         /// selected (0 = at once).
         #[serde(default, skip_serializing_if = "is_zero")]
@@ -93,7 +93,7 @@ pub enum Element {
         track: Option<Ref<Color>>,
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shadow: Option<Shadow>,
+        shadow: Option<Box<Shadow>>,
     },
     /// Scrolling strip of items (collections or games). Focusable.
     Carousel {
@@ -414,7 +414,7 @@ pub enum Element {
         max_width: Ref<f32>,
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shadow: Option<Shadow>,
+        shadow: Option<Box<Shadow>>,
     },
     /// Controller button hints for the current screen ("A Launch  B Back  X Favourite …").
     HelpBar {

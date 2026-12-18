@@ -413,7 +413,10 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 Kind::Title => (
                     title_text,
                     TextStyle {
-                        shadow: Some(Shadow { color: Some(Ref::new(Color([0, 0, 0, 128]))), ..Default::default() }),
+                        shadow: Some(Box::new(Shadow {
+                            color: Some(Ref::new(Color([0, 0, 0, 128]))),
+                            ..Default::default()
+                        })),
                         ..style(Some("title"), 0.06, pal.text)
                     },
                     [0.05, 0.12],

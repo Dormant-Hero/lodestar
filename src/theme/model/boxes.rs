@@ -120,7 +120,7 @@ pub struct BoxKeys {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_width: Option<Sides>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub shadow: Option<Shadow>,
+    pub shadow: Option<Box<Shadow>>,
     /// Children are cut at the box's edge.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub clip: bool,
