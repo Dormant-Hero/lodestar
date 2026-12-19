@@ -57,13 +57,17 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
             d.start.reading = true;
         }
     }
-    // Each theme read gives its card its colours, and its live picture the first time.
+    // Each theme read gives its card its colours, and its live picture the first time. A read
+    // dropped before it landed (controller mode's theme menu reads its own) is asked again.
     for u in user_themes(st) {
         if let Some(t) = st.take_look(&u.key) {
             d.start.user_palettes.insert(u.key, t.file.palette.clone());
             if let Some(dir) = &u.dir {
                 d.start.thumbs.ensure(&dir.display().to_string(), || Some((t.file.clone(), t.folder().cloned())));
             }
+        } else if !d.start.user_palettes.contains_key(&u.key) && !st.looking(&u.key) {
+            st.request_look(&u.key);
+            d.start.reading = true;
         }
     }
     ui.horizontal(|ui| {

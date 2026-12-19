@@ -1754,3 +1754,30 @@ fn leaving_the_start_page_drops_the_themes_it_still_reads() {
         assert!(st.take_look("a").is_none() && st.take_look("b").is_none());
     }
 }
+
+/// A read the start page asked for and that was dropped before it landed (controller mode's
+/// theme menu reads its own) is asked again, so every card fills in.
+#[test]
+fn the_start_page_asks_again_for_a_theme_whose_read_was_dropped() {
+    let dir = themes_dir();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    crate::test_support::write_file(
+        &st.paths.themes_dir().join("a/theme.toml"),
+        "[theme]\nname = \"a\"\n[palette]\naccent = \"#111111\"\n",
+    );
+    let held = st.hold_theme_loads();
+    let mut d = super::CreatorDlg::new();
+    start_frame(&mut st, &mut d);
+    assert_eq!(held.started(), "a");
+    st.cancel_looks();
+    held.release();
+    st.settle_theme_loads();
+    start_frame(&mut st, &mut d);
+    assert_eq!(held.started(), "a", "asked again");
+    held.release();
+    st.settle_theme_loads();
+    start_frame(&mut st, &mut d);
+    assert_eq!(d.start.user_palette("a").accent.to_hex(), "#111111");
+    start_frame(&mut st, &mut d);
+    assert!(held.none_started(), "asked once more, not every frame");
+}
