@@ -664,7 +664,8 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     if let Some(entry) = manifest.and_then(|m| m.find(g.steam_appid, g.gog_id, &names)) {
         out.patterns = patterns(entry, g, env, l.prefix.as_deref()).0;
     }
-    out.dirs.extend(l.prefix);
+    // A prefix the game shares with others holds their saves too: only the folders found there.
+    out.dirs.extend(l.prefix.filter(|_| l.prefix_own));
     // Its Steam Cloud folders, also once emptied (a restore is wanted most then).
     out.dirs.extend(steam_cloud_dirs(g, env));
     // An install folder that is a whole library or home isn't the game's own.
@@ -1301,8 +1302,14 @@ mod tests {
         assert_eq!(super::super::report::Why::of(&l, &game("3", "x"), false), super::super::report::Why::SharedPrefix);
         let l = locate(&game("4", "Made-up Four"), &h.env, Some(&m));
         assert_eq!((l.guessed, roots(&l)), (true, vec![own.join("drive_c/users/player/AppData/Local/MadeUpFour")]));
-        // A restore may write to the found folders again.
-        assert!(places(&game("1", "Made-up Quest"), &h.env, Some(&m)).hold(&repack.join("Save")));
+        // A restore may write to the found folders again; in a shared prefix never to another
+        // game's, in a prefix of its own anywhere.
+        let p = places(&game("1", "Made-up Quest"), &h.env, Some(&m));
+        assert!(p.hold(&repack.join("Save")) && p.hold(&su.join("AppData/Roaming/MadeUp")));
+        assert!(!p.hold(&su.join("AppData/Roaming/MadeUpTwo")) && !p.hold(&su.join("AppData/Roaming/Other")));
+        assert!(
+            places(&game("4", "Made-up Four"), &h.env, Some(&m)).hold(&own.join("drive_c/users/player/Saved Games/X"))
+        );
     }
 
     /// A file of the player's own may go back once it is gone, and alone; a file of theirs in a
