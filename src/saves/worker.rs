@@ -345,11 +345,13 @@ fn do_job(
         }
         Job::Totals => send(Done::Totals(totals(&ctx.folder))),
         Job::CloudCounts { games } => {
-            let env = ctx.env();
+            let mut env = ctx.env();
+            env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
             send(Done::CloudCounts(cloud_counts(&games, &env, the_list(ctx, list))));
         }
         Job::Look { game } => {
-            let env = ctx.env();
+            let mut env = ctx.env();
+            env.read_steam_cloud(game.steam_appid);
             let have_list = the_list(ctx, list).is_some();
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, have_list);
             send(Done::Looked { id: game.id, view });
@@ -363,7 +365,8 @@ fn do_job(
             if kind == Kind::AfterPlay {
                 std::thread::sleep(AFTER_PLAY_WAIT);
             }
-            let env = ctx.env();
+            let mut env = ctx.env();
+            env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
             let total = games.len();
             let mut results = vec![];
             let mut made = vec![];

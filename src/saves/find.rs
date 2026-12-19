@@ -343,9 +343,97 @@ pub struct Env {
     /// Epic's own launcher's data folders (`com.epicgames.eglv2`): its games' prefixes are in
     /// `compat/compatdata/<app>/pfx`. Only those folders are looked at, no file of it is read.
     pub epic: Vec<PathBuf>,
+    /// Steam games' Auto-Cloud rules, by app id ([`Env::read_steam_cloud`]); a game not in it, or
+    /// with none: its cloud mark is taken for every file beside it.
+    pub steam_cloud: std::collections::HashMap<u64, Vec<CloudRule>>,
+}
+
+/// One of a Steam game's Auto-Cloud rules (`ufs/savefiles` in Steam's app info): Steam Cloud keeps
+/// the files matching `pattern` in a folder whose path ends in `path` (and in its folders when
+/// `recursive`). `path` is lowercase, Steam's `{…}` names (the player's Steam ID) made `*`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CloudRule {
+    pub path: Vec<String>,
+    pub pattern: String,
+    pub recursive: bool,
+}
+
+impl CloudRule {
+    /// A game's rules from its app info entry.
+    pub fn of_app(v: &crate::scan::vdf::Vdf) -> Vec<CloudRule> {
+        let app = v.get("appinfo").unwrap_or(v);
+        let Some(rules) = app.path(&["ufs", "savefiles"]) else { return vec![] };
+        rules
+            .entries()
+            .iter()
+            .map(|(_, r)| {
+                let mut path = vec![];
+                for part in r.get_str("path").unwrap_or_default().split(['/', '\\']) {
+                    let part = part.trim();
+                    if part.is_empty() || part == "." {
+                        continue;
+                    }
+                    // `{64BitSteamID}`, `{Steam3AccountID}`: any.
+                    let mut out = String::new();
+                    let mut rest = part;
+                    while let Some(i) = rest.find('{') {
+                        out.push_str(&rest[..i]);
+                        match rest[i..].find('}') {
+                            Some(j) => {
+                                out.push('*');
+                                rest = &rest[i + j + 1..];
+                            }
+                            None => {
+                                out.push_str(&rest[i..]);
+                                rest = "";
+                            }
+                        }
+                    }
+                    out.push_str(rest);
+                    path.push(out.to_lowercase());
+                }
+                let pattern = r.get_str("pattern").map(str::trim).filter(|p| !p.is_empty()).unwrap_or("*");
+                CloudRule { path, pattern: pattern.to_string(), recursive: r.get_str("recursive") == Some("1") }
+            })
+            .collect()
+    }
+
+    /// The rule is for this folder: its path is the end of the folder's (a rule for a store's
+    /// root folder, with no path of its own, is for no folder here).
+    fn for_folder(&self, d: &Path) -> bool {
+        let parts: Vec<String> = d.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+        !self.path.is_empty()
+            && parts.len() >= self.path.len()
+            && parts[parts.len() - self.path.len()..].iter().zip(&self.path).all(|(n, p)| walk::glob_match(p, n, true))
+    }
+
+    /// The file at `rel` in the rule's folder is one Steam Cloud keeps.
+    fn keeps(&self, rel: &Path) -> bool {
+        let name = rel.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        (self.recursive || rel.components().count() == 1) && walk::glob_match(&self.pattern, &name, true)
+    }
 }
 
 impl Env {
+    /// Read the Auto-Cloud rules of these Steam games from Steam's app info (app details only: no
+    /// account's), once for all, so a game's cloud mark is judged per file.
+    pub fn read_steam_cloud(&mut self, ids: impl IntoIterator<Item = u64>) {
+        let wanted: std::collections::HashSet<u32> = ids
+            .into_iter()
+            .filter(|id| !self.steam_cloud.contains_key(id))
+            .filter_map(|id| u32::try_from(id).ok())
+            .collect();
+        for root in &self.steam_roots {
+            let Ok(apps) = crate::scan::steam::appinfo::read_entries_root(root, &wanted) else { continue };
+            for (id, v) in apps {
+                let rules = CloudRule::of_app(&v);
+                if !rules.is_empty() {
+                    self.steam_cloud.entry(u64::from(id)).or_insert(rules);
+                }
+            }
+        }
+    }
+
     pub fn detect(home: &Path, steam_roots: Vec<PathBuf>, never: Vec<PathBuf>) -> Env {
         // XDG_DATA_HOME and XDG_CONFIG_HOME are the home folder's: a test's own home uses its own.
         let real_home = std::env::var_os("HOME").is_some_and(|h| Path::new(&h) == home);
@@ -382,6 +470,7 @@ impl Env {
             user: std::env::var("USER").unwrap_or_default(),
             epic: vec![home.join(".local/share").join(crate::scan::epic_launcher::DATA_FOLDER)],
             never,
+            steam_cloud: Default::default(),
         }
     }
 }
@@ -525,14 +614,24 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
                     || fs.contains(&name)
             })
         };
+        // Where Steam's app info has the game's Auto-Cloud rules, a marked folder's files are kept
+        // only as its rules say (a pattern; its folders only when recursive). A folder no rule is
+        // for (or a game with no rules read): every file beside its mark.
+        let rules = g.steam_appid.and_then(|id| env.steam_cloud.get(&id)).map(Vec::as_slice).unwrap_or_default();
+        let kept = |a: &Path, file: &Path| {
+            let rel = file.strip_prefix(a).unwrap_or(file);
+            let mut mine = rules.iter().filter(|r| r.for_folder(a)).peekable();
+            // The mark itself is Steam's.
+            mine.peek().is_none() || rel == Path::new("steam_autocloud.vdf") || mine.any(|r| r.keeps(rel))
+        };
         let synced = |r: &Path, fs: &std::collections::BTreeSet<PathBuf>, f: &Path| {
             let file = r.join(f);
             remotes.iter().any(|d| file.starts_with(d))
-                || file
-                    .ancestors()
-                    .skip(1)
-                    .take_while(|a| a.starts_with(r))
-                    .any(|a| vdf_in(a) && (a != r || f.components().count() > 1 || own_place(r) || all_ours(r, fs)))
+                || file.ancestors().skip(1).take_while(|a| a.starts_with(r)).any(|a| {
+                    vdf_in(a)
+                        && (a != r || f.components().count() > 1 || own_place(r) || all_ours(r, fs))
+                        && kept(a, &file)
+                })
         };
         let judged: Vec<bool> = out
             .found
@@ -2705,6 +2804,106 @@ mod tests {
         assert_eq!(heroic_folder("/home/x", None), Some(PathBuf::from("/home/x")));
         assert_eq!(heroic_folder("x", Some(pfx)), None);
         assert_eq!(heroic_folder("C:/x", None), None);
+    }
+
+    /// Steam Cloud keeps only the files its Auto-Cloud rules name (Kingdom Rush keeps its
+    /// slot*.lua there, not its other .lua files beside them): with the rules read, the cloud mark
+    /// is judged per file.
+    #[test]
+    fn steam_auto_cloud_rules_judge_each_file() {
+        let h = home();
+        let user = h.lib.join("steamapps/compatdata/4242/pfx/drive_c/users/steamuser");
+        let saves = user.join("AppData/Roaming/kingdom_rush");
+        for f in ["slot_1.lua", "global.lua", "steam_autocloud.vdf"] {
+            touch(&saves.join(f));
+        }
+        let m = Manifest::new(Data {
+            games: vec![Entry { steam_cloud: true, ..entry(&[("<winAppData>/kingdom_rush", Some("windows"))]) }],
+            aliases: vec![],
+        });
+        let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
+        let rule = |path: &str, pattern: &str, recursive: bool| CloudRule {
+            path: path.split('/').filter(|p| !p.is_empty()).map(str::to_lowercase).collect(),
+            pattern: pattern.into(),
+            recursive,
+        };
+        let with = |rules: Vec<CloudRule>| {
+            let mut env = h.env.clone();
+            env.steam_cloud.insert(4242, rules);
+            let l = locate(&g, &env, Some(&m));
+            (l.cloud, l.cloud_unsynced, l.cloud_partly)
+        };
+        // No rules read: the mark keeps every file.
+        assert_eq!(with(vec![]), (Some("steam"), None, None));
+        // Only slot*.lua: global.lua is in no cloud, so the game is backed up.
+        assert_eq!(with(vec![rule("kingdom_rush", "slot*.lua", false)]), (None, Some("steam"), Some("steam")));
+        assert_eq!(with(vec![rule("Kingdom_Rush", "*.lua", false)]), (Some("steam"), None, None));
+        // A rule for another folder: the mark there is judged as before.
+        assert_eq!(with(vec![rule("other", "slot*.lua", false)]), (Some("steam"), None, None));
+        // Subfolders only with a recursive rule.
+        touch(&saves.join("db/a.lua"));
+        assert_eq!(with(vec![rule("kingdom_rush", "*.lua", false)]).0, None);
+        assert_eq!(with(vec![rule("kingdom_rush", "*.lua", true)]).0, Some("steam"));
+        // The player's Steam ID in the rule's path is any folder.
+        let id = user.join("AppData/Roaming/Pub/76561190000000000");
+        fs::remove_dir_all(&saves).unwrap();
+        touch(&id.join("save.dat"));
+        touch(&id.join("steam_autocloud.vdf"));
+        let m2 = Manifest::new(Data {
+            games: vec![Entry { steam_cloud: true, ..entry(&[("<winAppData>/Pub/*", Some("windows"))]) }],
+            aliases: vec![],
+        });
+        let mut env = h.env.clone();
+        env.steam_cloud.insert(4242, vec![rule("pub/*", "*.dat", false)]);
+        assert_eq!(locate(&g, &env, Some(&m2)).cloud, Some("steam"));
+        env.steam_cloud.insert(4242, vec![rule("pub/*", "*.sav", false)]);
+        assert_eq!(locate(&g, &env, Some(&m2)).cloud, None);
+    }
+
+    /// A game's Auto-Cloud rules as Steam's app info has them.
+    #[test]
+    fn steam_auto_cloud_rules_are_read_from_app_info() {
+        use crate::scan::vdf::Vdf;
+        let o = |kv: Vec<(&str, Vdf)>| Vdf::Obj(kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+        let st = |v: &str| Vdf::Str(v.into());
+        let app = o(vec![(
+            "appinfo",
+            o(vec![(
+                "ufs",
+                o(vec![(
+                    "savefiles",
+                    o(vec![
+                        (
+                            "0",
+                            o(vec![
+                                ("root", st("WinAppDataRoaming")),
+                                ("path", st("Pub\\{64BitSteamID}/Saves")),
+                                ("pattern", st("*.sav")),
+                                ("recursive", st("1")),
+                            ]),
+                        ),
+                        ("1", o(vec![("root", st("gameinstall")), ("path", st("")), ("pattern", st(""))])),
+                    ]),
+                )]),
+            )]),
+        )]);
+        let rules = CloudRule::of_app(&app);
+        assert_eq!(
+            rules,
+            [
+                CloudRule {
+                    path: vec!["pub".into(), "*".into(), "saves".into()],
+                    pattern: "*.sav".into(),
+                    recursive: true
+                },
+                CloudRule { path: vec![], pattern: "*".into(), recursive: false },
+            ]
+        );
+        assert!(rules[0].for_folder(Path::new("/p/AppData/Roaming/PUB/7656/Saves")));
+        assert!(!rules[0].for_folder(Path::new("/p/AppData/Roaming/Pub/Saves")));
+        assert!(!rules[1].for_folder(Path::new("/games/x")), "a root's own rule: no folder here");
+        assert!(rules[0].keeps(Path::new("a/b.SAV")));
+        assert!(CloudRule::of_app(&o(vec![])).is_empty());
     }
 
     /// Epic's own launcher keeps a game's saves in its cloud unless its settings turn cloud

@@ -207,7 +207,8 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
         online: false,
         cloud_backed: c.cloud_backed(),
     };
-    let env = ctx.env();
+    let mut env = ctx.env();
+    env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid().map(u64::from)));
     let m = manifest::load(&paths.cache_dir);
     let meta = m.as_ref().map(|_| manifest::read_meta(&paths.cache_dir));
     let rows = rows(&games, config, &env, m.as_ref());
