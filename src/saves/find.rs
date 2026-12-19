@@ -438,7 +438,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         && g.own.is_empty()
         && let Some(p) = out.prefix.clone().filter(|_| out.prefix_own)
     {
-        guess(&p, env, &mut out.found);
+        guess(&p, env, &g.names, &mut out.found);
         out.guessed = out.found.file_count() > 0;
     }
     // 4. What the player left out of what was found.
@@ -835,6 +835,30 @@ const WEB_BROWSER_STORES: &[&str] = &[
     "last tabs",
 ];
 
+/// Folders only a Chromium profile has (lower case): the folder holding one is a profile.
+const CHROMIUM_MARKS: &[&str] = &[
+    "local storage",
+    "session storage",
+    "blob_storage",
+    "gpucache",
+    "code cache",
+    "service worker",
+    "shared_proto_db",
+    "dawncache",
+    "dawngraphitecache",
+    "grshadercache",
+];
+
+/// Whether the folder `d` is named for the game (one of `names`): letters and digits alike, one
+/// name holding the other ("Made Game" and `madegame`).
+fn named_for(d: &Path, names: &[String]) -> bool {
+    let norm = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let Some(dir) = d.file_name().map(|n| norm(&n.to_string_lossy())).filter(|n| n.len() >= 3) else {
+        return false;
+    };
+    names.iter().map(|n| norm(n)).filter(|n| n.len() >= 3).any(|n| n.contains(&dir) || dir.contains(&n))
+}
+
 /// Whether a web view's profile at `p` (relative to a guessed folder) is the folder's own: the
 /// folder itself (Electron) or its `User Data` / `User Data/Default` (NW.js).
 fn web_game_profile(p: &Path) -> bool {
@@ -920,7 +944,7 @@ fn heroic_prefix(file: &Path, app: &str, env: &Env) -> Option<PathBuf> {
 /// web browser's profile, and inside it no logs or caches ([`guessed_save`]). Only real
 /// folders of the prefix: a link (Wine's Documents to the home folder's) leads to folders other
 /// programs share, and is never taken.
-fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
+fn guess(prefix: &Path, env: &Env, names: &[String], out: &mut walk::Found) {
     for u in prefix_users(prefix, env) {
         let user = prefix.join("drive_c/users").join(&u);
         let netease = netease_sdk(&user);
@@ -976,6 +1000,8 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                         f.ancestors().find(|a| a.parent().is_some_and(|pp| is(pp, "profiles"))).map(Path::to_path_buf)
                     }))
                     .collect();
+                // A Chromium profile is told by its files (cookies, `Local State`) or by its own
+                // folders (`Local Storage`, `blob_storage`, `GPUCache` …), at any depth.
                 let profiles: Vec<PathBuf> = all
                     .iter()
                     .filter(|f| BROWSER_PROFILE.contains(&name(f).as_str()))
@@ -984,11 +1010,20 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                         let net = d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("network"));
                         Some(if net { d.parent()? } else { d }.to_path_buf())
                     })
+                    .chain(all.iter().filter_map(|f| {
+                        let marks = |a: &Path| {
+                            a.file_name()
+                                .is_some_and(|n| CHROMIUM_MARKS.contains(&n.to_string_lossy().to_lowercase().as_str()))
+                        };
+                        f.ancestors().skip(1).find(|a| marks(a)).and_then(Path::parent).map(Path::to_path_buf)
+                    }))
                     .collect();
-                // A guessed folder that is itself a Chromium profile is an Electron or NW.js game's
-                // (or a launcher's): only its files outside Chromium's own may be saves. Its web
-                // storage never is taken: a launcher keeps its logins there (add the folder by
-                // hand for a game that keeps its saves there).
+                // A guessed folder that is itself a Chromium profile, named for the game, is an
+                // Electron or NW.js game's: only its files outside Chromium's own may be saves. One
+                // named otherwise is another program's (a launcher, with its logins and session):
+                // left out whole. Web storage never is taken (add the folder by hand for a game
+                // that keeps its saves there).
+                let the_games = named_for(&d, names);
                 for files in one.roots.values_mut() {
                     files.retain(|f| {
                         if !guessed_save(f) || browser_or_launcher(f) || gecko.iter().any(|p| f.starts_with(p)) {
@@ -996,7 +1031,9 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                         }
                         match profiles.iter().filter(|p| f.starts_with(p)).max_by_key(|p| p.components().count()) {
                             None => true,
-                            Some(p) if web_game_profile(p) => f.strip_prefix(p).is_ok_and(chromium_game_file),
+                            Some(p) if the_games && web_game_profile(p) => {
+                                f.strip_prefix(p).is_ok_and(chromium_game_file)
+                            }
                             Some(_) => false,
                         }
                     });
@@ -1592,6 +1629,11 @@ mod tests {
             ..Default::default()
         };
         Home { _t: t, env, lib: steam }
+    }
+
+    /// [`steam_game`], also named for the Electron and NW.js profiles the tests make.
+    fn electron_game(h: &Home) -> GameInfo {
+        GameInfo { names: vec!["Made-up Quest".into(), "Made Game".into(), "NW Game".into()], ..steam_game(h) }
     }
 
     fn steam_game(h: &Home) -> GameInfo {
@@ -2290,6 +2332,7 @@ mod tests {
             "AppData/Roaming/madegame/progress.json",
             "AppData/Roaming/madegame/storage/save.json",
             "AppData/Local/nwgame/User Data/Default/saves/s.json",
+            "AppData/Local/Pub/Game/s.sav",
         ];
         for f in keep {
             touch(&user.join(f));
@@ -2330,6 +2373,22 @@ mod tests {
         ] {
             touch(&nw.join(f));
         }
+        // A launcher's Electron profile (named for no game): left out whole, its settings and
+        // session too, also one told only by its folders.
+        for f in [
+            "AppData/Roaming/Humble App/Local State",
+            "AppData/Roaming/Humble App/Network/Cookies",
+            "AppData/Roaming/Humble App/config.json",
+            "AppData/Roaming/Humble App/auth-token.json",
+            "AppData/Roaming/Humble App/saves/x.json",
+            "AppData/Roaming/OtherApp/Session Storage/000003.log",
+            "AppData/Roaming/OtherApp/Preferences",
+            "AppData/Roaming/OtherApp/settings.json",
+            "AppData/Local/Pub/webview/blob_storage/x",
+            "AppData/Local/Pub/webview/session.json",
+        ] {
+            touch(&user.join(f));
+        }
         // A Gecko browser's cache half, in `Local`.
         let gecko_local = user.join("AppData/Local/SomeBrowser/Profiles/x.default");
         for f in ["cache2/entries/ABCDEF0123", "cache2/index", "thumbnails/abc.png", "startupCache/s.bin"] {
@@ -2341,7 +2400,7 @@ mod tests {
             touch(&gecko.join(f));
         }
         touch(&user.join("AppData/Roaming/Mozilla/Firefox/Profiles/y.default/logins.json"));
-        let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
+        let l = locate(&electron_game(&h), &h.env, Some(&Manifest::default()));
         let mut files: Vec<PathBuf> =
             l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
         files.sort();
@@ -2352,7 +2411,7 @@ mod tests {
         for f in keep {
             fs::remove_file(user.join(f)).unwrap();
         }
-        let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
+        let l = locate(&electron_game(&h), &h.env, Some(&Manifest::default()));
         assert_eq!(l.found.file_count(), 0, "{:?}", l.found);
     }
 
@@ -2465,7 +2524,7 @@ mod tests {
         std::os::unix::fs::symlink(&shared, user.join("My Documents")).unwrap();
         // The list knows the game, but its path holds nothing here.
         let m = Manifest::new(Data { games: vec![entry(&[("<base>/TheDarken/Saved", None)])], aliases: vec![] });
-        let l = locate(&steam_game(&h), &h.env, Some(&m));
+        let l = locate(&electron_game(&h), &h.env, Some(&m));
         assert!(l.guessed);
         assert_eq!(
             l.found.roots.keys().collect::<Vec<_>>(),
@@ -2493,7 +2552,7 @@ mod tests {
             [Path::new("Saved/s.sav")]
         );
         // Not in the list at all: the same.
-        assert!(locate(&steam_game(&h), &h.env, Some(&Manifest::default())).guessed);
+        assert!(locate(&electron_game(&h), &h.env, Some(&Manifest::default())).guessed);
         // The player's own folders win: nothing is guessed.
         let own = h.env.home.join("mine");
         touch(&own.join("a"));
