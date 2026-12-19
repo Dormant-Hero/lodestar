@@ -515,6 +515,11 @@ impl AppState {
                 self.notify(format!("{} is already running", game.display_name()));
                 return;
             }
+            // One link per Play: Epic's launcher is still being got ready, or the game awaited.
+            if self.launcher.launched_via(id) == Some(crate::launch::Via::EpicLauncher) {
+                self.notify(format!("{} is already starting", game.display_name()));
+                return;
+            }
         }
         // Right after startup the capability probe may still run: wait for it (bounded), or
         // Gamescope / MangoHud / GameMode would be dropped as "not installed".
