@@ -34,12 +34,14 @@ pub fn installs(home: &Path, xdg_data: &Path, xdg_config: &Path) -> Vec<Install>
 /// A Lutris game's prefix and folders.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Game {
-    /// Its Wine prefix (`game: prefix:`).
+    /// Its Wine prefix: `game: prefix:`, else (Lutris's own rule for a Wine game) the prefix its
+    /// .exe is in, else Wine's own (`~/.wine`).
     pub prefix: Option<PathBuf>,
     /// The folders the game is in: Lutris's game folder (`directory`), its working folder, the
     /// folder of its .exe, and the one above that when it is a program folder (`System`, `bin` …).
     pub folders: Vec<PathBuf>,
-    /// How many of Lutris's games name the same prefix (this one included).
+    /// How many of Lutris's games run in the same prefix (this one included; at least 2 for
+    /// `~/.wine`, which anything run with Wine may use).
     pub prefix_games: usize,
     /// The store Lutris installed it from and its id there (`service`, `service_id`: "gog",
     /// "1207664663"), lowercase.
@@ -63,12 +65,13 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
     let cols = crate::scan::desktop::common::table_columns(&conn, "games");
     let col = |c: &str| if cols.contains(c) { c.to_string() } else { "NULL".to_string() };
     let sql = format!(
-        "SELECT {}, {}, {}, {}, {} FROM games WHERE id = ?1",
+        "SELECT {}, {}, {}, {}, {}, {} FROM games WHERE id = ?1",
         col("configpath"),
         col("slug"),
         col("directory"),
         col("service"),
-        col("service_id")
+        col("service_id"),
+        col("runner")
     );
     // Lenient: Lutris has kept numbers in text columns.
     let text = |r: &rusqlite::Row, i: usize| match r.get_ref(i) {
@@ -76,18 +79,18 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
         Ok(rusqlite::types::ValueRef::Integer(n)) => n.to_string(),
         _ => String::new(),
     };
-    let (configpath, slug, directory, service, service_id) =
-        conn.query_row(&sql, [id], |r| Ok((text(r, 0), text(r, 1), text(r, 2), text(r, 3), text(r, 4)))).ok()?;
+    let (configpath, slug, directory, service, service_id, runner) = conn
+        .query_row(&sql, [id], |r| Ok((text(r, 0), text(r, 1), text(r, 2), text(r, 3), text(r, 4), text(r, 5))))
+        .ok()?;
     let service = (!service.is_empty() && !service_id.is_empty()).then(|| (service.to_lowercase(), service_id));
     let directory = expand(&directory, home);
     let yml = game_file(inst, configpath.trim(), slug.trim());
-    let y = yml.as_ref().and_then(|p| crate::scan::util::read_text(p).ok()).map(|t| game_section(&t));
-    let get = |k: &str| y.as_ref().and_then(|y| y.get(k)).map(String::as_str).unwrap_or("");
-    let prefix = expand(get("prefix"), home);
-    let relative =
-        |s: &str| expand(s, home).or_else(|| (!s.is_empty()).then(|| directory.as_ref().map(|d| d.join(s))).flatten());
-    let exe = relative(get("exe"));
-    let working = relative(get("working_dir"));
+    let y =
+        yml.as_ref().and_then(|p| crate::scan::util::read_text(p).ok()).map(|t| game_section(&t)).unwrap_or_default();
+    let get = |k: &str| y.get(k).map(String::as_str).unwrap_or("");
+    let prefix = prefix_in(&y, directory.as_deref(), home, is_wine(&runner));
+    let exe = relative(get("exe"), directory.as_deref(), home);
+    let working = relative(get("working_dir"), directory.as_deref(), home);
     let mut folders: Vec<PathBuf> = vec![];
     let mut add = |p: Option<PathBuf>| {
         if let Some(p) = p.filter(|p| p.is_absolute() && p.parent().is_some() && *p != home && p.is_dir())
@@ -108,8 +111,37 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
         up = d.parent().map(Path::to_path_buf);
         add(up.clone());
     }
-    let prefix_games = prefix.as_ref().map_or(0, |p| prefix_users(inst, home, p));
+    let prefix_games = prefix.as_ref().map_or(0, |p| prefix_users(inst, &conn, home, p));
     Some(Game { prefix, folders, prefix_games, service })
+}
+
+/// Lutris runs the game with Wine (its `runner`; not known: taken as Wine).
+fn is_wine(runner: &str) -> bool {
+    runner.is_empty() || runner.eq_ignore_ascii_case("wine")
+}
+
+/// `~/x`, `$HOME/x`, an absolute path, or one relative to Lutris's game folder.
+fn relative(s: &str, directory: Option<&Path>, home: &Path) -> Option<PathBuf> {
+    expand(s, home).or_else(|| (!s.trim().is_empty()).then(|| directory.map(|d| d.join(s.trim()))).flatten())
+}
+
+/// The prefix Lutris runs a game in: its game file's `prefix`, else for a Wine game the prefix
+/// its .exe is in (a folder above it with `drive_c`, or its `prefix` / `pfx`), else `~/.wine`.
+fn prefix_in(y: &HashMap<String, String>, directory: Option<&Path>, home: &Path, wine: bool) -> Option<PathBuf> {
+    if let Some(p) = y.get("prefix").and_then(|s| expand(s, home)) {
+        return Some(p);
+    }
+    if !wine {
+        return None;
+    }
+    let exe = y.get("exe").and_then(|s| relative(s, directory, home));
+    let found = exe
+        .iter()
+        .flat_map(|e| e.ancestors().skip(1))
+        .take_while(|d| *d != home && d.parent().is_some())
+        .flat_map(|d| [d.to_path_buf(), d.join("prefix"), d.join("pfx")])
+        .find(|d| d.join("drive_c").is_dir());
+    Some(found.unwrap_or_else(|| home.join(".wine")))
 }
 
 /// The game's file: `<configpath>.yml`, else the newest `<slug>-<digits>.yml`.
@@ -138,9 +170,25 @@ fn game_file(inst: &Install, configpath: &str, slug: &str) -> Option<PathBuf> {
     best
 }
 
-/// How many of the install's game files name `prefix`.
-fn prefix_users(inst: &Install, home: &Path, prefix: &Path) -> usize {
+/// How many of the install's games run in `prefix` (each game file's prefix found as Lutris
+/// does, [`prefix_in`]; a file the database doesn't name is counted as a Wine game's).
+fn prefix_users(inst: &Install, conn: &rusqlite::Connection, home: &Path, prefix: &Path) -> usize {
     let same = |p: &Path| p == prefix || canon(p) == canon(prefix);
+    let cols = crate::scan::desktop::common::table_columns(conn, "games");
+    let col = |c: &str| if cols.contains(c) { c.to_string() } else { "NULL".to_string() };
+    let sql = format!("SELECT {}, {}, {} FROM games", col("configpath"), col("directory"), col("runner"));
+    let text = |r: &rusqlite::Row, i: usize| match r.get_ref(i) {
+        Ok(rusqlite::types::ValueRef::Text(t)) => String::from_utf8_lossy(t).trim().to_string(),
+        _ => String::new(),
+    };
+    let mut rows: HashMap<String, (String, String)> = HashMap::new();
+    if let Ok(mut st) = conn.prepare(&sql)
+        && let Ok(it) = st.query_map([], |r| Ok((text(r, 0), text(r, 1), text(r, 2))))
+    {
+        for (cp, dir, runner) in it.flatten().take(20_000) {
+            rows.insert(cp, (dir, runner));
+        }
+    }
     let mut n = 0;
     for d in &inst.games {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten().take(5000) {
@@ -149,13 +197,17 @@ fn prefix_users(inst: &Install, home: &Path, prefix: &Path) -> usize {
                 continue;
             }
             let Ok(t) = crate::scan::util::read_text(&p) else { continue };
-            let y = game_section(&t);
-            if y.get("prefix").and_then(|s| expand(s, home)).is_some_and(|p| same(&p)) {
+            let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let (dir, runner) = rows.get(&stem).cloned().unwrap_or_default();
+            if prefix_in(&game_section(&t), expand(&dir, home).as_deref(), home, is_wine(&runner))
+                .is_some_and(|p| same(&p))
+            {
                 n += 1;
             }
         }
     }
-    n
+    // Wine's own prefix: anything run with Wine may use it.
+    if same(&home.join(".wine")) { n.max(2) } else { n }
 }
 
 /// The values directly under `game:` in a Lutris game file, as Lutris writes it (PyYAML's
@@ -372,6 +424,44 @@ mod tests {
         assert_eq!((g.folders, g.prefix_games), (vec![diablo.clone()], 2));
         assert_eq!(game(&inst, &home, "4"), None);
         assert_eq!(game(&inst, &home, "x"), None);
+    }
+
+    /// A game file with no prefix runs in the prefix its .exe is in, else in `~/.wine` (Lutris's
+    /// own rule), and counts for that prefix: a prefix another game uses that way isn't one
+    /// game's alone, nor is `~/.wine` ever.
+    #[test]
+    fn a_prefix_named_by_no_game_file_is_found_and_counted() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("home");
+        let data = home.join(".local/share");
+        let inst = installs(&home, &data, &home.join(".config"));
+        let shared = home.join("Games/wine-shared");
+        touch(&shared.join("drive_c/Games/Two/two.exe"));
+        touch(&home.join(".wine/drive_c/windows/win.ini"));
+        db(
+            &data.join("lutris/pga.db"),
+            &[
+                (1, "one", "", "one-1"),
+                (2, "two", "", "two-2"),
+                (3, "three", "/mnt/x", "three-3"),
+                (4, "four", "", "four-4"),
+            ],
+        );
+        let games = data.join("lutris/games");
+        std::fs::create_dir_all(&games).unwrap();
+        let write = |n: &str, s: String| std::fs::write(games.join(format!("{n}.yml")), s).unwrap();
+        write(
+            "one-1",
+            format!("game:\n  exe: {}\n  prefix: {}\n", shared.join("drive_c/one.exe").display(), shared.display()),
+        );
+        write("two-2", format!("game:\n  exe: {}\n", shared.join("drive_c/Games/Two/two.exe").display()));
+        write("three-3", "game:\n  exe: three.exe\n".into());
+        write("four-4", "game:\n  prefix: ~/.wine\n".into());
+        let g = |id: &str| game(&inst, &home, id).unwrap();
+        assert_eq!((g("1").prefix, g("1").prefix_games), (Some(shared.clone()), 2));
+        assert_eq!((g("2").prefix, g("2").prefix_games), (Some(shared.clone()), 2));
+        assert_eq!((g("3").prefix, g("3").prefix_games), (Some(home.join(".wine")), 2));
+        assert_eq!(g("4").prefix_games, 2);
     }
 
     /// A game file as Lutris writes it: keys sorted, a long path folded over two lines, a path
