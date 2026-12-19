@@ -19,12 +19,12 @@
   with its window, since Lodestar doesn't wait for that game.
 - **Steam games that process shaders before they start now start properly.** When Steam had to get a game
   ready or process its shaders first, Lodestar could take that for the game itself, count it as ended a minute
-  later and close Steam in the middle of it, or take another game Steam was getting ready for one you had
-  started. Lodestar now waits for the game itself, and its Starting message says what Steam is doing ("Steam is
+  later and close Steam in the middle of it, or think another game was running while Steam was only getting it
+  ready. Lodestar now waits for the game itself, and its Starting message says what Steam is doing ("Steam is
   processing shaders for …"). Steam's window with its progress and Skip button is no longer hidden behind the
   blacked-out screens, and if you cancel and try again, Steam stays open in between.
-- A launch you cancel before the game has started no longer counts as a play: it isn't added to the game's play
-  count or history, and no save backup is made for it.
+- **A launch that ends before the game has started no longer counts as a play** (you cancelled it, or Steam
+  never started the game): the play count and "last played" stay as they were, and no save backup is made.
 
 ## 0.18.20 — 18 December 2026
 
