@@ -346,12 +346,7 @@ impl AppState {
             }
             Done::Totals(t) => self.saves.totals = Some(t),
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
-            Done::ListChecked { checked, meta } => {
-                if let Checked::Failed(why) = &checked {
-                    log::info!("save-location list not checked: {why}");
-                }
-                self.saves.list = Some(meta);
-            }
+            Done::ListChecked { checked, meta } => self.save_list_checked(&checked, meta),
             Done::Recovered(r) => {
                 if r.settled && r.was_done && r.unknown.is_empty() {
                     log::info!("{}", r.message());
@@ -448,6 +443,18 @@ impl AppState {
                 self.saves_tidied(tidy);
                 self.count_saves();
             }
+        }
+    }
+
+    /// The save-location list was checked: a new one may leave other games out as cloud-saved, so
+    /// the games each cloud source keeps are counted again (once counted, for Settings).
+    fn save_list_checked(&mut self, checked: &Checked, meta: Meta) {
+        if let Checked::Failed(why) = checked {
+            log::info!("save-location list not checked: {why}");
+        }
+        self.saves.list = Some(meta);
+        if matches!(checked, Checked::Updated(_)) && self.saves.cloud_counts.is_some() {
+            self.count_cloud_games();
         }
     }
 
@@ -586,6 +593,23 @@ mod tests {
             summary(&all, 0, 0, 0),
             "Save backups: nothing new to back up. 2 games had no changes since the last backup."
         );
+    }
+
+    /// A new save-location list counts the games each cloud source keeps again (Settings shows
+    /// them), once they were counted.
+    #[test]
+    fn a_new_save_list_counts_cloud_games_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        game(&mut st);
+        st.save_list_checked(&Checked::Updated(3), Meta::default());
+        assert!(st.saves.cloud_counts.is_none() && !st.saves.busy, "never counted: nothing asked");
+        st.saves.cloud_counts = Some(vec![(crate::saves::CloudSource::Steam, 9)]);
+        st.save_list_checked(&Checked::Unchanged, Meta::default());
+        assert!(!st.saves.busy, "the same list");
+        st.save_list_checked(&Checked::Updated(3), Meta::default());
+        settle(&mut st);
+        assert_eq!(st.saves.cloud_counts, Some(vec![]));
     }
 
     /// A folder whose name isn't text is refused with a word, and the settings still save.
