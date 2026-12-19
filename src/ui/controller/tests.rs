@@ -1922,7 +1922,9 @@ fn restoring_a_backup_asks_first() {
     assert_eq!(row.act, Some(Act::AskRestoreSaves(1, "/b/new.zip".into())));
     let newer = m.items.iter().find(|i| i.value.as_deref() == Some("Made by a newer Lodestar")).unwrap();
     assert_eq!(newer.act, None, "shown, not restorable");
-    assert!(m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam").as_str())));
+    assert!(
+        m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam", false).as_str()))
+    );
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/new.zip".into()), 0.0);
     let c = ui.menus.last().unwrap();
     assert_eq!(c.kind, MenuKind::RestoreSaves(1));

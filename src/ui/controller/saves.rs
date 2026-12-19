@@ -89,7 +89,7 @@ impl ControllerUi {
             }
         }
         if let Some(c) = view.cloud {
-            v.push(Item::info(cloud_name(c), cloud_note(c)));
+            v.push(Item::info(cloud_name(c), cloud_note(c, view.cloud_heroic)));
         }
         if !view.folders.is_empty() {
             let lines: Vec<String> = view
@@ -116,8 +116,10 @@ impl ControllerUi {
         let view = st.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)) else { return };
         let mut text = RESTORE_NOTE.to_string();
-        if let Some(c) = view.and_then(|v| v.cloud) {
-            text = format!("{text}\n\n{}", cloud_note(c));
+        if let Some(v) = view
+            && let Some(c) = v.cloud
+        {
+            text = format!("{text}\n\n{}", cloud_note(c, v.cloud_heroic));
         }
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),

@@ -129,6 +129,8 @@ pub struct View {
     pub known: bool,
     /// The store whose cloud keeps its saves too.
     pub cloud: Option<&'static str>,
+    /// … synced by Heroic (when the game starts, with no question).
+    pub cloud_heroic: bool,
     pub prefix: Option<PathBuf>,
     /// The player's own folders that have no files.
     pub own_missing: Vec<PathBuf>,
@@ -496,6 +498,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         backups: store::list_game(folder, &g.game),
         known: l.known,
         cloud: l.cloud,
+        cloud_heroic: g.syncs == find::Syncs::Heroic,
         prefix_shared: l.prefix.is_some() && !l.prefix_own,
         prefix: l.prefix,
         own_missing: l.own_missing,
@@ -875,6 +878,51 @@ mod tests {
         // Bought elsewhere (no store's cloud keeps it): backed up.
         let other = GameInfo { stores: &[], ..g };
         assert_eq!(back_up(&other, &env, Some(&m), &folder, Kind::AfterPlay, 400, true), Outcome::Same);
+    }
+
+    /// The cloud note says what syncs the saves: Heroic does with no question when the game
+    /// starts, so it tells the player to turn its sync off before restoring an older save.
+    #[test]
+    fn the_cloud_note_says_heroic_syncs_with_no_question() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join(".local/share/cloudy");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("a.sav"), b"one").unwrap();
+        let cfg = home.join(".config/heroic/GamesConfig");
+        fs::create_dir_all(&cfg).unwrap();
+        fs::write(
+            cfg.join("111.json"),
+            r#"{"111": {"autoSyncSaves": true, "gogSaves": [{"name": "a", "location": "/x"}]}}"#,
+        )
+        .unwrap();
+        let m = Manifest::new(super::super::manifest::Data {
+            games: vec![super::super::manifest::Entry {
+                name: "Cloudy".into(),
+                files: vec![super::super::manifest::FileEntry {
+                    path: "<xdgData>/cloudy".into(),
+                    ..Default::default()
+                }],
+                cloud: vec!["gog".into()],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            game: archive::GameRef { source: "gog".into(), source_id: "111".into(), name: "Cloudy".into() },
+            names: vec!["Cloudy".into()],
+            heroic_app: Some("111".into()),
+            stores: find::list_stores(crate::model::Source::Gog),
+            syncs: find::Syncs::Heroic,
+            ..Default::default()
+        };
+        let env = Env { heroic: vec![home.join(".config/heroic")], ..env_at(&home) };
+        let v = look(&g, &env, Some(&m), &home.join("backups"), true);
+        assert_eq!((v.cloud, v.cloud_heroic), (Some("gog"), true));
+        assert!(super::super::cloud_note("gog", v.cloud_heroic).contains("turn off \"Sync saves\""));
+        let store = GameInfo { syncs: find::Syncs::Store, ..g };
+        let v = look(&store, &env, Some(&m), &home.join("backups"), true);
+        assert_eq!((v.cloud, v.cloud_heroic), (Some("gog"), false));
     }
 
     /// Save folders over the file limit are read only in part: no backup is made from them, and

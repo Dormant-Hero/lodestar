@@ -40,11 +40,19 @@ pub fn cloud_name(store: &str) -> &'static str {
     }
 }
 
-/// Words both modes use: the note on a game whose store's cloud keeps its saves too.
-pub fn cloud_note(store: &str) -> String {
+/// Words both modes use: the note on a game whose store's cloud keeps its saves too (`heroic`:
+/// Heroic syncs them, with no question when the game starts).
+pub fn cloud_note(store: &str, heroic: bool) -> String {
+    if heroic {
+        return format!(
+            "Heroic syncs this game's saves with {} when the game starts, and may put the cloud's copy back over a \
+             restored older save. Before restoring one, turn off \"Sync saves\" for the game in Heroic.",
+            cloud_name(store)
+        );
+    }
     format!(
-        "{} also keeps this game's saves. After a restore, if it asks which saves to keep, choose the ones on this \
-         computer.",
+        "{} also keeps this game's saves, and may put its own copy back when the game starts. If it asks which \
+         saves to keep, choose the ones on this computer.",
         cloud_name(store)
     )
 }

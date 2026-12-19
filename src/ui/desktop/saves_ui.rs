@@ -401,7 +401,7 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
     group_title(ui, "BACKUPS", pal);
     ui.add_space(4.0);
     if let Some(c) = v.cloud {
-        ui.add(egui::Label::new(RichText::new(cloud_note(c)).size(12.0).color(pal.dim)).wrap());
+        ui.add(egui::Label::new(RichText::new(cloud_note(c, v.cloud_heroic)).size(12.0).color(pal.dim)).wrap());
         ui.add_space(4.0);
     }
     let restoring = st.saves.restoring == Some(id);
