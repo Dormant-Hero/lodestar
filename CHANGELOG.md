@@ -17,12 +17,17 @@
   Launcher, MultiMC, ATLauncher) have their worlds backed up too.
 - Games whose saves were found twice through Proton's old Windows folder names are now backed up once, and
   backups made that way restore each folder once.
-- **Games whose store already keeps their saves in the cloud** (Steam Cloud, GOG Galaxy, Epic, the EA app,
-  Ubisoft Connect, Amazon) are left out of "Back up all", category backups and backups after playing. Turn on
-  Settings → Save backups → Advanced → **Include games with cloud saves** to back them up as well. Backing up
-  one game by hand always backs it up.
+- **Lutris games' saves are found**: Lodestar reads each game's Wine prefix and game folder from Lutris, so
+  saves are found in a prefix of its own, in one several games share, on another drive, and next to the
+  game's program.
+- **Games whose saves are kept in their store's cloud** are left out of "Back up all", category backups and
+  backups after playing, when what runs them syncs those saves: Steam, the EA app, Ubisoft Connect, Epic's
+  own launcher, and Heroic when its "sync saves" setting is on for the game. GOG and Epic games you run
+  through Lutris, Wine or Legendary are always backed up. Turn on Settings → Save backups → Advanced →
+  **Include games with cloud saves** to back them all up. Backing up one game by hand always backs it up.
 - **"Back up all" says what it left out and why**: games kept in their store's cloud, games with no saves on
-  this computer, and games Lodestar doesn't know where to look for.
+  this computer, and games Lodestar doesn't know where to look for. For a game Lodestar doesn't know in a
+  Wine prefix that other games use too, it says it doesn't guess there, and you can add its save folder.
 - **Choose what each game's backups hold**: in a game's Save backups, **Leave out** a folder Lodestar found,
   **Back up again** to take it back, and **Add folder…** or **Add file…** for saves Lodestar can't find
   itself.
