@@ -5,6 +5,7 @@
 //! folders are only in these files. Nothing else of Lutris's is read (no runner or system
 //! settings, which may hold the player's own values), and nothing is written.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// One Lutris install: its database and the folders its game files are in (newer Lutris keeps
@@ -80,16 +81,13 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
     let service = (!service.is_empty() && !service_id.is_empty()).then(|| (service.to_lowercase(), service_id));
     let directory = expand(&directory, home);
     let yml = game_file(inst, configpath.trim(), slug.trim());
-    let y = yml
-        .as_ref()
-        .and_then(|p| crate::scan::util::read_text(p).ok())
-        .map(|t| crate::scan::winprefix::lutris_yaml(&t));
+    let y = yml.as_ref().and_then(|p| crate::scan::util::read_text(p).ok()).map(|t| game_section(&t));
     let get = |k: &str| y.as_ref().and_then(|y| y.get(k)).map(String::as_str).unwrap_or("");
-    let prefix = expand(get("game.prefix"), home);
+    let prefix = expand(get("prefix"), home);
     let relative =
         |s: &str| expand(s, home).or_else(|| (!s.is_empty()).then(|| directory.as_ref().map(|d| d.join(s))).flatten());
-    let exe = relative(get("game.exe"));
-    let working = relative(get("game.working_dir"));
+    let exe = relative(get("exe"));
+    let working = relative(get("working_dir"));
     let mut folders: Vec<PathBuf> = vec![];
     let mut add = |p: Option<PathBuf>| {
         if let Some(p) = p.filter(|p| p.is_absolute() && p.parent().is_some() && *p != home && p.is_dir())
@@ -151,13 +149,129 @@ fn prefix_users(inst: &Install, home: &Path, prefix: &Path) -> usize {
                 continue;
             }
             let Ok(t) = crate::scan::util::read_text(&p) else { continue };
-            let y = crate::scan::winprefix::lutris_yaml(&t);
-            if y.get("game.prefix").and_then(|s| expand(s, home)).is_some_and(|p| same(&p)) {
+            let y = game_section(&t);
+            if y.get("prefix").and_then(|s| expand(s, home)).is_some_and(|p| same(&p)) {
                 n += 1;
             }
         }
     }
     n
+}
+
+/// The values directly under `game:` in a Lutris game file, as Lutris writes it (PyYAML's
+/// `safe_dump`, block style): a long value goes on over the lines below, indented deeper; one with
+/// characters outside ASCII is double-quoted with escapes (`"Pok\xE9mon"`). Keys of deeper
+/// entries (a launch option's `exe`, `working_dir` under `launch_configs:`) are not the game's.
+fn game_section(text: &str) -> HashMap<String, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let indent_of = |l: &str| l.len() - l.trim_start().len();
+    let mut out = HashMap::new();
+    let mut in_game = false;
+    let mut child: Option<usize> = None;
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i].trim_end();
+        i += 1;
+        let body = line.trim_start();
+        if body.is_empty() || body.starts_with('#') {
+            continue;
+        }
+        let indent = indent_of(line);
+        if indent == 0 {
+            in_game = body == "game:";
+            child = None;
+            continue;
+        }
+        if !in_game || indent != *child.get_or_insert(indent) || body.starts_with('-') {
+            continue;
+        }
+        let (key, first) = match body.split_once(": ") {
+            Some((k, v)) => (k, v.trim()),
+            None => match body.strip_suffix(':') {
+                Some(k) => (k, ""),
+                None => continue,
+            },
+        };
+        if first.is_empty() {
+            continue;
+        }
+        // The value's further lines: indented deeper than the key.
+        let mut parts = vec![first];
+        while let Some(next) = lines.get(i).map(|l| l.trim_end())
+            && !next.trim().is_empty()
+            && indent_of(next) > indent
+        {
+            parts.push(next.trim());
+            i += 1;
+        }
+        out.insert(key.to_string(), scalar(&parts));
+    }
+    out
+}
+
+/// A YAML scalar's text from its lines (folded: a line break is a space; in double quotes a
+/// line ending in `\` goes on with no space).
+fn scalar(parts: &[&str]) -> String {
+    let first = parts[0];
+    if first.starts_with('"') {
+        let mut joined = String::new();
+        for p in parts {
+            if joined.ends_with('\\') && !joined.ends_with("\\\\") {
+                joined.pop();
+            } else if !joined.is_empty() {
+                joined.push(' ');
+            }
+            joined.push_str(p);
+        }
+        let inner = joined.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(&joined[1..]);
+        unescape(inner)
+    } else if first.starts_with('\'') {
+        let joined = parts.join(" ");
+        let inner = joined.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')).unwrap_or(&joined[1..]);
+        inner.replace("''", "'")
+    } else {
+        let joined = parts.join(" ");
+        // A comment after a plain value (PyYAML quotes a value with ` #` in it).
+        joined.split_once(" #").map_or(joined.as_str(), |(v, _)| v).trim_end().to_string()
+    }
+}
+
+/// A double-quoted YAML scalar's escapes.
+fn unescape(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let hex = |chars: &mut std::str::Chars, n: usize| {
+            let h: String = chars.by_ref().take(n).collect();
+            u32::from_str_radix(&h, 16).ok().and_then(char::from_u32)
+        };
+        let decoded = match chars.next() {
+            Some('0') => Some('\0'),
+            Some('a') => Some('\u{7}'),
+            Some('b') => Some('\u{8}'),
+            Some('t' | '\t') => Some('\t'),
+            Some('n') => Some('\n'),
+            Some('v') => Some('\u{b}'),
+            Some('f') => Some('\u{c}'),
+            Some('r') => Some('\r'),
+            Some('e') => Some('\u{1b}'),
+            Some('N') => Some('\u{85}'),
+            Some('_') => Some('\u{a0}'),
+            Some('L') => Some('\u{2028}'),
+            Some('P') => Some('\u{2029}'),
+            Some('x') => hex(&mut chars, 2),
+            Some('u') => hex(&mut chars, 4),
+            Some('U') => hex(&mut chars, 8),
+            Some(c @ (' ' | '"' | '/' | '\\')) => Some(c),
+            _ => None,
+        };
+        out.extend(decoded);
+    }
+    out
 }
 
 fn canon(p: &Path) -> PathBuf {
@@ -258,5 +372,26 @@ mod tests {
         assert_eq!((g.folders, g.prefix_games), (vec![diablo.clone()], 2));
         assert_eq!(game(&inst, &home, "4"), None);
         assert_eq!(game(&inst, &home, "x"), None);
+    }
+
+    /// A game file as Lutris writes it: keys sorted, a long path folded over two lines, a path
+    /// with an accent escaped in double quotes, a launch option's own folder (not the game's).
+    #[test]
+    fn game_files_are_read_as_lutris_writes_them() {
+        let text = "game:\n  exe: /home/u/Games/wine-shared/drive_c/Program Files (x86)/Ubisoft/Assassins\n    Creed \
+                    Brotherhood/AC Brotherhood.exe\n  launch_configs:\n  - exe: /g/tools/editor.exe\n    name: Editor\n    \
+                    working_dir: /g/tools\n  prefix: \"/home/u/Games/Pok\\xE9mon \\u6771\\\n    \\ x\"\n  working_dir: '/g/it''s'\n\
+                    system:\n  env:\n    prefix: /nope\nwine:\n  version: ge # a comment\n";
+        let y = game_section(text);
+        assert_eq!(
+            y.get("exe").map(String::as_str),
+            Some(
+                "/home/u/Games/wine-shared/drive_c/Program Files (x86)/Ubisoft/Assassins Creed Brotherhood/AC Brotherhood.exe"
+            )
+        );
+        assert_eq!(y.get("prefix").map(String::as_str), Some("/home/u/Games/Pok\u{e9}mon \u{6771} x"));
+        assert_eq!(y.get("working_dir").map(String::as_str), Some("/g/it's"));
+        assert_eq!(y.len(), 3, "{y:?}");
+        assert_eq!(scalar(&["ge # a comment"]), "ge");
     }
 }
