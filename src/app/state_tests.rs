@@ -777,6 +777,22 @@ fn a_save_of_the_theme_a_switch_reads_is_read_again() {
     }
 }
 
+/// A screenshot run waits while a theme is read, so its shot shows the theme once it is in use.
+#[test]
+fn a_screenshot_waits_for_a_theme_being_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    assert!(!st.screenshot_waits());
+    st.use_theme(Part::Desktop, "b");
+    assert_eq!(held.started(), "b");
+    assert!(st.screenshot_waits());
+    held.release();
+    st.settle_theme_loads();
+    assert!(!st.screenshot_waits());
+    assert_eq!(st.desktop_theme.key, "b");
+}
+
 /// Settings saved by a Lodestar from before the saved themes had identities, beside a theme
 /// folder "mine" and a theme folder "night" claiming the id "maker.night".
 fn saved_before_identities(dir: &std::path::Path, desktop: &str, controller: &str) -> std::path::PathBuf {

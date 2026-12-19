@@ -576,8 +576,7 @@ impl App {
             return;
         }
         let hide_test_pending = !matches!(self.hide_test, HideTest::Done) && hide_test_wanted();
-        let busy = self.st.scan.running
-            || self.st.theme_loads_pending()
+        let busy = self.st.screenshot_waits()
             || !self.opts.inject.is_empty()
             || hide_test_pending
             || self.desktop.debug_keys_pending();

@@ -793,6 +793,12 @@ impl AppState {
         self.ctx.request_repaint();
     }
 
+    /// A library scan or a theme read is still running: a screenshot run waits for it before
+    /// its shot.
+    pub(crate) fn screenshot_waits(&self) -> bool {
+        self.scan.running || self.theme_loads_pending()
+    }
+
     /// `quit()` was asked for.
     pub(crate) fn quitting(&self) -> bool {
         self.quit
