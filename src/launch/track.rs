@@ -339,17 +339,7 @@ impl Monitor {
                 // (`lodestar --client-launch …`) too, or it would hand the client the request
                 // later (one game at a time switched to another game meanwhile). Only that
                 // process: the client it started runs in a process group of its own and stays.
-                if e.mode == Mode::GameFolder
-                    && e.started.is_none()
-                    && e.child_done.is_none()
-                    && !e.sid_reused
-                    && e.child_start.is_some()
-                    && read_stat(e.sid).is_some_and(|p| Some(p.start) == e.child_start && !p.zombie)
-                {
-                    log::info!("ending the launch helper of game {} (pid {})", e.id, e.sid);
-                    // SAFETY: kill(2) on our own child, checked to be the same process above.
-                    unsafe { libc::kill(e.sid, sig) };
-                }
+                end_waiting_helper(e, sig);
                 true
             }
         }
@@ -533,6 +523,23 @@ fn update_folder(
                 false
             }
         }
+    }
+}
+
+/// End the launch's own helper (`lodestar --client-launch …`, `--epic-launch …`) while it still
+/// waits for the game: only that process, never the store client it started (that runs in a
+/// process group of its own and stays).
+fn end_waiting_helper(e: &Entry, sig: i32) {
+    if e.mode == Mode::GameFolder
+        && e.started.is_none()
+        && e.child_done.is_none()
+        && !e.sid_reused
+        && e.child_start.is_some()
+        && read_stat(e.sid).is_some_and(|p| Some(p.start) == e.child_start && !p.zombie)
+    {
+        log::info!("ending the launch helper of game {} (pid {})", e.id, e.sid);
+        // SAFETY: kill(2) on our own child, checked to be the same process above.
+        unsafe { libc::kill(e.sid, sig) };
     }
 }
 
