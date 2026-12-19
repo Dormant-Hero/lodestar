@@ -161,11 +161,12 @@ const ASK_ALL_AFTER: Duration = Duration::from_secs(3);
 /// directly: Stop ended the launcher while the game kept running).
 pub const TAG_VAR: &str = "LODESTAR_GAME_TAG";
 
-/// Steam can run short-lived steps under the game's own AppId before the real game starts
-/// (seat checkout, first-run setup, install scripts) and some games restart themselves through
-/// Steam. So a Steam game only counts as exited once no reaper for its AppId has been seen for
-/// this long. Found on a real launch: CHRONO TRIGGER's first reaper ended after ~14 s, the game
-/// itself started a few seconds later.
+/// Some games restart themselves through Steam, and a launcher of theirs can hand over to the
+/// game through it. So a Steam game only counts as exited once no reaper for its AppId has been
+/// seen for this long. Found on a real launch: CHRONO TRIGGER's first reaper ended after ~14 s,
+/// the game itself started a few seconds later. (Steam's setup step for a game, its install
+/// scripts, also runs under the game's AppId; it is told apart by its command,
+/// [`is_setup_step`], and never counts as the game.)
 #[cfg(not(test))]
 const STEAM_GRACE: Duration = Duration::from_secs(30);
 #[cfg(test)]
@@ -678,15 +679,34 @@ fn update_steam(
     }
 }
 
-/// Steam's reaper: `…/reaper SteamLaunch AppId=<id> -- <game command…>`, also when it is itself
-/// started through a wrapper (`steam-launch-wrapper -- …/reaper SteamLaunch AppId=<id> -- …`).
-/// `AppId=` must belong to that `SteamLaunch` (before the next `--`), so a game whose own
-/// arguments happen to contain `SteamLaunch` or `AppId=…` isn't mistaken for a reaper.
+/// Steam's reaper running the game: `…/reaper SteamLaunch AppId=<id> -- <game command…>`, also
+/// when it is itself started through a wrapper (`steam-launch-wrapper -- …/reaper SteamLaunch
+/// AppId=<id> -- …`). `AppId=` must belong to that `SteamLaunch` (before the next `--`), so a game
+/// whose own arguments happen to contain `SteamLaunch` or `AppId=…` isn't mistaken for a reaper.
+/// Not Steam's setup step for the game ([`is_setup_step`]).
 fn is_reaper_for(cmdline: &[String], needle: &str) -> bool {
-    cmdline
-        .iter()
-        .enumerate()
-        .any(|(i, a)| a == "SteamLaunch" && cmdline[i + 1..].iter().take_while(|w| *w != "--").any(|w| w == needle))
+    launch_args(cmdline).is_some_and(|a| a.iter().any(|w| w == needle) && !is_setup_step(a))
+}
+
+/// The words of a reaper's `SteamLaunch` (up to the game command's `--`).
+fn launch_args(cmdline: &[String]) -> Option<&[String]> {
+    let i = cmdline.iter().position(|a| a == "SteamLaunch")?;
+    let rest = &cmdline[i + 1..];
+    Some(&rest[..rest.iter().position(|w| w == "--").unwrap_or(rest.len())])
+}
+
+/// A reaper's `SteamLaunch` words name a setup step Steam runs under the game's AppId, not the
+/// game: the install scripts it runs before a launch (`SteamLaunch AppId=<id> Install=1 -- …`,
+/// Steam's "ProcessingInstallScript", which can take a minute on a cold start) and the uninstall
+/// ones. Steam's logs show only these two forms (`AppId=<id> --` for the game itself). Found
+/// launching Metaphor: ReFantazio on the real machine: the setup step was taken for the game,
+/// which then "ended" while Steam waited on its shaders, and the same step of another game
+/// Steam set up meanwhile was picked up as that game running.
+fn is_setup_step(launch_args: &[String]) -> bool {
+    launch_args.iter().any(|w| {
+        let v = w.strip_prefix("Install=").or_else(|| w.strip_prefix("Uninstall="));
+        v.is_some_and(|v| v != "0")
+    })
 }
 
 /// Add processes started since the launch whose environment carries this launch's tag to
@@ -1086,18 +1106,17 @@ fn library_id_of(data_dir: &Path) -> String {
 }
 
 /// The AppId of Steam's reaper command line (`… SteamLaunch AppId=<id> -- …`, as
-/// [`is_reaper_for`] matches it).
+/// [`is_reaper_for`] matches it), its setup steps too ([`is_setup_step`]): what Steam runs for
+/// a game, a game or not (its windows are the game's, and something runs that the controller
+/// must not drive). For the game itself, [`game_reaper_appid`].
 pub(crate) fn reaper_appid(cmdline: &[String]) -> Option<u32> {
-    cmdline.iter().enumerate().find_map(|(i, a)| {
-        if a != "SteamLaunch" {
-            return None;
-        }
-        cmdline[i + 1..]
-            .iter()
-            .take_while(|w| *w != "--")
-            .find_map(|w| w.strip_prefix("AppId=")?.parse::<u32>().ok())
-            .filter(|&n| n != 0)
-    })
+    launch_args(cmdline)?.iter().find_map(|w| w.strip_prefix("AppId=")?.parse::<u32>().ok()).filter(|&n| n != 0)
+}
+
+/// The AppId of a reaper that runs the game itself, not one of Steam's setup steps for it
+/// ([`is_setup_step`]): a game that runs (picked up, started, keeping Steam open).
+pub(crate) fn game_reaper_appid(cmdline: &[String]) -> Option<u32> {
+    reaper_appid(cmdline).filter(|_| launch_args(cmdline).is_some_and(|a| !is_setup_step(a)))
 }
 
 /// `TAG_VAR` in process `pid`'s environment (None: not set, or not readable: another user's).
@@ -1168,7 +1187,8 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
         if p.zombie || p.pid == me {
             continue;
         }
-        if let Some(appid) = p.cmdline.as_deref().and_then(reaper_appid).filter(|_| !mine.contains(&p.pid)) {
+        // Steam's setup step for a game (it can run for a game nobody started) isn't that game.
+        if let Some(appid) = p.cmdline.as_deref().and_then(game_reaper_appid).filter(|_| !mine.contains(&p.pid)) {
             steam.entry(appid).or_default().push((p.pid, p.start));
         }
         if let Some(tag) = tag_of(proc_root, p.pid)
@@ -1819,6 +1839,12 @@ mod tests {
         let garbage = format!("{TAG_VAR}=nonsense");
         fake::add(root, P::new(FAKE + 31, 901, &["/x"]).env(&[&garbage]));
         fake::add(root, P::new(FAKE + 32, 902, &["/g/run", "AppId=10", "SteamLaunch"]));
+        // Steam's setup step for another game it was asked to prepare (its install scripts, as
+        // logged on a real launch): not that game running.
+        let wrapper = "/s/steamrt64/steam-launch-wrapper";
+        let setup = ["/s/steamrt64/reaper", "SteamLaunch", "AppId=4259190", "Install=1", "--", "/s/common/x/run"];
+        fake::add(root, P::new(FAKE + 33, 903, &[&[wrapper, "--"][..], &setup[..]].concat()));
+        fake::add(root, P::new(FAKE + 34, 904, &setup));
         let procs = read_procs_in(root, true);
         let found = find_running(&procs, root, me);
         assert_eq!(found.len(), 4, "{found:#?}");
@@ -2216,12 +2242,38 @@ mod tests {
         assert!(is_reaper_for(&game_args, "AppId=10"));
         let not_reaper = v(&["/g/run", "AppId=570", "SteamLaunch"]);
         assert!(!is_reaper_for(&not_reaper, "AppId=570"));
+        assert_eq!(reaper_appid(&wrapped), Some(570));
+        assert_eq!(game_reaper_appid(&wrapped), Some(570));
+        assert_eq!(reaper_appid(&not_reaper), None);
+        // Steam's setup step for the game (install scripts, uninstall): Steam runs it under the
+        // game's AppId, but it isn't the game.
+        let setup = v(&[
+            "/s/steamrt64/steam-launch-wrapper",
+            "--",
+            "/s/steamrt64/reaper",
+            "SteamLaunch",
+            "AppId=2679460",
+            "Install=1",
+            "--",
+            "/s/common/SteamLinuxRuntime_4/_v2-entry-point",
+            "--verb=run",
+        ]);
+        assert!(!is_reaper_for(&setup, "AppId=2679460"));
+        assert_eq!(reaper_appid(&setup), Some(2679460), "still what Steam runs for that game");
+        assert_eq!(game_reaper_appid(&setup), None);
+        let uninstall = v(&["reaper", "SteamLaunch", "AppId=570", "Uninstall=1", "--", "/x/uninstall"]);
+        assert_eq!((game_reaper_appid(&uninstall), reaper_appid(&uninstall)), (None, Some(570)));
+        // Only the reaper's own words: a game given `Install=1` is still the game.
+        let game_args = v(&["reaper", "SteamLaunch", "AppId=570", "--", "/g/setup.sh", "Install=1"]);
+        assert!(is_reaper_for(&game_args, "AppId=570"));
+        assert_eq!(game_reaper_appid(&game_args), Some(570));
+        let zero = v(&["reaper", "SteamLaunch", "AppId=570", "Install=0", "--", "/g/run"]);
+        assert!(is_reaper_for(&zero, "AppId=570"));
     }
 
-    #[test]
-    fn steam_state_machine() {
-        let t0 = Instant::now();
-        let mut e = Entry {
+    /// A launch through Steam (game 9, AppId 570) made at `created`, nothing seen yet.
+    fn steam_entry(created: Instant) -> Entry {
+        Entry {
             token: 1,
             id: 9,
             mode: Mode::Steam { appid: 570 },
@@ -2229,7 +2281,7 @@ mod tests {
             child_start: None,
             sid_reused: false,
             child_done: None,
-            created: t0,
+            created,
             started: None,
             known: HashSet::new(),
             reapers: vec![],
@@ -2247,7 +2299,13 @@ mod tests {
             folder_seen: false,
             adopted: false,
             helper: false,
-        };
+        }
+    }
+
+    #[test]
+    fn steam_state_machine() {
+        let t0 = Instant::now();
+        let mut e = steam_entry(t0);
         let mut reaper = p(50, 1, 50, 50);
         reaper.cmdline = Some(vec!["reaper".into(), "SteamLaunch".into(), "AppId=570".into()]);
         let mut ev = vec![];
@@ -2273,6 +2331,35 @@ mod tests {
         assert!(!update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(179), to));
         assert!(update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(181), to));
         assert_eq!(ev, vec![LaunchEvent::Exited { id: 9, secs: 0 }]);
+    }
+
+    /// Steam's setup step for the game (`SteamLaunch AppId=<id> Install=1`) runs before the
+    /// game, under its AppId, for up to a minute on a cold start; then Steam may wait on its
+    /// shaders. Neither is the game: it starts with the game's own reaper, and nothing "ends"
+    /// in between (found launching Metaphor: ReFantazio, which "exited after 56 s" before it had
+    /// started).
+    #[test]
+    fn steams_setup_step_is_not_the_game() {
+        let t0 = Instant::now();
+        let mut e = steam_entry(t0);
+        let mut setup = p(50, 1, 50, 50);
+        setup.cmdline =
+            Some(["reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/run"].map(String::from).to_vec());
+        let mut game = p(60, 1, 60, 60);
+        game.cmdline = Some(["reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"].map(String::from).to_vec());
+        let mut ev = vec![];
+        let to = Duration::from_secs(180);
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(5), to));
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(60), to));
+        assert!(e.started.is_none() && e.reapers.is_empty() && ev.is_empty(), "{ev:?}");
+        // The step ended, Steam processes shaders: still waiting, nothing ended.
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(61) + STEAM_GRACE * 4, to));
+        assert!(ev.is_empty(), "{ev:?}");
+        // The game's own reaper: started now.
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(120), to));
+        assert_eq!(ev, vec![LaunchEvent::Started { id: 9 }]);
+        assert_eq!(e.reapers, vec![60]);
     }
 
     #[test]

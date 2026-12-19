@@ -166,9 +166,10 @@ pub fn claim_pids(rec: &SteamStarted, procs: &[Proc]) -> Vec<SteamPid> {
     mains().filter(|p| p.tag.is_none()).map(|p| SteamPid { pid: p.pid, start: p.start }).collect()
 }
 
-/// A Steam game still runs (its reaper `… SteamLaunch AppId=<id> -- …` is alive): its AppId.
+/// A Steam game still runs (its reaper `… SteamLaunch AppId=<id> -- …` is alive): its AppId. A
+/// setup step Steam runs for a game isn't one.
 pub fn other_game(procs: &[Proc]) -> Option<u32> {
-    procs.iter().filter(|p| !p.zombie).find_map(|p| super::track::reaper_appid(&p.cmdline))
+    procs.iter().filter(|p| !p.zombie).find_map(|p| super::track::game_reaper_appid(&p.cmdline))
 }
 
 // ---------------------------------------------------------------------------------------------

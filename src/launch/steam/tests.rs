@@ -96,6 +96,9 @@ fn steam_processes() {
     ));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, REAPER, None)]), Some(570));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, WEBHELPER, None)]), None);
+    // Steam's setup step for a game (install scripts) isn't a game running.
+    let setup = "/home/u/.local/share/Steam/steamrt64/reaper|SteamLaunch|AppId=4259190|Install=1|--|/g/x";
+    assert_eq!(other_game(&[p(1, STEAM, None), p(2, setup, None)]), None);
 }
 
 #[test]

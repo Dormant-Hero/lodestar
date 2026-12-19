@@ -5,21 +5,8 @@
 let quiet = 0;
 let stale = false;
 let waiting = false;
-const beatMs = 1000;
-// The same count for each cover: one Lodestar no longer renames was dropped (its window closes
-// with Lodestar's next drawn frame, which may be a long way off while Lodestar is hidden).
-const quietOf = new Map();
 function isCover(w) {
     return w.pid === me && w.caption.startsWith(coverTitle);
-}
-// The screen a cover's title names ("Lodestar screen cover DP-3 · 17" → DP-3).
-function coverScreen(w) {
-    return w.caption.slice(coverTitle.length).trim().split(" ·")[0];
-}
-// A cover that isn't where it should be: on another screen than its own (KWin moved it there when
-// its screen went, or it opened elsewhere), or dropped by Lodestar.
-function misplaced(w) {
-    return w.output === null || w.output.name !== coverScreen(w) || (quietOf.get(w) || 0) * beatMs > staleAfter;
 }
 function sameScreen(a, b) {
     return a.output !== null && b.output !== null && a.output.name === b.output.name;
@@ -41,40 +28,13 @@ function gameOn(c) {
     }
     return false;
 }
-// A cover shown again goes in front of the other windows above ordinary ones (a picture-in-
-// picture video, the panel).
-function raise(w) {
-    if (typeof workspace.raiseWindow === "function") {
-        workspace.raiseWindow(w);
-    }
-}
 function coverRules() {
     const a = workspace.activeWindow;
-    for (const w of workspace.windowList()) {
-        if (isCover(w)) {
-            w.skipTaskbar = true;
-            w.skipSwitcher = true;
-            w.skipPager = true;
-            // KWin keeps only the active window's fullscreen in front: an inactive cover is an
-            // ordinary window, and a browser or chat raised on its screen would show over the
-            // black. It is hidden whenever another program is in front, or a window of Lodestar's
-            // or the game's is on its screen in front, so above them is safe.
-            if (!w.keepAbove) {
-                w.keepAbove = true;
-            }
-        }
-    }
     const front = a === null ? false : a.pid === me || verdict(a);
     waiting = front === null && !stale;
     if (waiting) {
         // Lodestar is being asked about the window in front: the answer looks again, or the
-        // heartbeat once no answer came in time. The cover on its screen goes now (it is above
-        // ordinary windows, so it would hide the one just brought forward).
-        for (const w of workspace.windowList()) {
-            if (isCover(w) && a !== w && sameScreen(a, w) && !w.minimized) {
-                w.minimized = true;
-            }
-        }
+        // heartbeat once no answer came in time.
         return;
     }
     const playing = gameShown();
@@ -84,12 +44,12 @@ function coverRules() {
         if (!isCover(w)) {
             continue;
         }
-        const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w) || misplaced(w);
+        w.skipTaskbar = true;
+        w.skipSwitcher = true;
+        w.skipPager = true;
+        const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);
         if (w.minimized !== hide) {
             w.minimized = hide;
-            if (!hide) {
-                raise(w);
-            }
         }
     }
 }
@@ -131,27 +91,14 @@ function onActivated() {
         }
     } else if (a !== null) {
         last = a;
-        follow(a);
     }
     coverRules();
 }
-// The window in front moving to another screen (dragged, Meta+Shift+arrow) looks again: the cover
-// there would hide it.
-const followed = new Set();
-function follow(w) {
-    if (w !== null && !isCover(w) && !followed.has(w)) {
-        followed.add(w);
-        w.outputChanged.connect(coverRules);
-    }
-}
-follow(workspace.activeWindow);
 function onRemoved(w) {
     if (w === last) {
         last = null;
     }
     adopted.delete(w);
-    followed.delete(w);
-    quietOf.delete(w);
     coverRules();
 }
 function beat() {
@@ -165,16 +112,8 @@ function beat() {
 const adopted = new Set();
 function watch(w) {
     if (isCover(w)) {
-        w.captionChanged.connect(function () {
-            const was = quietOf.get(w) || 0;
-            quietOf.set(w, 0);
-            if (was * beatMs > staleAfter) {
-                coverRules();
-            }
-            beat();
-        });
+        w.captionChanged.connect(beat);
         w.outputChanged.connect(coverRules);
-        quietOf.set(w, 0);
         beat();
     } else if (!adopted.has(w) && w.normalWindow && isGame(w)) {
         adopted.add(w);
@@ -198,17 +137,9 @@ workspace.windowAdded.connect(watch);
 workspace.windowAdded.connect(coverRules);
 workspace.windowRemoved.connect(onRemoved);
 const heartbeat = new QTimer();
-heartbeat.interval = beatMs;
+heartbeat.interval = 1000;
 heartbeat.timeout.connect(function () {
     if (waiting) {
-        coverRules();
-    }
-    let dropped = false;
-    for (const [w, n] of quietOf) {
-        quietOf.set(w, n + 1);
-        dropped = dropped || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);
-    }
-    if (dropped) {
         coverRules();
     }
     quiet += 1;

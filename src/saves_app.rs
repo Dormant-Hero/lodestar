@@ -23,8 +23,6 @@ pub struct SavesState {
     pub view: Option<(GameId, Option<View>)>,
     /// What the backups use in all (Settings), once asked.
     pub totals: Option<Totals>,
-    /// By cloud source, the games whose saves it keeps (Settings), once asked.
-    pub cloud_counts: Option<Vec<(crate::saves::CloudSource, usize)>>,
     /// The last time the limits removed backups, or a game was over them (Settings shows it).
     pub notice: Option<String>,
     /// The save-location list's last check.
@@ -52,7 +50,6 @@ impl AppState {
             paths: self.paths.clone(),
             scan: self.config.scan.clone(),
             online: c.enabled,
-            cloud_backed: c.cloud_backed(),
         }
     }
 
@@ -84,54 +81,9 @@ impl AppState {
     }
 
     fn game_info(&self, g: &Game) -> GameInfo {
-        GameInfo::of(g, &self.config.save_backups)
-    }
-
-    /// Whether a folder can be kept in the settings: one whose name isn't text (not UTF-8) can't,
-    /// and keeping it would make every later save of the settings fail.
-    pub(crate) fn keepable(&mut self, path: &Path) -> bool {
-        if path.to_str().is_some() {
-            return true;
-        }
-        self.notify_error(
-            "Lodestar can't keep a folder or file whose name has characters it can't read: rename it, or choose \
-             another.",
-        );
-        false
-    }
-
-    /// Folders and files Lodestar found for a game that the player left out.
-    pub fn left_out_save_folders(&self, id: GameId) -> Vec<PathBuf> {
-        let Some(g) = self.library.get(id) else { return vec![] };
-        self.game_info(g).off
-    }
-
-    /// Leave a folder (or file) Lodestar found out of a game's backups (and look again).
-    pub fn leave_out_save_folder(&mut self, id: GameId, path: PathBuf) {
-        if !self.keepable(&path) {
-            return;
-        }
-        let Some(g) = self.library.get(id) else { return };
-        let v = self.config.save_backups.off.entry(crate::saves::SavesConfig::key(g)).or_default();
-        if !v.contains(&path) {
-            v.push(path);
-        }
-        self.save_config();
-        self.look_at_saves(id);
-    }
-
-    /// Back up a folder the player left out again.
-    pub fn include_save_folder(&mut self, id: GameId, path: &Path) {
-        let Some(g) = self.library.get(id) else { return };
-        let key = crate::saves::SavesConfig::key(g);
-        if let Some(v) = self.config.save_backups.off.get_mut(&key) {
-            v.retain(|p| p != path);
-            if v.is_empty() {
-                self.config.save_backups.off.remove(&key);
-            }
-        }
-        self.save_config();
-        self.look_at_saves(id);
+        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let own = self.config.save_backups.own.get(&key).cloned().unwrap_or_default();
+        GameInfo::of(g, own)
     }
 
     /// The player's own save folders for a game.
@@ -142,9 +94,6 @@ impl AppState {
 
     /// Add one of the player's own save folders to a game (and look again).
     pub fn add_own_save_folder(&mut self, id: GameId, path: PathBuf) {
-        if !self.keepable(&path) {
-            return;
-        }
         let Some(g) = self.library.get(id) else { return };
         let key = format!("{}-{}", g.source.key(), g.source_id);
         let v = self.config.save_backups.own.entry(key).or_default();
@@ -168,19 +117,12 @@ impl AppState {
         self.look_at_saves(id);
     }
 
-    /// Back up these games' saves now (a category, all games). Games whose store keeps their
-    /// saves in its cloud are left out unless the settings include them.
+    /// Back up these games' saves now.
     pub fn back_up_saves(&mut self, ids: &[GameId]) {
-        self.back_up_as(ids, Kind::Manual, false);
+        self.back_up_as(ids, Kind::Manual);
     }
 
-    /// Back up one game's saves now, by hand (its Save backups dialog / menu): also when its
-    /// store's cloud keeps them.
-    pub fn back_up_game_saves(&mut self, id: GameId) {
-        self.back_up_as(&[id], Kind::Manual, true);
-    }
-
-    fn back_up_as(&mut self, ids: &[GameId], kind: Kind, by_hand: bool) {
+    fn back_up_as(&mut self, ids: &[GameId], kind: Kind) {
         if !self.config.save_backups.enabled {
             return;
         }
@@ -203,7 +145,7 @@ impl AppState {
         if games.len() > 1 {
             self.saves.progress = Some((0, games.len(), String::new()));
         }
-        self.saves_send(Job::Backup { games, kind, by_hand });
+        self.saves_send(Job::Backup { games, kind });
     }
 
     /// Back up every game's saves.
@@ -216,7 +158,7 @@ impl AppState {
     pub(crate) fn saves_after_play(&mut self, id: GameId) {
         let c = &self.config.save_backups;
         if c.enabled && c.after_play {
-            self.back_up_as(&[id], Kind::AfterPlay, false);
+            self.back_up_as(&[id], Kind::AfterPlay);
         }
     }
 
@@ -264,13 +206,6 @@ impl AppState {
         self.saves_send(Job::Totals);
     }
 
-    /// Count the games each cloud source keeps the saves of (Settings → Save backups).
-    pub fn count_cloud_games(&mut self) {
-        let games: Vec<GameInfo> =
-            self.library.games.iter().filter(|g| can_back_up(g)).map(|g| self.game_info(g)).collect();
-        self.saves_send(Job::CloudCounts { games });
-    }
-
     /// "Check now": the save-location list, asked at once (still a conditional request).
     pub fn check_save_list(&mut self) {
         self.saves_send(Job::CheckList { force: true });
@@ -288,7 +223,6 @@ impl AppState {
             self.saves_send(Job::Recover);
             self.saves_send(Job::CheckList { force: false });
             self.count_saves();
-            self.count_cloud_games();
         }
     }
 
@@ -345,8 +279,12 @@ impl AppState {
                 }
             }
             Done::Totals(t) => self.saves.totals = Some(t),
-            Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
-            Done::ListChecked { checked, meta } => self.save_list_checked(&checked, meta),
+            Done::ListChecked { checked, meta } => {
+                if let Checked::Failed(why) = &checked {
+                    log::info!("save-location list not checked: {why}");
+                }
+                self.saves.list = Some(meta);
+            }
             Done::Recovered(r) => {
                 if r.settled && r.was_done && r.unknown.is_empty() {
                     log::info!("{}", r.message());
@@ -362,8 +300,7 @@ impl AppState {
                         let mut t = format!("{name}: saves restored.");
                         if r.undo.is_some() {
                             t.push_str(
-                                " The saves you had are kept as a \"Before a restore\" backup: restore it to put them \
-                                 back (files this restore added stay).",
+                                " The saves you had are kept as a \"Before a restore\" backup, so you can undo this.",
                             );
                         }
                         if !r.kept.is_empty() {
@@ -385,11 +322,7 @@ impl AppState {
                 };
                 match &line {
                     Ok(t) => self.notify_long(t.clone()),
-                    Err(t) => {
-                        // Not the reason: it may name a save file in a folder from the settings.
-                        log::info!("save backups: {name}: the restore didn't go ahead");
-                        self.notify_error_unlogged(t.clone())
-                    }
+                    Err(t) => self.notify_error(t.clone()),
                 }
                 self.saves.restored = Some((id, line));
                 self.saves_tidied(tidy);
@@ -412,12 +345,7 @@ impl AppState {
                         Outcome::Same if one && kind == Kind::Manual => {
                             self.notify(format!("{name}: no changes since the last backup."))
                         }
-                        Outcome::Cloud(c, _) if one && kind == Kind::Manual => self.notify(format!(
-                            "{name}: left out, {} keeps its saves. Back it up from its Save backups to keep a copy \
-                             here too.",
-                            crate::saves::cloud_name(c)
-                        )),
-                        Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
+                        Outcome::NoSaves { known } if one && kind == Kind::Manual => self.notify(if *known {
                             format!("No saves of {name} were found on this computer.")
                         } else {
                             format!(
@@ -432,29 +360,22 @@ impl AppState {
                         self.look_at_saves(*id);
                     }
                 }
-                if !one {
-                    let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();
-                    self.notify_long(summary(&outcomes, made, bytes, failed.len()));
+                if !one && made == 0 && failed.is_empty() {
+                    self.notify("Save backups: no changes since the last backups.");
+                } else if !one {
+                    self.notify_long(format!(
+                        "Save backups: saves of {made} game{} backed up ({}){}.",
+                        if made == 1 { "" } else { "s" },
+                        crate::saves::size_label(bytes),
+                        if failed.is_empty() { String::new() } else { format!(", {} couldn't be", failed.len()) }
+                    ));
                 }
                 for f in failed.iter().take(3) {
-                    // The worker logged each without the file it names.
-                    self.notify_error_unlogged(format!("Save backup failed: {f}"));
+                    self.notify_error(format!("Save backup failed: {f}"));
                 }
                 self.saves_tidied(tidy);
                 self.count_saves();
             }
-        }
-    }
-
-    /// The save-location list was checked: a new one may leave other games out as cloud-saved, so
-    /// the games each cloud source keeps are counted again (once counted, for Settings).
-    fn save_list_checked(&mut self, checked: &Checked, meta: Meta) {
-        if let Checked::Failed(why) = checked {
-            log::info!("save-location list not checked: {why}");
-        }
-        self.saves.list = Some(meta);
-        if matches!(checked, Checked::Updated(_)) && self.saves.cloud_counts.is_some() {
-            self.count_cloud_games();
         }
     }
 
@@ -478,63 +399,6 @@ impl AppState {
             self.saves.notice = Some(format!("{s} ({day})"));
         }
     }
-}
-
-/// What a backup of many games did, in plain words: what was backed up, then each kind of game
-/// left out and why.
-fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> String {
-    use crate::saves::report::Why;
-    let games = |n: usize| if n == 1 { "1 game".to_string() } else { format!("{n} games") };
-    let count = |f: &dyn Fn(&Outcome) -> bool| results.iter().filter(|r| f(r)).count();
-    let same = count(&|r| *r == Outcome::Same);
-    let cloud = count(&|r| matches!(r, Outcome::Cloud(..)));
-    // By source, in Settings' order: "Steam 30, EA app 3".
-    let sources: Vec<String> = crate::saves::CloudSource::ALL
-        .into_iter()
-        .filter_map(|s| {
-            let n = count(&|r| matches!(r, Outcome::Cloud(_, c) if *c == s));
-            (n > 0).then(|| format!("{} {n}", s.name()))
-        })
-        .collect();
-    let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
-    let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
-    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared;
-    let mut t = if made > 0 {
-        format!("Save backups: saves of {} backed up ({}).", games(made), crate::saves::size_label(bytes))
-    } else {
-        "Save backups: nothing new to back up.".to_string()
-    };
-    if same > 0 {
-        t.push_str(&format!(" {} had no changes since the last backup.", games(same)));
-    }
-    if failed > 0 {
-        t.push_str(&format!(" {} couldn't be backed up.", games(failed)));
-    }
-    let mut out = vec![];
-    if cloud > 0 {
-        out.push(format!(
-            "{cloud} kept in their store's cloud ({}; Settings → Save backups → Advanced can include them)",
-            sources.join(", ")
-        ));
-    }
-    if none > 0 {
-        out.push(format!("{none} with no saves on this computer"));
-    }
-    if unknown > 0 {
-        out.push(format!(
-            "{unknown} that Lodestar doesn't know where their saves are (add the folder in a game's Save backups…)"
-        ));
-    }
-    if shared > 0 {
-        out.push(format!(
-            "{shared} in a Wine prefix that may hold other games, whose saves Lodestar doesn't know (add the folder \
-             in a game's Save backups…)"
-        ));
-    }
-    if !out.is_empty() {
-        t.push_str(&format!(" Left out: {}.", out.join("; ")));
-    }
-    t
 }
 
 #[cfg(test)]
@@ -561,235 +425,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         panic!("the save-backups thread didn't finish");
-    }
-
-    #[test]
-    fn back_up_all_says_what_it_left_out_and_why() {
-        use crate::saves::report::Why;
-        let r = [
-            Outcome::Made(1024),
-            Outcome::Same,
-            Outcome::Cloud("steam", crate::saves::CloudSource::Steam),
-            Outcome::Cloud("gog", crate::saves::CloudSource::Heroic),
-            Outcome::Cloud("steam", crate::saves::CloudSource::Steam),
-            Outcome::NoSaves { known: true, why: Why::NothingThere },
-            Outcome::NoSaves { known: true, why: Why::NoPrefix },
-            Outcome::NoSaves { known: false, why: Why::NoEntry },
-            Outcome::NoSaves { known: false, why: Why::SharedPrefix },
-            Outcome::Failed("disk".into()),
-        ];
-        let all: Vec<&Outcome> = r.iter().collect();
-        assert_eq!(
-            summary(&all, 1, 1024, 1),
-            "Save backups: saves of 1 game backed up (1 KB). 1 game had no changes since the last backup. 1 game \
-             couldn't be backed up. Left out: 3 kept in their store's cloud (Steam 2, Heroic 1; Settings → Save \
-             backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
-             where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
-             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…)."
-        );
-        let same = [Outcome::Same, Outcome::Same];
-        let all: Vec<&Outcome> = same.iter().collect();
-        assert_eq!(
-            summary(&all, 0, 0, 0),
-            "Save backups: nothing new to back up. 2 games had no changes since the last backup."
-        );
-    }
-
-    /// A new save-location list counts the games each cloud source keeps again (Settings shows
-    /// them), once they were counted.
-    #[test]
-    fn a_new_save_list_counts_cloud_games_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        game(&mut st);
-        st.save_list_checked(&Checked::Updated(3), Meta::default());
-        assert!(st.saves.cloud_counts.is_none() && !st.saves.busy, "never counted: nothing asked");
-        st.saves.cloud_counts = Some(vec![(crate::saves::CloudSource::Steam, 9)]);
-        st.save_list_checked(&Checked::Unchanged, Meta::default());
-        assert!(!st.saves.busy, "the same list");
-        st.save_list_checked(&Checked::Updated(3), Meta::default());
-        settle(&mut st);
-        assert_eq!(st.saves.cloud_counts, Some(vec![]));
-    }
-
-    /// A folder whose name isn't text is refused with a word, and the settings still save.
-    #[test]
-    fn a_folder_name_that_isnt_text_is_refused() {
-        use std::os::unix::ffi::OsStrExt;
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let id = game(&mut st);
-        let odd = dir.path().join(std::ffi::OsStr::from_bytes(b"saves-\xff"));
-        st.leave_out_save_folder(id, odd.clone());
-        st.add_own_save_folder(id, odd);
-        assert!(st.config.save_backups.off.is_empty() && st.config.save_backups.own.is_empty());
-        assert_eq!(st.toasts.iter().filter(|t| t.error).count(), 2);
-        st.config.save_backups.enabled = true;
-        st.save_config();
-        assert!(std::fs::read_to_string(st.paths.config_file()).unwrap().contains("enabled = true"));
-    }
-
-    /// A game's single save files in folders others share (the home folder, `~/.config`) are
-    /// backed up and restored, and a restore there writes only the game's files: another
-    /// program's file in a backup (one altered or made by hand) is refused, and another program
-    /// with a file open there doesn't hold the restore up.
-    #[test]
-    fn single_save_files_in_shared_folders_restore_only_themselves() {
-        use crate::saves::{archive, store};
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let id = game(&mut st);
-        let home = st.paths.home.clone();
-        let cfg = home.join(".config");
-        st.paths.config_dir = cfg.join("lodestar");
-        std::fs::create_dir_all(&st.paths.config_dir).unwrap();
-        std::fs::create_dir_all(cfg.join("otherapp")).unwrap();
-        std::fs::write(cfg.join("otherapp/state"), b"another program's").unwrap();
-        let in_cfg = cfg.join("madeup.cfg");
-        let in_home = home.join("madeup.sav");
-        std::fs::write(&in_cfg, b"first").unwrap();
-        std::fs::write(&in_home, b"first").unwrap();
-        let folder = dir.path().join("backups");
-        st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(folder.clone());
-        st.add_own_save_folder(id, in_cfg.clone());
-        st.add_own_save_folder(id, in_home.clone());
-        st.back_up_game_saves(id);
-        settle(&mut st);
-        st.look_at_saves(id);
-        settle(&mut st);
-        let view = st.saves.view.clone().unwrap().1.unwrap();
-        assert_eq!(view.backups.len(), 1);
-        assert!(view.own_missing.is_empty());
-        // Shown as the files, never as all of home or `~/.config`.
-        let mut shown: Vec<PathBuf> = view.folders.iter().map(|f| f.path.clone()).collect();
-        shown.sort();
-        assert_eq!(shown, [in_cfg.clone(), in_home.clone()]);
-        std::fs::write(&in_cfg, b"second").unwrap();
-        std::fs::write(&in_home, b"second").unwrap();
-        // Another program has a file open in ~/.config.
-        let mut other = std::process::Command::new("sh")
-            .arg("-c")
-            .arg("exec 3<\"$0\"; exec sleep 30")
-            .arg(cfg.join("otherapp/state"))
-            .spawn()
-            .unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        st.restore_saves(id, view.backups[0].path.clone());
-        settle(&mut st);
-        let _ = other.kill();
-        let _ = other.wait();
-        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
-        assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
-        assert_eq!(std::fs::read(&in_home).unwrap(), b"first");
-        // Also once they were deleted.
-        std::fs::remove_file(&in_cfg).unwrap();
-        std::fs::remove_file(&in_home).unwrap();
-        st.restore_saves(id, view.backups[0].path.clone());
-        settle(&mut st);
-        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
-        assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
-        assert_eq!(std::fs::read(&in_home).unwrap(), b"first");
-        // A backup with another program's file in ~/.config: refused, nothing written.
-        let g = st.game_info(st.library.get(id).unwrap());
-        let evil = cfg.join("autostart/evil.desktop");
-        std::fs::create_dir_all(evil.parent().unwrap()).unwrap();
-        std::fs::write(&evil, b"[Desktop Entry]").unwrap();
-        let plan = archive::Plan {
-            game: g.game.clone(),
-            kind: Kind::Manual,
-            created: 1_700_000_000,
-            roots: vec![archive::RootIn {
-                path: cfg.clone(),
-                portable: "<home>/.config".into(),
-                files: vec!["madeup.cfg".into(), "autostart/evil.desktop".into()],
-            }],
-            skipped: vec![],
-        };
-        let path = store::new_path(&store::game_dir(&folder, &g.game), 1_700_000_000);
-        archive::write(&path, &plan).unwrap();
-        std::fs::remove_file(&evil).unwrap();
-        st.restore_saves(id, path);
-        settle(&mut st);
-        assert!(matches!(&st.saves.restored, Some((_, Err(_)))), "{:?}", st.saves.restored);
-        assert!(!evil.exists());
-        assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
-    }
-
-    /// A save file the player added, on a games drive outside the home folder, is backed up and
-    /// restored there, also once it was deleted; nothing else in its folder is touched.
-    #[test]
-    fn a_save_file_of_the_players_own_restores() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let id = game(&mut st);
-        let saves = dir.path().join("mnt/games/madeup");
-        assert!(!saves.starts_with(&st.paths.home));
-        std::fs::create_dir_all(&saves).unwrap();
-        std::fs::write(saves.join("save.dat"), b"first").unwrap();
-        std::fs::write(saves.join("other.dat"), b"not the player's").unwrap();
-        st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
-        st.add_own_save_folder(id, saves.join("save.dat"));
-        st.back_up_game_saves(id);
-        settle(&mut st);
-        st.look_at_saves(id);
-        settle(&mut st);
-        let view = st.saves.view.clone().unwrap().1.unwrap();
-        assert_eq!(view.backups.len(), 1);
-        std::fs::write(saves.join("save.dat"), b"second").unwrap();
-        st.restore_saves(id, view.backups[0].path.clone());
-        settle(&mut st);
-        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
-        assert_eq!(std::fs::read(saves.join("save.dat")).unwrap(), b"first");
-        assert_eq!(std::fs::read(saves.join("other.dat")).unwrap(), b"not the player's");
-        std::fs::remove_file(saves.join("save.dat")).unwrap();
-        st.restore_saves(id, view.backups[0].path.clone());
-        settle(&mut st);
-        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
-        assert_eq!(std::fs::read(saves.join("save.dat")).unwrap(), b"first");
-    }
-
-    /// Leave out / Back up again are kept in the settings by game, and a look follows them.
-    #[test]
-    fn a_folder_left_out_stays_out_until_backed_up_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let id = game(&mut st);
-        let saves = st.paths.home.join(".local/share/madeup");
-        std::fs::create_dir_all(saves.join("logs")).unwrap();
-        std::fs::write(saves.join("slot.sav"), b"first").unwrap();
-        std::fs::write(saves.join("logs/a.log"), b"log").unwrap();
-        // The list knows where the game keeps its saves.
-        let list = crate::saves::manifest::Data {
-            games: vec![crate::saves::manifest::Entry {
-                name: "Made-up Quest".into(),
-                files: vec![crate::saves::manifest::FileEntry {
-                    path: "<xdgData>/madeup".into(),
-                    ..Default::default()
-                }],
-                ..Default::default()
-            }],
-            aliases: vec![],
-        };
-        let cache = st.paths.cache_dir.join("save-backups");
-        std::fs::create_dir_all(&cache).unwrap();
-        std::fs::write(cache.join("manifest.json"), serde_json::to_vec(&list).unwrap()).unwrap();
-        st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
-        st.leave_out_save_folder(id, saves.join("logs"));
-        settle(&mut st);
-        assert_eq!(st.left_out_save_folders(id), [saves.join("logs")]);
-        let key = crate::saves::SavesConfig::key(st.library.get(id).unwrap());
-        assert_eq!(crate::config::Config::load(&st.paths).save_backups.off[&key], [saves.join("logs")]);
-        let view = st.saves.view.clone().unwrap().1.unwrap();
-        assert_eq!(view.folders.iter().map(|f| f.files).sum::<usize>(), 1);
-        st.include_save_folder(id, &saves.join("logs"));
-        settle(&mut st);
-        assert!(st.left_out_save_folders(id).is_empty());
-        assert!(crate::config::Config::load(&st.paths).save_backups.off.is_empty());
-        let view = st.saves.view.clone().unwrap().1.unwrap();
-        assert_eq!(view.folders.iter().map(|f| f.files).sum::<usize>(), 2);
     }
 
     #[test]
