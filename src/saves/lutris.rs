@@ -268,7 +268,9 @@ fn scalar(parts: &[&str]) -> String {
     if first.starts_with('"') {
         let mut joined = String::new();
         for p in parts {
-            if joined.ends_with('\\') && !joined.ends_with("\\\\") {
+            // An odd number of `\` at the end: the last escapes the line break (an even number
+            // are escaped `\\`).
+            if joined.chars().rev().take_while(|&c| c == '\\').count() % 2 == 1 {
                 joined.pop();
             } else if !joined.is_empty() {
                 joined.push(' ');
@@ -483,5 +485,8 @@ mod tests {
         assert_eq!(y.get("working_dir").map(String::as_str), Some("/g/it's"));
         assert_eq!(y.len(), 3, "{y:?}");
         assert_eq!(scalar(&["ge # a comment"]), "ge");
+        // PyYAML may wrap right after an escaped `\\` (then a `\` escaping the break).
+        assert_eq!(scalar(&["\"/g/Pok\\xE9mon/Reborn\\\\\\", "Game.exe\""]), "/g/Pok\u{e9}mon/Reborn\\Game.exe");
+        assert_eq!(scalar(&["\"/g/a\\\\", "b\""]), "/g/a\\ b");
     }
 }
