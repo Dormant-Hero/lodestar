@@ -476,8 +476,13 @@ impl<S: Sys> Hygiene<S> {
                     self.jobs.push((now + self.close_delay, Job::Close(l)));
                 } else if close && l.info.client == Client::Steam {
                     if let Some(other) = self.launches.values_mut().find(|o| o.shares_client(&l)) {
-                        // Another Steam game runs: Steam closes after it.
+                        // Another Steam game runs: Steam closes after it. Its processes are
+                        // noted now if that game already started (a Flatpak Steam shows no tag).
                         other.take_over(l);
+                        let (other, started) = (other.info.id, other.started);
+                        if started {
+                            self.claim_steam(other);
+                        }
                     } else {
                         log::info!("game {id} never started: Steam stays open (a new launch uses it)");
                         self.jobs.push((now + self.steam_timing.retry, Job::Parked(l)));

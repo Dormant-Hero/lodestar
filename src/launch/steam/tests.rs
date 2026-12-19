@@ -622,6 +622,27 @@ fn a_retry_soon_after_a_launch_that_never_started_closes_steam_after_its_game() 
     h.handle(Msg::Exited(2), at(200));
     run_until(&mut h, t0, 200, 240);
     assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "closed after the other game");
+
+    // The same with a Flatpak Steam, whose main process shows no tag.
+    let w = Fake::default();
+    started_world(&w);
+    {
+        let mut x = w.0.lock().unwrap();
+        x.procs[0] = p(50, FLATPAK_STEAM, None);
+        x.rec.as_mut().unwrap().flatpak = true;
+    }
+    game_exits(&w);
+    w.0.lock().unwrap().procs.push(p(61, REAPER, Some("t2")));
+    let mut h = steam_hygiene(&w, cfg(true, false));
+    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+    h.handle(Msg::Launch(steam_launch(2, "t2")), at(5));
+    h.handle(Msg::Started(2), at(10));
+    h.handle(Msg::Exited(1), at(60));
+    run_until(&mut h, t0, 60, 100);
+    w.0.lock().unwrap().procs.retain(|p| p.pid != 61);
+    h.handle(Msg::Exited(2), at(200));
+    run_until(&mut h, t0, 200, 240);
+    assert_eq!(w.0.lock().unwrap().shutdowns, vec![true], "Flatpak Steam closed after the other game");
 }
 
 /// Steam is working on a game when its own game ends (another game's setup step, shaders in the
