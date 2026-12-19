@@ -28,13 +28,25 @@ function gameOn(c) {
     }
     return false;
 }
+// A cover shown again goes in front of the windows raised on its screen meanwhile.
+function raise(w) {
+    if (typeof workspace.raiseWindow === "function") {
+        workspace.raiseWindow(w);
+    }
+}
 function coverRules() {
     const a = workspace.activeWindow;
     const front = a === null ? false : a.pid === me || verdict(a);
     waiting = front === null && !stale;
     if (waiting) {
         // Lodestar is being asked about the window in front: the answer looks again, or the
-        // heartbeat once no answer came in time.
+        // heartbeat once no answer came in time. The cover on its screen goes now (it is above
+        // ordinary windows, so it would hide the one just brought forward).
+        for (const w of workspace.windowList()) {
+            if (isCover(w) && a !== w && sameScreen(a, w) && !w.minimized) {
+                w.minimized = true;
+            }
+        }
         return;
     }
     const playing = gameShown();
@@ -47,9 +59,18 @@ function coverRules() {
         w.skipTaskbar = true;
         w.skipSwitcher = true;
         w.skipPager = true;
+        // KWin keeps only the active window's fullscreen in front: an inactive cover is an
+        // ordinary window, and a browser or chat raised on its screen would show over the black.
+        // It is hidden whenever another program is in front, so above them is safe.
+        if (!w.keepAbove) {
+            w.keepAbove = true;
+        }
         const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);
         if (w.minimized !== hide) {
             w.minimized = hide;
+            if (!hide) {
+                raise(w);
+            }
         }
     }
 }

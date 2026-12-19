@@ -225,6 +225,13 @@ const COVERS_JS: &str = include_str!("kwin/covers.js");
 /// its own screen on Automatic, or another than the one it was sent to, and it may open
 /// without being activated. A game window moving or being minimised looks again.
 ///
+/// While shown they stay above the player's other windows (`keepAbove`, and raised when shown
+/// again): KWin keeps only the active window's fullscreen in front of the others, so a cover is
+/// an ordinary window to it, and a browser or chat raised on its screen showed over the black.
+/// Above them is safe because the cover goes whenever another program is in front; while Lodestar
+/// is asked whether the window in front is the game's, the cover on that window's screen goes
+/// at once.
+///
 /// They never keep the focus. KWin activates every window as it maps (at the default
 /// focus-stealing prevention) and on a click, and the toolkit can't open a window without
 /// activation on Wayland nor hand the focus back there (winit's `focus_window` does nothing on
@@ -349,8 +356,10 @@ mod tests {
         let t = session_script(&s, &Load::default());
         assert!(t.contains("const coverTitle = \"Lodestar screen cover\";"), "{t}");
         assert!(t.contains("const keep = !stale && !(gameSeen && !playing) && front === true;"), "{t}");
-        // Lodestar being asked about the window in front: nothing changes until it answers.
+        // Lodestar being asked about the window in front: only the cover on its screen goes
+        // until it answers.
         assert!(t.contains("waiting = front === null && !stale;"), "{t}");
+        assert!(t.contains("if (isCover(w) && a !== w && sameScreen(a, w) && !w.minimized) {"), "{t}");
         assert!(t.contains("    if (waiting) {\n        coverRules();\n    }"), "and looks again without one");
         assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
@@ -359,6 +368,18 @@ mod tests {
         assert!(t.contains("w.skipSwitcher = true;"), "never in Alt+Tab");
         assert!(t.trim_end().ends_with("coverRules();"), "applied at once too");
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
+    }
+
+    #[test]
+    fn the_covers_stay_above_the_players_other_windows() {
+        let t =
+            session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
+        // KWin keeps only the active fullscreen window in front: a cover is kept above the
+        // ordinary windows on its screen, and raised over those that came meanwhile when shown.
+        assert!(t.contains("if (!w.keepAbove) {\n            w.keepAbove = true;\n        }"), "{t}");
+        assert!(t.contains("if (!hide) {\n                raise(w);"), "{t}");
+        // An older KWin without raiseWindow keeps the rest of the rules running.
+        assert!(t.contains("if (typeof workspace.raiseWindow === \"function\") {"), "{t}");
     }
 
     #[test]
