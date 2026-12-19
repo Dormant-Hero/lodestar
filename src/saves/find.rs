@@ -648,8 +648,9 @@ const GUESS_MAX_BYTES: u64 = 100 * 1024 * 1024;
 /// The game's prefix is its alone: Steam's compat data for its app id, or a Heroic prefix no other
 /// of Heroic's games uses. Its other folders can then be taken as the game's.
 fn own_prefix(g: &GameInfo, env: &Env, prefix: &Path) -> bool {
-    // A prefix Steam for Windows is in: Steam runs other games there.
-    if g.steam_roots.iter().any(|r| r.starts_with(prefix)) {
+    // A prefix Steam for Windows is in: Steam runs other games there. Wine's own prefix (and
+    // umu's default one): anything run with Wine may use it.
+    if g.steam_roots.iter().any(|r| r.starts_with(prefix)) || super::lutris::default_prefix(&env.home, prefix) {
         return false;
     }
     // A Lutris prefix no other game of Lutris's names.
@@ -2007,6 +2008,15 @@ mod tests {
         assert!(locate(&g, &h.env, None).guessed);
         write("other", &pfx);
         assert!(!locate(&g, &h.env, None).guessed, "another Heroic game uses the same prefix");
+        // Wine's own prefix, or umu's default one: anything run with Wine may use it.
+        for shared in [".wine", "Games/umu/umu-default"] {
+            let wine = h.env.home.join(shared);
+            touch(&wine.join("drive_c/users/player/AppData/Roaming/Thing/s.sav"));
+            write("solo", &wine);
+            let l = locate(&GameInfo { heroic_app: Some("solo".into()), ..Default::default() }, &h.env, None);
+            assert_eq!(l.prefix.as_ref(), Some(&wine));
+            assert!(!l.prefix_own && !l.guessed, "{shared}");
+        }
     }
 
     /// A Steam game's own Steam Cloud folder is found also when the list doesn't name it, and

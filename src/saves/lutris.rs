@@ -231,9 +231,15 @@ fn prefix_users(inst: &Install, conn: &rusqlite::Connection, home: &Path, prefix
             }
         }
     }
-    // Wine's own prefix, and umu's for games it doesn't know: anything run with Wine (or umu)
-    // may use it.
-    if same(&home.join(".wine")) || same(&home.join("Games/umu/umu-default")) { n.max(2) } else { n }
+    if default_prefix(home, prefix) { n.max(2) } else { n }
+}
+
+/// Wine's own prefix (`~/.wine`), or umu's for games it doesn't know (`~/Games/umu/umu-default`):
+/// anything run with Wine (or umu) may use it, so it is never one game's.
+pub fn default_prefix(home: &Path, prefix: &Path) -> bool {
+    [home.join(".wine"), home.join("Games/umu/umu-default")]
+        .iter()
+        .any(|d| prefix == d || prefix == d.join("pfx") || canon(&wine_root(prefix)) == canon(&wine_root(d)))
 }
 
 /// The values directly under `game:` in a Lutris game file, as Lutris writes it (PyYAML's
