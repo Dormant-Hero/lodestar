@@ -247,7 +247,8 @@ impl ThemeManager {
         self.failed.lock().is_ok_and(|f| f.contains(key))
     }
 
-    fn note_load(&self, key: &str, ok: bool) {
+    /// Remember whether listed theme `key` loaded the last time it was tried.
+    pub(crate) fn note_load(&self, key: &str, ok: bool) {
         if let Ok(mut f) = self.failed.lock() {
             if ok {
                 f.remove(key);
@@ -301,31 +302,62 @@ impl ThemeManager {
     fn load_listed(&self, key: &str) -> Result<Arc<Theme>, Option<String>> {
         let mut problem = if key.is_empty() { None } else { Some(format!("Theme “{key}” not found")) };
         if let Some(info) = self.find(key) {
-            match &info.dir {
-                None => {
-                    if let Some((k, file)) = builtin::all().into_iter().find(|(k, _)| *k == info.key) {
-                        return Ok(Arc::new(Theme::new(k, file, None)));
-                    }
-                }
-                Some(dir) => {
-                    match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT).and_then(|t| ThemeFile::load(&t)) {
-                        Ok((file, notes)) => {
-                            self.note_load(&info.key, true);
-                            log_notes(&info.key, &file, &notes);
-                            let folder = ThemeFolder::open(dir.clone());
-                            return Ok(Arc::new(Theme::new(info.key.clone(), file, Some(folder))));
-                        }
-                        Err(e) => {
-                            self.note_load(&info.key, false);
-                            log::warn!("loading theme {key}: {e:#}");
-                            problem = Some(format!("Theme “{key}” couldn't be loaded"));
-                        }
-                    }
-                }
+            let loaded = load_info(info, None);
+            if info.dir.is_some() {
+                self.note_load(&info.key, loaded.is_ok());
+            }
+            match loaded {
+                Ok(theme) => return Ok(theme),
+                Err(_) if info.dir.is_some() => problem = Some(format!("Theme “{key}” couldn't be loaded")),
+                Err(_) => {}
             }
         }
         Err(problem)
     }
+}
+
+/// Listed theme `info` with colour scheme `scheme` applied (when it has it): a user theme's
+/// `theme.toml` read and its folder's files listed, a built-in from the model parsed at start.
+/// Why not, for the log, when it can't be read.
+pub fn load_info(info: &ThemeInfo, scheme: Option<&str>) -> Result<Arc<Theme>, String> {
+    let Some(dir) = &info.dir else {
+        let (k, file) = builtin::all()
+            .into_iter()
+            .find(|(k, _)| *k == info.key)
+            .ok_or_else(|| format!("no built-in theme {}", info.key))?;
+        return Ok(with_scheme(Arc::new(Theme::new(k, file, None)), scheme));
+    };
+    #[cfg(test)]
+    FULL_LOADS.with(|n| n.set(n.get() + 1));
+    match load::read_text(dir, "theme.toml", load::THEME_FILE_LIMIT).and_then(|t| ThemeFile::load(&t)) {
+        Ok((file, notes)) => {
+            log_notes(&info.key, &file, &notes);
+            let folder = ThemeFolder::open(dir.clone());
+            Ok(with_scheme(Arc::new(Theme::new(info.key.clone(), file, Some(folder))), scheme))
+        }
+        Err(e) => {
+            log::warn!("loading theme {}: {e:#}", info.key);
+            Err(format!("{e:#}"))
+        }
+    }
+}
+
+// A theme may be loaded on one thread and drawn on another.
+const _: () = {
+    fn send_sync<T: Send + Sync>() {}
+    let _ = send_sync::<Theme>;
+    let _ = send_sync::<ThemeInfo>;
+};
+
+#[cfg(test)]
+thread_local! {
+    static FULL_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many user themes this thread has read from their folders.
+#[cfg(test)]
+pub(crate) fn full_loads_here() -> usize {
+    FULL_LOADS.with(|n| n.get())
 }
 
 /// Theme `t` with its colour scheme `scheme` applied, when it has it.
@@ -486,6 +518,40 @@ mod tests {
         let (t, problem) = m.load_checked("night");
         assert_eq!(t.key, builtin::all()[0].0);
         assert!(problem.is_some_and(|p| p.contains("night")), "the fallback is reported");
+    }
+
+    /// The loader the theme worker runs gives the theme a key loads, with its colour scheme,
+    /// and counts one read of its folder; a built-in reads nothing.
+    #[test]
+    fn loading_a_listed_theme_gives_what_its_key_loads() {
+        let dir = TempThemes::new();
+        let theme = dir.path().join("mine");
+        crate::test_support::write_file(
+            &theme.join("theme.toml"),
+            "[theme]\nname = \"Mine\"\n[palette]\naccent = \"#123456\"\n\
+             [color_schemes.warm]\npalette = { accent = \"#ff8a3d\" }\n",
+        );
+        crate::test_support::write_file(&theme.join("art/bg.png"), b"x");
+        let m = ThemeManager::new(dir.path().to_path_buf());
+        let info = m.find("mine").unwrap().clone();
+        let before = full_loads_here();
+        let t = load_info(&info, None).unwrap();
+        assert_eq!(full_loads_here(), before + 1);
+        let (by_key, problem) = m.load_checked("mine");
+        assert_eq!(problem, None);
+        assert_eq!((&t.key, &t.file, t.dir()), (&by_key.key, &by_key.file, by_key.dir()));
+        assert_eq!(t.resolve("art/bg.png"), Some(theme.join("art/bg.png")));
+        let warm = load_info(&info, Some("warm")).unwrap();
+        assert_eq!(warm.file, m.load_with_scheme("mine", Some("warm")).0.file);
+        assert_eq!(warm.file.palette.accent.to_hex(), "#ff8a3d");
+
+        let shelf = m.find("Shelf").unwrap().clone();
+        let before = full_loads_here();
+        assert_eq!(load_info(&shelf, None).unwrap().file, m.load("Shelf").file);
+        assert_eq!(full_loads_here(), before);
+
+        std::fs::write(theme.join("theme.toml"), "this is = = not toml").unwrap();
+        assert!(load_info(&info, None).is_err());
     }
 
     #[test]
