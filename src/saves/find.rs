@@ -575,36 +575,57 @@ const LAUNCHERS: &[&str] = &[
     "ea app",
     "ea core",
     "ealaunchhelper",
-    "origin",
-    "origin games",
     "ubisoft game launcher",
     "ubisoft connect",
-    "uplay",
     "epicgameslauncher",
     "epic games launcher",
     "epic online services",
-    "gog.com",
     "gog galaxy",
     "galaxyclient",
     "battle.net",
-    "blizzard entertainment",
     "rockstar games launcher",
     "social club",
     "plariumplay",
+    "riot client",
+    "bethesda.net launcher",
+    "xboxapp",
+];
+
+/// Names that are a store's or a launcher's folder only as a guessed folder itself: deeper in a
+/// game's folder they are the game's own (`Saved/SaveGames/Steam/<id>`, Final Fantasy XV's
+/// `Origin/savestorage`, a publisher's `Blizzard Entertainment/<game>`).
+const LAUNCHERS_TOP: &[&str] = &[
+    "steam",
+    "steamworks",
+    "origin",
+    "origin games",
+    "uplay",
+    "gog.com",
+    "blizzard entertainment",
+    "riot games",
     "plarium",
     "itch",
     "amazon games",
-    "riot client",
-    "riot games",
-    "bethesda.net launcher",
-    "xboxapp",
-    "steam",
-    "steamworks",
+    "mozilla",
+    "moonchild productions",
+    "waterfox",
 ];
 
-/// Folders and files of a web browser's profile (an Electron or a store's launcher, an SDK's web
-/// view): its cookies, logins, sessions and web storage, never taken in a guess.
-const BROWSER_DIRS: &[&str] = &[
+/// A web browser's storage folders (lower case): never taken from a guessed folder, at any depth.
+const WEB_STORAGE: &[&str] = &[
+    "local storage",
+    "session storage",
+    "indexeddb",
+    "leveldb",
+    "service worker",
+    "blob_storage",
+    "webstorage",
+    "shared_proto_db",
+];
+
+/// The folders of a Chromium profile (an Electron or NW.js game's own web view): its storage,
+/// caches and settings, never saves.
+const CHROMIUM_DIRS: &[&str] = &[
     "network",
     "local storage",
     "session storage",
@@ -614,28 +635,68 @@ const BROWSER_DIRS: &[&str] = &[
     "service worker",
     "blob_storage",
     "sessions",
-    "shared proto db",
+    "shared_proto_db",
     "webstorage",
     "gpucache",
+    "dawncache",
+    "dawngraphitecache",
+    "dawnwebgpucache",
+    "grshadercache",
+    "shadercache",
+    "graphitedawncache",
+    "code cache",
     "crashpad",
     "extension state",
+    "extensions",
+    "local extension settings",
+    "sync extension settings",
+    "managed extension settings",
     "sync data",
+    "file system",
+    "platform notifications",
+    "videodecodestats",
+    "autofillstrikedatabase",
+    "storage",
+    "shared dictionary",
+    "segmentation platform",
+    "feature engagement tracker",
+    "optimization_guide_hint_cache_store",
+    "optimization_guide_model_metadata_store",
+    "budgetdatabase",
+    "commerce subscription db",
+    "download service",
+    "pepper data",
+    "web applications",
+    "partitions",
+    "default",
 ];
 
-/// Whether `rel` (in a guessed folder) is a web browser's or a launcher's: in one of their
-/// folders ([`BROWSER_DIRS`], [`LAUNCHERS`]), or a browser's own file (cookies, logins, web data,
-/// history, sessions, `Local State`).
+/// Whether `rel` (in a guessed folder) is a web browser's or a launcher's, wherever it is: in a
+/// launcher's folder ([`LAUNCHERS`]) or a browser's storage ([`WEB_STORAGE`]), or a cookie file.
 fn browser_or_launcher(rel: &Path) -> bool {
     let lower = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
     let in_dir = rel.parent().into_iter().flat_map(Path::components).any(|c| {
         let d = lower(c.as_os_str());
-        BROWSER_DIRS.contains(&d.as_str()) || LAUNCHERS.contains(&d.as_str())
+        WEB_STORAGE.contains(&d.as_str()) || LAUNCHERS.contains(&d.as_str())
     });
-    let name = rel.file_name().map(lower).unwrap_or_default();
-    in_dir
-        || name.contains("cookie")
-        || BROWSER_PROFILE.contains(&name.as_str())
-        || WEB_BROWSER_STORES.iter().any(|s| name.starts_with(s))
+    in_dir || rel.file_name().map(lower).unwrap_or_default().contains("cookie")
+}
+
+/// In a guessed folder that is an Electron or NW.js game's own Chromium profile, whether `rel`
+/// (relative to the profile) may be a save: in a folder of its own that isn't Chromium's, or a
+/// file right in the profile with an extension (Chromium's own files there have none:
+/// `Preferences`, `Local State`, `Login Data` …).
+fn chromium_game_file(rel: &Path) -> bool {
+    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+    match parts.as_slice() {
+        [name] => {
+            rel.extension().is_some()
+                && !WEB_BROWSER_STORES.iter().any(|s| name.starts_with(s))
+                && !BROWSER_PROFILE.contains(&name.as_str())
+        }
+        [dir, ..] => !CHROMIUM_DIRS.contains(&dir.as_str()),
+        [] => false,
+    }
 }
 
 /// Parts of a folder's name that say it is a launcher's, a library's or a log, not saves.
@@ -644,6 +705,10 @@ const NOT_SAVES_PARTS: &[&str] = &["cache", "crash", "launcher", "sdk", "consent
 /// Files that mark a web browser's profile (a launcher's or an SDK's web view, with its cookies):
 /// the profile's folder is never taken.
 const BROWSER_PROFILE: &[&str] = &["cookies", "cookies-journal", "local state"];
+
+/// Files that mark a Gecko (Firefox) profile, its logins and their key: the profile's folder is
+/// never taken, not even a guessed folder's own.
+const GECKO_PROFILE: &[&str] = &["cookies.sqlite", "key4.db", "logins.json", "places.sqlite", "cert9.db"];
 
 /// Inside a guessed folder, sub-folders that are a program's logs, caches or a web view's stores,
 /// not saves (whole names, lower case; also any name ending in "cache" or "sdk"). A game's own folder in a
@@ -656,7 +721,6 @@ const NOT_SAVES_INSIDE: &[&str] = &[
     "crashreports",
     "crash reports",
     "launcher",
-    "network",
     "local storage",
     "session storage",
     "indexeddb",
@@ -787,6 +851,7 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                     let n = e.file_name().to_string_lossy().to_lowercase();
                     !NOT_SAVES.contains(&n.as_str())
                         && !LAUNCHERS.contains(&n.as_str())
+                        && !LAUNCHERS_TOP.contains(&n.as_str())
                         && !NOT_SAVES_PARTS.iter().any(|p| n.contains(p))
                         && !(place == "Documents" && n == "my games")
                 })
@@ -796,31 +861,38 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
             for d in found {
                 let mut one = walk::Found::default();
                 walk::walk(&Pattern { base: d.clone(), rest: vec![], ci: false }, &[], &mut one);
-                // A web browser's profile (the folder holding its cookies; above `Network`): left out
-                // whole, the game's saves beside it kept.
-                let profiles: Vec<PathBuf> = one
-                    .roots
-                    .values()
-                    .flatten()
-                    .filter(|f| {
-                        f.file_name()
-                            .is_some_and(|n| BROWSER_PROFILE.contains(&n.to_string_lossy().to_lowercase().as_str()))
-                    })
+                // A web browser's profile (the folder holding its cookies; above `Network`), or a
+                // Gecko one: left out whole, the game's saves beside it kept.
+                let all: Vec<&PathBuf> = one.roots.values().flatten().collect();
+                let name = |f: &Path| f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                let gecko: Vec<PathBuf> = all
+                    .iter()
+                    .filter(|f| GECKO_PROFILE.contains(&name(f).as_str()))
+                    .filter_map(|f| f.parent().map(Path::to_path_buf))
+                    .collect();
+                let profiles: Vec<PathBuf> = all
+                    .iter()
+                    .filter(|f| BROWSER_PROFILE.contains(&name(f).as_str()))
                     .filter_map(|f| {
                         let d = f.parent()?;
                         let net = d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("network"));
                         Some(if net { d.parent()? } else { d }.to_path_buf())
                     })
                     .collect();
-                // A guessed folder that is itself a web view's profile (an Electron or NW.js game's,
-                // or a launcher's): the files beside the browser's own may be saves. Its web
+                // A guessed folder that is itself a Chromium profile is an Electron or NW.js game's
+                // (or a launcher's): only its files outside Chromium's own may be saves. Its web
                 // storage never is taken: a launcher keeps its logins there (add the folder by
                 // hand for a game that keeps its saves there).
                 for files in one.roots.values_mut() {
                     files.retain(|f| {
-                        guessed_save(f)
-                            && !browser_or_launcher(f)
-                            && !profiles.iter().any(|p| !web_game_profile(p) && f.starts_with(p))
+                        if !guessed_save(f) || browser_or_launcher(f) || gecko.iter().any(|p| f.starts_with(p)) {
+                            return false;
+                        }
+                        match profiles.iter().filter(|p| f.starts_with(p)).max_by_key(|p| p.components().count()) {
+                            None => true,
+                            Some(p) if web_game_profile(p) => f.strip_prefix(p).is_ok_and(chromium_game_file),
+                            Some(_) => false,
+                        }
                     });
                 }
                 one.roots.retain(|_, fs| !fs.is_empty());
@@ -2020,6 +2092,66 @@ mod tests {
         let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
         let files: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
         assert_eq!(files, [user.join("Documents/Rockstar Games/Made Game/Profiles/save0001")], "{:?}", l.found);
+    }
+
+    /// A guess keeps a game's own folders named like a store (`Saved/SaveGames/Steam/<id>`),
+    /// files named like a browser's outside a browser's profile, and an Electron game's own files;
+    /// never Chromium's files in that game's profile, nor anything of a Gecko profile.
+    #[test]
+    fn guesses_keep_saves_named_like_stores_and_browsers() {
+        let h = home();
+        let user = h.lib.join("steamapps/compatdata/4242/pfx/drive_c/users/steamuser");
+        let keep = [
+            "AppData/Local/MadeGame/Saved/SaveGames/Steam/7656/slot1.sav",
+            "Documents/My Games/MADE RPG/Steam/7656/SAVE01.dat",
+            "Documents/My Games/MADE XV/Origin/savestorage/s.sav",
+            "AppData/Local/First_Attempt/Saved/SaveGames/History.sav",
+            "AppData/LocalLow/Wild/SaveData/1/Sessions/a.sessionData",
+            "AppData/Local/Netgame/Network/profile.sav",
+            "AppData/Roaming/madegame/saves/slot1.json",
+            "AppData/Roaming/madegame/progress.json",
+        ];
+        for f in keep {
+            touch(&user.join(f));
+        }
+        let electron = user.join("AppData/Roaming/madegame");
+        for f in [
+            "Local State",
+            "Network/Cookies",
+            "Preferences",
+            "Secure Preferences",
+            "Account Web Data",
+            "QuotaManager",
+            "QuotaManager-journal",
+            "DIPS",
+            "LOCK",
+            "LOG",
+            "shared_proto_db/000003.log",
+            "File System/000/t/00/00000000",
+            "Local Storage/leveldb/000003.log",
+            "IndexedDB/https_x_0.indexeddb.leveldb/000003.log",
+        ] {
+            touch(&electron.join(f));
+        }
+        // A Gecko profile in the game's prefix: its logins and their key never go.
+        let gecko = user.join("AppData/Roaming/SomeBrowser/Profiles/x.default");
+        for f in ["logins.json", "key4.db", "cookies.sqlite", "prefs.js", "storage/default/x/ls/data.sqlite"] {
+            touch(&gecko.join(f));
+        }
+        touch(&user.join("AppData/Roaming/Mozilla/Firefox/Profiles/y.default/logins.json"));
+        let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
+        let mut files: Vec<PathBuf> =
+            l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
+        files.sort();
+        let mut want: Vec<PathBuf> = keep.iter().map(|f| user.join(f)).collect();
+        want.sort();
+        assert_eq!(files, want);
+        // An Electron game's profile with nothing of its own: nothing guessed there.
+        for f in keep {
+            fs::remove_file(user.join(f)).unwrap();
+        }
+        let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
+        assert_eq!(l.found.file_count(), 0, "{:?}", l.found);
     }
 
     /// A game the list doesn't know, or whose list paths hold nothing: in a prefix that is its
