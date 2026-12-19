@@ -94,6 +94,7 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
+        exact: vec![],
         never: vec![f.folder.clone(), f.journal.clone()],
         idle,
         now: 2_000,

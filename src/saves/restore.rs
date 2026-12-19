@@ -65,6 +65,9 @@ pub struct Request<'a> {
     pub journal_dir: &'a Path,
     /// Save folders must be inside one of these.
     pub allowed: Vec<PathBuf>,
+    /// … or be one of these: the game's own folders (its install folder, a Lutris game's .exe
+    /// folder), whose saves may be right in them (`<base>/save.sv`), wherever they are.
+    pub exact: Vec<PathBuf>,
     /// … and never inside one of these (the backup folder, Lodestar's folders).
     pub never: Vec<PathBuf>,
     /// Err(why) while the game (or anything that may write its saves) runs. Asked before the
@@ -942,6 +945,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         v.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect()
     };
     let allowed = canon(&req.allowed);
+    let exact = canon(&req.exact);
     let never = canon(&req.never);
     let mut roots: Vec<PathBuf> = vec![];
     let mut shared: Vec<bool> = vec![];
@@ -949,7 +953,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let root = PathBuf::from(&r.path);
         let is_shared = (req.shared)(&root);
         // A shared one may be one of these itself (the home folder): its files are checked.
-        let inside = allowed.iter().any(|a| root.starts_with(a) && (&root != a || is_shared));
+        let inside = allowed.iter().any(|a| root.starts_with(a) && (&root != a || is_shared)) || exact.contains(&root);
         // A save folder holding one of these (`~/.config`) is fine: no file may go into it (below).
         let barred = never.iter().any(|n| root.starts_with(n));
         let fits = if is_shared {

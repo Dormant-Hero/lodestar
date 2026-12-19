@@ -109,6 +109,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
+        exact: vec![],
         never: vec![f.folder.clone(), f.journal.clone()],
         idle,
         now: 2_000,
@@ -597,6 +598,13 @@ fn only_inside_the_games_folders() {
     let mut r = req(&f, &idle);
     r.allowed = vec![f.home.join("Games")];
     assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    // A save folder that is one of the folders allowed is too broad (a library, a prefix)…
+    r.allowed = vec![f.saves.clone()];
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    // … unless it is one of the game's own folders (its saves right in its install folder, on a
+    // games drive outside home).
+    r.exact = vec![f.saves.clone()];
+    assert!(restore(&r, Faults::default()).is_ok());
     let mut r = req(&f, &idle);
     r.never.push(f.home.join(".local"));
     assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));

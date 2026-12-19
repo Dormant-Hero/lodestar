@@ -380,6 +380,7 @@ fn do_job(
             allowed.extend(env.steam_libraries.iter().cloned());
             allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
+            let folders_exact = folders.clone();
             dirs.extend(folders);
             // The backup's own save folders are watched too (a program with a file open there).
             // In a folder others share (`~/.config`), only the game's files there.
@@ -421,6 +422,7 @@ fn do_job(
                 folder: &ctx.folder,
                 journal_dir: &ctx.journal_dir(),
                 allowed,
+                exact: folders_exact,
                 never: ctx.never(),
                 idle: &idle,
                 now: now(),
