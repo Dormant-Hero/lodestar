@@ -113,14 +113,14 @@ pub struct BoxKeys {
     pub direction: Option<Direction>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gap: Option<Ref<f32>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::lenient::opt_brush")]
     pub background: Option<Brush>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_color: Option<Ref<Color>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub border_width: Option<Sides>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub shadow: Option<Shadow>,
+    pub shadow: Option<Box<Shadow>>,
     /// Children are cut at the box's edge.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub clip: bool,

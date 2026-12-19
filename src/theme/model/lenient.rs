@@ -12,14 +12,22 @@
 //! An element whose kind can't be read becomes `Element::Unknown`, which keeps its whole table
 //! and is written back from it.
 //!
-//! The tables inside an element (a text style, a gradient, grid tiles, a glow, transitions, a
-//! rail's entries) refuse keys they don't know: a typo in one is a value that can't be read,
-//! kept and named like any other, where serde's default would drop it unseen. A text style
-//! sets aside just that key; the others are one value of the element.
+//! The tables inside an element refuse keys they don't know: a typo in one is a value that
+//! can't be read, kept and named like any other, where serde's default would drop it unseen.
+//! A text style, grid tiles, a glow, transitions and each of them, a rail's entry and a
+//! gradient in a colour key set aside just that key, keeping it themselves (`InnerTable`), and
+//! the rest of the table is used; any other (a shadow, an image's `tile`) is one value of the
+//! element, and so is a glow without its colour and a gradient with something it can't read
+//! and no stops it can. A rail entry without its key sets the whole `entries` list aside. A
+//! gradient outside elements is one value of its section.
 
-use super::{Common, Element, TextStyle, ThemeFile};
-use serde::{Deserialize, Serialize};
+use super::{
+    BoxKeys, Brush, Common, Element, Glow, Gradient, GridTiles, RailEntry, TextStyle, ThemeFile, Transition,
+    Transitions,
+};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
+use std::fmt;
 use toml::{Table, Value};
 
 /// A value the loader couldn't read, and why.
@@ -29,36 +37,57 @@ pub struct UnreadValue {
     pub reason: String,
 }
 
-/// The keys of one table that couldn't be read, by key.
+/// The keys of one table that couldn't be read, by key. Almost every table has none, so the
+/// map is kept behind a pointer, and only while it has an entry: an empty one would make two
+/// tables that hold the same values compare unequal.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Unread(BTreeMap<String, UnreadValue>);
+pub struct Unread(Option<Box<Entries>>);
+
+/// The map of an `Unread` that has entries (a type of its own, so the box holds the map's
+/// three words and an empty `Unread` is one null pointer).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Entries(BTreeMap<String, UnreadValue>);
 
 impl Unread {
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.is_none()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &UnreadValue)> {
-        self.0.iter()
+        self.0.iter().flat_map(|m| m.0.iter())
     }
 
     #[cfg(test)]
     pub fn contains(&self, key: &str) -> bool {
-        self.0.contains_key(key)
+        self.0.as_ref().is_some_and(|m| m.0.contains_key(key))
     }
 
     /// Forget the raw value of `key` (the creator's "Use the default", or an edit of it).
     pub fn remove(&mut self, key: &str) -> bool {
-        self.0.remove(key).is_some()
+        let Some(m) = &mut self.0 else { return false };
+        let gone = m.0.remove(key).is_some();
+        if m.0.is_empty() {
+            self.0 = None;
+        }
+        gone
     }
 
     pub(super) fn insert(&mut self, key: String, raw: Value, reason: String) {
-        self.0.insert(key, UnreadValue { raw, reason });
+        self.0.get_or_insert_default().0.insert(key, UnreadValue { raw, reason });
+    }
+
+    pub(super) fn retain(&mut self, f: impl FnMut(&String, &mut UnreadValue) -> bool) {
+        if let Some(m) = &mut self.0 {
+            m.0.retain(f);
+            if m.0.is_empty() {
+                self.0 = None;
+            }
+        }
     }
 
     /// Put the raw values into `t`, in place of whatever the fields wrote for those keys.
     pub(super) fn write_into(&self, t: &mut Table) {
-        for (k, u) in &self.0 {
+        for (k, u) in self.iter() {
             t.insert(k.clone(), u.raw.clone());
         }
     }
@@ -88,9 +117,10 @@ pub(super) fn shorten_floats(v: &mut Value) {
 /// fail are set aside, and the rest is read. Fails only when no single key is to blame.
 ///
 /// A table is read up to three times here, so the keys that hold other tables read this way
-/// (an element's children, a view's elements) must be taken out first and read once on their
-/// own (`read_apart`): left in, a tree whose tables each hold one wrong key would cost three
-/// reads per level, and a stranger's theme could keep Lodestar busy for hours.
+/// (an element's children, its grid tiles and transitions, a view's elements) must be taken out
+/// first and read once on their own (`read_apart`): left in, a tree whose tables each hold one
+/// wrong key would cost three reads per level, and a stranger's theme could keep Lodestar busy
+/// for hours.
 pub(super) fn isolate<T>(
     table: &Table,
     fixed: &[&str],
@@ -153,35 +183,81 @@ pub(super) fn read_section<T>(
     strict: impl Fn(Value) -> Result<T, toml::de::Error>,
     unread: impl FnOnce(&mut T) -> &mut Unread,
 ) -> Result<T, String> {
+    read_with(v, &[], strict, unread)
+}
+
+/// `read_section` for a table that means nothing without its `fixed` keys (a glow's colour, a
+/// rail entry's key): every key is tried with them, so a wrong or missing one fails the table.
+pub(super) fn read_with<T>(
+    v: Value,
+    fixed: &[&str],
+    strict: impl Fn(Value) -> Result<T, toml::de::Error>,
+    unread: impl FnOnce(&mut T) -> &mut Unread,
+) -> Result<T, String> {
     let Value::Table(t) = v else {
         return Err(format!("expected a table, found {}", v.type_str()));
     };
-    let (mut out, bad) = isolate(&t, &[], strict).map_err(|e| reason(&e))?;
+    let (mut out, bad) = isolate(&t, fixed, strict).map_err(|e| reason(&e))?;
     *unread(&mut out) = bad;
     Ok(out)
 }
 
-/// `read_section` for a section whose `key` holds tables that are read leniently themselves
-/// (see `isolate`): the rest is read first, then `key` once, by `set`, which hands the value
-/// back with the reason when it has the wrong shape.
+/// `read_section` for a section whose `keys` hold tables that are read leniently themselves
+/// (see `isolate`): the rest is read first, then each of `keys` once, by `set`, which hands the
+/// value back with the reason when it can't be read.
 pub(super) fn read_apart<T>(
     v: Value,
     strict: impl Fn(Value) -> Result<T, toml::de::Error>,
     unread: impl Fn(&mut T) -> &mut Unread,
-    key: &str,
-    set: impl FnOnce(&mut T, Value) -> Result<(), (Value, String)>,
+    keys: &[&str],
+    mut set: impl FnMut(&mut T, &str, Value) -> Result<(), (Value, String)>,
 ) -> Result<T, String> {
     let Value::Table(mut t) = v else {
         return Err(format!("expected a table, found {}", v.type_str()));
     };
-    let apart = t.remove(key);
+    let apart: Vec<(&str, Value)> = keys.iter().filter_map(|&k| t.remove(k).map(|v| (k, v))).collect();
     let mut out = read_section(Value::Table(t), strict, &unread)?;
-    if let Some(v) = apart
-        && let Err((raw, why)) = set(&mut out, v)
-    {
-        unread(&mut out).insert(key.to_string(), raw, why);
+    for (key, v) in apart {
+        if let Err((raw, why)) = set(&mut out, key, v) {
+            unread(&mut out).insert(key.to_string(), raw, why);
+        }
     }
     Ok(out)
+}
+
+/// A value read apart (`read_apart`) with its type's own reader, into `slot`.
+pub(super) fn set_read<T: serde::de::DeserializeOwned>(slot: &mut Option<T>, v: Value) -> Result<(), (Value, String)> {
+    *slot = Some(T::deserialize(v.clone()).map_err(|e| (v, reason(&e)))?);
+    Ok(())
+}
+
+/// `set_read` for a colour key (`brush`).
+pub(super) fn set_brush(slot: &mut Option<Brush>, v: Value) -> Result<(), (Value, String)> {
+    *slot = Some(brush(v.clone()).map_err(|e| (v, reason(&e)))?);
+    Ok(())
+}
+
+/// An element's colour key (`deserialize_with`): a colour, or a gradient read key by key, which
+/// keeps what it can't read itself. A gradient means nothing without its stops, so one whose
+/// stops can't be read is read as one value, as a gradient anywhere else is
+/// (`Brush::deserialize`), and kept whole; one without a list of stops at all is read that way
+/// at once.
+pub(super) fn brush<'de, D: Deserializer<'de>, B: From<Brush>>(d: D) -> Result<B, D::Error> {
+    let v = Value::deserialize(d)?;
+    if let Value::Table(t) = &v
+        && t.get("stops").is_some_and(Value::is_array)
+        && let Ok((mut g, unread)) = isolate(t, &[], Gradient::deserialize)
+        && (unread.is_empty() || !g.stops.is_empty())
+    {
+        g.unread = unread;
+        return Ok(Brush::Gradient(g).into());
+    }
+    Brush::deserialize(v).map(Into::into).map_err(|e| serde::de::Error::custom(e.message()))
+}
+
+/// `brush` for a key that may be left out.
+pub(super) fn opt_brush<'de, D: Deserializer<'de>, B: From<Brush>>(d: D) -> Result<Option<B>, D::Error> {
+    brush(d).map(Some)
 }
 
 /// `[…views]`' elements, for `read_apart`.
@@ -215,24 +291,28 @@ pub(super) fn read_map<V: serde::de::DeserializeOwned>(
 
 /// Implements `Serialize` and `Deserialize` for a section type whose serde derive is
 /// `#[serde(remote = "Self")]` and which has an `unread: Unread` field: reading is lenient
-/// (`read_section`), writing puts the unread values back. `lenient_section!(T, "key" => set)`
-/// reads `key` apart from the rest (`read_apart`).
+/// (`read_section`), writing puts the unread values back. `lenient_section!(T, ["key"] => set)`
+/// reads those keys apart from the rest (`read_apart`), and `lenient_section!(T, fixed ["key"])`
+/// with the keys it can't be read without (`read_with`).
 macro_rules! lenient_section {
     ($t:ty) => {
+        $crate::theme::model::lenient::lenient_section!($t, fixed []);
+    };
+    ($t:ty, fixed [$($fixed:literal),*]) => {
         impl<'de> serde::Deserialize<'de> for $t {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 let v = <toml::Value as serde::Deserialize>::deserialize(d)?;
-                $crate::theme::model::lenient::read_section(v, |v| <$t>::deserialize(v), |s| &mut s.unread)
+                $crate::theme::model::lenient::read_with(v, &[$($fixed),*], |v| <$t>::deserialize(v), |s| &mut s.unread)
                     .map_err(serde::de::Error::custom)
             }
         }
         $crate::theme::model::lenient::lenient_section!(@write $t);
     };
-    ($t:ty, $key:literal => $set:expr) => {
+    ($t:ty, [$($key:literal),*] => $set:expr) => {
         impl<'de> serde::Deserialize<'de> for $t {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 let v = <toml::Value as serde::Deserialize>::deserialize(d)?;
-                $crate::theme::model::lenient::read_apart(v, |v| <$t>::deserialize(v), |s| &mut s.unread, $key, $set)
+                $crate::theme::model::lenient::read_apart(v, |v| <$t>::deserialize(v), |s| &mut s.unread, &[$($key),*], $set)
                     .map_err(serde::de::Error::custom)
             }
         }
@@ -281,7 +361,7 @@ macro_rules! lenient_section {
 /// field differs from the default, so it was set on purpose. (Setting it back to the default
 /// changes nothing; that is what the creator's "Use the default" is for.)
 pub(super) fn drop_edited(unread: &mut Unread, now: &Table, default: &Table) {
-    unread.0.retain(|k, _| now.get(k) == default.get(k));
+    unread.retain(|k, _| now.get(k) == default.get(k));
 }
 pub(super) use lenient_section;
 
@@ -313,6 +393,8 @@ impl Element {
         // Read once each, after the rest (see `isolate`).
         let children = t.remove("children");
         let items = t.remove("item_elements");
+        let apart: Vec<(&str, Value)> =
+            ["tiles", "transitions"].into_iter().filter_map(|k| t.remove(k).map(|v| (k, v))).collect();
         let reason = match t.get("type") {
             None => "it has no type".to_string(),
             Some(Value::String(k)) if !KINDS.contains(&k.as_str()) => {
@@ -328,6 +410,9 @@ impl Element {
                     }
                     if let Some(v) = children {
                         e.set_children(v);
+                    }
+                    for (key, v) in apart {
+                        e.set_apart(key, v);
                     }
                     if let Some(v) = items {
                         let common = e.common_mut();
@@ -347,6 +432,7 @@ impl Element {
         common.extra.clear();
         t.extend(children.map(|v| ("children".to_string(), v)));
         t.extend(items.map(|v| ("item_elements".to_string(), v)));
+        t.extend(apart.into_iter().map(|(k, v)| (k.to_string(), v)));
         Element::Unknown { common, raw: t, reason }
     }
 
@@ -364,6 +450,22 @@ impl Element {
         };
         if let Err((raw, why)) = set_elements(slot, v) {
             common.unread.insert("children".into(), raw, why);
+        }
+    }
+
+    /// Put a table's `tiles` or `transitions` value in place: a grid's tiles, any element's
+    /// transitions, and an unknown key otherwise.
+    fn set_apart(&mut self, key: &str, v: Value) {
+        let read = match (key, &mut *self) {
+            ("tiles", Element::Grid { tiles, .. }) => set_read(tiles, v),
+            ("tiles", e) => {
+                e.common_mut().extra.insert(key.into(), v);
+                return;
+            }
+            (_, e) => set_read(&mut e.common_mut().transitions, v),
+        };
+        if let Err((raw, why)) = read {
+            self.common_mut().unread.insert(key.into(), raw, why);
         }
     }
 
@@ -404,13 +506,11 @@ impl Element {
         Ok(t)
     }
 
-    /// Drop the unread values whose keys the creator has edited, in this element and its
-    /// text styles: a key whose field no longer holds the default the loader left in it was
-    /// set on purpose.
+    /// Drop the unread values whose keys the creator has edited, in this element and the
+    /// tables inside it: a key whose field no longer holds the default the loader left in it
+    /// was set on purpose.
     pub fn drop_edited_unread(&mut self) {
-        for style in self.text_styles_mut() {
-            style.drop_edited_unread();
-        }
+        each_inner_table!(self, common_mut, |_, t: &mut dyn InnerTable| t.drop_edited_unread(), &mut);
         if self.common().unread.is_empty() || matches!(self, Element::Unknown { .. }) {
             return;
         }
@@ -419,18 +519,12 @@ impl Element {
         }
     }
 
-    fn text_styles_mut(&mut self) -> Vec<&mut TextStyle> {
-        match self {
-            Element::Image { fallback_style, .. } => fallback_style.iter_mut().collect(),
-            Element::Text { style, .. }
-            | Element::TextList { style, .. }
-            | Element::DateTime { style, .. }
-            | Element::Rail { style, .. }
-            | Element::HelpBar { style, .. } => vec![style],
-            Element::Carousel { item_text_style, .. } | Element::Grid { item_text_style, .. } => vec![item_text_style],
-            Element::Rows { title_style, item_text_style, .. } => vec![title_style, item_text_style],
-            _ => vec![],
-        }
+    /// The tables inside the element that keep the keys they couldn't read themselves, with
+    /// their places.
+    pub(super) fn inner_tables<'a>(&'a self) -> Vec<(At, &'a Unread)> {
+        let mut out = vec![];
+        each_inner_table!(self, common, |at, t: &'a dyn InnerTable| out.push((at, t.unread())), &);
+        out
     }
 
     fn without_unread(&self) -> Result<Table, toml::ser::Error> {
@@ -438,6 +532,75 @@ impl Element {
         bare.common_mut().unread = Unread::default();
         bare.to_table()
     }
+
+    /// For an element read from its own table `own` with `patch` laid over it: where a value
+    /// the patch sets can't be read and the element has its own there, its own is drawn. With
+    /// `keep`, for the creator, the patch's value inside a table is still kept as one that
+    /// can't be read, so it is written back as it was. Without it, for drawing, it is not: a
+    /// later layer starts from the drawn element's table, which would hold it again. A key of
+    /// the element itself, or a list such as a rail's `entries` (laid over whole), takes the
+    /// element's own value outright: the creator also sets those keys directly (a drag sets
+    /// `pos`), and a kept value would be written over the change. A value the element has none
+    /// of stays as it was read. Returns the places of own values.
+    pub fn draw_own_under(&mut self, own: &Table, patch: &Table, keep: bool) -> Vec<String> {
+        let mut places: Vec<Vec<String>> = vec![];
+        let mut kept: Vec<(At, String, UnreadValue)> = vec![];
+        for (k, u) in self.unread_values() {
+            let steps = k.steps();
+            let Some(path) = patched(patch, &steps) else { continue };
+            if place(own, &path).is_none() || places.contains(&path) {
+                continue;
+            }
+            if let Some(at) = k.at
+                && keep
+                && path == steps
+            {
+                kept.push((at, k.key.to_string(), u.clone()));
+            }
+            places.push(path);
+        }
+        if places.is_empty() {
+            return vec![];
+        }
+        let Ok(mut t) = self.to_table() else { return vec![] };
+        for path in &places {
+            if let (Some(v), Some(slot)) = (place(own, path), place_mut(&mut t, path)) {
+                *slot = v.clone();
+            }
+        }
+        *self = Element::from_table(t);
+        let mut put = |at: At, t: &mut dyn InnerTable| {
+            for (_, key, u) in kept.iter().filter(|(kept_at, ..)| *kept_at == at) {
+                t.unread_mut().insert(key.clone(), u.raw.clone(), u.reason.clone());
+            }
+        };
+        each_inner_table!(self, common_mut, put, &mut);
+        places.iter().map(|path| path.join(".")).collect()
+    }
+}
+
+/// The part of `steps`, the place of a value an element couldn't read, that `patch` sets: all
+/// of it, or the list it is in. None when the patch doesn't set it.
+fn patched(patch: &Table, steps: &[String]) -> Option<Vec<String>> {
+    let mut t = patch;
+    for (i, step) in steps.iter().enumerate() {
+        match t.get(step)? {
+            Value::Table(inner) if i + 1 < steps.len() => t = inner,
+            _ => return Some(steps[..=i].to_vec()),
+        }
+    }
+    None
+}
+
+/// The value at `path` in `t`, through the tables on the way.
+fn place<'a>(t: &'a Table, path: &[String]) -> Option<&'a Value> {
+    let (last, on_the_way) = path.split_last()?;
+    on_the_way.iter().try_fold(t, |t, k| t.get(k)?.as_table())?.get(last)
+}
+
+fn place_mut<'a>(t: &'a mut Table, path: &[String]) -> Option<&'a mut Value> {
+    let (last, on_the_way) = path.split_last()?;
+    on_the_way.iter().try_fold(t, |t, k| t.get_mut(k)?.as_table_mut())?.get_mut(last)
 }
 
 impl ThemeFile {
@@ -452,7 +615,7 @@ impl ThemeFile {
         looks.values_mut().for_each(|c| c.drop_edited_unread());
         // A control whose whole entry couldn't be read is edited once the map has it again
         // (the rule the root's map sections follow, one level down).
-        unread.0.retain(|k, _| !looks.contains_key(k));
+        unread.retain(|k, _| !looks.contains_key(k));
         let views = [Some(&mut self.collections), Some(&mut self.games), self.details.as_mut(), self.home.as_mut()];
         for view in views.into_iter().flatten() {
             view.drop_edited_unread();
@@ -479,7 +642,7 @@ impl ThemeFile {
         if let (Ok(Value::Table(now)), Ok(Value::Table(default))) =
             (self.without_root_unread(), Value::try_from(ThemeFile::default()))
         {
-            self.unread.0.retain(|k, _| match k.split_once('.') {
+            self.unread.retain(|k, _| match k.split_once('.') {
                 // An entry of a map section: kept until the map has that entry again. Not the
                 // comparison below — the default theme's maps are empty, so any other entry
                 // added to the map would drop this one.
@@ -506,7 +669,7 @@ impl ThemeFile {
     /// What couldn't be read outside elements, by the section it is in (`[palette]`,
     /// `[overrides.steam]` …; the file's own top level is `""`). Every lenient value of the
     /// model outside elements has its place here, as it does in `drop_edited_unread` above, and
-    /// every one in an element or its text styles is in `Element::unread_values`: one left out
+    /// every one in an element or the tables inside it is in `Element::unread_values`: one left out
     /// is dropped on edit but never named to the creator (the Check page, and the log line).
     pub fn unread_sections(&self) -> Vec<(String, &Unread)> {
         let mut out = vec![
@@ -533,6 +696,167 @@ impl ThemeFile {
         out
     }
 }
+
+/// A table inside an element that keeps the keys it couldn't read itself, as a section does
+/// (`read_section`): a typo in it costs that key, not the table.
+pub(super) trait InnerTable {
+    fn unread(&self) -> &Unread;
+    fn unread_mut(&mut self) -> &mut Unread;
+    fn drop_edited_unread(&mut self);
+}
+
+macro_rules! inner_table {
+    ($($t:ty),*) => {$(
+        impl InnerTable for $t {
+            fn unread(&self) -> &Unread {
+                &self.unread
+            }
+            fn unread_mut(&mut self) -> &mut Unread {
+                &mut self.unread
+            }
+            fn drop_edited_unread(&mut self) {
+                <$t>::drop_edited_unread(self)
+            }
+        }
+    )*};
+}
+inner_table!(TextStyle, GridTiles, Glow, Transitions, Transition, RailEntry, Gradient);
+
+/// Where a table inside an element is: its key (`style`, `transitions.appear`), and for an
+/// entry of a list, its place in the list, counted from 0 (`entries.2`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct At {
+    key: &'static str,
+    entry: Option<usize>,
+}
+
+impl At {
+    fn key(key: &'static str) -> At {
+        At { key, entry: None }
+    }
+
+    /// The keys from the element's table down to this one, an entry by its place.
+    pub(super) fn steps(&self) -> impl Iterator<Item = String> {
+        self.key.split('.').map(str::to_string).chain(self.entry.map(|i| i.to_string()))
+    }
+}
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self.entry {
+            Some(i) => write!(f, "{}.{i}", self.key),
+            None => f.write_str(self.key),
+        }
+    }
+}
+
+/// Gives `$visit` every table inside the element `$e` that keeps what it couldn't read, with
+/// its place, borrowed with `$($r)+` (`&` or `&mut`; `$common` is `common` or `common_mut`):
+/// the one list behind both what the notes name (`inner_tables`) and what an edit drops
+/// (`drop_edited_unread`). An element of a kind Lodestar doesn't know is written back from its
+/// own table, so it has none.
+macro_rules! each_inner_table {
+    ($e:expr, $common:ident, $visit:expr, $($r:tt)+) => {{
+        let visit = &mut $visit;
+        match $e {
+            Element::Image { fallback_style, tint, overlay, .. } => {
+                if let Some(s) = fallback_style {
+                    visit(At::key("fallback_style"), s);
+                }
+                if let Some(Brush::Gradient(g)) = tint {
+                    visit(At::key("tint"), g);
+                }
+                if let Some(Brush::Gradient(g)) = overlay {
+                    visit(At::key("overlay"), g);
+                }
+            }
+            Element::Text { style, background, .. }
+            | Element::DateTime { style, background, .. }
+            | Element::HelpBar { style, background, .. } => {
+                visit(At::key("style"), style);
+                if let Some(Brush::Gradient(g)) = background {
+                    visit(At::key("background"), g);
+                }
+            }
+            Element::TextList { style, selector_color, .. } => {
+                visit(At::key("style"), style);
+                if let Some(Brush::Gradient(g)) = selector_color {
+                    visit(At::key("selector_color"), g);
+                }
+            }
+            Element::Rail { style, entries, selector_color, background, .. } => {
+                visit(At::key("style"), style);
+                for (i, entry) in std::iter::zip(0.., entries) {
+                    visit(At { key: "entries", entry: Some(i) }, entry);
+                }
+                if let Some(Brush::Gradient(g)) = selector_color {
+                    visit(At::key("selector_color"), g);
+                }
+                if let Some(Brush::Gradient(g)) = background {
+                    visit(At::key("background"), g);
+                }
+            }
+            Element::Carousel { item_text_style, background, .. } => {
+                visit(At::key("item_text_style"), item_text_style);
+                if let Some(Brush::Gradient(g)) = background {
+                    visit(At::key("background"), g);
+                }
+            }
+            Element::Grid { item_text_style, tiles, .. } => {
+                visit(At::key("item_text_style"), item_text_style);
+                if let Some(t) = tiles {
+                    visit(At::key("tiles"), $($r)+ **t);
+                    if let Some(Brush::Gradient(g)) = $($r)+ t.selector_color {
+                        visit(At::key("tiles.selector_color"), g);
+                    }
+                }
+            }
+            Element::Rows { title_style, item_text_style, .. } => {
+                visit(At::key("title_style"), title_style);
+                visit(At::key("item_text_style"), item_text_style);
+            }
+            Element::Rect { color: Brush::Gradient(g), .. } => visit(At::key("color"), g),
+            Element::Stack { background: Some(Brush::Gradient(g)), .. }
+            | Element::Box { keys: BoxKeys { background: Some(Brush::Gradient(g)), .. }, .. }
+            | Element::Scroll { keys: BoxKeys { background: Some(Brush::Gradient(g)), .. }, .. } => {
+                visit(At::key("background"), g)
+            }
+            _ => {}
+        }
+        if !matches!($e, Element::Unknown { .. }) {
+            let common = $e.$common();
+            if let Some(b) = $($r)+ common.item_background
+                && let Brush::Gradient(g) = $($r)+ **b
+            {
+                visit(At::key("item_background"), g);
+            }
+            if let Some(b) = $($r)+ common.caption_background
+                && let Brush::Gradient(g) = $($r)+ **b
+            {
+                visit(At::key("caption_background"), g);
+            }
+            if let Some(g) = $($r)+ common.selected_glow {
+                visit(At::key("selected_glow"), $($r)+ **g);
+            }
+            if let Some(t) = $($r)+ common.transitions {
+                visit(At::key("transitions"), $($r)+ **t);
+                let Transitions { focus, unfocus, appear, disappear, .. } = $($r)+ **t;
+                let each = [
+                    ("transitions.focus", focus),
+                    ("transitions.unfocus", unfocus),
+                    ("transitions.appear", appear),
+                    ("transitions.disappear", disappear),
+                ];
+                for (key, t) in each {
+                    if let Some(t) = t {
+                        visit(At::key(key), t);
+                    }
+                }
+            }
+        }
+    }};
+}
+use each_inner_table;
 
 /// Every element of `els` and the elements nested in them (stack children, item templates).
 fn each_element_mut(els: &mut [Element], f: &mut dyn FnMut(&mut Element)) {

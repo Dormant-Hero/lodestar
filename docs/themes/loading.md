@@ -28,9 +28,17 @@ A theme made by someone else, or for a newer Lodestar, always loads:
   the creator's Check page names the key and why, and saving writes the value back as it was until you change
   it in the creator.
 - An element of a kind Lodestar doesn't know is not drawn, takes no room, and is saved exactly as it was.
-- Keys Lodestar doesn't know are kept and saved.
+- Keys Lodestar doesn't know are kept and saved. Inside an element's tables (a text style, grid `tiles`,
+  `selected_glow`, `transitions`, a gradient, a rail entry) an unknown or wrong key costs that key only: the
+  rest of the table is used. A rail entry without a `key` Lodestar can read sets the whole `entries` list
+  aside. A glow without a colour it can read, and a gradient with something it can't read and no stops it
+  can, are one value that can't be read, as a gradient in `[desktop]` or a view's background always is.
+- A value of a variant, screen shape or console look that can't be read draws the theme's own value for that
+  key, also inside a table. Inside a table it is saved as it was; a key of the element itself can take the
+  theme's value once you change that element in that layer in the creator.
 - On the desktop, each part view (`[desktop.views.<part>]`) is read on its own: a part that holds something
-  Lodestar can't use falls back to Lodestar's own drawing for that region, and the rest of the theme is used.
+  Lodestar can't use falls back to Lodestar's own drawing for that region, and the rest of the theme is used. A
+  key inside one of an element's tables costs only that key there too.
 
 ## Element ids
 

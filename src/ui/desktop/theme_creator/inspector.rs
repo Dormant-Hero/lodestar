@@ -821,7 +821,7 @@ fn item_title(pal: &Palette) -> Element {
             pos: [0.0, 1.0],
             origin: [0.0, 1.0],
             size: [1.0, 0.0],
-            padding: Some(Sides::symmetric(0.06, 0.03)),
+            padding: Some(Box::new(Sides::symmetric(0.06, 0.03))),
             ..Default::default()
         },
         text: "{game.name}".into(),

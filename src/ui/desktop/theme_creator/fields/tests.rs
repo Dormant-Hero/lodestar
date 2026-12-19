@@ -119,6 +119,7 @@ fn transition() -> Transition {
         delay_ms: 50,
         easing: Easing::CubicOut,
         replay: Replay::Select,
+        unread: Default::default(),
     }
 }
 
@@ -136,6 +137,7 @@ fn gradient() -> Brush {
         stops: vec![GradientStop::new(Color::WHITE, 0.0), GradientStop::new(Color([0, 0, 0, 255]), 1.0)],
         angle: Some(45.0),
         radial: Some([0.5, 0.5, 0.5, 0.5]),
+        unread: Default::default(),
     })
 }
 
@@ -151,7 +153,7 @@ fn text_style() -> TextStyle {
         case: Case::Upper,
         line_spacing: Ref::new(1.3),
         letter_spacing: Ref::new(0.1),
-        shadow: Some(Shadow { spread: None, ..shadow() }),
+        shadow: Some(Box::new(Shadow { spread: None, ..shadow() })),
         based_on: Some("strong".into()),
         own: every_key_own(),
         unread: Default::default(),
@@ -185,11 +187,11 @@ fn common() -> Common {
         visible_if: Some("{art.logo}".into()),
         hidden_if: Some("{art.hero}".into()),
         item_fit: Some(Fit::Cover),
-        corner_radius: Some(Corners::new([0.01, 0.02, 0.03, 0.04])),
-        item_background: Some(gradient()),
+        corner_radius: Some(Box::new(Corners::new([0.01, 0.02, 0.03, 0.04]))),
+        item_background: Some(Box::new(gradient())),
         item_subtext: Some("{game.source}".into()),
         blur: Ref::new(0.01),
-        padding: Some(Sides::new([0.01, 0.02, 0.03, 0.04])),
+        padding: Some(Box::new(Sides::new([0.01, 0.02, 0.03, 0.04]))),
         fade_ms: Some(100),
         item_caption: Some("{game.name}".into()),
         chips: true,
@@ -199,16 +201,21 @@ fn common() -> Common {
         placeholder: true,
         selected_border_width: Some(Ref::new(0.005)),
         selected_radius: Some(Ref::new(0.01)),
-        selected_glow: Some(Glow { color: Ref::new(Color::WHITE), blur: Ref::new(0.03) }),
+        selected_glow: Some(Box::new(Glow {
+            color: Ref::new(Color::WHITE),
+            blur: Ref::new(0.03),
+            unread: Default::default(),
+        })),
         uninstalled_scrim: Some(Ref::new(Color([0, 0, 0, 99]))),
-        caption_background: Some(gradient()),
+        caption_background: Some(Box::new(gradient())),
         transitions: Some(Box::new(Transitions {
             focus: Some(transition()),
             unfocus: Some(transition()),
             appear: Some(transition()),
             disappear: Some(transition()),
+            unread: Default::default(),
         })),
-        margin: Some(Sides::new([0.01, 0.02, 0.03, 0.04])),
+        margin: Some(Box::new(Sides::new([0.01, 0.02, 0.03, 0.04]))),
         item_elements: vec![Element::Text {
             common: Common::default(),
             text: "x".into(),
@@ -225,8 +232,8 @@ fn common() -> Common {
         cell: Some(vec![0, 1, 1, 2]),
         width: Some(Length::Word("auto".into())),
         height: Some(Length::Fixed(0.2)),
-        min: Some([Ref::new(0.1), Ref::new(0.1)]),
-        max: Some([Ref::new(0.9), Ref::new(0.9)]),
+        min: Some(Box::new([Ref::new(0.1), Ref::new(0.1)])),
+        max: Some(Box::new([Ref::new(0.9), Ref::new(0.9)])),
         halign: Some(HPlace::Center),
         valign: Some(VPlace::Bottom),
         inherit_corners: Some(false),
@@ -259,7 +266,7 @@ fn box_keys() -> BoxKeys {
         background: Some(gradient()),
         border_color: Some(Ref::new(Color::WHITE)),
         border_width: Some(Sides::all(0.002)),
-        shadow: Some(shadow()),
+        shadow: Some(Box::new(shadow())),
         clip: true,
         repeat: Some("{game.tags}".into()),
         order: Some("name".into()),
@@ -282,6 +289,7 @@ fn grid_tiles() -> GridTiles {
         selected_image_color: Some(Ref::new(Color::WHITE)),
         selected_text_color: Some(Ref::new(Color::WHITE)),
         selected_text_background: Some(Ref::new(Color::WHITE)),
+        unread: Default::default(),
     }
 }
 
@@ -315,7 +323,11 @@ fn every_shared_block_has_one_row_per_key_and_no_more() {
     let tile = Tile { size: Some([0.1, 0.1]), anchor: Some([0.5, 0.5]) };
     assert_described("tile", common::TILE, &table_of(&tile));
     assert_described("shadow", common::SHADOW, &table_of(&shadow()));
-    assert_described("glow", common::GLOW, &table_of(&Glow { color: Ref::new(Color::WHITE), blur: Ref::new(0.01) }));
+    assert_described(
+        "glow",
+        common::GLOW,
+        &table_of(&Glow { color: Ref::new(Color::WHITE), blur: Ref::new(0.01), unread: Default::default() }),
+    );
     let Brush::Gradient(g) = gradient() else { unreachable!() };
     assert_described("gradient", common::GRADIENT, &table_of(&g));
 }
@@ -376,7 +388,7 @@ fn every_kind() -> Vec<Element> {
             overlay: Some(gradient()),
             fallback_text: Some(text()),
             fallback_style: Some(text_style()),
-            shadow: Some(shadow()),
+            shadow: Some(Box::new(shadow())),
             video_delay: 1.5,
             video_fade: 0.5,
             video_plays: 2,
@@ -396,7 +408,7 @@ fn every_kind() -> Vec<Element> {
             border_width: Sides::all(0.01),
             fill: Some("{game.achievementspercent}".into()),
             track: Some(color()),
-            shadow: Some(shadow()),
+            shadow: Some(Box::new(shadow())),
         },
         Element::Carousel {
             common: c(),
@@ -466,7 +478,12 @@ fn every_kind() -> Vec<Element> {
         },
         Element::Rail {
             common: c(),
-            entries: vec![RailEntry { key: "home".into(), label: "Start".into(), icon: Some("star".into()) }],
+            entries: vec![RailEntry {
+                key: "home".into(),
+                label: "Start".into(),
+                icon: Some("star".into()),
+                unread: Default::default(),
+            }],
             style: text_style(),
             row_height: 3.0,
             current_color: Some(color()),
@@ -513,7 +530,7 @@ fn every_kind() -> Vec<Element> {
             border_color: Some(color()),
             border_width: Sides::all(0.01),
             max_width: Ref::new(0.5),
-            shadow: Some(shadow()),
+            shadow: Some(Box::new(shadow())),
         },
         Element::HelpBar {
             common: c(),
@@ -651,6 +668,7 @@ fn desktop() -> DesktopStyle {
             stops: vec![GradientStop::new(Color::WHITE, 0.0)],
             angle: Some(10.0),
             radial: Some([0.5, 0.5, 1.0, 1.0]),
+            unread: Default::default(),
         }],
         background_image_layers: vec![gradient()],
         background_image_below_bar: true,

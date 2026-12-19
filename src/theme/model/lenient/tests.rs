@@ -297,27 +297,374 @@ fn a_key_a_style_doesnt_know_is_kept_and_named() {
     assert_eq!(back["games"]["elements"][0]["style"]["colour"].as_str(), Some("#ff0000"));
 }
 
+/// The value at `steps` of `v`, through tables and lists.
+fn at_mut<'a>(v: &'a mut Value, steps: &[&str]) -> Option<&'a mut Value> {
+    steps.iter().try_fold(v, |v, step| match v {
+        Value::Table(t) => t.get_mut(*step),
+        Value::Array(a) => a.get_mut(step.parse::<usize>().ok()?),
+        _ => None,
+    })
+}
+
+/// Put `v` at `steps` of `root`, or take that key out.
+fn put_at(root: &mut Value, steps: &[&str], v: Option<Value>) {
+    let (last, on_the_way) = steps.split_last().expect("a key");
+    let Some(Value::Table(t)) = at_mut(root, on_the_way) else { panic!("no table at {steps:?}") };
+    match v {
+        Some(v) => t.insert(last.to_string(), v),
+        None => t.remove(*last),
+    };
+}
+
+/// The element table `src` as the element read from it writes it, and as it should: what the
+/// element read without its values that couldn't be read writes, with those put back at their
+/// places. So a table read key by key adds nothing beside its own defaults.
+fn written_and_wanted(src: &Table) -> (Value, Value) {
+    let e = Element::from_table(src.clone());
+    let unread: Vec<(String, Value)> = e.unread_values().map(|(k, u)| (k.to_string(), u.raw.clone())).collect();
+    let mut clean = Value::Table(src.clone());
+    for (k, _) in &unread {
+        put_at(&mut clean, &k.split('.').collect::<Vec<_>>(), None);
+    }
+    let Value::Table(clean) = clean else { unreachable!() };
+    let clean = Element::from_table(clean);
+    assert_eq!(clean.unread_values().count(), 0, "{clean:?}");
+    let mut want = Value::Table(clean.to_table().unwrap());
+    for (k, raw) in unread {
+        put_at(&mut want, &k.split('.').collect::<Vec<_>>(), Some(raw));
+    }
+    (Value::Table(e.to_table().unwrap()), want)
+}
+
+/// The note names the key itself where its table is read key by key (a text style, `tiles`),
+/// and the whole table where it is read as one value.
 #[test]
 fn a_key_the_tables_inside_an_element_dont_know_is_kept_and_named() {
-    for (kind, line, key) in [
-        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles"),
-        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow"),
-        ("rect", "transitions = { zzkey = 1 }", "transitions"),
-        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions"),
-        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color"),
-        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries"),
+    for (kind, line, key, note) in [
+        ("grid", "tiles = { image_scale = 0.9, zzkey = 1 }", "tiles", "tiles.zzkey"),
+        ("grid", "selected_glow = { color = \"#ffffff\", zzkey = 1 }", "selected_glow", "selected_glow.zzkey"),
+        ("rect", "transitions = { zzkey = 1 }", "transitions", "transitions.zzkey"),
+        ("rect", "transitions = { appear = { opacity = 0.0, zzkey = 1 } }", "transitions", "transitions.appear.zzkey"),
+        ("rect", "color = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }", "color", "color.zzkey"),
+        ("rail", "entries = [{ key = \"home\", zzkey = 1 }]", "entries", "entries.0.zzkey"),
+        ("image", "tint = { stop = [[\"#ffffff\", 0.0]] }", "tint", "tint"),
+        ("grid", "tiles = 5", "tiles", "tiles"),
+        ("grid", "tiles = { selector_color = 5 }", "tiles", "tiles.selector_color"),
+        ("rect", "transitions = { focus = 5 }", "transitions", "transitions.focus"),
     ] {
         let src = format!("[[games.elements]]\ntype = \"{kind}\"\nid = \"e\"\n{line}\n");
         let (mut t, notes) = ThemeFile::load(&src).unwrap();
         let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
-        assert_eq!(keys, [format!("[games] e.{key}")], "{line}");
+        assert_eq!(keys, [format!("[games] e.{note}")], "{line}");
         t.games.elements[0].common_mut().pos[0] = 0.3;
         t.games.elements[0].drop_edited_unread();
         let text = t.to_theme_toml(None).unwrap();
         let back: Table = toml::from_str(&text).unwrap();
-        let want: Table = toml::from_str(line).unwrap();
+        let (written, want) = written_and_wanted(&toml::from_str(&format!("type = \"{kind}\"\n{line}")).unwrap());
         assert_eq!(back["games"]["elements"][0][key], want[key], "{text}");
+        assert_eq!(written[key], want[key]);
     }
+}
+
+/// `tiles` and `transitions` are read apart from the rest of an element; on an element without
+/// tiles, and on one of a kind Lodestar doesn't know, they stay what they were.
+#[test]
+fn keys_read_apart_from_an_element_stay_put_where_it_has_no_such_table() {
+    let src = "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\ntiles = { image_scale = 0.5 }\n\
+               [[games.elements]]\ntype = \"later\"\nid = \"l\"\ntiles = { image_scale = 0.5 }\n\
+               transitions = { zzkey = 1 }\n";
+    let (t, _) = ThemeFile::load(src).unwrap();
+    let rect = &t.games.elements[0];
+    assert!(rect.common().extra.contains_key("tiles") && rect.unread_values().count() == 0, "{rect:?}");
+    let Element::Unknown { raw, .. } = &t.games.elements[1] else { panic!() };
+    assert!(raw.contains_key("tiles") && raw.contains_key("transitions"), "{raw:?}");
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    assert_eq!(back["games"]["elements"], want["games"]["elements"]);
+}
+
+#[test]
+fn grid_tiles_are_read_key_by_key() {
+    let src = "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\n\
+               tiles = { image_scale = 0.9, background_scale = \"big\", zzkey = 1 }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] g.tiles.background_scale", "[games] g.tiles.zzkey"]);
+    let tiles = |t: &ThemeFile| match &t.games.elements[0] {
+        Element::Grid { tiles: Some(tiles), .. } => (**tiles).clone(),
+        e => panic!("{e:?}"),
+    };
+    assert_eq!((tiles(&t).image_scale, tiles(&t).background_scale), (0.9, 1.0), "the rest of the tiles are read");
+
+    // An unrelated edit writes both back as they were.
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let written = &back["games"]["elements"][0]["tiles"];
+    assert_eq!(written["background_scale"].as_str(), Some("big"));
+    assert_eq!(written["zzkey"].as_integer(), Some(1));
+    assert_eq!(written["image_scale"].as_float(), Some(0.9));
+
+    // Setting the key that couldn't be read replaces its raw value; the unknown key stays.
+    if let Element::Grid { tiles: Some(tiles), .. } = &mut t.games.elements[0] {
+        tiles.background_scale = 0.8;
+    }
+    t.drop_edited_unread();
+    assert!(!tiles(&t).unread.contains("background_scale") && tiles(&t).unread.contains("zzkey"));
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let written = &back["games"]["elements"][0]["tiles"];
+    assert_eq!(written["background_scale"].as_float(), Some(0.8));
+    assert_eq!(written["zzkey"].as_integer(), Some(1));
+}
+
+#[test]
+fn a_glow_is_read_key_by_key_and_never_without_its_colour() {
+    let src = "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\n\
+               selected_glow = { color = \"#ffffff\", blur = 0.03, zzkey = 1 }\n\
+               [[games.elements]]\ntype = \"grid\"\nid = \"h\"\nselected_glow = { blur = 0.03, zzkey = 1 }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] g.selected_glow.zzkey", "[games] h.selected_glow"]);
+    let glow = t.games.elements[0].common().selected_glow.as_deref().expect("a glow");
+    assert_eq!((glow.color.get(), glow.blur.get()), (crate::theme::model::Color::WHITE, 0.03));
+    assert!(t.games.elements[1].common().selected_glow.is_none());
+
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    for i in 0..2 {
+        let (back, want) = (&back["games"]["elements"][i], &want["games"]["elements"][i]);
+        assert_eq!(back["selected_glow"], want["selected_glow"]);
+    }
+}
+
+#[test]
+fn transitions_are_read_key_by_key_and_so_is_each_of_them() {
+    let src = "[[games.elements]]\ntype = \"rect\"\nid = \"r\"\n\
+               transitions = { zzkey = 1, appear = 5, focus = { scale = 1.1, zzkey = 2 }, \
+               disappear = { opacity = 0.0, easing = \"wobbly\" } }\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "[games] r.transitions.appear",
+            "[games] r.transitions.zzkey",
+            "[games] r.transitions.focus.zzkey",
+            "[games] r.transitions.disappear.easing",
+        ]
+    );
+    let all = t.games.elements[0].common().transitions.as_deref().expect("transitions").clone();
+    assert!(all.appear.is_none());
+    assert_eq!(all.focus.as_ref().and_then(|f| f.scale), Some(1.1));
+    assert_eq!(all.disappear.as_ref().and_then(|d| d.opacity), Some(0.0));
+
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let src: Table = toml::from_str(src).unwrap();
+    let Value::Table(src) = &src["games"]["elements"][0] else { panic!() };
+    let (_, want) = written_and_wanted(src);
+    assert_eq!(back["games"]["elements"][0]["transitions"], want["transitions"]);
+}
+
+#[test]
+fn a_rail_entry_is_read_key_by_key_and_never_without_its_key() {
+    let src = "[[games.elements]]\ntype = \"rail\"\nid = \"r\"\nentries = [\n\
+               { key = \"home\" },\n\
+               { key = \"all\", label = \"Everything\", icon = \"star\", zzkey = 1, colour = \"#fff\" },\n]\n\
+               [[games.elements]]\ntype = \"rail\"\nid = \"s\"\n\
+               entries = [{ key = \"home\" }, { label = \"No key\", zzkey = 1 }]\n";
+    let (mut t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[games] r.entries.1.colour", "[games] r.entries.1.zzkey", "[games] s.entries"]);
+    let Element::Rail { entries, .. } = &t.games.elements[0] else { panic!() };
+    assert_eq!((entries[1].key.as_str(), entries[1].label(), entries[1].icon()), ("all", "Everything", "star"));
+    let Element::Rail { entries, .. } = &t.games.elements[1] else { panic!() };
+    assert!(entries.is_empty(), "an entry without its key leaves the whole list unread");
+
+    t.games.elements[0].common_mut().pos[0] = 0.3;
+    t.drop_edited_unread();
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    for i in 0..2 {
+        assert_eq!(back["games"]["elements"][i]["entries"], want["games"]["elements"][i]["entries"]);
+    }
+}
+
+/// Every colour key of every kind, by name.
+const COLOUR_KEYS: [(&str, &str); 16] = [
+    ("image", "tint"),
+    ("image", "overlay"),
+    ("text", "background"),
+    ("rect", "color"),
+    ("carousel", "background"),
+    ("textlist", "selector_color"),
+    ("datetime", "background"),
+    ("rail", "selector_color"),
+    ("rail", "background"),
+    ("stack", "background"),
+    ("helpbar", "background"),
+    ("box", "background"),
+    ("scroll", "background"),
+    ("grid", "item_background"),
+    ("rows", "caption_background"),
+    ("grid", "tiles.selector_color"),
+];
+
+/// An element of `kind` with `gradient` at its colour key `key`, and the value written back
+/// at that key.
+fn with_gradient(kind: &str, key: &str, gradient: &str) -> (Element, Value) {
+    let line = match key.split_once('.') {
+        Some((table, key)) => format!("{table} = {{ {key} = {gradient} }}"),
+        None => format!("{key} = {gradient}"),
+    };
+    let e = Element::from_table(toml::from_str(&format!("type = \"{kind}\"\n{line}")).unwrap());
+    let back = e.to_table().unwrap();
+    let written = match key.split_once('.') {
+        Some((table, key)) => back[table][key].clone(),
+        None => back[key].clone(),
+    };
+    (e, written)
+}
+
+#[test]
+fn a_gradient_in_any_colour_key_of_an_element_keeps_a_key_it_doesnt_know_itself() {
+    let gradient = "{ stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], angle = 30.0, zzkey = 1 }";
+    for (kind, key) in COLOUR_KEYS {
+        let (e, written) = with_gradient(kind, key, gradient);
+        let unread: Vec<(String, &Value)> = e.unread_values().map(|(k, u)| (k.to_string(), &u.raw)).collect();
+        assert_eq!(unread, [(format!("{key}.zzkey"), &Value::Integer(1))], "{kind}");
+        let want: Value = toml::from_str::<Table>(&format!("g = {gradient}")).unwrap()["g"].clone();
+        assert_eq!(written, want, "{kind}.{key}: no key is added");
+    }
+    let e = Element::from_table(toml::from_str(&format!("type = \"rect\"\ncolor = {gradient}")).unwrap());
+    let Element::Rect { color: Brush::Gradient(g), .. } = &e else { panic!("{e:?}") };
+    assert_eq!((g.stops.len(), g.angle), (2, Some(30.0)));
+}
+
+/// A gradient means nothing without its stops: one whose stops can't be read is one value
+/// that can't be read, kept and written back as it was, and the key draws as if it were left
+/// out (a picture untinted, not made invisible by an empty gradient).
+#[test]
+fn a_gradient_whose_stops_cant_be_read_is_set_aside_whole() {
+    for gradient in [
+        "{ stop = [[\"#ffffff\", 0.0], [\"#ffffff\", 1.0]] }",
+        "{ stops = 5, angle = 30 }",
+        "{ stops = [], zzkey = 1 }",
+        "{ angle = 30, zzkey = 1 }",
+    ] {
+        for (kind, key) in COLOUR_KEYS {
+            let (e, written) = with_gradient(kind, key, gradient);
+            let raw: Value = toml::from_str::<Table>(&format!("g = {gradient}")).unwrap()["g"].clone();
+            let unread: Vec<(String, &Value)> = e.unread_values().map(|(k, u)| (k.to_string(), &u.raw)).collect();
+            assert_eq!(unread, [(key.to_string(), &raw)], "{kind}.{key} = {gradient}");
+            assert_eq!(written, raw, "{kind}.{key} = {gradient}");
+        }
+    }
+    let (e, _) = with_gradient("image", "tint", "{ stop = [[\"#ffffff\", 0.0]] }");
+    assert!(matches!(e, Element::Image { tint: None, .. }), "{e:?}");
+    let (e, _) = with_gradient("grid", "item_background", "{ stop = [[\"#ffffff\", 0.0]] }");
+    assert!(e.common().item_background.is_none());
+
+    // One left empty on purpose reads as before.
+    for gradient in ["{}", "{ angle = 30 }"] {
+        let (e, _) = with_gradient("rect", "color", gradient);
+        assert_eq!(e.unread_values().count(), 0, "{gradient}");
+        assert!(matches!(&e, Element::Rect { color: Brush::Gradient(g), .. } if g.stops.is_empty()), "{e:?}");
+    }
+}
+
+/// A table read key by key is read up to three times by the table it is in, so the ones that
+/// hold more such tables (grid tiles, transitions) are read apart from the element, and those
+/// inside them apart from them. A stranger's theme with a wrong key at each level and a long
+/// value at the deepest (past the 4 MB a file may be, so read as a table) must still load at
+/// once: a long gradient, a long one whose stops are misspelt (nothing trims those), and a long
+/// value in a transition.
+#[test]
+fn a_wrong_key_at_every_level_of_an_elements_tables_costs_little() {
+    let stops = (0..200_000).map(|i| format!("[\"#000000\", {}]", i as f32 / 2e5)).collect::<Vec<_>>().join(",");
+    let src = format!(
+        "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\nopacity = \"half\"\n\
+         tiles = {{ imge_scale = 0.9, selector_color = {{ stops = [{stops}], zzkey = 1 }} }}\n\
+         [[games.elements]]\ntype = \"grid\"\nid = \"h\"\nopacity = \"half\"\n\
+         tiles = {{ image_scale = 0.9, zz_t = 1, selector_color = {{ stop = [{stops}], zz_g = 1 }} }}\n\
+         [[games.elements]]\ntype = \"rect\"\nid = \"r\"\nopacity = \"half\"\n\
+         transitions = {{ zz = 1, focus = {{ scale = 1.1, zz = [{stops}] }} }}\n"
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(ThemeFile::load_table(&toml::from_str(&src).unwrap()));
+    });
+    let (t, notes) = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("loaded").unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "[games] g.tiles.selector_color.stops",
+            "[games] g.opacity",
+            "[games] g.tiles.imge_scale",
+            "[games] g.tiles.selector_color.zzkey",
+            "[games] h.opacity",
+            "[games] h.tiles.selector_color",
+            "[games] h.tiles.zz_t",
+            "[games] r.opacity",
+            "[games] r.transitions.zz",
+            "[games] r.transitions.focus.zz",
+        ]
+    );
+    let Element::Grid { tiles: Some(tiles), .. } = &t.games.elements[0] else { panic!() };
+    let Some(Brush::Gradient(g)) = &tiles.selector_color else { panic!("{tiles:?}") };
+    assert_eq!(g.stops.len(), crate::theme::model::limits::STOPS);
+    let Element::Grid { tiles: Some(tiles), .. } = &t.games.elements[1] else { panic!() };
+    assert_eq!((tiles.image_scale, &tiles.selector_color), (0.9, &None));
+    let whole = &tiles.unread.iter().find(|(k, _)| *k == "selector_color").expect("set aside whole").1.raw;
+    assert_eq!(whole.get("stop").and_then(Value::as_array).map(Vec::len), Some(200_000));
+    let focus = t.games.elements[2].common().transitions.as_ref().and_then(|t| t.focus.as_ref()).expect("focus");
+    assert_eq!(focus.scale, Some(1.1));
+}
+
+/// The same long value costs about as much deep in an element's tables as among the element's
+/// own keys. Timed against each other, the quickest of a few rounds taken in turn, so the
+/// machine's load weighs on both alike.
+#[test]
+fn a_long_value_deep_in_an_elements_tables_costs_what_it_does_at_its_top() {
+    let long = (0..200_000).map(|i| format!("[\"#000000\", {}]", i as f32 / 2e5)).collect::<Vec<_>>().join(",");
+    let grid = |keys: String| -> Table {
+        toml::from_str(&format!("[[games.elements]]\ntype = \"grid\"\nopacity = \"half\"\n{keys}\n")).unwrap()
+    };
+    let themes = [
+        grid(format!("zz = [{long}]")),
+        grid(format!("tiles = {{ zz_t = 1, selector_color = {{ stop = [{long}], zz_g = 1 }} }}")),
+        grid(format!("tiles = {{ selector_color = {{ stops = [[\"#000000\", 0.0]], zz = [{long}] }} }}")),
+        grid(format!("transitions = {{ zz = 1, focus = {{ scale = 1.1, zz = [{long}] }} }}")),
+    ];
+    let mut best = [f64::MAX; 4];
+    for _ in 0..3 {
+        for (best, theme) in best.iter_mut().zip(&themes) {
+            let start = std::time::Instant::now();
+            let loaded = ThemeFile::load_table(theme);
+            *best = best.min(start.elapsed().as_secs_f64());
+            loaded.unwrap();
+        }
+    }
+    let [top, deep @ ..] = best;
+    for (i, secs) in deep.into_iter().enumerate() {
+        assert!(secs < 2.5 * top, "theme {}: {secs:.2} s against {top:.2} s", i + 1);
+    }
+}
+
+#[test]
+fn a_gradient_outside_elements_is_still_read_as_one_value() {
+    let src = "[desktop]\ntile_fill = { stops = [[\"#000000\", 0.0], [\"#ffffff\", 1.0]], zzkey = 1 }\n";
+    let (t, notes) = ThemeFile::load(src).unwrap();
+    let keys: Vec<&str> = notes.iter().map(|n| n.key.as_str()).collect();
+    assert_eq!(keys, ["[desktop] tile_fill"]);
+    assert_eq!(t.desktop.tile_fill, None);
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let want: Table = toml::from_str(src).unwrap();
+    assert_eq!(back["desktop"]["tile_fill"], want["desktop"]["tile_fill"]);
 }
 
 #[test]

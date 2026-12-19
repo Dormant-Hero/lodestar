@@ -500,7 +500,7 @@ impl<'e> FocusLook<'e> {
                 .as_ref()
                 .map(|g| (g.color.get().to_egui(), (g.blur.get().max(0.0) * sh).clamp(0.0, 255.0))),
             scrim: c.uninstalled_scrim.as_ref().map(|c| c.get().to_egui()),
-            caption_bg: c.caption_background.as_ref(),
+            caption_bg: c.caption_background.as_deref(),
         }
     }
 }

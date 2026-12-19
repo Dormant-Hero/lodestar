@@ -26,7 +26,7 @@ pub struct TextStyle {
     /// Soft drop shadow behind the glyphs (legibility over artwork). Its `blur` and `offset`
     /// are drawn by a later version.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "text_shadow")]
-    pub shadow: Option<Shadow>,
+    pub shadow: Option<Box<Shadow>>,
     /// A `[text_styles]` name whose keys this style takes, its own keys winning (`based.rs`).
     /// `style = "strong"` is the shorthand for a style with nothing of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,8 +191,8 @@ pub enum Case {
 }
 
 /// A text's shadow: any shadow but one with a `spread`, which only boxes and pictures have.
-fn text_shadow<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Shadow>, D::Error> {
-    let s = Option::<Shadow>::deserialize(d)?;
+fn text_shadow<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<Shadow>>, D::Error> {
+    let s = Option::<Box<Shadow>>::deserialize(d)?;
     if s.as_ref().is_some_and(|s| s.spread.is_some()) {
         return Err(serde::de::Error::custom("text has no spread: a shadow's spread is for boxes and pictures"));
     }

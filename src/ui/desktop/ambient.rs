@@ -532,6 +532,7 @@ mod tests {
             ],
             angle: Some(70.0),
             radial: None,
+            unread: Default::default(),
         }
     }
 
@@ -633,6 +634,7 @@ mod tests {
             ],
             angle: Some(90.0),
             radial: None,
+            unread: Default::default(),
         };
         let d = DesktopStyle {
             background_dim: 0.5,
