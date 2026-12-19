@@ -1948,6 +1948,38 @@ fn store_link_games_end_with_the_game_not_the_client_the_link_opened() {
 /// the launch's own helper ends too, so it can't start that game later; a "client" it started in
 /// a process group of its own stays.
 #[test]
+fn a_launch_helper_that_gives_up_ends_the_launch_with_its_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let game_dir = dir.path().join("Game");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    let mut l = launcher(dir.path());
+    let plan = LaunchPlan { install_dir: Some(game_dir.clone()), via_client: true, ..Default::default() };
+    // A stand-in for `lodestar --epic-launch`: works a while (past the quick-failure window
+    // would be minutes; a second is enough here), says why on its last line, gives up.
+    let script = format!(
+        "sleep 1; echo 'waiting…' >&2; echo 'The launcher closed. Press Play to try again.' >&2; exit {}",
+        track::EXIT_GAVE_UP
+    );
+    l.launch_planned(81, "Gives up", &sh(&script, ResolvedKind::Process), &plan).unwrap();
+    let (evs, took) = wait_exit(&mut l, 81, Duration::from_secs(10));
+    assert!(took < Duration::from_secs(5), "{took:?} {evs:?}");
+    let failed = evs.iter().find_map(|e| match e {
+        LaunchEvent::Failed { id: 81, error } => Some(error.clone()),
+        _ => None,
+    });
+    assert_eq!(failed.as_deref(), Some("The launcher closed. Press Play to try again."), "{evs:?}");
+    // Any other failure of a store client's command still waits for the game (a client may
+    // hand over and quit, or need minutes): only the helper's own word ends it.
+    let mut l = launcher(dir.path());
+    l.launch_planned(82, "Other", &sh("exit 4", ResolvedKind::Process), &plan).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let evs = l.poll();
+    assert!(!evs.iter().any(|e| matches!(e, LaunchEvent::Exited { id: 82, .. })), "{evs:?}");
+    l.stop_game(82);
+    wait_exit(&mut l, 82, Duration::from_secs(10));
+}
+
+#[test]
 fn stopping_a_client_launch_that_waits_ends_its_helper_only() {
     let dir = tempfile::tempdir().unwrap();
     let game_dir = dir.path().join("Game");

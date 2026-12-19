@@ -82,6 +82,11 @@ pub struct Adopt {
     pub age: Duration,
 }
 
+/// A launch helper's exit code for "gave up: the game won't start" (`lodestar --epic-launch`),
+/// its last line saying why in plain words. A launch followed by the game's folder ends at once
+/// with that, instead of waiting for a game that won't come.
+pub(crate) const EXIT_GAVE_UP: i32 = 3;
+
 /// A game counts as "failed" when its command exits non-zero this soon.
 pub(super) const FAIL_WINDOW: Duration = Duration::from_secs(10);
 
@@ -505,6 +510,18 @@ fn update_folder(
             true
         }
         None => {
+            if game_only
+                && !e.stopping
+                && !e.folder_seen
+                && let Some(Some(st)) = e.child_done
+                && st.code() == Some(EXIT_GAVE_UP)
+            {
+                let why = log_tail(&e.log).unwrap_or_else(|| "the game couldn't be started".into());
+                log::info!("the launch helper of game {} gave up: {why}", e.id);
+                events.push(LaunchEvent::Failed { id: e.id, error: why });
+                events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
+                return true;
+            }
             // A store client may need the user to press Play (Battle.net ignores launch
             // requests in some versions), log in or update first: give it longer.
             let timeout = if game_only { timeout.max(CLIENT_GAME_WAIT) } else { timeout };
