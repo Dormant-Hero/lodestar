@@ -1216,6 +1216,14 @@ impl AppState {
 
     /// A game ended: count its playtime (when Lodestar is the one counting) and bring the window back.
     fn game_exited(&mut self, id: GameId, secs: u64) {
+        // Launched but never seen running (the wait stopped while Steam got the game ready or
+        // processed its shaders, or a store client never started it): no play. It isn't
+        // counted, keeps no session and makes no backup.
+        if self.launcher.ended_unstarted(id) {
+            log::info!("game {id}: its launch ended before the game started");
+            self.launch_never_started(id);
+            return;
+        }
         log::info!("game {id} exited after {secs}s");
         // New unlocks show when the player comes back to the game's page.
         if let Some(g) = self.library.get(id) {
@@ -1278,9 +1286,21 @@ impl AppState {
         }
     }
 
-    fn launch_failed(&mut self, id: GameId, error: &str) {
-        self.failed_launches.insert(id);
-        // Failed at once (bad command, crash on start): not a play.
+    /// A launch whose game never started ended: the play count and last played it took back,
+    /// Lodestar's window back as after a game, nothing else.
+    fn launch_never_started(&mut self, id: GameId) {
+        self.undo_launch_count(id);
+        self.failed_launches.remove(&id);
+        self.non_play_sessions.remove(&id);
+        self.session_starts.remove(&id);
+        if std::mem::take(&mut self.minimized_for_game) && !self.shell.hidden {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        self.game_ended_at = Some(Instant::now());
+    }
+
+    /// Take back what launching `id` counted (its play count and last played).
+    fn undo_launch_count(&mut self, id: GameId) {
         if let Some((prev_db, prev_mem)) = self.launch_undo.remove(&id)
             && self.db.undo_launch(id, prev_db).is_ok()
         {
@@ -1289,6 +1309,12 @@ impl AppState {
                 g.last_played = prev_mem;
             });
         }
+    }
+
+    fn launch_failed(&mut self, id: GameId, error: &str) {
+        self.failed_launches.insert(id);
+        // Failed at once (bad command, crash on start): not a play.
+        self.undo_launch_count(id);
         let name = self.library.get(id).map(|g| g.display_name().to_string()).unwrap_or_default();
         self.notify_error(format!("{name}: {error}"));
     }

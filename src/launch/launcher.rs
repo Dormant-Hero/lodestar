@@ -147,6 +147,7 @@ impl Launcher {
             others_look: None,
             epic_notes: HashMap::new(),
             steam_steps: HashMap::new(),
+            unstarted_ends: Default::default(),
             epic_seen: Default::default(),
         }
     }
@@ -411,6 +412,7 @@ impl Launcher {
     }
 
     pub(super) fn mark_active(&mut self, id: GameId) {
+        self.unstarted_ends.remove(&id);
         self.active.retain(|a| *a != id);
         self.active.push(id);
         self.started.retain(|a| *a != id);
@@ -446,6 +448,11 @@ impl Launcher {
                 LaunchEvent::Exited { id, .. } => {
                     self.forget_epic_note(*id);
                     self.steam_steps.remove(id);
+                    if self.active.contains(id) && !self.started.contains(id) {
+                        self.unstarted_ends.insert(*id);
+                    } else {
+                        self.unstarted_ends.remove(id);
+                    }
                     if let Some(tag) = self.adopted_tags.remove(id) {
                         self.ended_tags.insert(tag);
                     }
@@ -543,6 +550,13 @@ impl Launcher {
     /// answers after its `Exited` event.
     pub fn stop_asked(&self, id: GameId) -> bool {
         self.stop_asked.contains(&id)
+    }
+
+    /// The last launch of `id` ended before its game was ever seen running: the player stopped
+    /// the wait, or Steam / a store client never started it (the wait gave up). Still answers
+    /// after its `Exited` event, until `id` is launched again.
+    pub fn ended_unstarted(&self, id: GameId) -> bool {
+        self.unstarted_ends.contains(&id)
     }
 
     /// Games being launched or running, oldest first.

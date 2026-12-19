@@ -818,6 +818,8 @@ pub struct Launcher {
     epic_notes: HashMap<GameId, PathBuf>,
     /// What Steam does for a Steam game that hasn't started yet (`LaunchEvent::Preparing`).
     steam_steps: HashMap<GameId, SteamStep>,
+    /// Launches that ended before their game was ever seen running (`ended_unstarted`).
+    unstarted_ends: std::collections::HashSet<GameId>,
     epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,
 }
 

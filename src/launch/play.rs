@@ -151,6 +151,12 @@ pub fn play(
                     say(&format!("{name} failed: {error}"));
                     report.failed = Some(error);
                 }
+                LaunchEvent::Exited { .. } if l.ended_unstarted(id) && report.failed.is_none() => {
+                    // Stopped (or given up) before the game ever ran: not a play.
+                    db.undo_launch(id, prev)?;
+                    say(&format!("{name} didn't start"));
+                    return Ok(finish(l, report, say));
+                }
                 LaunchEvent::Exited { secs, .. } => {
                     report.secs = secs;
                     let kind = l.launch_kind(id);
