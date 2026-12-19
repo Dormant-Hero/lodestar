@@ -126,7 +126,9 @@ fn relative(s: &str, directory: Option<&Path>, home: &Path) -> Option<PathBuf> {
 }
 
 /// The prefix Lutris runs a game in: its game file's `prefix`, else for a Wine game the prefix
-/// its .exe is in (a folder above it with `drive_c`, or its `prefix` / `pfx`), else `~/.wine`.
+/// its .exe is in (a folder above it with `drive_c`, or its `prefix` / `pfx`), else Wine's own
+/// (`~/.wine`) when the game's file names a Wine build. With Proton (umu), or with no version
+/// named (Lutris's default is Proton through umu), umu picks a prefix by itself: not known here.
 fn prefix_in(y: &HashMap<String, String>, directory: Option<&Path>, home: &Path, wine: bool) -> Option<PathBuf> {
     if let Some(p) = y.get("prefix").and_then(|s| expand(s, home)) {
         return Some(p);
@@ -141,7 +143,14 @@ fn prefix_in(y: &HashMap<String, String>, directory: Option<&Path>, home: &Path,
         .take_while(|d| *d != home && d.parent().is_some())
         .flat_map(|d| [d.to_path_buf(), d.join("prefix"), d.join("pfx")])
         .find(|d| d.join("drive_c").is_dir());
-    Some(found.unwrap_or_else(|| home.join(".wine")))
+    let version = y.get("wine.version").map(|v| v.to_lowercase()).unwrap_or_default();
+    let plain_wine = !version.is_empty() && !version.contains("proton") && !version.contains("umu");
+    found.or_else(|| plain_wine.then(|| home.join(".wine")))
+}
+
+/// The folder Wine's files are in: `p`, or its `pfx` (umu and Proton keep them there).
+fn wine_root(p: &Path) -> PathBuf {
+    if !p.join("drive_c").is_dir() && p.join("pfx/drive_c").is_dir() { p.join("pfx") } else { p.to_path_buf() }
 }
 
 /// The game's file: `<configpath>.yml`, else the newest `<slug>-<digits>.yml`.
@@ -173,7 +182,7 @@ fn game_file(inst: &Install, configpath: &str, slug: &str) -> Option<PathBuf> {
 /// How many of the install's games run in `prefix` (each game file's prefix found as Lutris
 /// does, [`prefix_in`]; a file the database doesn't name is counted as a Wine game's).
 fn prefix_users(inst: &Install, conn: &rusqlite::Connection, home: &Path, prefix: &Path) -> usize {
-    let same = |p: &Path| p == prefix || canon(p) == canon(prefix);
+    let same = |p: &Path| p == prefix || canon(&wine_root(p)) == canon(&wine_root(prefix));
     let cols = crate::scan::desktop::common::table_columns(conn, "games");
     let col = |c: &str| if cols.contains(c) { c.to_string() } else { "NULL".to_string() };
     let sql = format!("SELECT {}, {}, {} FROM games", col("configpath"), col("directory"), col("runner"));
@@ -206,19 +215,21 @@ fn prefix_users(inst: &Install, conn: &rusqlite::Connection, home: &Path, prefix
             }
         }
     }
-    // Wine's own prefix: anything run with Wine may use it.
-    if same(&home.join(".wine")) { n.max(2) } else { n }
+    // Wine's own prefix, and umu's for games it doesn't know: anything run with Wine (or umu)
+    // may use it.
+    if same(&home.join(".wine")) || same(&home.join("Games/umu/umu-default")) { n.max(2) } else { n }
 }
 
 /// The values directly under `game:` in a Lutris game file, as Lutris writes it (PyYAML's
 /// `safe_dump`, block style): a long value goes on over the lines below, indented deeper; one with
 /// characters outside ASCII is double-quoted with escapes (`"Pok\xE9mon"`). Keys of deeper
 /// entries (a launch option's `exe`, `working_dir` under `launch_configs:`) are not the game's.
+/// Also the game's own Wine version (`wine: version:`, as `wine.version`).
 fn game_section(text: &str) -> HashMap<String, String> {
     let lines: Vec<&str> = text.lines().collect();
     let indent_of = |l: &str| l.len() - l.trim_start().len();
     let mut out = HashMap::new();
-    let mut in_game = false;
+    let mut section: Option<&str> = None;
     let mut child: Option<usize> = None;
     let mut i = 0;
     while i < lines.len() {
@@ -230,11 +241,16 @@ fn game_section(text: &str) -> HashMap<String, String> {
         }
         let indent = indent_of(line);
         if indent == 0 {
-            in_game = body == "game:";
+            section = match body {
+                "game:" => Some(""),
+                "wine:" => Some("wine."),
+                _ => None,
+            };
             child = None;
             continue;
         }
-        if !in_game || indent != *child.get_or_insert(indent) || body.starts_with('-') {
+        let Some(section) = section else { continue };
+        if indent != *child.get_or_insert(indent) || body.starts_with('-') {
             continue;
         }
         let (key, first) = match body.split_once(": ") {
@@ -256,7 +272,7 @@ fn game_section(text: &str) -> HashMap<String, String> {
             parts.push(next.trim());
             i += 1;
         }
-        out.insert(key.to_string(), scalar(&parts));
+        out.insert(format!("{section}{key}"), scalar(&parts));
     }
     out
 }
@@ -447,6 +463,9 @@ mod tests {
                 (2, "two", "", "two-2"),
                 (3, "three", "/mnt/x", "three-3"),
                 (4, "four", "", "four-4"),
+                (5, "five", "/mnt/y", "five-5"),
+                (6, "six", "", "six-6"),
+                (7, "seven", "", "seven-7"),
             ],
         );
         let games = data.join("lutris/games");
@@ -459,11 +478,20 @@ mod tests {
         write("two-2", format!("game:\n  exe: {}\n", shared.join("drive_c/Games/Two/two.exe").display()));
         write("three-3", "game:\n  exe: three.exe\n".into());
         write("four-4", "game:\n  prefix: ~/.wine\n".into());
+        write("five-5", "game:\n  exe: five.exe\nwine:\n  version: wine-9.0-staging\n".into());
+        // A prefix named without its `pfx` folder, and a game run in it named with it.
+        let umu = home.join("Games/umu/pair");
+        touch(&umu.join("pfx/drive_c/Games/Seven/seven.exe"));
+        write("six-6", format!("game:\n  exe: x.exe\n  prefix: {}\n", umu.display()));
+        write("seven-7", format!("game:\n  exe: {}\n", umu.join("pfx/drive_c/Games/Seven/seven.exe").display()));
         let g = |id: &str| game(&inst, &home, id).unwrap();
         assert_eq!((g("1").prefix, g("1").prefix_games), (Some(shared.clone()), 2));
         assert_eq!((g("2").prefix, g("2").prefix_games), (Some(shared.clone()), 2));
-        assert_eq!((g("3").prefix, g("3").prefix_games), (Some(home.join(".wine")), 2));
+        // Lutris's default runs it with umu, which picks the prefix: not known.
+        assert_eq!((g("3").prefix, g("3").prefix_games), (None, 0));
+        assert_eq!((g("5").prefix, g("5").prefix_games), (Some(home.join(".wine")), 2));
         assert_eq!(g("4").prefix_games, 2);
+        assert_eq!((g("6").prefix_games, g("7").prefix_games), (2, 2));
     }
 
     /// A game file as Lutris writes it: keys sorted, a long path folded over two lines, a path
@@ -483,7 +511,7 @@ mod tests {
         );
         assert_eq!(y.get("prefix").map(String::as_str), Some("/home/u/Games/Pok\u{e9}mon \u{6771} x"));
         assert_eq!(y.get("working_dir").map(String::as_str), Some("/g/it's"));
-        assert_eq!(y.len(), 3, "{y:?}");
+        assert_eq!((y.len(), y.get("wine.version").map(String::as_str)), (4, Some("ge")), "{y:?}");
         assert_eq!(scalar(&["ge # a comment"]), "ge");
         // PyYAML may wrap right after an escaped `\\` (then a `\` escaping the break).
         assert_eq!(scalar(&["\"/g/Pok\\xE9mon/Reborn\\\\\\", "Game.exe\""]), "/g/Pok\u{e9}mon/Reborn\\Game.exe");
