@@ -672,9 +672,19 @@ fn update_steam(
         }
         (false, Some(_)) => {
             e.gone_since = None;
+            e.step = None;
             false
         }
         (true, Some(t)) => {
+            // Steam starting the game again (a launcher of the game handing over through Steam):
+            // its setup step, then maybe its shaders, can outlast the grace period. Steam's own
+            // shader work for the game after it ended, without a setup step first, doesn't count.
+            let step = steam_step(procs, appid);
+            if !e.stopping && (step == Some(SteamStep::Setup) || (step.is_some() && e.step.is_some())) {
+                e.step = step;
+                e.gone_since = None;
+                return false;
+            }
             let gone = *e.gone_since.get_or_insert(now);
             // A stop the user asked for needs no grace period.
             if !e.stopping && now.duration_since(gone) < STEAM_GRACE {
@@ -2456,6 +2466,56 @@ mod tests {
         assert_eq!(ev.last(), Some(&LaunchEvent::Exited { id: 9, secs: 0 }));
         assert!(shader_appid(&["fossilize_replay".to_string(), "/x/shadercache/abc/y.foz".into()]).is_none());
         assert!(shader_appid(&["/bin/cp".to_string(), "/x/shadercache/570/y.foz".into()]).is_none());
+    }
+
+    /// A started game that Steam starts again (its launcher hands over through Steam) isn't
+    /// over while Steam runs its setup step and then its shaders, however long; Steam's shader
+    /// work after the game ended, with no setup step first, doesn't keep it running.
+    #[test]
+    fn a_restart_through_steams_setup_step_is_still_the_game() {
+        let t0 = Instant::now();
+        let mut e = steam_entry(t0);
+        let mut game = p(60, 1, 60, 60);
+        game.cmdline = Some(["reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"].map(String::from).to_vec());
+        let mut setup = p(70, 1, 70, 70);
+        setup.cmdline =
+            Some(["reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/run"].map(String::from).to_vec());
+        let mut foz = p(80, 1, 80, 80);
+        foz.cmdline = Some(vec![
+            "/s/ubuntu12_64/fossilize_replay".into(),
+            "/l/steamapps/shadercache/570/fozpipelinesv6/steam_pipeline_cache.foz".into(),
+        ]);
+        let mut ev = vec![];
+        let to = Duration::from_secs(180);
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(1), to));
+        // Setup for a minute, then shaders for a minute: still running.
+        for s in 2..62 {
+            assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(s), to), "{ev:?}");
+        }
+        for s in 62..122 {
+            assert!(!update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(s), to), "{ev:?}");
+        }
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(123), to));
+        assert_eq!(ev, vec![LaunchEvent::Started { id: 9 }]);
+        // The game ends, Steam processes its shaders afterwards: over after the grace period,
+        // timed to when the game went.
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(200), to));
+        let mut done = false;
+        for s in 201..(202 + STEAM_GRACE.as_secs()) {
+            done |= update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(s), to);
+            if done {
+                break;
+            }
+        }
+        assert!(done);
+        assert_eq!(ev[1..], [LaunchEvent::Exited { id: 9, secs: 199 }]);
+        // Stopped by the player: no wait for Steam's setup step.
+        let mut e = steam_entry(t0);
+        let mut ev = vec![];
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(1), to));
+        e.stopping = true;
+        assert!(update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(2), to));
     }
 
     #[test]
