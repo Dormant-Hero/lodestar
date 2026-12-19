@@ -667,21 +667,29 @@ fn update_steam(
             e.started = Some(now);
             e.gone_since = None;
             e.step = None;
+            e.busy_at = None;
             events.push(LaunchEvent::Started { id: e.id });
             false
         }
         (false, Some(_)) => {
             e.gone_since = None;
-            e.step = None;
+            e.busy_at = None;
             false
         }
         (true, Some(t)) => {
             // Steam starting the game again (a launcher of the game handing over through Steam):
             // its setup step, then maybe its shaders, can outlast the grace period. Steam's own
-            // shader work for the game after it ended, without a setup step first, doesn't count.
-            let step = steam_step(procs, appid);
-            if !e.stopping && (step == Some(SteamStep::Setup) || (step.is_some() && e.step.is_some())) {
-                e.step = step;
+            // shader work for the game after it ended, without a setup step first, doesn't count;
+            // shaders count only while Steam was busy with the game within the grace period. The
+            // setup step is looked for on its own: shader work beside it doesn't hide it.
+            let setup = procs
+                .iter()
+                .filter(|p| !p.zombie)
+                .filter_map(|p| p.cmdline.as_deref())
+                .any(|c| setup_reaper_appid(c) == Some(appid));
+            let busy_lately = e.busy_at.is_some_and(|b| now.saturating_duration_since(b) < STEAM_GRACE);
+            if !e.stopping && (setup || (busy_lately && steam_step(procs, appid).is_some())) {
+                e.busy_at = Some(now);
                 e.gone_since = None;
                 return false;
             }
@@ -2516,6 +2524,27 @@ mod tests {
         assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(1), to));
         e.stopping = true;
         assert!(update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(2), to));
+        // The setup step with shader work beside it (Steam lists shaders first): still running.
+        let mut e = steam_entry(t0);
+        let mut ev = vec![];
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(1), to));
+        let both = [setup.clone(), foz.clone()];
+        for s in 2..62 {
+            assert!(!update_steam(&mut e, 570, &both, &mut ev, at(s), to), "ended at {s}: {ev:?}");
+        }
+        // A setup step, then the game doesn't come back: shader work that starts well after it
+        // doesn't keep the run going.
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(62), to));
+        let mut done = false;
+        for s in 63..(64 + STEAM_GRACE.as_secs()) {
+            let procs = if s < 91 { vec![] } else { vec![foz.clone()] };
+            done |= update_steam(&mut e, 570, &procs, &mut ev, at(s), to);
+            if done {
+                break;
+            }
+        }
+        assert!(done, "{ev:?}");
+        assert_eq!(ev[1..], [LaunchEvent::Exited { id: 9, secs: 61 }]);
     }
 
     #[test]
