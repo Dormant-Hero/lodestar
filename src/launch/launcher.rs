@@ -565,6 +565,13 @@ impl Launcher {
         n
     }
 
+    /// An Epic launcher helper of `id` hasn't yet said the link is out or that it gave up
+    /// (false: no such launch). `--play` waits for that on a launch it doesn't follow: the
+    /// helper stops when the Lodestar that started it is gone.
+    pub fn epic_handing_over(&self, id: GameId) -> bool {
+        self.epic_notes.contains_key(&id) && !matches!(self.epic_note(id), Some(epic::Note::Sent | epic::Note::Failed))
+    }
+
     /// The launch of `id` is over or starts again: its Epic note goes.
     fn forget_epic_note(&mut self, id: GameId) {
         if let Some(p) = self.epic_notes.remove(&id) {

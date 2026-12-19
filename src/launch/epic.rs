@@ -9,7 +9,7 @@
 //! with the link in its argv, then a new copy with the same argv started Fortnite. A launcher
 //! the user opened has no link in its argv, so it was only ever seen after Lodestar.
 //!
-//! So Play goes through `lodestar --epic-launch <link> --note N [--folder F --parent P]`
+//! So Play goes through `lodestar --epic-launch <link> --note N --parent P [--folder F]`
 //! ([`through_helper`] turns the `xdg-open <link>` launch into that). The helper is the launch's
 //! own process: off the UI thread, followed by the game's folder as before, and ended by Stop.
 //! 1. **Get the launcher ready.** Running and holding its single-instance name on the session
@@ -97,10 +97,10 @@ const NO_ANSWER_WAIT: Duration = Duration::from_secs(20);
 pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Launch of an Epic launcher link handed to the desktop (`xdg-open <link>`): the same launch
-/// through the helper, which writes its progress to `note`. `followed`: the game's folder when
-/// Lodestar follows the launch (it waits for the game there): the helper watches it too, and
-/// stops when this Lodestar is gone. Everything else (environment, tracking, what the UI shows)
-/// stays.
+/// through the helper, which writes its progress to `note` and stops when this Lodestar is
+/// gone. `followed`: the game's folder when Lodestar follows the launch (it waits for the game
+/// there): the helper watches it too. Everything else (environment, tracking, what the UI
+/// shows) stays.
 pub(super) fn through_helper(r: &Resolved, followed: Option<&Path>, note: &Path) -> Option<Resolved> {
     if r.kind != ResolvedKind::OpenUrl || r.program != "xdg-open" {
         return None;
@@ -111,9 +111,9 @@ pub(super) fn through_helper(r: &Resolved, followed: Option<&Path>, note: &Path)
     }
     let me = self_exe()?;
     let mut args = vec![FLAG.to_string(), link.clone(), "--note".into(), note.display().to_string()];
+    args.extend(["--parent".to_string(), std::process::id().to_string()]);
     if let Some(f) = followed {
         args.extend(["--folder".to_string(), f.display().to_string()]);
-        args.extend(["--parent".to_string(), std::process::id().to_string()]);
     }
     Some(Resolved { program: me.to_string(), args, ..r.clone() })
 }

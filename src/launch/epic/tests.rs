@@ -455,7 +455,7 @@ fn only_epic_launcher_links_go_through_the_helper() {
     let me = std::process::id().to_string();
     assert_eq!(
         r.args,
-        [FLAG, LINK, "--note", note.to_str().unwrap(), "--folder", folder.to_str().unwrap(), "--parent", me.as_str()]
+        [FLAG, LINK, "--note", note.to_str().unwrap(), "--parent", me.as_str(), "--folder", folder.to_str().unwrap()]
     );
     let parsed = parse_args(&mut r.args[1..].iter().cloned()).unwrap();
     let want = Args {
@@ -471,9 +471,9 @@ fn only_epic_launcher_links_go_through_the_helper() {
     let plan = LaunchPlan { install_dir: Some(folder.into()), ..Default::default() };
     assert_eq!(launcher::via_of(&r, &plan), Via::EpicLauncher);
     assert_eq!(launcher::launch_mode(&r, &plan), launcher::launch_mode(&orig, &plan));
-    // A launch Lodestar doesn't follow: no folder to watch, no Lodestar to stop with.
+    // A launch Lodestar doesn't follow: no folder to watch; it still stops with this Lodestar.
     let r = through_helper(&link(LINK), None, note).unwrap();
-    assert_eq!(r.args, [FLAG, LINK, "--note", note.to_str().unwrap()]);
+    assert_eq!(r.args, [FLAG, LINK, "--note", note.to_str().unwrap(), "--parent", me.as_str()]);
     assert!(through_helper(&link("heroic://launch/legendary/Fortnite"), None, note).is_none());
     assert!(through_helper(&link("https://store.epicgames.com/p/fortnite"), None, note).is_none());
     let mut process = link(LINK);

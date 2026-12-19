@@ -2155,3 +2155,29 @@ fn a_second_play_of_a_launched_game() {
     // Epic's launcher being got ready, or the game awaited: one link per Play.
     assert_eq!(second_play(false, Some(Via::EpicLauncher)), Some("is already starting"));
 }
+
+#[test]
+fn an_epic_launch_is_handed_over_once_its_helper_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = &mut launcher(dir.path());
+    let note = |id: GameId, word: Option<&str>| {
+        let p = dir.path().join(format!("{id}.epic-status"));
+        if let Some(w) = word {
+            std::fs::write(&p, w).unwrap();
+        }
+        p
+    };
+    // Not an Epic helper launch: nothing to wait for.
+    assert!(!l.epic_handing_over(1));
+    for (id, word, waiting) in [
+        (2, None, true),
+        (3, Some("starting"), true),
+        (4, Some("slow"), true),
+        (5, Some("sent"), false),
+        (6, Some("failed"), false),
+    ] {
+        let p = note(id, word);
+        l.epic_notes.insert(id, p);
+        assert_eq!(l.epic_handing_over(id), waiting, "{word:?}");
+    }
+}
