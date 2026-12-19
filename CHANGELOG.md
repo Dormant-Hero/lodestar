@@ -17,6 +17,10 @@
   it), and then starts the game. If the launcher needs you first, for example to sign in or to update the game, its
   window comes up and Lodestar's Starting message tells you so. For a game set to "Don't track", the launcher opens
   with its window, since Lodestar doesn't wait for that game.
+- **Blacked-out screens stay black.** With other windows open on a blacked-out screen (a browser, a chat), the
+  screen could show them instead of black, most often after you had switched to one of them and back to the game.
+  The black now stays in front of them on KDE Plasma, and still goes away as soon as you bring another program
+  forward.
 
 ## 0.18.20 — 18 December 2026
 
