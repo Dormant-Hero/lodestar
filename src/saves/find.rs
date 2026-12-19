@@ -1048,14 +1048,18 @@ pub fn game_folders(l: &Located, env: &Env) -> Vec<PathBuf> {
 }
 
 /// Whether `d`, in the prefix others share `prefix`, isn't a game's own folder: it holds the
-/// prefix's drive, is right in the drive, or is in its users' or Windows' folders.
+/// prefix's drive, is one of the drive's folders that hold many programs (`Program Files`,
+/// `Games` …; a game's own `drive_c/FALLOUT2` is fine), or is in its users' or Windows' folders.
 fn in_shared_drive(prefix: &Path, d: &Path) -> bool {
     let c = prefix.join("drive_c");
-    c.starts_with(d)
-        || d.parent() == Some(c.as_path())
-        || d.starts_with(c.join("users"))
-        || d.starts_with(c.join("windows"))
+    let many = d.parent() == Some(c.as_path())
+        && d.file_name().is_some_and(|n| SHARED_DRIVE_FOLDERS.contains(&n.to_string_lossy().to_lowercase().as_str()));
+    c.starts_with(d) || many || d.starts_with(c.join("users")) || d.starts_with(c.join("windows"))
 }
+
+/// Folders right in a prefix's drive that hold many programs (lower case).
+const SHARED_DRIVE_FOLDERS: &[&str] =
+    &["program files", "program files (x86)", "programdata", "games", "gog games", "users", "windows"];
 
 /// Where `g` may keep its saves.
 pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
@@ -1952,6 +1956,27 @@ mod tests {
         three.install_dir = Some(shared.join("drive_c"));
         let p3 = places(&three, &h.env, Some(&m));
         assert!(!p3.hold(&su.join("AppData/Roaming/MadeUp")) && !p3.hold(&shared.join("drive_c/Games/Other")));
+        // A game in a folder of its own right in the shared prefix's drive: that folder is its.
+        let fallout = shared.join("drive_c/FALLOUT2");
+        touch(&fallout.join("data/SAVEGAME/SLOT01/SAVE.DAT"));
+        let fm = Manifest::new(Data {
+            games: vec![Entry {
+                name: "Made-up Fallout".into(),
+                steam: vec![],
+                ..entry(&[("<base>/data/SAVEGAME", Some("windows"))])
+            }],
+            aliases: vec![],
+        });
+        let fo = GameInfo { install_dir: Some(fallout.clone()), ..game("3", "Made-up Fallout") };
+        assert_eq!(
+            locate(&fo, &h.env, Some(&fm)).found.roots.keys().collect::<Vec<_>>(),
+            [&fallout.join("data/SAVEGAME")]
+        );
+        assert!(places(&fo, &h.env, Some(&fm)).hold(&fallout.join("data/SAVEGAME/SLOT01/SAVE.DAT")));
+        // … but never a folder of many programs there.
+        touch(&shared.join("drive_c/Program Files/data/SAVEGAME/other.dat"));
+        let pf = GameInfo { install_dir: Some(shared.join("drive_c/Program Files")), ..game("3", "Made-up Fallout") };
+        assert_eq!(locate(&pf, &h.env, Some(&fm)).found.file_count(), 0);
         // A game Lutris installed into the prefix others share: not the whole prefix either.
         let mut two = game("2", "Made-up Two");
         two.install_dir = Some(shared.clone());
