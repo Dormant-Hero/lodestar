@@ -733,9 +733,11 @@ impl Places {
         if self.files.iter().any(|f| f == file) || self.patterns.iter().any(|p| p.holds(file)) {
             return true;
         }
+        // In a folder of its own, or anywhere below a folder the list names for it.
         file.parent().is_some_and(|d| {
             !shared_folder(&self.env, d)
-                && (self.dirs.iter().any(|x| d.starts_with(x)) || self.patterns.iter().any(|p| p.holds(d)))
+                && (self.dirs.iter().any(|x| d.starts_with(x))
+                    || d.ancestors().any(|a| self.patterns.iter().any(|p| p.holds(a))))
         })
     }
 }
@@ -1448,6 +1450,15 @@ mod tests {
         let roaming = su.join("AppData/Roaming");
         assert!(!p.hold(&roaming) && p.shared_root(&roaming));
         assert!(p.holds_file(&roaming.join("two.ini")) && !p.holds_file(&roaming.join("other.ini")));
+        // With that file there, its folder and the list's folder below it are one backup folder:
+        // a save deeper in the list's folder goes back too once deleted, another game's never.
+        touch(&roaming.join("two.ini"));
+        touch(&roaming.join("MadeUpTwo/slot/deep.sav"));
+        let l = locate(&two, &h.env, Some(&m));
+        assert_eq!(roots(&l), std::slice::from_ref(&roaming));
+        let p = places(&two, &h.env, Some(&m));
+        assert!(p.shared_root(&roaming) && p.holds_file(&roaming.join("MadeUpTwo/slot/gone.sav")));
+        assert!(!p.holds_file(&roaming.join("MadeUp/slot/x.sav")) && !p.holds_file(&roaming.join("Other/x.sav")));
     }
 
     /// A file of the player's own may go back once it is gone, and alone; a file of theirs in a
