@@ -368,13 +368,12 @@ fn do_job(
             allowed.extend(located.prefix.clone());
             allowed.extend(game.install_dir.clone());
             // A Lutris game's .exe folder, wherever it is.
-            allowed.extend(located.folders.iter().cloned());
+            let folders = find::game_folders(&located, &env);
+            allowed.extend(folders.iter().cloned());
             allowed.extend(env.steam_libraries.iter().cloned());
             allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
-            dirs.extend(
-                located.folders.iter().filter(|d| !env.steam_libraries.contains(d) && **d != env.home).cloned(),
-            );
+            dirs.extend(folders);
             // The backup's own save folders are watched too (a program with a file open there).
             // In a folder others share (`~/.config`), only the game's files there.
             let roots: Vec<PathBuf> = restore::peek(&backup)

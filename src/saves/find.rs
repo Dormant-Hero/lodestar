@@ -740,6 +740,23 @@ impl Places {
     }
 }
 
+/// The game's own folders (its install folder, a Lutris game's .exe folder) that a restore may
+/// write anywhere in. One that is a whole library or home isn't the game's own; nor, in a prefix
+/// others share, one that holds the prefix's drive or its users' or Windows' folders (a game
+/// installed into the prefix itself, or with its .exe right in `drive_c`).
+pub fn game_folders(l: &Located, env: &Env) -> Vec<PathBuf> {
+    let shared_drive = l.prefix.as_deref().filter(|_| !l.prefix_own).map(|p| p.join("drive_c"));
+    let in_shared = |d: &Path| {
+        shared_drive.as_deref().is_some_and(|c| {
+            c.starts_with(d)
+                || d.parent() == Some(c)
+                || d.starts_with(c.join("users"))
+                || d.starts_with(c.join("windows"))
+        })
+    };
+    l.folders.iter().filter(|d| !env.steam_libraries.contains(d) && **d != env.home && !in_shared(d)).cloned().collect()
+}
+
 /// Where `g` may keep its saves.
 pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     let g = &*resolved(g, env);
@@ -754,16 +771,7 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     out.dirs.extend(l.prefix.clone().filter(|_| l.prefix_own));
     // Its Steam Cloud folders, also once emptied (a restore is wanted most then).
     out.dirs.extend(steam_cloud_dirs(g, env));
-    // Its own folders (install folder, a Lutris game's .exe folder). One that is a whole library,
-    // home, or a prefix others share (a Lutris game installed into one) isn't the game's own.
-    out.dirs.extend(
-        l.folders
-            .iter()
-            .filter(|d| {
-                !env.steam_libraries.contains(d) && **d != env.home && !shared_prefix.is_some_and(|p| p.starts_with(d))
-            })
-            .cloned(),
-    );
+    out.dirs.extend(game_folders(&l, env));
     // The player's own folders, and their files: that file, in its folder. One that is gone (when
     // a restore is wanted most) may have been either.
     out.shared = own_file_dirs(g);
@@ -1421,6 +1429,16 @@ mod tests {
         );
         // The folder of its .exe, for the list's `<base>` files, once they are gone.
         assert!(p.hold(&repack) && p.hold(&repack.join("System")));
+        // A game whose .exe is right in a shared prefix's drive: not its drive either.
+        let mut three = game("3", "Made-up Three");
+        three.install_dir = Some(shared.join("drive_c"));
+        let p3 = places(&three, &h.env, Some(&m));
+        assert!(!p3.hold(&su.join("AppData/Roaming/MadeUp")) && !p3.hold(&shared.join("drive_c/Games/Other")));
+        // A game whose .exe is right in a shared prefix's drive: not its drive either.
+        let mut three = game("3", "Made-up Three");
+        three.install_dir = Some(shared.join("drive_c"));
+        let p3 = places(&three, &h.env, Some(&m));
+        assert!(!p3.hold(&su.join("AppData/Roaming/MadeUp")) && !p3.hold(&shared.join("drive_c/Games/Other")));
         // A game Lutris installed into the prefix others share: not the whole prefix either.
         let mut two = game("2", "Made-up Two");
         two.install_dir = Some(shared.clone());
