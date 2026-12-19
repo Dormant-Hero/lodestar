@@ -153,7 +153,10 @@ pub fn cover_title(output: &str, beat: Option<u64>, steam: bool) -> String {
 }
 
 /// The end of the covers' titles while Steam gets a game Lodestar started ready ([`cover_title`]).
-pub const STEAM_MARK: &str = " · Steam is starting the game";
+///
+/// Plain ASCII, and looked for anywhere in a cover's caption: KWin may add to a caption (" <2>",
+/// "(Not Responding)").
+pub const STEAM_MARK: &str = " - Steam is starting the game -";
 
 /// How long the covers may go without a new title before the session script takes Lodestar for
 /// stuck and hides them (until a title changes again). Counted in the script's timer ticks, so
@@ -254,14 +257,14 @@ const COVERS_JS: &str = include_str!("kwin/covers.js");
 /// A cover KWin moves to another screen (its own was unplugged) is looked at again at once: on
 /// the game's screen or the one in front it is hidden until Lodestar closes it.
 ///
-/// And they never hide Steam's questions while a Steam game starts: while their titles end in
+/// And they never hide Steam's questions while a Steam game starts: while their titles carry
 /// [`STEAM_MARK`], a window of the Steam client (class `steam`, `steamwebhelper`) that opened
 /// since the script was loaded, shown (a normal window or a dialog, not minimised), uncovers its
 /// screen. Steam opens its "Processing Vulkan shaders" window, an update or the game's terms
 /// wherever it last was, often on another screen, without taking the focus: found on the real
 /// machine, where it sat under a cover and the player saw only black screens. Steam's windows
 /// that were already there (its library) stay covered, and once the game runs the covers are
-/// as before (Lodestar minimises Steam's windows then).
+/// as before.
 fn cover_rules() -> String {
     format!(
         "const coverTitle = {title};\nconst staleAfter = {STALE_AFTER_MS};\nconst steamMark = {mark};\n{COVERS_JS}",
@@ -430,13 +433,14 @@ mod tests {
     #[test]
     fn steams_new_windows_uncover_their_screen_while_its_game_starts() {
         let title = cover_title("DP-3", Some(12), true);
-        assert_eq!(title, "Lodestar screen cover DP-3 · 12 · Steam is starting the game");
+        assert_eq!(title, "Lodestar screen cover DP-3 · 12 - Steam is starting the game -");
+        assert!(STEAM_MARK.is_ascii());
         assert!(title.starts_with(COVER_TITLE) && title.ends_with(STEAM_MARK));
         assert!(cover_title("DP-3", None, true).ends_with(STEAM_MARK));
         let t =
             session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
-        assert!(t.contains("const steamMark = \" · Steam is starting the game\";"), "{t}");
-        assert!(t.contains("return isCover(c) && c.caption.endsWith(steamMark);"), "{t}");
+        assert!(t.contains("const steamMark = \" - Steam is starting the game -\";"), "{t}");
+        assert!(t.contains("return isCover(c) && c.caption.includes(steamMark);"), "{t}");
         // Steam's client by its class (`steam` / `steamwebhelper`), only windows added since.
         assert!(t.contains("String(w.resourceClass).toLowerCase() === \"steam\""), "{t}");
         assert!(t.contains("    if (isSteamClient(w)) {\n        steamNew.add(w);"), "{t}");

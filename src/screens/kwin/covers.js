@@ -29,7 +29,7 @@ function gameOn(c) {
     }
     return false;
 }
-// While a Steam game Lodestar started is still starting, the covers' titles end in steamMark.
+// While a Steam game Lodestar started is still starting, the covers' titles carry steamMark.
 // A window the Steam client opens meanwhile (its shaders, an update, the game's terms) uncovers
 // its screen: Steam puts it where it last was, often under a cover, and it asks the player.
 function isSteamClient(w) {
@@ -37,7 +37,7 @@ function isSteamClient(w) {
 }
 function steamStarting() {
     return workspace.windowList().some(function (c) {
-        return isCover(c) && c.caption.endsWith(steamMark);
+        return isCover(c) && c.caption.includes(steamMark);
     });
 }
 let steamAside = steamStarting();
