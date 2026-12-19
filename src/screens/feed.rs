@@ -122,6 +122,15 @@ impl Shared {
     }
 }
 
+/// Whether `id` is a KWin window id (`internalId`, a UUID in braces): only those are kept and
+/// written into a later script.
+fn kwin_id(id: &str) -> bool {
+    id.len() == 38
+        && id.starts_with('{')
+        && id.ends_with('}')
+        && id.as_bytes()[1..37].iter().all(|b| b.is_ascii_hexdigit() || *b == b'-')
+}
+
 struct Answers {
     shared: Handle,
     proc_root: PathBuf,
@@ -155,7 +164,7 @@ impl Answers {
     fn settling(&self, window: &str, tries: &str) {
         let tries = tries.trim().parse::<f64>().map_or(0, |t| t as u32);
         let mut s = self.shared.lock();
-        if s.game.is_some() && !window.is_empty() && (s.settling.len() < 256 || s.settling.contains_key(window)) {
+        if s.game.is_some() && kwin_id(window) && (s.settling.len() < 256 || s.settling.contains_key(window)) {
             s.settling.entry(window.to_string()).or_insert((Instant::now(), 0)).1 = tries;
         }
     }
@@ -165,9 +174,7 @@ impl Answers {
         let mut s = self.shared.lock();
         let now = Instant::now();
         s.steam_windows.retain(|_, at| now.saturating_duration_since(*at) < STEAM_WINDOWS_FOR);
-        if s.game.is_some()
-            && !window.is_empty()
-            && (s.steam_windows.len() < 256 || s.steam_windows.contains_key(window))
+        if s.game.is_some() && kwin_id(window) && (s.steam_windows.len() < 256 || s.steam_windows.contains_key(window))
         {
             s.steam_windows.insert(window.to_string(), now);
         }
@@ -259,6 +266,16 @@ mod tests {
         assert!(s.settling(t).is_empty() && s.known().is_empty());
     }
 
+    #[test]
+    fn only_kwins_window_ids_are_taken() {
+        assert!(kwin_id("{0b6e0f6c-3f7d-4f43-9c39-9c3a1d0e2a11}"));
+        for bad in ["", "{w-1}", "0b6e0f6c-3f7d-4f43-9c39-9c3a1d0e2a11", "{0b6e0f6c-3f7d-4f43-9c39-9c3a1d0e2a1\u{2028}"]
+        {
+            assert!(!kwin_id(bad), "{bad:?}");
+        }
+        assert!(!kwin_id("{0b6e0f6c-3f7d-4f43-9c39-9c3a1d0e2a1é}"));
+    }
+
     /// Steam's windows opened while a game was starting are kept when the game ends and another
     /// launch begins (a retry finds Steam's shader window still open), for ten minutes.
     #[test]
@@ -312,19 +329,22 @@ mod tests {
         assert!(is_game(&(F + 4).to_string()));
         assert_eq!(shared.lock().known().len(), 3, "{:?}", shared.lock().known());
         // The windows held to their screen.
-        let () = proxy.call("Settling", &("{w-1}", "0")).unwrap();
-        let () = proxy.call("Settling", &("{w-1}", "1")).unwrap();
+        let () = proxy.call("Settling", &("{0b6e0f6c-3f7d-4f43-9c39-9c3a1d0e2a11}", "0")).unwrap();
+        let () = proxy.call("Settling", &("{0b6e0f6c-3f7d-4f43-9c39-9c3a1d0e2a11}", "1")).unwrap();
         let held = shared.lock().settling(Instant::now());
         assert_eq!(held.len(), 1);
-        assert_eq!((held[0].0.as_str(), held[0].2), ("{w-1}", 1));
+        assert_eq!((held[0].0.as_str(), held[0].2), ("{0b6e0f6c-3f7d-4f43-9c39-9c3a1d0e2a11}", 1));
         assert!(held[0].1 > 9000, "{held:?}");
         // Steam's windows opened while the game starts.
-        let () = proxy.call("SteamWindow", &("{s-1}",)).unwrap();
+        let () = proxy.call("SteamWindow", &("{5f1c7a9e-0d2b-4e8a-b6f1-2c3d4e5f6a7b}",)).unwrap();
         let () = proxy.call("SteamWindow", &("",)).unwrap();
-        assert_eq!(shared.lock().steam_windows(Instant::now()), ["{s-1}"]);
+        // Only KWin's ids: anything else would be written into a later script.
+        let () = proxy.call("SteamWindow", &("{\u{2028}x}",)).unwrap();
+        let () = proxy.call("Settling", &("not an id", "0")).unwrap();
+        assert_eq!(shared.lock().steam_windows(Instant::now()), ["{5f1c7a9e-0d2b-4e8a-b6f1-2c3d4e5f6a7b}"]);
         // Not without a game.
         shared.lock().set_game(None);
-        let () = proxy.call("SteamWindow", &("{s-2}",)).unwrap();
-        assert_eq!(shared.lock().steam_windows(Instant::now()), ["{s-1}"]);
+        let () = proxy.call("SteamWindow", &("{9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d}",)).unwrap();
+        assert_eq!(shared.lock().steam_windows(Instant::now()), ["{5f1c7a9e-0d2b-4e8a-b6f1-2c3d4e5f6a7b}"]);
     }
 }
