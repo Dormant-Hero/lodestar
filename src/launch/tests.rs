@@ -2144,3 +2144,14 @@ fn actions_know_the_rom() {
     g.edits.actions = vec![GameAction { play: true, ..action(ActionKind::Command, "/bin/x", "'{Rom}'") }];
     assert!(r(&g).notes.iter().any(|n| n.contains("{Rom}")));
 }
+
+#[test]
+fn a_second_play_of_a_launched_game() {
+    assert_eq!(second_play(true, Some(Via::Steam)), Some("is already running"));
+    assert_eq!(second_play(true, Some(Via::EpicLauncher)), Some("is already running"));
+    // Steam asked again while it is still pending: fine.
+    assert_eq!(second_play(false, Some(Via::Steam)), None);
+    assert_eq!(second_play(false, Some(Via::Direct)), None);
+    // Epic's launcher being got ready, or the game awaited: one link per Play.
+    assert_eq!(second_play(false, Some(Via::EpicLauncher)), Some("is already starting"));
+}

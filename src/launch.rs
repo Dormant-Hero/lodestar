@@ -807,6 +807,20 @@ pub enum Via {
     Direct,
 }
 
+/// What Play says instead of launching a game Lodestar launched and still follows (None: go
+/// ahead). Once it runs: no second instance. While a Steam launch is still pending, asking
+/// Steam again is harmless and can nudge a stuck client; while Epic's launcher is being got
+/// ready, or the game awaited, a second link would start the game twice.
+pub fn second_play(started: bool, via: Option<Via>) -> Option<&'static str> {
+    if started {
+        Some("is already running")
+    } else if via == Some(Via::EpicLauncher) {
+        Some("is already starting")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
