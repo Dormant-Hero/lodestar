@@ -22,10 +22,11 @@
   game's program. Steam games Lutris runs with Steam for Windows are found by their Steam id, with their
   Steam Cloud saves.
 - **Games whose saves are kept in their store's cloud** are left out of "Back up all", category backups and
-  backups after playing, when what runs them syncs those saves: Steam, the EA app, Ubisoft Connect, Epic's
-  own launcher, and Heroic when its "sync saves" setting is on for the game. GOG and Epic games you run
-  through Lutris, Wine or Legendary are always backed up. Turn on Settings → Save backups → Advanced →
-  **Include games with cloud saves** to back them all up. Backing up one game by hand always backs it up.
+  backups after playing, when what runs them syncs those saves: Steam (when Steam Cloud keeps the saves
+  found), the EA app, Ubisoft Connect, Epic's own launcher, and Heroic when its "sync saves" setting is on
+  for the game with a save folder set. GOG and Epic games you run through Lutris, Wine or Legendary are
+  always backed up. Turn on Settings → Save backups → Advanced → **Include games with cloud saves** to back
+  them all up. Backing up one game by hand always backs it up.
 - **"Back up all" says what it left out and why**: games kept in their store's cloud, games with no saves on
   this computer, and games Lodestar doesn't know where to look for. For a game Lodestar doesn't know in a
   Wine prefix that other games use too, it says it doesn't guess there, and you can add its save folder.

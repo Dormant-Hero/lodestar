@@ -112,7 +112,9 @@ fn syncs(g: &GameInfo, env: &Env) -> bool {
 }
 
 /// Heroic's "sync saves" setting for a game (`autoSyncSaves` in its `GamesConfig/<app>.json`; off
-/// when there is none). Only that settings file is read, never Heroic's login files.
+/// when there is none), with the save folder it syncs set: an Epic game's `savesPath`, a GOG
+/// game's `gogSaves` locations (Heroic syncs nothing without one). Only that settings file is
+/// read, never Heroic's login files.
 fn heroic_syncs(env: &Env, app: &str) -> bool {
     if app.contains('/') || app.starts_with('.') {
         return false;
@@ -121,7 +123,15 @@ fn heroic_syncs(env: &Env, app: &str) -> bool {
         let file = dir.join("GamesConfig").join(format!("{app}.json"));
         let Ok(b) = std::fs::read(&file) else { return false };
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { return false };
-        v.get(app).unwrap_or(&v).get("autoSyncSaves").and_then(serde_json::Value::as_bool) == Some(true)
+        let cfg = v.get(app).unwrap_or(&v);
+        let set =
+            |s: Option<&serde_json::Value>| s.and_then(serde_json::Value::as_str).is_some_and(|s| !s.trim().is_empty());
+        let path = set(cfg.get("savesPath"))
+            || cfg
+                .get("gogSaves")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|a| a.iter().any(|s| set(s.get("location"))));
+        cfg.get("autoSyncSaves").and_then(serde_json::Value::as_bool) == Some(true) && path
     })
 }
 
@@ -1997,6 +2007,24 @@ mod tests {
         let l = locate(&g, &h.env, None);
         assert_eq!(l.prefix.as_deref(), Some(launcher.as_path()));
         assert!(!l.guessed && l.found.file_count() == 0);
+    }
+
+    /// Heroic syncs a game's saves only with "sync saves" on and the save folder to sync set.
+    #[test]
+    fn heroic_syncs_only_a_set_save_folder() {
+        let h = home();
+        let cfg = h.env.heroic[0].join("GamesConfig");
+        fs::create_dir_all(&cfg).unwrap();
+        let syncs = |json: &str| {
+            fs::write(cfg.join("abc.json"), format!(r#"{{"abc": {json}}}"#)).unwrap();
+            heroic_syncs(&h.env, "abc")
+        };
+        assert!(!syncs(r#"{"autoSyncSaves": true}"#));
+        assert!(!syncs(r#"{"autoSyncSaves": true, "savesPath": " "}"#));
+        assert!(!syncs(r#"{"autoSyncSaves": true, "gogSaves": [{"name": "a", "location": ""}]}"#));
+        assert!(!syncs(r#"{"autoSyncSaves": false, "savesPath": "/x/Saved"}"#));
+        assert!(syncs(r#"{"autoSyncSaves": true, "savesPath": "/x/Saved"}"#));
+        assert!(syncs(r#"{"autoSyncSaves": true, "gogSaves": [{"name": "a", "location": "C:/x"}]}"#));
     }
 
     #[test]
