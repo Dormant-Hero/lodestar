@@ -18,12 +18,26 @@ pub struct Start {
     /// Re-read the list of themes.
     pub refresh: bool,
     palettes: Vec<(String, Palette, String)>,
-    /// The user themes' palettes (read when the list is).
+    /// The user themes' palettes, as the theme worker last read them (asked for when the list
+    /// is read).
     user_palettes: std::collections::HashMap<String, Palette>,
     /// Live pictures of the templates.
     thumbs: super::preview::Thumbs,
     /// The theme (key) whose "Delete?" question is showing.
     confirm_delete: Option<String>,
+}
+
+impl Start {
+    /// The palette user theme `key`'s card shows: Lodestar's default until the theme is read.
+    pub(super) fn user_palette(&self, key: &str) -> Palette {
+        self.user_palettes.get(key).cloned().unwrap_or_default()
+    }
+
+    /// How many cards have their live picture.
+    #[cfg(test)]
+    pub(super) fn pictures(&self) -> usize {
+        self.thumbs.themes().len()
+    }
 }
 
 fn user_themes(st: &AppState) -> Vec<ThemeInfo> {
@@ -35,8 +49,19 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
         st.themes.refresh();
         d.start.palettes =
             builtin::all().into_iter().map(|(k, f)| (k.to_string(), f.palette, f.theme.description)).collect();
-        d.start.user_palettes =
-            user_themes(st).into_iter().map(|u| (u.key.clone(), st.themes.load(&u.key).file.palette.clone())).collect();
+        // Read on the theme worker; until each lands, its card keeps what it showed.
+        for u in user_themes(st) {
+            st.request_look(&u.key);
+        }
+    }
+    // Each theme read gives its card its colours, and its live picture the first time.
+    for u in user_themes(st) {
+        if let Some(t) = st.take_look(&u.key) {
+            d.start.user_palettes.insert(u.key, t.file.palette.clone());
+            if let Some(dir) = &u.dir {
+                d.start.thumbs.ensure(&dir.display().to_string(), || Some((t.file.clone(), t.folder().cloned())));
+            }
+        }
     }
     ui.horizontal(|ui| {
         ui.label(RichText::new("Theme creator").family(fam.clone()).size(22.0).strong().color(pal.text));
@@ -49,16 +74,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
     // The templates' live pictures: load each theme once, register its fonts.
     for (k, _, _) in &d.start.palettes {
         d.start.thumbs.ensure(k, || builtin::all().into_iter().find(|(b, _)| b == k).map(|(_, f)| (f, None)));
-    }
-    for u in user_themes(st) {
-        if let Some(dir) = u.dir.clone() {
-            let id = dir.display().to_string();
-            let themes = &st.themes;
-            d.start.thumbs.ensure(&id, || {
-                let t = themes.load(&u.key);
-                Some((t.file.clone(), t.folder().cloned()))
-            });
-        }
     }
     {
         let mut all = vec![st.desktop_theme.clone(), st.controller_theme.clone()];
@@ -103,7 +118,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
                                 .collect();
                             for u in &users {
                                 if let Some(dir) = &u.dir {
-                                    let pal_u = d.start.user_palettes.get(&u.key).cloned().unwrap_or_default();
+                                    let pal_u = d.start.user_palette(&u.key);
                                     cards.push((
                                         Template::Folder(dir.clone()),
                                         u.meta.name.clone(),

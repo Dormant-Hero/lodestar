@@ -260,6 +260,8 @@ impl ThemeManager {
     }
 
     /// Load a theme by key. Never fails: unknown/broken themes fall back to the default built-in.
+    /// For tests: the app reads user themes on the theme worker (`worker`).
+    #[cfg(test)]
     pub fn load(&self, key: &str) -> Arc<Theme> {
         self.load_checked(key).0
     }

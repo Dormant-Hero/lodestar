@@ -1638,3 +1638,70 @@ fn a_saved_change_to_the_theme_in_use_is_read_off_the_ui_thread() {
     assert_eq!(crate::theme::full_loads_here(), read_here);
     assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
 }
+
+/// One frame of the creator's start page.
+fn start_frame(st: &mut crate::app::AppState, d: &mut super::CreatorDlg) {
+    let ctx = st.ctx().clone();
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1480.0, 900.0))),
+        ..Default::default()
+    };
+    let pal = crate::ui::desktop::Pal::default();
+    let mut out = ctx.run_ui(input, |ui| super::start::show(ui, st, d, &pal, &egui::FontFamily::Proportional));
+    out.textures_delta.clear();
+}
+
+/// The start page reads the user themes on the theme worker: it opens with their cards at
+/// once, and each card's colours and picture fill in as its theme is read. A refresh keeps
+/// what the cards show until the themes are read again.
+#[test]
+fn the_start_page_fills_in_its_themes_as_they_are_read() {
+    let dir = themes_dir();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    let themes = st.paths.themes_dir();
+    let write = |key: &str, accent: &str| {
+        crate::test_support::write_file(
+            &themes.join(key).join("theme.toml"),
+            format!("[theme]\nname = \"{key}\"\n[palette]\naccent = \"{accent}\"\n"),
+        );
+    };
+    write("a", "#111111");
+    write("b", "#333333");
+    let held = st.hold_theme_loads();
+    let read_here = crate::theme::full_loads_here();
+    let mut d = super::CreatorDlg::new();
+    start_frame(&mut st, &mut d);
+    let builtins = crate::theme::builtin::all().len();
+    let accent = |d: &super::CreatorDlg, key: &str| d.start.user_palette(key).accent.to_hex();
+    let default = Palette::default().accent.to_hex();
+    // Asked for together: whichever the worker took first is read first.
+    let first = held.started();
+    let (first_accent, second) = if first == "a" { ("#111111", "b") } else { ("#333333", "a") };
+    assert_eq!((accent(&d, "a"), accent(&d, "b")), (default.clone(), default));
+    assert_eq!(d.start.pictures(), builtins, "no picture before the theme is read");
+    held.release();
+    assert_eq!(held.started(), second);
+    st.poll_theme_loads();
+    start_frame(&mut st, &mut d);
+    assert_eq!(accent(&d, &first), first_accent);
+    assert_eq!(d.start.pictures(), builtins + 1);
+    held.release();
+    st.settle_theme_loads();
+    start_frame(&mut st, &mut d);
+    assert_eq!((accent(&d, "a"), accent(&d, "b")), ("#111111".to_string(), "#333333".to_string()));
+    assert_eq!(d.start.pictures(), builtins + 2);
+
+    write("a", "#999999");
+    d.start.refresh = true;
+    start_frame(&mut st, &mut d);
+    held.started();
+    start_frame(&mut st, &mut d);
+    assert_eq!(accent(&d, "a"), "#111111", "the old colours until it is read again");
+    held.release();
+    held.started();
+    held.release();
+    st.settle_theme_loads();
+    start_frame(&mut st, &mut d);
+    assert_eq!(accent(&d, "a"), "#999999");
+    assert_eq!(crate::theme::full_loads_here(), read_here, "nothing was read on the UI thread");
+}
