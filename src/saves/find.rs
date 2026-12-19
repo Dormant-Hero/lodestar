@@ -149,9 +149,12 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     // Steam's own folder (a "Steam for Windows" game's .exe is Steam's) holds every game's and
     // Steam's own files: never the game's folder.
     let (steam, folders): (Vec<PathBuf>, Vec<PathBuf>) = l.folders.into_iter().partition(|d| is_steam_root(d));
-    if out.install_dir.as_deref().is_some_and(is_steam_root) {
+    // … nor a folder holding it (the prefix Steam is in, Lutris's game folder for such a game).
+    let steamy = |d: &Path| is_steam_root(d) || steam.iter().any(|r| r.starts_with(d));
+    if out.install_dir.as_deref().is_some_and(steamy) {
         out.install_dir = None;
     }
+    let folders: Vec<PathBuf> = folders.into_iter().filter(|d| !steamy(d)).collect();
     out.bases = folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
     out.prefix_games = l.prefix_games.max(1);
     if let Some((service, id)) = &l.service {
@@ -183,6 +186,13 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
         }
     }
     std::borrow::Cow::Owned(out)
+}
+
+/// Steam's files that hold its logins (`config/loginusers.vdf`, `config/config.vdf`,
+/// `AppData/Local/Steam/local.vdf`, `registry.vdf`, `ssfn…`): never a game's saves.
+fn steam_secret(f: &Path) -> bool {
+    let name = f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    name.starts_with("ssfn") || ["loginusers.vdf", "config.vdf", "local.vdf", "registry.vdf"].contains(&name.as_str())
 }
 
 /// Whether `d` is Steam's own folder (Steam for Windows in a prefix): its `steam.exe` or
@@ -379,7 +389,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         }
         out.entry = Some((entry.name.clone(), how));
         out.in_prefix = needs_prefix(entry);
-        let (pats, broad) = patterns(entry, g, env, out.prefix.as_deref());
+        let (pats, broad) = patterns(entry, g, env, out.prefix.as_deref(), out.prefix_own);
         out.patterns = pats.len();
         for p in &pats {
             walk::walk(p, &broad, &mut out.found);
@@ -389,7 +399,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             let config =
                 super::manifest::Entry { files: entry.files.iter().filter(only).cloned().collect(), ..entry.clone() };
             if !config.files.is_empty() {
-                for p in &patterns(&config, g, env, out.prefix.as_deref()).0 {
+                for p in &patterns(&config, g, env, out.prefix.as_deref(), out.prefix_own).0 {
                     walk::walk(p, &broad, &mut settings);
                 }
             }
@@ -464,6 +474,10 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
                 files.retain(|f| !root.join(f).starts_with(n));
             }
         }
+    }
+    // Never Steam's login files, wherever they are (Steam for Windows in a prefix).
+    for files in out.found.roots.values_mut() {
+        files.retain(|f| !steam_secret(f));
     }
     out.found.roots.retain(|root, files| !files.is_empty() && root.parent().is_some());
     // A folder others share (home, `.config`, the folder of a file of the player's own) takes no
@@ -896,16 +910,24 @@ impl Places {
 /// others share, one that holds the prefix's drive or its users' or Windows' folders (a game
 /// installed into the prefix itself, or with its .exe right in `drive_c`).
 pub fn game_folders(l: &Located, env: &Env) -> Vec<PathBuf> {
-    let shared_drive = l.prefix.as_deref().filter(|_| !l.prefix_own).map(|p| p.join("drive_c"));
-    let in_shared = |d: &Path| {
-        shared_drive.as_deref().is_some_and(|c| {
-            c.starts_with(d)
-                || d.parent() == Some(c)
-                || d.starts_with(c.join("users"))
-                || d.starts_with(c.join("windows"))
+    let shared = l.prefix.as_deref().filter(|_| !l.prefix_own);
+    l.folders
+        .iter()
+        .filter(|d| {
+            !env.steam_libraries.contains(d) && **d != env.home && !shared.is_some_and(|p| in_shared_drive(p, d))
         })
-    };
-    l.folders.iter().filter(|d| !env.steam_libraries.contains(d) && **d != env.home && !in_shared(d)).cloned().collect()
+        .cloned()
+        .collect()
+}
+
+/// Whether `d`, in the prefix others share `prefix`, isn't a game's own folder: it holds the
+/// prefix's drive, is right in the drive, or is in its users' or Windows' folders.
+fn in_shared_drive(prefix: &Path, d: &Path) -> bool {
+    let c = prefix.join("drive_c");
+    c.starts_with(d)
+        || d.parent() == Some(c.as_path())
+        || d.starts_with(c.join("users"))
+        || d.starts_with(c.join("windows"))
 }
 
 /// Where `g` may keep its saves.
@@ -915,7 +937,7 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     let mut out = Places::default();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
     if let Some(entry) = manifest.and_then(|m| m.find(g.steam_appid, g.gog_id, &names)) {
-        out.patterns = patterns(entry, g, env, l.prefix.as_deref()).0;
+        out.patterns = patterns(entry, g, env, l.prefix.as_deref(), l.prefix_own).0;
     }
     // A prefix the game shares with others holds their saves too: only the folders found there.
     let shared_prefix = l.prefix.as_deref().filter(|_| !l.prefix_own);
@@ -1132,7 +1154,13 @@ pub fn list_stores(source: crate::model::Source) -> &'static [&'static str] {
 
 /// The list's paths of `entry` as patterns for this game, and the whole folders that are never
 /// saves by themselves.
-fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (Vec<Pattern>, Vec<PathBuf>) {
+fn patterns(
+    entry: &Entry,
+    g: &GameInfo,
+    env: &Env,
+    prefix: Option<&Path>,
+    prefix_own: bool,
+) -> (Vec<Pattern>, Vec<PathBuf>) {
     let mut pats = vec![];
     let mut broad = vec![env.home.clone(), env.xdg_data.clone(), env.xdg_config.clone(), PathBuf::from("/")];
     let steam_users: Vec<&String> = env.steam_users.iter().chain(&g.steam_users).collect();
@@ -1213,8 +1241,15 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
             && (f.when.iter().all(|w| w.store.is_none()) || f.when.iter().any(|w| w.store.as_deref() == Some("steam")));
         match head.as_str() {
             "<base>" | "<root>" if !store => {}
+            // Never a folder of a prefix others share that isn't the game's own (the prefix itself,
+            // when it is the game's folder in Lutris): the list's `<base>/**` would take it all.
             "<base>" => add(
-                g.install_dir.iter().chain(&g.bases).cloned().collect(),
+                g.install_dir
+                    .iter()
+                    .chain(&g.bases)
+                    .filter(|d| prefix.filter(|_| !prefix_own).is_none_or(|p| !in_shared_drive(p, d)))
+                    .cloned()
+                    .collect(),
                 &rest,
                 prefix.is_some(),
                 &env.user,
@@ -1637,6 +1672,25 @@ mod tests {
         let p = places(&g, &h.env, Some(&m));
         assert!(p.hold(&remote.join("cloud.sav")) && p.hold(&install.join("Saves/slot1.sav")));
         assert!(!p.hold(&steam.join("config/loginusers.vdf")) && !p.hold(&steam.join("x.sav")));
+        // As Lutris records such a game: its game folder is the prefix Steam is in. A list path
+        // that takes all of `<base>` never takes the prefix, Steam's files or its registry.
+        touch(&steam.join("config/config.vdf"));
+        touch(&pfx.join("user.reg"));
+        let m = Manifest::new(Data { games: vec![entry(&[("<base>/**/*.*", None)])], aliases: vec![] });
+        let g = GameInfo { install_dir: Some(pfx.clone()), ..g };
+        let l = locate(&g, &h.env, Some(&m));
+        let files: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
+        assert!(files.contains(&install.join("Saves/slot1.sav")));
+        assert!(
+            files.iter().all(|f| f.starts_with(&install) || f.starts_with(steam.join("userdata/77/4242"))),
+            "{files:?}"
+        );
+        assert!(!l.folders.contains(&pfx));
+        let p = places(&g, &h.env, Some(&m));
+        assert!(!p.hold(&steam.join("config/loginusers.vdf")) && !p.hold(&pfx.join("user.reg")));
+        // Steam's login files are never taken, even from a folder of the player's.
+        let own = GameInfo { own: vec![steam.join("config")], ..g };
+        assert_eq!(locate(&own, &h.env, Some(&m)).own_missing, [steam.join("config")]);
     }
 
     /// A Lutris game's prefix and folders come from Lutris's files: a game in a prefix other games
