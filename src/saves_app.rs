@@ -356,7 +356,8 @@ impl AppState {
                         let mut t = format!("{name}: saves restored.");
                         if r.undo.is_some() {
                             t.push_str(
-                                " The saves you had are kept as a \"Before a restore\" backup, so you can undo this.",
+                                " The saves you had are kept as a \"Before a restore\" backup: restore it to put them \
+                                 back (files this restore added stay).",
                             );
                         }
                         if !r.kept.is_empty() {
