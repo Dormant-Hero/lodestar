@@ -20,15 +20,20 @@
 //! 2. **Send the link once, straight to that holder** over D-Bus (the single-instance call a
 //!    second copy of the launcher would make). No copy of the launcher is started for it, so
 //!    none can end up holding the link in its argv; a holder that went away in between makes
-//!    the call fail, and the helper waits for the next one.
+//!    the call fail, and the helper waits for the next one. The call's object is
+//!    `/com/epicgames/eglv2/SingleInstance` (the plugin's rule); a launcher that serves it
+//!    elsewhere is asked where (D-Bus introspection, read only). Never `xdg-open` the link: the
+//!    copy that would start can become the launcher, link in argv, if the holder restarts first.
 //! 3. **Watch until the game shows up in its folder.** The launcher keeps itself in the tray
 //!    only while all goes well; whenever it needs the player (sign-in, an update or download
 //!    first, the game's EULA, an offline or error dialog, first-run screens) its window has to
 //!    be seen: if the game hasn't appeared [`SHOW_AFTER`] after the link, the helper brings the
 //!    launcher's window up (running it again without arguments, as its menu entry does) and the
-//!    Starting line says the launcher needs you. A new holder of the name before the game
-//!    started (it restarted to update itself and lost the link it was holding) gets the link
-//!    again, at most [`MAX_RESENDS`] times.
+//!    Starting line says the launcher needs you. A new holder of the name soon after the link
+//!    (it restarted to update itself and lost the link it was holding) gets the link again, at
+//!    most [`MAX_RESENDS`] times; one after the window was shown gets its window shown instead
+//!    (it restarted for the player, who then starts the game there): a link sent long after
+//!    Play could start a game the player has already quit.
 //!
 //! The helper writes what it is doing to the note file ([`Note`]), which the Starting line
 //! reads. When it gives up (no launcher program, it closes before the game starts, it never
@@ -36,10 +41,10 @@
 //! plain words as its last line and exits with [`track::EXIT_GAVE_UP`]; the launch then ends
 //! with that message. It never hands a launcher that doesn't hold the name the link. Stop, or
 //! Lodestar quitting or restarting, while it waits ends it before the link is sent (`track`
-//! ends a waiting helper; the helper checks its Lodestar before each step). Without a launch
-//! Lodestar follows (no game folder) there is nothing to tell the player that the launcher
-//! needs them, so the launcher is then started with its window. Epic's own settings are never
-//! written.
+//! ends the helper with its launch; the helper checks its Lodestar, `--parent`, before each
+//! step). Without a launch Lodestar follows (no game folder) there is nothing to tell the
+//! player that the launcher needs them, so the launcher is then started with its window, and
+//! the helper ends once the link is out. Epic's own settings are never written.
 //!
 //! **What was found in the launcher** (0.134, read from its program, not run): tauri's
 //! single-instance plugin, which holds `<identifier>.SingleInstance` on the session bus
@@ -86,8 +91,10 @@ const WATCH_LIMIT: Duration = Duration::from_secs(540);
 const MAX_RESENDS: u32 = 2;
 /// Times the launcher is got ready again when its holder went away just as the link went out.
 const MAX_TRIES: u32 = 3;
-/// How long the desktop's link opener may take to hand the link over (it exits once it has).
-const DELIVER_WAIT: Duration = Duration::from_secs(20);
+/// The session bus has left every question unanswered this long: as if there were none.
+const NO_ANSWER_WAIT: Duration = Duration::from_secs(20);
+/// The longest a single-instance call or a bus question may take (the connection's timeout).
+pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Launch of an Epic launcher link handed to the desktop (`xdg-open <link>`): the same launch
 /// through the helper, which writes its progress to `note`. `followed`: the game's folder when
@@ -209,9 +216,11 @@ pub(crate) enum Delivery {
     Done,
     /// The holder had gone (it closed or restarted in between): it didn't get it.
     HolderGone,
-    /// The holder has no such call (a later launcher): the desktop's way is left.
+    /// The holder has no such call, where it was looked for (a later launcher).
     NoReceiver(String),
-    /// It didn't answer, or another error.
+    /// No answer in time: it may have taken it (busy) or be frozen. Not sent again.
+    Unsure(String),
+    /// Another error.
     Failed(String),
 }
 
@@ -222,10 +231,6 @@ pub(crate) trait Ops {
     fn start(&mut self, hidden: bool) -> anyhow::Result<String>;
     /// Hand `link` to `owner`, the holder of the single-instance name, over D-Bus.
     fn deliver(&mut self, link: &str, owner: &str) -> Delivery;
-    /// Hand `link` over the desktop's way (`xdg-open`), only while a holder has the name: the
-    /// copy that starts hands it on and exits. Returns that program's exit code (None: still
-    /// running after a while, or ended by a signal).
-    fn deliver_desktop(&mut self, link: &str) -> anyhow::Result<Option<i32>>;
     /// Bring the launcher's window up.
     fn show(&mut self) -> anyhow::Result<()>;
     /// A process of the game runs from its folder (started since the helper).
@@ -273,7 +278,8 @@ const NOT_READY: &str = "The Epic Games Launcher didn't finish starting. Open it
      then press Play again.";
 const NOT_ANSWERING: &str =
     "The Epic Games Launcher isn't responding. Quit it from its tray icon, then press Play again.";
-const COULDNT_HAND: &str = "Couldn't hand the game to the Epic Games Launcher. Press Play to try again.";
+const NO_RECEIVER: &str = "Lodestar couldn't hand the game to the Epic Games Launcher, so it opened the launcher \
+     for you: start the game from there.";
 const NO_BUS: &str = "Lodestar couldn't reach the Epic Games Launcher, so it opened the launcher for you: \
      start the game from there.";
 const CLOSED_BEFORE_GAME: &str = "The Epic Games Launcher closed before the game started. Press Play to try again.";
@@ -317,6 +323,7 @@ pub(crate) fn prepare(ops: &mut dyn Ops, hidden: bool) -> Route {
     }
     let mut holder: Option<(String, Duration)> = None;
     let mut gone: Option<Duration> = None;
+    let mut unanswered: Option<Duration> = None;
     let mut slow = false;
     loop {
         ops.sleep(POLL);
@@ -325,10 +332,17 @@ pub(crate) fn prepare(ops: &mut dyn Ops, hidden: bool) -> Route {
         }
         let s = ops.look();
         let now = ops.now();
+        if s.bus != Bus::CallFailed {
+            unanswered = None;
+        }
         match s.bus {
             Bus::Unavailable => return Route::NoBus,
-            // Nothing known this time: neither a holder nor its absence.
-            Bus::CallFailed => {}
+            // Nothing known this time: neither a holder nor its absence; for long, no bus.
+            Bus::CallFailed => {
+                if now.saturating_sub(*unanswered.get_or_insert(now)) >= NO_ANSWER_WAIT {
+                    return Route::NoBus;
+                }
+            }
             Bus::Ok => match (&s.owner, &holder) {
                 (Some(o), Some((h, since))) if o == h => {
                     if now.saturating_sub(*since) >= SETTLE {
@@ -357,7 +371,7 @@ pub(crate) fn prepare(ops: &mut dyn Ops, hidden: bool) -> Route {
             slow = true;
             ops.note(Note::Slow);
         }
-        if now.saturating_sub(t0) >= READY_TIMEOUT {
+        if now.saturating_sub(t0) >= READY_TIMEOUT || now >= WATCH_LIMIT {
             return Route::GaveUp(NOT_READY.into());
         }
     }
@@ -371,7 +385,7 @@ enum NotSent {
     End(End),
 }
 
-/// Send the link to `owner` (the desktop's way only when it has no such call).
+/// Send the link to `owner`.
 fn send(ops: &mut dyn Ops, link: &str, owner: &str) -> Result<(), NotSent> {
     // Lodestar may have gone while the launcher was looked at.
     if !ops.parent_alive() {
@@ -384,20 +398,16 @@ fn send(ops: &mut dyn Ops, link: &str, owner: &str) -> Result<(), NotSent> {
             return Err(NotSent::Again);
         }
         Delivery::NoReceiver(e) => {
-            eprintln!(
-                "the Epic Games Launcher has no single-instance call ({e}); handing the link over the desktop's way"
-            );
-            match ops.deliver_desktop(link) {
-                Ok(Some(0) | None) => {}
-                Ok(Some(code)) => {
-                    eprintln!("handing the link over ended with code {code}");
-                    return Err(NotSent::End(End::GaveUp(COULDNT_HAND.into())));
-                }
-                Err(e) => {
-                    eprintln!("couldn't hand the link over: {e:#}");
-                    return Err(NotSent::End(End::GaveUp(COULDNT_HAND.into())));
-                }
+            // Never `xdg-open` it instead: that copy can become the launcher, link in argv.
+            eprintln!("the Epic Games Launcher has no single-instance call ({e}); showing it");
+            if let Err(e) = ops.show() {
+                eprintln!("couldn't show the Epic Games Launcher: {e:#}");
             }
+            return Err(NotSent::End(End::GaveUp(NO_RECEIVER.into())));
+        }
+        Delivery::Unsure(e) => {
+            // Not sent again: it may well have it (the watch shows the window if it hangs).
+            eprintln!("the Epic Games Launcher didn't answer in time ({e}); taking the link as sent");
         }
         Delivery::Failed(e) => {
             eprintln!("the Epic Games Launcher didn't take the link: {e}");
@@ -435,6 +445,10 @@ pub(crate) fn drive(link: &str, watch: bool, ops: &mut dyn Ops) -> End {
             Route::Cancelled => return End::Cancelled,
             Route::GaveUp(why) => return End::GaveUp(why),
         };
+        // No link so late that the game couldn't be waited for.
+        if ops.now() >= WATCH_LIMIT {
+            return End::GaveUp(NOT_READY.into());
+        }
         match send(ops, link, &owner) {
             Ok(()) => break owner,
             Err(NotSent::Again) if tries + 1 < MAX_TRIES => {
@@ -468,25 +482,37 @@ pub(crate) fn drive(link: &str, watch: bool, ops: &mut dyn Ops) -> End {
         } else if now.saturating_sub(*gone.get_or_insert(now)) >= GONE_GRACE {
             return End::GaveUp(CLOSED_BEFORE_GAME.into());
         }
-        // Taken over by a new holder (a restart to update itself) before the game came: the
-        // link it was holding may be lost with the old one, so the new one gets it, once it has
-        // kept the name for a moment.
+        // Taken over by a new holder before the game came, once it has kept the name for a
+        // moment. Soon after the link (a restart to update itself, the link it was holding
+        // possibly lost with the old one): the new one gets the link. After the window was
+        // shown (it restarted for the player, maybe hidden in the tray again): its window is
+        // shown, and the player starts the game there; a link this late could start a game
+        // already played and quit.
         match &s.owner {
             Some(o) if *o != holder => match &new_holder {
                 Some((n, since)) if n == o => {
                     if now.saturating_sub(*since) >= SETTLE && resends < MAX_RESENDS {
                         resends += 1;
-                        eprintln!("the Epic Games Launcher restarted before the game started; sending the link again");
-                        match send(ops, link, o) {
-                            Ok(()) => {
-                                holder = o.clone();
-                                sent_at = now;
-                            }
-                            // Gone again: the next holder is waited for.
-                            Err(NotSent::Again) => {}
-                            Err(NotSent::End(e)) => return e,
-                        }
+                        holder = o.clone();
                         new_holder = None;
+                        if !shown && now.saturating_sub(sent_at) < SHOW_AFTER {
+                            eprintln!(
+                                "the Epic Games Launcher restarted before the game started; sending the link again"
+                            );
+                            match send(ops, link, &holder) {
+                                Ok(()) => sent_at = now,
+                                // Gone again: the next holder is waited for.
+                                Err(NotSent::Again) => holder.clear(),
+                                Err(NotSent::End(e)) => return e,
+                            }
+                        } else {
+                            eprintln!("the Epic Games Launcher restarted; showing it again");
+                            shown = true;
+                            match ops.show() {
+                                Ok(()) => ops.note(Note::NeedsYou),
+                                Err(e) => eprintln!("couldn't show the Epic Games Launcher: {e:#}"),
+                            }
+                        }
                     }
                 }
                 _ => new_holder = Some((o.clone(), now)),
@@ -610,12 +636,6 @@ pub(crate) fn hidden_command(home: &Path) -> Option<(String, Vec<String>)> {
     Some((program, args))
 }
 
-/// The command that hands `link` over the desktop's way: `xdg-open`, or the launcher itself
-/// when no desktop entry handles its links (as `spawn::direct_url` does).
-pub(crate) fn deliver_command(home: &Path, link: &str) -> (String, Vec<String>) {
-    crate::app_locate::direct_url_command(home, link).unwrap_or_else(|| ("xdg-open".into(), vec![link.into()]))
-}
-
 struct RealOps {
     t0: Instant,
     home: PathBuf,
@@ -634,7 +654,7 @@ struct RealOps {
 impl RealOps {
     fn new(args: Args) -> RealOps {
         let since = crate::procfs::read_stat(std::process::id() as i32).map(|p| p.start).unwrap_or(0);
-        let parent_exe = args.parent.and_then(|p| std::fs::read_link(format!("/proc/{p}/exe")).ok());
+        let parent_exe = args.parent.and_then(exe_of);
         RealOps {
             t0: Instant::now(),
             home: dirs::home_dir().unwrap_or_default(),
@@ -692,10 +712,19 @@ impl RealOps {
     }
 }
 
+/// The executable of process `pid`, without the " (deleted)" a rebuilt program gets.
+fn exe_of(pid: i32) -> Option<PathBuf> {
+    let x = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    match x.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(s) => Some(PathBuf::from(s)),
+        None => Some(x),
+    }
+}
+
 #[cfg(not(test))]
 fn session_bus() -> Result<zbus::blocking::Connection, String> {
     zbus::blocking::connection::Builder::session()
-        .and_then(|b| b.method_timeout(Duration::from_secs(5)).build())
+        .and_then(|b| b.method_timeout(CALL_TIMEOUT).build())
         .map_err(|e| e.to_string())
 }
 
@@ -725,16 +754,64 @@ pub(crate) fn delivery_error(e: &zbus::Error) -> Delivery {
     if let zbus::Error::MethodError(name, msg, _) = e {
         let detail = format!("{}{}", name.as_str(), msg.as_deref().map(|m| format!(": {m}")).unwrap_or_default());
         return match name.as_str() {
-            "org.freedesktop.DBus.Error.ServiceUnknown" | "org.freedesktop.DBus.Error.NameHasNoOwner" => {
-                Delivery::HolderGone
-            }
+            // Gone before the call reached it, or while it was on its way (a restart).
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+            | "org.freedesktop.DBus.Error.NameHasNoOwner"
+            | "org.freedesktop.DBus.Error.NoReply" => Delivery::HolderGone,
             "org.freedesktop.DBus.Error.UnknownObject"
             | "org.freedesktop.DBus.Error.UnknownInterface"
             | "org.freedesktop.DBus.Error.UnknownMethod" => Delivery::NoReceiver(detail),
             _ => Delivery::Failed(detail),
         };
     }
+    if let zbus::Error::InputOutput(io) = e
+        && io.kind() == std::io::ErrorKind::TimedOut
+    {
+        return Delivery::Unsure(e.to_string());
+    }
     Delivery::Failed(e.to_string())
+}
+
+/// Children of an introspected object (`<node name="x"/>`) and whether it serves the
+/// single-instance interface.
+pub(crate) fn introspected(xml: &str) -> (bool, Vec<String>) {
+    let serves = xml.contains(&format!("<interface name=\"{SI_INTERFACE}\""));
+    let children = xml
+        .split("<node name=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|n| !n.is_empty() && !n.starts_with('/'))
+        .map(String::from)
+        .collect();
+    (serves, children)
+}
+
+/// Where `owner` serves the single-instance call, asked by introspection (read only; a few
+/// levels, a few dozen objects at most).
+fn find_single_instance(conn: &zbus::blocking::Connection, owner: &str) -> Option<String> {
+    let mut queue = std::collections::VecDeque::from([("/".to_string(), 0)]);
+    let mut asked = 0;
+    while let Some((path, depth)) = queue.pop_front() {
+        asked += 1;
+        if asked > 64 {
+            return None;
+        }
+        let xml = zbus::blocking::fdo::IntrospectableProxy::builder(conn)
+            .destination(owner)
+            .and_then(|b| b.path(path.as_str()))
+            .and_then(|b| b.build())
+            .and_then(|p| p.introspect().map_err(zbus::Error::from))
+            .ok()?;
+        let (serves, children) = introspected(&xml);
+        if serves {
+            return Some(path);
+        }
+        if depth < 8 {
+            let base = path.trim_end_matches('/');
+            queue.extend(children.into_iter().map(|c| (format!("{base}/{c}"), depth + 1)));
+        }
+    }
+    None
 }
 
 /// Whether the launcher's own program runs for this user (`/proc`), not a zombie.
@@ -800,49 +877,23 @@ impl Ops for RealOps {
         };
         // What a second copy of the launcher would forward: its program and the link.
         let program = launcher_command(&self.home).map(|(p, _)| p).unwrap_or_else(|| "EpicGamesLauncher".into());
-        let argv = vec![program, link.to_string()];
-        let cwd = self.home.display().to_string();
+        let body = (vec![program, link.to_string()], self.home.display().to_string());
         let Some(conn) = self.connection() else { return Delivery::Failed("no session bus".into()) };
-        match conn.call_method(
-            Some(owner),
-            single_instance_path(&name).as_str(),
-            Some(SI_INTERFACE),
-            SI_METHOD,
-            &(argv, cwd),
-        ) {
+        let call = |path: &str| match conn.call_method(Some(owner), path, Some(SI_INTERFACE), SI_METHOD, &body) {
             Ok(_) => Delivery::Done,
             Err(e) => delivery_error(&e),
+        };
+        let path = single_instance_path(&name);
+        match call(&path) {
+            Delivery::NoReceiver(e) => match find_single_instance(conn, owner) {
+                Some(p) if p != path => {
+                    eprintln!("the single-instance call is at {p}, not {path}");
+                    call(&p)
+                }
+                _ => Delivery::NoReceiver(e),
+            },
+            d => d,
         }
-    }
-
-    fn deliver_desktop(&mut self, link: &str) -> anyhow::Result<Option<i32>> {
-        let (program, args) = deliver_command(&self.home, link);
-        let mut cmd = std::process::Command::new(&program);
-        cmd.args(&args)
-            .current_dir(&self.home)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        // Not this launch's tag or Lodestar's own variables, should it become the launcher.
-        for (k, _) in std::env::vars_os() {
-            if k.to_str().is_some_and(super::strip_env_var) {
-                cmd.env_remove(&k);
-            }
-        }
-        let mut child = cmd.spawn().with_context(|| format!("couldn't start {program}"))?;
-        let t0 = Instant::now();
-        while t0.elapsed() < DELIVER_WAIT {
-            if let Some(st) = child.try_wait()? {
-                return Ok(st.code());
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        // Still running (one that doesn't answer): leave it be; the watch decides what's next.
-        eprintln!("{program} is still running after {} s; leaving it", DELIVER_WAIT.as_secs());
-        std::thread::spawn(move || {
-            let _ = child.wait();
-        });
-        Ok(None)
     }
 
     fn show(&mut self) -> anyhow::Result<()> {
@@ -863,7 +914,7 @@ impl Ops for RealOps {
         let Some(p) = self.args.parent else { return true };
         // SAFETY: getppid(2) has no failure mode and touches no memory.
         let ppid = unsafe { libc::getppid() };
-        ppid == p && std::fs::read_link(format!("/proc/{p}/exe")).ok() == self.parent_exe
+        ppid == p && exe_of(p) == self.parent_exe
     }
 
     fn note(&mut self, n: Note) {

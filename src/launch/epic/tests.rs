@@ -28,13 +28,12 @@ struct Fake {
     start_fails: bool,
     /// How each D-Bus delivery goes, in turn (then: taken).
     deliveries: Vec<Delivery>,
-    desktop: anyhow::Result<Option<i32>>,
     show_fails: bool,
     /// The game shows up this long after the first link (None: never).
     game_after_link: Option<Duration>,
     /// Lodestar quits at this time (None: never).
     parent_gone_at: Option<Duration>,
-    /// (what, when): "start", "start-shown", "deliver <owner>", "desktop", "show".
+    /// (what, when): "start", "start-shown", "deliver <owner>", "show".
     calls: Vec<(String, Duration)>,
     notes: Vec<(Note, Duration)>,
 }
@@ -47,7 +46,6 @@ impl Fake {
             after_start: vec![],
             start_fails: false,
             deliveries: vec![],
-            desktop: Ok(Some(0)),
             show_fails: false,
             game_after_link: Some(3 * S),
             parent_gone_at: None,
@@ -94,14 +92,6 @@ impl Ops for Fake {
         self.calls.push((format!("deliver {owner}"), self.t));
         if self.deliveries.is_empty() { Delivery::Done } else { self.deliveries.remove(0) }
     }
-    fn deliver_desktop(&mut self, link: &str) -> anyhow::Result<Option<i32>> {
-        assert_eq!(link, LINK);
-        self.calls.push(("desktop".into(), self.t));
-        match &self.desktop {
-            Ok(c) => Ok(*c),
-            Err(e) => Err(anyhow!("{e}")),
-        }
-    }
     fn show(&mut self) -> anyhow::Result<()> {
         self.calls.push(("show".into(), self.t));
         if self.show_fails {
@@ -111,7 +101,7 @@ impl Ops for Fake {
     }
     fn game_seen(&mut self) -> bool {
         let Some(after) = self.game_after_link else { return false };
-        let sent = self.calls.iter().find(|(n, _)| n.starts_with("deliver") || n == "desktop");
+        let sent = self.calls.iter().find(|(n, _)| n.starts_with("deliver"));
         sent.is_some_and(|(_, at)| self.t >= *at + after)
     }
     fn parent_alive(&self) -> bool {
@@ -225,17 +215,13 @@ fn a_launcher_that_never_takes_its_name_never_gets_the_link() {
     // Running (or frozen) without its name, however long: waited for, then given up on with
     // a message, the Starting line saying meanwhile that it takes long. Never a copy of the
     // launcher that could keep the link.
-    for before in [Duration::ZERO, 3600 * S] {
-        let mut f = Fake::new(vec![(Duration::ZERO, starting())]);
-        f.t = before;
-        assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_READY.into()));
-        let waited = f.now() - before;
-        assert!(waited >= READY_TIMEOUT && waited < READY_TIMEOUT + 2 * POLL, "{waited:?}");
-        assert!(f.calls().is_empty(), "{:?}", f.calls());
-        assert_eq!(f.notes(), [Note::Starting, Note::Slow]);
-        let slow = f.notes[1].1 - before;
-        assert!(slow >= SLOW_AFTER && slow < SLOW_AFTER + 2 * POLL, "{slow:?}");
-    }
+    let mut f = Fake::new(vec![(Duration::ZERO, starting())]);
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_READY.into()));
+    assert!(f.now() >= READY_TIMEOUT && f.now() < READY_TIMEOUT + 2 * POLL, "{:?}", f.now());
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
+    assert_eq!(f.notes(), [Note::Starting, Note::Slow]);
+    let slow = f.notes[1].1;
+    assert!(slow >= SLOW_AFTER && slow < SLOW_AFTER + 2 * POLL, "{slow:?}");
     // One that keeps restarting (up 4 s, gone 1 s): never gone for long, never named.
     let script: Vec<(Duration, Seen)> =
         (0..60).flat_map(|i| [(i * 5 * S, starting()), (i * 5 * S + 4 * S, nothing())]).collect();
@@ -264,6 +250,11 @@ fn an_unanswered_question_to_the_bus_decides_nothing() {
     f.game_after_link = Some(25 * S);
     assert_eq!(drive(LINK, true, &mut f), End::Started);
     assert_eq!(f.calls(), ["deliver :1.6"]);
+    // A bus that answers nothing for long: as if there were none (no endless "updating").
+    let mut f = Fake::new(vec![(Duration::ZERO, starting()), (S, unanswered())]);
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NO_BUS.into()));
+    assert!(f.now() >= S + NO_ANSWER_WAIT && f.now() < S + NO_ANSWER_WAIT + 2 * POLL, "{:?}", f.now());
+    assert_eq!(f.calls(), ["show"]);
 }
 
 #[test]
@@ -283,20 +274,35 @@ fn a_holder_that_goes_away_as_the_link_goes_out_is_waited_for_again() {
 }
 
 #[test]
-fn a_launcher_without_the_single_instance_call_is_handed_the_link_the_desktops_way() {
+fn a_launcher_without_the_single_instance_call_is_shown_never_handed_the_link_another_way() {
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
     f.deliveries = vec![Delivery::NoReceiver("org.freedesktop.DBus.Error.UnknownObject".into())];
-    assert_eq!(drive(LINK, true, &mut f), End::Started);
-    assert_eq!(f.calls(), ["deliver :1.5", "desktop"]);
-    assert_eq!(f.notes(), [Note::Sent]);
-    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
-    f.deliveries = vec![Delivery::NoReceiver("UnknownMethod".into())];
-    f.desktop = Ok(Some(4));
     assert_eq!(run(LINK, true, &mut f), track::EXIT_GAVE_UP);
+    assert_eq!(f.calls(), ["deliver :1.5", "show"]);
+    assert_eq!(f.notes(), [Note::Failed]);
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
     f.deliveries = vec![Delivery::NoReceiver("UnknownMethod".into())];
-    f.desktop = Err(anyhow!("xdg-open: not found"));
-    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(COULDNT_HAND.into()));
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NO_RECEIVER.into()));
+}
+
+#[test]
+fn a_link_unanswered_in_time_counts_as_sent_once() {
+    // A busy launcher that took it, or a frozen one: never sent to it again; the watch shows
+    // the window if the game doesn't come.
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.deliveries = vec![Delivery::Unsure("timed out".into())];
+    f.game_after_link = Some(2 * SHOW_AFTER);
+    assert_eq!(drive(LINK, true, &mut f), End::Started);
+    assert_eq!(f.calls(), ["deliver :1.5", "show"]);
+    assert_eq!(f.notes(), [Note::Sent, Note::NeedsYou]);
+}
+
+#[test]
+fn no_link_goes_out_too_late_to_wait_for_the_game() {
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.t = WATCH_LIMIT;
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_READY.into()));
+    assert!(f.calls().is_empty(), "{:?}", f.calls());
 }
 
 #[test]
@@ -355,6 +361,20 @@ fn a_launcher_that_restarts_before_the_game_gets_the_link_again() {
 }
 
 #[test]
+fn a_launcher_that_restarts_after_its_window_was_shown_is_shown_again_not_sent_the_link() {
+    // The player was asked (sign-in, an update) and the launcher restarted, maybe back in the
+    // tray: its window comes up again; the player starts the game there. A link this late
+    // could start a game the player already played and quit.
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5")), (SHOW_AFTER + 10 * S, held(":1.6"))]);
+    f.game_after_link = None;
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_STARTED.into()));
+    assert_eq!(f.calls(), ["deliver :1.5", "show", "show"]);
+    let again = f.nth("show", 1);
+    assert!(again >= SHOW_AFTER + 10 * S + SETTLE && again < SHOW_AFTER + 10 * S + SETTLE + 2 * POLL, "{again:?}");
+    assert_eq!(f.notes(), [Note::Sent, Note::NeedsYou, Note::NeedsYou]);
+}
+
+#[test]
 fn a_launcher_that_closes_before_the_game_ends_the_launch_with_why() {
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5")), (4 * S, nothing())]);
     f.game_after_link = None;
@@ -375,7 +395,7 @@ fn the_helper_ends_within_its_limit_from_its_own_start() {
     assert!(f.now() >= WATCH_LIMIT && f.now() < WATCH_LIMIT + 2 * POLL, "{:?}", f.now());
     assert_eq!(f.calls(), ["start", "deliver :1.2", "show"]);
     assert_eq!(f.notes().last(), Some(&Note::Failed));
-    assert!(WATCH_LIMIT + DELIVER_WAIT < track::CLIENT_GAME_WAIT, "under the monitor's own wait");
+    assert!(WATCH_LIMIT + 4 * CALL_TIMEOUT < track::CLIENT_GAME_WAIT, "under the monitor's own wait");
 }
 
 #[test]
@@ -520,12 +540,34 @@ fn what_a_failed_single_instance_call_means() {
     };
     assert_eq!(delivery_error(&err("org.freedesktop.DBus.Error.ServiceUnknown")), Delivery::HolderGone);
     assert_eq!(delivery_error(&err("org.freedesktop.DBus.Error.NameHasNoOwner")), Delivery::HolderGone);
+    // It went away while the call was on its way (a restart).
+    assert_eq!(delivery_error(&err("org.freedesktop.DBus.Error.NoReply")), Delivery::HolderGone);
     for n in ["UnknownObject", "UnknownInterface", "UnknownMethod"] {
         let d = delivery_error(&err(&format!("org.freedesktop.DBus.Error.{n}")));
         assert!(matches!(d, Delivery::NoReceiver(_)), "{n}: {d:?}");
     }
-    assert!(matches!(delivery_error(&err("org.freedesktop.DBus.Error.NoReply")), Delivery::Failed(_)));
-    assert!(matches!(delivery_error(&zbus::Error::Failure("timed out".into())), Delivery::Failed(_)));
+    assert!(matches!(delivery_error(&err("org.freedesktop.DBus.Error.AccessDenied")), Delivery::Failed(_)));
+    assert!(matches!(delivery_error(&zbus::Error::Failure("x".into())), Delivery::Failed(_)));
+    let timed_out = zbus::Error::InputOutput(std::io::Error::from(std::io::ErrorKind::TimedOut).into());
+    assert!(matches!(delivery_error(&timed_out), Delivery::Unsure(_)));
+}
+
+#[test]
+fn where_the_single_instance_call_is_served() {
+    let root = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN">
+<node>
+  <interface name="org.freedesktop.DBus.Peer"><method name="Ping"/></interface>
+  <node name="com"/>
+  <node name="org"/>
+</node>"#;
+    assert_eq!(introspected(root), (false, vec!["com".to_string(), "org".to_string()]));
+    let leaf = r#"<node name="/com/epicgames/eglv2/SingleInstance">
+  <interface name="org.SingleInstance.DBus">
+    <method name="ExecuteCallback"><arg name="argv" type="as" direction="in"/><arg name="cwd" type="s" direction="in"/></method>
+  </interface>
+</node>"#;
+    assert_eq!(introspected(leaf), (true, vec![]));
+    assert_eq!(introspected("<node/>"), (false, vec![]));
 }
 
 #[test]
@@ -597,8 +639,6 @@ fn the_hidden_start_uses_the_link_handlers_own_command() {
     assert_eq!(args, [HIDDEN_SWITCH], "never the link");
     // Shown: the same program, plainly.
     assert_eq!(launcher_command(home), Some((ai.display().to_string(), vec![])));
-    // A registered handler: the link goes through the desktop, as before.
-    assert_eq!(deliver_command(home, LINK), ("xdg-open".to_string(), vec![LINK.to_string()]));
 }
 
 #[test]
@@ -626,5 +666,4 @@ fn without_a_link_handler_the_appimage_on_disk_is_used() {
     write_exe(&ai, "#!/bin/sh\n");
     let (program, args) = hidden_command(home).unwrap();
     assert_eq!((program.as_str(), args.as_slice()), (ai.to_str().unwrap(), [HIDDEN_SWITCH.to_string()].as_slice()));
-    assert_eq!(deliver_command(home, LINK), (ai.display().to_string(), vec![LINK.to_string()]));
 }
