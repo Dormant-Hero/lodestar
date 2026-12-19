@@ -335,28 +335,24 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         }
         out.found.roots.retain(|_, files| !files.is_empty());
     }
-    // Steam Cloud keeps what is left in its folder, and a folder Steam Auto-Cloud keeps (it puts a
+    // Steam Cloud keeps the files in its folder, and in a folder Steam Auto-Cloud keeps (it puts a
     // `steam_autocloud.vdf` there, also beside saves the list names one by one). Only the save
     // folder and the folders in it are looked at: one above may be a publisher's, other games'.
-    let vdf_in = |d: &Path| !shared_folder(env, d) && walk::kind_of(&d.join("steam_autocloud.vdf")) == walk::Kind::File;
-    let auto_cloud = |r: &Path, fs: &std::collections::BTreeSet<PathBuf>| {
-        vdf_in(r)
-            || fs.iter().any(|f| {
-                let file = r.join(f);
-                file.ancestors().skip(1).take_while(|a| a.starts_with(r) && *a != r).any(vdf_in)
-            })
-    };
-    if g.steam_appid.is_some()
-        && syncs(g, env)
-        && out.found.roots.iter().any(|(r, fs)| {
-            auto_cloud(r, fs)
-                || fs.iter().any(|f| {
-                    remotes.iter().any(|d| r.join(f).starts_with(d))
-                        || f.file_name().is_some_and(|n| n == "steam_autocloud.vdf")
-                })
-        })
-    {
-        out.cloud = out.cloud.or(Some("steam"));
+    // A Steam game counts as kept there only when every file found is: the list's word alone
+    // isn't enough (Terraria keeps a character in Steam Cloud only when the player asks).
+    if g.steam_appid.is_some() && syncs(g, env) && out.found.file_count() > 0 {
+        let vdf_in =
+            |d: &Path| !shared_folder(env, d) && walk::kind_of(&d.join("steam_autocloud.vdf")) == walk::Kind::File;
+        let synced = |r: &Path, f: &Path| {
+            let file = r.join(f);
+            remotes.iter().any(|d| file.starts_with(d))
+                || file.ancestors().skip(1).take_while(|a| a.starts_with(r)).any(vdf_in)
+        };
+        if out.found.roots.iter().all(|(r, fs)| fs.iter().all(|f| synced(r, f))) {
+            out.cloud = Some("steam");
+        } else if out.cloud == Some("steam") {
+            out.cloud_unsynced = out.cloud.take();
+        }
     }
     // 5. The player's own folders and files (never left out).
     let own_broad = [env.home.clone(), PathBuf::from("/")];
@@ -1272,8 +1268,18 @@ mod tests {
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         assert!(l.known);
         assert_eq!(l.cloud, None, "a game from no store");
+        // The list says Steam Cloud keeps its saves, but only files in folders Steam Auto-Cloud
+        // marks are kept there (Terraria keeps a character there only when the player asks).
         let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
-        assert_eq!(locate(&g, &h.env, Some(&m)).cloud, Some("steam"));
+        let cloud = |g: &GameInfo| {
+            let l = locate(g, &h.env, Some(&m));
+            (l.cloud, l.cloud_unsynced)
+        };
+        assert_eq!(cloud(&g), (None, Some("steam")));
+        touch(&saves.join("steam_autocloud.vdf"));
+        assert_eq!(cloud(&g), (None, Some("steam")), "its settings file isn't kept there");
+        touch(&pfx.join("drive_c/users/steamuser/Documents/My Games/MadeUp/steam_autocloud.vdf"));
+        assert_eq!(cloud(&g), (Some("steam"), None));
         assert_eq!(l.prefix.as_deref(), Some(pfx.as_path()));
         assert!(l.found.roots[&saves].contains(Path::new("slot1.sav")), "{:?}", l.found.roots);
         assert_eq!(l.found.roots.len(), 2);

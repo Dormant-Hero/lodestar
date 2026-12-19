@@ -147,7 +147,7 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
                 let _ = write!(head, " — cloud: {}", super::cloud_name(c));
             }
             if let Some(c) = l.cloud_unsynced {
-                let _ = write!(head, " — {} isn't used for it here", super::cloud_name(c));
+                let _ = write!(head, " — {} doesn't keep the saves found here", super::cloud_name(c));
             }
             let _ = writeln!(out, "{head}");
             if let Some(p) = &l.prefix {
@@ -317,7 +317,7 @@ mod tests {
         let text = text(&rows(&games, &Config::default(), &env, Some(&m)), None, true, &home);
         assert!(
             text.contains(
-                "GOG Game In Lutris [lutris 7] — list: \"Cloudy GOG\" by GOG id — GOG Galaxy isn't used for it here"
+                "GOG Game In Lutris [lutris 7] — list: \"Cloudy GOG\" by GOG id — GOG Galaxy doesn't keep the saves found here"
             ),
             "{text}"
         );
@@ -336,6 +336,11 @@ mod tests {
         let saves = home.join(".local/share/madeup");
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("slot.sav"), b"12345").unwrap();
+        // Steam Auto-Cloud's mark: Steam Cloud keeps this folder.
+        let cloudy = home.join(".local/share/cloudy");
+        std::fs::create_dir_all(&cloudy).unwrap();
+        std::fs::write(cloudy.join("slot.sav"), b"1").unwrap();
+        std::fs::write(cloudy.join("steam_autocloud.vdf"), b"").unwrap();
         let file = |p: &str| FileEntry { path: p.into(), ..Default::default() };
         let m = Manifest::new(Data {
             games: vec![
@@ -344,7 +349,7 @@ mod tests {
                 Entry { name: "Gone Saves".into(), files: vec![file("<xdgData>/gone")], ..Default::default() },
                 Entry {
                     name: "Cloudy".into(),
-                    files: vec![file("<xdgData>/madeup")],
+                    files: vec![file("<xdgData>/cloudy")],
                     steam: vec![4242],
                     cloud: vec!["steam".into()],
                     ..Default::default()
