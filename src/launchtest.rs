@@ -74,8 +74,8 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     println!("will run: {}", r.display);
     if crate::launch::epic::goes_through_helper(&r) {
         println!(
-            "through:  {} (starts the Epic Games Launcher in the background first when it isn't running, then \
-             hands it the link over D-Bus)",
+            "through:  {} (starts the Epic Games Launcher first when it isn't running: in the tray when Lodestar \
+             follows the game, else with its window; then hands it the link over D-Bus)",
             crate::launch::epic::FLAG
         );
     }
