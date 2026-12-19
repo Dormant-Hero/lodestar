@@ -105,10 +105,33 @@ fn lutris_store(service: &str) -> (&'static [&'static str], Syncs) {
 /// Whether the game's saves are kept in its store's cloud by what runs it here.
 fn syncs(g: &GameInfo, env: &Env) -> bool {
     match g.syncs {
+        // Epic's own launcher: unless its cloud saves are turned off.
+        Syncs::Store if g.epic_launcher => g.heroic_app.as_deref().is_none_or(|app| epic_cloud_saves(env, app)),
         Syncs::Store => true,
         Syncs::Never => false,
         Syncs::Heroic => g.heroic_app.as_deref().is_some_and(|app| !heroic_saves(env, app).is_empty()),
     }
+}
+
+/// Whether Epic's own launcher keeps the game `app`'s saves in its cloud: unless its settings
+/// turn cloud saves off, for all games (`cloudSavesEnabled` in `settings/app-settings.json`) or
+/// for this one (`cloudSaves` in `settings/game-settings.json`). Only those two keys are read
+/// (the files hold other settings, a proxy's address among them), never the launcher's login,
+/// cookie or storage files. A file that can't be read: on, the launcher's default.
+fn epic_cloud_saves(env: &Env, app: &str) -> bool {
+    let read = |f: PathBuf| -> Option<serde_json::Value> { serde_json::from_slice(&std::fs::read(f).ok()?).ok() };
+    // The launcher folder whose prefix the game has, else any.
+    let mine: Vec<&PathBuf> = env.epic.iter().filter(|d| epic_launcher_prefix(d, app).is_dir()).collect();
+    let dirs = if mine.is_empty() { env.epic.iter().collect() } else { mine };
+    !dirs.iter().any(|d| {
+        let all = read(d.join("settings/app-settings.json"))
+            .and_then(|v| v.get("cloudSavesEnabled").and_then(serde_json::Value::as_bool));
+        let game = read(d.join("settings/game-settings.json")).and_then(|v| {
+            let s = v.get("cloudSaves")?.get(app)?;
+            s.as_bool().or_else(|| s.get("enabled").and_then(serde_json::Value::as_bool))
+        });
+        all == Some(false) || game == Some(false)
+    })
 }
 
 /// The save folders Heroic syncs for a game: with its "sync saves" setting on (`autoSyncSaves`
@@ -2682,6 +2705,45 @@ mod tests {
         assert_eq!(heroic_folder("/home/x", None), Some(PathBuf::from("/home/x")));
         assert_eq!(heroic_folder("x", Some(pfx)), None);
         assert_eq!(heroic_folder("C:/x", None), None);
+    }
+
+    /// Epic's own launcher keeps a game's saves in its cloud unless its settings turn cloud
+    /// saves off, for all games or for this one.
+    #[test]
+    fn epic_launcher_cloud_saves_can_be_off() {
+        let h = home();
+        let saves = h.env.xdg_data.join("radiant");
+        touch(&saves.join("s.sav"));
+        let m = Manifest::new(Data {
+            games: vec![Entry { cloud: vec!["epic".into()], ..entry(&[("<xdgData>/radiant", None)]) }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            heroic_app: Some("Radiant".into()),
+            epic_launcher: true,
+            stores: list_stores(crate::model::Source::Epic),
+            syncs: Syncs::Store,
+            ..Default::default()
+        };
+        let env = Env { epic: vec![h.env.xdg_data.join("com.epicgames.eglv2")], ..h.env.clone() };
+        let egl = env.epic[0].join("settings");
+        fs::create_dir_all(&egl).unwrap();
+        assert_eq!(locate(&g, &env, Some(&m)).cloud, Some("epic"), "no settings: on");
+        fs::write(egl.join("app-settings.json"), r#"{"cloudSavesEnabled": true, "proxy": "x"}"#).unwrap();
+        assert_eq!(locate(&g, &env, Some(&m)).cloud, Some("epic"));
+        fs::write(egl.join("game-settings.json"), r#"{"cloudSaves": {"Other": false}}"#).unwrap();
+        assert_eq!(locate(&g, &env, Some(&m)).cloud, Some("epic"), "another game's");
+        fs::write(egl.join("game-settings.json"), r#"{"cloudSaves": {"Radiant": false}}"#).unwrap();
+        assert_eq!(locate(&g, &env, Some(&m)).cloud_unsynced, Some("epic"));
+        fs::write(egl.join("game-settings.json"), r#"{"cloudSaves": {"Radiant": {"enabled": false}}}"#).unwrap();
+        assert_eq!(locate(&g, &env, Some(&m)).cloud_unsynced, Some("epic"));
+        fs::remove_file(egl.join("game-settings.json")).unwrap();
+        fs::write(egl.join("app-settings.json"), r#"{"cloudSavesEnabled": false}"#).unwrap();
+        let l = locate(&g, &env, Some(&m));
+        assert_eq!((l.cloud, l.cloud_unsynced), (None, Some("epic")));
+        fs::write(egl.join("app-settings.json"), "not json").unwrap();
+        assert_eq!(locate(&g, &env, Some(&m)).cloud, Some("epic"), "unreadable: on");
     }
 
     /// Heroic keeps a game's saves only in the folders it syncs: saves found elsewhere (a folder

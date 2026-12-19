@@ -23,14 +23,16 @@
   Steam Cloud saves.
 - **Games whose saves are kept in their store's cloud** are left out of "Back up all", category backups and
   backups after playing, when what runs them syncs those saves: Steam (when Steam Cloud keeps the saves
-  found), the EA app, Ubisoft Connect, Epic's own launcher, and Heroic when its "sync saves" setting is on
-  for the game and its save folder holds the saves found. GOG and Epic games you run through Lutris, Wine or Legendary are
-  always backed up. To back them up anyway, tick their source under Settings → Save backups → Advanced →
-  **Also back up games whose saves are kept in the cloud** (Steam, EA app, Ubisoft Connect, Epic Games
-  Launcher, Heroic), also in controller mode. Backing up one game by hand always backs it up.
+  found), the EA app, Ubisoft Connect, Epic's own launcher (unless its cloud saves are turned off), and
+  Heroic when its "sync saves" setting is on for the game and its save folder holds the saves found. GOG
+  and Epic games you run through Lutris, Wine or Legendary are always backed up. To back them up anyway,
+  tick their source under Settings → Save backups → Advanced → **Also back up games whose saves are kept
+  in the cloud** (Steam, EA app, Ubisoft Connect, Epic Games Launcher, Heroic), also in controller mode.
+  Backing up one game by hand always backs it up.
 - **"Back up all" says what it left out and why**: games kept in their store's cloud (by source), games
-  with no saves on this computer, and games Lodestar doesn't know where to look for. For a game Lodestar doesn't know in a
-  Wine prefix that other games use too, it says it doesn't guess there, and you can add its save folder.
+  with no saves on this computer, and games Lodestar doesn't know where to look for. For a game Lodestar
+  doesn't know in a Wine prefix that other games use too, it says it doesn't guess there, and you can add
+  its save folder.
 - **Choose what each game's backups hold**: in a game's Save backups, **Leave out** a folder Lodestar found,
   **Back up again** to take it back, and **Add folder…** or **Add file…** for saves Lodestar can't find
   itself.
