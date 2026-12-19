@@ -98,6 +98,33 @@ pub enum LaunchEvent {
         id: GameId,
         error: String,
     },
+    /// A Steam game that hasn't started yet: what Steam does for it now (None: nothing Lodestar
+    /// can see, such as an update or a dialog). Sent when it changes.
+    Preparing {
+        id: GameId,
+        step: Option<SteamStep>,
+    },
+}
+
+/// What Steam does for a game it was asked to start, before the game itself runs (seen in
+/// `/proc`, `launch::track`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SteamStep {
+    /// Its setup step for the game: the install scripts (first-run installers, redistributables).
+    Setup,
+    /// Processing the game's shaders (Vulkan shader pre-caching, `fossilize_replay`): Steam's
+    /// "Processing Vulkan shaders" window, which can take minutes and offers to skip.
+    Shaders,
+}
+
+impl SteamStep {
+    /// The Starting line for game `name` while Steam does this.
+    pub fn line(self, name: &str) -> String {
+        match self {
+            SteamStep::Setup => format!("Steam is getting {name} ready…"),
+            SteamStep::Shaders => format!("Steam is processing shaders for {name}… this can take a few minutes"),
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -789,6 +816,8 @@ pub struct Launcher {
     /// Epic launcher games on their way: the helper's note file (`epic::Note`), and the last
     /// note read with when (read at most once a second).
     epic_notes: HashMap<GameId, PathBuf>,
+    /// What Steam does for a Steam game that hasn't started yet (`LaunchEvent::Preparing`).
+    steam_steps: HashMap<GameId, SteamStep>,
     epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,
 }
 

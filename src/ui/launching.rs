@@ -156,7 +156,10 @@ pub(crate) fn starting(st: &AppState, id: GameId) -> bool {
 /// What a launch on its way waits for, one line ("Starting Diablo IV via Battle.net… sign in
 /// there if asked", "Closing A to start B…"). None when `id` isn't starting.
 pub(crate) fn status(st: &AppState, id: GameId) -> Option<String> {
-    if fake(st).is_some_and(|f| f.kind == FakeKind::Starting && f.id == id) {
+    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
+        if let Some(step) = f.step {
+            return Some(step.line(&name(st, id)));
+        }
         // The real line's wording, with the game's own store as the client.
         let via = st.library.get(id).map(|g| g.source.display()).unwrap_or("its launcher");
         return Some(format!("Starting {} via {via}… sign in there if asked", name(st, id)));
@@ -199,6 +202,8 @@ pub(crate) enum FakeKind {
 struct Fake {
     id: GameId,
     kind: FakeKind,
+    /// `starting-setup` / `starting-shaders`: what Steam does for the game meanwhile.
+    step: Option<crate::launch::SteamStep>,
 }
 
 static FAKE: Mutex<Option<Fake>> = Mutex::new(None);
@@ -220,18 +225,22 @@ fn set_fake(f: Option<Fake>) {
     }
 }
 
-/// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`). Returns false for
-/// another `what` or a run that could launch.
+/// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
+/// `starting-setup` / `starting-shaders`: Steam getting the game ready, processing its shaders).
+/// Returns false for another `what` or a run that could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
-    let kind = match what {
-        "starting" => FakeKind::Starting,
-        "switch" => FakeKind::Switch,
-        "close" => FakeKind::Close,
+    use crate::launch::SteamStep;
+    let (kind, step) = match what {
+        "starting" => (FakeKind::Starting, None),
+        "starting-setup" => (FakeKind::Starting, Some(SteamStep::Setup)),
+        "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders)),
+        "switch" => (FakeKind::Switch, None),
+        "close" => (FakeKind::Close, None),
         _ => return false,
     };
     if !st.no_launch {
         return false;
     }
-    set_fake(Some(Fake { id, kind }));
+    set_fake(Some(Fake { id, kind, step }));
     true
 }

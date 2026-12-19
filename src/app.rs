@@ -1094,6 +1094,8 @@ impl AppState {
                 LaunchEvent::Started { id } => self.game_started(id),
                 LaunchEvent::Exited { id, secs } => self.game_exited(id, secs),
                 LaunchEvent::Failed { id, error } => self.launch_failed(id, &error),
+                // Read through `Launcher::steam_step` for the Starting line.
+                LaunchEvent::Preparing { .. } => self.ctx.request_repaint(),
             }
         }
         self.advance_switch();

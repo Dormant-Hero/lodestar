@@ -146,6 +146,7 @@ impl Launcher {
             running_scan: None,
             others_look: None,
             epic_notes: HashMap::new(),
+            steam_steps: HashMap::new(),
             epic_seen: Default::default(),
         }
     }
@@ -444,6 +445,7 @@ impl Launcher {
             match ev {
                 LaunchEvent::Exited { id, .. } => {
                     self.forget_epic_note(*id);
+                    self.steam_steps.remove(id);
                     if let Some(tag) = self.adopted_tags.remove(id) {
                         self.ended_tags.insert(tag);
                     }
@@ -458,6 +460,7 @@ impl Launcher {
                     }
                 }
                 LaunchEvent::Started { id } => {
+                    self.steam_steps.remove(id);
                     if !self.started.contains(id) {
                         self.started.push(*id);
                     }
@@ -468,6 +471,15 @@ impl Launcher {
                     }
                 }
                 LaunchEvent::Failed { .. } => {}
+                LaunchEvent::Preparing { id, step } => match step {
+                    Some(s) => {
+                        log::info!("game {id}: Steam is preparing it ({s:?})");
+                        self.steam_steps.insert(*id, *s);
+                    }
+                    None => {
+                        self.steam_steps.remove(id);
+                    }
+                },
             }
         }
         out
@@ -565,6 +577,12 @@ impl Launcher {
         n
     }
 
+    /// What Steam does for `id`, a Steam game it hasn't started yet (None: nothing seen, or not
+    /// such a launch).
+    pub fn steam_step(&self, id: GameId) -> Option<super::SteamStep> {
+        self.steam_steps.get(&id).copied()
+    }
+
     /// An Epic launcher helper of `id` hasn't yet said the link is out or that it gave up
     /// (false: no such launch). `--play` waits for that on a launch it doesn't follow: the
     /// helper stops when the Lodestar that started it is gone.
@@ -591,6 +609,12 @@ impl Launcher {
     #[cfg(test)]
     pub fn pretend_running(&mut self, id: GameId) {
         self.active.push(id);
+    }
+
+    /// Tests: `ev` comes with the next `poll()`, as if the monitor had sent it.
+    #[cfg(test)]
+    pub fn pretend_event(&mut self, ev: LaunchEvent) {
+        self.pending.push(ev);
     }
 
     /// Log file (stdout/stderr) of the last launch of `id` this session.

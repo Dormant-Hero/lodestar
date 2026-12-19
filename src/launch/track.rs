@@ -1,7 +1,7 @@
 //! Session tracking for launched games: one monitor thread that polls /proc only while
 //! something is tracked, plus one blocked waiter thread per spawned child (reaps it, costs nothing).
 
-use super::LaunchEvent;
+use super::{LaunchEvent, SteamStep};
 use crate::model::GameId;
 pub use crate::procfs::{ProcInfo, boot_time, clock_ticks, read_procs, read_procs_in, started_ago};
 use crate::procfs::{env_entries, read_environ, read_stat};
@@ -134,6 +134,10 @@ struct Entry {
     adopted: bool,
     /// Our child is a launch helper that says when it gives up ([`EXIT_GAVE_UP`]).
     helper: bool,
+    /// `Mode::Steam` before the game started: what Steam was last seen doing for it.
+    step: Option<SteamStep>,
+    /// When Steam was last seen preparing the game (the wait for it counts from then).
+    busy_at: Option<Instant>,
 }
 
 /// A second stop request at least this long after the SIGTERM escalates to SIGKILL (a quick
@@ -284,6 +288,8 @@ impl Monitor {
                     folder_seen: false,
                     adopted: false,
                     helper,
+                    step: None,
+                    busy_at: None,
                 });
                 if announced && let Some(e) = self.entries.last_mut() {
                     e.started = Some(e.created);
@@ -644,10 +650,23 @@ fn update_steam(
         .filter(|p| !p.zombie && p.cmdline.as_ref().is_some_and(|c| is_reaper_for(c, &needle)))
         .map(|p| p.pid)
         .collect();
+    if e.started.is_none() && e.reapers.is_empty() {
+        // Not started yet: what Steam does for the game meanwhile (said when it changes), and
+        // the wait goes on while it does something.
+        let step = steam_step(procs, appid);
+        if step != e.step {
+            e.step = step;
+            events.push(LaunchEvent::Preparing { id: e.id, step });
+        }
+        if step.is_some() {
+            e.busy_at = Some(now);
+        }
+    }
     match (e.reapers.is_empty(), e.started) {
         (false, None) => {
             e.started = Some(now);
             e.gone_since = None;
+            e.step = None;
             events.push(LaunchEvent::Started { id: e.id });
             false
         }
@@ -668,7 +687,10 @@ fn update_steam(
             true
         }
         (true, None) => {
-            if now.duration_since(e.created) > timeout {
+            // Counted from when Steam last did something for the game: processing its shaders
+            // can take many minutes, waiting on the player in Steam's window.
+            let since = e.busy_at.map_or(e.created, |b| b.max(e.created));
+            if now.saturating_duration_since(since) > timeout {
                 log::info!("game {} never showed up in Steam; no longer tracking it", e.id);
                 events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
                 true
@@ -686,6 +708,36 @@ fn update_steam(
 /// Not Steam's setup step for the game ([`is_setup_step`]).
 fn is_reaper_for(cmdline: &[String], needle: &str) -> bool {
     launch_args(cmdline).is_some_and(|a| a.iter().any(|w| w == needle) && !is_setup_step(a))
+}
+
+/// What Steam does for `appid` before its game runs: its setup step ([`setup_reaper_appid`]) or
+/// processing its shaders ([`shader_appid`]).
+fn steam_step(procs: &[ProcInfo], appid: u32) -> Option<SteamStep> {
+    let live = || procs.iter().filter(|p| !p.zombie).filter_map(|p| p.cmdline.as_deref());
+    if live().any(|c| shader_appid(c) == Some(appid)) {
+        Some(SteamStep::Shaders)
+    } else if live().any(|c| setup_reaper_appid(c) == Some(appid)) {
+        Some(SteamStep::Setup)
+    } else {
+        None
+    }
+}
+
+/// The AppId whose shaders a `fossilize_replay` process works on: Steam runs it on the game's
+/// pipeline cache, `<library>/steamapps/shadercache/<appid>/fozpipelinesv6/….foz` (Steam's
+/// `shader_log.txt`: "Starting replay of FOZ databases for AppID 2679460 with
+/// …/ubuntu12_64/fossilize_replay in: /mnt/…/steamapps/shadercache/2679460/fozpipelinesv6/…").
+/// Shader work is Steam's own, never the game: only what the Starting line says.
+pub(crate) fn shader_appid(cmdline: &[String]) -> Option<u32> {
+    let prog = cmdline.first()?;
+    if prog.rsplit('/').next() != Some("fossilize_replay") {
+        return None;
+    }
+    cmdline[1..].iter().find_map(|a| {
+        let (_, rest) = a.split_once("/shadercache/")?;
+        let id = rest.split('/').next()?;
+        id.parse::<u32>().ok().filter(|&n| n != 0)
+    })
 }
 
 /// The words of a reaper's `SteamLaunch` (up to the game command's `--`).
@@ -1006,6 +1058,8 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         folder_seen: false,
         adopted: true,
         helper: false,
+        step: None,
+        busy_at: None,
     }
 }
 
@@ -1117,6 +1171,11 @@ pub(crate) fn reaper_appid(cmdline: &[String]) -> Option<u32> {
 /// ([`is_setup_step`]): a game that runs (picked up, started, keeping Steam open).
 pub(crate) fn game_reaper_appid(cmdline: &[String]) -> Option<u32> {
     reaper_appid(cmdline).filter(|_| launch_args(cmdline).is_some_and(|a| !is_setup_step(a)))
+}
+
+/// The AppId of a reaper that runs one of Steam's setup steps for a game ([`is_setup_step`]).
+pub(crate) fn setup_reaper_appid(cmdline: &[String]) -> Option<u32> {
+    reaper_appid(cmdline).filter(|_| launch_args(cmdline).is_some_and(is_setup_step))
 }
 
 /// `TAG_VAR` in process `pid`'s environment (None: not set, or not readable: another user's).
@@ -2261,6 +2320,8 @@ mod tests {
         assert!(!is_reaper_for(&setup, "AppId=2679460"));
         assert_eq!(reaper_appid(&setup), Some(2679460), "still what Steam runs for that game");
         assert_eq!(game_reaper_appid(&setup), None);
+        assert_eq!(setup_reaper_appid(&setup), Some(2679460));
+        assert_eq!(setup_reaper_appid(&wrapped), None);
         let uninstall = v(&["reaper", "SteamLaunch", "AppId=570", "Uninstall=1", "--", "/x/uninstall"]);
         assert_eq!((game_reaper_appid(&uninstall), reaper_appid(&uninstall)), (None, Some(570)));
         // Only the reaper's own words: a game given `Install=1` is still the game.
@@ -2299,6 +2360,8 @@ mod tests {
             folder_seen: false,
             adopted: false,
             helper: false,
+            step: None,
+            busy_at: None,
         }
     }
 
@@ -2337,7 +2400,7 @@ mod tests {
     /// game, under its AppId, for up to a minute on a cold start; then Steam may wait on its
     /// shaders. Neither is the game: it starts with the game's own reaper, and nothing "ends"
     /// in between (found launching Metaphor: ReFantazio, which "exited after 56 s" before it had
-    /// started).
+    /// started). Each step is said (the Starting line) and keeps the wait going.
     #[test]
     fn steams_setup_step_is_not_the_game() {
         let t0 = Instant::now();
@@ -2350,16 +2413,49 @@ mod tests {
         let mut ev = vec![];
         let to = Duration::from_secs(180);
         let at = |s: u64| t0 + Duration::from_secs(s);
+        let prep = |step| LaunchEvent::Preparing { id: 9, step };
         assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(5), to));
         assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(60), to));
-        assert!(e.started.is_none() && e.reapers.is_empty() && ev.is_empty(), "{ev:?}");
-        // The step ended, Steam processes shaders: still waiting, nothing ended.
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(61) + STEAM_GRACE * 4, to));
-        assert!(ev.is_empty(), "{ev:?}");
+        assert!(e.started.is_none() && e.reapers.is_empty(), "{ev:?}");
+        assert_eq!(ev, vec![prep(Some(SteamStep::Setup))], "said once");
+        // The step ended, Steam processes the game's shaders (its own fossilize_replay; another
+        // game's shaders don't count): still waiting, nothing ended, and said so.
+        let foz = |pid, app: u32| {
+            let mut f = p(pid, 1, pid, pid);
+            let cache = format!("/mnt/lib/steamapps/shadercache/{app}/fozpipelinesv6/steam_pipeline_cache.foz");
+            f.cmdline = Some(vec![
+                "/home/u/.local/share/Steam/steamrt64/../ubuntu12_64/fossilize_replay".into(),
+                "--master-process".into(),
+                cache,
+            ]);
+            f
+        };
+        let other = [foz(70, 4259190)];
+        assert!(!update_steam(&mut e, 570, &other, &mut ev, at(61), to));
+        assert_eq!(ev[1..], [prep(None)]);
+        let shaders = [foz(71, 570), foz(72, 4259190)];
+        assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(62), to));
+        assert_eq!(ev[2..], [prep(Some(SteamStep::Shaders))]);
+        // Shaders for minutes (Steam's window waits on the player): no timeout meanwhile, and
+        // the wait counts from the last time Steam was seen at it.
+        assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(400), to));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(401), to));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(570), to));
+        assert_eq!(ev[3..], [prep(None)]);
         // The game's own reaper: started now.
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(120), to));
-        assert_eq!(ev, vec![LaunchEvent::Started { id: 9 }]);
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(575), to));
+        assert_eq!(ev[4..], [LaunchEvent::Started { id: 9 }]);
         assert_eq!(e.reapers, vec![60]);
+        assert_eq!(e.step, None);
+        // Never started, Steam idle long enough after its last step: given up.
+        let mut e = steam_entry(t0);
+        let mut ev = vec![];
+        assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(100), to));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(279), to));
+        assert!(update_steam(&mut e, 570, &[], &mut ev, at(281), to));
+        assert_eq!(ev.last(), Some(&LaunchEvent::Exited { id: 9, secs: 0 }));
+        assert!(shader_appid(&["fossilize_replay".to_string(), "/x/shadercache/abc/y.foz".into()]).is_none());
+        assert!(shader_appid(&["/bin/cp".to_string(), "/x/shadercache/570/y.foz".into()]).is_none());
     }
 
     #[test]
@@ -2429,6 +2525,8 @@ mod tests {
             folder_seen: false,
             adopted: false,
             helper: true,
+            step: None,
+            busy_at: None,
         }
     }
 

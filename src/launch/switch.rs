@@ -174,6 +174,10 @@ impl AppState {
         if let Some(n) = self.launcher.epic_note(id) {
             return Some(n.line(&self.game_name(id)));
         }
+        // Steam's setup step or its shaders for the game.
+        if let Some(s) = self.launcher.steam_step(id) {
+            return Some(s.line(&self.game_name(id)));
+        }
         Some(starting_line(&self.game_name(id), self.launcher.launched_via(id), source))
     }
 }
@@ -291,6 +295,36 @@ mod tests {
         assert_eq!(st.launch_status(c).as_deref(), Some("Closing A, B to start C…"));
         wait(&mut st, "C alone", |s| s.launcher.active_games() == [c]);
         stop_all(&mut st);
+    }
+
+    /// While Steam gets a game ready or processes its shaders, the Starting line says so; once
+    /// the game runs, or Steam stops, it goes back (and the game's start ends it).
+    #[test]
+    fn status_line_says_what_steam_does() {
+        use crate::launch::{LaunchEvent, SteamStep};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = sleeper(&mut st, "Metaphor", "30");
+        st.launcher.pretend_running(id);
+        assert_eq!(st.launch_status(id).as_deref(), Some("Starting Metaphor…"));
+        let step = |st: &mut AppState, step| {
+            st.launcher.pretend_event(LaunchEvent::Preparing { id, step });
+            st.poll_until(Duration::from_secs(1), |_| true);
+        };
+        step(&mut st, Some(SteamStep::Setup));
+        assert_eq!(st.launch_status(id).as_deref(), Some("Steam is getting Metaphor ready…"));
+        step(&mut st, Some(SteamStep::Shaders));
+        assert_eq!(
+            st.launch_status(id).as_deref(),
+            Some("Steam is processing shaders for Metaphor… this can take a few minutes")
+        );
+        step(&mut st, None);
+        assert_eq!(st.launch_status(id).as_deref(), Some("Starting Metaphor…"));
+        step(&mut st, Some(SteamStep::Shaders));
+        st.launcher.pretend_event(LaunchEvent::Started { id });
+        st.poll_until(Duration::from_secs(1), |_| true);
+        assert_eq!(st.launch_status(id), None);
+        assert_eq!(st.launcher.steam_step(id), None);
     }
 
     #[test]
