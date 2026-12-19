@@ -764,6 +764,11 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     // The player's own folders, and their files: that file, in its folder. One that is gone (when
     // a restore is wanted most) may have been either.
     out.shared = own_file_dirs(g);
+    // A folder a list's path starts at in a prefix others share (`<winAppData>` for
+    // `<winAppData>/game.sav`) is the game's only for the list's files there.
+    if let Some(p) = shared_prefix {
+        out.shared.extend(out.patterns.iter().filter(|pat| pat.base.starts_with(p)).map(|pat| pat.base.clone()));
+    }
     for p in g.own.iter().filter(|p| p.is_absolute()) {
         let kind = walk::kind_of(p);
         if kind != walk::Kind::File && !shared_folder(env, p) {
@@ -1418,6 +1423,10 @@ mod tests {
         two.install_dir = Some(shared.clone());
         let p = places(&two, &h.env, Some(&m));
         assert!(p.hold(&su.join("AppData/Roaming/MadeUpTwo")) && !p.hold(&su.join("AppData/Roaming/MadeUp")));
+        // The list's file right in a Windows folder of the shared prefix, once gone: that file only.
+        let roaming = su.join("AppData/Roaming");
+        assert!(!p.hold(&roaming) && p.shared_root(&roaming));
+        assert!(p.holds_file(&roaming.join("two.ini")) && !p.holds_file(&roaming.join("other.ini")));
     }
 
     /// A file of the player's own may go back once it is gone, and alone; a file of theirs in a
