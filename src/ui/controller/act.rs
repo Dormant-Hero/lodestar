@@ -24,6 +24,27 @@ fn random_below(n: usize) -> usize {
     (x % n.max(1) as u64) as usize
 }
 
+impl ThemePreview {
+    /// A preview from the theme drawn now, or while a switch from an earlier preview is read,
+    /// from the theme that showed before that one.
+    pub(super) fn new(st: &AppState) -> ThemePreview {
+        ThemePreview {
+            original: st.theme_before_switch(Part::Controller).unwrap_or_else(|| st.controller_theme.clone()),
+            cache: HashMap::new(),
+            draws: st.controller_draws(),
+        }
+    }
+
+    /// A theme a switch or a load drew since the menu opened (one that was still being read)
+    /// is the one backing out shows.
+    fn follow(&mut self, st: &AppState) {
+        if self.draws != st.controller_draws() {
+            self.draws = st.controller_draws();
+            self.original = st.controller_theme.clone();
+        }
+    }
+}
+
 impl ControllerUi {
     /// Live preview of the theme under the cursor in the theme menu.
     pub(super) fn preview_theme(&mut self, st: &mut AppState) {
@@ -33,6 +54,7 @@ impl ControllerUi {
         let Some(pv) = &mut self.theme_preview else {
             return;
         };
+        pv.follow(st);
         if st.controller_theme.key == key {
             return;
         }
@@ -51,9 +73,10 @@ impl ControllerUi {
 
     pub(super) fn end_theme_preview(&mut self, st: &mut AppState, keep: bool) {
         st.cancel_looks();
-        if let Some(pv) = self.theme_preview.take()
+        if let Some(mut pv) = self.theme_preview.take()
             && !keep
         {
+            pv.follow(st);
             st.controller_theme = pv.original;
         }
     }
@@ -90,8 +113,11 @@ impl ControllerUi {
             Act::ThemeMenu => self.open_theme_menu(st, now),
             Act::SetTheme(key) => {
                 // A theme that can't be loaded leaves the one shown before the preview.
-                let then = match &self.theme_preview {
-                    Some(pv) => crate::app::Then::RestoreOnFail(pv.original.clone()),
+                let then = match &mut self.theme_preview {
+                    Some(pv) => {
+                        pv.follow(st);
+                        crate::app::Then::RestoreOnFail(pv.original.clone())
+                    }
                     None => crate::app::Then::Quiet,
                 };
                 st.use_theme_then(Part::Controller, &key, then);
@@ -389,10 +415,11 @@ impl ControllerUi {
 
     /// Menu → Controller theme: the themes, previewed live while the cursor moves.
     fn open_theme_menu(&mut self, st: &AppState, now: f64) {
-        self.theme_preview = Some(ThemePreview { original: st.controller_theme.clone(), cache: HashMap::new() });
+        self.theme_preview = Some(ThemePreview::new(st));
         let mut m = Menu::new(MenuKind::Themes, "Controller theme", Self::theme_items(st), now)
             .with_subtitle(Self::theme_menu_subtitle(st));
-        m.select_act(&Act::SetTheme(st.theme_key(Part::Controller).to_string()));
+        let chosen = st.theme_switching_to(Part::Controller).unwrap_or(st.theme_key(Part::Controller));
+        m.select_act(&Act::SetTheme(chosen.to_string()));
         self.menus.push(m);
     }
 

@@ -23,6 +23,8 @@ pub(crate) struct ThemeLoads {
     looking: HashMap<String, u64>,
     /// Looks read and not taken yet.
     looks: HashMap<String, Arc<Theme>>,
+    /// How many times a switch or a load drew controller mode's theme.
+    controller_draws: u64,
 }
 
 /// A switch of theme asked for with `AppState::use_theme`, to ask how it ended.
@@ -75,6 +77,7 @@ impl ThemeLoads {
             outcomes: Default::default(),
             looking: HashMap::new(),
             looks: HashMap::new(),
+            controller_draws: 0,
         }
     }
 
@@ -132,6 +135,26 @@ impl AppState {
             }
         }
         ticket
+    }
+
+    /// The theme a switch of `part`'s mode waits for, while it is read.
+    pub fn theme_switching_to(&self, part: Part) -> Option<&str> {
+        self.theme_loads.switching_to(part)
+    }
+
+    /// While a switch of `part`'s mode asked from a live preview is read, the theme that showed
+    /// before the preview: what the mode shows if the switch fails.
+    pub fn theme_before_switch(&self, part: Part) -> Option<Arc<Theme>> {
+        match self.theme_loads.waiting(part)?.after {
+            After::Switch(_, Then::RestoreOnFail(ref before)) => Some(before.clone()),
+            _ => None,
+        }
+    }
+
+    /// Changes each time a switch or a load draws controller mode's theme, so a live preview,
+    /// which draws its looks itself, can tell when a theme was drawn in their place.
+    pub fn controller_draws(&self) -> u64 {
+        self.theme_loads.controller_draws
     }
 
     /// How switch `ticket` ended: None while it waits (or after a newer switch of its mode
@@ -340,7 +363,10 @@ impl AppState {
                 self.desktop_theme = theme;
                 self.style_generation += 1;
             }
-            Part::Controller => self.controller_theme = theme,
+            Part::Controller => {
+                self.controller_theme = theme;
+                self.theme_loads.controller_draws += 1;
+            }
         }
     }
 

@@ -2005,6 +2005,90 @@ fn the_theme_menu_saves_a_theme_once_it_is_read() {
     assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("good", "good"));
 }
 
+/// Reopening the theme menu while the theme chosen in it is read puts the cursor on that theme;
+/// once it lands, backing out shows it as it was chosen, with the colour scheme picked.
+#[test]
+fn a_theme_menu_reopened_while_its_choice_is_read_backs_out_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::test_support::write_file(
+        &st.themes.themes_dir().join("good/theme.toml"),
+        "[theme]\nname = \"Good\"\n[palette]\naccent = \"#111111\"\n\
+         [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+    );
+    st.themes.refresh();
+    st.config.controller.color_scheme = Some("dark".into());
+    let held = st.hold_theme_loads();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    cursor_to(&mut ui, &mut st, "good");
+    assert_eq!(held.started(), "good");
+    held.release();
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#111111", "the preview has no scheme");
+    ui.menu_nav(&mut st, Nav::Accept, 1.0);
+    assert_eq!(held.started(), "good");
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme("good".into())));
+    held.release();
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    ui.menu_nav(&mut st, Nav::Back, 2.0);
+    assert!(ui.theme_preview.is_none());
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#222222");
+    assert_eq!(st.config.controller.theme, "good");
+}
+
+/// Reopening the theme menu while the theme chosen in it is read, and that theme can't be
+/// read: backing out, or choosing another theme that can't be read either, leaves the theme
+/// from before the first preview, which is still the saved choice.
+#[test]
+fn a_theme_menu_reopened_during_a_failing_switch_keeps_the_theme_from_before() {
+    for choose_again in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        for key in ["bad", "worse"] {
+            crate::test_support::write_file(&themes.join(key).join("theme.toml"), "[theme]\nname = \"Bad\"\n");
+        }
+        st.themes.refresh();
+        for key in ["bad", "worse"] {
+            std::fs::write(themes.join(key).join("theme.toml"), "this is = = not toml").unwrap();
+        }
+        let held = st.hold_theme_loads();
+        let mut ui = ControllerUi::new();
+        let before = st.controller_theme.clone();
+        ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+        cursor_to(&mut ui, &mut st, "bad");
+        assert_eq!(held.started(), "bad");
+        held.release();
+        st.settle_theme_loads();
+        ui.preview_theme(&mut st);
+        assert!(!Arc::ptr_eq(&st.controller_theme, &before), "the preview of a theme that can't be read");
+        ui.menu_nav(&mut st, Nav::Accept, 1.0);
+        assert_eq!(held.started(), "bad");
+
+        ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+        if choose_again {
+            ui.menu_act(&mut st, Act::SetTheme("worse".into()), 1.0);
+            held.release();
+            assert_eq!(held.started(), "worse");
+            held.release();
+            st.settle_theme_loads();
+        } else {
+            held.release();
+            st.settle_theme_loads();
+            ui.preview_theme(&mut st);
+            ui.menu_nav(&mut st, Nav::Back, 2.0);
+        }
+        assert!(ui.theme_preview.is_none());
+        assert!(Arc::ptr_eq(&st.controller_theme, &before), "drawn {}", st.controller_theme.key);
+        assert_eq!(st.config.controller.theme, "Lodestar");
+    }
+}
+
 /// Five user themes, "u1" to "u5", for the theme menu.
 fn five_user_themes(dir: &std::path::Path) -> AppState {
     let mut st = AppState::for_test(dir);

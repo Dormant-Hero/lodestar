@@ -79,6 +79,8 @@ struct ListKey {
 struct ThemePreview {
     original: Arc<Theme>,
     cache: HashMap<String, Arc<Theme>>,
+    /// `AppState::controller_draws` when `original` was taken.
+    draws: u64,
 }
 
 /// What the collections were built for: library generation, `show_hidden`, the player's
