@@ -172,7 +172,10 @@ pub fn play(
         say_notices(l, say);
         // Not followed, through Epic's launcher: its helper stops with this run, so wait until
         // it has handed the link over (or given up).
-        let handing_over = report.untracked && l.epic_handing_over(id) && launched.elapsed() < EPIC_HANDOVER_WAIT;
+        let handing_over = report.untracked
+            && report.failed.is_none()
+            && l.epic_handing_over(id)
+            && launched.elapsed() < EPIC_HANDOVER_WAIT;
         if report.untracked && !epic_said && !handing_over && l.epic_note(id) == Some(super::epic::Note::Failed) {
             epic_said = true;
             let log = l.log_dir.join(super::spawn::log_file_name(id, &name));

@@ -300,7 +300,7 @@ fn a_link_unanswered_in_time_counts_as_sent_once() {
 #[test]
 fn no_link_goes_out_too_late_to_wait_for_the_game() {
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
-    f.t = WATCH_LIMIT;
+    f.t = WATCH_LIMIT - SHOW_AFTER + S;
     assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_READY.into()));
     assert!(f.calls().is_empty(), "{:?}", f.calls());
 }

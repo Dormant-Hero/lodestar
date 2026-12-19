@@ -445,8 +445,8 @@ pub(crate) fn drive(link: &str, watch: bool, ops: &mut dyn Ops) -> End {
             Route::Cancelled => return End::Cancelled,
             Route::GaveUp(why) => return End::GaveUp(why),
         };
-        // No link so late that the game couldn't be waited for.
-        if ops.now() >= WATCH_LIMIT {
+        // No link so late that the game couldn't be waited for (nor the window shown).
+        if ops.now() + SHOW_AFTER > WATCH_LIMIT {
             return End::GaveUp(NOT_READY.into());
         }
         match send(ops, link, &owner) {
@@ -495,7 +495,7 @@ pub(crate) fn drive(link: &str, watch: bool, ops: &mut dyn Ops) -> End {
                         resends += 1;
                         holder = o.clone();
                         new_holder = None;
-                        if !shown && now.saturating_sub(sent_at) < SHOW_AFTER {
+                        if !shown && now.saturating_sub(sent_at) < SHOW_AFTER && now + SHOW_AFTER <= WATCH_LIMIT {
                             eprintln!(
                                 "the Epic Games Launcher restarted before the game started; sending the link again"
                             );
@@ -545,9 +545,10 @@ pub(crate) fn run(link: &str, watch: bool, ops: &mut dyn Ops) -> i32 {
             0
         }
         End::GaveUp(why) => {
-            ops.note(Note::Failed);
-            // The last line: the launch ends with it (track::EXIT_GAVE_UP).
+            // The last line: the launch ends with it (track::EXIT_GAVE_UP). Before the note,
+            // which `--play` takes as the moment to read it.
             eprintln!("{why}");
+            ops.note(Note::Failed);
             track::EXIT_GAVE_UP
         }
     }
