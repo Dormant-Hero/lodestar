@@ -253,6 +253,7 @@ mod tests {
                     files: vec![file("<xdgData>/gogsaves")],
                     gog: vec![111],
                     cloud: vec!["gog".into()],
+                    steam_cloud: true,
                     ..Default::default()
                 },
                 Entry {
@@ -278,6 +279,8 @@ mod tests {
             game_with(Source::Epic, "EpicOne", "Cloudy Epic", Some(egl)),
             game_with(Source::Epic, "EpicTwo", "Cloudy Epic", None),
             game_with(Source::Lutris, "7", "GOG Game In Lutris", None),
+            // A non-Steam game added to Steam: Steam Cloud doesn't keep its saves.
+            game_with(Source::Steam, "shortcut:3000000000", "Cloudy GOG", None),
         ];
         // Lutris installed the GOG game (found by its GOG id).
         let data = home.join(".local/share/lutris");
@@ -298,8 +301,13 @@ mod tests {
         std::fs::create_dir_all(&heroic_cfg).unwrap();
         // Heroic's setting off (or no settings file): backed up.
         std::fs::write(heroic_cfg.join("111.json"), r#"{"111": {"autoSyncSaves": false}}"#).unwrap();
-        let off =
-            [(Why::Found, Some("gog")), (Why::Cloud, None), (Why::Found, Some("epic")), (Why::Found, Some("gog"))];
+        let off = [
+            (Why::Found, Some("gog")),
+            (Why::Cloud, None),
+            (Why::Found, Some("epic")),
+            (Why::Found, Some("gog")),
+            (Why::Found, None),
+        ];
         assert_eq!(why(&env), off);
         // On: left out.
         std::fs::write(heroic_cfg.join("111.json"), r#"{"111": {"autoSyncSaves": true}}"#).unwrap();

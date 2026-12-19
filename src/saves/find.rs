@@ -65,6 +65,9 @@ pub enum Syncs {
 fn store_and_sync(g: &crate::model::Game) -> (&'static [&'static str], Syncs) {
     use crate::model::{LaunchSpec, Source};
     match g.source {
+        // A non-Steam game added to Steam (`shortcut:<id>`): Steam Cloud never keeps its saves,
+        // and the list's Steam paths aren't its.
+        Source::Steam if g.steam_appid().is_none() => (&[], Syncs::Never),
         Source::Steam | Source::Ea | Source::Ubisoft => (list_stores(g.source), Syncs::Store),
         Source::Epic if matches!(&g.launch, Some(LaunchSpec::Url(u)) if u.starts_with("com.epicgames.launcher:")) => {
             (list_stores(g.source), Syncs::Store)
