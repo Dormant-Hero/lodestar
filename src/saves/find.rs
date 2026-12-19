@@ -903,7 +903,8 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                 .collect();
             found.sort();
             for d in found {
-                let mut one = walk::Found::default();
+                // What the player left out isn't read nor counted (a big mods folder in it).
+                let mut one = walk::Found { skip: out.skip.clone(), ..Default::default() };
                 walk::walk(&Pattern { base: d.clone(), rest: vec![], ci: false }, &[], &mut one);
                 // A web browser's profile (the folder holding its cookies; above `Network`), or a
                 // Gecko one: left out whole, the game's saves beside it kept.
@@ -2289,6 +2290,12 @@ mod tests {
         let big = user.join("AppData/Local/Assets/big.bin");
         touch(&big);
         fs::File::options().write(true).open(&big).unwrap().set_len(GUESS_MAX_BYTES + 1).unwrap();
+        // … unless the big part is one the player left out (its mods): the rest is guessed.
+        let modded = user.join("AppData/Local/Modded");
+        touch(&modded.join("Saved/s.sav"));
+        let pak = modded.join("Mods/big.pak");
+        touch(&pak);
+        fs::File::options().write(true).open(&pak).unwrap().set_len(GUESS_MAX_BYTES + 1).unwrap();
         // A web view's profile (an SDK's consent page, with its cookies): never taken.
         touch(&user.join("AppData/Roaming/Pub/Mpay/Network/Cookies"));
         touch(&user.join("AppData/Roaming/Pub/Mpay/prefs.json"));
@@ -2357,6 +2364,11 @@ mod tests {
         assert_eq!(l.found.roots[&unity].iter().collect::<Vec<_>>(), [Path::new("Crash Drive 3/save.dat")]);
         assert_eq!(l.found.roots[&web].iter().collect::<Vec<_>>(), [Path::new("saves/slot1.json")]);
         assert_eq!(l.found.roots[&saves].iter().collect::<Vec<_>>(), [Path::new("Saved/SaveGames/1_Data.sav")]);
+        let off = GameInfo { off: vec![modded.join("Mods")], ..steam_game(&h) };
+        assert_eq!(
+            locate(&off, &h.env, Some(&m)).found.roots[&modded].iter().collect::<Vec<_>>(),
+            [Path::new("Saved/s.sav")]
+        );
         // Not in the list at all: the same.
         assert!(locate(&steam_game(&h), &h.env, Some(&Manifest::default())).guessed);
         // The player's own folders win: nothing is guessed.
