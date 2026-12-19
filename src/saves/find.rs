@@ -775,6 +775,21 @@ fn chromium_game_file(rel: &Path) -> bool {
     }
 }
 
+/// NetEase's game SDK (UniSDK) in a prefix: its web view's state, its account and consent folders,
+/// and its logs, next to the `UniSDK` folders (lower case). Its files may hold a login session.
+const NETEASE_SDK: &[&str] = &["unicompactview", "netease", "mpay", "cc", "ngconsentmanager", "cef", "unisdk"];
+
+/// Whether NetEase's SDK is in this prefix user's folders (a `UniSDK…` or `netease` folder in
+/// AppData): then its other folders there are never a game's saves.
+fn netease_sdk(user: &Path) -> bool {
+    ["AppData/Local", "AppData/Roaming"].iter().any(|place| {
+        std::fs::read_dir(user.join(place)).into_iter().flatten().flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().to_lowercase();
+            n.starts_with("unisdk") || n == "netease"
+        })
+    })
+}
+
 /// Parts of a folder's name that say it is a launcher's, a library's or a log, not saves.
 const NOT_SAVES_PARTS: &[&str] = &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
 
@@ -908,6 +923,7 @@ fn heroic_prefix(file: &Path, app: &str, env: &Env) -> Option<PathBuf> {
 fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
     for u in prefix_users(prefix, env) {
         let user = prefix.join("drive_c/users").join(&u);
+        let netease = netease_sdk(&user);
         for place in
             ["AppData/Roaming", "AppData/Local", "AppData/LocalLow", "Documents", "Documents/My Games", "Saved Games"]
         {
@@ -930,6 +946,7 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                         && !LAUNCHERS_TOP.contains(&n.as_str())
                         && !NOT_SAVES_PARTS.iter().any(|p| n.contains(p))
                         && !(place == "Documents" && n == "my games")
+                        && !(netease && NETEASE_SDK.iter().any(|s| n == *s || n.starts_with("unisdk")))
                 })
                 .map(|e| e.path())
                 .collect();
@@ -2337,6 +2354,38 @@ mod tests {
         }
         let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
         assert_eq!(l.found.file_count(), 0, "{:?}", l.found);
+    }
+
+    /// NetEase's SDK in a game's own prefix (Where Winds Meet's, as it is on a real machine): its
+    /// web view's state, account, consent and log folders are never guessed as saves.
+    #[test]
+    fn netease_sdk_folders_are_never_guessed() {
+        let h = home();
+        let user = h.lib.join("steamapps/compatdata/4242/pfx/drive_c/users/steamuser");
+        touch(&user.join("AppData/Local/loose.bin"));
+        for f in [
+            "AppData/Local/CEF/User Data/x",
+            "AppData/Local/netease/UniSDK/cfg.json",
+            "AppData/Local/NgConsentManager/consent.json",
+            "AppData/Local/UniCompactView/0123456789abcdef0123456789abcdef",
+            "AppData/Local/UniCompactView/fedcba9876543210fedcba9876543210",
+            "AppData/Local/UniSDK/sdk.dat",
+            "AppData/Local/UniSDK_FirstOpen/first.dat",
+            "AppData/Roaming/CC/logs/cc.txt",
+            "AppData/Roaming/Netease/Mpay/MWSlocalStorage/ngconsentmanager/Network/Cookies",
+            "AppData/Roaming/Netease/Mpay/state.json",
+        ] {
+            touch(&user.join(f));
+        }
+        let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
+        assert_eq!(l.found.file_count(), 0, "{:?}", l.found);
+        // Without the SDK, a folder named like one of its is a game's.
+        fs::remove_dir_all(user.join("AppData/Local/UniSDK")).unwrap();
+        fs::remove_dir_all(user.join("AppData/Local/UniSDK_FirstOpen")).unwrap();
+        fs::remove_dir_all(user.join("AppData/Local/netease")).unwrap();
+        fs::remove_dir_all(user.join("AppData/Roaming/Netease")).unwrap();
+        let l = locate(&steam_game(&h), &h.env, Some(&Manifest::default()));
+        assert!(l.found.roots.contains_key(&user.join("AppData/Local/UniCompactView")), "{:?}", l.found);
     }
 
     /// A game the list doesn't know, or whose list paths hold nothing: in a prefix that is its
