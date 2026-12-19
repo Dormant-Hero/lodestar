@@ -225,12 +225,14 @@ const COVERS_JS: &str = include_str!("kwin/covers.js");
 /// its own screen on Automatic, or another than the one it was sent to, and it may open
 /// without being activated. A game window moving or being minimised looks again.
 ///
-/// While shown they stay above the player's other windows (`keepAbove`, and raised when shown
+/// While shown they stay above the player's other windows (`keepAbove`, set on every cover as soon
+/// as the script sees it, and raised among the other windows above ordinary ones when shown
 /// again): KWin keeps only the active window's fullscreen in front of the others, so a cover is
 /// an ordinary window to it, and a browser or chat raised on its screen showed over the black.
-/// Above them is safe because the cover goes whenever another program is in front; while Lodestar
-/// is asked whether the window in front is the game's, the cover on that window's screen goes
-/// at once.
+/// Above them is safe because the cover goes whenever another program is in front, and whenever
+/// the window in front, Lodestar's or the game's, is on its screen: the window in front moving to
+/// another screen looks again, and while Lodestar is asked whether the window in front is the
+/// game's, the cover on that window's screen goes at once.
 ///
 /// They never keep the focus. KWin activates every window as it maps (at the default
 /// focus-stealing prevention) and on a click, and the toolkit can't open a window without
@@ -252,8 +254,10 @@ const COVERS_JS: &str = include_str!("kwin/covers.js");
 /// script watches their titles ([`cover_title`]) and hides them all once none changed for
 /// [`STALE_AFTER_MS`] (a `QTimer` checks every second); a new title brings them back.
 ///
-/// A cover KWin moves to another screen (its own was unplugged) is looked at again at once: on
-/// the game's screen or the one in front it is hidden until Lodestar closes it.
+/// A cover that isn't on the screen its title names is hidden: KWin moved it off a screen that was
+/// unplugged, or it opened on another screen. So is one Lodestar stopped renaming while the others
+/// go on (it dropped that cover, and its window closes only with Lodestar's next drawn frame,
+/// which may be a long way off while Lodestar is hidden).
 fn cover_rules() -> String {
     format!(
         "const coverTitle = {title};\nconst staleAfter = {STALE_AFTER_MS};\n{COVERS_JS}",
@@ -361,7 +365,7 @@ mod tests {
         assert!(t.contains("waiting = front === null && !stale;"), "{t}");
         assert!(t.contains("if (isCover(w) && a !== w && sameScreen(a, w) && !w.minimized) {"), "{t}");
         assert!(t.contains("    if (waiting) {\n        coverRules();\n    }"), "and looks again without one");
-        assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
+        assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w) || misplaced(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");
         assert!(t.contains("workspace.windowRemoved.connect(onRemoved);"), "{t}");
@@ -375,11 +379,23 @@ mod tests {
         let t =
             session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
         // KWin keeps only the active fullscreen window in front: a cover is kept above the
-        // ordinary windows on its screen, and raised over those that came meanwhile when shown.
-        assert!(t.contains("if (!w.keepAbove) {\n            w.keepAbove = true;\n        }"), "{t}");
+        // ordinary windows on its screen (covers only, even while Lodestar is being asked), and
+        // raised among the windows above ordinary ones when shown again.
+        let all = "    for (const w of workspace.windowList()) {\n        if (isCover(w)) {\n            \
+                   w.skipTaskbar = true;\n";
+        let above = "            if (!w.keepAbove) {\n                w.keepAbove = true;\n            }\n";
+        let at = t.find(all).expect("every cover first");
+        assert!(t[at..].find(above).is_some_and(|i| i < t[at..].find("const front").unwrap()), "{t}");
+        assert!(t.matches("w.keepAbove = true;").count() == 1, "{t}");
         assert!(t.contains("if (!hide) {\n                raise(w);"), "{t}");
         // An older KWin without raiseWindow keeps the rest of the rules running.
-        assert!(t.contains("if (typeof workspace.raiseWindow === \"function\") {"), "{t}");
+        assert!(t.contains("if (typeof workspace.raiseWindow === \"function\") {\n        workspace.raiseWindow(w);"));
+        // The window in front moving to another screen looks again (a cover there would hide it).
+        assert!(t.contains("followed.add(w);\n        w.outputChanged.connect(coverRules);"), "{t}");
+        assert!(t.contains("        last = a;\n        follow(a);"), "{t}");
+        // A cover off its own screen, or one Lodestar stopped renaming, is hidden.
+        assert!(t.contains("return w.caption.slice(coverTitle.length).trim().split(\" ·\")[0];"), "{t}");
+        assert!(t.contains("w.output.name !== coverScreen(w) || (quietOf.get(w) || 0) * beatMs > staleAfter;"));
     }
 
     #[test]
@@ -388,12 +404,15 @@ mod tests {
             session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
         // Any shown window of the game on the cover's screen, in front or not.
         assert!(t.contains("if (shown(g) && sameScreen(g, c) && isGame(g))"), "{t}");
-        assert!(t.contains("|| gameOn(w);"), "{t}");
+        assert!(t.contains("|| gameOn(w) ||"), "{t}");
         // Looked at again when a game window moves to another screen or is minimised.
         assert!(t.contains("w.outputChanged.connect(coverRules);"), "{t}");
         assert!(t.contains("w.minimizedChanged.connect(coverRules);"), "{t}");
         // A cover KWin moved off an unplugged screen too.
-        assert!(t.contains("w.captionChanged.connect(beat);\n        w.outputChanged.connect(coverRules);"), "{t}");
+        assert!(
+            t.contains("        w.outputChanged.connect(coverRules);\n        quietOf.set(w, 0);\n        beat();"),
+            "{t}"
+        );
         assert!(t.contains("workspace.windowAdded.connect(watch);"), "{t}");
     }
 
@@ -417,7 +436,10 @@ mod tests {
         assert!(cover_title("DP-3", Some(12)).starts_with(COVER_TITLE), "still known as a cover");
         let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &Load::default());
         assert!(t.contains("const staleAfter = 5000;"), "{t}");
-        assert!(t.contains("w.captionChanged.connect(beat);"), "{t}");
+        assert!(t.contains("w.captionChanged.connect(function () {"), "{t}");
+        // Each cover's own count too: one Lodestar dropped (no new title) goes, the others stay.
+        assert!(t.contains("        quietOf.set(w, n + 1);"), "{t}");
+        assert!(t.contains("dropped = dropped || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);"));
         assert!(t.contains("const heartbeat = new QTimer();"), "{t}");
         // Ticks counted, not the clock (set back, or a suspend in between).
         assert!(t.contains("    quiet += 1;\n    if (!stale && quiet * heartbeat.interval > staleAfter && "), "{t}");
