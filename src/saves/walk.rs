@@ -74,6 +74,9 @@ pub struct Found {
     pub too_many: bool,
     /// Never walked, nor counted: the folders the player left out, Lodestar's own.
     pub skip: Vec<PathBuf>,
+    /// The files counted against [`MAX_FILES`]: each once, also when two roots overlap (a list's
+    /// folder and a folder inside it), before [`Found::merge_nested`] folds them together.
+    pub counted: usize,
 }
 
 impl Found {
@@ -115,9 +118,15 @@ impl Found {
         if self.skips(&root.join(&rel)) {
             return true;
         }
-        if self.file_count() >= MAX_FILES {
-            self.too_many = true;
-            return false;
+        // Found already, under this root or one it overlaps: not counted again.
+        let file = root.join(&rel);
+        let again = self.roots.iter().any(|(r, fs)| file.strip_prefix(r).is_ok_and(|x| fs.contains(x)));
+        if !again {
+            if self.counted >= MAX_FILES {
+                self.too_many = true;
+                return false;
+            }
+            self.counted += 1;
         }
         self.roots.entry(root.to_path_buf()).or_default().insert(rel);
         true
@@ -547,5 +556,29 @@ mod tests {
         }
         assert!(f.too_many);
         assert_eq!(f.file_count(), MAX_FILES);
+    }
+
+    /// A list's folder and a folder inside it: their files are counted once against the limit.
+    #[test]
+    fn files_two_roots_share_count_once() {
+        let mut f = Found::default();
+        let n = MAX_FILES * 3 / 5;
+        for i in 0..n {
+            assert!(f.add(Path::new("/r"), PathBuf::from(format!("saves/{i}"))));
+        }
+        for i in 0..n {
+            assert!(f.add(Path::new("/r/saves"), PathBuf::from(i.to_string())));
+        }
+        assert!(f.add(Path::new("/r"), PathBuf::from("saves/0")), "the same file again");
+        assert!(!f.too_many);
+        assert_eq!(f.counted, n);
+        f.merge_nested(|_| false);
+        assert_eq!(f.file_count(), n);
+        // New files still stop at the limit.
+        for i in 0..MAX_FILES {
+            f.add(Path::new("/r"), PathBuf::from(format!("more/{i}")));
+        }
+        assert!(f.too_many);
+        assert_eq!(f.counted, MAX_FILES);
     }
 }
