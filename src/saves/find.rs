@@ -1016,7 +1016,9 @@ const WEB_BROWSER_STORES: &[&str] = &[
     "last tabs",
 ];
 
-/// Folders only a Chromium profile has (lower case): the folder holding one is a profile.
+/// Folders only a Chromium web view writes (lower case): never saves. With Chromium's
+/// `Preferences` file beside one, the folder holding them is a profile; alone they may be a
+/// game's embedded web view's (a Unity game's `GPUCache` beside its saves), so only they go.
 const CHROMIUM_MARKS: &[&str] = &[
     "local storage",
     "session storage",
@@ -1186,8 +1188,14 @@ fn guess(prefix: &Path, env: &Env, names: &[String], out: &mut walk::Found) {
                         f.ancestors().find(|a| a.parent().is_some_and(|pp| is(pp, "profiles"))).map(Path::to_path_buf)
                     }))
                     .collect();
-                // A Chromium profile is told by its files (cookies, `Local State`) or by its own
-                // folders (`Local Storage`, `blob_storage`, `GPUCache` …), at any depth.
+                // A Chromium profile is told by its files (cookies, `Local State`), or by its
+                // structure: a folder only a web view writes (`Local Storage`, `blob_storage` …)
+                // with Chromium's `Preferences` file beside it, at any depth.
+                let mark = |a: &Path| {
+                    a.file_name().is_some_and(|n| CHROMIUM_MARKS.contains(&n.to_string_lossy().to_lowercase().as_str()))
+                };
+                let web_view = |f: &Path| f.ancestors().skip(1).any(mark);
+                let preferences = |d: &Path| all.iter().any(|f| f.parent() == Some(d) && name(f) == "preferences");
                 let profiles: Vec<PathBuf> = all
                     .iter()
                     .filter(|f| BROWSER_PROFILE.contains(&name(f).as_str()))
@@ -1197,11 +1205,12 @@ fn guess(prefix: &Path, env: &Env, names: &[String], out: &mut walk::Found) {
                         Some(if net { d.parent()? } else { d }.to_path_buf())
                     })
                     .chain(all.iter().filter_map(|f| {
-                        let marks = |a: &Path| {
-                            a.file_name()
-                                .is_some_and(|n| CHROMIUM_MARKS.contains(&n.to_string_lossy().to_lowercase().as_str()))
-                        };
-                        f.ancestors().skip(1).find(|a| marks(a)).and_then(Path::parent).map(Path::to_path_buf)
+                        f.ancestors()
+                            .skip(1)
+                            .find(|a| mark(a))
+                            .and_then(Path::parent)
+                            .filter(|d| preferences(d))
+                            .map(Path::to_path_buf)
                     }))
                     .collect();
                 // A guessed folder that is itself a Chromium profile, named for the game, is an
@@ -1212,7 +1221,11 @@ fn guess(prefix: &Path, env: &Env, names: &[String], out: &mut walk::Found) {
                 let the_games = named_for(&d, names);
                 for files in one.roots.values_mut() {
                     files.retain(|f| {
-                        if !guessed_save(f) || browser_or_launcher(f) || gecko.iter().any(|p| f.starts_with(p)) {
+                        if !guessed_save(f)
+                            || browser_or_launcher(f)
+                            || web_view(f)
+                            || gecko.iter().any(|p| f.starts_with(p))
+                        {
                             return false;
                         }
                         match profiles.iter().filter(|p| f.starts_with(p)).max_by_key(|p| p.components().count()) {
@@ -2519,6 +2532,8 @@ mod tests {
             "AppData/Roaming/madegame/storage/save.json",
             "AppData/Local/nwgame/User Data/Default/saves/s.json",
             "AppData/Local/Pub/Game/s.sav",
+            "AppData/LocalLow/Pub2/Product/save.dat",
+            "AppData/Local/ProjectX/Saved/SaveGames/slot1.sav",
         ];
         for f in keep {
             touch(&user.join(f));
@@ -2571,7 +2586,12 @@ mod tests {
             "AppData/Roaming/OtherApp/Preferences",
             "AppData/Roaming/OtherApp/settings.json",
             "AppData/Local/Pub/webview/blob_storage/x",
+            "AppData/Local/Pub/webview/Preferences",
             "AppData/Local/Pub/webview/session.json",
+            // An embedded web view's folders alone (a Unity game's), beside saves: only they go.
+            "AppData/LocalLow/Pub2/Product/GPUCache/data_0",
+            "AppData/LocalLow/Pub2/Product/Local Storage/leveldb/000003.log",
+            "AppData/Local/ProjectX/blob_storage/x",
         ] {
             touch(&user.join(f));
         }
