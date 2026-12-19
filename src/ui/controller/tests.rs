@@ -2004,3 +2004,82 @@ fn the_theme_menu_saves_a_theme_once_it_is_read() {
     st.settle_theme_loads();
     assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("good", "good"));
 }
+
+/// Five user themes, "u1" to "u5", for the theme menu.
+fn five_user_themes(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    for i in 1..=5 {
+        let theme = st.themes.themes_dir().join(format!("u{i}/theme.toml"));
+        crate::test_support::write_file(&theme, format!("[theme]\nname = \"U{i}\"\n"));
+    }
+    st.themes.refresh();
+    st
+}
+
+/// Moves the theme menu's cursor down to theme `key`.
+fn cursor_to(ui: &mut ControllerUi, st: &mut AppState, key: &str) {
+    for _ in 0..40 {
+        if ui.menus.last().and_then(|m| m.selected_act()) == Some(&Act::SetTheme(key.into())) {
+            return;
+        }
+        ui.menu_nav(st, Nav::Down, 1.0);
+    }
+    panic!("{key} isn't in the theme menu");
+}
+
+/// Moving through user themes in the theme menu reads each one on the theme worker: the theme
+/// shown stays while the cursor's theme is read, and is drawn as soon as it is.
+#[test]
+fn the_theme_menu_previews_user_themes_as_they_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let read_here = crate::theme::full_loads_here();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    let shown = st.controller_theme.clone();
+    assert_eq!(held.started(), "u1");
+    for _ in 0..4 {
+        ui.menu_nav(&mut st, Nav::Down, 1.0);
+        assert!(Arc::ptr_eq(&st.controller_theme, &shown), "the shown theme stays while one is read");
+    }
+    assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme("u5".into())));
+    held.release();
+    assert_eq!(held.started(), "u5", "the cursor's theme next");
+    st.poll_theme_loads();
+    ui.preview_theme(&mut st);
+    assert!(Arc::ptr_eq(&st.controller_theme, &shown), "u1 landed, but the cursor is on u5");
+    held.release();
+    assert_eq!(held.started(), "u4");
+    st.poll_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.key, "u5");
+    for _ in 0..3 {
+        held.release();
+    }
+    st.settle_theme_loads();
+    assert_eq!(crate::theme::full_loads_here(), read_here, "nothing was read on the UI thread");
+    assert_eq!(st.config.controller.theme, "Lodestar", "a preview saves nothing");
+}
+
+/// A preview read after the theme menu closed changes nothing: the theme shown before it
+/// stays.
+#[test]
+fn a_preview_read_after_the_theme_menu_closed_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let original = st.controller_theme.clone();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    assert_eq!(held.started(), "u1");
+    ui.menu_nav(&mut st, Nav::Back, 1.0);
+    assert!(ui.theme_preview.is_none());
+    assert!(Arc::ptr_eq(&st.controller_theme, &original));
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &original));
+    assert!(st.take_look("u1").is_none() && !st.looking("u1"));
+}

@@ -36,11 +36,21 @@ impl ControllerUi {
         if st.controller_theme.key == key {
             return;
         }
-        let t = pv.cache.entry(key.clone()).or_insert_with(|| st.themes.load(&key)).clone();
-        st.controller_theme = t;
+        if !pv.cache.contains_key(&key) {
+            let mut look = st.take_look(&key);
+            if look.is_none() && !st.looking(&key) {
+                st.request_look(&key);
+                look = st.take_look(&key);
+            }
+            // A user theme is read on the theme worker; the theme shown stays until it is.
+            let Some(t) = look else { return };
+            pv.cache.insert(key.clone(), t);
+        }
+        st.controller_theme = pv.cache[&key].clone();
     }
 
     pub(super) fn end_theme_preview(&mut self, st: &mut AppState, keep: bool) {
+        st.cancel_looks();
         if let Some(pv) = self.theme_preview.take()
             && !keep
         {

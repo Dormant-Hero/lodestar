@@ -3,7 +3,8 @@
 //! theme's listing, and what was loaded waits in a queue the UI thread takes from.
 //!
 //! Each mode has a slot. Only the newest load asked for a mode runs, and only its
-//! result is handed over: one asked for earlier, or cancelled, is dropped.
+//! result is handed over: one asked for earlier, or cancelled, is dropped. Looks (a theme
+//! without its colour scheme, for previews) run after the loads, the newest first.
 
 use super::parts::Part;
 use super::{Theme, ThemeInfo};
@@ -33,17 +34,24 @@ const FAILED: &str = "the theme couldn't be read";
 pub enum Landed {
     /// The newest load asked for `part`.
     Load { part: Part, key: String, result: Result<Arc<Theme>, String> },
+    /// A look asked for as `generation` (`Worker::look`).
+    Look { key: String, generation: u64, result: Result<Arc<Theme>, String> },
 }
 
 enum Job {
     Load { part: Part, info: ThemeInfo, scheme: Option<String>, generation: u64 },
+    Look { info: ThemeInfo, generation: u64 },
 }
 
 #[derive(Default)]
 struct Queue {
     loads: [Option<Job>; 2],
+    /// Oldest first; served from the end.
+    looks: Vec<Job>,
     /// The generation each mode's result must carry to be handed over.
     wanted: [u64; 2],
+    /// Looks asked for before this generation were cancelled.
+    looks_from: u64,
     /// Generations of every finished job are compared against these when taken, not when
     /// they land, so a request made meanwhile still drops an older result.
     landed: Vec<(u64, Landed)>,
@@ -69,6 +77,10 @@ impl Shared {
                 let result = self.load(&info, scheme.as_deref());
                 (generation, Landed::Load { part, key: info.key, result })
             }
+            Job::Look { info, generation } => {
+                let result = self.load(&info, None);
+                (generation, Landed::Look { key: info.key, generation, result })
+            }
         };
         let mut q = self.lock();
         q.landed.push(landed);
@@ -84,7 +96,7 @@ impl Shared {
         })
     }
 
-    /// The next job, the oldest load first; None once the worker is closed.
+    /// The next job, oldest load first, then the newest look; None once the worker is closed.
     fn next(&self) -> Option<Job> {
         let mut q = self.lock();
         loop {
@@ -92,7 +104,11 @@ impl Shared {
                 return None;
             }
             let oldest = (0..2).filter(|&i| q.loads[i].is_some()).min_by_key(|&i| q.wanted[i]);
-            if let Some(job) = oldest.and_then(|i| q.loads[i].take()) {
+            let job = match oldest {
+                Some(i) => q.loads[i].take(),
+                None => q.looks.pop(),
+            };
+            if let Some(job) = job {
                 q.running = true;
                 return Some(job);
             }
@@ -155,28 +171,59 @@ impl Worker {
         q.loads[index(part)] = None;
     }
 
+    /// Load `info` without its colour scheme. Its generation, which the result carries.
+    pub fn look(&mut self, info: ThemeInfo) -> u64 {
+        let generation = self.next_generation();
+        self.send(Job::Look { info, generation });
+        generation
+    }
+
+    /// Drop every look asked for so far, also one running.
+    pub fn cancel_looks(&mut self) {
+        let generation = self.next_generation();
+        let mut q = self.shared.lock();
+        q.looks.clear();
+        q.looks_from = generation;
+    }
+
     fn send(&mut self, job: Job) {
         if self.inline {
             return self.shared.run(job);
         }
         if self.thread.as_ref().is_none_or(|t| t.is_finished()) {
-            let Job::Load { part, info, generation, .. } = job;
-            let gone = (generation, Landed::Load { part, key: info.key, result: Err(FAILED.into()) });
+            let gone = match job {
+                Job::Load { part, info, generation, .. } => {
+                    (generation, Landed::Load { part, key: info.key, result: Err(FAILED.into()) })
+                }
+                Job::Look { info, generation } => {
+                    (generation, Landed::Look { key: info.key, generation, result: Err(FAILED.into()) })
+                }
+            };
             self.shared.lock().landed.push(gone);
             return (self.shared.waker)();
         }
-        let Job::Load { part, .. } = job;
-        self.shared.lock().loads[index(part)] = Some(job);
+        let mut q = self.shared.lock();
+        match job {
+            Job::Load { part, .. } => q.loads[index(part)] = Some(job),
+            Job::Look { ref info, .. } => {
+                let key = info.key.clone();
+                q.looks.retain(|j| !matches!(j, Job::Look { info, .. } if info.key == key));
+                q.looks.push(job);
+            }
+        }
         self.shared.wake.notify_one();
     }
 
     /// The finished jobs still wanted, in the order they finished.
     pub fn take_landed(&mut self) -> Vec<Landed> {
         let mut q = self.shared.lock();
-        let wanted = q.wanted;
+        let (wanted, looks_from) = (q.wanted, q.looks_from);
         std::mem::take(&mut q.landed)
             .into_iter()
-            .filter(|(generation, Landed::Load { part, .. })| *generation == wanted[index(*part)])
+            .filter(|(generation, l)| match l {
+                Landed::Load { part, .. } => *generation == wanted[index(*part)],
+                Landed::Look { .. } => *generation > looks_from,
+            })
             .map(|(_, l)| l)
             .collect()
     }
@@ -184,7 +231,7 @@ impl Worker {
     /// A job is queued or running, or its result waits to be taken.
     pub fn pending(&self) -> bool {
         let q = self.shared.lock();
-        q.running || q.loads.iter().any(Option::is_some) || !q.landed.is_empty()
+        q.running || q.loads.iter().any(Option::is_some) || !q.looks.is_empty() || !q.landed.is_empty()
     }
 }
 
@@ -265,8 +312,21 @@ mod tests {
     fn loads(landed: &[Landed]) -> Vec<(Part, String, Result<String, String>)> {
         landed
             .iter()
-            .map(|Landed::Load { part, key, result }| {
-                (*part, key.clone(), result.as_ref().map(|t| t.file.theme.name.clone()).map_err(Clone::clone))
+            .filter_map(|l| match l {
+                Landed::Load { part, key, result } => {
+                    Some((*part, key.clone(), result.as_ref().map(|t| t.file.theme.name.clone()).map_err(Clone::clone)))
+                }
+                Landed::Look { .. } => None,
+            })
+            .collect()
+    }
+
+    fn looks(landed: &[Landed]) -> Vec<String> {
+        landed
+            .iter()
+            .filter_map(|l| match l {
+                Landed::Look { key, result: Ok(_), .. } => Some(key.clone()),
+                _ => None,
             })
             .collect()
     }
@@ -327,6 +387,65 @@ mod tests {
     }
 
     #[test]
+    fn a_load_cancelled_before_it_runs_is_never_read() {
+        let (mut w, h) = held(false);
+        w.load(Part::Desktop, info("a"), None);
+        assert_eq!(h.started(), "a");
+        w.load(Part::Controller, info("b"), None);
+        w.cancel_load(Part::Controller);
+        w.look(info("after"));
+        h.finish_one();
+        assert_eq!(h.started(), "after", "b was taken off the queue");
+        h.finish_one();
+        assert_eq!(loads(&w.take_landed()), [(Part::Desktop, "a".to_string(), Ok(String::new()))]);
+    }
+
+    #[test]
+    fn looks_run_after_loads_newest_first_and_once_per_theme() {
+        let (mut w, h) = held(false);
+        w.load(Part::Desktop, info("load"), None);
+        assert_eq!(h.started(), "load");
+        let first = w.look(info("k1"));
+        w.look(info("k2"));
+        w.look(info("k3"));
+        let again = w.look(info("k2"));
+        assert!(again > first);
+        w.load(Part::Controller, info("load 2"), None);
+        let mut order = vec![];
+        for _ in 0..5 {
+            h.finish_one();
+            if order.len() < 4 {
+                order.push(h.started());
+            }
+        }
+        assert_eq!(order, ["load 2", "k2", "k3", "k1"]);
+        let landed = w.take_landed();
+        assert_eq!(looks(&landed), ["k2", "k3", "k1"]);
+        let generation_k2 = landed.iter().find_map(|l| match l {
+            Landed::Look { key, generation, .. } if key == "k2" => Some(*generation),
+            _ => None,
+        });
+        assert_eq!(generation_k2, Some(again), "a look carries the generation it was asked as");
+    }
+
+    #[test]
+    fn cancelled_looks_neither_run_nor_land() {
+        let (mut w, h) = held(false);
+        w.look(info("k1"));
+        assert_eq!(h.started(), "k1");
+        w.look(info("k2"));
+        w.look(info("k3"));
+        w.cancel_looks();
+        h.finish_one();
+        assert!(w.take_landed().is_empty(), "k1 was running when they were cancelled");
+        assert!(!w.pending());
+        w.look(info("k4"));
+        assert_eq!(h.started(), "k4", "k2 and k3 never started");
+        h.finish_one();
+        assert_eq!(looks(&w.take_landed()), ["k4"]);
+    }
+
+    #[test]
     fn a_loader_that_panics_gives_an_error_and_the_worker_goes_on() {
         let (mut w, h) = held(false);
         w.load(Part::Controller, info("panic"), None);
@@ -361,7 +480,10 @@ mod tests {
         }
         assert!(loads(&w.take_landed())[0].2.is_ok());
         w.load(Part::Desktop, info("b"), None);
-        assert_eq!(loads(&w.take_landed()), [(Part::Desktop, "b".to_string(), Err(FAILED.to_string()))]);
+        w.look(info("c"));
+        let landed = w.take_landed();
+        assert_eq!(loads(&landed), [(Part::Desktop, "b".to_string(), Err(FAILED.to_string()))]);
+        assert!(matches!(&landed[1], Landed::Look { key, result: Err(_), .. } if key == "c"));
     }
 
     #[test]
@@ -382,8 +504,7 @@ mod tests {
     fn the_waker_is_called_once_per_finished_job_and_never_at_rest() {
         let (mut w, h) = held(false);
         w.load(Part::Desktop, info("a"), None);
-        assert_eq!(h.started(), "a");
-        w.load(Part::Controller, info("b"), None);
+        w.look(info("b"));
         h.finish_one();
         h.finish_one();
         assert_eq!(w.take_landed().len(), 2);
@@ -398,6 +519,8 @@ mod tests {
         assert!(w.thread.is_none());
         assert_eq!(h.woken.try_recv(), Ok(()));
         assert_eq!(loads(&w.take_landed()), [(Part::Desktop, "a".to_string(), Ok("warm".to_string()))]);
+        w.look(info("b"));
+        assert_eq!(looks(&w.take_landed()), ["b"]);
         assert!(!w.pending());
     }
 }

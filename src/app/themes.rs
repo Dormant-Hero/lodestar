@@ -3,11 +3,13 @@
 //!
 //! A user theme is read and parsed on the theme worker (`theme::worker`): the theme drawn and
 //! the saved choice stay as they are until it lands, then `poll_theme_loads` shows it in one
-//! step. A built-in theme needs no reading and is shown at once.
+//! step. A built-in theme needs no reading and is shown at once. Looks (a theme without its
+//! colour scheme: the theme menu's live preview) are read there too.
 
 use super::*;
 use crate::theme::worker::{Landed, Worker};
 use crate::theme::{ThemeInfo, builtin, load_info};
+use std::collections::HashMap;
 
 /// The theme loads in flight, and what each mode does with its own when it lands.
 pub(crate) struct ThemeLoads {
@@ -17,6 +19,10 @@ pub(crate) struct ThemeLoads {
     last_ticket: u64,
     /// How the last few switches ended, newest last (`AppState::theme_outcome`).
     outcomes: std::collections::VecDeque<(ThemeTicket, Result<(), String>)>,
+    /// Looks asked for and not read yet, with the generation of the newest request.
+    looking: HashMap<String, u64>,
+    /// Looks read and not taken yet.
+    looks: HashMap<String, Arc<Theme>>,
 }
 
 /// A switch of theme asked for with `AppState::use_theme`, to ask how it ended.
@@ -61,7 +67,15 @@ const OUTCOMES: usize = 8;
 
 impl ThemeLoads {
     pub(crate) fn new(worker: Worker) -> ThemeLoads {
-        ThemeLoads { worker, desktop: None, controller: None, last_ticket: 0, outcomes: Default::default() }
+        ThemeLoads {
+            worker,
+            desktop: None,
+            controller: None,
+            last_ticket: 0,
+            outcomes: Default::default(),
+            looking: HashMap::new(),
+            looks: HashMap::new(),
+        }
     }
 
     fn slot(&mut self, part: Part) -> &mut Option<Pending> {
@@ -200,14 +214,61 @@ impl AppState {
         self.theme_loads.worker.cancel_load(part);
     }
 
-    /// Show the themes that finished loading (every frame).
+    /// Show the themes that finished loading, and keep the looks read (every frame).
     pub(crate) fn poll_theme_loads(&mut self) {
-        for Landed::Load { part, key, result } in self.theme_loads.worker.take_landed() {
-            let Some(pending) = self.theme_loads.slot(part).take() else { continue };
-            self.themes.note_load(&key, result.is_ok());
-            let result = result.map_err(|_| format!("Theme “{}” couldn't be loaded", pending.asked));
-            self.land(part, pending, result);
+        for landed in self.theme_loads.worker.take_landed() {
+            match landed {
+                Landed::Load { part, key, result } => {
+                    let Some(pending) = self.theme_loads.slot(part).take() else { continue };
+                    self.themes.note_load(&key, result.is_ok());
+                    let result = result.map_err(|_| format!("Theme “{}” couldn't be loaded", pending.asked));
+                    self.land(part, pending, result);
+                }
+                Landed::Look { key, generation, result } => {
+                    self.themes.note_load(&key, result.is_ok());
+                    if self.theme_loads.looking.get(&key).is_some_and(|asked| *asked <= generation) {
+                        self.theme_loads.looking.remove(&key);
+                    }
+                    self.theme_loads.looks.insert(key, result.unwrap_or_else(|_| crate::theme::default_theme(None)));
+                }
+            }
         }
+    }
+
+    /// Read theme `key` as it looks without a colour scheme, for a preview (`take_look`): a
+    /// user theme on the theme worker, a built-in at once. One that can't be read looks like
+    /// Lodestar's own theme.
+    pub fn request_look(&mut self, key: &str) {
+        match self.themes.find(key).cloned() {
+            Some(info) if info.dir.is_some() => {
+                let generation = self.theme_loads.worker.look(info);
+                self.theme_loads.looking.insert(key.to_string(), generation);
+                self.poll_theme_loads();
+            }
+            info => {
+                let theme = info.and_then(|i| load_info(&i, None).ok());
+                self.theme_loads
+                    .looks
+                    .insert(key.to_string(), theme.unwrap_or_else(|| crate::theme::default_theme(None)));
+            }
+        }
+    }
+
+    /// A look of `key` was asked for and is still being read.
+    pub fn looking(&self, key: &str) -> bool {
+        self.theme_loads.looking.contains_key(key)
+    }
+
+    /// The look of `key` read since it was asked for, once.
+    pub fn take_look(&mut self, key: &str) -> Option<Arc<Theme>> {
+        self.theme_loads.looks.remove(key)
+    }
+
+    /// Drop the looks asked for and not taken: none of them lands any more.
+    pub fn cancel_looks(&mut self) {
+        self.theme_loads.worker.cancel_looks();
+        self.theme_loads.looking.clear();
+        self.theme_loads.looks.clear();
     }
 
     /// A theme is being loaded, or waits to be shown.
