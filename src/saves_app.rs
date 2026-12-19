@@ -50,7 +50,7 @@ impl AppState {
             paths: self.paths.clone(),
             scan: self.config.scan.clone(),
             online: c.enabled,
-            include_cloud: c.include_cloud,
+            cloud_backed: c.cloud_backed(),
         }
     }
 
@@ -406,7 +406,7 @@ impl AppState {
                         Outcome::Same if one && kind == Kind::Manual => {
                             self.notify(format!("{name}: no changes since the last backup."))
                         }
-                        Outcome::Cloud(c) if one && kind == Kind::Manual => self.notify(format!(
+                        Outcome::Cloud(c, _) if one && kind == Kind::Manual => self.notify(format!(
                             "{name}: left out, {} keeps its saves. Back it up from its Save backups to keep a copy \
                              here too.",
                             crate::saves::cloud_name(c)
@@ -469,7 +469,15 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> Stri
     let games = |n: usize| if n == 1 { "1 game".to_string() } else { format!("{n} games") };
     let count = |f: &dyn Fn(&Outcome) -> bool| results.iter().filter(|r| f(r)).count();
     let same = count(&|r| *r == Outcome::Same);
-    let cloud = count(&|r| matches!(r, Outcome::Cloud(_)));
+    let cloud = count(&|r| matches!(r, Outcome::Cloud(..)));
+    // By source, in Settings' order: "Steam 30, EA app 3".
+    let sources: Vec<String> = crate::saves::CloudSource::ALL
+        .into_iter()
+        .filter_map(|s| {
+            let n = count(&|r| matches!(r, Outcome::Cloud(_, c) if *c == s));
+            (n > 0).then(|| format!("{} {n}", s.name()))
+        })
+        .collect();
     let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
     let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
     let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared;
@@ -487,9 +495,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> Stri
     let mut out = vec![];
     if cloud > 0 {
         out.push(format!(
-            "{} whose store already keeps their saves in the cloud (Settings → Save backups → Advanced can include \
-             them)",
-            cloud
+            "{cloud} kept in their store's cloud ({}; Settings → Save backups → Advanced can include them)",
+            sources.join(", ")
         ));
     }
     if none > 0 {
@@ -544,8 +551,9 @@ mod tests {
         let r = [
             Outcome::Made(1024),
             Outcome::Same,
-            Outcome::Cloud("steam"),
-            Outcome::Cloud("gog"),
+            Outcome::Cloud("steam", crate::saves::CloudSource::Steam),
+            Outcome::Cloud("gog", crate::saves::CloudSource::Heroic),
+            Outcome::Cloud("steam", crate::saves::CloudSource::Steam),
             Outcome::NoSaves { known: true, why: Why::NothingThere },
             Outcome::NoSaves { known: true, why: Why::NoPrefix },
             Outcome::NoSaves { known: false, why: Why::NoEntry },
@@ -556,7 +564,7 @@ mod tests {
         assert_eq!(
             summary(&all, 1, 1024, 1),
             "Save backups: saves of 1 game backed up (1 KB). 1 game had no changes since the last backup. 1 game \
-             couldn't be backed up. Left out: 2 whose store already keeps their saves in the cloud (Settings → Save \
+             couldn't be backed up. Left out: 3 kept in their store's cloud (Steam 2, Heroic 1; Settings → Save \
              backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
              where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
              other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…)."

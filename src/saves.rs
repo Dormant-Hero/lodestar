@@ -57,13 +57,76 @@ pub fn cloud_note(store: &str, heroic: bool) -> String {
     )
 }
 
-/// The setting that includes games whose store keeps their saves in its cloud, in both modes.
-pub const INCLUDE_CLOUD: &str = "Include games with cloud saves";
-/// The switch's line in desktop Settings (one line: the row shows no more).
-pub const INCLUDE_CLOUD_SHORT: &str = "Also back up games whose store already keeps their saves in its cloud";
-pub const INCLUDE_CLOUD_HELP: &str = "Steam Cloud, GOG Galaxy and other stores already keep these games' saves, so \
-                                      they are left out of \"Back up all\" and after playing unless this is on. You \
-                                      can always back one up from its Save backups.";
+/// The heading over the cloud sources the player may back up anyway, in both modes.
+pub const CLOUD_HEADING: &str = "Also back up games whose saves are kept in the cloud";
+pub const CLOUD_HELP: &str = "These games' saves are already kept in the cloud, so they are left out of \"Back up \
+                              all\" and backups after playing. Tick a source to back its games up here too. Backing \
+                              up one game from its Save backups always works.";
+
+/// What keeps a game's saves in its cloud, as the player may choose to back its games up anyway
+/// (Settings → Save backups → Advanced).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CloudSource {
+    Steam,
+    Ea,
+    Ubisoft,
+    /// Epic's own launcher.
+    Epic,
+    /// Heroic, for its games with "Sync saves" on.
+    Heroic,
+}
+
+impl CloudSource {
+    pub const ALL: [CloudSource; 5] =
+        [CloudSource::Steam, CloudSource::Ea, CloudSource::Ubisoft, CloudSource::Epic, CloudSource::Heroic];
+
+    /// Its word in config.toml (`cloud_sources`).
+    pub fn key(self) -> &'static str {
+        match self {
+            CloudSource::Steam => "steam",
+            CloudSource::Ea => "ea_app",
+            CloudSource::Ubisoft => "ubisoft",
+            CloudSource::Epic => "epic",
+            CloudSource::Heroic => "heroic",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CloudSource::Steam => "Steam",
+            CloudSource::Ea => "EA app",
+            CloudSource::Ubisoft => "Ubisoft Connect",
+            CloudSource::Epic => "Epic Games Launcher",
+            CloudSource::Heroic => "Heroic",
+        }
+    }
+
+    /// Its line in Settings, with the games it keeps when they're counted: "Steam (30 games)",
+    /// "Heroic (2 games with sync on)".
+    pub fn label(self, games: Option<usize>) -> String {
+        let sync = if self == CloudSource::Heroic { " with sync on" } else { "" };
+        match games {
+            Some(1) => format!("{} (1 game{sync})", self.name()),
+            Some(n) => format!("{} ({n} games{sync})", self.name()),
+            None if sync.is_empty() => self.name().to_string(),
+            None => format!("{} (games{sync})", self.name()),
+        }
+    }
+
+    /// The source of the list's store name `store` (`heroic`: Heroic runs the game and syncs it).
+    pub fn of(store: &str, heroic: bool) -> Option<CloudSource> {
+        if heroic {
+            return Some(CloudSource::Heroic);
+        }
+        match store {
+            "steam" => Some(CloudSource::Steam),
+            "ea" | "origin" => Some(CloudSource::Ea),
+            "uplay" => Some(CloudSource::Ubisoft),
+            "epic" | "legendary" => Some(CloudSource::Epic),
+            _ => None,
+        }
+    }
+}
 pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its saves. Add its save folder.";
 /// Said after [`UNKNOWN_GAME`] for a game whose Wine prefix other games use too.
 pub const SHARED_PREFIX_NOTE: &str =
@@ -80,9 +143,10 @@ pub struct SavesConfig {
     pub enabled: bool,
     /// Back up a game's saves when it closes.
     pub after_play: bool,
-    /// Also back up, with the others and after playing, games whose store keeps their saves in
-    /// its cloud (Steam Cloud, GOG Galaxy …). Off: those are backed up only one by one, by hand.
-    pub include_cloud: bool,
+    /// The cloud sources ([`CloudSource::key`]) whose games are backed up with the others and
+    /// after playing too. Not named: those games are backed up only one by one, by hand.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cloud_sources: Vec<String>,
     /// The backup folder (None: [`default_folder`]).
     pub folder: Option<PathBuf>,
     /// Backups kept per game (0 = no limit).
@@ -106,7 +170,7 @@ impl Default for SavesConfig {
         SavesConfig {
             enabled: false,
             after_play: true,
-            include_cloud: false,
+            cloud_sources: vec![],
             folder: None,
             keep: 5,
             game_limit_mb: Some(2048),
@@ -118,6 +182,21 @@ impl Default for SavesConfig {
 }
 
 impl SavesConfig {
+    /// The cloud sources whose games are backed up with the others too.
+    pub fn cloud_backed(&self) -> Vec<CloudSource> {
+        CloudSource::ALL.into_iter().filter(|s| self.cloud_sources.iter().any(|k| k == s.key())).collect()
+    }
+
+    /// Back up `s`'s games with the others, or not.
+    pub fn set_cloud(&mut self, s: CloudSource, on: bool) {
+        self.cloud_sources.retain(|k| k != s.key());
+        if on {
+            self.cloud_sources.push(s.key().to_string());
+            let order = |k: &String| CloudSource::ALL.iter().position(|s| s.key() == k);
+            self.cloud_sources.sort_by_key(order);
+        }
+    }
+
     pub fn is_default(&self) -> bool {
         *self == SavesConfig::default()
     }
@@ -191,9 +270,32 @@ mod tests {
         let c = SavesConfig::default();
         assert!(!c.enabled);
         assert!(c.after_play);
-        assert!(!c.include_cloud, "games whose store keeps their saves in its cloud are left out");
+        assert!(c.cloud_backed().is_empty(), "games whose store keeps their saves in its cloud are left out");
         assert_eq!((c.keep, c.game_limit_mb, c.total_limit_mb), (5, Some(2048), Some(20480)));
         let read: SavesConfig = toml::from_str("enabled = true").unwrap();
         assert!(read.enabled && read.after_play && read.keep == 5);
+        // Nothing written for no cloud source.
+        assert!(!toml::to_string(&c).unwrap().contains("cloud"));
+    }
+
+    /// The cloud sources chosen are kept by their names, in their order; a name Lodestar doesn't
+    /// know (a later version's) is kept, and counts for nothing.
+    #[test]
+    fn cloud_sources_are_kept_by_name() {
+        let mut c = SavesConfig::default();
+        c.set_cloud(CloudSource::Heroic, true);
+        c.set_cloud(CloudSource::Steam, true);
+        c.set_cloud(CloudSource::Steam, true);
+        assert_eq!(c.cloud_sources, ["steam", "heroic"]);
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("cloud_sources = [\"steam\", \"heroic\"]"), "{text}");
+        let read: SavesConfig = toml::from_str("cloud_sources = [\"heroic\", \"gamepass\"]").unwrap();
+        assert_eq!(read.cloud_backed(), [CloudSource::Heroic]);
+        c.set_cloud(CloudSource::Steam, false);
+        assert_eq!(c.cloud_backed(), [CloudSource::Heroic]);
+        assert_eq!(CloudSource::Steam.label(Some(30)), "Steam (30 games)");
+        assert_eq!(CloudSource::Heroic.label(Some(1)), "Heroic (1 game with sync on)");
+        assert_eq!(CloudSource::of("origin", false), Some(CloudSource::Ea));
+        assert_eq!(CloudSource::of("gog", true), Some(CloudSource::Heroic));
     }
 }

@@ -1866,11 +1866,16 @@ fn save_backups_show_nothing_until_switched_on() {
     ui.open_settings(&st, 0.0);
     ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);
     assert!(!crate::config::Config::load(&st.paths).save_backups.after_play);
-    // So is including games with cloud saves (off at first).
-    let row = ui.menus.last().unwrap().items.iter().find(|i| i.label == crate::saves::INCLUDE_CLOUD).cloned();
+    // So is each cloud source, under its heading (off at first).
+    let items = ui.menus.last().unwrap().items.clone();
+    let heading = items.iter().position(|i| i.label == crate::saves::CLOUD_HEADING).expect("the heading");
+    let steam = crate::saves::CloudSource::Steam;
+    let row = items[heading..].iter().find(|i| i.act == Some(Act::Setting(menu::Setting::SavesCloud(steam)))).cloned();
     assert_eq!(row.and_then(|r| r.value).as_deref(), Some(settings::on(false)));
-    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesIncludeCloud), 0.0);
-    assert!(crate::config::Config::load(&st.paths).save_backups.include_cloud);
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesCloud(steam)), 0.0);
+    assert_eq!(crate::config::Config::load(&st.paths).save_backups.cloud_backed(), [steam]);
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesCloud(steam)), 0.0);
+    assert!(crate::config::Config::load(&st.paths).save_backups.cloud_sources.is_empty());
 }
 
 impl ControllerUi {

@@ -151,6 +151,24 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     ch
 }
 
+/// "Also back up games whose saves are kept in the cloud": a box per source.
+fn cloud_sources(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
+    let mut ch = false;
+    ui.label(RichText::new(crate::saves::CLOUD_HEADING).color(pal.text));
+    hint_text(ui, crate::saves::CLOUD_HELP, pal);
+    ui.add_space(2.0);
+    let c = &mut st.config.save_backups;
+    let backed = c.cloud_backed();
+    for s in crate::saves::CloudSource::ALL {
+        let mut on = backed.contains(&s);
+        if ui.checkbox(&mut on, s.label(None)).changed() {
+            c.set_cloud(s, on);
+            ch = true;
+        }
+    }
+    ch
+}
+
 /// "Backups use 1.2 GB" and "12 backups of 3 games' saves" (the space for them is the row above).
 fn uses_line(st: &AppState) -> (String, String) {
     let Some(t) = &st.saves.totals else {
@@ -169,11 +187,8 @@ fn uses_line(st: &AppState) -> (String, String) {
 
 /// Advanced: games with cloud saves, the limits, the save-location list and where it comes from.
 fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
-    let mut ch = false;
+    let mut ch = cloud_sources(ui, st, pal);
     let c = &mut st.config.save_backups;
-    card(ui, pal, |ui| {
-        ch |= switch_row(ui, crate::saves::INCLUDE_CLOUD, crate::saves::INCLUDE_CLOUD_SHORT, &mut c.include_cloud, pal);
-    });
     ui.add_space(8.0);
     egui::Grid::new("ls_saves_limits").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
         ui.label("Keep the last");

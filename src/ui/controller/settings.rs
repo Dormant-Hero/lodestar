@@ -803,7 +803,10 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
         Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
-        Setting::SavesIncludeCloud => cfg.save_backups.include_cloud = !cfg.save_backups.include_cloud,
+        Setting::SavesCloud(s) => {
+            let on = cfg.save_backups.cloud_backed().contains(&s);
+            cfg.save_backups.set_cloud(s, !on);
+        }
         Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
         Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
         // Per theme / with the screen list: `apply_setting` does them.

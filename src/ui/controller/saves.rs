@@ -173,14 +173,6 @@ impl ControllerUi {
             )
             .with_help("A game's saves are backed up when it closes."),
         );
-        v.push(
-            Item::value(
-                crate::saves::INCLUDE_CLOUD,
-                settings::on(c.include_cloud),
-                Act::Setting(menu::Setting::SavesIncludeCloud),
-            )
-            .with_help(crate::saves::INCLUDE_CLOUD_HELP),
-        );
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
@@ -201,6 +193,23 @@ impl ControllerUi {
              backups.",
         );
         v.push(Item::info("Backups", text));
+        Self::cloud_source_items(st, v);
+    }
+
+    /// "Also back up games whose saves are kept in the cloud": a switch per source.
+    fn cloud_source_items(st: &AppState, v: &mut Vec<Item>) {
+        let backed = st.config.save_backups.cloud_backed();
+        v.push(Item::heading(crate::saves::CLOUD_HEADING));
+        for s in crate::saves::CloudSource::ALL {
+            v.push(
+                Item::value(
+                    s.label(None),
+                    settings::on(backed.contains(&s)),
+                    Act::Setting(menu::Setting::SavesCloud(s)),
+                )
+                .with_help(crate::saves::CLOUD_HELP),
+            );
+        }
     }
 
     /// The category the player is in or on (as the Library menu's "Song for …" finds it), its
@@ -249,7 +258,7 @@ impl ControllerUi {
             &s.restored,
             s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games)),
             &s.notice,
-            (st.config.save_backups.enabled, st.config.save_backups.after_play, st.config.save_backups.include_cloud),
+            (st.config.save_backups.enabled, st.config.save_backups.after_play, &st.config.save_backups.cloud_sources),
             st.launcher.active_games(),
             crate::ui::launching::running(st),
         ));

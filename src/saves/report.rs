@@ -31,9 +31,9 @@ pub enum Why {
 }
 
 impl Why {
-    pub fn of(l: &Located, g: &GameInfo, include_cloud: bool) -> Why {
+    pub fn of(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Why {
         if l.found.file_count() > 0 {
-            if find::left_out(l, g, include_cloud).is_some() { Why::Cloud } else { Why::Found }
+            if find::left_out(l, g, backed).is_some() { Why::Cloud } else { Why::Found }
         } else if !l.known && l.prefix.is_some() && !l.prefix_own {
             Why::SharedPrefix
         } else if !l.known {
@@ -82,7 +82,7 @@ pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifes
                 name: g.display_name().to_string(),
                 store: format!("{} {}", g.source.key(), g.source_id),
                 installed: g.installed,
-                why: Why::of(&located, &info, config.save_backups.include_cloud),
+                why: Why::of(&located, &info, &config.save_backups.cloud_backed()),
                 located,
             }
         })
@@ -124,7 +124,8 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
         let _ = writeln!(
             out,
             "        (backed up when you back the game up by hand, or with Settings → Save backups → Advanced → \
-             \"Include games with cloud saves\")"
+             \"{}\")",
+            crate::saves::CLOUD_HEADING
         );
     }
     for w in [Why::Found, Why::Cloud, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
@@ -204,7 +205,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
         paths: paths.clone(),
         scan: config.scan.clone(),
         online: false,
-        include_cloud: c.include_cloud,
+        cloud_backed: c.cloud_backed(),
     };
     let env = ctx.env();
     let m = manifest::load(&paths.cache_dir);
@@ -393,7 +394,9 @@ mod tests {
             ]
         );
         let mut with_cloud = Config::default();
-        with_cloud.save_backups.include_cloud = true;
+        with_cloud.save_backups.set_cloud(crate::saves::CloudSource::Ea, true);
+        assert_eq!(super::rows(&games[4..5], &with_cloud, &env, Some(&m))[0].why, Why::Cloud, "another source");
+        with_cloud.save_backups.set_cloud(crate::saves::CloudSource::Steam, true);
         assert_eq!(super::rows(&games[4..5], &with_cloud, &env, Some(&m))[0].why, Why::Found);
         let meta = Meta { games: 3, updated: 0, ..Default::default() };
         let text = text(&rows, Some(&meta), true, &home);

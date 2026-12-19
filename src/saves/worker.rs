@@ -8,6 +8,7 @@ use super::manifest::{self, Checked, Manifest, Meta};
 use super::restore::{self, Recovered, Restored};
 use super::store::{self, Backup, Limits, Tidy};
 use crate::model::GameId;
+use crate::saves::CloudSource;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -30,8 +31,8 @@ pub struct Ctx {
     pub scan: crate::config::ScanConfig,
     /// Save backups are on: the save-location list may be checked (when due).
     pub online: bool,
-    /// Games whose store keeps their saves in its cloud are backed up with the others too.
-    pub include_cloud: bool,
+    /// The cloud sources whose games are backed up with the others too.
+    pub cloud_backed: Vec<crate::saves::CloudSource>,
 }
 
 impl Ctx {
@@ -104,8 +105,9 @@ pub enum Outcome {
         known: bool,
         why: super::report::Why,
     },
-    /// Left out: this store's cloud keeps its saves (the list's name for it).
-    Cloud(&'static str),
+    /// Left out: this store's cloud keeps its saves (the list's name for it), and the source the
+    /// player may back up anyway.
+    Cloud(&'static str, crate::saves::CloudSource),
     Failed(String),
     /// A save file changed while it was read (the game still writing): tried once more, then
     /// reported as failed.
@@ -350,12 +352,13 @@ fn do_job(
                     send(Done::Progress { done: i, total, name: g.game.name.clone() });
                 }
                 let m = the_list(ctx, list);
-                let skip_cloud = !by_hand && !ctx.include_cloud;
-                let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), skip_cloud, &mut made);
+                // By hand: every source's games.
+                let backed: &[CloudSource] = if by_hand { &CloudSource::ALL } else { &ctx.cloud_backed };
+                let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made);
                 if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
                     std::thread::sleep(std::time::Duration::from_secs(3));
-                    r = back_up_into(g, &env, the_list(ctx, list), &ctx.folder, kind, now(), skip_cloud, &mut made);
+                    r = back_up_into(g, &env, the_list(ctx, list), &ctx.folder, kind, now(), backed, &mut made);
                 }
                 if let Outcome::Changing(why) = r {
                     r = Outcome::Failed(why);
@@ -523,11 +526,12 @@ pub fn back_up(
     now: i64,
     skip_cloud: bool,
 ) -> Outcome {
-    back_up_into(g, env, m, folder, kind, now, skip_cloud, &mut vec![])
+    let backed: &[CloudSource] = if skip_cloud { &[] } else { &CloudSource::ALL };
+    back_up_into(g, env, m, folder, kind, now, backed, &mut vec![])
 }
 
-/// Back up one game's saves (`skip_cloud`: not when its store's cloud keeps them, see
-/// [`find::left_out`]), adding the backup it made to `made`.
+/// Back up one game's saves (not when its store's cloud keeps them, unless the source is in
+/// `backed`: see [`find::left_out`]), adding the backup it made to `made`.
 #[allow(clippy::too_many_arguments)]
 fn back_up_into(
     g: &GameInfo,
@@ -536,12 +540,12 @@ fn back_up_into(
     folder: &Path,
     kind: Kind,
     now: i64,
-    skip_cloud: bool,
+    backed: &[CloudSource],
     made: &mut Vec<PathBuf>,
 ) -> Outcome {
     let l = find::locate(g, env, m);
     // Why, for Save logs (the game's name and counts only: a folder may be a setting's value).
-    let why = super::report::Why::of(&l, g, !skip_cloud);
+    let why = super::report::Why::of(&l, g, backed);
     let mut said = format!("save backups: {}: {}", g.game.name, why.words());
     if let Some(c) = l.cloud {
         said.push_str(&format!(" ({} keeps them too)", super::cloud_name(c)));
@@ -553,7 +557,7 @@ fn back_up_into(
     log::info!("{said}");
     // Over the limit, the folders were read only in part: such a backup could hold none of the
     // saves. Not made; the backups there are kept.
-    if l.found.too_many && find::left_out(&l, g, !skip_cloud).is_none() {
+    if l.found.too_many && find::left_out(&l, g, backed).is_none() {
         log::info!(
             "save backups: {}: more than {} files in its save folders, not backed up",
             g.game.name,
@@ -568,8 +572,8 @@ fn back_up_into(
     if l.found.file_count() == 0 {
         return Outcome::NoSaves { known: l.known, why };
     }
-    if let Some(store) = find::left_out(&l, g, !skip_cloud) {
-        return Outcome::Cloud(store);
+    if let Some((store, source)) = find::left_out(&l, g, backed).zip(find::cloud_source(&l, g)) {
+        return Outcome::Cloud(store, source);
     }
     let bytes: u64 = l
         .found
@@ -848,7 +852,7 @@ mod tests {
     }
 
     /// A game whose store keeps its saves in its cloud is left out of backups of many games and
-    /// after playing; backed up by hand, with the setting on, or with a folder of the player's.
+    /// after playing; backed up by hand, with its source chosen, or with a folder of the player's.
     #[test]
     fn cloud_saved_games_are_left_out_unless_chosen() {
         let t = tempfile::tempdir().unwrap();
@@ -863,22 +867,30 @@ mod tests {
                     path: "<xdgData>/cloudy".into(),
                     ..Default::default()
                 }],
-                cloud: vec!["gog".into()],
+                cloud: vec!["origin".into()],
                 ..Default::default()
             }],
             aliases: vec![],
         });
         let g = GameInfo {
-            game: archive::GameRef { source: "gog".into(), source_id: "1".into(), name: "Cloudy".into() },
+            game: archive::GameRef { source: "ea".into(), source_id: "1".into(), name: "Cloudy".into() },
             names: vec!["Cloudy".into()],
-            stores: find::list_stores(crate::model::Source::Gog),
+            stores: find::list_stores(crate::model::Source::Ea),
             ..Default::default()
         };
         let env = env_at(&home);
         let folder = home.join("backups");
-        assert_eq!(back_up(&g, &env, Some(&m), &folder, Kind::AfterPlay, 100, true), Outcome::Cloud("gog"));
+        let after = |backed: &[CloudSource], now| {
+            back_up_into(&g, &env, Some(&m), &folder, Kind::AfterPlay, now, backed, &mut vec![])
+        };
+        assert_eq!(after(&[], 100), Outcome::Cloud("origin", CloudSource::Ea));
+        // Another source chosen: still left out.
+        assert_eq!(after(&[CloudSource::Steam, CloudSource::Heroic], 150), Outcome::Cloud("origin", CloudSource::Ea));
         assert!(store::list_game(&folder, &g.game).is_empty());
         assert!(matches!(back_up(&g, &env, Some(&m), &folder, Kind::Manual, 200, false), Outcome::Made(_)));
+        // Its source chosen: backed up with the others.
+        fs::write(saves.join("a.sav"), b"two").unwrap();
+        assert!(matches!(after(&[CloudSource::Ea], 250), Outcome::Made(_)));
         // The player's own folder for it: chosen, so backed up with the others too.
         let own = GameInfo { own: vec![saves.clone()], ..g.clone() };
         assert_eq!(back_up(&own, &env, Some(&m), &folder, Kind::AfterPlay, 300, true), Outcome::Same);

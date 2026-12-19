@@ -1005,11 +1005,17 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
     }
 }
 
-/// Why the game is left out of a backup of many games, or after playing (`include_cloud`: the
-/// setting): its store keeps its saves in its cloud. Never when the player added a save folder of
-/// their own for it.
-pub fn left_out(l: &Located, g: &GameInfo, include_cloud: bool) -> Option<&'static str> {
-    l.cloud.filter(|_| !include_cloud && g.own.is_empty())
+/// What keeps the game's saves in its cloud, as the player may back its games up anyway.
+pub fn cloud_source(l: &Located, g: &GameInfo) -> Option<crate::saves::CloudSource> {
+    l.cloud.and_then(|c| crate::saves::CloudSource::of(c, g.syncs == Syncs::Heroic))
+}
+
+/// Why the game is left out of a backup of many games, or after playing (`backed`: the cloud
+/// sources the player backs up anyway): its store keeps its saves in its cloud. Never when the
+/// player added a save folder of their own for it.
+pub fn left_out(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Option<&'static str> {
+    let source = cloud_source(l, g)?;
+    l.cloud.filter(|_| !backed.contains(&source) && g.own.is_empty())
 }
 
 /// A folder other programs keep their files in too: the home folder, `.config`, `.local/share`
@@ -1978,7 +1984,7 @@ mod tests {
         assert_eq!(roots(&l), [su.join("AppData/Roaming/MadeUpTwo")]);
         let l = locate(&game("3", "Made-up Three"), &h.env, Some(&m));
         assert_eq!((l.known, l.guessed, l.found.file_count(), l.prefix_own), (false, false, 0, false));
-        assert_eq!(super::super::report::Why::of(&l, &game("3", "x"), false), super::super::report::Why::SharedPrefix);
+        assert_eq!(super::super::report::Why::of(&l, &game("3", "x"), &[]), super::super::report::Why::SharedPrefix);
         let l = locate(&game("4", "Made-up Four"), &h.env, Some(&m));
         assert_eq!((l.guessed, roots(&l)), (true, vec![own.join("drive_c/users/player/AppData/Local/MadeUpFour")]));
         // A restore may write to the found folders again; in a shared prefix never to another
@@ -2537,8 +2543,12 @@ mod tests {
         let l = locate(&g, &h.env, Some(&m));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote]);
         assert_eq!(l.cloud, Some("steam"));
-        assert_eq!(left_out(&l, &g, false), Some("steam"));
-        assert_eq!(left_out(&l, &g, true), None);
+        assert_eq!(left_out(&l, &g, &[]), Some("steam"));
+        assert_eq!(left_out(&l, &g, &[crate::saves::CloudSource::Steam]), None);
+        assert_eq!(
+            left_out(&l, &g, &[crate::saves::CloudSource::Ea, crate::saves::CloudSource::Heroic]),
+            Some("steam")
+        );
         // Not a Steam game: never looked at.
         let l = locate(&GameInfo { steam_appid: None, ..g }, &h.env, Some(&m));
         assert_eq!((l.found.file_count(), l.cloud), (0, None));
