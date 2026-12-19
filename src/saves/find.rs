@@ -700,7 +700,6 @@ const CHROMIUM_DIRS: &[&str] = &[
     "platform notifications",
     "videodecodestats",
     "autofillstrikedatabase",
-    "storage",
     "shared dictionary",
     "segmentation platform",
     "feature engagement tracker",
@@ -713,6 +712,35 @@ const CHROMIUM_DIRS: &[&str] = &[
     "web applications",
     "partitions",
     "default",
+    "dictionaries",
+    "safe browsing",
+    "safe browsing network",
+    "browsermetrics",
+    "persistentorigintrials",
+    "site characteristics database",
+    "gcm store",
+    "accounts",
+    "extension rules",
+    "extension scripts",
+    "webrtcvideostats",
+    "trust tokens",
+    "clientcertificates",
+    "crowd deny",
+    "certificaterevocation",
+    "origintrials",
+    "pkimetadata",
+    "subresource filter",
+    "widevinecdm",
+    "hyphen-data",
+];
+
+/// Chromium's own files with an extension, right in its profile (lower case).
+const CHROMIUM_FILES: &[&str] = &[
+    "first_party_sets.db",
+    "first_party_sets.db-journal",
+    "heavy_ad_intervention_opt_out.db",
+    "heavy_ad_intervention_opt_out.db-journal",
+    "chrome_shutdown_ms.txt",
 ];
 
 /// Whether `rel` (in a guessed folder) is a web browser's or a launcher's, wherever it is: in a
@@ -734,10 +762,14 @@ fn chromium_game_file(rel: &Path) -> bool {
     let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
     match parts.as_slice() {
         [name] => {
-            rel.extension().is_some()
+            rel.extension().is_some_and(|e| !e.eq_ignore_ascii_case("pma"))
                 && !WEB_BROWSER_STORES.iter().any(|s| name.starts_with(s))
                 && !BROWSER_PROFILE.contains(&name.as_str())
+                && !CHROMIUM_FILES.contains(&name.as_str())
         }
+        // Chromium's extensions' storage is `Storage/ext`; a game's own `storage` folder (Electron's
+        // electron-json-storage) holds its saves.
+        [dir, sub, ..] if dir == "storage" => sub != "ext",
         [dir, ..] => !CHROMIUM_DIRS.contains(&dir.as_str()),
         [] => false,
     }
@@ -910,10 +942,22 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                 // Gecko one: left out whole, the game's saves beside it kept.
                 let all: Vec<&PathBuf> = one.roots.values().flatten().collect();
                 let name = |f: &Path| f.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                // A Gecko profile's other half (in `Local`: `Profiles/<x>/cache2`, `startupCache`)
+                // has none of those files: told by its cache folders.
+                let is = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
+                let gecko_cache = |f: &&&PathBuf| {
+                    f.ancestors().skip(1).any(|a| {
+                        (is(a, "cache2") || is(a, "startupcache"))
+                            && a.parent().and_then(Path::parent).is_some_and(|pp| is(pp, "profiles"))
+                    })
+                };
                 let gecko: Vec<PathBuf> = all
                     .iter()
                     .filter(|f| GECKO_PROFILE.contains(&name(f).as_str()))
                     .filter_map(|f| f.parent().map(Path::to_path_buf))
+                    .chain(all.iter().filter(gecko_cache).filter_map(|f| {
+                        f.ancestors().find(|a| a.parent().is_some_and(|pp| is(pp, "profiles"))).map(Path::to_path_buf)
+                    }))
                     .collect();
                 let profiles: Vec<PathBuf> = all
                     .iter()
@@ -2221,6 +2265,8 @@ mod tests {
             "AppData/Local/Netgame/Network/profile.sav",
             "AppData/Roaming/madegame/saves/slot1.json",
             "AppData/Roaming/madegame/progress.json",
+            "AppData/Roaming/madegame/storage/save.json",
+            "AppData/Local/nwgame/User Data/Default/saves/s.json",
         ];
         for f in keep {
             touch(&user.join(f));
@@ -2241,8 +2287,30 @@ mod tests {
             "File System/000/t/00/00000000",
             "Local Storage/leveldb/000003.log",
             "IndexedDB/https_x_0.indexeddb.leveldb/000003.log",
+            "Dictionaries/en-US-10-1.bdic",
+            "first_party_sets.db",
+            "BrowserMetrics-spare.pma",
+            "Storage/ext/abc/def/000003.log",
         ] {
             touch(&electron.join(f));
+        }
+        // An NW.js game's (or a browser's) `User Data`: Chrome's own folders stay out.
+        let nw = user.join("AppData/Local/nwgame/User Data");
+        for f in [
+            "Local State",
+            "Default/Network/Cookies",
+            "Default/Login Data",
+            "Default/GCM Store/000005.ldb",
+            "Default/Site Characteristics Database/000003.ldb",
+            "Default/Accounts/Avatar Images/a.png",
+            "Default/Extension Rules/000003.ldb",
+        ] {
+            touch(&nw.join(f));
+        }
+        // A Gecko browser's cache half, in `Local`.
+        let gecko_local = user.join("AppData/Local/SomeBrowser/Profiles/x.default");
+        for f in ["cache2/entries/ABCDEF0123", "cache2/index", "thumbnails/abc.png", "startupCache/s.bin"] {
+            touch(&gecko_local.join(f));
         }
         // A Gecko profile in the game's prefix: its logins and their key never go.
         let gecko = user.join("AppData/Roaming/SomeBrowser/Profiles/x.default");
