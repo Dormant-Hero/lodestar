@@ -384,7 +384,10 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
     // The files the list calls settings, not saves (for Steam Cloud below).
-    let mut settings = walk::Found::default();
+    // Each file the list's paths find, by the most specific path finding it: whether that path is
+    // only settings (a save folder inside a settings folder holds saves; a settings file inside
+    // a save folder is settings).
+    let mut settings: std::collections::HashMap<PathBuf, (usize, bool)> = Default::default();
     // 1. The list's paths.
     if let Some((entry, how)) = manifest.and_then(|m| m.find_how(g.steam_appid, g.gog_id, &names)) {
         out.known = true;
@@ -399,13 +402,23 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         for p in &pats {
             walk::walk(p, &broad, &mut out.found);
         }
-        if g.steam_appid.is_some() {
-            let only = |f: &&super::manifest::FileEntry| !f.tags.is_empty() && !f.tags.iter().any(|t| t == "save");
-            let config =
-                super::manifest::Entry { files: entry.files.iter().filter(only).cloned().collect(), ..entry.clone() };
-            if !config.files.is_empty() {
-                for p in &patterns(&config, g, env, out.prefix.as_deref(), out.prefix_own).0 {
-                    walk::walk(p, &broad, &mut settings);
+        let only = |f: &super::manifest::FileEntry| !f.tags.is_empty() && !f.tags.iter().any(|t| t == "save");
+        if g.steam_appid.is_some() && entry.files.iter().any(only) {
+            for f in &entry.files {
+                let one = super::manifest::Entry { files: vec![f.clone()], ..entry.clone() };
+                let mut found = walk::Found { skip: out.found.skip.clone(), ..Default::default() };
+                for p in &patterns(&one, g, env, out.prefix.as_deref(), out.prefix_own).0 {
+                    walk::walk(p, &broad, &mut found);
+                }
+                let depth = f.path.split('/').filter(|s| !s.is_empty()).count();
+                for (root, files) in found.roots {
+                    for file in files {
+                        let e = settings.entry(root.join(file)).or_insert((depth, only(f)));
+                        // The deeper path decides; between equals, saves win.
+                        if depth > e.0 || (depth == e.0 && !only(f)) {
+                            *e = (depth, only(f));
+                        }
+                    }
                 }
             }
         }
@@ -445,10 +458,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // calls settings aside, unless there are only those): the list's word alone isn't enough
     // (Terraria keeps a character in Steam Cloud only when the player asks).
     if g.steam_appid.is_some() && syncs(g, env) && out.found.file_count() > 0 {
-        let setting = |r: &Path, f: &Path| {
-            let file = r.join(f);
-            settings.roots.iter().any(|(sr, fs)| file.strip_prefix(sr).is_ok_and(|rel| fs.contains(rel)))
-        };
+        let setting = |r: &Path, f: &Path| settings.get(&r.join(f)).is_some_and(|(_, s)| *s);
         let saves_only = out.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| !setting(r, f)));
         let vdf_in =
             |d: &Path| !shared_folder(env, d) && walk::kind_of(&d.join("steam_autocloud.vdf")) == walk::Kind::File;
@@ -456,7 +466,10 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         // in a prefix several share): the mark there may be another game's, so it counts only
         // when all the files there are this game's. In the game's own prefix, every folder is
         // the game's.
-        let own_place = |r: &Path| out.prefix_own && out.prefix.as_deref().is_some_and(|p| r.starts_with(p));
+        let own_place = |r: &Path| {
+            (out.prefix_own && out.prefix.as_deref().is_some_and(|p| r.starts_with(p)))
+                || g.install_dir.as_deref().is_some_and(|d| r.starts_with(d))
+        };
         let all_ours = |r: &Path, fs: &std::collections::BTreeSet<PathBuf>| {
             std::fs::read_dir(r).into_iter().flatten().flatten().all(|e| {
                 let name = PathBuf::from(e.file_name());
@@ -1606,6 +1619,18 @@ mod tests {
         assert_eq!((l.cloud, l.cloud_unsynced, l.cloud_partly), (None, Some("steam"), Some("steam")));
         fs::remove_file(shared_dir.join("a.ini")).unwrap();
         assert_eq!(locate(&in_wine, &h.env, Some(&mmf)).cloud, Some("steam"), "the folder's files are all this game's");
+        // A save folder inside a folder the list calls settings holds saves: one Steam doesn't
+        // keep there makes the game backed up.
+        let local = user.join("AppData/Local/MadeUp");
+        touch(&local.join("Saves/slot1.sav"));
+        let nested = list(vec![
+            tagged("<home>/Saved Games/MadeUp", "save"),
+            tagged("<winLocalAppData>/MadeUp", "config"),
+            tagged("<winLocalAppData>/MadeUp/Saves", "save"),
+        ]);
+        let l = locate(&g, &h.env, Some(&nested));
+        assert_eq!((l.cloud, l.cloud_unsynced, l.cloud_partly), (None, Some("steam"), Some("steam")));
+        fs::remove_dir_all(local.join("Saves")).unwrap();
         // Only settings found: judged on them.
         fs::remove_dir_all(&saves).unwrap();
         assert_eq!(locate(&g, &h.env, Some(&m)).cloud_unsynced, Some("steam"));
