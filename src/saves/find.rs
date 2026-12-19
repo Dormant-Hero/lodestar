@@ -216,13 +216,23 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         out.found.roots.retain(|_, files| !files.is_empty());
     }
     // Steam Cloud keeps what is left in its folder, and a folder Steam Auto-Cloud keeps (it puts a
-    // `steam_autocloud.vdf` there).
+    // `steam_autocloud.vdf` there, also beside saves the list names one by one). Only the save
+    // folder and the folders in it are looked at: one above may be a publisher's, other games'.
+    let vdf_in = |d: &Path| !shared_folder(env, d) && walk::kind_of(&d.join("steam_autocloud.vdf")) == walk::Kind::File;
+    let auto_cloud = |r: &Path, fs: &std::collections::BTreeSet<PathBuf>| {
+        vdf_in(r)
+            || fs.iter().any(|f| {
+                let file = r.join(f);
+                file.ancestors().skip(1).take_while(|a| a.starts_with(r) && *a != r).any(vdf_in)
+            })
+    };
     if g.steam_appid.is_some()
         && out.found.roots.iter().any(|(r, fs)| {
-            fs.iter().any(|f| {
-                remotes.iter().any(|d| r.join(f).starts_with(d))
-                    || f.file_name().is_some_and(|n| n == "steam_autocloud.vdf")
-            })
+            auto_cloud(r, fs)
+                || fs.iter().any(|f| {
+                    remotes.iter().any(|d| r.join(f).starts_with(d))
+                        || f.file_name().is_some_and(|n| n == "steam_autocloud.vdf")
+                })
         })
     {
         out.cloud = out.cloud.or(Some("steam"));
@@ -1432,9 +1442,23 @@ mod tests {
         // Emptied, it is still a folder a restore may write to.
         fs::remove_file(remote.join("slot.sav")).unwrap();
         assert!(places(&g, &h.env, Some(&m)).hold(&remote));
-        // Steam Auto-Cloud keeps a folder outside `remote`.
+        // Steam Auto-Cloud keeps a folder outside `remote`, also one the list names by its saves.
+        let m = quiet(&[("<xdgData>/madeup/*.sav", Some("linux"))]);
+        assert_eq!(locate(&off, &h.env, Some(&m)).cloud, None);
         touch(&elsewhere.join("steam_autocloud.vdf"));
         assert_eq!(locate(&off, &h.env, Some(&m)).cloud, Some("steam"));
+        let m = quiet(&[("<xdgData>/madeup", Some("linux"))]);
+        assert_eq!(locate(&off, &h.env, Some(&m)).cloud, Some("steam"));
+        // Another game's mark in a publisher's or an engine's folder above isn't this game's.
+        let publisher = h.env.xdg_config.join("unity3d/SamePub");
+        touch(&publisher.join("GameB/saves/s.dat"));
+        touch(&publisher.join("steam_autocloud.vdf"));
+        touch(&h.env.xdg_config.join("unity3d/steam_autocloud.vdf"));
+        for path in ["<xdgConfig>/unity3d/SamePub/GameB", "<xdgConfig>/unity3d/SamePub/GameB/saves/*.dat"] {
+            let m = quiet(&[(path, Some("linux"))]);
+            let l = locate(&off, &h.env, Some(&m));
+            assert_eq!((l.found.roots.is_empty(), l.cloud), (false, None), "{path}");
+        }
     }
 
     /// A path the list gives only for another store's version of the game isn't looked at.
