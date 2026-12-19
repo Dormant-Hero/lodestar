@@ -24,9 +24,12 @@
 //! * A new launch through the same client while a close is pending (one game at a time switching
 //!   between two Battle.net games) cancels the close; the client then belongs to the new launch
 //!   and closes after that game instead.
-//! * Steam: its windows are minimised like a client's; it is closed only when the user asked for
-//!   it, Lodestar started it (`launch/steam.rs` record) and it is idle after the game (cloud sync
-//!   done), through `steam -shutdown` — never with a signal.
+//! * Steam: its windows are minimised like a client's, once the game itself runs (never while
+//!   Steam sets the game up or processes its shaders: its windows then ask the player); it is
+//!   closed only when the user asked for it, Lodestar started it (`launch/steam.rs` record) and it
+//!   is idle after the game (cloud sync done, no setup step or shader work left), through
+//!   `steam -shutdown` — never with a signal. After a launch whose game never started it stays;
+//!   a Steam launch soon after takes it over and closes it after its game.
 
 use super::steam::{self as steam_ctl, IdleWatch, SteamStarted, SteamTiming};
 use super::track::{self, TAG_VAR};
@@ -346,6 +349,9 @@ enum Job {
     Kill(Vec<(i32, u64)>),
     /// Waiting for a Steam Lodestar started to be idle before `steam -shutdown`.
     SteamWait(Box<SteamWait>),
+    /// A Steam launch whose game never started: a Steam launch until then takes over the Steam
+    /// Lodestar started for it (`SteamTiming::retry`); when due, nothing happens (Steam stays).
+    Parked(Launch),
 }
 
 struct SteamWait {
@@ -358,7 +364,7 @@ impl Job {
     /// The launch whose client this job is about to close.
     fn closing(&self) -> Option<&Launch> {
         match self {
-            Job::Close(l) => Some(l),
+            Job::Close(l) | Job::Parked(l) => Some(l),
             Job::SteamWait(w) => Some(&w.launch),
             _ => None,
         }
@@ -366,7 +372,7 @@ impl Job {
 
     fn into_closing(self) -> Option<Launch> {
         match self {
-            Job::Close(l) => Some(l),
+            Job::Close(l) | Job::Parked(l) => Some(l),
             Job::SteamWait(w) => Some(w.launch),
             _ => None,
         }
@@ -463,10 +469,14 @@ impl<S: Sys> Hygiene<S> {
                 self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(h) if *h == id));
                 let Some(l) = self.launches.remove(&id) else { return };
                 // A game that never showed up: the user may still be busy in the client (login,
-                // update, a stopped wait), so it stays.
+                // update, a stopped wait), so it stays. A Steam Lodestar started for it is kept
+                // for a retry, which closes it after its game (no cold start for each try).
                 let close = if l.info.client == Client::Steam { self.cfg.closes_steam() } else { self.cfg.close };
                 if l.started && close {
                     self.jobs.push((now + self.close_delay, Job::Close(l)));
+                } else if close && l.info.client == Client::Steam {
+                    log::info!("game {id} never started: Steam stays open (a new launch uses it)");
+                    self.jobs.push((now + self.steam_timing.retry, Job::Parked(l)));
                 }
             }
         }
@@ -476,7 +486,7 @@ impl<S: Sys> Hygiene<S> {
     /// their SIGKILL follow-ups when due, and the record closes are waited for.
     fn finish(&mut self) {
         let now = Instant::now();
-        self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(_)));
+        self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(_) | Job::Parked(_)));
         for (t, j) in &mut self.jobs {
             if matches!(j, Job::Close(_)) {
                 *t = now;
@@ -499,6 +509,7 @@ impl<S: Sys> Hygiene<S> {
                 Job::Hide(id) => self.hide(id),
                 Job::Close(l) => self.close(l, now),
                 Job::SteamWait(w) => self.steam_wait(*w, now),
+                Job::Parked(_) => {}
                 Job::Kill(v) => {
                     let procs = self.sys.procs();
                     for p in procs.iter().filter(|p| !p.zombie && v.contains(&(p.pid, p.start))) {
@@ -644,6 +655,10 @@ impl<S: Sys> Hygiene<S> {
         if let Some(app) = steam_ctl::other_game(&procs) {
             log::info!("Steam stays open: another Steam game runs (AppId {app})");
             return;
+        }
+        // A game's setup step or shaders (Steam working through its queue): not idle.
+        if steam_ctl::busy(&procs) {
+            w.watch.busy(now);
         }
         let (sig, cloud) = self.sys.steam_logs(&w.rec);
         let pending = steam_ctl::cloud_pending(&cloud);

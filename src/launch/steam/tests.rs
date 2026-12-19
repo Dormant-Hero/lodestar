@@ -212,6 +212,7 @@ fn idle_watch_with_a_fake_clock() {
         min_wait: Duration::from_secs(3),
         quiet: Duration::from_secs(5),
         max_wait: Duration::from_secs(120),
+        retry: Duration::from_secs(600),
     };
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
@@ -308,6 +309,7 @@ fn steam_hygiene(w: &Fake, c: HygieneConfig) -> Hygiene<Fake> {
             min_wait: Duration::from_secs(3),
             quiet: Duration::from_secs(5),
             max_wait: Duration::from_secs(120),
+            retry: Duration::from_secs(300),
         })
 }
 
@@ -559,8 +561,89 @@ fn a_game_that_never_ran_leaves_steam_alone() {
     h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
     // No Started (sign-in screen, update, cancelled): Steam stays.
     h.handle(Msg::Exited(1), t0);
-    run_until(&mut h, t0, 0, 200);
+    run_until(&mut h, t0, 0, 400);
     assert!(w.0.lock().unwrap().shutdowns.is_empty());
+    assert!(h.next_due().is_none(), "nothing left to do");
+}
+
+/// The player stopped the wait while Steam (started by Lodestar for it) processed the game's
+/// shaders, and tries again a moment later: the same Steam serves the retry (no cold start),
+/// and closes after that game as it would have after the first. A retry much later doesn't
+/// take it over.
+#[test]
+fn a_retry_soon_after_a_launch_that_never_started_closes_steam_after_its_game() {
+    let w = Fake::default();
+    started_world(&w);
+    game_exits(&w); // Steam set the game up and processed shaders: the game itself never ran
+    let mut h = steam_hygiene(&w, cfg(true, false));
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+    h.handle(Msg::Exited(1), at(60));
+    run_until(&mut h, t0, 60, 70);
+    assert!(w.0.lock().unwrap().shutdowns.is_empty(), "kept for a retry");
+    h.handle(Msg::Launch(steam_launch(1, "t2")), at(70));
+    w.0.lock().unwrap().procs.push(p(61, REAPER, Some("t1")));
+    h.handle(Msg::Started(1), at(80));
+    game_exits(&w);
+    w.0.lock().unwrap().procs.retain(|p| p.pid != 61);
+    h.handle(Msg::Exited(1), at(200));
+    run_until(&mut h, t0, 200, 220);
+    assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "closed after the retry's game");
+
+    // A launch long after: Steam is the player's now, it stays.
+    let w = Fake::default();
+    started_world(&w);
+    game_exits(&w);
+    let mut h = steam_hygiene(&w, cfg(true, false));
+    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+    h.handle(Msg::Exited(1), at(10));
+    run_until(&mut h, t0, 10, 320);
+    h.handle(Msg::Launch(steam_launch(2, "t2")), at(320));
+    h.handle(Msg::Started(2), at(330));
+    h.handle(Msg::Exited(2), at(400));
+    run_until(&mut h, t0, 400, 600);
+    assert!(w.0.lock().unwrap().shutdowns.is_empty(), "Lodestar didn't start it for this launch");
+}
+
+/// Steam is working on a game when its own game ends (another game's setup step, shaders in the
+/// background): not idle; it is asked to quit once that is over, or after two minutes anyway.
+#[test]
+fn steam_busy_with_shaders_or_a_setup_step_is_not_idle() {
+    let foz = "/home/u/.local/share/Steam/steamrt64/../ubuntu12_64/fossilize_replay|--master-process|/s/steamapps/shadercache/440/fozpipelinesv6/steam_pipeline_cache.foz";
+    let setup = "/home/u/.local/share/Steam/steamrt64/reaper|SteamLaunch|AppId=440|Install=1|--|/g/x";
+    for busy in [foz, setup] {
+        let w = Fake::default();
+        started_world(&w);
+        let mut h = steam_hygiene(&w, cfg(true, false));
+        let t0 = Instant::now();
+        h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+        h.handle(Msg::Started(1), t0);
+        game_exits(&w);
+        w.0.lock().unwrap().procs.push(p(80, busy, None));
+        h.handle(Msg::Exited(1), t0);
+        run_until(&mut h, t0, 0, 30);
+        assert!(w.0.lock().unwrap().shutdowns.is_empty(), "busy: {busy}");
+        w.0.lock().unwrap().procs.retain(|p| p.pid != 80);
+        run_until(&mut h, t0, 30, 34);
+        assert!(w.0.lock().unwrap().shutdowns.is_empty(), "quiet for a while first");
+        run_until(&mut h, t0, 35, 40);
+        assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "{busy}");
+    }
+    // Busy all along: asked to quit after the longest wait anyway.
+    let w = Fake::default();
+    started_world(&w);
+    let mut h = steam_hygiene(&w, cfg(true, false));
+    let t0 = Instant::now();
+    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+    h.handle(Msg::Started(1), t0);
+    game_exits(&w);
+    w.0.lock().unwrap().procs.push(p(80, foz, None));
+    h.handle(Msg::Exited(1), t0);
+    run_until(&mut h, t0, 0, 120);
+    assert!(w.0.lock().unwrap().shutdowns.is_empty());
+    run_until(&mut h, t0, 121, 125);
+    assert_eq!(w.0.lock().unwrap().shutdowns, vec![false]);
 }
 
 #[test]
