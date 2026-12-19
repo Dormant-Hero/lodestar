@@ -112,8 +112,9 @@ pub struct ThemeInfo {
     /// None = built-in.
     pub dir: Option<PathBuf>,
     /// What Lodestar keeps per theme is keyed by this (identities.rs): the player's choices
-    /// for it (`ControllerConfig::theme_choices`). The stored theme choice is still a folder
-    /// key, not an identity, because a folder key is itself a valid id (see `load_checked`).
+    /// for it (`ControllerConfig::theme_choices`). The stored theme choice keeps it beside the
+    /// folder key, so the theme is still found after its folder is renamed; the key decides
+    /// when both name a theme, because a folder key is itself a valid id (`find_selected`).
     pub identity: String,
     /// Lodestar's importer made the folder (its options can be rebuilt).
     pub imported: bool,
@@ -241,6 +242,14 @@ impl ThemeManager {
             .find(|i| i.key == key)
             .or_else(|| self.infos.iter().find(|i| i.key.eq_ignore_ascii_case(key)))
             .or_else(|| self.infos.iter().find(|i| i.meta.name.trim().eq_ignore_ascii_case(key)))
+    }
+
+    /// The installed theme a saved choice names: the one its key names, as `find` finds it,
+    /// else the one holding the identity saved with it (`id`: its folder was renamed). A key
+    /// that names a theme wins over an id that names another, as an older Lodestar, which
+    /// reads only the key, shows that theme too.
+    pub fn find_selected(&self, key: &str, id: &str) -> Option<&ThemeInfo> {
+        self.find(key).or_else(|| self.infos.iter().find(|i| !id.is_empty() && i.identity == id))
     }
 
     /// Listed theme `key` couldn't be loaded the last time it was tried.

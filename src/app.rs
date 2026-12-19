@@ -309,13 +309,15 @@ impl AppState {
     pub(crate) fn new(
         ctx: &egui::Context,
         paths: Paths,
-        config: Config,
+        mut config: Config,
         db: Db,
         mode: Mode,
         autostart: crate::autostart_app::AutostartState,
     ) -> (AppState, Option<String>) {
         crate::ui::desktop::zoom::set_up(ctx, config.ui_scale);
         let themes = ThemeManager::new(paths.themes_dir());
+        themes::resolve_saved(&themes, &mut config.desktop_theme, &mut config.desktop_theme_id);
+        themes::resolve_saved(&themes, &mut config.controller.theme, &mut config.controller.theme_id);
         let (desktop_theme, desktop_problem) =
             themes.load_with_scheme(&config.desktop_theme, config.desktop_color_scheme.as_deref());
         let (controller_theme, controller_problem) =
@@ -1355,15 +1357,29 @@ pub(crate) fn time_to_beat_settled(only: Option<crate::metadata::OnlySource>, ha
 impl AppState {
     /// A full state on a temporary root (no window, no scan). Spawns the usual worker threads.
     pub(crate) fn for_test(root: &std::path::Path) -> AppState {
-        let paths = Paths {
+        let mut config = Config::default();
+        config.metadata.steam_store = false;
+        config.metadata.steamgriddb_key = None;
+        AppState::for_test_with(root, config)
+    }
+
+    /// `for_test` starting from the settings saved in `root`, as the app starts.
+    pub(crate) fn for_test_from_saved(root: &std::path::Path) -> AppState {
+        let config = Config::load(&AppState::test_paths(root));
+        AppState::for_test_with(root, config)
+    }
+
+    fn test_paths(root: &std::path::Path) -> Paths {
+        Paths {
             home: root.join("home"),
             config_dir: root.join("config"),
             data_dir: root.join("data"),
             cache_dir: root.join("cache"),
-        };
-        let mut config = Config::default();
-        config.metadata.steam_store = false;
-        config.metadata.steamgriddb_key = None;
+        }
+    }
+
+    fn for_test_with(root: &std::path::Path, config: Config) -> AppState {
+        let paths = AppState::test_paths(root);
         let db = Db::open(&paths.db_file()).unwrap();
         let autostart = crate::autostart_app::AutostartState::new(root.join("autostart"), false);
         let (mut st, _) = AppState::new(&egui::Context::default(), paths, config, db, Mode::Desktop, autostart);

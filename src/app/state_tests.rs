@@ -745,3 +745,80 @@ fn a_reload_during_a_switch_never_undoes_it() {
     st.settle_theme_loads();
     assert_eq!(st.desktop_theme.file.theme.name, "A2");
 }
+
+/// Settings saved by a Lodestar from before the saved themes had identities, beside a theme
+/// folder "mine" and a theme folder "night" claiming the id "maker.night".
+fn saved_before_identities(dir: &std::path::Path, desktop: &str, controller: &str) -> std::path::PathBuf {
+    let st = AppState::for_test(dir);
+    let themes = st.themes.themes_dir().to_path_buf();
+    crate::test_support::write_file(&themes.join("mine/theme.toml"), "[theme]\nname = \"Mine\"\n");
+    crate::test_support::write_file(
+        &themes.join("night/theme.toml"),
+        "[theme]\nname = \"Night Shelf\"\nid = \"maker.night\"\n",
+    );
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        format!("desktop_theme = \"{desktop}\"\n\n[controller]\ntheme = \"{controller}\"\n"),
+    );
+    file
+}
+
+/// Settings from before: each mode shows the theme its key names, and learns that theme's
+/// identity in memory, with nothing written at start.
+#[test]
+fn settings_from_before_show_their_themes_and_learn_their_identities_without_a_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = saved_before_identities(dir.path(), "mine", "shelf");
+    let before = std::fs::read(&file).unwrap();
+    let st = AppState::for_test_from_saved(dir.path());
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("mine", "Shelf"));
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.desktop_theme_id.as_str()), ("mine", "dir.mine"));
+    assert_eq!(
+        (st.config.controller.theme.as_str(), st.config.controller.theme_id.as_str()),
+        ("shelf", "lodestar.shelf")
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing is written at start");
+}
+
+/// A choice saved with its theme's identity finds the theme after its folder is renamed, and
+/// takes the folder's new key, in memory until the next save.
+#[test]
+fn a_chosen_theme_with_an_id_is_found_after_its_folder_is_renamed() {
+    let dir = tempfile::tempdir().unwrap();
+    saved_before_identities(dir.path(), "Lodestar", "Lodestar");
+    let mut st = AppState::for_test_from_saved(dir.path());
+    st.use_theme(Part::Desktop, "night");
+    st.use_theme(Part::Controller, "night");
+    let saved = crate::config::Config::load(&st.paths);
+    assert_eq!((saved.desktop_theme.as_str(), saved.desktop_theme_id.as_str()), ("night", "maker.night"));
+    assert_eq!((saved.controller.theme.as_str(), saved.controller.theme_id.as_str()), ("night", "maker.night"));
+    let text = std::fs::read_to_string(st.paths.config_file()).unwrap();
+    assert!(text.contains("desktop_theme = \"night\"\n"), "the key is still saved: {text}");
+    drop(st);
+
+    let themes = dir.path().join("data/themes");
+    std::fs::rename(themes.join("night"), themes.join("night-2")).unwrap();
+    let file = dir.path().join("config/config.toml");
+    let before = std::fs::read(&file).unwrap();
+    let st = AppState::for_test_from_saved(dir.path());
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("night-2", "night-2"));
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("night-2", "night-2"));
+    assert_eq!(st.theme_key(Part::Desktop), "night-2");
+    assert_eq!(st.controller_identity(), Some("maker.night"), "its choices stay with it");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing is written at start");
+}
+
+/// A key and an identity that name two themes (a hand edit): the key wins, as an older
+/// Lodestar, which reads only the key, shows that theme too.
+#[test]
+fn a_saved_key_wins_over_an_identity_that_names_another_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = saved_before_identities(dir.path(), "mine", "Lodestar");
+    std::fs::write(&file, "desktop_theme = \"mine\"\ndesktop_theme_id = \"maker.night\"\n").unwrap();
+    let st = AppState::for_test_from_saved(dir.path());
+    assert_eq!(st.desktop_theme.key, "mine");
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.desktop_theme_id.as_str()), ("mine", "dir.mine"));
+    assert_eq!(st.theme_key(Part::Desktop), "mine");
+    assert!(st.uses_theme("mine") && !st.uses_theme("night"));
+}

@@ -154,13 +154,10 @@ impl AppState {
         if self.theme_loads.switching_to(part).is_some() {
             return self.switch_again(part);
         }
-        let saved = match part {
-            Part::Desktop => &self.config.desktop_theme,
-            Part::Controller => &self.config.controller.theme,
-        };
+        let (saved, id) = self.saved(part);
         let asked = builtin::current_key(saved.trim()).to_string();
         let listed = if asked.is_empty() { builtin::SOURCES[0].0 } else { &asked };
-        match self.themes.find(listed).cloned() {
+        match self.themes.find_selected(listed, id).cloned() {
             Some(info) => self.load_theme(part, info, &asked, After::Show),
             None => {
                 self.cancel_theme_load(part);
@@ -311,14 +308,25 @@ impl AppState {
         }
     }
 
-    /// Show `theme` in `part`'s mode and save it as that mode's choice.
+    /// Show `theme` in `part`'s mode and save it as that mode's choice, its key and its
+    /// identity.
     fn show_theme(&mut self, part: Part, theme: Arc<Theme>) {
+        let key = theme.key.clone();
+        let id = self.themes.list().iter().find(|i| i.key == key).map(|i| i.identity.clone()).unwrap_or_default();
         match part {
-            Part::Desktop => self.config.desktop_theme = theme.key.clone(),
-            Part::Controller => self.config.controller.theme = theme.key.clone(),
+            Part::Desktop => (self.config.desktop_theme, self.config.desktop_theme_id) = (key, id),
+            Part::Controller => (self.config.controller.theme, self.config.controller.theme_id) = (key, id),
         }
         self.draw_theme(part, theme);
         self.save_config();
+    }
+
+    /// `part`'s saved choice: the theme's key and the identity saved with it.
+    fn saved(&self, part: Part) -> (&str, &str) {
+        match part {
+            Part::Desktop => (&self.config.desktop_theme, &self.config.desktop_theme_id),
+            Part::Controller => (&self.config.controller.theme, &self.config.controller.theme_id),
+        }
     }
 
     /// Draw `part`'s mode with `theme`, leaving the saved choice as it is.
@@ -360,11 +368,8 @@ impl AppState {
     /// The listed theme `part`'s mode is set to, also when it fails to load (None: the saved
     /// choice names no installed theme). Removing, deleting and reloading a theme go by this.
     fn set_to(&self, part: Part) -> Option<&str> {
-        let saved = match part {
-            Part::Desktop => &self.config.desktop_theme,
-            Part::Controller => &self.config.controller.theme,
-        };
-        self.themes.find(saved).map(|i| i.key.as_str())
+        let (saved, id) = self.saved(part);
+        self.themes.find_selected(saved, id).map(|i| i.key.as_str())
     }
 
     /// Whether either mode is set to theme `key`.
@@ -432,6 +437,19 @@ impl AppState {
             }
         }
     }
+}
+
+/// Point a saved choice (a theme's `key` and the identity `id` saved with it) at the installed
+/// theme it names (`ThemeManager::find_selected`), in memory: `id` becomes that theme's
+/// identity, and `key` its folder's key when only the identity names it (the folder was
+/// renamed). A choice that names no theme is left as it is. Nothing is written here:
+/// config.toml has it from the next save on.
+pub(crate) fn resolve_saved(themes: &ThemeManager, key: &mut String, id: &mut String) {
+    let Some(info) = themes.find_selected(key, id) else { return };
+    if themes.find(key).is_none() {
+        *key = info.key.clone();
+    }
+    *id = info.identity.clone();
 }
 
 /// A theme worker thread whose loads wait until the test lets each one go, so a test sees what
