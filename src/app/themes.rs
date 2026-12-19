@@ -1,7 +1,47 @@
 //! Choosing and showing themes: the theme each mode uses, its colour scheme, and loading it
 //! again when its files change.
+//!
+//! A user theme is read and parsed on the theme worker (`theme::worker`): the theme drawn and
+//! the saved choice stay as they are until it lands, then `poll_theme_loads` shows it in one
+//! step. A built-in theme needs no reading and is shown at once.
 
 use super::*;
+use crate::theme::worker::{Landed, Worker};
+use crate::theme::{ThemeInfo, builtin, load_info};
+
+/// The theme loads in flight, and what each mode does with its own when it lands.
+pub(crate) struct ThemeLoads {
+    worker: Worker,
+    desktop: Option<Pending>,
+    controller: Option<Pending>,
+}
+
+/// A load asked for one mode.
+struct Pending {
+    /// The theme as it was asked for (the saved choice), which messages name.
+    asked: String,
+    after: After,
+}
+
+/// What a mode does with its theme once it is loaded.
+enum After {
+    /// Show it and save it as the choice; when it can't be loaded, draw Lodestar's own theme in
+    /// its place and keep the choice (`reshow_theme`).
+    Show,
+}
+
+impl ThemeLoads {
+    pub(crate) fn new(worker: Worker) -> ThemeLoads {
+        ThemeLoads { worker, desktop: None, controller: None }
+    }
+
+    fn slot(&mut self, part: Part) -> &mut Option<Pending> {
+        match part {
+            Part::Desktop => &mut self.desktop,
+            Part::Controller => &mut self.controller,
+        }
+    }
+}
 
 impl AppState {
     /// The controller theme `key` with the colour scheme the user picked for it.
@@ -19,6 +59,7 @@ impl AppState {
         };
         match self.themes.try_load_with_scheme(key, scheme) {
             Ok(theme) => {
+                self.cancel_theme_load(part);
                 self.show_theme(part, theme);
                 true
             }
@@ -43,15 +84,74 @@ impl AppState {
     /// in its place, as at start, and the choice stays saved: a change to something else never
     /// swaps a broken theme for Lodestar.
     pub fn reshow_theme(&mut self, part: Part) {
-        let (saved, scheme) = match part {
-            Part::Desktop => (&self.config.desktop_theme, self.config.desktop_color_scheme.as_deref()),
-            Part::Controller => (&self.config.controller.theme, self.config.controller.color_scheme.as_deref()),
+        let saved = match part {
+            Part::Desktop => &self.config.desktop_theme,
+            Part::Controller => &self.config.controller.theme,
         };
-        let (theme, problem) = self.themes.load_with_scheme(saved, scheme);
-        match problem {
-            None => self.show_theme(part, theme),
-            Some(p) => {
-                self.notify_error(p);
+        let asked = builtin::current_key(saved.trim()).to_string();
+        let listed = if asked.is_empty() { builtin::SOURCES[0].0 } else { &asked };
+        match self.themes.find(listed).cloned() {
+            Some(info) => self.load_theme(part, info, &asked, After::Show),
+            None => {
+                self.cancel_theme_load(part);
+                let pending = Pending { after: After::Show, asked: asked.clone() };
+                self.land(part, pending, Err(format!("Theme “{asked}” not found")));
+            }
+        }
+    }
+
+    /// The colour scheme picked for `part`'s mode.
+    fn scheme(&self, part: Part) -> Option<&str> {
+        match part {
+            Part::Desktop => self.config.desktop_color_scheme.as_deref(),
+            Part::Controller => self.config.controller.color_scheme.as_deref(),
+        }
+    }
+
+    /// Load listed theme `info` (asked for as `asked`) for `part`'s mode, in place of any load
+    /// asked for it before, and then do `after` with it: a built-in at once, a user theme
+    /// when the worker has read it.
+    fn load_theme(&mut self, part: Part, info: ThemeInfo, asked: &str, after: After) {
+        let pending = Pending { asked: asked.to_string(), after };
+        if info.dir.is_none() {
+            self.cancel_theme_load(part);
+            let theme = load_info(&info, self.scheme(part));
+            return self.land(part, pending, theme);
+        }
+        let scheme = self.scheme(part).map(str::to_string);
+        *self.theme_loads.slot(part) = Some(pending);
+        self.theme_loads.worker.load(part, info, scheme);
+        self.poll_theme_loads();
+    }
+
+    /// Forget the load asked for `part`'s mode; it is dropped when it lands.
+    fn cancel_theme_load(&mut self, part: Part) {
+        *self.theme_loads.slot(part) = None;
+        self.theme_loads.worker.cancel_load(part);
+    }
+
+    /// Show the themes that finished loading (every frame).
+    pub(crate) fn poll_theme_loads(&mut self) {
+        for Landed::Load { part, key, result } in self.theme_loads.worker.take_landed() {
+            let Some(pending) = self.theme_loads.slot(part).take() else { continue };
+            self.themes.note_load(&key, result.is_ok());
+            let result = result.map_err(|_| format!("Theme “{}” couldn't be loaded", pending.asked));
+            self.land(part, pending, result);
+        }
+    }
+
+    /// A theme is being loaded, or waits to be shown.
+    pub(crate) fn theme_loads_pending(&self) -> bool {
+        self.theme_loads.worker.pending()
+    }
+
+    /// Do what `pending` asked with `part`'s loaded theme, or with why it couldn't be loaded.
+    fn land(&mut self, part: Part, pending: Pending, theme: Result<Arc<Theme>, String>) {
+        match (pending.after, theme) {
+            (After::Show, Ok(theme)) => self.show_theme(part, theme),
+            (After::Show, Err(problem)) => {
+                let theme = crate::theme::default_theme(self.scheme(part));
+                self.notify_error(format!("{problem}, using {}", theme.key));
                 self.draw_theme(part, theme);
                 self.save_config();
             }
@@ -138,5 +238,70 @@ impl AppState {
                 self.reshow_theme(part);
             }
         }
+    }
+}
+
+/// A theme worker thread whose loads wait until the test lets each one go, so a test sees what
+/// is drawn meanwhile.
+#[cfg(test)]
+pub(crate) struct HeldLoads {
+    started: crossbeam_channel::Receiver<String>,
+    go: crossbeam_channel::Sender<()>,
+    /// Times the worker asked for a frame.
+    pub(crate) woken: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// Long enough that only a fault reaches it.
+#[cfg(test)]
+pub(crate) const BACKSTOP: Duration = Duration::from_secs(10);
+
+#[cfg(test)]
+impl HeldLoads {
+    /// The key of the next load the worker starts.
+    pub(crate) fn started(&self) -> String {
+        self.started.recv_timeout(BACKSTOP).expect("a theme load started")
+    }
+
+    /// Let one load finish.
+    pub(crate) fn release(&self) {
+        self.go.send(()).unwrap();
+    }
+
+    pub(crate) fn woken(&self) -> usize {
+        self.woken.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(test)]
+impl AppState {
+    /// Load themes on a worker thread through `loader`. The count of the frames it asked for.
+    pub(crate) fn load_themes_with(
+        &mut self,
+        loader: crate::theme::worker::Loader,
+    ) -> Arc<std::sync::atomic::AtomicUsize> {
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = woken.clone();
+        let waker = Box::new(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        self.theme_loads = ThemeLoads::new(Worker::thread(loader, waker));
+        woken
+    }
+
+    /// Load themes on a worker thread that holds each load until `HeldLoads::release`.
+    pub(crate) fn hold_theme_loads(&mut self) -> HeldLoads {
+        let (started_tx, started) = crossbeam_channel::unbounded();
+        let (go, go_rx) = crossbeam_channel::unbounded::<()>();
+        let woken = self.load_themes_with(Box::new(move |info, scheme| {
+            let _ = started_tx.send(info.key.clone());
+            go_rx.recv_timeout(BACKSTOP).map_err(|_| "held past the backstop".to_string())?;
+            load_info(info, scheme)
+        }));
+        HeldLoads { started, go, woken }
+    }
+
+    /// Wait until every theme load landed and was shown.
+    pub(crate) fn settle_theme_loads(&mut self) {
+        assert!(self.poll_until(BACKSTOP, |st| !st.theme_loads_pending()), "the theme loads landed");
     }
 }

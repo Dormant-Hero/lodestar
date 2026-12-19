@@ -15,6 +15,7 @@ pub mod parts;
 pub mod paths;
 pub mod playnite;
 pub mod render;
+pub mod worker;
 
 pub use model::*;
 
@@ -282,12 +283,13 @@ impl ThemeManager {
             Ok(theme) => return (theme, None),
             Err(problem) => problem,
         };
-        let (k, file) = builtin::all().into_iter().next().expect("at least one built-in theme");
+        let theme = default_theme(None);
+        let k = &theme.key;
         let problem = problem.filter(|_| !k.eq_ignore_ascii_case(key)).map(|p| format!("{p}, using {k}"));
         if let Some(p) = &problem {
             log::warn!("{p}");
         }
-        (Arc::new(Theme::new(k, file, None)), problem)
+        (theme, problem)
     }
 
     /// Listed theme `key` with colour scheme `scheme` applied (when it has it), or why it
@@ -314,6 +316,13 @@ impl ThemeManager {
         }
         Err(problem)
     }
+}
+
+/// Lodestar's default built-in theme with colour scheme `scheme` (when it has it), drawn in
+/// place of a theme that can't be loaded.
+pub fn default_theme(scheme: Option<&str>) -> Arc<Theme> {
+    let (k, file) = builtin::all().into_iter().next().expect("at least one built-in theme");
+    with_scheme(Arc::new(Theme::new(k, file, None)), scheme)
 }
 
 /// Listed theme `info` with colour scheme `scheme` applied (when it has it): a user theme's

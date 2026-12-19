@@ -192,6 +192,8 @@ pub struct AppState {
     pub fonts: FontRegistry,
     pub desktop_theme: Arc<Theme>,
     pub controller_theme: Arc<Theme>,
+    /// User themes being loaded off the UI thread (app/themes.rs).
+    pub(crate) theme_loads: themes::ThemeLoads,
     pub mode: Mode,
     pub scan: ScanStatus,
     pub toasts: Vec<Toast>,
@@ -324,6 +326,11 @@ impl AppState {
             desktop_problem.or(controller_problem)
         };
         let (bg_tx, bg_rx) = unbounded();
+        let repaint = ctx.clone();
+        let theme_loads = themes::ThemeLoads::new(crate::theme::worker::Worker::thread(
+            Box::new(crate::theme::load_info),
+            Box::new(move || repaint.request_repaint()),
+        ));
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
         let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
@@ -365,6 +372,7 @@ impl AppState {
             themes,
             desktop_theme,
             controller_theme,
+            theme_loads,
             mode,
             scan: ScanStatus::default(),
             toasts: vec![],
@@ -918,6 +926,7 @@ impl AppState {
         if crate::theme::identities::take_away_notice(self.themes.themes_dir()) {
             self.notify_long(crate::theme::identities::AWAY_NOTICE);
         }
+        self.poll_theme_loads();
         self.achievements.poll();
         self.sync_achievement_counts();
         self.poll_art();
@@ -1358,6 +1367,11 @@ impl AppState {
         let db = Db::open(&paths.db_file()).unwrap();
         let autostart = crate::autostart_app::AutostartState::new(root.join("autostart"), false);
         let (mut st, _) = AppState::new(&egui::Context::default(), paths, config, db, Mode::Desktop, autostart);
+        // Theme loads finish before the call that asks for them returns.
+        st.theme_loads = themes::ThemeLoads::new(crate::theme::worker::Worker::inline(
+            Box::new(crate::theme::load_info),
+            Box::new(|| {}),
+        ));
         st.force_windowed = true;
         st.no_minimize = true;
         let games = st.db.load_all().unwrap();

@@ -480,3 +480,117 @@ fn a_changed_theme_saved_in_other_case_loads_again() {
     st.reload_theme("Top Bar");
     assert!(!Arc::ptr_eq(&controller, &st.controller_theme), "controller mode loads Top Bar again");
 }
+
+/// A user theme "mine" with a "dark" colour scheme, saved as both modes' choice and drawn.
+fn mine_in_use(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    crate::test_support::write_file(
+        &st.themes.themes_dir().join("mine/theme.toml"),
+        "[theme]\nname = \"Mine\"\n[palette]\naccent = \"#123456\"\n\
+         [color_schemes.dark]\npalette = { accent = \"#654321\" }\n",
+    );
+    st.themes.refresh();
+    st.use_theme(Part::Desktop, "mine");
+    st.use_theme(Part::Controller, "mine");
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
+    st
+}
+
+/// Picking a colour scheme and reloading a changed theme read it on the theme worker: the
+/// theme drawn stays until the new one is ready, then it shows in one step, with one frame
+/// asked for per theme loaded.
+#[test]
+fn a_colour_scheme_or_a_reload_reads_the_theme_off_the_ui_thread() {
+    use crate::theme::full_loads_here;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    let held = st.hold_theme_loads();
+    let read_here = full_loads_here();
+    let (desktop, controller) = (st.desktop_theme.clone(), st.controller_theme.clone());
+
+    st.set_color_scheme(Part::Desktop, Some("dark".into()));
+    assert_eq!(held.started(), "mine");
+    st.poll_background();
+    assert!(Arc::ptr_eq(&st.desktop_theme, &desktop), "the old theme is drawn while the new one loads");
+    assert_eq!(st.config.desktop_color_scheme.as_deref(), Some("dark"));
+    assert!(st.theme_loads_pending());
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.file.palette.accent.to_hex(), "#654321");
+    assert_eq!(held.woken(), 1);
+
+    std::fs::write(
+        st.themes.themes_dir().join("mine/theme.toml"),
+        "[theme]\nname = \"Mine\"\n[palette]\naccent = \"#abcdef\"\n",
+    )
+    .unwrap();
+    st.reload_theme("mine");
+    // One load at a time: the desktop's, then controller mode's.
+    assert_eq!(held.started(), "mine");
+    held.release();
+    assert_eq!(held.started(), "mine");
+    st.poll_background();
+    assert!(Arc::ptr_eq(&st.controller_theme, &controller));
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.file.palette.accent.to_hex(), "#abcdef");
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#abcdef");
+    assert_eq!(held.woken(), 3);
+    assert_eq!(full_loads_here(), read_here, "nothing was read on the UI thread");
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
+}
+
+/// A theme folder deleted while its reload waits: Lodestar's own theme is drawn in its place,
+/// the player is told, and the choice stays saved.
+#[test]
+fn a_theme_deleted_while_it_reloads_is_drawn_as_lodestar_and_stays_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    let held = st.hold_theme_loads();
+    st.reload_theme("mine");
+    held.started();
+    std::fs::remove_dir_all(st.themes.themes_dir().join("mine")).unwrap();
+    held.release();
+    held.started();
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("Lodestar", "Lodestar"));
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
+    let saved = crate::config::Config::load(&st.paths);
+    assert_eq!((saved.desktop_theme.as_str(), saved.controller.theme.as_str()), ("mine", "mine"));
+    assert!(st.toasts.iter().any(|t| t.text == "Theme “mine” couldn't be loaded, using Lodestar"));
+}
+
+/// A loader that panics ends like a theme that can't be read, never in a load that waits for
+/// ever.
+#[test]
+fn a_theme_load_that_panics_ends_with_lodestar_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    st.load_themes_with(Box::new(|_, _| panic!("a broken loader")));
+    st.reload_theme("mine");
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.key, "Lodestar");
+    assert_eq!(st.config.desktop_theme, "mine");
+    assert!(st.toasts.iter().any(|t| t.text.contains("couldn't be loaded")));
+}
+
+/// A built-in theme is shown at once, and a load of a user theme asked for that mode before
+/// is dropped when it lands.
+#[test]
+fn a_built_in_theme_shows_at_once_and_drops_an_older_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    let held = st.hold_theme_loads();
+    st.reload_theme("mine");
+    assert_eq!(held.started(), "mine", "the desktop's");
+    st.use_theme(Part::Desktop, "Meridian");
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("Meridian", "Meridian"));
+    st.set_color_scheme(Part::Controller, None);
+    held.release();
+    assert_eq!(held.started(), "mine", "controller mode's newer load");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("Meridian", "Meridian"));
+    assert_eq!(st.controller_theme.key, "mine");
+}
