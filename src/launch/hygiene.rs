@@ -475,8 +475,13 @@ impl<S: Sys> Hygiene<S> {
                 if l.started && close {
                     self.jobs.push((now + self.close_delay, Job::Close(l)));
                 } else if close && l.info.client == Client::Steam {
-                    log::info!("game {id} never started: Steam stays open (a new launch uses it)");
-                    self.jobs.push((now + self.steam_timing.retry, Job::Parked(l)));
+                    if let Some(other) = self.launches.values_mut().find(|o| o.shares_client(&l)) {
+                        // Another Steam game runs: Steam closes after it.
+                        other.take_over(l);
+                    } else {
+                        log::info!("game {id} never started: Steam stays open (a new launch uses it)");
+                        self.jobs.push((now + self.steam_timing.retry, Job::Parked(l)));
+                    }
                 }
             }
         }

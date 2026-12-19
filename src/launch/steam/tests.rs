@@ -604,6 +604,24 @@ fn a_retry_soon_after_a_launch_that_never_started_closes_steam_after_its_game() 
     h.handle(Msg::Exited(2), at(400));
     run_until(&mut h, t0, 400, 600);
     assert!(w.0.lock().unwrap().shutdowns.is_empty(), "Lodestar didn't start it for this launch");
+
+    // Another Steam game runs while the launch that started Steam never starts: Steam closes
+    // after that game.
+    let w = Fake::default();
+    started_world(&w);
+    game_exits(&w); // the first launch's game never ran; the second's runs
+    w.0.lock().unwrap().procs.push(p(61, REAPER, Some("t2")));
+    let mut h = steam_hygiene(&w, cfg(true, false));
+    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+    h.handle(Msg::Launch(steam_launch(2, "t2")), at(5));
+    h.handle(Msg::Started(2), at(10));
+    h.handle(Msg::Exited(1), at(60));
+    run_until(&mut h, t0, 60, 100);
+    assert!(w.0.lock().unwrap().shutdowns.is_empty(), "its game still runs");
+    w.0.lock().unwrap().procs.retain(|p| p.pid != 61);
+    h.handle(Msg::Exited(2), at(200));
+    run_until(&mut h, t0, 200, 240);
+    assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "closed after the other game");
 }
 
 /// Steam is working on a game when its own game ends (another game's setup step, shaders in the
