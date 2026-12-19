@@ -93,7 +93,7 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
     let working = relative(get("working_dir"), directory.as_deref(), home);
     let mut folders: Vec<PathBuf> = vec![];
     let mut add = |p: Option<PathBuf>| {
-        if let Some(p) = p.filter(|p| p.is_absolute() && p.parent().is_some() && *p != home && p.is_dir())
+        if let Some(p) = p.filter(|p| p.is_absolute() && !too_broad(p, home) && p.is_dir())
             && !folders.contains(&p)
         {
             folders.push(p);
@@ -108,11 +108,27 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
     while let Some(d) =
         up.filter(|d| d.file_name().is_some_and(|n| BIN_DIRS.contains(&n.to_string_lossy().to_lowercase().as_str())))
     {
-        up = d.parent().map(Path::to_path_buf);
+        up = d.parent().map(Path::to_path_buf).filter(|p| !too_broad(p, home));
         add(up.clone());
     }
     let prefix_games = prefix.as_ref().map_or(0, |p| prefix_users(inst, &conn, home, p));
     Some(Game { prefix, folders, prefix_games, service })
+}
+
+/// A folder that holds more than one game: the system's (`/usr/bin`, `/opt` …), home or one
+/// above it, a hidden one in home (`~/.local`), or home's own folders for programs or files
+/// (`~/bin`, `~/Games`, `~/Downloads` …). A native game started from `/usr/bin` has no folder.
+fn too_broad(p: &Path, home: &Path) -> bool {
+    const SYSTEM: &[&str] =
+        &["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/var", "/proc", "/sys", "/dev", "/boot"];
+    const HOME_DIRS: &[&str] = &["bin", "games", "desktop", "downloads", "documents", "applications", "appimages"];
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    home.starts_with(p)
+        || p.components().count() <= 2
+        || SYSTEM.iter().any(|s| p.starts_with(s))
+        || (p.starts_with("/run") && !p.starts_with("/run/media"))
+        || p.starts_with(home.join(".local/bin"))
+        || (p.parent() == Some(home) && (name(p).starts_with('.') || HOME_DIRS.contains(&name(p).as_str())))
 }
 
 /// Lutris runs the game with Wine (its `runner`; not known: taken as Wine).
@@ -442,6 +458,23 @@ mod tests {
         assert_eq!((g.folders, g.prefix_games), (vec![diablo.clone()], 2));
         assert_eq!(game(&inst, &home, "4"), None);
         assert_eq!(game(&inst, &home, "x"), None);
+    }
+
+    /// A native game started from a folder of the system's or of home's own has no game folder.
+    #[test]
+    fn system_and_home_folders_are_no_games_folder() {
+        let home = Path::new("/home/u");
+        for p in ["/", "/usr", "/usr/bin", "/usr/local/bin", "/usr/games", "/opt", "/mnt", "/run/user/1000", "/home"] {
+            assert!(too_broad(Path::new(p), home), "{p}");
+        }
+        for p in
+            ["/home/u", "/home/u/.local", "/home/u/.local/bin/x", "/home/u/bin", "/home/u/Games", "/home/u/Downloads"]
+        {
+            assert!(too_broad(Path::new(p), home), "{p}");
+        }
+        for p in ["/opt/madeup", "/mnt/games", "/run/media/u/Drive/Game", "/home/u/Games/Madeup", "/home/u/Madeup"] {
+            assert!(!too_broad(Path::new(p), home), "{p}");
+        }
     }
 
     /// A game file with no prefix runs in the prefix its .exe is in, else in `~/.wine` (Lutris's
