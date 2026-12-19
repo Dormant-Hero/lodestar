@@ -368,6 +368,8 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out.prefix_own = out.prefix.as_deref().is_some_and(|p| own_prefix(g, env, p));
     out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
+    // The files the list calls settings, not saves (for Steam Cloud below).
+    let mut settings = walk::Found::default();
     // 1. The list's paths.
     if let Some((entry, how)) = manifest.and_then(|m| m.find_how(g.steam_appid, g.gog_id, &names)) {
         out.known = true;
@@ -381,6 +383,16 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         out.patterns = pats.len();
         for p in &pats {
             walk::walk(p, &broad, &mut out.found);
+        }
+        if g.steam_appid.is_some() {
+            let only = |f: &&super::manifest::FileEntry| !f.tags.is_empty() && !f.tags.iter().any(|t| t == "save");
+            let config =
+                super::manifest::Entry { files: entry.files.iter().filter(only).cloned().collect(), ..entry.clone() };
+            if !config.files.is_empty() {
+                for p in &patterns(&config, g, env, out.prefix.as_deref()).0 {
+                    walk::walk(p, &broad, &mut settings);
+                }
+            }
         }
     }
     // The folders the game's launcher keeps its saves in.
@@ -414,9 +426,15 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // Steam Cloud keeps the files in its folder, and in a folder Steam Auto-Cloud keeps (it puts a
     // `steam_autocloud.vdf` there, also beside saves the list names one by one). Only the save
     // folder and the folders in it are looked at: one above may be a publisher's, other games'.
-    // A Steam game counts as kept there only when every file found is: the list's word alone
-    // isn't enough (Terraria keeps a character in Steam Cloud only when the player asks).
+    // A Steam game counts as kept there only when every save file found is (the files the list
+    // calls settings aside, unless there are only those): the list's word alone isn't enough
+    // (Terraria keeps a character in Steam Cloud only when the player asks).
     if g.steam_appid.is_some() && syncs(g, env) && out.found.file_count() > 0 {
+        let setting = |r: &Path, f: &Path| {
+            let file = r.join(f);
+            settings.roots.iter().any(|(sr, fs)| file.strip_prefix(sr).is_ok_and(|rel| fs.contains(rel)))
+        };
+        let saves_only = out.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| !setting(r, f)));
         let vdf_in =
             |d: &Path| !shared_folder(env, d) && walk::kind_of(&d.join("steam_autocloud.vdf")) == walk::Kind::File;
         let synced = |r: &Path, f: &Path| {
@@ -424,7 +442,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             remotes.iter().any(|d| file.starts_with(d))
                 || file.ancestors().skip(1).take_while(|a| a.starts_with(r)).any(vdf_in)
         };
-        if out.found.roots.iter().all(|(r, fs)| fs.iter().all(|f| synced(r, f))) {
+        if out.found.roots.iter().all(|(r, fs)| fs.iter().all(|f| synced(r, f) || (saves_only && setting(r, f)))) {
             out.cloud = Some("steam");
         } else if out.cloud == Some("steam") {
             out.cloud_unsynced = out.cloud.take();
@@ -1384,6 +1402,49 @@ mod tests {
         assert_eq!(l.prefix.as_deref(), Some(pfx.as_path()));
         assert!(l.found.roots[&saves].contains(Path::new("slot1.sav")), "{:?}", l.found.roots);
         assert_eq!(l.found.roots.len(), 2);
+    }
+
+    /// Steam Cloud is judged on the save files: a settings folder the list names beside them
+    /// (Cyberpunk 2077's) doesn't make a game Steam keeps the saves of a game to back up; local
+    /// saves Steam doesn't keep (Terraria's) do.
+    #[test]
+    fn steam_cloud_is_judged_on_the_save_files() {
+        let h = home();
+        let user = h.lib.join("steamapps/compatdata/4242/pfx/drive_c/users/steamuser");
+        let saves = user.join("Saved Games/MadeUp");
+        touch(&saves.join("s1.sav"));
+        touch(&saves.join("steam_autocloud.vdf"));
+        let settings = user.join("AppData/Local/MadeUp");
+        touch(&settings.join("UserSettings.json"));
+        let tagged = |path: &str, tag: &str| FileEntry {
+            path: path.into(),
+            tags: vec![tag.into()],
+            when: vec![When { os: Some("windows".into()), store: None }],
+        };
+        let list =
+            |files: Vec<FileEntry>| Manifest::new(Data { games: vec![Entry { files, ..entry(&[]) }], aliases: vec![] });
+        let m = list(vec![tagged("<home>/Saved Games/MadeUp", "save"), tagged("<winLocalAppData>/MadeUp", "config")]);
+        let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!(l.found.roots.len(), 2);
+        assert_eq!((l.cloud, l.cloud_unsynced), (Some("steam"), None));
+        // Only settings found: judged on them.
+        fs::remove_dir_all(&saves).unwrap();
+        assert_eq!(locate(&g, &h.env, Some(&m)).cloud_unsynced, Some("steam"));
+        // Terraria: its save folder holds its settings file too, and characters Steam doesn't keep.
+        let terraria = user.join("Documents/My Games/MadeUp");
+        touch(&terraria.join("config.json"));
+        touch(&terraria.join("Players/Local Hero.plr"));
+        let m = list(vec![
+            tagged("<winDocuments>/My Games/MadeUp", "save"),
+            tagged("<winDocuments>/My Games/MadeUp/config.json", "config"),
+        ]);
+        assert_eq!(locate(&g, &h.env, Some(&m)).cloud_unsynced, Some("steam"));
+        fs::remove_file(terraria.join("Players/Local Hero.plr")).unwrap();
+        touch(&terraria.join("Players/steam_autocloud.vdf"));
+        touch(&terraria.join("Players/Cloud Hero.plr"));
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!((l.cloud, l.cloud_unsynced), (Some("steam"), None), "{:?}", l.found);
     }
 
     /// Proton links the Windows XP names to today's folders: each save folder is found once, by
