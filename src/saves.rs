@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 
 pub mod archive;
 pub mod find;
+pub mod lutris;
 pub mod manifest;
 pub mod report;
 pub mod restore;

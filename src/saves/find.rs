@@ -35,6 +35,27 @@ pub struct GameInfo {
     /// Folders the game's launcher keeps its saves in, which the list can't know: a Minecraft
     /// instance's worlds ([`launcher_saves`]).
     pub launcher_saves: Vec<PathBuf>,
+    /// Lutris's id for the game: its prefix and folders are in Lutris's files ([`resolved`]).
+    pub lutris_id: Option<String>,
+    /// The game's folders besides [`GameInfo::install_dir`], for the list's `<base>` paths (a
+    /// Lutris game's working folder and the folder of its .exe).
+    pub bases: Vec<PathBuf>,
+    /// How many games of its launcher use its prefix (0: not known).
+    pub prefix_games: usize,
+}
+
+/// `g` with what its launcher's files say filled in: a Lutris game's prefix ([`GameInfo::launch_prefix`])
+/// and folders ([`GameInfo::bases`]), read on the backup thread.
+pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo> {
+    let Some(id) = g.lutris_id.as_deref().filter(|_| g.prefix_games == 0) else {
+        return std::borrow::Cow::Borrowed(g);
+    };
+    let Some(l) = super::lutris::game(&env.lutris, &env.home, id) else { return std::borrow::Cow::Borrowed(g) };
+    let mut out = g.clone();
+    out.launch_prefix = out.launch_prefix.or(l.prefix);
+    out.bases = l.folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
+    out.prefix_games = l.prefix_games.max(1);
+    std::borrow::Cow::Owned(out)
 }
 
 /// Where a game's own launcher keeps its saves: a Minecraft instance (Prism Launcher, MultiMC,
@@ -80,6 +101,9 @@ impl GameInfo {
             off,
             stores: list_stores(g.source),
             launcher_saves: launcher_saves(g.source, g.install_dir.as_deref()),
+            lutris_id: (g.source == Source::Lutris).then(|| g.source_id.clone()),
+            bases: vec![],
+            prefix_games: 0,
         }
     }
 }
@@ -102,6 +126,8 @@ pub struct Env {
     pub user: String,
     /// Never taken as saves: the backup folder, Lodestar's own folders.
     pub never: Vec<PathBuf>,
+    /// Lutris's database and game files (native, Flatpak).
+    pub lutris: Vec<super::lutris::Install>,
 }
 
 impl Env {
@@ -133,11 +159,13 @@ impl Env {
             .collect();
         users.sort();
         users.dedup();
+        let (xdg_data, xdg_config) = (xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"));
         Env {
             steam_users: users,
             home: home.to_path_buf(),
-            xdg_data: xdg("XDG_DATA_HOME", ".local/share"),
-            xdg_config: xdg("XDG_CONFIG_HOME", ".config"),
+            lutris: super::lutris::installs(home, &xdg_data, &xdg_config),
+            xdg_data,
+            xdg_config,
             steam_roots,
             steam_libraries: libs,
             heroic: vec![home.join(".config/heroic"), home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic")],
@@ -173,6 +201,7 @@ pub struct Located {
 
 /// Find the game's saves.
 pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
+    let g = &*resolved(g, env);
     let mut out = Located { prefix: prefix_of(g, env), ..Default::default() };
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
     // 1. The list's paths.
@@ -425,6 +454,13 @@ const GUESS_MAX_BYTES: u64 = 100 * 1024 * 1024;
 /// The game's prefix is its alone: Steam's compat data for its app id, or a Heroic prefix no other
 /// of Heroic's games uses. Its other folders can then be taken as the game's.
 fn own_prefix(g: &GameInfo, env: &Env, prefix: &Path) -> bool {
+    // A Lutris prefix no other game of Lutris's names.
+    if g.lutris_id.is_some()
+        && g.prefix_games == 1
+        && g.launch_prefix.as_deref().is_some_and(|l| prefix == l || prefix == l.join("pfx"))
+    {
+        return true;
+    }
     if let Some(id) = g.steam_appid {
         let compat = Path::new("steamapps/compatdata").join(id.to_string()).join("pfx");
         if prefix.ends_with(&compat) {
@@ -614,6 +650,7 @@ impl Places {
 
 /// Where `g` may keep its saves.
 pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
+    let g = &*resolved(g, env);
     let l = locate(g, env, manifest);
     let mut out = Places::default();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
@@ -656,8 +693,11 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
 /// prefix its install folder is in.
 pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
     let is_prefix = |p: &Path| p.join("drive_c").is_dir();
-    if let Some(p) = g.launch_prefix.as_ref().filter(|p| is_prefix(p)) {
-        return Some(p.clone());
+    // umu and Proton keep Wine's prefix in `pfx`.
+    if let Some(p) =
+        g.launch_prefix.as_ref().and_then(|p| [p.clone(), p.join("pfx")].into_iter().find(|p| is_prefix(p)))
+    {
+        return Some(p);
     }
     if let Some(id) = g.steam_appid {
         for lib in &env.steam_libraries {
@@ -819,7 +859,13 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
         .install_dirs
         .first()
         .cloned()
-        .or_else(|| g.install_dir.as_ref().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().into_owned()))
+        .or_else(|| {
+            g.install_dir
+                .as_ref()
+                .or(g.bases.last())
+                .and_then(|d| d.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+        })
         .unwrap_or_else(|| entry.name.clone());
     let store_id = g.steam_appid.or(g.gog_id).map(|i| i.to_string()).unwrap_or_else(|| "*".into());
     // <root>: the store's folder: Steam's roots (for a Steam game, or one from no store the list
@@ -885,7 +931,13 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
             && (f.when.iter().all(|w| w.store.is_none()) || f.when.iter().any(|w| w.store.as_deref() == Some("steam")));
         match head.as_str() {
             "<base>" | "<root>" if !store => {}
-            "<base>" => add(g.install_dir.iter().cloned().collect(), &rest, prefix.is_some(), &env.user, &mut broad),
+            "<base>" => add(
+                g.install_dir.iter().chain(&g.bases).cloned().collect(),
+                &rest,
+                prefix.is_some(),
+                &env.user,
+                &mut broad,
+            ),
             // Steam's user ids filled in, so a match is the game's own folder, not all of `userdata`.
             "<root>" if steam_path && rest.contains("<storeUserId>") && !env.steam_users.is_empty() => {
                 // Only the first is Steam's (`…/remote/<storeUserId>/Saves`: a later one is
@@ -1179,6 +1231,70 @@ mod tests {
         assert!(l.found.roots[&own].contains(Path::new("s.dat")));
         assert_eq!(l.own_missing, [h.env.home.join("gone"), h.env.home.clone()]);
         assert!(l.prefix.is_none());
+    }
+
+    /// A Lutris game's prefix and folders come from Lutris's files: a game in a prefix other games
+    /// share gets only what the list names for it (its saves next to its .exe too, with no game
+    /// folder in Lutris), and nothing is guessed there; a prefix that is the game's alone is.
+    #[test]
+    fn lutris_games_get_their_prefix_and_folders_from_lutris() {
+        let mut h = home();
+        h.env.lutris = super::super::lutris::installs(&h.env.home, &h.env.xdg_data, &h.env.xdg_config);
+        let shared = h.env.home.join("Games/wine-shared");
+        let su = shared.join("drive_c/users/player");
+        touch(&shared.join("drive_c/windows/win.ini"));
+        touch(&su.join("AppData/Roaming/MadeUp/s1.sav"));
+        touch(&su.join("AppData/Roaming/MadeUpTwo/s2.sav"));
+        touch(&su.join("AppData/Roaming/MadeUpThree/s3.sav"));
+        let repack = h.env.home.join("Games/repacks/MadeUp");
+        touch(&repack.join("System/game.exe"));
+        touch(&repack.join("Save/slot1.sav"));
+        let own = h.env.home.join("Games/four");
+        touch(&own.join("drive_c/users/player/AppData/Local/MadeUpFour/s4.sav"));
+        touch(&own.join("drive_c/Games/Four/four.exe"));
+        let data = h.env.xdg_data.join("lutris");
+        fs::create_dir_all(data.join("games")).unwrap();
+        let c = rusqlite::Connection::open(data.join("pga.db")).unwrap();
+        c.execute_batch(
+            "CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, directory TEXT, configpath TEXT)",
+        )
+        .unwrap();
+        let add = |id: i64, dir: &str, exe: &Path, prefix: &Path| {
+            c.execute("INSERT INTO games VALUES (?1, ?1, ?1, ?2, ?3)", rusqlite::params![id, dir, format!("g-{id}")])
+                .unwrap();
+            let yml = format!("game:\n  exe: {}\n  prefix: {}\n", exe.display(), prefix.display());
+            fs::write(data.join(format!("games/g-{id}.yml")), yml).unwrap();
+        };
+        add(1, "", &repack.join("System/game.exe"), &shared);
+        add(2, "", &shared.join("drive_c/Games/Two/two.exe"), &shared);
+        add(3, "", &shared.join("drive_c/Games/Three/three.exe"), &shared);
+        add(4, own.to_str().unwrap(), &own.join("drive_c/Games/Four/four.exe"), &own);
+        let named =
+            |name: &str, paths: &[(&str, Option<&str>)]| Entry { name: name.into(), steam: vec![], ..entry(paths) };
+        let m = Manifest::new(Data {
+            games: vec![
+                named("Made-up Quest", &[("<winAppData>/MadeUp", Some("windows")), ("<base>/Save", Some("windows"))]),
+                named("Made-up Two", &[("<winAppData>/MadeUpTwo", Some("windows"))]),
+            ],
+            aliases: vec![],
+        });
+        let game = |id: &str, name: &str| GameInfo {
+            names: vec![name.into()],
+            lutris_id: Some(id.into()),
+            ..Default::default()
+        };
+        let roots = |l: &Located| l.found.roots.keys().cloned().collect::<Vec<_>>();
+        let l = locate(&game("1", "Made-up Quest"), &h.env, Some(&m));
+        assert_eq!(l.prefix.as_deref(), Some(shared.as_path()));
+        assert_eq!(roots(&l), [repack.join("Save"), su.join("AppData/Roaming/MadeUp")]);
+        let l = locate(&game("2", "Made-up Two"), &h.env, Some(&m));
+        assert_eq!(roots(&l), [su.join("AppData/Roaming/MadeUpTwo")]);
+        let l = locate(&game("3", "Made-up Three"), &h.env, Some(&m));
+        assert_eq!((l.known, l.guessed, l.found.file_count()), (false, false, 0));
+        let l = locate(&game("4", "Made-up Four"), &h.env, Some(&m));
+        assert_eq!((l.guessed, roots(&l)), (true, vec![own.join("drive_c/users/player/AppData/Local/MadeUpFour")]));
+        // A restore may write to the found folders again.
+        assert!(places(&game("1", "Made-up Quest"), &h.env, Some(&m)).hold(&repack.join("Save")));
     }
 
     /// A file of the player's own may go back once it is gone, and alone; a file of theirs in a
