@@ -6,13 +6,16 @@ const S: Duration = Duration::from_secs(1);
 const LINK: &str = "com.epicgames.launcher://apps/ns%3Aitem%3Aabc?action=launch&silent=true";
 
 fn nothing() -> Seen {
-    Seen { owner: None, bus: true, running: false, age: Duration::ZERO }
+    Seen { owner: None, bus: Bus::Ok, running: false }
 }
 fn starting() -> Seen {
-    Seen { owner: None, bus: true, running: true, age: Duration::ZERO }
+    Seen { owner: None, bus: Bus::Ok, running: true }
 }
 fn held(by: &str) -> Seen {
-    Seen { owner: Some(by.into()), bus: true, running: true, age: Duration::ZERO }
+    Seen { owner: Some(by.into()), bus: Bus::Ok, running: true }
+}
+fn unanswered() -> Seen {
+    Seen { owner: None, bus: Bus::CallFailed, running: false }
 }
 
 /// A made-up machine: what each look sees over time, and what each call did when.
@@ -20,20 +23,20 @@ struct Fake {
     t: Duration,
     /// (from, seen): the last entry that has begun applies.
     script: Vec<(Duration, Seen)>,
-    /// What a launcher started by `start_hidden` goes through, from the moment it is started.
+    /// What a launcher started by `start` goes through, from the moment it is started.
     after_start: Vec<(Duration, Seen)>,
     start_fails: bool,
-    deliver: anyhow::Result<Option<i32>>,
+    /// How each D-Bus delivery goes, in turn (then: taken).
+    deliveries: Vec<Delivery>,
+    desktop: anyhow::Result<Option<i32>>,
+    show_fails: bool,
     /// The game shows up this long after the first link (None: never).
     game_after_link: Option<Duration>,
     /// Lodestar quits at this time (None: never).
     parent_gone_at: Option<Duration>,
+    /// (what, when): "start", "start-shown", "deliver <owner>", "desktop", "show".
     calls: Vec<(String, Duration)>,
     notes: Vec<(Note, Duration)>,
-    /// Since when a launcher process has been seen (its age grows from there), and how old the
-    /// one already running at the start was.
-    running_since: Option<Duration>,
-    age_before: Duration,
 }
 
 impl Fake {
@@ -43,13 +46,13 @@ impl Fake {
             script,
             after_start: vec![],
             start_fails: false,
-            deliver: Ok(Some(0)),
+            deliveries: vec![],
+            desktop: Ok(Some(0)),
+            show_fails: false,
             game_after_link: Some(3 * S),
             parent_gone_at: None,
             calls: vec![],
             notes: vec![],
-            running_since: None,
-            age_before: Duration::ZERO,
         }
     }
     fn starts(mut self, after: Vec<(Duration, Seen)>) -> Fake {
@@ -59,11 +62,14 @@ impl Fake {
     fn calls(&self) -> Vec<&str> {
         self.calls.iter().map(|(n, _)| n.as_str()).collect()
     }
-    fn count(&self, name: &str) -> usize {
-        self.calls.iter().filter(|(n, _)| n == name).count()
+    fn count(&self, prefix: &str) -> usize {
+        self.calls.iter().filter(|(n, _)| n.starts_with(prefix)).count()
     }
-    fn when(&self, name: &str) -> Duration {
-        self.calls.iter().find(|(n, _)| n == name).map(|(_, t)| *t).expect(name)
+    fn when(&self, prefix: &str) -> Duration {
+        self.calls.iter().find(|(n, _)| n.starts_with(prefix)).map(|(_, t)| *t).expect(prefix)
+    }
+    fn nth(&self, prefix: &str, i: usize) -> Duration {
+        self.calls.iter().filter(|(n, _)| n.starts_with(prefix)).nth(i).map(|(_, t)| *t).expect(prefix)
     }
     fn notes(&self) -> Vec<Note> {
         self.notes.iter().map(|(n, _)| *n).collect()
@@ -72,43 +78,41 @@ impl Fake {
 
 impl Ops for Fake {
     fn look(&mut self) -> Seen {
-        let mut seen =
-            self.script.iter().rev().find(|(from, _)| *from <= self.t).map(|(_, s)| s.clone()).unwrap_or_default();
-        if seen.running {
-            let since = *self.running_since.get_or_insert(self.t);
-            seen.age = self.age_before + (self.t - since);
-        } else {
-            self.running_since = None;
-            self.age_before = Duration::ZERO;
-        }
-        seen
+        self.script.iter().rev().find(|(from, _)| *from <= self.t).map(|(_, s)| s.clone()).unwrap_or_default()
     }
-    fn start_hidden(&mut self) -> anyhow::Result<String> {
-        self.calls.push(("start".into(), self.t));
+    fn start(&mut self, hidden: bool) -> anyhow::Result<String> {
+        self.calls.push((if hidden { "start" } else { "start-shown" }.into(), self.t));
         if self.start_fails {
             anyhow::bail!("no Epic Games Launcher program found");
         }
         let t = self.t;
-        self.running_since = None;
-        self.age_before = Duration::ZERO;
         self.script = self.after_start.iter().map(|(at, s)| (t + *at, s.clone())).collect();
         Ok("EpicGamesLauncher.AppImage --autostart".into())
     }
-    fn deliver(&mut self, link: &str) -> anyhow::Result<Option<i32>> {
+    fn deliver(&mut self, link: &str, owner: &str) -> Delivery {
         assert_eq!(link, LINK);
-        self.calls.push(("deliver".into(), self.t));
-        match &self.deliver {
+        self.calls.push((format!("deliver {owner}"), self.t));
+        if self.deliveries.is_empty() { Delivery::Done } else { self.deliveries.remove(0) }
+    }
+    fn deliver_desktop(&mut self, link: &str) -> anyhow::Result<Option<i32>> {
+        assert_eq!(link, LINK);
+        self.calls.push(("desktop".into(), self.t));
+        match &self.desktop {
             Ok(c) => Ok(*c),
             Err(e) => Err(anyhow!("{e}")),
         }
     }
     fn show(&mut self) -> anyhow::Result<()> {
         self.calls.push(("show".into(), self.t));
+        if self.show_fails {
+            anyhow::bail!("no Epic Games Launcher program found");
+        }
         Ok(())
     }
     fn game_seen(&mut self) -> bool {
         let Some(after) = self.game_after_link else { return false };
-        self.calls.iter().find(|(n, _)| n == "deliver").is_some_and(|(_, at)| self.t >= *at + after)
+        let sent = self.calls.iter().find(|(n, _)| n.starts_with("deliver") || n == "desktop");
+        sent.is_some_and(|(_, at)| self.t >= *at + after)
     }
     fn parent_alive(&self) -> bool {
         self.parent_gone_at.is_none_or(|at| self.t < at)
@@ -124,13 +128,17 @@ impl Ops for Fake {
     }
 }
 
+fn ready(owner: &str, started: bool, waited: Duration) -> Route {
+    Route::Ready { owner: owner.into(), started, waited }
+}
+
 // ----- getting the launcher ready
 
 #[test]
 fn a_running_launcher_gets_the_link_at_once_and_the_game_is_waited_for() {
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.40"))]);
     assert_eq!(drive(LINK, true, &mut f), End::Started);
-    assert_eq!(f.calls(), ["deliver"]);
+    assert_eq!(f.calls(), ["deliver :1.40"], "straight to the holder");
     assert_eq!(f.when("deliver"), Duration::ZERO);
     assert_eq!(f.notes(), [Note::Sent]);
     assert!(f.now() >= 3 * S && f.now() < 3 * S + 2 * POLL, "{:?}", f.now());
@@ -140,10 +148,10 @@ fn a_running_launcher_gets_the_link_at_once_and_the_game_is_waited_for() {
 fn a_closed_launcher_is_started_hidden_and_gets_the_link_once_it_holds_its_name() {
     let after = vec![(Duration::ZERO, starting()), (3 * S, held(":1.77"))];
     let mut f = Fake::new(vec![(Duration::ZERO, nothing())]).starts(after.clone());
-    assert_eq!(prepare(&mut f), Route::Ready { started: true, after: 3 * S + SETTLE });
+    assert_eq!(prepare(&mut f, true), ready(":1.77", true, 3 * S + SETTLE));
     let mut f = Fake::new(vec![(Duration::ZERO, nothing())]).starts(after);
     assert_eq!(run(LINK, true, &mut f), 0);
-    assert_eq!(f.calls(), ["start", "deliver"]);
+    assert_eq!(f.calls(), ["start", "deliver :1.77"]);
     // Never before the name was held, and held for a while.
     let at = f.when("deliver");
     assert!(at >= 3 * S + SETTLE && at < 3 * S + SETTLE + 2 * POLL, "{at:?}");
@@ -153,10 +161,9 @@ fn a_closed_launcher_is_started_hidden_and_gets_the_link_once_it_holds_its_name(
 #[test]
 fn a_launcher_still_starting_is_waited_for_not_started_again() {
     let mut f = Fake::new(vec![(Duration::ZERO, starting()), (2 * S, held(":1.9"))]);
-    assert_eq!(prepare(&mut f), Route::Ready { started: false, after: 2 * S + SETTLE });
+    assert_eq!(prepare(&mut f, true), ready(":1.9", false, 2 * S + SETTLE));
     assert_eq!(f.count("start"), 0);
-    // Not Lodestar's: the Starting line doesn't claim it opened it.
-    assert!(f.notes().is_empty());
+    assert_eq!(f.notes(), [Note::Starting]);
 }
 
 #[test]
@@ -169,15 +176,15 @@ fn a_name_that_changes_hands_while_starting_is_waited_for_again() {
         (2 * S, held(":1.11")),
     ]);
     assert_eq!(run(LINK, true, &mut f), 0);
+    assert_eq!(f.calls(), ["start", "deliver :1.11"]);
     assert!(f.when("deliver") >= 2 * S + SETTLE, "{:?}", f.when("deliver"));
-    assert_eq!(f.count("deliver"), 1);
     // Taken by a new holder without a gap in between counts as a change too.
     let mut f = Fake::new(vec![(Duration::ZERO, nothing())]).starts(vec![
         (Duration::ZERO, starting()),
         (S, held(":1.10")),
         (S + S / 2, held(":1.12")),
     ]);
-    assert_eq!(prepare(&mut f), Route::Ready { started: true, after: S + S / 2 + SETTLE });
+    assert_eq!(prepare(&mut f, true), ready(":1.12", true, S + S / 2 + SETTLE));
 }
 
 #[test]
@@ -185,19 +192,20 @@ fn a_launcher_that_closes_while_starting_never_gets_the_link() {
     let mut f =
         Fake::new(vec![(Duration::ZERO, nothing())]).starts(vec![(Duration::ZERO, starting()), (2 * S, nothing())]);
     assert_eq!(run(LINK, true, &mut f), track::EXIT_GAVE_UP);
-    assert_eq!(f.calls(), ["start"], "never handed a closed launcher (it would start with the link)");
+    assert_eq!(f.calls(), ["start"], "never handed a closed launcher");
     assert!(f.now() >= 2 * S + GONE_GRACE);
     assert_eq!(f.notes(), [Note::Starting, Note::Failed]);
     let mut f =
         Fake::new(vec![(Duration::ZERO, nothing())]).starts(vec![(Duration::ZERO, starting()), (2 * S, nothing())]);
-    assert_eq!(prepare(&mut f), Route::GaveUp(CLOSED_STARTING.into()));
+    assert_eq!(prepare(&mut f, true), Route::GaveUp(CLOSED_STARTING.into()));
 }
 
 #[test]
 fn a_launcher_closing_when_play_is_pressed_is_started_again_once() {
+    // Quit from the tray just before Play: it has let go of its name but still runs a moment.
     let mut f = Fake::new(vec![(Duration::ZERO, starting()), (S, nothing())])
         .starts(vec![(Duration::ZERO, starting()), (2 * S, held(":1.3"))]);
-    let r = prepare(&mut f);
+    let r = prepare(&mut f, true);
     assert!(matches!(r, Route::Ready { started: true, .. }), "{r:?}");
     assert_eq!(f.calls(), ["start"]);
     assert!(f.when("start") >= S + GONE_GRACE);
@@ -213,45 +221,90 @@ fn no_launcher_program_says_so_and_sends_nothing() {
 }
 
 #[test]
-fn a_launcher_that_never_takes_its_name_gets_the_link_once_it_has_run_a_while() {
-    // A later launcher that names its lock differently: not held up for the whole timeout.
-    let mut f = Fake::new(vec![(Duration::ZERO, nothing())]).starts(vec![(Duration::ZERO, starting())]);
-    assert_eq!(run(LINK, true, &mut f), 0);
-    let at = f.when("deliver");
-    assert!(at >= NAMELESS_AFTER && at < NAMELESS_AFTER + 2 * POLL, "{at:?}");
-    assert_eq!(f.count("start"), 1);
-    // One already running that long without the name: at once.
-    let mut f = Fake::new(vec![(Duration::ZERO, starting())]);
-    f.age_before = 3 * NAMELESS_AFTER;
-    assert_eq!(prepare(&mut f), Route::Nameless { started: false });
-    assert_eq!(f.now(), Duration::ZERO);
-    // One that started just before Play: waited for.
-    let mut f = Fake::new(vec![(Duration::ZERO, starting()), (2 * S, held(":1.8"))]);
-    f.age_before = 3 * S;
-    assert_eq!(prepare(&mut f), Route::Ready { started: false, after: 2 * S + SETTLE });
-}
-
-#[test]
-fn a_launcher_that_keeps_restarting_is_given_up_on_without_the_link() {
-    // Up 4 s, gone 1 s, again and again: never gone for long, never old, never named.
+fn a_launcher_that_never_takes_its_name_never_gets_the_link() {
+    // Running (or frozen) without its name, however long: waited for, then given up on with
+    // a message, the Starting line saying meanwhile that it takes long. Never a copy of the
+    // launcher that could keep the link.
+    for before in [Duration::ZERO, 3600 * S] {
+        let mut f = Fake::new(vec![(Duration::ZERO, starting())]);
+        f.t = before;
+        assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_READY.into()));
+        let waited = f.now() - before;
+        assert!(waited >= READY_TIMEOUT && waited < READY_TIMEOUT + 2 * POLL, "{waited:?}");
+        assert!(f.calls().is_empty(), "{:?}", f.calls());
+        assert_eq!(f.notes(), [Note::Starting, Note::Slow]);
+        let slow = f.notes[1].1 - before;
+        assert!(slow >= SLOW_AFTER && slow < SLOW_AFTER + 2 * POLL, "{slow:?}");
+    }
+    // One that keeps restarting (up 4 s, gone 1 s): never gone for long, never named.
     let script: Vec<(Duration, Seen)> =
         (0..60).flat_map(|i| [(i * 5 * S, starting()), (i * 5 * S + 4 * S, nothing())]).collect();
     let mut f = Fake::new(vec![(Duration::ZERO, nothing())]).starts(script);
     assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_READY.into()));
-    assert!(f.now() >= READY_TIMEOUT && f.now() < READY_TIMEOUT + 2 * POLL, "{:?}", f.now());
     assert_eq!(f.calls(), ["start"]);
-    // Said, while it lasted, that it takes long.
-    assert_eq!(f.notes(), [Note::Starting, Note::Slow]);
-    let slow = f.notes.iter().find(|(n, _)| *n == Note::Slow).unwrap().1;
-    assert!(slow >= SLOW_AFTER && slow < SLOW_AFTER + 2 * POLL, "{slow:?}");
 }
 
 #[test]
-fn without_a_session_bus_a_running_launcher_counts_as_ready_after_a_while() {
-    let no_bus = |running| Seen { owner: None, bus: false, running, age: Duration::ZERO };
-    let mut f = Fake::new(vec![(Duration::ZERO, no_bus(false))]).starts(vec![(Duration::ZERO, no_bus(true))]);
-    assert_eq!(prepare(&mut f), Route::Nameless { started: true });
-    assert!(f.now() >= NO_BUS_WAIT && f.now() < NO_BUS_WAIT + 2 * POLL, "{:?}", f.now());
+fn without_a_session_bus_the_launcher_is_shown_and_never_handed_the_link() {
+    let no_bus = Seen { owner: None, bus: Bus::Unavailable, running: true };
+    let mut f = Fake::new(vec![(Duration::ZERO, no_bus)]);
+    assert_eq!(run(LINK, true, &mut f), track::EXIT_GAVE_UP);
+    assert_eq!(f.calls(), ["show"]);
+    assert_eq!(f.notes(), [Note::Failed]);
+}
+
+#[test]
+fn an_unanswered_question_to_the_bus_decides_nothing() {
+    // Busy bus: neither "closed" (no second launcher started) nor "held".
+    let mut f = Fake::new(vec![(Duration::ZERO, unanswered()), (8 * S, held(":1.6"))]);
+    assert_eq!(prepare(&mut f, true), ready(":1.6", false, 8 * S + SETTLE));
+    assert_eq!(f.count("start"), 0);
+    // While waiting for the game: not taken for a launcher that closed.
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.6")), (S, unanswered()), (20 * S, held(":1.6"))]);
+    f.game_after_link = Some(25 * S);
+    assert_eq!(drive(LINK, true, &mut f), End::Started);
+    assert_eq!(f.calls(), ["deliver :1.6"]);
+}
+
+#[test]
+fn a_holder_that_goes_away_as_the_link_goes_out_is_waited_for_again() {
+    // Restarted (to update itself) just as the link went out: the next holder gets it.
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5")), (POLL / 2, starting()), (3 * S, held(":1.6"))]);
+    f.deliveries = vec![Delivery::HolderGone];
+    assert_eq!(drive(LINK, true, &mut f), End::Started);
+    assert_eq!(f.calls(), ["deliver :1.5", "deliver :1.6"]);
+    assert!(f.nth("deliver", 1) >= 3 * S + SETTLE);
+    assert_eq!(f.count("start"), 0, "it was restarting, not closed");
+    // Again and again: given up on.
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.deliveries = vec![Delivery::HolderGone; MAX_TRIES as usize];
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_READY.into()));
+    assert_eq!(f.count("deliver"), MAX_TRIES as usize);
+}
+
+#[test]
+fn a_launcher_without_the_single_instance_call_is_handed_the_link_the_desktops_way() {
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.deliveries = vec![Delivery::NoReceiver("org.freedesktop.DBus.Error.UnknownObject".into())];
+    assert_eq!(drive(LINK, true, &mut f), End::Started);
+    assert_eq!(f.calls(), ["deliver :1.5", "desktop"]);
+    assert_eq!(f.notes(), [Note::Sent]);
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.deliveries = vec![Delivery::NoReceiver("UnknownMethod".into())];
+    f.desktop = Ok(Some(4));
+    assert_eq!(run(LINK, true, &mut f), track::EXIT_GAVE_UP);
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.deliveries = vec![Delivery::NoReceiver("UnknownMethod".into())];
+    f.desktop = Err(anyhow!("xdg-open: not found"));
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(COULDNT_HAND.into()));
+}
+
+#[test]
+fn a_launcher_that_doesnt_answer_ends_the_launch_with_why() {
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.deliveries = vec![Delivery::Failed("timed out".into())];
+    assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_ANSWERING.into()));
+    assert_eq!(f.calls(), ["deliver :1.5"], "no other way tried");
 }
 
 // ----- after the link
@@ -262,7 +315,7 @@ fn a_launcher_that_needs_the_player_is_shown_and_said_so() {
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
     f.game_after_link = Some(3 * SHOW_AFTER);
     assert_eq!(drive(LINK, true, &mut f), End::Started);
-    assert_eq!(f.calls(), ["deliver", "show"], "shown once");
+    assert_eq!(f.calls(), ["deliver :1.5", "show"], "shown once");
     let shown = f.when("show");
     assert!(shown >= SHOW_AFTER && shown < SHOW_AFTER + 2 * POLL, "{shown:?}");
     assert_eq!(f.notes(), [Note::Sent, Note::NeedsYou]);
@@ -271,6 +324,12 @@ fn a_launcher_that_needs_the_player_is_shown_and_said_so() {
     f.game_after_link = Some(SHOW_AFTER - S);
     assert_eq!(drive(LINK, true, &mut f), End::Started);
     assert_eq!(f.count("show"), 0);
+    // Couldn't be shown: the Starting line doesn't point at a window that isn't there.
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+    f.game_after_link = Some(2 * SHOW_AFTER);
+    f.show_fails = true;
+    assert_eq!(drive(LINK, true, &mut f), End::Started);
+    assert_eq!(f.notes(), [Note::Sent]);
 }
 
 #[test]
@@ -279,8 +338,8 @@ fn a_launcher_that_restarts_before_the_game_gets_the_link_again() {
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5")), (2 * S, starting()), (6 * S, held(":1.6"))]);
     f.game_after_link = Some(10 * S);
     assert_eq!(drive(LINK, true, &mut f), End::Started);
-    assert_eq!(f.count("deliver"), 2);
-    let again = f.calls.iter().filter(|(n, _)| n == "deliver").nth(1).unwrap().1;
+    assert_eq!(f.calls(), ["deliver :1.5", "deliver :1.6"]);
+    let again = f.nth("deliver", 1);
     assert!(again >= 6 * S + SETTLE && again < 6 * S + SETTLE + 2 * POLL, "{again:?}");
     // The same holder all along: one link only, however long the game takes.
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
@@ -288,7 +347,7 @@ fn a_launcher_that_restarts_before_the_game_gets_the_link_again() {
     assert_eq!(drive(LINK, true, &mut f), End::Started);
     assert_eq!(f.count("deliver"), 1);
     // A launcher that keeps changing hands: at most MAX_RESENDS more.
-    let script: Vec<(Duration, Seen)> = (0..60).map(|i| (i * 5 * S, held(&format!(":1.{i}")))).collect();
+    let script: Vec<(Duration, Seen)> = (0..200).map(|i| (i * 5 * S, held(&format!(":1.{i}")))).collect();
     let mut f = Fake::new(script);
     f.game_after_link = None;
     assert_eq!(drive(LINK, true, &mut f), End::GaveUp(NOT_STARTED.into()));
@@ -300,22 +359,33 @@ fn a_launcher_that_closes_before_the_game_ends_the_launch_with_why() {
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5")), (4 * S, nothing())]);
     f.game_after_link = None;
     assert_eq!(drive(LINK, true, &mut f), End::GaveUp(CLOSED_BEFORE_GAME.into()));
-    assert_eq!(f.count("deliver"), 1, "never sent again to a launcher it would start");
+    assert_eq!(f.count("deliver"), 1, "never sent again");
+    assert_eq!(f.count("start"), 0, "never started again");
     assert!(f.now() >= 4 * S + GONE_GRACE && f.now() < 4 * S + GONE_GRACE + 2 * POLL, "{:?}", f.now());
 }
 
 #[test]
-fn a_game_that_never_comes_ends_the_launch_after_the_watch() {
-    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
+fn the_helper_ends_within_its_limit_from_its_own_start() {
+    // A long start (an update) and a game that never comes: the limit counts from the start
+    // of the helper, as the monitor's does, so the reason still reaches the player.
+    let mut f = Fake::new(vec![(Duration::ZERO, nothing())])
+        .starts(vec![(Duration::ZERO, starting()), (150 * S, held(":1.2"))]);
     f.game_after_link = None;
     assert_eq!(run(LINK, true, &mut f), track::EXIT_GAVE_UP);
     assert!(f.now() >= WATCH_LIMIT && f.now() < WATCH_LIMIT + 2 * POLL, "{:?}", f.now());
-    assert_eq!(f.calls(), ["deliver", "show"]);
+    assert_eq!(f.calls(), ["start", "deliver :1.2", "show"]);
     assert_eq!(f.notes().last(), Some(&Note::Failed));
+    assert!(WATCH_LIMIT + DELIVER_WAIT < track::CLIENT_GAME_WAIT, "under the monitor's own wait");
 }
 
 #[test]
-fn without_the_games_folder_the_helper_ends_once_the_link_is_out() {
+fn without_a_followed_launch_the_launcher_starts_with_its_window() {
+    // Nothing could tell the player the launcher needs them: it isn't hidden.
+    let mut f =
+        Fake::new(vec![(Duration::ZERO, nothing())]).starts(vec![(Duration::ZERO, starting()), (2 * S, held(":1.2"))]);
+    assert_eq!(drive(LINK, false, &mut f), End::Sent);
+    assert_eq!(f.calls(), ["start-shown", "deliver :1.2"]);
+    // Running already: the link, and done.
     let mut f = Fake::new(vec![(Duration::ZERO, held(":1.5"))]);
     assert_eq!(drive(LINK, false, &mut f), End::Sent);
     assert_eq!(f.now(), Duration::ZERO);
@@ -335,25 +405,11 @@ fn lodestar_quitting_or_stopping_before_the_link_means_no_link() {
     assert_eq!(drive(LINK, true, &mut f), End::Cancelled);
     assert!(f.calls().is_empty());
     // After the link: the watch stops (nothing is shown or sent again).
-    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.2"))]);
+    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.2")), (3 * S, held(":1.3"))]);
     f.game_after_link = None;
-    f.parent_gone_at = Some(5 * S);
+    f.parent_gone_at = Some(3 * S);
     assert_eq!(drive(LINK, true, &mut f), End::Cancelled);
-    assert_eq!(f.calls(), ["deliver"]);
-}
-
-#[test]
-fn a_link_that_cant_be_handed_over_ends_the_launch() {
-    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.4"))]);
-    f.deliver = Ok(Some(4));
-    assert_eq!(run(LINK, true, &mut f), track::EXIT_GAVE_UP);
-    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.4"))]);
-    f.deliver = Err(anyhow!("xdg-open: not found"));
-    assert!(matches!(drive(LINK, true, &mut f), End::GaveUp(_)));
-    // Still running after a while (a launcher that doesn't answer): the watch goes on.
-    let mut f = Fake::new(vec![(Duration::ZERO, held(":1.4"))]);
-    f.deliver = Ok(None);
-    assert_eq!(run(LINK, true, &mut f), 0);
+    assert_eq!(f.calls(), ["deliver :1.2"]);
 }
 
 // ----- the launch side
@@ -376,19 +432,28 @@ fn only_epic_launcher_links_go_through_the_helper() {
     let folder = Path::new("/home/u/Games/SmorgeAVJH5");
     let r = through_helper(&link(LINK), Some(folder), note).expect("an Epic link goes through the helper");
     assert_eq!(r.program, self_exe().unwrap());
-    assert_eq!(r.args, [FLAG, LINK, "--note", note.to_str().unwrap(), "--folder", folder.to_str().unwrap()]);
+    let me = std::process::id().to_string();
+    assert_eq!(
+        r.args,
+        [FLAG, LINK, "--note", note.to_str().unwrap(), "--folder", folder.to_str().unwrap(), "--parent", me.as_str()]
+    );
     let parsed = parse_args(&mut r.args[1..].iter().cloned()).unwrap();
-    assert_eq!(parsed, Args { link: LINK.into(), note: Some(note.into()), folder: Some(folder.into()) });
+    let want = Args {
+        link: LINK.into(),
+        note: Some(note.into()),
+        folder: Some(folder.into()),
+        parent: Some(std::process::id() as i32),
+    };
+    assert_eq!(parsed, want);
     // The rest of the launch is the same: tracking, its variables, what is shown.
     let orig = link(LINK);
     assert_eq!((r.kind, &r.env, &r.display), (orig.kind, &orig.env, &orig.display));
     let plan = LaunchPlan { install_dir: Some(folder.into()), ..Default::default() };
     assert_eq!(launcher::via_of(&r, &plan), Via::EpicLauncher);
     assert_eq!(launcher::launch_mode(&r, &plan), launcher::launch_mode(&orig, &plan));
-    // A folder too broad to stand for the game isn't watched.
-    let home = dirs::home_dir().unwrap();
-    let r = through_helper(&link(LINK), Some(&home), note).unwrap();
-    assert!(!r.args.iter().any(|a| a == "--folder"), "{:?}", r.args);
+    // A launch Lodestar doesn't follow: no folder to watch, no Lodestar to stop with.
+    let r = through_helper(&link(LINK), None, note).unwrap();
+    assert_eq!(r.args, [FLAG, LINK, "--note", note.to_str().unwrap()]);
     assert!(through_helper(&link("heroic://launch/legendary/Fortnite"), None, note).is_none());
     assert!(through_helper(&link("https://store.epicgames.com/p/fortnite"), None, note).is_none());
     let mut process = link(LINK);
@@ -407,6 +472,8 @@ fn the_helper_refuses_anything_but_an_epic_link() {
     assert_eq!(cli_of(&["--autostart"]), 2);
     assert_eq!(cli_of(&[LINK, "--bogus"]), 2);
     assert_eq!(cli_of(&[LINK, "--note"]), 2);
+    assert_eq!(cli_of(&[LINK, "--parent", "x"]), 2);
+    assert_eq!(cli_of(&[LINK, "--parent", "1"]), 2);
 }
 
 #[test]
@@ -434,40 +501,62 @@ fn names_and_processes_of_the_launcher() {
     assert!(!is_single_instance_name("com.epicgames.eglv2"));
     assert!(!is_single_instance_name("org.kde.StatusNotifierItem-1234-1"));
     assert!(!is_single_instance_name("com.heroicgameslauncher.hgl.SingleInstance"));
-    assert!(is_launcher_process("/home/u/.local/bin/EpicGamesLauncher-x86_64.AppImage", "runtime"));
-    assert!(is_launcher_process("/tmp/.mount_EpicGaAbc/usr/bin/EpicGamesLauncher", "EpicGamesLauncher"));
-    assert!(is_launcher_process("epic", "EpicGamesLauncher"), "a renamed AppImage's program");
-    assert!(!is_launcher_process("C:\\Program Files\\Epic Games\\Launcher\\EpicGamesLauncher.exe", "wine64-preloader"));
-    assert!(!is_launcher_process("/x/EpicGamesLauncher.exe", "wine-preloader"));
-    assert!(!is_launcher_process("/usr/bin/heroic", "heroic"));
+    assert_eq!(single_instance_path("com.epicgames.eglv2.SingleInstance"), "/com/epicgames/eglv2/SingleInstance");
+    assert_eq!(single_instance_path("com.epic-games.x.SingleInstance"), "/com/epic_games/x/SingleInstance");
+    assert!(is_launcher_program("EpicGamesLauncher"));
+    assert!(is_launcher_program("EpicGamesLauncher (deleted)"), "its AppImage was updated meanwhile");
+    // The AppImage's runtime can outlive the launcher: not the launcher.
+    assert!(!is_launcher_program("EpicGamesLauncher-x86_64.AppImage"));
+    assert!(!is_launcher_program("EpicGamesLauncher.exe"));
+    assert!(!is_launcher_program("wine64-preloader"));
+    assert!(!is_launcher_program("heroic"));
 }
 
 #[test]
-fn launcher_processes_and_their_age_are_found_in_proc() {
+fn what_a_failed_single_instance_call_means() {
+    let err = |name: &str| {
+        let msg = zbus::Message::method_call("/", "ExecuteCallback").unwrap().build(&()).unwrap();
+        zbus::Error::MethodError(zbus::names::OwnedErrorName::try_from(name).unwrap(), Some("x".into()), msg)
+    };
+    assert_eq!(delivery_error(&err("org.freedesktop.DBus.Error.ServiceUnknown")), Delivery::HolderGone);
+    assert_eq!(delivery_error(&err("org.freedesktop.DBus.Error.NameHasNoOwner")), Delivery::HolderGone);
+    for n in ["UnknownObject", "UnknownInterface", "UnknownMethod"] {
+        let d = delivery_error(&err(&format!("org.freedesktop.DBus.Error.{n}")));
+        assert!(matches!(d, Delivery::NoReceiver(_)), "{n}: {d:?}");
+    }
+    assert!(matches!(delivery_error(&err("org.freedesktop.DBus.Error.NoReply")), Delivery::Failed(_)));
+    assert!(matches!(delivery_error(&zbus::Error::Failure("timed out".into())), Delivery::Failed(_)));
+}
+
+#[test]
+fn the_launcher_is_found_running_by_its_own_program() {
     let t = tempfile::tempdir().unwrap();
     let root = t.path();
     let add = |pid: &str, argv: &[&str], exe: &str| {
         let d = root.join(pid);
         std::fs::create_dir_all(&d).unwrap();
         let mut cmdline = argv.join("\0");
-        cmdline.push('\0');
+        if !cmdline.is_empty() {
+            cmdline.push('\0');
+        }
         std::fs::write(d.join("cmdline"), cmdline).unwrap();
         std::os::unix::fs::symlink(exe, d.join("exe")).unwrap();
     };
     add("10", &["/usr/bin/bash"], "/usr/bin/bash");
     add("11", &["wine", "C:\\Epic\\EpicGamesLauncher.exe"], "/opt/wine/bin/wine64-preloader");
+    // An AppImage runtime left over after the launcher ended.
+    let ai = "/home/u/.local/bin/EpicGamesLauncher-x86_64.AppImage";
+    add("12", &[ai, "--autostart"], ai);
+    // A launcher that has exited, not yet reaped.
+    add("13", &[], "/tmp/.mount_EpicGaAbc/usr/bin/EpicGamesLauncher");
     std::fs::create_dir_all(root.join("self")).unwrap();
-    assert_eq!(launcher_age(root), None);
-    add("12", &["/home/u/.local/bin/EpicGamesLauncher-x86_64.AppImage", "--autostart"], "/home/u/x.AppImage");
-    // No readable start: counts as just started.
-    assert_eq!(launcher_age(root), Some(Duration::ZERO));
-    // Started at boot, which was 100 s ago.
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    fake::boot(root, now - 100);
-    std::fs::write(root.join("12/stat"), "12 (EpicGamesLaunch) S 1 12 12 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 0 0 0")
-        .unwrap();
-    let age = launcher_age(root).unwrap();
-    assert!(age >= Duration::from_secs(99) && age <= Duration::from_secs(102), "{age:?}");
+    assert!(!launcher_running(root));
+    add(
+        "14",
+        &["/tmp/.mount_EpicGaAbc/AppRun.wrapped", "--autostart"],
+        "/tmp/.mount_EpicGaAbc/usr/bin/EpicGamesLauncher",
+    );
+    assert!(launcher_running(root));
 }
 
 #[test]

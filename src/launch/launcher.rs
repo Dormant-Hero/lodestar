@@ -267,7 +267,12 @@ impl Launcher {
         // never sits in its command line, and shown when it needs the player (launch/epic.rs).
         self.forget_epic_note(id);
         let note = self.log_dir.join(format!("{id}.epic-status"));
-        let epic = epic::through_helper(r, plan.install_dir.as_deref(), &note);
+        // One left by an earlier run (Lodestar quit while it waited) isn't this launch's.
+        let _ = std::fs::remove_file(&note);
+        // Followed by the game's folder: the helper watches it too, and stops with this Lodestar.
+        let followed =
+            (launch_mode(r, plan) == track::Mode::GameFolder).then_some(plan.install_dir.as_deref()).flatten();
+        let epic = epic::through_helper(r, followed, &note);
         if epic.is_some() {
             self.epic_notes.insert(id, note);
         }
