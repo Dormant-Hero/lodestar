@@ -968,7 +968,12 @@ fn guess(prefix: &Path, env: &Env, names: &[String], out: &mut walk::Found) {
                     !NOT_SAVES.contains(&n.as_str())
                         && !LAUNCHERS.contains(&n.as_str())
                         && !LAUNCHERS_TOP.contains(&n.as_str())
-                        && !NOT_SAVES_PARTS.iter().any(|p| n.contains(p))
+                        // Named like a launcher's, a cache or an SDK: not in the folders that hold
+                        // games' own folders (Documents, My Games, Saved Games), nor a folder
+                        // named for the game ("Crash Drive 3").
+                        && (!place.starts_with("AppData")
+                            || !NOT_SAVES_PARTS.iter().any(|p| n.contains(p))
+                            || named_for(&e.path(), names))
                         && !(place == "Documents" && n == "my games")
                         && !(netease && NETEASE_SDK.iter().any(|s| n == *s || n.starts_with("unisdk")))
                 })
@@ -2413,6 +2418,35 @@ mod tests {
         }
         let l = locate(&electron_game(&h), &h.env, Some(&Manifest::default()));
         assert_eq!(l.found.file_count(), 0, "{:?}", l.found);
+    }
+
+    /// A game's own folder named like a crash reporter, a cache or a launcher is still guessed
+    /// where games keep their folders, and in AppData when it is named for the game.
+    #[test]
+    fn a_games_folder_named_like_a_crash_or_a_launcher_is_guessed() {
+        let h = home();
+        let user = h.lib.join("steamapps/compatdata/4242/pfx/drive_c/users/steamuser");
+        for f in [
+            "Documents/My Games/Crash Drive 3/save.dat",
+            "Saved Games/Cache Quest/s.sav",
+            "AppData/LocalLow/Crash Landing/s.sav",
+            "AppData/Local/CrashReporter/r.dat",
+            "AppData/Local/SomeSDK/x.dat",
+        ] {
+            touch(&user.join(f));
+        }
+        let g = GameInfo { names: vec!["Crash Landing".into()], ..steam_game(&h) };
+        let l = locate(&g, &h.env, Some(&Manifest::default()));
+        let mut roots: Vec<&PathBuf> = l.found.roots.keys().collect();
+        roots.sort();
+        assert_eq!(
+            roots,
+            [
+                &user.join("AppData/LocalLow/Crash Landing"),
+                &user.join("Documents/My Games/Crash Drive 3"),
+                &user.join("Saved Games/Cache Quest")
+            ]
+        );
     }
 
     /// NetEase's SDK in a game's own prefix (Where Winds Meet's, as it is on a real machine): its
