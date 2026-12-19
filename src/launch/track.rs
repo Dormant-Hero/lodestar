@@ -49,6 +49,8 @@ pub enum Msg {
         /// The launcher already sent `Started` (the game runs from the moment it is spawned);
         /// otherwise the monitor sends it once it sees the game.
         announced: bool,
+        /// The launched program is a helper that may give up ([`EXIT_GAVE_UP`]).
+        helper: bool,
     },
     /// Follow a game that was already running when Lodestar started (see [`find_running`]):
     /// there is no child to reap and no session id to match, only the processes found.
@@ -130,6 +132,8 @@ struct Entry {
     folder_seen: bool,
     /// Picked up already running (`Msg::Adopt`): no child of ours, only `known` processes.
     adopted: bool,
+    /// Our child is a launch helper that says when it gives up ([`EXIT_GAVE_UP`]).
+    helper: bool,
 }
 
 /// A second stop request at least this long after the SIGTERM escalates to SIGKILL (a quick
@@ -138,7 +142,7 @@ const KILL_AFTER: Duration = Duration::from_secs(3);
 
 /// How long to wait for a game started through a store client (Battle.net, EA, Ubisoft …) to
 /// appear: the client may update, ask for a login, or need the user to press Play.
-const CLIENT_GAME_WAIT: Duration = Duration::from_secs(600);
+pub(crate) const CLIENT_GAME_WAIT: Duration = Duration::from_secs(600);
 
 /// After Stop, anything of the game still alive this long after the first SIGTERM gets SIGKILL
 /// without the user having to press Stop again (Wine's winedevice.exe ignores SIGTERM once its
@@ -236,7 +240,7 @@ impl Monitor {
     /// Returns true when a scan should happen right away.
     fn handle(&mut self, m: Msg) -> bool {
         match m {
-            Msg::Track { id, mut child, mode, log, tag, folder, announced } => {
+            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper } => {
                 let token = self.next_token;
                 self.next_token += 1;
                 let sid = child.id() as i32;
@@ -278,6 +282,7 @@ impl Monitor {
                     not_in_folder: HashSet::new(),
                     folder_seen: false,
                     adopted: false,
+                    helper,
                 });
                 if announced && let Some(e) = self.entries.last_mut() {
                     e.started = Some(e.created);
@@ -501,6 +506,7 @@ fn update_folder(
         }
         None => {
             if game_only
+                && e.helper
                 && !e.stopping
                 && !e.folder_seen
                 && let Some(Some(st)) = e.child_done
@@ -517,6 +523,10 @@ fn update_folder(
             let timeout = if game_only { timeout.max(CLIENT_GAME_WAIT) } else { timeout };
             if e.stopping || now.duration_since(e.created) > timeout {
                 log::info!("game {} never showed up in its folder; no longer tracking it", e.id);
+                // A helper still waiting then would go on for a launch no one follows.
+                if e.helper && !e.stopping {
+                    end_waiting_helper(e, libc::SIGTERM);
+                }
                 events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
                 true
             } else {
@@ -970,6 +980,7 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         not_in_folder: HashSet::new(),
         folder_seen: false,
         adopted: true,
+        helper: false,
     }
 }
 
@@ -2230,6 +2241,7 @@ mod tests {
             not_in_folder: HashSet::new(),
             folder_seen: false,
             adopted: false,
+            helper: false,
         };
         let mut reaper = p(50, 1, 50, 50);
         reaper.cmdline = Some(vec!["reaper".into(), "SteamLaunch".into(), "AppId=570".into()]);
