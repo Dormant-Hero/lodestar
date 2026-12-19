@@ -42,6 +42,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 pub(crate) mod detached;
+pub(crate) mod epic;
 pub(crate) mod game_pids;
 pub(crate) mod scope;
 pub(crate) mod track;
@@ -785,6 +786,10 @@ pub struct Launcher {
     /// like a game this run may not follow (`track::other_game`): the background
     /// controller's safety check.
     others_look: Option<(std::time::Instant, bool)>,
+    /// Epic launcher games on their way: the helper's note file (`epic::Note`), and the last
+    /// note read with when (read at most once a second).
+    epic_notes: HashMap<GameId, PathBuf>,
+    epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,
 }
 
 /// What a launch went through, for status lines.

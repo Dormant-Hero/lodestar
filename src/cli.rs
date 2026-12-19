@@ -157,6 +157,11 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Cli {
                 let mut rest = args.by_ref();
                 std::process::exit(client_launch::cli(&kind, &mut rest));
             }
+            "--epic-launch" => {
+                // Internal: started by Lodestar's launcher for Epic Games Launcher games.
+                let mut rest = args.by_ref();
+                std::process::exit(launch::epic::cli(&mut rest));
+            }
             "--launch" => {
                 action = Some(Action::Launch);
                 lt.query = args.next().unwrap_or_default();
