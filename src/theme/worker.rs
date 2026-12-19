@@ -25,6 +25,10 @@ pub type Loader = Box<dyn Fn(&ThemeInfo, Option<&str>) -> Result<Arc<Theme>, Str
 /// Called once after each finished job (the app asks for a frame).
 pub type Waker = Box<dyn Fn() + Send + Sync>;
 
+/// How long a test waits on the worker: long enough that only a fault reaches it.
+#[cfg(test)]
+pub(crate) const BACKSTOP: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// What a request gives when its loader panicked or the worker is gone, as for a theme whose
 /// files can't be read.
 const FAILED: &str = "the theme couldn't be read";
@@ -144,7 +148,9 @@ impl Worker {
                     s.run(job);
                     if s.resting() {
                         // A read leaves its scratch memory in this thread's own heap, which
-                        // nothing else reuses: give it back while nothing more waits.
+                        // nothing else reuses: give it back while nothing more waits. This
+                        // goes through every thread's heap, the UI thread's too, so it runs
+                        // only at rest, not between jobs.
                         // SAFETY: malloc_trim only returns free memory to the system.
                         unsafe { libc::malloc_trim(0) };
                     }
@@ -263,9 +269,6 @@ mod tests {
     use crate::theme::{ThemeFile, ThemeMeta};
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use std::time::Duration;
-
-    /// Long enough that only a fault reaches it.
-    const BACKSTOP: Duration = Duration::from_secs(10);
 
     fn info(key: &str) -> ThemeInfo {
         ThemeInfo {

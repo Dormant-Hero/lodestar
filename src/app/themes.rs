@@ -9,7 +9,7 @@
 use super::*;
 use crate::theme::worker::{Landed, Worker};
 use crate::theme::{ThemeInfo, builtin, load_info};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// The theme loads in flight, and what each mode does with its own when it lands.
 pub(crate) struct ThemeLoads {
@@ -18,7 +18,7 @@ pub(crate) struct ThemeLoads {
     controller: Option<Pending>,
     last_ticket: u64,
     /// How the last few switches ended, newest last (`AppState::theme_outcome`).
-    outcomes: std::collections::VecDeque<(ThemeTicket, Result<(), String>)>,
+    outcomes: VecDeque<(ThemeTicket, Result<(), String>)>,
     /// Looks asked for and not read yet, with the generation of the newest request.
     looking: HashMap<String, u64>,
     /// Looks read and not taken yet.
@@ -490,9 +490,8 @@ pub(crate) struct HeldLoads {
     pub(crate) woken: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-/// Long enough that only a fault reaches it.
 #[cfg(test)]
-pub(crate) const BACKSTOP: Duration = Duration::from_secs(10);
+use crate::theme::worker::BACKSTOP;
 
 #[cfg(test)]
 impl HeldLoads {

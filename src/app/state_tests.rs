@@ -758,15 +758,15 @@ fn a_save_of_the_theme_a_switch_reads_is_read_again() {
         st.load_themes_with(Box::new(move |info, scheme| {
             let theme = crate::theme::load_info(info, scheme);
             let _ = read_tx.send(info.key.clone());
-            go_rx.recv_timeout(super::themes::BACKSTOP).map_err(|_| "held past the backstop".to_string())?;
+            go_rx.recv_timeout(crate::theme::worker::BACKSTOP).map_err(|_| "held past the backstop".to_string())?;
             theme
         }));
         st.use_theme(part, "b");
-        assert_eq!(read.recv_timeout(super::themes::BACKSTOP).unwrap(), "b");
+        assert_eq!(read.recv_timeout(crate::theme::worker::BACKSTOP).unwrap(), "b");
         std::fs::write(st.themes.themes_dir().join("b/theme.toml"), "[theme]\nname = \"B2\"\n").unwrap();
         st.reload_drawn("b");
         go.send(()).unwrap();
-        assert_eq!(read.recv_timeout(super::themes::BACKSTOP).unwrap(), "b", "read again");
+        assert_eq!(read.recv_timeout(crate::theme::worker::BACKSTOP).unwrap(), "b", "read again");
         go.send(()).unwrap();
         st.settle_theme_loads();
         let (drawn, saved) = match part {
