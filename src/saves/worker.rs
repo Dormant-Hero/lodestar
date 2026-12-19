@@ -53,7 +53,14 @@ impl Ctx {
         // Lodestar's own idea of home (a test's home in tests).
         ctx.home = self.paths.home.clone();
         let roots = crate::scan::steam::find_roots(&ctx).into_iter().map(|r| r.path).collect();
-        Env::detect(&ctx.home, roots, self.never())
+        let mut env = Env::detect(&ctx.home, roots, self.never());
+        // Epic's own launcher, also where the player said it is (Settings → Libraries).
+        for d in crate::scan::epic_launcher::data_dirs(&ctx) {
+            if !env.epic.contains(&d) {
+                env.epic.push(d);
+            }
+        }
+        env
     }
 }
 

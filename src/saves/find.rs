@@ -26,6 +26,8 @@ pub struct GameInfo {
     pub launch_prefix: Option<PathBuf>,
     /// Heroic's app name (Heroic, Epic, GOG, Amazon games).
     pub heroic_app: Option<String>,
+    /// Epic's own launcher starts it (its prefix is that launcher's, named by `heroic_app`).
+    pub epic_launcher: bool,
     /// The player's own save folders (or files) for the game.
     pub own: Vec<PathBuf>,
     /// Folders and files found for it that the player left out.
@@ -61,17 +63,20 @@ pub enum Syncs {
     Never,
 }
 
+/// Epic's own launcher starts the game (its `com.epicgames.launcher:` link).
+fn is_epic_launcher(g: &crate::model::Game) -> bool {
+    matches!(&g.launch, Some(crate::model::LaunchSpec::Url(u)) if u.starts_with("com.epicgames.launcher:"))
+}
+
 /// What runs `g` and the store it came from: (the list's names for the store, [`Syncs`]).
 fn store_and_sync(g: &crate::model::Game) -> (&'static [&'static str], Syncs) {
-    use crate::model::{LaunchSpec, Source};
+    use crate::model::Source;
     match g.source {
         // A non-Steam game added to Steam (`shortcut:<id>`): Steam Cloud never keeps its saves,
         // and the list's Steam paths aren't its.
         Source::Steam if g.steam_appid().is_none() => (&[], Syncs::Never),
         Source::Steam | Source::Ea | Source::Ubisoft => (list_stores(g.source), Syncs::Store),
-        Source::Epic if matches!(&g.launch, Some(LaunchSpec::Url(u)) if u.starts_with("com.epicgames.launcher:")) => {
-            (list_stores(g.source), Syncs::Store)
-        }
+        Source::Epic if is_epic_launcher(g) => (list_stores(g.source), Syncs::Store),
         Source::Epic | Source::Gog | Source::Amazon => (list_stores(g.source), Syncs::Heroic),
         _ => (list_stores(g.source), Syncs::Never),
     }
@@ -174,6 +179,7 @@ impl GameInfo {
             gog_id: (g.source == Source::Gog).then(|| g.source_id.parse().ok()).flatten(),
             launch_prefix: crate::launch::ActionVars::of(g).prefix.map(PathBuf::from),
             heroic_app: heroic,
+            epic_launcher: g.source == Source::Epic && is_epic_launcher(g),
             own,
             off,
             stores,
@@ -206,6 +212,9 @@ pub struct Env {
     pub never: Vec<PathBuf>,
     /// Lutris's database and game files (native, Flatpak).
     pub lutris: Vec<super::lutris::Install>,
+    /// Epic's own launcher's data folders (`com.epicgames.eglv2`): its games' prefixes are in
+    /// `compat/compatdata/<app>/pfx`. Only those folders are looked at, no file of it is read.
+    pub epic: Vec<PathBuf>,
 }
 
 impl Env {
@@ -248,6 +257,7 @@ impl Env {
             steam_libraries: libs,
             heroic: vec![home.join(".config/heroic"), home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic")],
             user: std::env::var("USER").unwrap_or_default(),
+            epic: vec![home.join(".local/share").join(crate::scan::epic_launcher::DATA_FOLDER)],
             never,
         }
     }
@@ -603,6 +613,10 @@ fn own_prefix(g: &GameInfo, env: &Env, prefix: &Path) -> bool {
         }
     }
     let Some(app) = &g.heroic_app else { return false };
+    // Epic's own launcher's prefix for this game: named for it.
+    if g.epic_launcher && env.epic.iter().any(|d| prefix == epic_launcher_prefix(d, app)) {
+        return true;
+    }
     let mut mine = false;
     let mut others = false;
     for dir in &env.heroic {
@@ -870,6 +884,15 @@ pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
             }
         }
     }
+    // Epic's own launcher keeps each game's Proton prefix under its data folder.
+    if let Some(app) = g.heroic_app.as_ref().filter(|a| g.epic_launcher && !a.starts_with('.')) {
+        for dir in &env.epic {
+            let p = epic_launcher_prefix(dir, app);
+            if is_prefix(&p) {
+                return Some(p);
+            }
+        }
+    }
     if let Some(app) = &g.heroic_app {
         for dir in &env.heroic {
             if let Some(p) = heroic_prefix(&dir.join("GamesConfig").join(format!("{app}.json")), app, env) {
@@ -884,6 +907,11 @@ pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
     }
     let dir = g.install_dir.as_ref()?;
     crate::addgame::prefix_of(&dir.join("x")).filter(|p| is_prefix(p))
+}
+
+/// The Proton prefix Epic's own launcher (data folder `dir`) runs the game `app` in.
+fn epic_launcher_prefix(dir: &Path, app: &str) -> PathBuf {
+    dir.join("compat/compatdata").join(app).join("pfx")
 }
 
 /// The user folders in a prefix (`steamuser`, the login name, any other but Public).
@@ -1654,6 +1682,42 @@ mod tests {
         touch(&remote.join("cloud.sav"));
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote], "{:?}", l.found.roots);
+    }
+
+    /// A game Epic's own launcher runs: its Proton prefix is that launcher's, named for the game,
+    /// and the game's alone (its saves are guessed there when the list doesn't know it).
+    #[test]
+    fn epic_launcher_games_get_the_launchers_prefix() {
+        let mut h = home();
+        let egl = h.env.xdg_data.join("com.epicgames.eglv2");
+        h.env.epic = vec![egl.clone()];
+        let user = egl.join("compat/compatdata/ArtOne/pfx/drive_c/users/steamuser");
+        touch(&user.join("AppData/Local/MadeUp/Saved/SaveGames/s.sav"));
+        let other = egl.join("compat/compatdata/ArtTwo/pfx/drive_c/users/steamuser");
+        touch(&other.join("AppData/Local/Radiant/Saved/SaveGames/r.sav"));
+        let m = Manifest::new(Data {
+            games: vec![Entry {
+                steam: vec![],
+                ..entry(&[("<winLocalAppData>/MadeUp/Saved/SaveGames", Some("windows"))])
+            }],
+            aliases: vec![],
+        });
+        let game = |app: &str, name: &str| GameInfo {
+            names: vec![name.into()],
+            heroic_app: Some(app.into()),
+            epic_launcher: true,
+            install_dir: Some(h.env.home.join("Games").join(app)),
+            ..Default::default()
+        };
+        let l = locate(&game("ArtOne", "Made-up Quest"), &h.env, Some(&m));
+        assert_eq!(l.prefix, Some(egl.join("compat/compatdata/ArtOne/pfx")));
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&user.join("AppData/Local/MadeUp/Saved/SaveGames")]);
+        let l = locate(&game("ArtTwo", "Made-up Radiant"), &h.env, Some(&m));
+        assert!(l.prefix_own && l.guessed);
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&other.join("AppData/Local/Radiant")]);
+        // Not started by that launcher (Heroic's or Legendary's copy): not its prefix.
+        let heroic = GameInfo { epic_launcher: false, ..game("ArtOne", "Made-up Quest") };
+        assert_eq!(locate(&heroic, &h.env, Some(&m)).prefix, None);
     }
 
     /// A store's app or launcher in the game's own prefix (Proton puts the EA app in each EA game's
