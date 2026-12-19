@@ -536,13 +536,13 @@ impl Places {
     }
 
     /// `file` is one of the game's: found there now, the player's own, one the list names, or in
-    /// a folder of the game's own that isn't shared.
+    /// a folder of the game's own (its prefix, a list's folder) that others don't share.
     pub fn holds_file(&self, file: &Path) -> bool {
         if self.files.iter().any(|f| f == file) || self.patterns.iter().any(|p| p.holds(file)) {
             return true;
         }
         file.parent().is_some_and(|d| {
-            !self.shared_root(d)
+            !shared_folder(&self.env, d)
                 && (self.dirs.iter().any(|x| d.starts_with(x)) || self.patterns.iter().any(|p| p.holds(d)))
         })
     }
@@ -561,15 +561,21 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     out.dirs.extend(steam_cloud_dirs(g, env));
     // An install folder that is a whole library or home isn't the game's own.
     out.dirs.extend(g.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
-    // The player's own folders (a file of theirs: that file, in its folder).
-    out.dirs.extend(
-        g.own
-            .iter()
-            .filter(|p| p.is_absolute() && !shared_folder(env, p) && walk::kind_of(p) != walk::Kind::File)
-            .cloned(),
-    );
+    // The player's own folders, and their files: that file, in its folder. One that is gone (when
+    // a restore is wanted most) may have been either.
     out.shared = own_file_dirs(g);
-    out.files.extend(g.own.iter().filter(|p| p.is_absolute() && walk::kind_of(p) == walk::Kind::File).cloned());
+    for p in g.own.iter().filter(|p| p.is_absolute()) {
+        let kind = walk::kind_of(p);
+        if kind != walk::Kind::File && !shared_folder(env, p) {
+            out.dirs.push(p.clone());
+        }
+        if kind == walk::Kind::File {
+            out.files.push(p.clone());
+        } else if kind == walk::Kind::Missing {
+            out.files.push(p.clone());
+            out.shared.extend(p.parent().filter(|d| d.parent().is_some()).map(Path::to_path_buf));
+        }
+    }
     out.env = env.clone();
     for (root, files) in l.found.roots {
         if out.shared_root(&root) {
@@ -1109,6 +1115,30 @@ mod tests {
         assert!(l.found.roots[&own].contains(Path::new("s.dat")));
         assert_eq!(l.own_missing, [h.env.home.join("gone"), h.env.home.clone()]);
         assert!(l.prefix.is_none());
+    }
+
+    /// A file of the player's own may go back once it is gone, and alone; a file of theirs in a
+    /// folder the list names leaves that folder's other files restorable.
+    #[test]
+    fn own_files_restore_once_gone() {
+        let h = home();
+        let data = h.env.xdg_data.join("madeup");
+        touch(&data.join("slot1.sav"));
+        let drive = h._t.path().join("mnt/games");
+        let gone = drive.join("madeup/save.dat");
+        fs::create_dir_all(gone.parent().unwrap()).unwrap();
+        let gone_cfg = h.env.xdg_config.join("madeup.cfg");
+        let m = Manifest::new(Data { games: vec![entry(&[("<xdgData>/madeup", Some("linux"))])], aliases: vec![] });
+        let g = GameInfo { own: vec![data.join("slot1.sav"), gone.clone(), gone_cfg.clone()], ..steam_game(&h) };
+        let p = places(&g, &h.env, Some(&m));
+        // Gone: that path alone, in a folder that is the game's only file by file.
+        for f in [&gone, &gone_cfg] {
+            assert!(p.shared_root(f.parent().unwrap()) && p.holds_file(f), "{f:?}");
+        }
+        assert!(!p.holds_file(&drive.join("madeup/other.dat")));
+        assert!(!p.holds_file(&h.env.xdg_config.join("autostart/evil.desktop")));
+        // The list's folder still vouches for a slot deleted since the backup.
+        assert!(p.holds_file(&data.join("slot2.sav")));
     }
 
     /// A single save file next to Lodestar's own folders (in `~/.config`, `~/.local/share`, the

@@ -629,6 +629,14 @@ mod tests {
         assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
         assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
         assert_eq!(std::fs::read(&in_home).unwrap(), b"first");
+        // Also once they were deleted.
+        std::fs::remove_file(&in_cfg).unwrap();
+        std::fs::remove_file(&in_home).unwrap();
+        st.restore_saves(id, view.backups[0].path.clone());
+        settle(&mut st);
+        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
+        assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
+        assert_eq!(std::fs::read(&in_home).unwrap(), b"first");
         // A backup with another program's file in ~/.config: refused, nothing written.
         let g = st.game_info(st.library.get(id).unwrap());
         let evil = cfg.join("autostart/evil.desktop");
@@ -655,8 +663,8 @@ mod tests {
         assert_eq!(std::fs::read(&in_cfg).unwrap(), b"first");
     }
 
-    /// A save file the player added, on a games drive outside the home folder, is backed up with
-    /// its folder and restored there.
+    /// A save file the player added, on a games drive outside the home folder, is backed up and
+    /// restored there, also once it was deleted; nothing else in its folder is touched.
     #[test]
     fn a_save_file_of_the_players_own_restores() {
         let dir = tempfile::tempdir().unwrap();
@@ -682,6 +690,11 @@ mod tests {
         assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
         assert_eq!(std::fs::read(saves.join("save.dat")).unwrap(), b"first");
         assert_eq!(std::fs::read(saves.join("other.dat")).unwrap(), b"not the player's");
+        std::fs::remove_file(saves.join("save.dat")).unwrap();
+        st.restore_saves(id, view.backups[0].path.clone());
+        settle(&mut st);
+        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
+        assert_eq!(std::fs::read(saves.join("save.dat")).unwrap(), b"first");
     }
 
     /// Leave out / Back up again are kept in the settings by game, and a look follows them.
