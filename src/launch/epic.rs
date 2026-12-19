@@ -772,18 +772,36 @@ pub(crate) fn delivery_error(e: &zbus::Error) -> Delivery {
     Delivery::Failed(e.to_string())
 }
 
-/// Children of an introspected object (`<node name="x"/>`) and whether it serves the
-/// single-instance interface.
-pub(crate) fn introspected(xml: &str) -> (bool, Vec<String>) {
-    let serves = xml.contains(&format!("<interface name=\"{SI_INTERFACE}\""));
-    let children = xml
-        .split("<node name=\"")
-        .skip(1)
-        .filter_map(|rest| rest.split('"').next())
-        .filter(|n| !n.is_empty() && !n.starts_with('/'))
-        .map(String::from)
-        .collect();
-    (serves, children)
+/// What one introspected object says: where below it the single-instance interface is
+/// served (`Some("")`: by the object itself; zbus describes the whole subtree, nested), and its
+/// direct children (other servers may list only those, to be asked in turn).
+pub(crate) fn introspected(xml: &str) -> (Option<String>, Vec<String>) {
+    let attr = |tag: &str| {
+        let rest = tag.split_once("name=\"")?.1;
+        Some(rest.split('"').next()?.to_string())
+    };
+    // Names of the nodes we are inside (the described object itself first, unnamed).
+    let mut stack: Vec<String> = vec![];
+    let mut children = vec![];
+    for piece in xml.split('<').skip(1) {
+        let tag = piece.split('>').next().unwrap_or("");
+        if tag.starts_with("/node") {
+            stack.pop();
+        } else if tag.starts_with("node") && !tag.starts_with("node_") {
+            // The object itself may carry its own full path as its name: not a child.
+            let name = if stack.is_empty() { String::new() } else { attr(tag).unwrap_or_default() };
+            if stack.len() == 1 && !name.is_empty() {
+                children.push(name.clone());
+            }
+            if !tag.ends_with('/') {
+                stack.push(name);
+            }
+        } else if tag.starts_with("interface") && attr(tag).as_deref() == Some(SI_INTERFACE) {
+            let path: Vec<&str> = stack.iter().skip(1).map(String::as_str).collect();
+            return (Some(path.join("/")), children);
+        }
+    }
+    (None, children)
 }
 
 /// Where `owner` serves the single-instance call, asked by introspection (read only; a few
@@ -802,9 +820,10 @@ fn find_single_instance(conn: &zbus::blocking::Connection, owner: &str) -> Optio
             .and_then(|b| b.build())
             .and_then(|p| p.introspect().map_err(zbus::Error::from))
             .ok()?;
-        let (serves, children) = introspected(&xml);
-        if serves {
-            return Some(path);
+        let (served, children) = introspected(&xml);
+        if let Some(below) = served {
+            let base = path.trim_end_matches('/');
+            return Some(if below.is_empty() { path } else { format!("{base}/{below}") });
         }
         if depth < 8 {
             let base = path.trim_end_matches('/');

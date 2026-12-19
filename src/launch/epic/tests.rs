@@ -554,20 +554,55 @@ fn what_a_failed_single_instance_call_means() {
 
 #[test]
 fn where_the_single_instance_call_is_served() {
-    let root = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN">
+    // zbus (the launcher's own library) describes the whole subtree, nested.
+    let zbus = r#"<!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
 <node>
+  <interface name="org.freedesktop.DBus.Peer">
+    <method name="Ping">
+    </method>
+  </interface>
+  <node name="com">
+    <node name="epicgames">
+      <node name="eglv2">
+        <node name="SingleInstance">
+          <interface name="org.freedesktop.DBus.Introspectable">
+          </interface>
+          <interface name="org.SingleInstance.DBus">
+            <method name="ExecuteCallback">
+              <arg name="argv" type="as" direction="in"/>
+              <arg name="cwd" type="s" direction="in"/>
+            </method>
+          </interface>
+        </node>
+      </node>
+    </node>
+  </node>
+  <node name="org">
+  </node>
+</node>"#;
+    let (at, children) = introspected(zbus);
+    assert_eq!(at.as_deref(), Some("com/epicgames/eglv2/SingleInstance"));
+    assert_eq!(children, ["com"], "found before the rest was read");
+    // Others list only the direct children, self-closing, to be asked in turn.
+    let flat = r#"<node>
   <interface name="org.freedesktop.DBus.Peer"><method name="Ping"/></interface>
   <node name="com"/>
   <node name="org"/>
 </node>"#;
-    assert_eq!(introspected(root), (false, vec!["com".to_string(), "org".to_string()]));
+    assert_eq!(introspected(flat), (None, vec!["com".to_string(), "org".to_string()]));
+    // Served by the object asked (its own path as its name).
     let leaf = r#"<node name="/com/epicgames/eglv2/SingleInstance">
   <interface name="org.SingleInstance.DBus">
     <method name="ExecuteCallback"><arg name="argv" type="as" direction="in"/><arg name="cwd" type="s" direction="in"/></method>
   </interface>
 </node>"#;
-    assert_eq!(introspected(leaf), (true, vec![]));
-    assert_eq!(introspected("<node/>"), (false, vec![]));
+    assert_eq!(introspected(leaf), (Some(String::new()), vec![]));
+    // Served elsewhere than the plugin's usual path: found there.
+    let other = zbus.replace("<node name=\"eglv2\">", "<node name=\"eglv3\">");
+    assert_eq!(introspected(&other).0.as_deref(), Some("com/epicgames/eglv3/SingleInstance"));
+    assert_eq!(introspected("<node/>"), (None, vec![]));
+    assert_eq!(introspected("<node><interface name=\"org.SingleInstance.DBusX\"/></node>").0, None);
 }
 
 #[test]
