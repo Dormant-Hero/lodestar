@@ -1601,3 +1601,40 @@ fn a_saved_change_shows_on_the_desktop_when_the_theme_is_in_use_there() {
     assert_eq!(st.desktop_theme.file.desktop.control_radius, Some(9.0));
     assert!(st.style_generation > style, "the window's look is made again");
 }
+
+/// A save of the theme both modes draw is read on the theme worker: the old look stays until
+/// the saved one is read, then both modes draw it, and nothing is read on the UI thread.
+#[test]
+fn a_saved_change_to_the_theme_in_use_is_read_off_the_ui_thread() {
+    use crate::theme::parts::Part;
+    let dir = themes_dir();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    let theme = st.paths.themes_dir().join("mine");
+    crate::test_support::write_file(&theme.join("theme.toml"), b"[theme]\nname = \"Mine\"\n");
+    st.themes.refresh();
+    st.use_theme(Part::Desktop, "mine");
+    st.use_theme(Part::Controller, "mine");
+    let mut dlg = super::CreatorDlg::new();
+    dlg.doc = Some(Doc::open("mine", theme.clone()).unwrap());
+    let held = st.hold_theme_loads();
+    let read_here = crate::theme::full_loads_here();
+    let (desktop, controller) = (st.desktop_theme.clone(), st.controller_theme.clone());
+    crate::test_support::write_file(
+        &theme.join("theme.toml"),
+        b"[theme]\nname = \"Mine\"\n[palette]\naccent = \"#abcdef\"\n",
+    );
+    dlg.reload_in_use(&mut st);
+    assert_eq!(held.started(), "mine");
+    assert!(
+        std::sync::Arc::ptr_eq(&st.desktop_theme, &desktop)
+            && std::sync::Arc::ptr_eq(&st.controller_theme, &controller)
+    );
+    held.release();
+    assert_eq!(held.started(), "mine");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.file.palette.accent.to_hex(), "#abcdef");
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#abcdef");
+    assert_eq!(crate::theme::full_loads_here(), read_here);
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
+}

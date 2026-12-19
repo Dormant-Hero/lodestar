@@ -583,15 +583,8 @@ impl CreatorDlg {
 
     /// The theme in use in controller mode / on the desktop is this one: show the saved changes.
     fn reload_in_use(&self, st: &mut AppState) {
-        let Some(doc) = &self.doc else { return };
-        if st.controller_theme.key == doc.key {
-            let (t, _) = st.load_controller_theme(&doc.key);
-            st.controller_theme = t;
-        }
-        if st.desktop_theme.key == doc.key {
-            let (t, _) = st.themes.load_with_scheme(&doc.key, st.config.desktop_color_scheme.as_deref());
-            st.desktop_theme = t;
-            st.style_generation += 1;
+        if let Some(doc) = &self.doc {
+            st.reload_drawn(&doc.key);
         }
     }
 

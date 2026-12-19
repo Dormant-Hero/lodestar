@@ -51,6 +51,9 @@ enum After {
     /// Show it and save it as the choice, then `Then`; when it can't be loaded, keep the theme
     /// shown and the saved choice and say why (`use_theme_then`).
     Switch(ThemeTicket, Then),
+    /// Draw it, leaving the saved choice as it is; when it can't be loaded, draw Lodestar's own
+    /// theme in its place (`reload_drawn`).
+    Draw,
 }
 
 /// How many switches `theme_outcome` remembers.
@@ -86,11 +89,6 @@ impl ThemeLoads {
 }
 
 impl AppState {
-    /// The controller theme `key` with the colour scheme the user picked for it.
-    pub fn load_controller_theme(&self, key: &str) -> (Arc<Theme>, Option<String>) {
-        self.themes.load_with_scheme(key, self.config.controller.color_scheme.as_deref())
-    }
-
     /// Switch `part`'s mode to listed theme `key`, a user theme once it is read. When it can't
     /// be loaded the player is told why, and the theme shown and the saved choice stay as they
     /// were (no other theme is saved in its place).
@@ -247,6 +245,8 @@ impl AppState {
                     self.draw_theme(part, before);
                 }
             }
+            (After::Draw, Ok(theme)) => self.draw_theme(part, theme),
+            (After::Draw, Err(_)) => self.draw_theme(part, crate::theme::default_theme(self.scheme(part))),
         }
     }
 
@@ -326,6 +326,33 @@ impl AppState {
             }
             if self.set_to(part) == Some(key) {
                 self.use_theme(part, "Lodestar");
+            }
+        }
+    }
+
+    /// Theme `key`'s files were saved (the theme creator): each mode drawing it draws them, with
+    /// its colour scheme, and the saved choices stay as they are. While a switch of a mode
+    /// waits, only a save of the theme it switches to is read again.
+    pub fn reload_drawn(&mut self, key: &str) {
+        for part in [Part::Desktop, Part::Controller] {
+            let drawn = match part {
+                Part::Desktop => &self.desktop_theme,
+                Part::Controller => &self.controller_theme,
+            };
+            if drawn.key != key {
+                continue;
+            }
+            match self.theme_loads.switching_to(part) {
+                Some(to) if to == key => self.switch_again(part),
+                Some(_) => {}
+                None => match self.themes.find(key).cloned() {
+                    Some(info) => self.load_theme(part, info, key, After::Draw),
+                    None => {
+                        self.cancel_theme_load(part);
+                        let pending = Pending { key: key.to_string(), asked: key.to_string(), after: After::Draw };
+                        self.land(part, pending, Err(format!("Theme “{key}” not found")));
+                    }
+                },
             }
         }
     }
