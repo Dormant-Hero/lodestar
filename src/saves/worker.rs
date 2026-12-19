@@ -340,17 +340,18 @@ fn do_job(
             let env = ctx.env();
             let total = games.len();
             let mut results = vec![];
+            let mut made = vec![];
             for (i, g) in games.iter().enumerate() {
                 if total > 1 {
                     send(Done::Progress { done: i, total, name: g.game.name.clone() });
                 }
                 let m = the_list(ctx, list);
                 let skip_cloud = !by_hand && !ctx.include_cloud;
-                let mut r = back_up(g, &env, m, &ctx.folder, kind, now(), skip_cloud);
+                let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), skip_cloud, &mut made);
                 if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
                     std::thread::sleep(std::time::Duration::from_secs(3));
-                    r = back_up(g, &env, the_list(ctx, list), &ctx.folder, kind, now(), skip_cloud);
+                    r = back_up_into(g, &env, the_list(ctx, list), &ctx.folder, kind, now(), skip_cloud, &mut made);
                 }
                 if let Outcome::Changing(why) = r {
                     r = Outcome::Failed(why);
@@ -364,7 +365,8 @@ fn do_job(
                 }
                 results.push((g.id, g.game.name.clone(), r));
             }
-            let tidy = store::enforce(&ctx.folder, ctx.limits, None);
+            // This job's backups are kept whatever their time says (a clock set back).
+            let tidy = store::enforce(&ctx.folder, ctx.limits, &made);
             send(Done::BackedUp { kind, results, tidy });
         }
         Job::Restore { game, backup } => {
@@ -428,7 +430,8 @@ fn do_job(
                 now: now(),
             };
             let result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
-            let tidy = store::enforce(&ctx.folder, ctx.limits, result.as_ref().ok().and_then(|r| r.undo.as_deref()));
+            let undo = result.as_ref().ok().map(|r| r.undo.as_slice()).unwrap_or_default();
+            let tidy = store::enforce(&ctx.folder, ctx.limits, undo);
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view });
@@ -503,8 +506,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     }
 }
 
-/// Back up one game's saves (`skip_cloud`: not when its store's cloud keeps them, see
-/// [`find::left_out`]).
+/// [`back_up_into`], for tests.
+#[cfg(test)]
 pub fn back_up(
     g: &GameInfo,
     env: &Env,
@@ -513,6 +516,22 @@ pub fn back_up(
     kind: Kind,
     now: i64,
     skip_cloud: bool,
+) -> Outcome {
+    back_up_into(g, env, m, folder, kind, now, skip_cloud, &mut vec![])
+}
+
+/// Back up one game's saves (`skip_cloud`: not when its store's cloud keeps them, see
+/// [`find::left_out`]), adding the backup it made to `made`.
+#[allow(clippy::too_many_arguments)]
+fn back_up_into(
+    g: &GameInfo,
+    env: &Env,
+    m: Option<&Manifest>,
+    folder: &Path,
+    kind: Kind,
+    now: i64,
+    skip_cloud: bool,
+    made: &mut Vec<PathBuf>,
 ) -> Outcome {
     let l = find::locate(g, env, m);
     // Why, for Save logs (the game's name and counts only: a folder may be a setting's value).
@@ -597,7 +616,9 @@ pub fn back_up(
                 let _ = std::fs::remove_file(&path);
                 return Outcome::Same;
             }
-            Outcome::Made(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0))
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            made.push(path);
+            Outcome::Made(size)
         }
         Err(e @ archive::Error::Changing(_)) => Outcome::Changing(e.to_string()),
         Err(e) => {
