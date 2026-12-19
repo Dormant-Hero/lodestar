@@ -474,11 +474,11 @@ mod tests {
         assert!(t.contains("const steamKnown = [];"), "{t}");
         // Lodestar is told of each, while the game starts.
         assert!(t.contains("callDBus(feed, feedPath, feedIface, \"SteamWindow\", String(w.internalId));"), "{t}");
-        assert!(t.contains("if (steamAside && feed !== \"\") {"), "{t}");
+        assert!(t.contains("        if (steamAside) {\n            steamTell(w);"), "{t}");
         let odd = Load { steam_windows: vec!["{s-1}".into(), "\"];x();[\"".into()], ..Load::default() };
         let t = session_script(&s, &odd);
         assert!(t.contains(r#"const steamKnown = ["{s-1}","\"];x();[\""];"#), "{t}");
-        assert!(t.contains("if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {"), "{t}");
+        assert!(t.contains("if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {\n        steamAdd(w);\n        steamTell(w);"), "{t}");
         // Only with the covers.
         let bare = session_script(&Session { covers: false, ..s }, &odd);
         assert!(!bare.contains("steamKnown"), "{bare}");

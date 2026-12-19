@@ -51,9 +51,16 @@ function steamAdd(w) {
     w.outputChanged.connect(coverRules);
     w.minimizedChanged.connect(coverRules);
 }
+function steamTell(w) {
+    if (feed !== "") {
+        callDBus(feed, feedPath, feedIface, "SteamWindow", String(w.internalId));
+    }
+}
+// Told again: it counts for another ten minutes from now.
 for (const w of workspace.windowList()) {
     if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {
         steamAdd(w);
+        steamTell(w);
     }
 }
 function steamAsks(w) {
@@ -182,8 +189,8 @@ workspace.windowActivated.connect(onActivated);
 workspace.windowAdded.connect(function (w) {
     if (isSteamClient(w)) {
         steamAdd(w);
-        if (steamAside && feed !== "") {
-            callDBus(feed, feedPath, feedIface, "SteamWindow", String(w.internalId));
+        if (steamAside) {
+            steamTell(w);
         }
     }
 });
