@@ -450,6 +450,7 @@ fn only_epic_launcher_links_go_through_the_helper() {
     };
     let note = Path::new("/home/u/.cache/lodestar/logs/7.epic-status");
     let folder = Path::new("/home/u/Games/SmorgeAVJH5");
+    assert!(goes_through_helper(&link(LINK)));
     let r = through_helper(&link(LINK), Some(folder), note).expect("an Epic link goes through the helper");
     assert_eq!(r.program, self_exe().unwrap());
     let me = std::process::id().to_string();
@@ -482,6 +483,7 @@ fn only_epic_launcher_links_go_through_the_helper() {
     let mut direct = link(LINK);
     direct.program = "/home/u/Applications/EpicGamesLauncher-x86_64.AppImage".into();
     assert!(through_helper(&direct, None, note).is_none(), "already the launcher itself");
+    assert!(!goes_through_helper(&direct));
 }
 
 #[test]

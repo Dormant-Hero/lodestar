@@ -102,13 +102,10 @@ pub(crate) const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// there): the helper watches it too. Everything else (environment, tracking, what the UI
 /// shows) stays.
 pub(super) fn through_helper(r: &Resolved, followed: Option<&Path>, note: &Path) -> Option<Resolved> {
-    if r.kind != ResolvedKind::OpenUrl || r.program != "xdg-open" {
+    if !goes_through_helper(r) {
         return None;
     }
     let [link] = r.args.as_slice() else { return None };
-    if !crate::scan::epic_launcher::is_link(link) {
-        return None;
-    }
     let me = self_exe()?;
     let mut args = vec![FLAG.to_string(), link.clone(), "--note".into(), note.display().to_string()];
     args.extend(["--parent".to_string(), std::process::id().to_string()]);
@@ -116,6 +113,13 @@ pub(super) fn through_helper(r: &Resolved, followed: Option<&Path>, note: &Path)
         args.extend(["--folder".to_string(), f.display().to_string()]);
     }
     Some(Resolved { program: me.to_string(), args, ..r.clone() })
+}
+
+/// `r` is an Epic launcher link handed to the desktop, which Play hands to the helper instead.
+pub(crate) fn goes_through_helper(r: &Resolved) -> bool {
+    r.kind == ResolvedKind::OpenUrl
+        && r.program == "xdg-open"
+        && matches!(r.args.as_slice(), [link] if crate::scan::epic_launcher::is_link(link))
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -72,6 +72,13 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     let r = launch::resolve(&game)?;
     println!("kind:     {:?}", r.kind);
     println!("will run: {}", r.display);
+    if crate::launch::epic::goes_through_helper(&r) {
+        println!(
+            "through:  {} (starts the Epic Games Launcher in the background first when it isn't running, then \
+             hands it the link over D-Bus)",
+            crate::launch::epic::FLAG
+        );
+    }
     if let Some(cwd) = &r.cwd {
         println!("in:       {}", cwd.display());
     }
