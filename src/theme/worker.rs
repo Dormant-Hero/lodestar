@@ -96,6 +96,12 @@ impl Shared {
         })
     }
 
+    /// No job waits to run.
+    fn resting(&self) -> bool {
+        let q = self.lock();
+        q.loads.iter().all(Option::is_none) && q.looks.is_empty()
+    }
+
     /// The next job, oldest load first, then the newest look; None once the worker is closed.
     fn next(&self) -> Option<Job> {
         let mut q = self.lock();
@@ -136,6 +142,12 @@ impl Worker {
             .spawn(move || {
                 while let Some(job) = s.next() {
                     s.run(job);
+                    if s.resting() {
+                        // A read leaves its scratch memory in this thread's own heap, which
+                        // nothing else reuses: give it back while nothing more waits.
+                        // SAFETY: malloc_trim only returns free memory to the system.
+                        unsafe { libc::malloc_trim(0) };
+                    }
                 }
             })
             .map_err(|e| log::warn!("theme worker: {e}"))
