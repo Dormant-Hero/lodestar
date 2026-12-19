@@ -126,6 +126,16 @@ pub struct Folder {
     pub bytes: u64,
 }
 
+impl View {
+    /// The store whose cloud keeps the saves found, when a backup of many games leaves the game
+    /// out (`backed`: the sources the player backs up anyway; `own`: the player added a folder).
+    /// Never with no saves found: those games are said to have none.
+    pub fn left_out(&self, backed: &[CloudSource], own: bool) -> Option<&'static str> {
+        let chosen = |c: &str| CloudSource::of(c, self.cloud_heroic).is_none_or(|s| backed.contains(&s));
+        self.cloud.filter(|c| !chosen(c) && !own && !self.folders.is_empty())
+    }
+}
+
 /// What Look found.
 #[derive(Clone, Debug, Default)]
 pub struct View {
@@ -968,6 +978,12 @@ mod tests {
         let env = Env { heroic: vec![home.join(".config/heroic")], ..env_at(&home) };
         let v = look(&g, &env, Some(&m), &home.join("backups"), true);
         assert_eq!((v.cloud, v.cloud_heroic), (Some("gog"), true));
+        // Said left out unless Heroic's games are chosen, or a folder of the player's is added.
+        assert_eq!(v.left_out(&[CloudSource::Steam], false), Some("gog"));
+        assert_eq!(v.left_out(&[CloudSource::Heroic], false), None);
+        assert_eq!(v.left_out(&[], true), None);
+        // With no saves found it is one with no saves, not one left out.
+        assert_eq!(View { folders: vec![], ..v.clone() }.left_out(&[], false), None);
         assert!(super::super::cloud_note("gog", v.cloud_heroic).contains("turn off \"Sync saves\""));
         let store = GameInfo { syncs: find::Syncs::Store, ..g };
         let v = look(&store, &env, Some(&m), &home.join("backups"), true);

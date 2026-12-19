@@ -257,9 +257,7 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             pal,
         );
     }
-    let backed = st.config.save_backups.cloud_backed();
-    let chosen = |c: &str| crate::saves::CloudSource::of(c, v.cloud_heroic).is_none_or(|s| backed.contains(&s));
-    if let Some(c) = v.cloud.filter(|c| !chosen(c) && d.own.is_empty()) {
+    if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
         ui.add_space(4.0);
         let text = format!(
             "{} keeps this game's saves, so it is left out of \"Back up all\" and after playing. Back up saves now \
