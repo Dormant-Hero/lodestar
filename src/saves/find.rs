@@ -519,7 +519,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out.prefix_own = out.prefix.as_deref().is_some_and(|p| own_prefix(g, env, p));
     out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
-    // The files the list calls settings, not saves (for Steam Cloud below).
+    // The files the list calls settings, not saves (for Steam Cloud and Heroic below).
     // Each file the list's paths find, by the most specific path finding it: whether that path is
     // only settings (a save folder inside a settings folder holds saves; a settings file inside
     // a save folder is settings).
@@ -539,7 +539,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             walk::walk(p, &broad, &mut out.found);
         }
         let only = |f: &super::manifest::FileEntry| !f.tags.is_empty() && !f.tags.iter().any(|t| t == "save");
-        if g.steam_appid.is_some() && entry.files.iter().any(only) {
+        if (g.steam_appid.is_some() || g.syncs == Syncs::Heroic) && entry.files.iter().any(only) {
             for f in &entry.files {
                 let one = super::manifest::Entry { files: vec![f.clone()], ..entry.clone() };
                 let mut found = walk::Found { skip: out.found.skip.clone(), ..Default::default() };
@@ -652,8 +652,11 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         }
     }
     // Heroic syncs only the folders set for the game (one left from an earlier prefix holds none
-    // of the saves found here): kept there only when every save file found is in one of them.
+    // of the saves found here): kept there only when every save file found is in one of them
+    // (the files the list calls settings aside, as for Steam).
     if g.syncs == Syncs::Heroic && out.cloud.is_some() && out.found.file_count() > 0 {
+        let setting = |r: &Path, f: &Path| settings.get(&r.join(f)).is_some_and(|(_, s)| *s);
+        let saves_only = out.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| !setting(r, f)));
         let app = g.heroic_app.as_deref().unwrap_or_default();
         let dirs: Vec<PathBuf> = heroic_saves(env, app)
             .iter()
@@ -670,6 +673,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             .roots
             .iter()
             .flat_map(|(r, fs)| fs.iter().map(move |f| (r, f)))
+            .filter(|(r, f)| !(saves_only && setting(r, f)))
             .map(|(r, f)| {
                 let real = real_roots[r].as_ref().map(|rr| rr.join(f));
                 dirs.iter().any(|d| r.join(f).starts_with(d) || real.as_ref().is_some_and(|x| x.starts_with(d)))
@@ -2994,6 +2998,19 @@ mod tests {
         write(&saves.display().to_string());
         let l = locate(&g, &h.env, Some(&both));
         assert_eq!((l.cloud, l.cloud_unsynced, l.cloud_partly), (None, Some("gog"), Some("gog")));
+        // A settings folder the list names beside the saves: Heroic syncs the saves, so kept.
+        let config = pfx.join("drive_c/users/player/AppData/Local/Cloudy/Config");
+        touch(&config.join("GameUserSettings.ini"));
+        let mut entry = Entry { cloud: vec!["gog".into()], ..entry(&[("<winAppData>/Cloudy", Some("windows"))]) };
+        entry.files.push(FileEntry {
+            path: "<winLocalAppData>/Cloudy/Config".into(),
+            tags: vec!["config".into()],
+            when: vec![When { os: Some("windows".into()), store: None }],
+        });
+        let with_config = Manifest::new(Data { games: vec![entry], aliases: vec![] });
+        let l = locate(&g, &h.env, Some(&with_config));
+        assert_eq!(l.found.file_count(), 2);
+        assert_eq!((l.cloud, l.cloud_unsynced), (Some("gog"), None));
     }
 
     #[test]
