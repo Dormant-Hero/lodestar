@@ -42,6 +42,72 @@ pub struct GameInfo {
     pub bases: Vec<PathBuf>,
     /// How many games of its launcher use its prefix (0: not known).
     pub prefix_games: usize,
+    /// Whether what runs the game keeps its saves in the store's cloud.
+    pub syncs: Syncs,
+}
+
+/// Whether what runs a game keeps its saves in its store's cloud: only then is it left out of
+/// backups of many games as one whose saves are kept there ([`left_out`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Syncs {
+    /// The store's own client runs it and keeps its saves in the cloud the list names: Steam,
+    /// the EA app, Ubisoft Connect, Epic's own launcher.
+    #[default]
+    Store,
+    /// Heroic runs it: only when the game's "sync saves" setting is on there.
+    Heroic,
+    /// Nothing that keeps its saves in a cloud: Lutris or plain Wine (a GOG game too: GOG Galaxy
+    /// doesn't run on Linux), Legendary on its own.
+    Never,
+}
+
+/// What runs `g` and the store it came from: (the list's names for the store, [`Syncs`]).
+fn store_and_sync(g: &crate::model::Game) -> (&'static [&'static str], Syncs) {
+    use crate::model::{LaunchSpec, Source};
+    match g.source {
+        Source::Steam | Source::Ea | Source::Ubisoft => (list_stores(g.source), Syncs::Store),
+        Source::Epic if matches!(&g.launch, Some(LaunchSpec::Url(u)) if u.starts_with("com.epicgames.launcher:")) => {
+            (list_stores(g.source), Syncs::Store)
+        }
+        Source::Epic | Source::Gog | Source::Amazon => (list_stores(g.source), Syncs::Heroic),
+        _ => (list_stores(g.source), Syncs::Never),
+    }
+}
+
+/// A Lutris game from a store (Lutris's `service`): the store's paths count; only a store's own
+/// client running in Wine (Epic's, the EA app, Ubisoft Connect) keeps its saves in the cloud.
+fn lutris_store(service: &str) -> (&'static [&'static str], Syncs) {
+    use crate::model::Source;
+    match service {
+        "gog" => (list_stores(Source::Gog), Syncs::Never),
+        "egs" => (list_stores(Source::Epic), Syncs::Store),
+        "ea_app" | "origin" => (list_stores(Source::Ea), Syncs::Store),
+        "ubisoft" => (list_stores(Source::Ubisoft), Syncs::Store),
+        _ => (&[], Syncs::Never),
+    }
+}
+
+/// Whether the game's saves are kept in its store's cloud by what runs it here.
+fn syncs(g: &GameInfo, env: &Env) -> bool {
+    match g.syncs {
+        Syncs::Store => true,
+        Syncs::Never => false,
+        Syncs::Heroic => g.heroic_app.as_deref().is_some_and(|app| heroic_syncs(env, app)),
+    }
+}
+
+/// Heroic's "sync saves" setting for a game (`autoSyncSaves` in its `GamesConfig/<app>.json`; off
+/// when there is none). Only that settings file is read, never Heroic's login files.
+fn heroic_syncs(env: &Env, app: &str) -> bool {
+    if app.contains('/') || app.starts_with('.') {
+        return false;
+    }
+    env.heroic.iter().any(|dir| {
+        let file = dir.join("GamesConfig").join(format!("{app}.json"));
+        let Ok(b) = std::fs::read(&file) else { return false };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { return false };
+        v.get(app).unwrap_or(&v).get("autoSyncSaves").and_then(serde_json::Value::as_bool) == Some(true)
+    })
 }
 
 /// `g` with what its launcher's files say filled in: a Lutris game's prefix ([`GameInfo::launch_prefix`])
@@ -55,6 +121,13 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     out.launch_prefix = out.launch_prefix.or(l.prefix);
     out.bases = l.folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
     out.prefix_games = l.prefix_games.max(1);
+    if let Some((service, id)) = &l.service {
+        (out.stores, out.syncs) = lutris_store(service);
+        // A GOG game Lutris installed: its GOG id finds it in the list.
+        if service == "gog" {
+            out.gog_id = out.gog_id.or(id.parse().ok());
+        }
+    }
     std::borrow::Cow::Owned(out)
 }
 
@@ -84,6 +157,7 @@ impl GameInfo {
         let heroic = matches!(g.source, Source::Heroic | Source::Epic | Source::Gog | Source::Amazon)
             .then(|| g.source_id.clone())
             .filter(|s| !s.is_empty() && !s.contains('/'));
+        let (stores, syncs) = store_and_sync(g);
         GameInfo {
             id: g.id,
             game: super::archive::GameRef {
@@ -99,11 +173,12 @@ impl GameInfo {
             heroic_app: heroic,
             own,
             off,
-            stores: list_stores(g.source),
+            stores,
             launcher_saves: launcher_saves(g.source, g.install_dir.as_deref()),
             lutris_id: (g.source == Source::Lutris).then(|| g.source_id.clone()),
             bases: vec![],
             prefix_games: 0,
+            syncs,
         }
     }
 }
@@ -182,8 +257,11 @@ pub struct Located {
     /// The list knows the game.
     pub known: bool,
     /// The store whose cloud keeps its saves too (the list's name: steam, gog, epic …): the list
-    /// says so, or a Steam game's own Steam Cloud folder holds files.
+    /// says so, or a Steam game's own Steam Cloud folder holds files; never when what runs the
+    /// game here doesn't sync it ([`Syncs`]).
     pub cloud: Option<&'static str>,
+    /// The list says this store's cloud keeps the game's saves, but what runs it here doesn't.
+    pub cloud_unsynced: Option<&'static str>,
     /// The game's Wine / Proton prefix, when it has one.
     pub prefix: Option<PathBuf>,
     /// The player's own folders that aren't there (or are a whole home folder).
@@ -215,6 +293,9 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     if let Some((entry, how)) = manifest.and_then(|m| m.find_how(g.steam_appid, g.gog_id, &names)) {
         out.known = true;
         out.cloud = entry.cloud_of(g.stores);
+        if !syncs(g, env) {
+            out.cloud_unsynced = out.cloud.take();
+        }
         out.entry = Some((entry.name.clone(), how));
         out.in_prefix = needs_prefix(entry);
         let (pats, broad) = patterns(entry, g, env, out.prefix.as_deref());
@@ -263,6 +344,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             })
     };
     if g.steam_appid.is_some()
+        && syncs(g, env)
         && out.found.roots.iter().any(|(r, fs)| {
             auto_cloud(r, fs)
                 || fs.iter().any(|f| {

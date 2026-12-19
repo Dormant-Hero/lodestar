@@ -146,6 +146,9 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             if let Some(c) = l.cloud {
                 let _ = write!(head, " — cloud: {}", super::cloud_name(c));
             }
+            if let Some(c) = l.cloud_unsynced {
+                let _ = write!(head, " — {} isn't used for it here", super::cloud_name(c));
+            }
             let _ = writeln!(out, "{head}");
             if let Some(p) = &l.prefix {
                 let shared = if l.prefix_own { "" } else { " (may hold other games)" };
@@ -220,6 +223,96 @@ mod tests {
         let mut db = crate::db::Db::open_memory().unwrap();
         db.merge_scan(&[s], &[source]).unwrap();
         db.load_all().unwrap().remove(0)
+    }
+
+    /// A game is left out as one whose store keeps its saves in the cloud only when what runs it
+    /// here syncs them: Epic's own launcher does; Heroic only with its "sync saves" setting on for
+    /// the game; Legendary alone and Lutris (a GOG game there too) never.
+    #[test]
+    fn cloud_games_are_left_out_only_when_their_launcher_syncs_them() {
+        use crate::model::LaunchSpec;
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let mut env = find::Env {
+            home: home.clone(),
+            xdg_data: home.join(".local/share"),
+            xdg_config: home.join(".config"),
+            heroic: vec![home.join(".config/heroic")],
+            ..Default::default()
+        };
+        env.lutris = super::super::lutris::installs(&home, &env.xdg_data, &env.xdg_config);
+        for d in ["gogsaves", "epicsaves"] {
+            std::fs::create_dir_all(home.join(".local/share").join(d)).unwrap();
+            std::fs::write(home.join(".local/share").join(d).join("s.sav"), b"1").unwrap();
+        }
+        let file = |p: &str| FileEntry { path: p.into(), ..Default::default() };
+        let m = Manifest::new(Data {
+            games: vec![
+                Entry {
+                    name: "Cloudy GOG".into(),
+                    files: vec![file("<xdgData>/gogsaves")],
+                    gog: vec![111],
+                    cloud: vec!["gog".into()],
+                    ..Default::default()
+                },
+                Entry {
+                    name: "Cloudy Epic".into(),
+                    files: vec![file("<xdgData>/epicsaves")],
+                    cloud: vec!["epic".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        let game_with = |source: Source, id: &str, name: &str, launch: Option<LaunchSpec>| {
+            let mut s = ScannedGame::new(source, id, name);
+            s.launch = launch;
+            let mut db = crate::db::Db::open_memory().unwrap();
+            db.merge_scan(&[s], &[source]).unwrap();
+            db.load_all().unwrap().remove(0)
+        };
+        let egl = LaunchSpec::Url("com.epicgames.launcher://apps/a%3Ab%3AEpicOne?action=launch&silent=true".into());
+        let heroic = LaunchSpec::Url("heroic://launch?appName=111&runner=gog".into());
+        let games = [
+            game_with(Source::Gog, "111", "Cloudy GOG", Some(heroic)),
+            game_with(Source::Epic, "EpicOne", "Cloudy Epic", Some(egl)),
+            game_with(Source::Epic, "EpicTwo", "Cloudy Epic", None),
+            game_with(Source::Lutris, "7", "GOG Game In Lutris", None),
+        ];
+        // Lutris installed the GOG game (found by its GOG id).
+        let data = home.join(".local/share/lutris");
+        std::fs::create_dir_all(&data).unwrap();
+        let c = rusqlite::Connection::open(data.join("pga.db")).unwrap();
+        c.execute_batch(
+            "CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, directory TEXT, service TEXT, \
+             service_id TEXT); INSERT INTO games VALUES (7, 'x', 'x', '', 'gog', '111');",
+        )
+        .unwrap();
+        let why = |env: &find::Env| -> Vec<(Why, Option<&str>)> {
+            rows(&games, &Config::default(), env, Some(&m))
+                .iter()
+                .map(|r| (r.why.clone(), r.located.cloud_unsynced))
+                .collect()
+        };
+        let heroic_cfg = home.join(".config/heroic/GamesConfig");
+        std::fs::create_dir_all(&heroic_cfg).unwrap();
+        // Heroic's setting off (or no settings file): backed up.
+        std::fs::write(heroic_cfg.join("111.json"), r#"{"111": {"autoSyncSaves": false}}"#).unwrap();
+        let off =
+            [(Why::Found, Some("gog")), (Why::Cloud, None), (Why::Found, Some("epic")), (Why::Found, Some("gog"))];
+        assert_eq!(why(&env), off);
+        // On: left out.
+        std::fs::write(heroic_cfg.join("111.json"), r#"{"111": {"autoSyncSaves": true}}"#).unwrap();
+        assert_eq!(why(&env)[0], (Why::Cloud, None));
+        // Lutris's GOG game stays backed up whatever Heroic says of the same game.
+        assert_eq!(why(&env)[3], (Why::Found, Some("gog")));
+        let text = text(&rows(&games, &Config::default(), &env, Some(&m)), None, true, &home);
+        assert!(
+            text.contains(
+                "GOG Game In Lutris [lutris 7] — list: \"Cloudy GOG\" by GOG id — GOG Galaxy isn't used for it here"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

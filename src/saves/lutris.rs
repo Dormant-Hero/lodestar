@@ -40,6 +40,9 @@ pub struct Game {
     pub folders: Vec<PathBuf>,
     /// How many of Lutris's games name the same prefix (this one included).
     pub prefix_games: usize,
+    /// The store Lutris installed it from and its id there (`service`, `service_id`: "gog",
+    /// "1207664663"), lowercase.
+    pub service: Option<(String, String)>,
 }
 
 /// Program folders a game's .exe is often in, below the game's own folder.
@@ -58,10 +61,23 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
     let conn = crate::scan::desktop::common::open_sqlite_ro(&inst.db).ok()?;
     let cols = crate::scan::desktop::common::table_columns(&conn, "games");
     let col = |c: &str| if cols.contains(c) { c.to_string() } else { "NULL".to_string() };
-    let sql = format!("SELECT {}, {}, {} FROM games WHERE id = ?1", col("configpath"), col("slug"), col("directory"));
-    let text = |r: &rusqlite::Row, i: usize| r.get::<_, Option<String>>(i).ok().flatten().unwrap_or_default();
-    let (configpath, slug, directory) =
-        conn.query_row(&sql, [id], |r| Ok((text(r, 0), text(r, 1), text(r, 2)))).ok()?;
+    let sql = format!(
+        "SELECT {}, {}, {}, {}, {} FROM games WHERE id = ?1",
+        col("configpath"),
+        col("slug"),
+        col("directory"),
+        col("service"),
+        col("service_id")
+    );
+    // Lenient: Lutris has kept numbers in text columns.
+    let text = |r: &rusqlite::Row, i: usize| match r.get_ref(i) {
+        Ok(rusqlite::types::ValueRef::Text(t)) => String::from_utf8_lossy(t).trim().to_string(),
+        Ok(rusqlite::types::ValueRef::Integer(n)) => n.to_string(),
+        _ => String::new(),
+    };
+    let (configpath, slug, directory, service, service_id) =
+        conn.query_row(&sql, [id], |r| Ok((text(r, 0), text(r, 1), text(r, 2), text(r, 3), text(r, 4)))).ok()?;
+    let service = (!service.is_empty() && !service_id.is_empty()).then(|| (service.to_lowercase(), service_id));
     let directory = expand(&directory, home);
     let yml = game_file(inst, configpath.trim(), slug.trim());
     let y = yml
@@ -95,7 +111,7 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
         add(up.clone());
     }
     let prefix_games = prefix.as_ref().map_or(0, |p| prefix_users(inst, home, p));
-    Some(Game { prefix, folders, prefix_games })
+    Some(Game { prefix, folders, prefix_games, service })
 }
 
 /// The game's file: `<configpath>.yml`, else the newest `<slug>-<digits>.yml`.
