@@ -413,8 +413,11 @@ impl ControllerUi {
         format!("Preview live · {} to keep · {} to cancel", p.name(Button::A), p.name(Button::B))
     }
 
-    /// Menu → Controller theme: the themes, previewed live while the cursor moves.
-    fn open_theme_menu(&mut self, st: &AppState, now: f64) {
+    /// Menu → Controller theme: the themes, previewed live while the cursor moves. Looks read
+    /// for something else before (the theme creator's start page) may be older than the
+    /// themes' files: the preview reads its own.
+    fn open_theme_menu(&mut self, st: &mut AppState, now: f64) {
+        st.cancel_looks();
         self.theme_preview = Some(ThemePreview::new(st));
         let mut m = Menu::new(MenuKind::Themes, "Controller theme", Self::theme_items(st), now)
             .with_subtitle(Self::theme_menu_subtitle(st));

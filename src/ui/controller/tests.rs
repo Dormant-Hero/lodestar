@@ -2089,6 +2089,24 @@ fn a_theme_menu_reopened_during_a_failing_switch_keeps_the_theme_from_before() {
     }
 }
 
+/// A look read for the theme creator's start page and never taken there is not what the theme
+/// menu previews: the theme's files changed since, and the menu reads them again.
+#[test]
+fn the_theme_menu_reads_its_own_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let file = st.themes.themes_dir().join("u1/theme.toml");
+    std::fs::write(&file, "[theme]\nname = \"U1\"\n[palette]\naccent = \"#111111\"\n").unwrap();
+    st.request_look("u1");
+    std::fs::write(&file, "[theme]\nname = \"U1\"\n[palette]\naccent = \"#abcdef\"\n").unwrap();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#abcdef");
+}
+
 /// Five user themes, "u1" to "u5", for the theme menu.
 fn five_user_themes(dir: &std::path::Path) -> AppState {
     let mut st = AppState::for_test(dir);
