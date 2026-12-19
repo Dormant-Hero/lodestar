@@ -746,6 +746,37 @@ fn a_reload_during_a_switch_never_undoes_it() {
     assert_eq!(st.desktop_theme.file.theme.name, "A2");
 }
 
+/// A save in the theme creator of the theme a switch is reading, made after the worker read
+/// its files, is read again: the switch lands with the saved change.
+#[test]
+fn a_save_of_the_theme_a_switch_reads_is_read_again() {
+    for part in [Part::Desktop, Part::Controller] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        let (read_tx, read) = crossbeam_channel::unbounded::<String>();
+        let (go, go_rx) = crossbeam_channel::unbounded::<()>();
+        st.load_themes_with(Box::new(move |info, scheme| {
+            let theme = crate::theme::load_info(info, scheme);
+            let _ = read_tx.send(info.key.clone());
+            go_rx.recv_timeout(super::themes::BACKSTOP).map_err(|_| "held past the backstop".to_string())?;
+            theme
+        }));
+        st.use_theme(part, "b");
+        assert_eq!(read.recv_timeout(super::themes::BACKSTOP).unwrap(), "b");
+        std::fs::write(st.themes.themes_dir().join("b/theme.toml"), "[theme]\nname = \"B2\"\n").unwrap();
+        st.reload_drawn("b");
+        go.send(()).unwrap();
+        assert_eq!(read.recv_timeout(super::themes::BACKSTOP).unwrap(), "b", "read again");
+        go.send(()).unwrap();
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.theme.name.as_str(), saved.as_str()), ("B2", "b"), "{part:?}");
+    }
+}
+
 /// Settings saved by a Lodestar from before the saved themes had identities, beside a theme
 /// folder "mine" and a theme folder "night" claiming the id "maker.night".
 fn saved_before_identities(dir: &std::path::Path, desktop: &str, controller: &str) -> std::path::PathBuf {

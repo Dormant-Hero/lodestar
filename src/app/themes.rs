@@ -85,13 +85,17 @@ impl ThemeLoads {
         }
     }
 
+    /// The load `part`'s mode waits for.
+    fn waiting(&self, part: Part) -> Option<&Pending> {
+        match part {
+            Part::Desktop => self.desktop.as_ref(),
+            Part::Controller => self.controller.as_ref(),
+        }
+    }
+
     /// The theme a switch of `part`'s mode waits for.
     fn switching_to(&self, part: Part) -> Option<&str> {
-        let pending = match part {
-            Part::Desktop => &self.desktop,
-            Part::Controller => &self.controller,
-        };
-        pending.as_ref().filter(|p| matches!(p.after, After::Switch(..))).map(|p| p.key.as_str())
+        self.waiting(part).filter(|p| matches!(p.after, After::Switch(..))).map(|p| p.key.as_str())
     }
 
     fn ended(&mut self, ticket: ThemeTicket, outcome: Result<(), String>) {
@@ -152,7 +156,7 @@ impl AppState {
     /// Lodestar.
     pub fn reshow_theme(&mut self, part: Part) {
         if self.theme_loads.switching_to(part).is_some() {
-            return self.switch_again(part);
+            return self.ask_again(part);
         }
         let (saved, id) = self.saved(part);
         let asked = builtin::current_key(saved.trim()).to_string();
@@ -167,9 +171,9 @@ impl AppState {
         }
     }
 
-    /// Ask again for the theme a switch of `part`'s mode waits for, with the mode's colour
-    /// scheme now and the theme's files now.
-    fn switch_again(&mut self, part: Part) {
+    /// Ask again for the theme `part`'s mode waits for, with the mode's colour scheme now and
+    /// the theme's files now.
+    fn ask_again(&mut self, part: Part) {
         let Some(pending) = self.theme_loads.slot(part).take() else { return };
         match self.themes.find(&pending.key).cloned() {
             Some(info) => self.load_theme(part, info, &pending.asked, pending.after),
@@ -397,20 +401,18 @@ impl AppState {
     }
 
     /// Theme `key`'s files were saved (the theme creator): each mode drawing it draws them, with
-    /// its colour scheme, and the saved choices stay as they are. While a switch of a mode
-    /// waits, only a save of the theme it switches to is read again.
+    /// its colour scheme, and the saved choices stay as they are. While a load of a mode waits,
+    /// only a save of the theme it loads is read again, also before that theme is drawn.
     pub fn reload_drawn(&mut self, key: &str) {
         for part in [Part::Desktop, Part::Controller] {
             let drawn = match part {
                 Part::Desktop => &self.desktop_theme,
                 Part::Controller => &self.controller_theme,
             };
-            if drawn.key != key {
-                continue;
-            }
-            match self.theme_loads.switching_to(part) {
-                Some(to) if to == key => self.switch_again(part),
-                Some(_) => {}
+            match self.theme_loads.waiting(part).map(|p| p.key == key) {
+                Some(true) => self.ask_again(part),
+                Some(false) => {}
+                None if drawn.key != key => {}
                 None => match self.themes.find(key).cloned() {
                     Some(info) => self.load_theme(part, info, key, After::Draw),
                     None => {
@@ -430,7 +432,7 @@ impl AppState {
     pub fn reload_theme(&mut self, key: &str) {
         for part in [Part::Desktop, Part::Controller] {
             match self.theme_loads.switching_to(part) {
-                Some(to) if to == key => self.switch_again(part),
+                Some(to) if to == key => self.ask_again(part),
                 Some(_) => {}
                 None if self.set_to(part) == Some(key) => self.reshow_theme(part),
                 None => {}
