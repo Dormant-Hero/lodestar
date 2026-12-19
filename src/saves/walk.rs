@@ -72,6 +72,8 @@ pub struct Found {
     pub skipped: Vec<PathBuf>,
     /// The walk stopped at [`MAX_FILES`].
     pub too_many: bool,
+    /// Never walked, nor counted: the folders the player left out, Lodestar's own.
+    pub skip: Vec<PathBuf>,
 }
 
 impl Found {
@@ -105,7 +107,14 @@ impl Found {
         }
     }
 
+    fn skips(&self, p: &Path) -> bool {
+        self.skip.iter().any(|s| p.starts_with(s))
+    }
+
     fn add(&mut self, root: &Path, rel: PathBuf) -> bool {
+        if self.skips(&root.join(&rel)) {
+            return true;
+        }
         if self.file_count() >= MAX_FILES {
             self.too_many = true;
             return false;
@@ -141,6 +150,9 @@ pub fn walk(pat: &Pattern, broad: &[PathBuf], out: &mut Found) {
     let Some(first_glob) = pat.rest.iter().position(|p| has_glob(p)) else {
         // Only names: the path itself, a file or a folder.
         let Some(p) = resolve_literal(&pat.base, &pat.rest, pat.ci, out) else { return };
+        if out.skips(&p) {
+            return;
+        }
         match kind_of(&p) {
             Kind::File => {
                 if let (Some(dir), Some(name)) = (p.parent(), p.file_name()) {
@@ -155,7 +167,7 @@ pub fn walk(pat: &Pattern, broad: &[PathBuf], out: &mut Found) {
         return;
     };
     let Some(root) = resolve_literal(&pat.base, &pat.rest[..first_glob], pat.ci, out) else { return };
-    if kind_of(&root) != Kind::Dir {
+    if kind_of(&root) != Kind::Dir || out.skips(&root) {
         return;
     }
     let rest = &pat.rest[first_glob..];
@@ -268,6 +280,9 @@ fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
     let mut v = vec![];
     for e in rd.flatten() {
         let path = e.path();
+        if out.skips(&path) {
+            continue;
+        }
         match kind_of(&path) {
             Kind::File | Kind::Dir => v.push((e.file_name(), path)),
             Kind::Other => out.skipped.push(path),

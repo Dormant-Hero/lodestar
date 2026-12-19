@@ -548,15 +548,9 @@ fn back_up_into(
         said.push_str(if l.guessed { ", in its own prefix)" } else { ")" });
     }
     log::info!("{said}");
-    if l.found.file_count() == 0 {
-        return Outcome::NoSaves { known: l.known, why };
-    }
-    if let Some(store) = find::left_out(&l, g, !skip_cloud) {
-        return Outcome::Cloud(store);
-    }
     // Over the limit, the folders were read only in part: such a backup could hold none of the
     // saves. Not made; the backups there are kept.
-    if l.found.too_many {
+    if l.found.too_many && find::left_out(&l, g, !skip_cloud).is_none() {
         log::info!(
             "save backups: {}: more than {} files in its save folders, not backed up",
             g.game.name,
@@ -564,9 +558,15 @@ fn back_up_into(
         );
         return Outcome::Failed(format!(
             "its save folders hold more than {} files, so it wasn't backed up (its earlier backups are kept). In its \
-             Save backups, leave out the folders that aren't saves, such as mods.",
+             Save backups, leave out the big folder and add the save folder inside it (Add folder…).",
             "50,000"
         ));
+    }
+    if l.found.file_count() == 0 {
+        return Outcome::NoSaves { known: l.known, why };
+    }
+    if let Some(store) = find::left_out(&l, g, !skip_cloud) {
+        return Outcome::Cloud(store);
     }
     let bytes: u64 = l
         .found
@@ -960,6 +960,18 @@ mod tests {
         let r = back_up(&g, &env, Some(&m), &folder, Kind::Manual, 100, false);
         assert!(matches!(&r, Outcome::Failed(why) if why.contains("more than 50,000 files")), "{r:?}");
         assert!(store::list_game(&folder, &g.game).is_empty());
+        // Leaving out the big folder: backed up, without it.
+        let made = |g: &GameInfo, at: i64| {
+            let r = back_up(g, &env, Some(&m), &folder, Kind::Manual, at, false);
+            assert!(matches!(r, Outcome::Made(_)), "{r:?}");
+            let b = store::list_game(&folder, &g.game).into_iter().find(|b| b.created == at).unwrap();
+            archive::read_index(&b.path).unwrap().files.len()
+        };
+        assert_eq!(made(&GameInfo { off: vec![mods.clone()], ..g.clone() }, 200), 1);
+        // Leaving out the whole folder and adding the saves inside it: the same.
+        fs::write(saves.join("slot.save"), b"two").unwrap();
+        let own = GameInfo { off: vec![home.join(".local/share/madeup")], own: vec![saves.clone()], ..g.clone() };
+        assert_eq!(made(&own, 300), 1);
     }
 
     /// A look while another Lodestar holds the lock says so, never "unknown game, no backups".

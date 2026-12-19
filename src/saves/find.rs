@@ -375,6 +375,9 @@ pub struct Located {
 pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     let g = &*resolved(g, env);
     let mut out = Located { prefix: prefix_of(g, env), ..Default::default() };
+    // What the player left out and Lodestar's own folders are never walked: a big folder left out
+    // (mods) doesn't fill the file limit.
+    out.found.skip = g.off.iter().chain(&env.never).cloned().collect();
     out.prefix_own = out.prefix.as_deref().is_some_and(|p| own_prefix(g, env, p));
     out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
@@ -459,11 +462,19 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         }
     }
     // 5. The player's own folders and files (never left out).
+    // They are walked on their own, so the list's folders never leave them out by filling the
+    // file limit.
     let own_broad = [env.home.clone(), PathBuf::from("/")];
+    let mut own = walk::Found { skip: env.never.clone(), ..Default::default() };
     for p in &g.own {
         if p.is_absolute() && !own_broad.contains(p) {
-            walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &own_broad, &mut out.found);
+            walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &own_broad, &mut own);
         }
+    }
+    out.found.too_many |= own.too_many;
+    out.found.skipped.extend(own.skipped);
+    for (root, files) in own.roots {
+        out.found.roots.entry(root).or_default().extend(files);
     }
     // 6. Never the backup folder or Lodestar's own: a root inside one goes, and a root holding one
     // (`~/.config` for a game's single file there) keeps its other files.
