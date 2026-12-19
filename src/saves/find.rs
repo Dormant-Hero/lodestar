@@ -43,6 +43,8 @@ pub struct GameInfo {
     pub launcher_saves: Vec<PathBuf>,
     /// Lutris's id for the game: its prefix and folders are in Lutris's files ([`resolved`]).
     pub lutris_id: Option<String>,
+    /// … run by the Flatpak Lutris (its own database).
+    pub lutris_flatpak: bool,
     /// The game's folders besides [`GameInfo::install_dir`], for the list's `<base>` paths (a
     /// Lutris game's working folder and the folder of its .exe).
     pub bases: Vec<PathBuf>,
@@ -129,7 +131,9 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     let Some(id) = g.lutris_id.as_deref().filter(|_| g.prefix_games == 0) else {
         return std::borrow::Cow::Borrowed(g);
     };
-    let Some(l) = super::lutris::game(&env.lutris, &env.home, id) else { return std::borrow::Cow::Borrowed(g) };
+    let Some(l) = super::lutris::game(&env.lutris, &env.home, id, g.lutris_flatpak) else {
+        return std::borrow::Cow::Borrowed(g);
+    };
     let mut out = g.clone();
     out.launch_prefix = out.launch_prefix.or(l.prefix);
     // Steam's own folder (a "Steam for Windows" game's .exe is Steam's) holds every game's and
@@ -237,6 +241,9 @@ impl GameInfo {
             stores,
             launcher_saves: launcher_saves(g.source, g.install_dir.as_deref()),
             lutris_id: (g.source == Source::Lutris).then(|| g.source_id.clone()),
+            lutris_flatpak: g.source == Source::Lutris
+                && matches!(&g.launch, Some(crate::model::LaunchSpec::Command { program, args, .. })
+                    if program == "flatpak" && args.iter().any(|a| a == crate::scan::lutris::FLATPAK_ID)),
             bases: vec![],
             steam_roots: vec![],
             steam_users: vec![],

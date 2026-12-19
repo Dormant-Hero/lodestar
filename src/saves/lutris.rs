@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 pub struct Install {
     pub db: PathBuf,
     pub games: Vec<PathBuf>,
+    /// The Flatpak's (`net.lutris.Lutris`).
+    pub flatpak: bool,
 }
 
 /// The native and the Flatpak Lutris of `home`.
@@ -23,10 +25,12 @@ pub fn installs(home: &Path, xdg_data: &Path, xdg_config: &Path) -> Vec<Install>
         Install {
             db: xdg_data.join("lutris/pga.db"),
             games: vec![xdg_data.join("lutris/games"), xdg_config.join("lutris/games")],
+            flatpak: false,
         },
         Install {
             db: fp.join("data/lutris/pga.db"),
             games: vec![fp.join("data/lutris/games"), fp.join("config/lutris/games")],
+            flatpak: true,
         },
     ]
 }
@@ -51,10 +55,11 @@ pub struct Game {
 /// Program folders a game's .exe is often in, below the game's own folder.
 const BIN_DIRS: &[&str] = &["bin", "bin32", "bin64", "binaries", "system", "x64", "x86", "win32", "win64"];
 
-/// Lutris's game `id` (`source_id`), read from the first install that has it.
-pub fn game(installs: &[Install], home: &Path, id: &str) -> Option<Game> {
+/// Lutris's game `id` (`source_id`), read from the Lutris that runs it (the Flatpak's, or the
+/// native one's): each numbers its games itself, so the same id is another game in the other.
+pub fn game(installs: &[Install], home: &Path, id: &str, flatpak: bool) -> Option<Game> {
     let id: i64 = id.parse().ok()?;
-    installs.iter().find_map(|inst| game_in(inst, home, id))
+    installs.iter().filter(|i| i.flatpak == flatpak).find_map(|inst| game_in(inst, home, id))
 }
 
 fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
@@ -405,6 +410,43 @@ mod tests {
         }
     }
 
+    /// The native Lutris and the Flatpak's number their games each by itself: a game is read
+    /// from the one that runs it, never from the other's game with the same id.
+    #[test]
+    fn a_game_is_read_from_the_lutris_that_runs_it() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("home");
+        let data = home.join(".local/share");
+        let inst = installs(&home, &data, &home.join(".config"));
+        let fp = home.join(".var/app/net.lutris.Lutris/data/lutris");
+        let native_dir = home.join("Games/native-one");
+        let flatpak_dir = home.join("Games/flatpak-one");
+        touch(&native_dir.join("one.exe"));
+        touch(&flatpak_dir.join("one.exe"));
+        db(&data.join("lutris/pga.db"), &[(1, "one", native_dir.to_str().unwrap(), "")]);
+        db(&fp.join("pga.db"), &[(1, "one", flatpak_dir.to_str().unwrap(), "")]);
+        assert!(game(&inst, &home, "1", false).unwrap().folders.contains(&native_dir));
+        assert!(game(&inst, &home, "1", true).unwrap().folders.contains(&flatpak_dir));
+        assert!(!game(&inst, &home, "1", true).unwrap().folders.contains(&native_dir));
+        std::fs::remove_file(fp.join("pga.db")).unwrap();
+        assert_eq!(game(&inst, &home, "1", true), None, "never the native one's game instead"); // The library's game says which Lutris runs it.
+        use crate::model::{LaunchSpec, ScannedGame, Source};
+        let of = |program: &str, args: &[&str]| {
+            let mut db = crate::db::Db::open_memory().unwrap();
+            db.merge_scan(&[ScannedGame::new(Source::Lutris, "1", "One")], &[Source::Lutris]).unwrap();
+            let mut g = db.load_all().unwrap().remove(0);
+            g.launch = Some(LaunchSpec::Command {
+                program: program.into(),
+                args: args.iter().map(|a| a.to_string()).collect(),
+                cwd: None,
+                env: vec![],
+            });
+            crate::saves::find::GameInfo::of(&g, &Default::default()).lutris_flatpak
+        };
+        assert!(of("flatpak", &["run", "net.lutris.Lutris", "lutris:rungameid/1"]));
+        assert!(!of("lutris", &["lutris:rungameid/1"]));
+    }
+
     /// The prefix and folders come from the game's file, its .exe relative to Lutris's game
     /// folder or absolute; a prefix other games' files name too is counted.
     #[test]
@@ -452,18 +494,18 @@ mod tests {
             format!("game:\n  exe: Diablo.exe\n  prefix: '{}'\n", shared.display()),
         )
         .unwrap();
-        let g = game(&inst, &home, "1").unwrap();
+        let g = game(&inst, &home, "1", false).unwrap();
         assert_eq!(g.prefix.as_deref(), Some(shared.as_path()));
         assert_eq!(g.folders, [deus.join("System"), deus.clone()]);
         assert_eq!(g.prefix_games, 2);
-        let g = game(&inst, &home, "2").unwrap();
+        let g = game(&inst, &home, "2", false).unwrap();
         assert_eq!(g.prefix.as_deref(), Some(own.as_path()));
         assert_eq!(g.folders, [own.clone(), own.join("drive_c/GOG Games/Stardew")]);
         assert_eq!(g.prefix_games, 1);
-        let g = game(&inst, &home, "3").unwrap();
+        let g = game(&inst, &home, "3", false).unwrap();
         assert_eq!((g.folders, g.prefix_games), (vec![diablo.clone()], 2));
-        assert_eq!(game(&inst, &home, "4"), None);
-        assert_eq!(game(&inst, &home, "x"), None);
+        assert_eq!(game(&inst, &home, "4", false), None);
+        assert_eq!(game(&inst, &home, "x", false), None);
     }
 
     /// A native game started from a folder of the system's or of home's own has no game folder.
@@ -523,7 +565,7 @@ mod tests {
         touch(&umu.join("pfx/drive_c/Games/Seven/seven.exe"));
         write("six-6", format!("game:\n  exe: x.exe\n  prefix: {}\n", umu.display()));
         write("seven-7", format!("game:\n  exe: {}\n", umu.join("pfx/drive_c/Games/Seven/seven.exe").display()));
-        let g = |id: &str| game(&inst, &home, id).unwrap();
+        let g = |id: &str| game(&inst, &home, id, false).unwrap();
         assert_eq!((g("1").prefix, g("1").prefix_games), (Some(shared.clone()), 2));
         assert_eq!((g("2").prefix, g("2").prefix_games), (Some(shared.clone()), 2));
         // Lutris's default runs it with umu, which picks the prefix: not known.
