@@ -107,32 +107,56 @@ fn syncs(g: &GameInfo, env: &Env) -> bool {
     match g.syncs {
         Syncs::Store => true,
         Syncs::Never => false,
-        Syncs::Heroic => g.heroic_app.as_deref().is_some_and(|app| heroic_syncs(env, app)),
+        Syncs::Heroic => g.heroic_app.as_deref().is_some_and(|app| !heroic_saves(env, app).is_empty()),
     }
 }
 
-/// Heroic's "sync saves" setting for a game (`autoSyncSaves` in its `GamesConfig/<app>.json`; off
-/// when there is none), with the save folder it syncs set: an Epic game's `savesPath`, a GOG
-/// game's `gogSaves` locations (Heroic syncs nothing without one). Only that settings file is
-/// read, never Heroic's login files.
-fn heroic_syncs(env: &Env, app: &str) -> bool {
+/// The save folders Heroic syncs for a game: with its "sync saves" setting on (`autoSyncSaves`
+/// in its `GamesConfig/<app>.json`), an Epic game's `savesPath`, a GOG game's `gogSaves`
+/// locations, as Heroic wrote them (none: Heroic syncs nothing). Only that settings file is read,
+/// never Heroic's login files.
+fn heroic_saves(env: &Env, app: &str) -> Vec<String> {
     if app.contains('/') || app.starts_with('.') {
-        return false;
+        return vec![];
     }
-    env.heroic.iter().any(|dir| {
+    for dir in &env.heroic {
         let file = dir.join("GamesConfig").join(format!("{app}.json"));
-        let Ok(b) = std::fs::read(&file) else { return false };
-        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { return false };
+        let Ok(b) = std::fs::read(&file) else { continue };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) else { continue };
         let cfg = v.get(app).unwrap_or(&v);
-        let set =
-            |s: Option<&serde_json::Value>| s.and_then(serde_json::Value::as_str).is_some_and(|s| !s.trim().is_empty());
-        let path = set(cfg.get("savesPath"))
-            || cfg
-                .get("gogSaves")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|a| a.iter().any(|s| set(s.get("location"))));
-        cfg.get("autoSyncSaves").and_then(serde_json::Value::as_bool) == Some(true) && path
-    })
+        if cfg.get("autoSyncSaves").and_then(serde_json::Value::as_bool) != Some(true) {
+            continue;
+        }
+        let gog = cfg.get("gogSaves").and_then(serde_json::Value::as_array).into_iter().flatten();
+        let paths: Vec<String> = std::iter::once(cfg.get("savesPath"))
+            .chain(gog.map(|s| s.get("location")))
+            .filter_map(|s| s.and_then(serde_json::Value::as_str))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if !paths.is_empty() {
+            return paths;
+        }
+    }
+    vec![]
+}
+
+/// A save folder as Heroic wrote it, on this computer: a path here, or a Windows one in the
+/// game's prefix (`C:\users\…`; `Z:` is the computer's root). Anything else: none.
+fn heroic_folder(p: &str, prefix: Option<&Path>) -> Option<PathBuf> {
+    if p.starts_with('/') {
+        return Some(PathBuf::from(p));
+    }
+    let b = p.as_bytes();
+    if b.len() < 3 || b[1] != b':' || !matches!(b[2], b'/' | b'\\') {
+        return None;
+    }
+    let rest = p[3..].replace('\\', "/");
+    match b[0].to_ascii_lowercase() {
+        b'c' => Some(prefix?.join("drive_c").join(rest)),
+        b'z' => Some(Path::new("/").join(rest)),
+        _ => None,
+    }
 }
 
 /// `g` with what its launcher's files say filled in: a Lutris game's prefix ([`GameInfo::launch_prefix`])
@@ -503,6 +527,37 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             if judged.iter().any(|s| *s) {
                 out.cloud_partly = Some("steam");
             }
+        }
+    }
+    // Heroic syncs only the folders set for the game (one left from an earlier prefix holds none
+    // of the saves found here): kept there only when every save file found is in one of them.
+    if g.syncs == Syncs::Heroic && out.cloud.is_some() && out.found.file_count() > 0 {
+        let app = g.heroic_app.as_deref().unwrap_or_default();
+        let dirs: Vec<PathBuf> = heroic_saves(env, app)
+            .iter()
+            .filter_map(|p| heroic_folder(p, out.prefix.as_deref()))
+            .flat_map(|d| {
+                let real = std::fs::canonicalize(&d).ok();
+                std::iter::once(d).chain(real)
+            })
+            .collect();
+        let real_roots: std::collections::HashMap<&PathBuf, Option<PathBuf>> =
+            out.found.roots.keys().map(|r| (r, std::fs::canonicalize(r).ok())).collect();
+        let judged: Vec<bool> = out
+            .found
+            .roots
+            .iter()
+            .flat_map(|(r, fs)| fs.iter().map(move |f| (r, f)))
+            .map(|(r, f)| {
+                let real = real_roots[r].as_ref().map(|rr| rr.join(f));
+                dirs.iter().any(|d| r.join(f).starts_with(d) || real.as_ref().is_some_and(|x| x.starts_with(d)))
+            })
+            .collect();
+        if !judged.iter().all(|s| *s) {
+            if judged.iter().any(|s| *s) {
+                out.cloud_partly = out.cloud;
+            }
+            out.cloud_unsynced = out.cloud.take();
         }
     }
     // 5. The player's own folders and files (never left out).
@@ -2613,7 +2668,7 @@ mod tests {
         fs::create_dir_all(&cfg).unwrap();
         let syncs = |json: &str| {
             fs::write(cfg.join("abc.json"), format!(r#"{{"abc": {json}}}"#)).unwrap();
-            heroic_syncs(&h.env, "abc")
+            !heroic_saves(&h.env, "abc").is_empty()
         };
         assert!(!syncs(r#"{"autoSyncSaves": true}"#));
         assert!(!syncs(r#"{"autoSyncSaves": true, "savesPath": " "}"#));
@@ -2621,6 +2676,63 @@ mod tests {
         assert!(!syncs(r#"{"autoSyncSaves": false, "savesPath": "/x/Saved"}"#));
         assert!(syncs(r#"{"autoSyncSaves": true, "savesPath": "/x/Saved"}"#));
         assert!(syncs(r#"{"autoSyncSaves": true, "gogSaves": [{"name": "a", "location": "C:/x"}]}"#));
+        let pfx = Path::new("/p");
+        assert_eq!(heroic_folder("C:\\users\\x\\Saves", Some(pfx)), Some(PathBuf::from("/p/drive_c/users/x/Saves")));
+        assert_eq!(heroic_folder("Z:/home/x", Some(pfx)), Some(PathBuf::from("/home/x")));
+        assert_eq!(heroic_folder("/home/x", None), Some(PathBuf::from("/home/x")));
+        assert_eq!(heroic_folder("x", Some(pfx)), None);
+        assert_eq!(heroic_folder("C:/x", None), None);
+    }
+
+    /// Heroic keeps a game's saves only in the folders it syncs: saves found elsewhere (a folder
+    /// left from the game's earlier prefix) are not in its cloud.
+    #[test]
+    fn heroic_keeps_only_the_saves_in_the_folders_it_syncs() {
+        let h = home();
+        let cfg = h.env.heroic[0].join("GamesConfig");
+        fs::create_dir_all(&cfg).unwrap();
+        let pfx = h.env.home.join("Games/Heroic/Prefixes/Cloudy");
+        let saves = pfx.join("drive_c/users/player/AppData/Roaming/Cloudy");
+        touch(&saves.join("s1.sav"));
+        let cloudy = |paths: &[(&str, Option<&str>)]| {
+            Manifest::new(Data { games: vec![Entry { cloud: vec!["gog".into()], ..entry(paths) }], aliases: vec![] })
+        };
+        let m = cloudy(&[("<winAppData>/Cloudy", Some("windows"))]);
+        let g = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            heroic_app: Some("abc".into()),
+            stores: list_stores(crate::model::Source::Gog),
+            syncs: Syncs::Heroic,
+            launch_prefix: Some(pfx.clone()),
+            ..Default::default()
+        };
+        let write = |loc: &str| {
+            let json = format!(
+                r#"{{"abc": {{"winePrefix": "{}", "autoSyncSaves": true, "gogSaves": [{{"name": "a", "location": "{loc}"}}]}}}}"#,
+                pfx.display()
+            );
+            fs::write(cfg.join("abc.json"), json).unwrap();
+        };
+        write(&saves.display().to_string());
+        assert_eq!(locate(&g, &h.env, Some(&m)).cloud, Some("gog"));
+        write("C:/users/player/AppData/Roaming/Cloudy");
+        assert_eq!(locate(&g, &h.env, Some(&m)).cloud, Some("gog"), "as Windows writes it");
+        // Heroic's folder from an earlier prefix: these saves are in no cloud.
+        write(
+            &h.env
+                .home
+                .join("Games/Heroic/Prefixes/Old/drive_c/users/player/AppData/Roaming/Cloudy")
+                .display()
+                .to_string(),
+        );
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!((l.cloud, l.cloud_unsynced, l.cloud_partly), (None, Some("gog"), None));
+        // Some of them there: partly.
+        touch(&pfx.join("drive_c/users/player/Saved Games/Cloudy/s2.sav"));
+        let both = cloudy(&[("<winAppData>/Cloudy", Some("windows")), ("<home>/Saved Games/Cloudy", Some("windows"))]);
+        write(&saves.display().to_string());
+        let l = locate(&g, &h.env, Some(&both));
+        assert_eq!((l.cloud, l.cloud_unsynced, l.cloud_partly), (None, Some("gog"), Some("gog")));
     }
 
     #[test]

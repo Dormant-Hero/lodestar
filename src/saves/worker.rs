@@ -950,11 +950,11 @@ mod tests {
         fs::write(saves.join("a.sav"), b"one").unwrap();
         let cfg = home.join(".config/heroic/GamesConfig");
         fs::create_dir_all(&cfg).unwrap();
-        fs::write(
-            cfg.join("111.json"),
-            r#"{"111": {"autoSyncSaves": true, "gogSaves": [{"name": "a", "location": "/x"}]}}"#,
-        )
-        .unwrap();
+        let json = format!(
+            r#"{{"111": {{"autoSyncSaves": true, "gogSaves": [{{"name": "a", "location": "{}"}}]}}}}"#,
+            saves.display()
+        );
+        fs::write(cfg.join("111.json"), json).unwrap();
         let m = Manifest::new(super::super::manifest::Data {
             games: vec![super::super::manifest::Entry {
                 name: "Cloudy".into(),

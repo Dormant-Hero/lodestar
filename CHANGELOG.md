@@ -24,7 +24,7 @@
 - **Games whose saves are kept in their store's cloud** are left out of "Back up all", category backups and
   backups after playing, when what runs them syncs those saves: Steam (when Steam Cloud keeps the saves
   found), the EA app, Ubisoft Connect, Epic's own launcher, and Heroic when its "sync saves" setting is on
-  for the game with a save folder set. GOG and Epic games you run through Lutris, Wine or Legendary are
+  for the game and its save folder holds the saves found. GOG and Epic games you run through Lutris, Wine or Legendary are
   always backed up. To back them up anyway, tick their source under Settings → Save backups → Advanced →
   **Also back up games whose saves are kept in the cloud** (Steam, EA app, Ubisoft Connect, Epic Games
   Launcher, Heroic), also in controller mode. Backing up one game by hand always backs it up.

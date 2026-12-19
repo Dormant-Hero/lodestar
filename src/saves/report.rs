@@ -315,12 +315,17 @@ mod tests {
         // On, but with no save folder set for Heroic to sync: backed up.
         std::fs::write(heroic_cfg.join("111.json"), r#"{"111": {"autoSyncSaves": true, "gogSaves": []}}"#).unwrap();
         assert_eq!(why(&env)[0], (Why::Found, Some("gog")));
+        // On with a save folder that isn't where the saves are: backed up.
+        let set = |loc: &str| {
+            let json = format!(
+                r#"{{"111": {{"autoSyncSaves": true, "gogSaves": [{{"name": "saves", "location": "{loc}"}}]}}}}"#
+            );
+            std::fs::write(heroic_cfg.join("111.json"), json).unwrap();
+        };
+        set("C:/x");
+        assert_eq!(why(&env)[0], (Why::Found, Some("gog")));
         // On with its save folder: left out.
-        std::fs::write(
-            heroic_cfg.join("111.json"),
-            r#"{"111": {"autoSyncSaves": true, "gogSaves": [{"name": "saves", "location": "C:/x"}]}}"#,
-        )
-        .unwrap();
+        set(&home.join(".local/share/gogsaves").display().to_string());
         assert_eq!(why(&env)[0], (Why::Cloud, None));
         // Lutris's GOG game stays backed up whatever Heroic says of the same game.
         assert_eq!(why(&env)[3], (Why::Found, Some("gog")));
