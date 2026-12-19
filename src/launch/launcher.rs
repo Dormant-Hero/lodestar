@@ -625,6 +625,12 @@ impl Launcher {
         self.active.push(id);
     }
 
+    /// Tests: `id` counts as launched through `via`.
+    #[cfg(test)]
+    pub fn pretend_via(&mut self, id: GameId, via: Via) {
+        self.via.insert(id, via);
+    }
+
     /// Tests: `ev` comes with the next `poll()`, as if the monitor had sent it.
     #[cfg(test)]
     pub fn pretend_event(&mut self, ev: LaunchEvent) {

@@ -1,5 +1,6 @@
 // The covers' rules, added to the session script when Lodestar blacks out screens
-// (screens/kwin.rs `cover_rules`, which puts the values before it: coverTitle, staleAfter).
+// (screens/kwin.rs `cover_rules`, which puts the values before it: coverTitle, staleAfter,
+// steamMark).
 // The heartbeat's ticks since Lodestar last renamed a cover: counted, not measured with the
 // clock, so a clock set back doesn't hide a stall and a suspend doesn't look like one.
 let quiet = 0;
@@ -28,6 +29,33 @@ function gameOn(c) {
     }
     return false;
 }
+// While a Steam game Lodestar started is still starting, the covers' titles end in steamMark.
+// A window the Steam client opens meanwhile (its shaders, an update, the game's terms) uncovers
+// its screen: Steam puts it where it last was, often under a cover, and it asks the player.
+function isSteamClient(w) {
+    return String(w.resourceClass).toLowerCase() === "steam" || String(w.resourceName).toLowerCase() === "steamwebhelper";
+}
+function steamStarting() {
+    return workspace.windowList().some(function (c) {
+        return isCover(c) && c.caption.endsWith(steamMark);
+    });
+}
+let steamAside = steamStarting();
+const steamNew = new Set();
+function steamAsks(w) {
+    return !w.deleted && !w.minimized && (w.normalWindow || w.dialog || w.utility || w.splash);
+}
+function steamOn(c) {
+    if (!steamAside) {
+        return false;
+    }
+    for (const w of steamNew) {
+        if (steamAsks(w) && sameScreen(w, c)) {
+            return true;
+        }
+    }
+    return false;
+}
 function coverRules() {
     const a = workspace.activeWindow;
     const front = a === null ? false : a.pid === me || verdict(a);
@@ -47,7 +75,7 @@ function coverRules() {
         w.skipTaskbar = true;
         w.skipSwitcher = true;
         w.skipPager = true;
-        const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);
+        const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w) || steamOn(w);
         if (w.minimized !== hide) {
             w.minimized = hide;
         }
@@ -99,12 +127,15 @@ function onRemoved(w) {
         last = null;
     }
     adopted.delete(w);
+    steamNew.delete(w);
     coverRules();
 }
 function beat() {
     quiet = 0;
-    if (stale) {
+    const aside = steamStarting();
+    if (stale || aside !== steamAside) {
         stale = false;
+        steamAside = aside;
         coverRules();
     }
 }
@@ -133,6 +164,14 @@ answerHooks.push(function () {
     coverRules();
 });
 workspace.windowActivated.connect(onActivated);
+// Before coverRules below sees the new window.
+workspace.windowAdded.connect(function (w) {
+    if (isSteamClient(w)) {
+        steamNew.add(w);
+        w.outputChanged.connect(coverRules);
+        w.minimizedChanged.connect(coverRules);
+    }
+});
 workspace.windowAdded.connect(watch);
 workspace.windowAdded.connect(coverRules);
 workspace.windowRemoved.connect(onRemoved);

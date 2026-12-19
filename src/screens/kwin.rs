@@ -141,13 +141,19 @@ pub const COVER_TITLE: &str = "Lodestar screen cover";
 
 /// A cover's title: [`COVER_TITLE`], its screen, and (`beat`) the number of Lodestar's last sign
 /// of life. Lodestar renames its covers every [`crate::screens_app::BEAT_EVERY`] while it runs;
-/// the session script hides them all when none was renamed for [`STALE_AFTER_MS`].
-pub fn cover_title(output: &str, beat: Option<u64>) -> String {
+/// the session script hides them all when none was renamed for [`STALE_AFTER_MS`]. While a
+/// Steam game Lodestar started is still starting (`steam`), it ends in [`STEAM_MARK`]: then a
+/// window Steam opens uncovers its screen (`cover_rules`).
+pub fn cover_title(output: &str, beat: Option<u64>, steam: bool) -> String {
+    let mark = if steam { STEAM_MARK } else { "" };
     match beat {
-        Some(n) => format!("{COVER_TITLE} {output} · {n}"),
-        None => format!("{COVER_TITLE} {output}"),
+        Some(n) => format!("{COVER_TITLE} {output} · {n}{mark}"),
+        None => format!("{COVER_TITLE} {output}{mark}"),
     }
 }
+
+/// The end of the covers' titles while Steam gets a game Lodestar started ready ([`cover_title`]).
+pub const STEAM_MARK: &str = " · Steam is starting the game";
 
 /// How long the covers may go without a new title before the session script takes Lodestar for
 /// stuck and hides them (until a title changes again). Counted in the script's timer ticks, so
@@ -247,10 +253,20 @@ const COVERS_JS: &str = include_str!("kwin/covers.js");
 ///
 /// A cover KWin moves to another screen (its own was unplugged) is looked at again at once: on
 /// the game's screen or the one in front it is hidden until Lodestar closes it.
+///
+/// And they never hide Steam's questions while a Steam game starts: while their titles end in
+/// [`STEAM_MARK`], a window of the Steam client (class `steam`, `steamwebhelper`) that opened
+/// since the script was loaded, shown (a normal window or a dialog, not minimised), uncovers its
+/// screen. Steam opens its "Processing Vulkan shaders" window, an update or the game's terms
+/// wherever it last was, often on another screen, without taking the focus: found on the real
+/// machine, where it sat under a cover and the player saw only black screens. Steam's windows
+/// that were already there (its library) stay covered, and once the game runs the covers are
+/// as before (Lodestar minimises Steam's windows then).
 fn cover_rules() -> String {
     format!(
-        "const coverTitle = {title};\nconst staleAfter = {STALE_AFTER_MS};\n{COVERS_JS}",
-        title = js_str(COVER_TITLE)
+        "const coverTitle = {title};\nconst staleAfter = {STALE_AFTER_MS};\nconst steamMark = {mark};\n{COVERS_JS}",
+        title = js_str(COVER_TITLE),
+        mark = js_str(STEAM_MARK),
     )
 }
 
@@ -352,7 +368,7 @@ mod tests {
         // Lodestar being asked about the window in front: nothing changes until it answers.
         assert!(t.contains("waiting = front === null && !stale;"), "{t}");
         assert!(t.contains("    if (waiting) {\n        coverRules();\n    }"), "and looks again without one");
-        assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w);"), "{t}");
+        assert!(t.contains("const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w) || steamOn(w);"), "{t}");
         assert!(t.contains("workspace.windowActivated.connect(onActivated);"), "{t}");
         assert!(t.contains("workspace.windowAdded.connect(coverRules);"), "{t}");
         assert!(t.contains("workspace.windowRemoved.connect(onRemoved);"), "{t}");
@@ -367,7 +383,7 @@ mod tests {
             session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
         // Any shown window of the game on the cover's screen, in front or not.
         assert!(t.contains("if (shown(g) && sameScreen(g, c) && isGame(g))"), "{t}");
-        assert!(t.contains("|| gameOn(w);"), "{t}");
+        assert!(t.contains("|| gameOn(w) || steamOn(w);"), "{t}");
         // Looked at again when a game window moves to another screen or is minimised.
         assert!(t.contains("w.outputChanged.connect(coverRules);"), "{t}");
         assert!(t.contains("w.minimizedChanged.connect(coverRules);"), "{t}");
@@ -391,9 +407,9 @@ mod tests {
 
     #[test]
     fn covers_a_stuck_lodestar_stops_renaming_are_hidden() {
-        assert_eq!(cover_title("DP-3", None), "Lodestar screen cover DP-3");
-        assert_eq!(cover_title("DP-3", Some(12)), "Lodestar screen cover DP-3 · 12");
-        assert!(cover_title("DP-3", Some(12)).starts_with(COVER_TITLE), "still known as a cover");
+        assert_eq!(cover_title("DP-3", None, false), "Lodestar screen cover DP-3");
+        assert_eq!(cover_title("DP-3", Some(12), false), "Lodestar screen cover DP-3 · 12");
+        assert!(cover_title("DP-3", Some(12), false).starts_with(COVER_TITLE), "still known as a cover");
         let t = session_script(&Session { me: 10, covers: true, ..Default::default() }, &Load::default());
         assert!(t.contains("const staleAfter = 5000;"), "{t}");
         assert!(t.contains("w.captionChanged.connect(beat);"), "{t}");
@@ -405,6 +421,37 @@ mod tests {
         assert!(t.contains("heartbeat.start();"), "{t}");
         // Lodestar renames them several times within the time allowed.
         assert!(crate::screens_app::BEAT_EVERY.as_millis() * 3 < u128::from(STALE_AFTER_MS));
+    }
+
+    /// While a Steam game Lodestar started is still starting, the covers' titles say so, and a
+    /// window the Steam client opens meanwhile (its shaders, an update, the game's terms)
+    /// uncovers its screen; Steam's windows that were there before don't, nor any once the game
+    /// runs.
+    #[test]
+    fn steams_new_windows_uncover_their_screen_while_its_game_starts() {
+        let title = cover_title("DP-3", Some(12), true);
+        assert_eq!(title, "Lodestar screen cover DP-3 · 12 · Steam is starting the game");
+        assert!(title.starts_with(COVER_TITLE) && title.ends_with(STEAM_MARK));
+        assert!(cover_title("DP-3", None, true).ends_with(STEAM_MARK));
+        let t =
+            session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
+        assert!(t.contains("const steamMark = \" · Steam is starting the game\";"), "{t}");
+        assert!(t.contains("return isCover(c) && c.caption.endsWith(steamMark);"), "{t}");
+        // Steam's client by its class (`steam` / `steamwebhelper`), only windows added since.
+        assert!(t.contains("String(w.resourceClass).toLowerCase() === \"steam\""), "{t}");
+        assert!(t.contains("    if (isSteamClient(w)) {\n        steamNew.add(w);"), "{t}");
+        assert!(t.contains("for (const w of steamNew) {"), "{t}");
+        // Shown, a dialog too (Steam's own windows may be dialogs).
+        assert!(
+            t.contains("return !w.deleted && !w.minimized && (w.normalWindow || w.dialog || w.utility || w.splash);")
+        );
+        assert!(t.contains("    if (!steamAside) {\n        return false;"), "{t}");
+        // A new title (the mark on or off) looks again at once.
+        assert!(t.contains("if (stale || aside !== steamAside) {"), "{t}");
+        // Noticed before the covers look at the new window.
+        let added = t.find("steamNew.add(w)").unwrap();
+        assert!(added < t.find("workspace.windowAdded.connect(coverRules);").unwrap(), "{t}");
+        assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
     }
 
     #[test]

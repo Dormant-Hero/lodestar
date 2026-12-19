@@ -73,6 +73,9 @@ pub struct ScreensState {
     renew_covers: bool,
     /// One of the covers had the focus last pass.
     pub cover_focused: bool,
+    /// A Steam game Lodestar started is still starting (the covers' titles say so: Steam's
+    /// windows then uncover their screen, `kwin::cover_title`).
+    steam_starting: bool,
     /// The covers' last sign of life (`cover_heartbeat`): its number and time.
     beat: u64,
     beat_at: Option<Instant>,
@@ -154,7 +157,7 @@ impl ScreensState {
 
     /// The title cover `c` has now: its screen and the heartbeat's count.
     pub(crate) fn cover_title_now(&self, c: &Cover) -> String {
-        kwin::cover_title(&c.output, (self.beat > 0).then_some(self.beat))
+        kwin::cover_title(&c.output, (self.beat > 0).then_some(self.beat), self.steam_starting)
     }
 
     /// The UI drew cover `i` (its window exists).
@@ -395,6 +398,10 @@ impl AppState {
             s.game = None;
             s.renew_covers = true;
         }
+        // Steam getting the game ready: its windows may ask the player something.
+        s.steam_starting = s.game.as_ref().is_some_and(|g| {
+            self.launcher.launched_via(g.id) == Some(crate::launch::Via::Steam) && !self.launcher.is_started(g.id)
+        });
         let covers =
             screens::covers::rules_needed(&self.config.screens, s.available, &s.list, controller, s.game.is_some());
         s.feed.lock().set_game(s.game.as_ref().map(|g| screens::feed::Game {
@@ -692,6 +699,30 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         st
+    }
+
+    /// While a Steam game Lodestar started is still starting, the covers' titles say so (Steam's
+    /// new windows then uncover their screen); once it runs, or for a game not through Steam,
+    /// they don't.
+    #[test]
+    fn covers_say_when_a_steam_game_is_starting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = playing(dir.path());
+        let ctx = egui::Context::default();
+        let marked = |st: &mut AppState| {
+            st.manage_session(&ctx);
+            let c = Cover { output: "DP-3".into(), id: cover_id("DP-3", 1), drawn: true };
+            let marked = st.screens.cover_title_now(&c).ends_with(kwin::STEAM_MARK);
+            assert_eq!(marked, st.screens.steam_starting);
+            marked
+        };
+        st.launcher.pretend_running(7);
+        assert!(!marked(&mut st), "not through Steam");
+        st.launcher.pretend_via(7, crate::launch::Via::Steam);
+        assert!(marked(&mut st), "Steam gets it ready");
+        st.launcher.pretend_event(crate::launch::LaunchEvent::Started { id: 7 });
+        st.launcher.poll();
+        assert!(!marked(&mut st), "the game runs");
     }
 
     #[test]
