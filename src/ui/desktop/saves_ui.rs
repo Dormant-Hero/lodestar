@@ -12,7 +12,7 @@ use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
-use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
+use crate::saves::{RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -243,6 +243,11 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
         }
     });
+    if v.folders.is_empty() && !v.known && v.prefix_shared && d.own.is_empty() && d.off.is_empty() {
+        // Said under the row: a row's text is cut to one line.
+        ui.add_space(4.0);
+        hint_text(ui, SHARED_PREFIX_NOTE, pal);
+    }
     if v.guessed {
         ui.add_space(4.0);
         hint_text(

@@ -127,6 +127,8 @@ pub struct View {
     pub own_missing: Vec<PathBuf>,
     /// The folders were found in the game's own prefix (the list had nothing there).
     pub guessed: bool,
+    /// The game has a Wine prefix other games use too: nothing is guessed in it.
+    pub prefix_shared: bool,
     /// Links and special files skipped.
     pub skipped: usize,
     /// The list was there to look in.
@@ -479,6 +481,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         backups: store::list_game(folder, &g.game),
         known: l.known,
         cloud: l.cloud,
+        prefix_shared: l.prefix.is_some() && !l.prefix_own,
         prefix: l.prefix,
         own_missing: l.own_missing,
         guessed: l.guessed,

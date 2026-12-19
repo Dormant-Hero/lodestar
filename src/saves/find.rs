@@ -197,12 +197,19 @@ pub struct Located {
     /// The save folders were found by looking in the game's own prefix (the list had nothing
     /// there), not from the list.
     pub guessed: bool,
+    /// The prefix is the game's alone (Steam's compat data for it, a prefix only it uses in
+    /// Lutris or Heroic): when the list doesn't know the game, its saves are looked for there.
+    pub prefix_own: bool,
+    /// The game's folders (its install folder, a Lutris game's working folder and .exe's).
+    pub folders: Vec<PathBuf>,
 }
 
 /// Find the game's saves.
 pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     let g = &*resolved(g, env);
     let mut out = Located { prefix: prefix_of(g, env), ..Default::default() };
+    out.prefix_own = out.prefix.as_deref().is_some_and(|p| own_prefix(g, env, p));
+    out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
     // 1. The list's paths.
     if let Some((entry, how)) = manifest.and_then(|m| m.find_how(g.steam_appid, g.gog_id, &names)) {
@@ -229,7 +236,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // 3. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
         && g.own.is_empty()
-        && let Some(p) = out.prefix.clone().filter(|p| own_prefix(g, env, p))
+        && let Some(p) = out.prefix.clone().filter(|_| out.prefix_own)
     {
         guess(&p, env, &mut out.found);
         out.guessed = out.found.file_count() > 0;
@@ -1290,7 +1297,8 @@ mod tests {
         let l = locate(&game("2", "Made-up Two"), &h.env, Some(&m));
         assert_eq!(roots(&l), [su.join("AppData/Roaming/MadeUpTwo")]);
         let l = locate(&game("3", "Made-up Three"), &h.env, Some(&m));
-        assert_eq!((l.known, l.guessed, l.found.file_count()), (false, false, 0));
+        assert_eq!((l.known, l.guessed, l.found.file_count(), l.prefix_own), (false, false, 0, false));
+        assert_eq!(super::super::report::Why::of(&l, &game("3", "x"), false), super::super::report::Why::SharedPrefix);
         let l = locate(&game("4", "Made-up Four"), &h.env, Some(&m));
         assert_eq!((l.guessed, roots(&l)), (true, vec![own.join("drive_c/users/player/AppData/Local/MadeUpFour")]));
         // A restore may write to the found folders again.

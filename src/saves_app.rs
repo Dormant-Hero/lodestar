@@ -470,7 +470,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> Stri
     let same = count(&|r| *r == Outcome::Same);
     let cloud = count(&|r| matches!(r, Outcome::Cloud(_)));
     let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
-    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown;
+    let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
+    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared;
     let mut t = if made > 0 {
         format!("Save backups: saves of {} backed up ({}).", games(made), crate::saves::size_label(bytes))
     } else {
@@ -496,6 +497,12 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> Stri
     if unknown > 0 {
         out.push(format!(
             "{unknown} that Lodestar doesn't know where their saves are (add the folder in a game's Save backups…)"
+        ));
+    }
+    if shared > 0 {
+        out.push(format!(
+            "{shared} in a Wine prefix that may hold other games, whose saves Lodestar doesn't know (add the folder \
+             in a game's Save backups…)"
         ));
     }
     if !out.is_empty() {
@@ -541,6 +548,7 @@ mod tests {
             Outcome::NoSaves { known: true, why: Why::NothingThere },
             Outcome::NoSaves { known: true, why: Why::NoPrefix },
             Outcome::NoSaves { known: false, why: Why::NoEntry },
+            Outcome::NoSaves { known: false, why: Why::SharedPrefix },
             Outcome::Failed("disk".into()),
         ];
         let all: Vec<&Outcome> = r.iter().collect();
@@ -549,7 +557,8 @@ mod tests {
             "Save backups: saves of 1 game backed up (1 KB). 1 game had no changes since the last backup. 1 game \
              couldn't be backed up. Left out: 2 whose store already keeps their saves in the cloud (Settings → Save \
              backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
-             where their saves are (add the folder in a game's Save backups…)."
+             where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
+             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…)."
         );
         let same = [Outcome::Same, Outcome::Same];
         let all: Vec<&Outcome> = same.iter().collect();

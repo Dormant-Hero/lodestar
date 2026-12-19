@@ -57,6 +57,9 @@ pub const INCLUDE_CLOUD_HELP: &str = "Steam Cloud, GOG Galaxy and other stores a
                                       they are left out of \"Back up all\" and after playing unless this is on. You \
                                       can always back one up from its Save backups.";
 pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its saves. Add its save folder.";
+/// Said after [`UNKNOWN_GAME`] for a game whose Wine prefix other games use too.
+pub const SHARED_PREFIX_NOTE: &str =
+    "Its Wine prefix may hold other games too, so Lodestar doesn't guess which folders there are this game's.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
 pub const RESTORE_NOTE: &str = "Your current saves are backed up first, so you can undo this.";
 

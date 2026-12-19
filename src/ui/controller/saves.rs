@@ -64,7 +64,10 @@ impl ControllerUi {
         if !view.known && view.folders.is_empty() {
             v.push(Item::info(
                 "Where are its saves?",
-                format!("{UNKNOWN_GAME} In desktop mode: right-click the game → Save backups… → Add folder…"),
+                format!(
+                    "{UNKNOWN_GAME}{} In desktop mode: right-click the game → Save backups… → Add folder…",
+                    if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() }
+                ),
             ));
             v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         }

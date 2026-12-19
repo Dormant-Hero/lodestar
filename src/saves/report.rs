@@ -21,6 +21,9 @@ pub enum Why {
     Cloud,
     /// The save-location list doesn't know the game (and the player added no folder).
     NoEntry,
+    /// The list doesn't know the game, and its Wine prefix isn't its alone (other games use it):
+    /// nothing is guessed there.
+    SharedPrefix,
     /// The list knows it, its saves are inside a Wine / Proton prefix, and Lodestar found none.
     NoPrefix,
     /// The list knows it, and nothing is at any of its save paths here.
@@ -31,6 +34,8 @@ impl Why {
     pub fn of(l: &Located, g: &GameInfo, include_cloud: bool) -> Why {
         if l.found.file_count() > 0 {
             if find::left_out(l, g, include_cloud).is_some() { Why::Cloud } else { Why::Found }
+        } else if !l.known && l.prefix.is_some() && !l.prefix_own {
+            Why::SharedPrefix
         } else if !l.known {
             Why::NoEntry
         } else if l.in_prefix && l.prefix.is_none() {
@@ -46,6 +51,10 @@ impl Why {
             Why::Found => "saves found",
             Why::Cloud => "saves found, left out: its store keeps them in the cloud",
             Why::NoEntry => "not in the save-location list",
+            Why::SharedPrefix => {
+                "not in the save-location list, in a Wine prefix that may hold other games, so nothing is guessed \
+                 (add its save folder)"
+            }
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
             Why::NothingThere => "in the list, but nothing is at its save paths",
         }
@@ -108,7 +117,7 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     }
     let count = |w: &Why| rows.iter().filter(|r| r.why == *w).count();
     let _ = writeln!(out, "Games looked at: {}", rows.len());
-    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::NoPrefix, Why::NothingThere] {
+    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere] {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
     }
     if count(&Why::Cloud) > 0 {
@@ -118,7 +127,7 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
              \"Include games with cloud saves\")"
         );
     }
-    for w in [Why::Found, Why::Cloud, Why::NothingThere, Why::NoPrefix, Why::NoEntry] {
+    for w in [Why::Found, Why::Cloud, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
         let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
         if group.is_empty() {
             continue;
@@ -139,7 +148,11 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             }
             let _ = writeln!(out, "{head}");
             if let Some(p) = &l.prefix {
-                let _ = writeln!(out, "    prefix: {}", super::short_path(p, home));
+                let shared = if l.prefix_own { "" } else { " (may hold other games)" };
+                let _ = writeln!(out, "    prefix: {}{shared}", super::short_path(p, home));
+            }
+            for d in &l.folders {
+                let _ = writeln!(out, "    game folder: {}", super::short_path(d, home));
             }
             if l.guessed {
                 let _ =
@@ -238,12 +251,18 @@ mod tests {
             ],
             ..Default::default()
         });
+        // In a prefix that isn't known to be its alone.
+        let mut in_prefix = game(Source::Desktop, "e.desktop", "In A Prefix");
+        let in_prefix_dir = home.join("Games/shared/drive_c/Games/X");
+        std::fs::create_dir_all(&in_prefix_dir).unwrap();
+        in_prefix.install_dir = Some(in_prefix_dir);
         let games = [
             game(Source::Desktop, "a.desktop", "Made-up Quest"),
             game(Source::Desktop, "b.desktop", "Windows Only"),
             game(Source::Desktop, "c.desktop", "Gone Saves"),
             game(Source::Desktop, "d.desktop", "Nobody Knows"),
             game(Source::Steam, "4242", "Cloudy"),
+            in_prefix,
         ];
         let rows = rows(&games, &Config::default(), &env, Some(&m));
         let why: Vec<_> = rows.iter().map(|r| (r.name.as_str(), r.why.clone())).collect();
@@ -255,11 +274,12 @@ mod tests {
                 ("Gone Saves", Why::NothingThere),
                 ("Nobody Knows", Why::NoEntry),
                 ("Cloudy", Why::Cloud),
+                ("In A Prefix", Why::SharedPrefix),
             ]
         );
         let mut with_cloud = Config::default();
         with_cloud.save_backups.include_cloud = true;
-        assert_eq!(super::rows(&games[4..], &with_cloud, &env, Some(&m))[0].why, Why::Found);
+        assert_eq!(super::rows(&games[4..5], &with_cloud, &env, Some(&m))[0].why, Why::Found);
         let meta = Meta { games: 3, updated: 0, ..Default::default() };
         let text = text(&rows, Some(&meta), true, &home);
         assert!(text.contains("Save-location list: 3 games with save paths"), "{text}");
@@ -269,6 +289,7 @@ mod tests {
         assert!(text.contains("Made-up Quest [desktop a.desktop] — list: \"Made-up Quest\" by title"), "{text}");
         assert!(text.contains("~/.local/share/madeup (1 file, 5 bytes)"), "{text}");
         assert!(text.contains("== not in the save-location list (1) ==\nNobody Knows [desktop d.desktop]"), "{text}");
+        assert!(text.contains("In A Prefix [desktop e.desktop]\n    prefix: ~/Games/shared (may hold other games)\n    game folder: ~/Games/shared/drive_c/Games/X\n"), "{text}");
         // Without the list it says so.
         assert!(super::text(&[], None, false, &home).contains("not downloaded yet"));
     }
