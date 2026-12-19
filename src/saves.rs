@@ -60,8 +60,25 @@ pub fn cloud_note(store: &str, heroic: bool) -> String {
 /// The heading over the cloud sources the player may back up anyway, in both modes.
 pub const CLOUD_HEADING: &str = "Also back up games whose saves are kept in the cloud";
 pub const CLOUD_HELP: &str = "These games' saves are already kept in the cloud, so they are left out of \"Back up \
-                              all\" and backups after playing. Tick a source to back its games up here too. Backing \
-                              up one game from its Save backups always works.";
+                              all\" and backups after playing. Turn a source on to back its games up here too. \
+                              Backing up one game from its Save backups always works.";
+
+/// Said when no game in the library has its saves kept in a cloud.
+pub const CLOUD_NONE: &str = "None of your games' saves are kept in a store's cloud here, so all are backed up.";
+pub const CLOUD_COUNTING: &str = "Counting your games…";
+
+/// The cloud sources Settings offers, with their games when counted (`counts`: by source, as the
+/// backup thread counted them): those with games, and any the player turned on.
+pub fn cloud_choices(c: &SavesConfig, counts: Option<&[(CloudSource, usize)]>) -> Vec<(CloudSource, Option<usize>)> {
+    let backed = c.cloud_backed();
+    CloudSource::ALL
+        .into_iter()
+        .filter_map(|s| {
+            let n = counts.map(|v| v.iter().find(|(x, _)| *x == s).map_or(0, |(_, n)| *n));
+            (backed.contains(&s) || n.is_some_and(|n| n > 0)).then_some((s, n))
+        })
+        .collect()
+}
 
 /// What keeps a game's saves in its cloud, as the player may choose to back its games up anyway
 /// (Settings → Save backups → Advanced).
@@ -297,5 +314,20 @@ mod tests {
         assert_eq!(CloudSource::Heroic.label(Some(1)), "Heroic (1 game with sync on)");
         assert_eq!(CloudSource::of("origin", false), Some(CloudSource::Ea));
         assert_eq!(CloudSource::of("gog", true), Some(CloudSource::Heroic));
+    }
+
+    /// Settings offer the sources the library has games of, with their counts, and any turned on.
+    #[test]
+    fn cloud_choices_are_the_librarys_sources_and_those_on() {
+        let mut c = SavesConfig::default();
+        assert!(cloud_choices(&c, None).is_empty(), "nothing on, not counted yet");
+        let counts = [(CloudSource::Steam, 30), (CloudSource::Ea, 3)];
+        assert_eq!(cloud_choices(&c, Some(&counts)), [(CloudSource::Steam, Some(30)), (CloudSource::Ea, Some(3))]);
+        c.set_cloud(CloudSource::Heroic, true);
+        assert_eq!(cloud_choices(&c, None), [(CloudSource::Heroic, None)]);
+        assert_eq!(
+            cloud_choices(&c, Some(&counts)),
+            [(CloudSource::Steam, Some(30)), (CloudSource::Ea, Some(3)), (CloudSource::Heroic, Some(0))]
+        );
     }
 }

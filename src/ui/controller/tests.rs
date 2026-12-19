@@ -1866,8 +1866,20 @@ fn save_backups_show_nothing_until_switched_on() {
     ui.open_settings(&st, 0.0);
     ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);
     assert!(!crate::config::Config::load(&st.paths).save_backups.after_play);
-    // So is each cloud source, under its heading (off at first).
+    // So is each cloud source the library has games of, under its heading (off at first), with
+    // its count; until counted it says so.
+    let heading = |ui: &ControllerUi| {
+        ui.menus.last().unwrap().items.iter().find(|i| i.label == crate::saves::CLOUD_HEADING).cloned().unwrap()
+    };
+    assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_COUNTING));
+    st.saves.cloud_counts = Some(vec![]);
+    ui.refresh_saves(&st);
+    assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_NONE));
+    st.saves.cloud_counts = Some(vec![(crate::saves::CloudSource::Steam, 2)]);
+    ui.refresh_saves(&st);
     let items = ui.menus.last().unwrap().items.clone();
+    assert!(items.iter().any(|i| i.label == "Steam (2 games)"));
+    assert!(!items.iter().any(|i| i.label.starts_with("EA app")), "no EA app game");
     let heading = items.iter().position(|i| i.label == crate::saves::CLOUD_HEADING).expect("the heading");
     let steam = crate::saves::CloudSource::Steam;
     let row = items[heading..].iter().find(|i| i.act == Some(Act::Setting(menu::Setting::SavesCloud(steam)))).cloned();

@@ -304,6 +304,7 @@ impl ControllerUi {
             Act::SettingsMenu => {
                 if st.config.save_backups.enabled {
                     st.count_saves(); // "Backups use …" in General
+                    st.count_cloud_games();
                 }
                 self.open_settings(st, now)
             }

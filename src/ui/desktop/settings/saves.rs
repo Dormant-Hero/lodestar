@@ -61,6 +61,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     if !p.counted {
         p.counted = true;
         st.count_saves();
+        st.count_cloud_games();
     }
     ch |= poll_pick(st, p);
     ui.add_space(14.0);
@@ -157,14 +158,21 @@ fn cloud_sources(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     ui.label(RichText::new(crate::saves::CLOUD_HEADING).color(pal.text));
     hint_text(ui, crate::saves::CLOUD_HELP, pal);
     ui.add_space(2.0);
+    let counts = st.saves.cloud_counts.as_deref();
+    let choices = crate::saves::cloud_choices(&st.config.save_backups, counts);
     let c = &mut st.config.save_backups;
     let backed = c.cloud_backed();
-    for s in crate::saves::CloudSource::ALL {
+    for (s, n) in choices.iter().copied() {
         let mut on = backed.contains(&s);
-        if ui.checkbox(&mut on, s.label(None)).changed() {
+        if ui.checkbox(&mut on, s.label(n)).changed() {
             c.set_cloud(s, on);
             ch = true;
         }
+    }
+    if counts.is_none() {
+        hint_text(ui, crate::saves::CLOUD_COUNTING, pal);
+    } else if choices.is_empty() {
+        hint_text(ui, crate::saves::CLOUD_NONE, pal);
     }
     ch
 }

@@ -84,6 +84,10 @@ pub enum Job {
     },
     /// What the backups use in all.
     Totals,
+    /// How many of these games each cloud source keeps the saves of (Settings).
+    CloudCounts {
+        games: Vec<GameInfo>,
+    },
     /// Check the save-location list (`force`: "Check now").
     CheckList {
         force: bool,
@@ -182,6 +186,8 @@ pub enum Done {
         view: View,
     },
     Totals(Totals),
+    /// By cloud source, the games whose saves it keeps (none left out: only sources with games).
+    CloudCounts(Vec<(CloudSource, usize)>),
     ListChecked {
         checked: Checked,
         meta: Meta,
@@ -294,7 +300,7 @@ fn do_job(
     running: &Mutex<HashSet<GameId>>,
     send: &dyn Fn(Done),
 ) {
-    let needs_lock = !matches!(job, Job::Totals | Job::CheckList { .. });
+    let needs_lock = !matches!(job, Job::Totals | Job::CheckList { .. } | Job::CloudCounts { .. });
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
             Some(l) => Some(l),
@@ -328,6 +334,10 @@ fn do_job(
             send(Done::ListChecked { checked, meta: manifest::read_meta(&ctx.paths.cache_dir) });
         }
         Job::Totals => send(Done::Totals(totals(&ctx.folder))),
+        Job::CloudCounts { games } => {
+            let env = ctx.env();
+            send(Done::CloudCounts(cloud_counts(&games, &env, the_list(ctx, list))));
+        }
         Job::Look { game } => {
             let env = ctx.env();
             let have_list = the_list(ctx, list).is_some();
@@ -462,6 +472,21 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
         Job::Look { game } => send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() } }),
         _ => {}
     }
+}
+
+/// By cloud source, how many of `games` it keeps the saves of: those a backup of many games
+/// leaves out unless the source is chosen (never a game with a folder of the player's).
+fn cloud_counts(games: &[GameInfo], env: &Env, m: Option<&Manifest>) -> Vec<(CloudSource, usize)> {
+    let mut counts = std::collections::BTreeMap::<CloudSource, usize>::new();
+    for g in games.iter().filter(|g| g.own.is_empty()) {
+        let l = find::locate(g, env, m);
+        if l.found.file_count() > 0
+            && let Some(s) = find::cloud_source(&l, g)
+        {
+            *counts.entry(s).or_default() += 1;
+        }
+    }
+    counts.into_iter().collect()
 }
 
 fn totals(folder: &Path) -> Totals {
@@ -891,6 +916,11 @@ mod tests {
         // Its source chosen: backed up with the others.
         fs::write(saves.join("a.sav"), b"two").unwrap();
         assert!(matches!(after(&[CloudSource::Ea], 250), Outcome::Made(_)));
+        // Settings count it under its source, not a game with a folder of the player's nor one
+        // bought elsewhere.
+        let own = GameInfo { own: vec![saves.clone()], ..g.clone() };
+        let other = GameInfo { stores: &[], ..g.clone() };
+        assert_eq!(cloud_counts(&[g.clone(), own, other], &env, Some(&m)), [(CloudSource::Ea, 1)]);
         // The player's own folder for it: chosen, so backed up with the others too.
         let own = GameInfo { own: vec![saves.clone()], ..g.clone() };
         assert_eq!(back_up(&own, &env, Some(&m), &folder, Kind::AfterPlay, 300, true), Outcome::Same);

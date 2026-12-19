@@ -23,6 +23,8 @@ pub struct SavesState {
     pub view: Option<(GameId, Option<View>)>,
     /// What the backups use in all (Settings), once asked.
     pub totals: Option<Totals>,
+    /// By cloud source, the games whose saves it keeps (Settings), once asked.
+    pub cloud_counts: Option<Vec<(crate::saves::CloudSource, usize)>>,
     /// The last time the limits removed backups, or a game was over them (Settings shows it).
     pub notice: Option<String>,
     /// The save-location list's last check.
@@ -262,6 +264,13 @@ impl AppState {
         self.saves_send(Job::Totals);
     }
 
+    /// Count the games each cloud source keeps the saves of (Settings → Save backups).
+    pub fn count_cloud_games(&mut self) {
+        let games: Vec<GameInfo> =
+            self.library.games.iter().filter(|g| can_back_up(g)).map(|g| self.game_info(g)).collect();
+        self.saves_send(Job::CloudCounts { games });
+    }
+
     /// "Check now": the save-location list, asked at once (still a conditional request).
     pub fn check_save_list(&mut self) {
         self.saves_send(Job::CheckList { force: true });
@@ -279,6 +288,7 @@ impl AppState {
             self.saves_send(Job::Recover);
             self.saves_send(Job::CheckList { force: false });
             self.count_saves();
+            self.count_cloud_games();
         }
     }
 
@@ -335,6 +345,7 @@ impl AppState {
                 }
             }
             Done::Totals(t) => self.saves.totals = Some(t),
+            Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::ListChecked { checked, meta } => {
                 if let Checked::Failed(why) = &checked {
                     log::info!("save-location list not checked: {why}");

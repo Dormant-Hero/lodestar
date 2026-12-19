@@ -199,15 +199,20 @@ impl ControllerUi {
     /// "Also back up games whose saves are kept in the cloud": a switch per source.
     fn cloud_source_items(st: &AppState, v: &mut Vec<Item>) {
         let backed = st.config.save_backups.cloud_backed();
-        v.push(Item::heading(crate::saves::CLOUD_HEADING));
-        for s in crate::saves::CloudSource::ALL {
+        let counts = st.saves.cloud_counts.as_deref();
+        let choices = crate::saves::cloud_choices(&st.config.save_backups, counts);
+        // Not counted yet, or no game's saves in a cloud: said under the heading.
+        if counts.is_none() {
+            v.push(Item::info(crate::saves::CLOUD_HEADING, crate::saves::CLOUD_COUNTING));
+        } else if choices.is_empty() {
+            v.push(Item::info(crate::saves::CLOUD_HEADING, crate::saves::CLOUD_NONE));
+        } else {
+            v.push(Item::heading(crate::saves::CLOUD_HEADING));
+        }
+        for (s, n) in choices.iter().copied() {
             v.push(
-                Item::value(
-                    s.label(None),
-                    settings::on(backed.contains(&s)),
-                    Act::Setting(menu::Setting::SavesCloud(s)),
-                )
-                .with_help(crate::saves::CLOUD_HELP),
+                Item::value(s.label(n), settings::on(backed.contains(&s)), Act::Setting(menu::Setting::SavesCloud(s)))
+                    .with_help(crate::saves::CLOUD_HELP),
             );
         }
     }
@@ -259,6 +264,7 @@ impl ControllerUi {
             s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games)),
             &s.notice,
             (st.config.save_backups.enabled, st.config.save_backups.after_play, &st.config.save_backups.cloud_sources),
+            &s.cloud_counts,
             st.launcher.active_games(),
             crate::ui::launching::running(st),
         ));
