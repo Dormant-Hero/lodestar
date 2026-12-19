@@ -19,7 +19,8 @@
   backups made that way restore each folder once.
 - **Lutris games' saves are found**: Lodestar reads each game's Wine prefix and game folder from Lutris, so
   saves are found in a prefix of its own, in one several games share, on another drive, and next to the
-  game's program.
+  game's program. Steam games Lutris runs with Steam for Windows are found by their Steam id, with their
+  Steam Cloud saves.
 - **Games whose saves are kept in their store's cloud** are left out of "Back up all", category backups and
   backups after playing, when what runs them syncs those saves: Steam, the EA app, Ubisoft Connect, Epic's
   own launcher, and Heroic when its "sync saves" setting is on for the game. GOG and Epic games you run

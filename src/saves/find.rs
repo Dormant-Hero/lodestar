@@ -28,6 +28,10 @@ pub struct GameInfo {
     pub heroic_app: Option<String>,
     /// Epic's own launcher starts it (its prefix is that launcher's, named by `heroic_app`).
     pub epic_launcher: bool,
+    /// Steam for Windows in a Lutris game's prefix (Lutris's "steamwindows"): its folders, and its
+    /// users (the folders in its `userdata`), for the game's Steam Cloud and `<root>`.
+    pub steam_roots: Vec<PathBuf>,
+    pub steam_users: Vec<String>,
     /// The player's own save folders (or files) for the game.
     pub own: Vec<PathBuf>,
     /// Folders and files found for it that the player left out.
@@ -91,6 +95,7 @@ fn lutris_store(service: &str) -> (&'static [&'static str], Syncs) {
         "egs" => (list_stores(Source::Epic), Syncs::Store),
         "ea_app" | "origin" => (list_stores(Source::Ea), Syncs::Store),
         "ubisoft" => (list_stores(Source::Ubisoft), Syncs::Store),
+        "steam" | "steamwindows" => (list_stores(Source::Steam), Syncs::Store),
         _ => (&[], Syncs::Never),
     }
 }
@@ -127,7 +132,13 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     let Some(l) = super::lutris::game(&env.lutris, &env.home, id) else { return std::borrow::Cow::Borrowed(g) };
     let mut out = g.clone();
     out.launch_prefix = out.launch_prefix.or(l.prefix);
-    out.bases = l.folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
+    // Steam's own folder (a "Steam for Windows" game's .exe is Steam's) holds every game's and
+    // Steam's own files: never the game's folder.
+    let (steam, folders): (Vec<PathBuf>, Vec<PathBuf>) = l.folders.into_iter().partition(|d| is_steam_root(d));
+    if out.install_dir.as_deref().is_some_and(is_steam_root) {
+        out.install_dir = None;
+    }
+    out.bases = folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
     out.prefix_games = l.prefix_games.max(1);
     if let Some((service, id)) = &l.service {
         (out.stores, out.syncs) = lutris_store(service);
@@ -135,8 +146,49 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
         if service == "gog" {
             out.gog_id = out.gog_id.or(id.parse().ok());
         }
+        // A Steam game Lutris runs with Steam for Windows: its app id finds it in the list, and
+        // that Steam's folders hold its install folder and its Steam Cloud folder.
+        if service == "steam" || service == "steamwindows" {
+            out.steam_appid = out.steam_appid.or(id.parse().ok());
+            for root in steam {
+                if let Some(app) = out.steam_appid {
+                    let acf = root.join(format!("steamapps/appmanifest_{app}.acf"));
+                    let dir = std::fs::read_to_string(&acf)
+                        .ok()
+                        .and_then(|t| crate::scan::steam::parse_manifest(&t, &root).ok())
+                        .and_then(|m| m.install_path());
+                    out.bases.extend(dir.filter(|d| d.is_dir() && !out.bases.contains(d)));
+                }
+                for u in steam_user_ids(&root) {
+                    if !out.steam_users.contains(&u) {
+                        out.steam_users.push(u);
+                    }
+                }
+                out.steam_roots.push(root);
+            }
+        }
     }
     std::borrow::Cow::Owned(out)
+}
+
+/// Whether `d` is Steam's own folder (Steam for Windows in a prefix): its `steam.exe` or
+/// `steamapps` is there.
+fn is_steam_root(d: &Path) -> bool {
+    walk::kind_of(&d.join("steamapps")) == walk::Kind::Dir
+        || std::fs::read_dir(d).into_iter().flatten().flatten().any(|e| e.file_name().eq_ignore_ascii_case("steam.exe"))
+}
+
+/// Steam's user ids in a Steam folder (the folders in its `userdata`: names only).
+fn steam_user_ids(root: &Path) -> Vec<String> {
+    let mut users: Vec<String> = std::fs::read_dir(root.join("userdata"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "0" && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        .collect();
+    users.sort();
+    users
 }
 
 /// Where a game's own launcher keeps its saves: a Minecraft instance (Prism Launcher, MultiMC,
@@ -186,6 +238,8 @@ impl GameInfo {
             launcher_saves: launcher_saves(g.source, g.install_dir.as_deref()),
             lutris_id: (g.source == Source::Lutris).then(|| g.source_id.clone()),
             bases: vec![],
+            steam_roots: vec![],
+            steam_users: vec![],
             prefix_games: 0,
             syncs,
         }
@@ -238,12 +292,7 @@ impl Env {
                 libs.push(r.clone());
             }
         }
-        let mut users: Vec<String> = steam_roots
-            .iter()
-            .flat_map(|r| std::fs::read_dir(r.join("userdata")).into_iter().flatten().flatten())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n != "0" && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .collect();
+        let mut users: Vec<String> = steam_roots.iter().flat_map(|r| steam_user_ids(r)).collect();
         users.sort();
         users.dedup();
         let (xdg_data, xdg_config) = (xdg("XDG_DATA_HOME", ".local/share"), xdg("XDG_CONFIG_HOME", ".config"));
@@ -401,8 +450,8 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
 fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
     let Some(id) = g.steam_appid else { return vec![] };
     let mut v = vec![];
-    for root in &env.steam_roots {
-        for u in &env.steam_users {
+    for root in env.steam_roots.iter().chain(&g.steam_roots) {
+        for u in env.steam_users.iter().chain(&g.steam_users) {
             v.push(root.join("userdata").join(u).join(id.to_string()).join("remote"));
         }
     }
@@ -599,6 +648,10 @@ const GUESS_MAX_BYTES: u64 = 100 * 1024 * 1024;
 /// The game's prefix is its alone: Steam's compat data for its app id, or a Heroic prefix no other
 /// of Heroic's games uses. Its other folders can then be taken as the game's.
 fn own_prefix(g: &GameInfo, env: &Env, prefix: &Path) -> bool {
+    // A prefix Steam for Windows is in: Steam runs other games there.
+    if g.steam_roots.iter().any(|r| r.starts_with(prefix)) {
+        return false;
+    }
     // A Lutris prefix no other game of Lutris's names.
     if g.lutris_id.is_some()
         && g.prefix_games == 1
@@ -1046,6 +1099,7 @@ pub fn list_stores(source: crate::model::Source) -> &'static [&'static str] {
 fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (Vec<Pattern>, Vec<PathBuf>) {
     let mut pats = vec![];
     let mut broad = vec![env.home.clone(), env.xdg_data.clone(), env.xdg_config.clone(), PathBuf::from("/")];
+    let steam_users: Vec<&String> = env.steam_users.iter().chain(&g.steam_users).collect();
     let game_dir = entry
         .install_dirs
         .first()
@@ -1062,7 +1116,8 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
     // <root>: the store's folder: Steam's roots (for a Steam game, or one from no store the list
     // names), and the game's library; <base>: the install folder.
     let steam = g.stores.is_empty() || g.stores.contains(&"steam");
-    let mut roots: Vec<PathBuf> = if steam { env.steam_roots.clone() } else { vec![] };
+    let mut roots: Vec<PathBuf> =
+        if steam { env.steam_roots.iter().chain(&g.steam_roots).cloned().collect() } else { vec![] };
     if let Some(d) = &g.install_dir {
         let lib = match d.parent() {
             Some(common) if common.ends_with("steamapps/common") => common.parent().and_then(Path::parent),
@@ -1130,10 +1185,10 @@ fn patterns(entry: &Entry, g: &GameInfo, env: &Env, prefix: Option<&Path>) -> (V
                 &mut broad,
             ),
             // Steam's user ids filled in, so a match is the game's own folder, not all of `userdata`.
-            "<root>" if steam_path && rest.contains("<storeUserId>") && !env.steam_users.is_empty() => {
+            "<root>" if steam_path && rest.contains("<storeUserId>") && !steam_users.is_empty() => {
                 // Only the first is Steam's (`…/remote/<storeUserId>/Saves`: a later one is
                 // another service's id, matched as any folder).
-                for id in &env.steam_users {
+                for id in &steam_users {
                     add(roots.clone(), &rest.replacen("<storeUserId>", id, 1), false, &env.user, &mut broad);
                 }
             }
@@ -1432,6 +1487,77 @@ mod tests {
         assert!(l.found.roots[&own].contains(Path::new("s.dat")));
         assert_eq!(l.own_missing, [h.env.home.join("gone"), h.env.home.clone()]);
         assert!(l.prefix.is_none());
+    }
+
+    /// A Steam game Lutris runs with Steam for Windows ("steamwindows"): its .exe is Steam's, whose
+    /// folder holds every game's files and Steam's own, never the game's folder. The game is
+    /// found in the list by its Steam app id, in its install folder in that Steam, and that Steam's
+    /// Cloud keeps what is in its Steam Cloud folder.
+    #[test]
+    fn lutris_steam_for_windows_games_are_steam_games() {
+        let mut h = home();
+        h.env.lutris = super::super::lutris::installs(&h.env.home, &h.env.xdg_data, &h.env.xdg_config);
+        let pfx = h.env.home.join("Games/steam");
+        touch(&pfx.join("drive_c/windows/win.ini"));
+        let steam = pfx.join("drive_c/Program Files (x86)/Steam");
+        touch(&steam.join("Steam.exe"));
+        touch(&steam.join("config/loginusers.vdf"));
+        let acf = steam.join("steamapps/appmanifest_4242.acf");
+        touch(&acf);
+        fs::write(&acf, "\"AppState\"\n{\n\t\"appid\"\t\t\"4242\"\n\t\"installdir\"\t\t\"Made Up Game\"\n}\n").unwrap();
+        // Another game Steam runs there: Steam's prefix is never this game's alone.
+        touch(&pfx.join("drive_c/users/steamuser/AppData/Local/OtherGame/o.sav"));
+        let install = steam.join("steamapps/common/Made Up Game");
+        touch(&install.join("Saves/slot1.sav"));
+        let remote = steam.join("userdata/77/4242/remote");
+        touch(&remote.join("cloud.sav"));
+        touch(&steam.join("userdata/77/config/localconfig.vdf"));
+        let data = h.env.xdg_data.join("lutris");
+        fs::create_dir_all(data.join("games")).unwrap();
+        let c = rusqlite::Connection::open(data.join("pga.db")).unwrap();
+        c.execute_batch(
+            "CREATE TABLE games (id INTEGER PRIMARY KEY, name TEXT, slug TEXT, directory TEXT, configpath TEXT, \
+             service TEXT, service_id TEXT, runner TEXT);
+             INSERT INTO games VALUES (1, 'A Lutris Name', 'x', '', 'g-1', 'steamwindows', '4242', 'wine');",
+        )
+        .unwrap();
+        let yml = format!(
+            "game:\n  args: -applaunch 4242\n  exe: {}\n  prefix: {}\n",
+            steam.join("Steam.exe").display(),
+            pfx.display()
+        );
+        fs::write(data.join("games/g-1.yml"), yml).unwrap();
+        let m = Manifest::new(Data {
+            games: vec![entry(&[
+                ("<base>/Saves", Some("windows")),
+                ("<root>/userdata/<storeUserId>/4242/remote", None),
+            ])],
+            aliases: vec![],
+        });
+        // Its game folder as the library has it: the folder of its .exe, Steam's.
+        let g = GameInfo {
+            names: vec!["A Lutris Name".into()],
+            lutris_id: Some("1".into()),
+            install_dir: Some(steam.clone()),
+            ..Default::default()
+        };
+        let l = locate(&g, &h.env, Some(&m));
+        assert!(!l.prefix_own);
+        assert_eq!(l.entry.as_ref().map(|e| e.0.as_str()), Some("Made-up Quest"));
+        assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&install.join("Saves"), &remote]);
+        assert!(!l.folders.contains(&steam) && l.folders.contains(&install), "{:?}", l.folders);
+        // Steam keeps its Cloud folder, not the saves in the install folder.
+        assert_eq!((l.cloud, l.cloud_unsynced), (None, Some("steam")));
+        fs::remove_dir_all(install.join("Saves")).unwrap();
+        assert_eq!(locate(&g, &h.env, Some(&m)).cloud, Some("steam"));
+        fs::remove_dir_all(&remote).unwrap();
+        let l = locate(&g, &h.env, Some(&m));
+        assert!(!l.guessed && l.found.file_count() == 0, "{:?}", l.found);
+        touch(&install.join("Saves/slot1.sav"));
+        // A restore never writes into Steam's own folder, only the game's there.
+        let p = places(&g, &h.env, Some(&m));
+        assert!(p.hold(&remote.join("cloud.sav")) && p.hold(&install.join("Saves/slot1.sav")));
+        assert!(!p.hold(&steam.join("config/loginusers.vdf")) && !p.hold(&steam.join("x.sav")));
     }
 
     /// A Lutris game's prefix and folders come from Lutris's files: a game in a prefix other games
