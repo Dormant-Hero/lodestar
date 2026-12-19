@@ -452,9 +452,11 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         let saves_only = out.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| !setting(r, f)));
         let vdf_in =
             |d: &Path| !shared_folder(env, d) && walk::kind_of(&d.join("steam_autocloud.vdf")) == walk::Kind::File;
-        // A file right in a folder others' files are in too (two games saving in one folder):
-        // the mark there may be another game's, so it counts only when all the files there are
-        // this game's.
+        // A file right in a folder others' files may be in too (two games saving in one folder,
+        // in a prefix several share): the mark there may be another game's, so it counts only
+        // when all the files there are this game's. In the game's own prefix, every folder is
+        // the game's.
+        let own_place = |r: &Path| out.prefix_own && out.prefix.as_deref().is_some_and(|p| r.starts_with(p));
         let all_ours = |r: &Path, fs: &std::collections::BTreeSet<PathBuf>| {
             std::fs::read_dir(r).into_iter().flatten().flatten().all(|e| {
                 let name = PathBuf::from(e.file_name());
@@ -470,7 +472,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
                     .ancestors()
                     .skip(1)
                     .take_while(|a| a.starts_with(r))
-                    .any(|a| vdf_in(a) && (a != r || f.components().count() > 1 || all_ours(r, fs)))
+                    .any(|a| vdf_in(a) && (a != r || f.components().count() > 1 || own_place(r) || all_ours(r, fs)))
         };
         let judged: Vec<bool> = out
             .found
@@ -1575,20 +1577,35 @@ mod tests {
         let l = locate(&g, &h.env, Some(&m));
         assert_eq!(l.found.roots.len(), 2);
         assert_eq!((l.cloud, l.cloud_unsynced), (Some("steam"), None));
-        // Two games saving right in one folder: the other's mark there doesn't count for this
-        // game's file, and a game with some saves Steam keeps says so.
-        let shared_dir = user.join("AppData/Roaming/MMFApplications");
+        // In its own prefix, files the list doesn't name beside the saves (The Witcher 3's .json)
+        // don't change that.
+        touch(&saves.join("s1.json"));
+        let witcher = list(vec![tagged("<home>/Saved Games/MadeUp/*.sav", "save")]);
+        let l = locate(&g, &h.env, Some(&witcher));
+        assert_eq!(l.found.roots[&saves].iter().collect::<Vec<_>>(), [Path::new("s1.sav")]);
+        assert_eq!(l.cloud, Some("steam"));
+        // Two games saving right in one folder of a prefix several share: the other's mark there
+        // doesn't count for this game's file, and a game with some saves Steam keeps says so.
+        let wine = h.env.home.join("Games/steam-shared");
+        touch(&wine.join("drive_c/windows/win.ini"));
+        let wu = wine.join("drive_c/users/steamuser");
+        let shared_dir = wu.join("AppData/Roaming/MMFApplications");
         touch(&shared_dir.join("b.ini"));
         touch(&shared_dir.join("a.ini"));
         touch(&shared_dir.join("steam_autocloud.vdf"));
+        touch(&wu.join("Saved Games/MadeUp/s1.sav"));
+        touch(&wu.join("Saved Games/MadeUp/steam_autocloud.vdf"));
         let mmf = list(vec![
             tagged("<winAppData>/MMFApplications/b.ini", "save"),
             tagged("<home>/Saved Games/MadeUp", "save"),
         ]);
-        let l = locate(&g, &h.env, Some(&mmf));
+        let in_wine = GameInfo { launch_prefix: Some(wine.clone()), ..g.clone() };
+        let l = locate(&in_wine, &h.env, Some(&mmf));
+        assert_eq!(l.prefix.as_ref(), Some(&wine));
+        assert!(!l.prefix_own);
         assert_eq!((l.cloud, l.cloud_unsynced, l.cloud_partly), (None, Some("steam"), Some("steam")));
         fs::remove_file(shared_dir.join("a.ini")).unwrap();
-        assert_eq!(locate(&g, &h.env, Some(&mmf)).cloud, Some("steam"), "the folder's files are all this game's");
+        assert_eq!(locate(&in_wine, &h.env, Some(&mmf)).cloud, Some("steam"), "the folder's files are all this game's");
         // Only settings found: judged on them.
         fs::remove_dir_all(&saves).unwrap();
         assert_eq!(locate(&g, &h.env, Some(&m)).cloud_unsynced, Some("steam"));
