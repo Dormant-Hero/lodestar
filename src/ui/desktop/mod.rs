@@ -25,6 +25,7 @@ mod emulation_import;
 mod emulation_ui;
 mod explorer;
 mod facets;
+mod frame;
 mod game_options_ui;
 mod grid;
 mod grouping;
@@ -50,6 +51,7 @@ mod sources_ui;
 mod stats;
 mod statusbar;
 mod style;
+mod targets;
 mod theme_creator;
 mod topbar;
 mod undo;
@@ -146,6 +148,8 @@ pub struct DesktopUi {
     style_gen: u64,
     pub(crate) pal: Pal,
     pub(crate) fonts: style::Fonts,
+    /// The window's sizes (bars, side panels, grid tiles, list rows).
+    sizes: frame::ResolvedFrame,
     cache: ViewCache,
     /// Library filter (search, sort, installed …). Its `sources` stays empty: the Sources entries
     /// are `src_sel` (they tell cloud services apart, which `Source` can't).
@@ -260,6 +264,13 @@ pub struct DesktopUi {
     debug_keys: Vec<String>,
     /// Testing hook: `debug_open` was set by an "open:<what>" key (open it before the rest).
     debug_open_now: bool,
+    /// Testing hook (`LODESTAR_DESKTOP_SCAN=hold`): a made-up scan runs all through a
+    /// scripted run.
+    debug_scan_hold: bool,
+    /// Where the top bar's items and the games were drawn, for the screenshot keys.
+    targets: targets::Targets,
+    /// Testing hook (`LODESTAR_DESKTOP_HOMES=<file>`): the file, and what was last written to it.
+    debug_homes: Option<(std::path::PathBuf, String)>,
     frame: u64,
     /// Screen size (points) and zoom of the previous frame: when they change (window resized,
     /// UI scale applied after the first frame), the selection is scrolled back into view.
@@ -283,6 +294,7 @@ impl Default for DesktopUi {
             style_gen: 0,
             pal: Pal::default(),
             fonts: style::Fonts::default(),
+            sizes: frame::ResolvedFrame::default(),
             cache: ViewCache::default(),
             filter: Filter::default(),
             src_sel: vec![],
@@ -345,6 +357,9 @@ impl Default for DesktopUi {
             last_screen: None,
             debug_keys: vec![],
             debug_open_now: false,
+            debug_scan_hold: false,
+            targets: Default::default(),
+            debug_homes: None,
             frame: 0,
             saved_selected: None,
             sel_changed: None,
@@ -426,6 +441,8 @@ impl DesktopUi {
         if !self.initialized {
             self.first_frame(st);
         }
+        self.hold_scan(&ctx, st);
+        self.targets.next_frame();
         self.refresh_look(&ctx, st);
         self.refresh_counts(st);
         st.fonts.request_coverage(&self.filter.search);
@@ -452,6 +469,7 @@ impl DesktopUi {
         self.video_batch_done(&ctx, st);
         self.covers_hovered = false;
         self.draw_panels(ui, st);
+        self.write_homes(st);
 
         self.dialogs(&ctx, st);
         emulation_ui::allow_prompt(&ctx, st, &self.pal);
@@ -568,14 +586,14 @@ impl DesktopUi {
         let fills = self.fills;
         let slot = self.panel_slot(ui);
         let r = egui::Panel::top("ls_topbar")
-            .frame(egui::Frame::new().fill(fills.bar).inner_margin(egui::Margin::symmetric(8, 6)))
+            .frame(egui::Frame::new().fill(fills.bar).inner_margin(self.sizes.topbar.margin))
             .show_separator_line(false)
             .show(ui, |ui| self.top_bar(ui, st));
         let top_bar = r.response.rect;
         self.paint_panel(ui, slot, top_bar, ambient::Panel::Bar);
         let slot = self.panel_slot(ui);
         let r = egui::Panel::bottom("ls_status")
-            .frame(egui::Frame::new().fill(fills.bar).inner_margin(egui::Margin::symmetric(10, 4)))
+            .frame(egui::Frame::new().fill(fills.bar).inner_margin(self.sizes.status_margin))
             .show_separator_line(false)
             .show(ui, |ui| self.status_bar(ui, st, view));
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Bar);
@@ -585,17 +603,13 @@ impl DesktopUi {
     /// The explorer sidebar (collapsible; remembered in the config).
     fn draw_explorer_panel(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let mut show_sidebar = st.config.desktop.show_sidebar;
+        let f = self.sizes.explorer;
         let slot = self.panel_slot(ui);
         let r = egui::Panel::left("ls_explorer")
-            .frame(egui::Frame::new().fill(self.fills.sidebar).inner_margin(egui::Margin {
-                left: 0,
-                right: 0,
-                top: 8,
-                bottom: 8,
-            }))
+            .frame(egui::Frame::new().fill(self.fills.sidebar).inner_margin(self.sizes.explorer_margin))
             .resizable(true)
-            .default_size(220.0)
-            .size_range(160.0..=380.0)
+            .default_size(f.default)
+            .size_range(f.min..=f.max)
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_sidebar, |ui| self.explorer(ui, st));
         if let Some(r) = r {
@@ -617,15 +631,16 @@ impl DesktopUi {
     ) {
         let fills = self.fills;
         let mut show_details = st.config.desktop.show_details_panel;
-        // Leave the grid / list at least ~240 pt in narrow windows (big UI scale):
-        // the panel gives way down to 220 pt instead of squeezing the games out.
-        let max_details = (ui.available_width() - 240.0).clamp(220.0, 620.0);
+        // Leave the grid / list their room in narrow windows (big UI scale): the panel gives
+        // way down to its floor instead of squeezing the games out.
+        let f = self.sizes.panel;
+        let max_details = (ui.available_width() - f.games_room).clamp(f.floor, f.max);
         let slot = self.panel_slot(ui);
         let r = egui::Panel::right("ls_details_panel")
             .frame(egui::Frame::new().fill(fills.surface))
             .resizable(true)
-            .default_size(380.0_f32.min(max_details))
-            .size_range(300.0_f32.min(max_details)..=max_details)
+            .default_size(f.default.min(max_details))
+            .size_range(f.min.min(max_details)..=max_details)
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_details, |ui| self.details_panel(ui, st));
         if let Some(r) = r {
@@ -647,9 +662,9 @@ impl DesktopUi {
                 if shown.view.is_empty() {
                     self.empty_view(ui, st);
                 } else if view_mode == DesktopView::Grid {
-                    self.grid_view(ui, st, shown);
+                    self.grid_view(ui, st, shown, self.sizes.content_top);
                 } else {
-                    self.list_view(ui, st, shown);
+                    self.list_view(ui, st, shown, self.sizes.content_top);
                 }
             });
     }
@@ -658,12 +673,13 @@ impl DesktopUi {
     fn draw_details_mode(&mut self, ui: &mut egui::Ui, st: &mut AppState, shown: &grouping::Shown) {
         let fills = self.fills;
         let pal = self.pal;
+        let f = self.sizes.details_list;
         let slot = self.panel_slot(ui);
         let r = egui::Panel::left("ls_details_list")
             .frame(egui::Frame::new().fill(fills.list))
             .resizable(true)
-            .default_size(290.0)
-            .size_range(200.0..=520.0)
+            .default_size(f.default)
+            .size_range(f.min..=f.max)
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.filter_chips(ui);
@@ -671,7 +687,7 @@ impl DesktopUi {
                     ui.add_space(16.0);
                     ui.vertical_centered(|ui| ui.label(egui::RichText::new("No games").color(pal.dim)));
                 } else {
-                    self.compact_list(ui, st, shown);
+                    self.compact_list(ui, st, shown, self.sizes.content_top);
                 }
             });
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::List);
@@ -680,7 +696,7 @@ impl DesktopUi {
             if shown.view.is_empty() {
                 self.empty_view(ui, st);
             } else {
-                self.details_view(ui, st);
+                self.details_view(ui, st, self.sizes.content_top);
             }
         });
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Page);

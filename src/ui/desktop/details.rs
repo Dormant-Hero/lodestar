@@ -239,17 +239,18 @@ impl DesktopUi {
     /// The Details view's large pane. The page scrolls as a whole (hero, Play row, description
     /// and the info card), like Playnite's: a scroll box of its own for the part below the
     /// cover cut the info card off at ordinary window sizes. Each game opens at the top.
-    pub(super) fn details_view(&mut self, ui: &mut Ui, st: &mut AppState) {
+    /// `top_inset`: an empty band at the top of the scrolled page (the hero keeps its height).
+    pub(super) fn details_view(&mut self, ui: &mut Ui, st: &mut AppState, top_inset: f32) {
         let Some(id) = self.selected.filter(|&id| st.library.index_of(id).is_some()) else {
             return;
         };
         egui::ScrollArea::vertical()
             .id_salt(("ls_dv_page", id))
             .auto_shrink([false, false])
-            .show(ui, |ui| self.details_page(ui, st));
+            .show(ui, |ui| self.details_page(ui, st, top_inset));
     }
 
-    fn details_page(&mut self, ui: &mut Ui, st: &mut AppState) {
+    fn details_page(&mut self, ui: &mut Ui, st: &mut AppState, top_inset: f32) {
         let Some(gi) = self.selected.and_then(|id| st.library.index_of(id)) else {
             return;
         };
@@ -257,6 +258,7 @@ impl DesktopUi {
         let full = ui.available_rect_before_wrap();
         let w = full.width();
         let hero_h = (full.height() * 0.44).clamp(220.0, 480.0);
+        ui.add_space(top_inset);
         let (hero_rect, hero_resp) = ui.allocate_exact_size(vec2(w, hero_h), Sense::click());
         let arranging = self.arranging(id);
         if hero_resp.double_clicked() && !arranging {

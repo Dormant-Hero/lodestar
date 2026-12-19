@@ -2074,21 +2074,33 @@ fn add_on_menu_items_only_for_its_games_while_it_is_on() {
     assert!(labels(&st, 1).is_empty(), "switched off");
 }
 
-/// One frame of the whole window (1400 × 900) with these events; the texts drawn.
+/// The input of a window `width` × 900 pt.
+fn window(width: f32) -> egui::RawInput {
+    egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0))),
+        ..Default::default()
+    }
+}
+
+/// One frame of the whole window with this input; the texts drawn.
+fn frame_of(
+    ui: &mut DesktopUi,
+    st: &mut AppState,
+    input: egui::RawInput,
+) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    let ctx = st.ctx().clone();
+    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+    out.textures_delta.clear();
+    texts(&out.shapes)
+}
+
+/// One frame of a 1400 × 900 window with these events; the texts drawn.
 fn frame_with(
     ui: &mut DesktopUi,
     st: &mut AppState,
     events: Vec<egui::Event>,
 ) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
-    let ctx = st.ctx().clone();
-    let input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))),
-        events,
-        ..Default::default()
-    };
-    let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
-    out.textures_delta.clear();
-    texts(&out.shapes)
+    frame_of(ui, st, egui::RawInput { events, ..window(1400.0) })
 }
 
 /// Where `text` was drawn in `shown`, if it was.
@@ -2304,4 +2316,421 @@ fn a_right_click_on_the_top_bar_opens_its_settings() {
         let d = ui.dlg.settings.as_ref().expect("Settings opened");
         assert_eq!(d.tab, settings::Tab::Appearance);
     }
+}
+
+/// The input of a 1400 × 900 window at `time` seconds.
+fn window_at(time: f64) -> egui::RawInput {
+    egui::RawInput { time: Some(time), ..window(1400.0) }
+}
+
+/// `LODESTAR_DESKTOP_SCAN=hold` in a scripted run: a scan shows as running in every frame, and
+/// each pass's clock is a whole second, so the spinner keeps one step.
+#[test]
+fn a_held_scan_stays_on_and_its_spinner_keeps_one_step() {
+    let mut st = sort_lib();
+    st.no_launch = true;
+    let mut ui = DesktopUi::new();
+    frame_of(&mut ui, &mut st, window_at(100.0));
+    ui.debug_scan_hold = true;
+    for n in 0..10 {
+        let shown = frame_of(&mut ui, &mut st, window_at(100.0 + f64::from(n) * 0.37));
+        assert!(drawn_at(&shown, "Scanning library…").is_some(), "frame {n}");
+        let time = st.ctx().input(|i| i.time);
+        assert_eq!(time, time.floor(), "frame {n}");
+    }
+    assert!(st.scan.running);
+}
+
+/// The scan hold is for scripted runs only: anywhere else it changes nothing.
+#[test]
+fn a_held_scan_needs_a_scripted_run() {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    frame_of(&mut ui, &mut st, window_at(100.0));
+    ui.debug_scan_hold = true;
+    for n in 0..10 {
+        let shown = frame_of(&mut ui, &mut st, window_at(100.25 + f64::from(n) * 0.37));
+        assert!(drawn_at(&shown, "Scanning library…").is_none(), "frame {n}");
+        assert_eq!(st.ctx().input(|i| i.time), 100.25 + f64::from(n) * 0.37);
+    }
+    assert!(!st.scan.running);
+}
+
+/// A key press with these modifiers.
+fn key_with(key: egui::Key, modifiers: Modifiers) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+}
+
+/// The library after a few frames, ready for keys.
+fn settled_library() -> (DesktopUi, AppState) {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    (ui, st)
+}
+
+#[test]
+fn ctrl_q_quits_from_the_library() {
+    let (mut ui, mut st) = settled_library();
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn ctrl_q_quits_with_a_dialog_open() {
+    let (mut ui, mut st) = settled_library();
+    ui.push(Action::Settings(settings::Tab::General));
+    frame_with(&mut ui, &mut st, vec![]);
+    assert!(ui.dlg.settings.is_some());
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn ctrl_q_quits_while_typing_in_the_search() {
+    let (mut ui, mut st) = settled_library();
+    ui.focus_search = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("al".into())]);
+    assert_eq!(ui.filter.search, "al");
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn ctrl_q_quits_with_the_app_menu_open() {
+    let (mut ui, mut st) = settled_library();
+    ui.open_add_menu = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Manually…").is_some(), "the menu is open");
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Q, Modifiers::COMMAND)]);
+    assert!(st.quitting());
+}
+
+#[test]
+fn insert_opens_the_add_game_menu() {
+    let (mut ui, mut st) = settled_library();
+    let shown = frame_with(&mut ui, &mut st, vec![key_with(Key::Insert, Modifiers::NONE)]);
+    assert!(drawn_at(&shown, "Manually…").is_none());
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Manually…").is_some(), "Add game ▸ is open");
+}
+
+#[test]
+fn insert_waits_while_typing() {
+    let (mut ui, mut st) = settled_library();
+    ui.focus_search = true;
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("a".into())]);
+    frame_with(&mut ui, &mut st, vec![key_with(Key::Insert, Modifiers::NONE)]);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Manually…").is_none());
+    assert_eq!(ui.filter.search, "a");
+}
+
+#[test]
+fn ctrl_f_puts_the_keys_in_the_search() {
+    let (mut ui, mut st) = settled_library();
+    frame_with(&mut ui, &mut st, vec![key_with(Key::F, Modifiers::COMMAND)]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("ab".into())]);
+    assert_eq!(ui.filter.search, "ab");
+}
+
+#[test]
+fn ctrl_f_waits_while_a_dialog_has_the_keyboard() {
+    let (mut ui, mut st) = settled_library();
+    ui.push(Action::Settings(settings::Tab::General));
+    frame_with(&mut ui, &mut st, vec![]);
+    frame_with(&mut ui, &mut st, vec![key_with(Key::F, Modifiers::COMMAND)]);
+    frame_with(&mut ui, &mut st, vec![egui::Event::Text("ab".into())]);
+    assert!(ui.dlg.settings.is_some());
+    assert_eq!(ui.filter.search, "");
+    assert!(!ui.focus_search);
+}
+
+/// 40 games ("Game 1" … "Game 40") in `view`, with `inset` left at the top of the games, after
+/// a few frames.
+fn inset_library(dir: &std::path::Path, view: crate::config::DesktopView, inset: f32) -> (DesktopUi, AppState) {
+    let mut st = AppState::for_test(dir);
+    st.library = Library::new((1..=40).map(|i| fake_game(i, &format!("Game {i}"), Source::Steam)).collect());
+    st.config.desktop.view = view;
+    let mut ui = DesktopUi::new();
+    ui.sizes.content_top = inset;
+    for _ in 0..4 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    (ui, st)
+}
+
+/// The leftmost place `text` was drawn (in the games, not the page or the panel beside them).
+fn leftmost(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> egui::Rect {
+    let found = shown.iter().filter(|(_, g)| g.text() == text).map(|(r, _)| *r);
+    found.min_by(|a, b| a.left().total_cmp(&b.left())).unwrap_or_else(|| panic!("{text} is drawn"))
+}
+
+/// Press `key` and let the games scroll; the texts of the last frame.
+fn press_and_settle(
+    ui: &mut DesktopUi,
+    st: &mut AppState,
+    key: Key,
+) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
+    frame_with(ui, st, vec![key_with(key, Modifiers::NONE)]);
+    let mut shown = vec![];
+    for _ in 0..4 {
+        shown = frame_with(ui, st, vec![]);
+    }
+    shown
+}
+
+/// Where `text` is drawn in `view` without an inset and with a 40 pt one, after `keys`.
+fn tops_with_and_without_inset(view: crate::config::DesktopView, keys: &[Key], text: &str) -> (f32, f32) {
+    let top = |inset| {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut ui, mut st) = inset_library(dir.path(), view, inset);
+        let mut shown = frame_with(&mut ui, &mut st, vec![]);
+        for &k in keys {
+            shown = press_and_settle(&mut ui, &mut st, k);
+        }
+        leftmost(&shown, text).top()
+    };
+    (top(0.0), top(40.0))
+}
+
+#[test]
+fn the_grid_starts_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Grid, &[], "Game 1");
+    assert_eq!(inset - plain, 40.0, "the first tile");
+    // Home after End scrolls back up to the first game: it is shown clear of the band.
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Grid, &[Key::End, Key::Home], "Game 1");
+    assert_eq!(inset - plain, 40.0, "back at the first game");
+}
+
+#[test]
+fn the_list_header_goes_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::List, &[], "Name");
+    assert_eq!(inset - plain, 40.0, "the column header");
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::List, &[], "Game 1");
+    assert_eq!(inset - plain, 40.0, "the first row, under the header");
+}
+
+#[test]
+fn the_details_list_starts_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Details, &[], "Game 1");
+    assert_eq!(inset - plain, 40.0, "the first row");
+    // Home after End scrolls back up to the first game: it is shown clear of the band.
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Details, &[Key::End, Key::Home], "Game 1");
+    assert_eq!(inset - plain, 40.0, "back at the first game");
+    let dir = tempfile::tempdir().unwrap();
+    let (mut ui, mut st) = inset_library(dir.path(), DesktopView::Details, 40.0);
+    let shown = press_and_settle(&mut ui, &mut st, Key::End);
+    let last = leftmost(&shown, "Game 40");
+    let status = leftmost(&shown, "40 games");
+    assert!(last.bottom() <= status.top(), "End keeps the last row in view: {last:?}");
+}
+
+#[test]
+fn the_game_page_starts_below_the_top_inset() {
+    use crate::config::DesktopView;
+    let (plain, inset) = tops_with_and_without_inset(DesktopView::Details, &[], "Play");
+    assert_eq!(inset - plain, 40.0);
+}
+
+#[test]
+fn nothing_is_recorded_for_the_keys_unless_a_hook_asks() {
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    for _ in 0..4 {
+        frame_of(&mut ui, &mut st, window(1480.0));
+    }
+    assert!(ui.targets.last.is_empty());
+}
+
+/// With a screenshot hook on, every item of the default top bar is recorded once.
+#[test]
+fn the_bar_is_recorded_for_the_keys() {
+    use targets::Target;
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    frame_of(&mut ui, &mut st, window(1480.0));
+    ui.targets.on = true;
+    for _ in 0..5 {
+        frame_of(&mut ui, &mut st, window(1480.0));
+    }
+    let features = [
+        "menu",
+        "name",
+        "views",
+        "zoom",
+        "panel_toggle",
+        "explorer_toggle",
+        "reverse",
+        "sort",
+        "group",
+        "random",
+        "show",
+        "search",
+    ];
+    for name in features {
+        let rects: Vec<_> = ui.targets.last.iter().filter(|(t, _)| *t == Target::Feature(name)).collect();
+        assert_eq!(rects.len(), 1, "{name}");
+        assert!(rects[0].1.width() > 0.0 && rects[0].1.height() > 0.0, "{name}: {:?}", rects[0].1);
+    }
+    let recorded = ui.targets.last.iter().filter(|(t, _)| matches!(t, Target::Feature(_))).count();
+    assert_eq!(recorded, features.len(), "nothing else: {:?}", ui.targets.last);
+    for view in ["view:details", "view:grid", "view:list"] {
+        assert!(ui.targets.centre(Target::Action(view)).is_some(), "{view}");
+    }
+}
+
+/// With a screenshot hook on, each game's tile or row is recorded by its place in the shown
+/// list, in every view.
+#[test]
+fn the_games_are_recorded_for_the_keys_in_every_view() {
+    use crate::config::DesktopView;
+    use targets::Target;
+    for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
+        let mut st = sort_lib();
+        st.config.desktop.view = view;
+        let mut ui = DesktopUi::new();
+        ui.targets.on = true;
+        let mut shown = vec![];
+        for _ in 0..5 {
+            shown = frame_of(&mut ui, &mut st, window(1480.0));
+        }
+        let first = ui.targets.last.iter().find(|(t, _)| *t == Target::Item(0));
+        let first = first.unwrap_or_else(|| panic!("{view:?}: the first game")).1;
+        let name = leftmost(&shown, "Alpha");
+        assert!(first.contains_rect(name), "{view:?}: {first:?} holds {name:?}");
+    }
+}
+
+/// A game only partly shown is recorded as the part that is shown, so that `hover:item:<n>`
+/// lands on it: never under the status bar, nor in the band left at the top for a bar.
+#[test]
+fn a_game_partly_shown_is_recorded_as_its_shown_part() {
+    use crate::config::DesktopView;
+    use targets::Target;
+    for view in [DesktopView::Grid, DesktopView::List, DesktopView::Details] {
+        let mut cut = false;
+        for (inset, key) in [(0.0, Key::Home), (40.0, Key::End)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut ui, mut st) = inset_library(dir.path(), view, inset);
+            ui.targets.on = true;
+            let shown = press_and_settle(&mut ui, &mut st, key);
+            let games: Vec<egui::Rect> =
+                ui.targets.last.iter().filter(|(t, _)| matches!(t, Target::Item(_))).map(|(_, r)| *r).collect();
+            let top = ui.sizes.topbar.height + inset;
+            let bottom = leftmost(&shown, "40 games").top();
+            let full = games.iter().map(|r| r.height()).fold(0.0, f32::max);
+            cut |= games.iter().any(|r| r.height() < full);
+            for r in &games {
+                assert!(r.top() >= top && r.bottom() <= bottom, "{view:?} {inset}: {r:?} not in {top}..{bottom}");
+            }
+        }
+        assert!(cut, "{view:?}: a game is shown in part");
+    }
+}
+
+/// A scripted run of `keys` (`LODESTAR_DESKTOP_KEYS`) in a 1480 × 900 window, the pointer
+/// events they make fed in as the app's input hook does, until they are all sent.
+fn run_keys(ui: &mut DesktopUi, st: &mut AppState, keys: &str) {
+    // The pointer events wait in one queue for the whole process: one run at a time.
+    static ONE_RUN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _run = ONE_RUN.lock().unwrap_or_else(|e| e.into_inner());
+    st.no_launch = true;
+    ui.script_keys(keys);
+    for _ in 0..40 {
+        let events = take_debug_pointer(st.ctx()).unwrap_or_default();
+        frame_of(ui, st, egui::RawInput { events, ..window(1480.0) });
+    }
+    assert!(!ui.debug_keys_pending(), "every key sent");
+}
+
+/// `click:action:view:list` clicks the List button where the top bar drew it.
+#[test]
+fn a_key_clicks_an_action_where_it_was_drawn() {
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    run_keys(&mut ui, &mut st, "click:action:view:list");
+    assert_eq!(st.config.desktop.view, crate::config::DesktopView::List);
+}
+
+/// `ctrl+q` in the keys quits as the keyboard's Ctrl+Q does.
+#[test]
+fn a_scripted_ctrl_q_quits() {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    run_keys(&mut ui, &mut st, "ctrl+q");
+    assert!(st.quitting());
+}
+
+/// `LODESTAR_DESKTOP_HOMES` in a scripted run: every feature of the default bar once, at home
+/// on the top bar, and the view buttons' actions. The file is written again only when they
+/// changed.
+#[test]
+fn the_homes_file_names_each_feature_once_and_follows_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("homes.json");
+    let mut st = sort_lib();
+    st.config.desktop.view = crate::config::DesktopView::Grid;
+    let mut ui = DesktopUi::new();
+    frame_of(&mut ui, &mut st, window(1480.0));
+    ui.targets.on = true;
+    ui.debug_homes = Some((file.clone(), String::new()));
+    frame_of(&mut ui, &mut st, window(1480.0));
+    assert!(!file.exists(), "only in a scripted run");
+    st.no_launch = true;
+    for _ in 0..4 {
+        frame_of(&mut ui, &mut st, window(1480.0));
+    }
+    let read = || -> serde_json::Value { serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap() };
+    let names = |homes: &serde_json::Value, list: &str| -> Vec<String> {
+        let entries = homes[list].as_array().expect("a list");
+        for e in entries {
+            assert_eq!(e["home"], "topbar", "{e}");
+            let r: Vec<f64> = e["rect"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+            assert!(r.len() == 4 && r[2] > r[0] && r[3] > r[1], "{e}");
+        }
+        let mut names: Vec<String> = entries.iter().map(|e| e["name"].as_str().unwrap().to_owned()).collect();
+        names.sort();
+        names
+    };
+    let homes = read();
+    assert_eq!(
+        names(&homes, "features"),
+        [
+            "explorer_toggle",
+            "group",
+            "menu",
+            "name",
+            "panel_toggle",
+            "random",
+            "reverse",
+            "search",
+            "show",
+            "sort",
+            "views",
+            "zoom"
+        ]
+    );
+    assert_eq!(names(&homes, "actions"), ["view:details", "view:grid", "view:list"]);
+    std::fs::remove_file(&file).unwrap();
+    frame_of(&mut ui, &mut st, window(1480.0));
+    assert!(!file.exists(), "nothing changed: not written again");
+    // The List view has no cover size.
+    st.config.desktop.view = crate::config::DesktopView::List;
+    frame_of(&mut ui, &mut st, window(1480.0));
+    assert!(!names(&read(), "features").contains(&"zoom".to_string()));
 }
