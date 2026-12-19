@@ -15,7 +15,8 @@
   Launcher to start a game, the launcher could start that game again later on its own, after you had quit it.
   Lodestar now starts the launcher first, in the background (it waits in the tray, with no window, until you open
   it), and then starts the game. If the launcher needs you first, for example to sign in or to update the game, its
-  window comes up and Lodestar's Starting message tells you so.
+  window comes up and Lodestar's Starting message tells you so. For a game set to "Don't track", the launcher opens
+  with its window, since Lodestar doesn't wait for that game.
 
 ## 0.18.20 — 18 December 2026
 
