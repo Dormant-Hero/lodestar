@@ -80,13 +80,15 @@ impl ControllerUi {
             Act::ThemeMenu => self.open_theme_menu(st, now),
             Act::SetTheme(key) => {
                 // A theme that can't be loaded leaves the one shown before the preview.
-                let used = st.use_theme(Part::Controller, &key);
-                self.end_theme_preview(st, used);
+                let then = match &self.theme_preview {
+                    Some(pv) => crate::app::Then::RestoreOnFail(pv.original.clone()),
+                    None => crate::app::Then::Quiet,
+                };
+                st.use_theme_then(Part::Controller, &key, then);
+                self.end_theme_preview(st, true);
                 self.menus.pop();
-                if used {
-                    self.renderer.reset_view(ViewKind::Collections);
-                    self.renderer.reset_view(ViewKind::Games);
-                }
+                self.renderer.reset_view(ViewKind::Collections);
+                self.renderer.reset_view(ViewKind::Games);
                 self.refresh_quick(st);
             }
             Act::VariantMenu => self.open_variant_menu(st, now),

@@ -14,11 +14,31 @@ pub(crate) struct ThemeLoads {
     worker: Worker,
     desktop: Option<Pending>,
     controller: Option<Pending>,
+    last_ticket: u64,
+    /// How the last few switches ended, newest last (`AppState::theme_outcome`).
+    outcomes: std::collections::VecDeque<(ThemeTicket, Result<(), String>)>,
+}
+
+/// A switch of theme asked for with `AppState::use_theme`, to ask how it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ThemeTicket(u64);
+
+/// What else a switch of theme does once the theme is shown (`AppState::use_theme_then`).
+pub enum Then {
+    Quiet,
+    /// Tell the player.
+    Say(String),
+    /// Tell the player and open controller mode (the theme creator's Test).
+    OpenControllerMode,
+    /// When the theme can't be used, draw this one (what showed before a live preview).
+    RestoreOnFail(Arc<Theme>),
 }
 
 /// A load asked for one mode.
 struct Pending {
-    /// The theme as it was asked for (the saved choice), which messages name.
+    /// The listed theme's key.
+    key: String,
+    /// The theme as it was asked for, which messages name.
     asked: String,
     after: After,
 }
@@ -28,11 +48,17 @@ enum After {
     /// Show it and save it as the choice; when it can't be loaded, draw Lodestar's own theme in
     /// its place and keep the choice (`reshow_theme`).
     Show,
+    /// Show it and save it as the choice, then `Then`; when it can't be loaded, keep the theme
+    /// shown and the saved choice and say why (`use_theme_then`).
+    Switch(ThemeTicket, Then),
 }
+
+/// How many switches `theme_outcome` remembers.
+const OUTCOMES: usize = 8;
 
 impl ThemeLoads {
     pub(crate) fn new(worker: Worker) -> ThemeLoads {
-        ThemeLoads { worker, desktop: None, controller: None }
+        ThemeLoads { worker, desktop: None, controller: None, last_ticket: 0, outcomes: Default::default() }
     }
 
     fn slot(&mut self, part: Part) -> &mut Option<Pending> {
@@ -40,6 +66,22 @@ impl ThemeLoads {
             Part::Desktop => &mut self.desktop,
             Part::Controller => &mut self.controller,
         }
+    }
+
+    /// The theme a switch of `part`'s mode waits for.
+    fn switching_to(&self, part: Part) -> Option<&str> {
+        let pending = match part {
+            Part::Desktop => &self.desktop,
+            Part::Controller => &self.controller,
+        };
+        pending.as_ref().filter(|p| matches!(p.after, After::Switch(..))).map(|p| p.key.as_str())
+    }
+
+    fn ended(&mut self, ticket: ThemeTicket, outcome: Result<(), String>) {
+        if self.outcomes.len() == OUTCOMES {
+            self.outcomes.pop_front();
+        }
+        self.outcomes.push_back((ticket, outcome));
     }
 }
 
@@ -49,25 +91,37 @@ impl AppState {
         self.themes.load_with_scheme(key, self.config.controller.color_scheme.as_deref())
     }
 
-    /// Switch `part`'s mode to listed theme `key`. When it can't be loaded the player is told
-    /// why, and the theme shown and the saved choice stay as they were (no other theme is
-    /// saved in its place). Whether it switched.
-    pub fn use_theme(&mut self, part: Part, key: &str) -> bool {
-        let scheme = match part {
-            Part::Desktop => self.config.desktop_color_scheme.as_deref(),
-            Part::Controller => self.config.controller.color_scheme.as_deref(),
-        };
-        match self.themes.try_load_with_scheme(key, scheme) {
-            Ok(theme) => {
-                self.cancel_theme_load(part);
-                self.show_theme(part, theme);
-                true
-            }
-            Err(problem) => {
-                self.notify_error(problem);
-                false
+    /// Switch `part`'s mode to listed theme `key`, a user theme once it is read. When it can't
+    /// be loaded the player is told why, and the theme shown and the saved choice stay as they
+    /// were (no other theme is saved in its place).
+    pub fn use_theme(&mut self, part: Part, key: &str) -> ThemeTicket {
+        self.use_theme_then(part, key, Then::Quiet)
+    }
+
+    /// `use_theme`, and `then` once the theme is shown.
+    pub fn use_theme_then(&mut self, part: Part, key: &str, then: Then) -> ThemeTicket {
+        self.theme_loads.last_ticket += 1;
+        let ticket = ThemeTicket(self.theme_loads.last_ticket);
+        let asked = builtin::current_key(key.trim()).to_string();
+        let after = After::Switch(ticket, then);
+        match self.themes.find(&asked).cloned() {
+            Some(info) => self.load_theme(part, info, &asked, after),
+            None => {
+                let problem = if asked.is_empty() {
+                    "No theme was chosen".to_string()
+                } else {
+                    format!("Theme “{asked}” not found")
+                };
+                self.land(part, Pending { key: asked.clone(), asked, after }, Err(problem));
             }
         }
+        ticket
+    }
+
+    /// How switch `ticket` ended: None while it waits (or after a newer switch of its mode
+    /// replaced it), else whether the theme is in use or why not.
+    pub fn theme_outcome(&self, ticket: ThemeTicket) -> Option<Result<(), String>> {
+        self.theme_loads.outcomes.iter().find(|(t, _)| *t == ticket).map(|(_, o)| o.clone())
     }
 
     /// Pick colour scheme `scheme` (None: the theme's own) for `part`'s mode and show it.
@@ -80,10 +134,14 @@ impl AppState {
     }
 
     /// Load the theme `part`'s mode is set to again, with its colour scheme (the scheme or the
-    /// theme's files changed). While that theme can't be loaded, Lodestar's own theme is drawn
-    /// in its place, as at start, and the choice stays saved: a change to something else never
-    /// swaps a broken theme for Lodestar.
+    /// theme's files changed); while a switch of that mode waits, the theme it switches to. While
+    /// that theme can't be loaded, Lodestar's own theme is drawn in its place, as at start, and
+    /// the choice stays saved: a change to something else never swaps a broken theme for
+    /// Lodestar.
     pub fn reshow_theme(&mut self, part: Part) {
+        if self.theme_loads.switching_to(part).is_some() {
+            return self.switch_again(part);
+        }
         let saved = match part {
             Part::Desktop => &self.config.desktop_theme,
             Part::Controller => &self.config.controller.theme,
@@ -94,8 +152,22 @@ impl AppState {
             Some(info) => self.load_theme(part, info, &asked, After::Show),
             None => {
                 self.cancel_theme_load(part);
-                let pending = Pending { after: After::Show, asked: asked.clone() };
+                let pending = Pending { key: asked.clone(), after: After::Show, asked: asked.clone() };
                 self.land(part, pending, Err(format!("Theme “{asked}” not found")));
+            }
+        }
+    }
+
+    /// Ask again for the theme a switch of `part`'s mode waits for, with the mode's colour
+    /// scheme now and the theme's files now.
+    fn switch_again(&mut self, part: Part) {
+        let Some(pending) = self.theme_loads.slot(part).take() else { return };
+        match self.themes.find(&pending.key).cloned() {
+            Some(info) => self.load_theme(part, info, &pending.asked, pending.after),
+            None => {
+                self.cancel_theme_load(part);
+                let problem = format!("Theme “{}” not found", pending.asked);
+                self.land(part, pending, Err(problem));
             }
         }
     }
@@ -112,7 +184,7 @@ impl AppState {
     /// asked for it before, and then do `after` with it: a built-in at once, a user theme
     /// when the worker has read it.
     fn load_theme(&mut self, part: Part, info: ThemeInfo, asked: &str, after: After) {
-        let pending = Pending { asked: asked.to_string(), after };
+        let pending = Pending { key: info.key.clone(), asked: asked.to_string(), after };
         if info.dir.is_none() {
             self.cancel_theme_load(part);
             let theme = load_info(&info, self.scheme(part));
@@ -154,6 +226,26 @@ impl AppState {
                 self.notify_error(format!("{problem}, using {}", theme.key));
                 self.draw_theme(part, theme);
                 self.save_config();
+            }
+            (After::Switch(ticket, then), Ok(theme)) => {
+                let name = theme.file.theme.name.clone();
+                self.show_theme(part, theme);
+                self.theme_loads.ended(ticket, Ok(()));
+                match then {
+                    Then::Say(text) => self.notify(text),
+                    Then::OpenControllerMode => {
+                        self.notify(format!("Controller mode uses “{name}” now"));
+                        self.switch_mode(Mode::Controller);
+                    }
+                    Then::Quiet | Then::RestoreOnFail(_) => {}
+                }
+            }
+            (After::Switch(ticket, then), Err(problem)) => {
+                self.notify_error(problem.clone());
+                self.theme_loads.ended(ticket, Err(problem));
+                if let Then::RestoreOnFail(before) = then {
+                    self.draw_theme(part, before);
+                }
             }
         }
     }
@@ -219,10 +311,19 @@ impl AppState {
         [Part::Desktop, Part::Controller].into_iter().any(|p| self.set_to(p) == Some(key))
     }
 
-    /// Before theme `key` goes: each mode set to it switches to Lodestar's own theme, so
+    /// Before theme `key` goes: a switch to it waiting to be read is dropped (a live preview
+    /// it ended is put back), and each mode set to it switches to Lodestar's own theme, so
     /// nothing is left pointing at a folder that is gone.
     pub fn leave_theme(&mut self, key: &str) {
         for part in [Part::Desktop, Part::Controller] {
+            if self.theme_loads.switching_to(part) == Some(key) {
+                if let Some(Pending { after: After::Switch(_, Then::RestoreOnFail(before)), .. }) =
+                    self.theme_loads.slot(part).take()
+                {
+                    self.draw_theme(part, before);
+                }
+                self.cancel_theme_load(part);
+            }
             if self.set_to(part) == Some(key) {
                 self.use_theme(part, "Lodestar");
             }
@@ -231,11 +332,15 @@ impl AppState {
 
     /// Theme `key`'s files changed (installed again, options rebuilt): each mode set to it
     /// loads it again, so the change shows at once. When it no longer loads, the mode stays
-    /// set to it (`reshow_theme`).
+    /// set to it (`reshow_theme`). While a switch of a mode waits, only a change to the theme
+    /// it switches to is read again.
     pub fn reload_theme(&mut self, key: &str) {
         for part in [Part::Desktop, Part::Controller] {
-            if self.set_to(part) == Some(key) {
-                self.reshow_theme(part);
+            match self.theme_loads.switching_to(part) {
+                Some(to) if to == key => self.switch_again(part),
+                Some(_) => {}
+                None if self.set_to(part) == Some(key) => self.reshow_theme(part),
+                None => {}
             }
         }
     }
@@ -260,6 +365,11 @@ impl HeldLoads {
     /// The key of the next load the worker starts.
     pub(crate) fn started(&self) -> String {
         self.started.recv_timeout(BACKSTOP).expect("a theme load started")
+    }
+
+    /// No load started that the test hasn't seen.
+    pub(crate) fn none_started(&self) -> bool {
+        self.started.is_empty()
     }
 
     /// Let one load finish.

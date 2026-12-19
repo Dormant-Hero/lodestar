@@ -1399,6 +1399,7 @@ impl AppState {
 
 mod probe;
 mod themes;
+pub use themes::{ThemeTicket, Then};
 
 /// [`ScanSummary::elsewhere`] of a scan.
 fn elsewhere(report: &ScanReport) -> Vec<(Source, Vec<Source>)> {

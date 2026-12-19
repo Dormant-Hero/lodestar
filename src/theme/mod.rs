@@ -292,14 +292,6 @@ impl ThemeManager {
         (theme, problem)
     }
 
-    /// Listed theme `key` with colour scheme `scheme` applied (when it has it), or why it
-    /// can't be used ("Theme “x” couldn't be loaded"), with no theme loaded in its place.
-    pub fn try_load_with_scheme(&self, key: &str, scheme: Option<&str>) -> Result<Arc<Theme>, String> {
-        let key = builtin::current_key(key.trim());
-        let t = self.load_listed(key).map_err(|p| p.unwrap_or_else(|| "No theme was chosen".into()))?;
-        Ok(with_scheme(t, scheme))
-    }
-
     /// Listed theme `key` (already trimmed and renamed), or why not: None for an empty key.
     fn load_listed(&self, key: &str) -> Result<Arc<Theme>, Option<String>> {
         let mut problem = if key.is_empty() { None } else { Some(format!("Theme “{key}” not found")) };

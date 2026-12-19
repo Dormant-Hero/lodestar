@@ -1970,3 +1970,37 @@ fn an_unknown_game_points_to_desktop_mode() {
     assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
     assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));
 }
+
+/// Picking a theme in the theme menu ends the preview at once; the theme is saved once it is
+/// read, and one that can't be read puts back the theme shown before the preview.
+#[test]
+fn the_theme_menu_saves_a_theme_once_it_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let themes = st.themes.themes_dir().to_path_buf();
+    crate::test_support::write_file(&themes.join("good/theme.toml"), "[theme]\nname = \"Good\"\n");
+    crate::test_support::write_file(&themes.join("bad/theme.toml"), "[theme]\nname = \"Bad\"\n");
+    st.themes.refresh();
+    std::fs::write(themes.join("bad/theme.toml"), "this is = = not toml").unwrap();
+    let held = st.hold_theme_loads();
+    let mut ui = ControllerUi::new();
+    let before = st.controller_theme.clone();
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    st.controller_theme = Arc::new(crate::theme::Theme::new("bad", Default::default(), None));
+    ui.menu_act(&mut st, Act::SetTheme("bad".into()), 0.0);
+    assert!(ui.theme_preview.is_none() && ui.menus.is_empty());
+    assert_eq!(held.started(), "bad");
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &before), "the theme shown before the preview");
+    assert_eq!(st.config.controller.theme, "Lodestar");
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetTheme("good".into()), 0.0);
+    assert_eq!(held.started(), "good");
+    assert_eq!(st.config.controller.theme, "Lodestar", "saved once read");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("good", "good"));
+}
