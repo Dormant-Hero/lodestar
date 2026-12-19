@@ -1,6 +1,6 @@
 // The covers' rules, added to the session script when Lodestar blacks out screens
 // (screens/kwin.rs `cover_rules`, which puts the values before it: coverTitle, staleAfter,
-// steamMark).
+// steamMark, steamKnown).
 // The heartbeat's ticks since Lodestar last renamed a cover: counted, not measured with the
 // clock, so a clock set back doesn't hide a stall and a suspend doesn't look like one.
 let quiet = 0;
@@ -32,6 +32,7 @@ function gameOn(c) {
 // While a Steam game Lodestar started is still starting, the covers' titles carry steamMark.
 // A window the Steam client opens meanwhile (its shaders, an update, the game's terms) uncovers
 // its screen: Steam puts it where it last was, often under a cover, and it asks the player.
+// Lodestar is told of it, and a script loaded later (the launch tried again) has it in steamKnown.
 function isSteamClient(w) {
     return String(w.resourceClass).toLowerCase() === "steam" || String(w.resourceName).toLowerCase() === "steamwebhelper";
 }
@@ -42,6 +43,19 @@ function steamStarting() {
 }
 let steamAside = steamStarting();
 const steamNew = new Set();
+function steamAdd(w) {
+    if (steamNew.has(w)) {
+        return;
+    }
+    steamNew.add(w);
+    w.outputChanged.connect(coverRules);
+    w.minimizedChanged.connect(coverRules);
+}
+for (const w of workspace.windowList()) {
+    if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {
+        steamAdd(w);
+    }
+}
 function steamAsks(w) {
     return !w.deleted && !w.minimized && (w.normalWindow || w.dialog || w.utility || w.splash);
 }
@@ -167,9 +181,10 @@ workspace.windowActivated.connect(onActivated);
 // Before coverRules below sees the new window.
 workspace.windowAdded.connect(function (w) {
     if (isSteamClient(w)) {
-        steamNew.add(w);
-        w.outputChanged.connect(coverRules);
-        w.minimizedChanged.connect(coverRules);
+        steamAdd(w);
+        if (steamAside && feed !== "") {
+            callDBus(feed, feedPath, feedIface, "SteamWindow", String(w.internalId));
+        }
     }
 });
 workspace.windowAdded.connect(watch);

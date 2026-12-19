@@ -419,6 +419,7 @@ impl AppState {
                 place_existing: s.sent.as_ref().is_none_or(|x| x.game != w.game),
                 known: f.known(),
                 settled: f.settling(Instant::now()),
+                steam_windows: f.steam_windows(Instant::now()),
             };
             kwin::session_script(w, &load)
         });

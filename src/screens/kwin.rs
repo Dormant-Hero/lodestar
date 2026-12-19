@@ -130,6 +130,9 @@ pub struct Load {
     /// The game's windows being held to their screen: KWin's id, ms left, tries used
     /// (`feed::Shared::settling`).
     pub settled: Vec<(String, u64, u32)>,
+    /// The Steam client's windows opened while a Steam game was starting, for the covers
+    /// (`feed::Shared::steam_windows`): KWin's ids.
+    pub steam_windows: Vec<String>,
 }
 
 /// How long the session script waits for Lodestar's answer about a process before it counts as
@@ -218,7 +221,7 @@ pub fn session_script(s: &Session, load: &Load) -> String {
     );
     out.push_str(SESSION_JS);
     if s.covers {
-        out.push_str(&cover_rules());
+        out.push_str(&cover_rules(load));
     }
     out
 }
@@ -260,16 +263,20 @@ const COVERS_JS: &str = include_str!("kwin/covers.js");
 /// And they never hide Steam's questions while a Steam game starts: while their titles carry
 /// [`STEAM_MARK`], a window of the Steam client (class `steam`, `steamwebhelper`) that opened
 /// since the script was loaded, shown (a normal window or a dialog, not minimised), uncovers its
-/// screen. Steam opens its "Processing Vulkan shaders" window, an update or the game's terms
+/// screen. The script tells Lodestar of them (`SteamWindow`), and a script loaded later (the
+/// launch tried again, a setting changed) is told them ([`Load::steam_windows`]): the window
+/// stays open across a retry. Steam opens its "Processing Vulkan shaders" window, an update or the game's terms
 /// wherever it last was, often on another screen, without taking the focus: found on the real
 /// machine, where it sat under a cover and the player saw only black screens. Steam's windows
 /// that were already there (its library) stay covered, and once the game runs the covers are
 /// as before.
-fn cover_rules() -> String {
+fn cover_rules(load: &Load) -> String {
     format!(
-        "const coverTitle = {title};\nconst staleAfter = {STALE_AFTER_MS};\nconst steamMark = {mark};\n{COVERS_JS}",
+        "const coverTitle = {title};\nconst staleAfter = {STALE_AFTER_MS};\nconst steamMark = {mark};\n\
+         const steamKnown = {known};\n{COVERS_JS}",
         title = js_str(COVER_TITLE),
         mark = js_str(STEAM_MARK),
+        known = serde_json::Value::from(load.steam_windows.clone()),
     )
 }
 
@@ -307,7 +314,7 @@ mod tests {
 
     #[test]
     fn session_script_moves_the_games_new_windows() {
-        let load = Load { place_existing: true, known: vec![200, 201], settled: vec![] };
+        let load = Load { place_existing: true, known: vec![200, 201], ..Load::default() };
         let t = session_script(&game(), &load);
         assert!(t.contains("const me = 10;"), "{t}");
         assert!(t.contains("const knownPids = [200, 201];"), "{t}");
@@ -349,7 +356,7 @@ mod tests {
 
     #[test]
     fn a_script_loaded_again_keeps_holding_the_windows_the_last_one_held() {
-        let load = Load { place_existing: false, known: vec![], settled: vec![("{ab-12}".into(), 9000, 1)] };
+        let load = Load { settled: vec![("{ab-12}".into(), 9000, 1)], ..Load::default() };
         let t = session_script(&game(), &load);
         assert!(t.contains("const settled = {\"{ab-12}\":[9000,1]};"), "{t}");
         assert!(t.contains("const placeExisting = false;"), "{t}");
@@ -443,7 +450,7 @@ mod tests {
         assert!(t.contains("return isCover(c) && c.caption.includes(steamMark);"), "{t}");
         // Steam's client by its class (`steam` / `steamwebhelper`), only windows added since.
         assert!(t.contains("String(w.resourceClass).toLowerCase() === \"steam\""), "{t}");
-        assert!(t.contains("    if (isSteamClient(w)) {\n        steamNew.add(w);"), "{t}");
+        assert!(t.contains("    if (isSteamClient(w)) {\n        steamAdd(w);"), "{t}");
         assert!(t.contains("for (const w of steamNew) {"), "{t}");
         // Shown, a dialog too (Steam's own windows may be dialogs).
         assert!(
@@ -453,9 +460,28 @@ mod tests {
         // A new title (the mark on or off) looks again at once.
         assert!(t.contains("if (stale || aside !== steamAside) {"), "{t}");
         // Noticed before the covers look at the new window.
-        let added = t.find("steamNew.add(w)").unwrap();
+        let added = t.find("        steamAdd(w);").unwrap();
         assert!(added < t.find("workspace.windowAdded.connect(coverRules);").unwrap(), "{t}");
         assert_eq!(t.matches('{').count(), t.matches('}').count(), "{t}");
+    }
+
+    /// A Steam window opened while a launch was starting (its shader window) still uncovers its
+    /// screen when the script is loaded again: the launch tried again, a setting changed.
+    #[test]
+    fn steams_windows_are_remembered_across_a_new_script() {
+        let s = Session { me: 10, game: Some(7), covers: true, ..Default::default() };
+        let t = session_script(&s, &Load::default());
+        assert!(t.contains("const steamKnown = [];"), "{t}");
+        // Lodestar is told of each, while the game starts.
+        assert!(t.contains("callDBus(feed, feedPath, feedIface, \"SteamWindow\", String(w.internalId));"), "{t}");
+        assert!(t.contains("if (steamAside && feed !== \"\") {"), "{t}");
+        let odd = Load { steam_windows: vec!["{s-1}".into(), "\"];x();[\"".into()], ..Load::default() };
+        let t = session_script(&s, &odd);
+        assert!(t.contains(r#"const steamKnown = ["{s-1}","\"];x();[\""];"#), "{t}");
+        assert!(t.contains("if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {"), "{t}");
+        // Only with the covers.
+        let bare = session_script(&Session { covers: false, ..s }, &odd);
+        assert!(!bare.contains("steamKnown"), "{bare}");
     }
 
     #[test]

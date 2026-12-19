@@ -7,6 +7,10 @@
 //! * `Settling(window, tries)`: a window of the game the script placed is being held to its
 //!   screen for a few seconds (`kwin::SETTLE_MS`). If the script is loaded again in that time (a
 //!   setting changed), the next one is told and keeps holding it ([`Shared::settling`]).
+//! * `SteamWindow(window)`: the Steam client opened a window while a Steam game Lodestar started
+//!   was starting (its shaders, an update). A script loaded later (a retry of the launch, a
+//!   setting changed) is told, and that window still uncovers its screen
+//!   ([`Shared::steam_windows`]).
 //!
 //! Answered on a session-bus connection of Lodestar's own under a name with its pid
 //! ([`bus_name`]), from zbus's threads: a stuck UI thread doesn't stop the answers (the covers'
@@ -64,7 +68,15 @@ pub struct Shared {
     /// The game's windows being held to their screen: KWin's id for each, since when, and how
     /// often it was sent back.
     settling: HashMap<String, (Instant, u32)>,
+    /// The Steam client's windows opened while a Steam game was starting (KWin's id), and when;
+    /// kept across games, for a retry ([`STEAM_WINDOWS_FOR`]).
+    steam_windows: HashMap<String, Instant>,
 }
+
+/// How long a Steam window opened while a game was starting still counts as Steam's question
+/// for a later script: as long as Lodestar keeps Steam open for a retry
+/// (`launch::steam::SteamTiming::retry`).
+pub const STEAM_WINDOWS_FOR: Duration = Duration::from_secs(600);
 
 pub type Handle = Arc<Mutex<Shared>>;
 
@@ -72,7 +84,8 @@ impl Shared {
     /// The running game (None: none); a new one starts with nothing known.
     pub fn set_game(&mut self, game: Option<Game>) {
         if self.game != game {
-            *self = Shared { game, ..Default::default() };
+            let steam_windows = std::mem::take(&mut self.steam_windows);
+            *self = Shared { game, steam_windows, ..Default::default() };
         }
     }
 
@@ -93,6 +106,17 @@ impl Shared {
                 (id.clone(), left.as_millis() as u64, *tries)
             })
             .collect();
+        out.sort();
+        out
+    }
+}
+
+impl Shared {
+    /// The Steam client's windows opened while a Steam game was starting, still counted at `now`
+    /// (KWin's ids).
+    pub fn steam_windows(&mut self, now: Instant) -> Vec<String> {
+        self.steam_windows.retain(|_, at| now.saturating_duration_since(*at) < STEAM_WINDOWS_FOR);
+        let mut out: Vec<String> = self.steam_windows.keys().cloned().collect();
         out.sort();
         out
     }
@@ -133,6 +157,19 @@ impl Answers {
         let mut s = self.shared.lock();
         if s.game.is_some() && !window.is_empty() && (s.settling.len() < 256 || s.settling.contains_key(window)) {
             s.settling.entry(window.to_string()).or_insert((Instant::now(), 0)).1 = tries;
+        }
+    }
+
+    /// Window `window` (KWin's id) of the Steam client opened while a Steam game was starting.
+    fn steam_window(&self, window: &str) {
+        let mut s = self.shared.lock();
+        let now = Instant::now();
+        s.steam_windows.retain(|_, at| now.saturating_duration_since(*at) < STEAM_WINDOWS_FOR);
+        if s.game.is_some()
+            && !window.is_empty()
+            && (s.steam_windows.len() < 256 || s.steam_windows.contains_key(window))
+        {
+            s.steam_windows.insert(window.to_string(), now);
         }
     }
 }
@@ -222,6 +259,20 @@ mod tests {
         assert!(s.settling(t).is_empty() && s.known().is_empty());
     }
 
+    /// Steam's windows opened while a game was starting are kept when the game ends and another
+    /// launch begins (a retry finds Steam's shader window still open), for ten minutes.
+    #[test]
+    fn steams_windows_outlast_the_launch_for_a_retry() {
+        let mut s = Shared::default();
+        s.set_game(Some(game(7)));
+        let t = Instant::now();
+        s.steam_windows.insert("{s}".into(), t);
+        s.set_game(None);
+        s.set_game(Some(game(7)));
+        assert_eq!(s.steam_windows(t + Duration::from_secs(60)), ["{s}"]);
+        assert!(s.steam_windows(t + STEAM_WINDOWS_FOR).is_empty());
+    }
+
     #[test]
     fn the_script_gets_its_answers_over_d_bus() {
         use crate::procfs::fake::{self, P};
@@ -267,5 +318,13 @@ mod tests {
         assert_eq!(held.len(), 1);
         assert_eq!((held[0].0.as_str(), held[0].2), ("{w-1}", 1));
         assert!(held[0].1 > 9000, "{held:?}");
+        // Steam's windows opened while the game starts.
+        let () = proxy.call("SteamWindow", &("{s-1}",)).unwrap();
+        let () = proxy.call("SteamWindow", &("",)).unwrap();
+        assert_eq!(shared.lock().steam_windows(Instant::now()), ["{s-1}"]);
+        // Not without a game.
+        shared.lock().set_game(None);
+        let () = proxy.call("SteamWindow", &("{s-2}",)).unwrap();
+        assert_eq!(shared.lock().steam_windows(Instant::now()), ["{s-1}"]);
     }
 }
