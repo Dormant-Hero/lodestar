@@ -585,10 +585,14 @@ fn back_up_into(
         ));
     }
     let base = g.install_dir.as_deref();
+    let listed = store::list_game(folder, &g.game);
+    // Never older than the game's newest backup (a clock set back): the newest stays the one
+    // made last, so the backups-kept limit never takes it.
+    let created = listed.iter().map(|b| b.created.saturating_add(1)).max().map_or(now, |c| now.max(c));
     let plan = archive::Plan {
         game: g.game.clone(),
         kind,
-        created: now,
+        created,
         roots: l
             .found
             .roots
@@ -602,14 +606,14 @@ fn back_up_into(
         skipped: l.found.skipped.iter().map(|p| format!("{} (a link)", p.display())).collect(),
     };
     let dir = store::game_dir(folder, &g.game);
-    let newest = store::list_game(folder, &g.game).into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    let newest = listed.into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     // Nothing changed since the newest: found by hashing the files, before writing anything.
     if let Some(n) = &newest
         && archive::read_index(&n.path).is_ok_and(|old| plan.same_as(&old))
     {
         return Outcome::Same;
     }
-    let path = store::new_path(&dir, now);
+    let path = store::new_path(&dir, created);
     match archive::write(&path, &plan) {
         Ok(idx) => {
             if let Some(n) = newest
@@ -923,6 +927,34 @@ mod tests {
         let store = GameInfo { syncs: find::Syncs::Store, ..g };
         let v = look(&store, &env, Some(&m), &home.join("backups"), true);
         assert_eq!((v.cloud, v.cloud_heroic), (Some("gog"), false));
+    }
+
+    /// With the clock set back, a new backup still comes after the game's newest: a later tidy
+    /// (of any job) keeps it as the newest.
+    #[test]
+    fn a_backup_made_with_the_clock_set_back_comes_after_the_newest() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join("my-saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("a.sav"), b"one").unwrap();
+        let g = GameInfo {
+            game: archive::GameRef { source: "manual".into(), source_id: "1".into(), name: "Made-up".into() },
+            own: vec![saves.clone()],
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 5_000, true), Outcome::Made(_)));
+        fs::write(saves.join("a.sav"), b"two").unwrap();
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 1_000, true), Outcome::Made(_)));
+        let list = store::list_game(&folder, &g.game);
+        assert_eq!(list.iter().map(|b| b.created).collect::<Vec<_>>(), [5_001, 5_000]);
+        store::enforce(&folder, store::Limits { keep: 1, per_game: None, total: None }, &[]);
+        let kept = store::list_game(&folder, &g.game);
+        assert_eq!(kept.len(), 1);
+        let idx = archive::read_index(&kept[0].path).unwrap();
+        assert_eq!(idx.created, 5_001);
     }
 
     /// Save folders over the file limit are read only in part: no backup is made from them, and
