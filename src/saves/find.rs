@@ -356,6 +356,54 @@ const NOT_SAVES_INSIDE: &[&str] = &[
     "webview",
 ];
 
+/// In a guessed folder that is a web view's profile (an Electron or NW.js game's), whether a file
+/// (`rel`) may be a save: its web storage is kept (Chromium's LevelDB keeps the newest data in
+/// `.log` files), the browser's cookies, network state, caches and crash reports aren't.
+fn web_game_save(rel: &Path) -> bool {
+    let lower = |s: &std::ffi::OsStr| s.to_string_lossy().to_lowercase();
+    let dirs: Vec<String> = rel.parent().into_iter().flat_map(Path::components).map(|c| lower(c.as_os_str())).collect();
+    let name = rel.file_name().map(lower).unwrap_or_default();
+    let store = dirs.iter().any(|d| d == "local storage" || d == "indexeddb");
+    let dir_ok = dirs.iter().all(|d| {
+        !["network", "log", "logs", "crashpad", "crashes", "blob_storage", "session storage", "service worker"]
+            .contains(&d.as_str())
+            && !d.ends_with("cache")
+    });
+    let ext = rel.extension().map(lower).unwrap_or_default();
+    // The browser's own stores: cookies, saved passwords and autofill, history and sessions.
+    let browser = name.contains("cookies")
+        || WEB_BROWSER_STORES.iter().any(|s| name.starts_with(s))
+        || dirs.iter().any(|d| d == "sessions");
+    dir_ok
+        && !BROWSER_PROFILE.contains(&name.as_str())
+        && !browser
+        && !["dmp", "tmp"].contains(&ext.as_str())
+        && (ext != "log" || store)
+}
+
+/// A web browser's own files in a profile (lower case, beginnings of names), never a game's save.
+const WEB_BROWSER_STORES: &[&str] = &[
+    "login data",
+    "web data",
+    "trust tokens",
+    "transportsecurity",
+    "network persistent state",
+    "history",
+    "visited links",
+    "top sites",
+    "current session",
+    "current tabs",
+    "last session",
+    "last tabs",
+];
+
+/// Whether a web view's profile at `p` (relative to a guessed folder) is the folder's own: the
+/// folder itself (Electron) or its `User Data` / `User Data/Default` (NW.js).
+fn web_game_profile(p: &Path) -> bool {
+    let parts: Vec<String> = p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+    parts.is_empty() || parts == ["user data"] || parts == ["user data", "default"]
+}
+
 /// Whether a file in a guessed folder (`rel`, relative to it) may be a save: not in a log or
 /// cache folder, not a log or a crash dump.
 fn guessed_save(rel: &Path) -> bool {
@@ -464,8 +512,14 @@ fn guess(prefix: &Path, env: &Env, out: &mut walk::Found) {
                         Some(if net { d.parent()? } else { d }.to_path_buf())
                     })
                     .collect();
+                // A guessed folder that is itself a web view's profile is an Electron or NW.js
+                // game's: its saves are in the web storage, so only the browser's own parts stay out.
+                let whole = profiles.iter().any(|p| web_game_profile(p));
                 for files in one.roots.values_mut() {
-                    files.retain(|f| guessed_save(f) && !profiles.iter().any(|p| f.starts_with(p)));
+                    files.retain(|f| {
+                        let kept = if whole { web_game_save(f) } else { guessed_save(f) };
+                        kept && !profiles.iter().any(|p| !web_game_profile(p) && f.starts_with(p))
+                    });
                 }
                 one.roots.retain(|_, fs| !fs.is_empty());
                 let bytes: u64 = one
@@ -1302,6 +1356,31 @@ mod tests {
         touch(&publisher.join("WebView Data/Default/prefs"));
         let unity = user.join("AppData/LocalLow/M2H");
         touch(&unity.join("Crash Drive 3/save.dat"));
+        // An Electron game's folder is a web view's profile itself: its saves and web storage go in.
+        let web = user.join("AppData/Roaming/madegame");
+        for f in [
+            "Network/Cookies",
+            "Local State",
+            "Cookies-journal",
+            "Extension Cookies",
+            "Login Data",
+            "Web Data",
+            "History",
+            "Sessions/Session_1",
+            "GPUCache/data_0",
+            "Crashpad/x",
+            "debug.log",
+        ] {
+            touch(&web.join(f));
+        }
+        // … and an NW.js game's, whose profile is its `User Data/Default`.
+        let nw = user.join("AppData/Local/nwgame");
+        for f in ["User Data/Local State", "User Data/Default/Network/Cookies", "User Data/Default/Login Data"] {
+            touch(&nw.join(f));
+        }
+        touch(&nw.join("User Data/Default/Local Storage/leveldb/000005.ldb"));
+        touch(&web.join("saves/slot1.json"));
+        touch(&web.join("Local Storage/leveldb/000003.log"));
         // Logs and caches inside a game's folder stay out; its saves go in.
         touch(&saves.join("Saved/Logs/run.log"));
         touch(&saves.join("Saved/webcache/f_0001"));
@@ -1315,7 +1394,15 @@ mod tests {
         assert!(l.guessed);
         assert_eq!(
             l.found.roots.keys().collect::<Vec<_>>(),
-            [&publisher, &saves, &unity, &user.join("Documents/My Games/MadeUp2"), &user.join("Saved Games/MadeUp")],
+            [
+                &publisher,
+                &saves,
+                &nw,
+                &unity,
+                &web,
+                &user.join("Documents/My Games/MadeUp2"),
+                &user.join("Saved Games/MadeUp")
+            ],
             "{:?}",
             l.found
         );
@@ -1324,6 +1411,14 @@ mod tests {
             [Path::new("Made Game/PlayerProfiles/Public/s1.lsv")]
         );
         assert_eq!(l.found.roots[&unity].iter().collect::<Vec<_>>(), [Path::new("Crash Drive 3/save.dat")]);
+        assert_eq!(
+            l.found.roots[&web].iter().collect::<Vec<_>>(),
+            [Path::new("Local Storage/leveldb/000003.log"), Path::new("saves/slot1.json")]
+        );
+        assert_eq!(
+            l.found.roots[&nw].iter().collect::<Vec<_>>(),
+            [Path::new("User Data/Default/Local Storage/leveldb/000005.ldb")]
+        );
         assert_eq!(l.found.roots[&saves].iter().collect::<Vec<_>>(), [Path::new("Saved/SaveGames/1_Data.sav")]);
         // Not in the list at all: the same.
         assert!(locate(&steam_game(&h), &h.env, Some(&Manifest::default())).guessed);
