@@ -118,7 +118,9 @@ impl SpawnJob {
         }
         let child = scope::spawn(cmd, &scope).with_context(|| format!("couldn't start {}", r.program))?;
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
-        let _ = monitor.send(track::Msg::Track { id, child, mode, log: log_path, tag, folder, announced });
+        // `lodestar --epic-launch …` says why when it gives up.
+        let helper = r.args.first().is_some_and(|a| a == super::epic::FLAG);
+        let _ = monitor.send(track::Msg::Track { id, child, mode, log: log_path, tag, folder, announced, helper });
         Ok(())
     }
 }

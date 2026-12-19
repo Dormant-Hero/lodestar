@@ -507,14 +507,12 @@ impl AppState {
         self.switch.windowed = None;
         self.switch.play_with = None;
         self.switch.play_choice = None;
-        if self.launcher.active_games().contains(&id) {
-            // Same game: once it is up, a second Play (double click, A pressed twice) must not
-            // start a second instance. While a Steam launch is still pending, asking Steam again
-            // is harmless and can nudge a stuck client.
-            if self.launcher.is_started(id) {
-                self.notify(format!("{} is already running", game.display_name()));
-                return;
-            }
+        // Same game, a second Play (double click, A pressed twice).
+        if self.launcher.active_games().contains(&id)
+            && let Some(what) = crate::launch::second_play(self.launcher.is_started(id), self.launcher.launched_via(id))
+        {
+            self.notify(format!("{} {what}", game.display_name()));
+            return;
         }
         // Right after startup the capability probe may still run: wait for it (bounded), or
         // Gamescope / MangoHud / GameMode would be dropped as "not installed".

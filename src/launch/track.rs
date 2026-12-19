@@ -49,6 +49,8 @@ pub enum Msg {
         /// The launcher already sent `Started` (the game runs from the moment it is spawned);
         /// otherwise the monitor sends it once it sees the game.
         announced: bool,
+        /// The launched program is a helper that may give up ([`EXIT_GAVE_UP`]).
+        helper: bool,
     },
     /// Follow a game that was already running when Lodestar started (see [`find_running`]):
     /// there is no child to reap and no session id to match, only the processes found.
@@ -81,6 +83,11 @@ pub struct Adopt {
     /// How long ago the game started, in awake time (playtime counts from then).
     pub age: Duration,
 }
+
+/// A launch helper's exit code for "gave up: the game won't start" (`lodestar --epic-launch`),
+/// its last line saying why in plain words. A launch followed by the game's folder ends at once
+/// with that, instead of waiting for a game that won't come.
+pub(crate) const EXIT_GAVE_UP: i32 = 3;
 
 /// A game counts as "failed" when its command exits non-zero this soon.
 pub(super) const FAIL_WINDOW: Duration = Duration::from_secs(10);
@@ -125,6 +132,8 @@ struct Entry {
     folder_seen: bool,
     /// Picked up already running (`Msg::Adopt`): no child of ours, only `known` processes.
     adopted: bool,
+    /// Our child is a launch helper that says when it gives up ([`EXIT_GAVE_UP`]).
+    helper: bool,
 }
 
 /// A second stop request at least this long after the SIGTERM escalates to SIGKILL (a quick
@@ -133,7 +142,7 @@ const KILL_AFTER: Duration = Duration::from_secs(3);
 
 /// How long to wait for a game started through a store client (Battle.net, EA, Ubisoft …) to
 /// appear: the client may update, ask for a login, or need the user to press Play.
-const CLIENT_GAME_WAIT: Duration = Duration::from_secs(600);
+pub(crate) const CLIENT_GAME_WAIT: Duration = Duration::from_secs(600);
 
 /// After Stop, anything of the game still alive this long after the first SIGTERM gets SIGKILL
 /// without the user having to press Stop again (Wine's winedevice.exe ignores SIGTERM once its
@@ -231,7 +240,7 @@ impl Monitor {
     /// Returns true when a scan should happen right away.
     fn handle(&mut self, m: Msg) -> bool {
         match m {
-            Msg::Track { id, mut child, mode, log, tag, folder, announced } => {
+            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper } => {
                 let token = self.next_token;
                 self.next_token += 1;
                 let sid = child.id() as i32;
@@ -273,6 +282,7 @@ impl Monitor {
                     not_in_folder: HashSet::new(),
                     folder_seen: false,
                     adopted: false,
+                    helper,
                 });
                 if announced && let Some(e) = self.entries.last_mut() {
                     e.started = Some(e.created);
@@ -334,17 +344,7 @@ impl Monitor {
                 // (`lodestar --client-launch …`) too, or it would hand the client the request
                 // later (one game at a time switched to another game meanwhile). Only that
                 // process: the client it started runs in a process group of its own and stays.
-                if e.mode == Mode::GameFolder
-                    && e.started.is_none()
-                    && e.child_done.is_none()
-                    && !e.sid_reused
-                    && e.child_start.is_some()
-                    && read_stat(e.sid).is_some_and(|p| Some(p.start) == e.child_start && !p.zombie)
-                {
-                    log::info!("ending the launch helper of game {} (pid {})", e.id, e.sid);
-                    // SAFETY: kill(2) on our own child, checked to be the same process above.
-                    unsafe { libc::kill(e.sid, sig) };
-                }
+                end_waiting_helper(e, sig);
                 true
             }
         }
@@ -501,21 +501,60 @@ fn update_folder(
             let status = e.child_done.flatten();
             // Only a launch that never got as far as the folder can have failed.
             let status = if e.folder_seen { None } else { status };
+            if e.helper && !e.stopping {
+                end_waiting_helper(e, libc::SIGTERM);
+            }
             finish_entry(e, status, gone.saturating_duration_since(t), events);
             true
         }
         None => {
+            if game_only
+                && e.helper
+                && !e.stopping
+                && !e.folder_seen
+                && let Some(Some(st)) = e.child_done
+                && st.code() == Some(EXIT_GAVE_UP)
+            {
+                let why = log_tail(&e.log).unwrap_or_else(|| "the game couldn't be started".into());
+                log::info!("the launch helper of game {} gave up: {why}", e.id);
+                events.push(LaunchEvent::Failed { id: e.id, error: why });
+                events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
+                return true;
+            }
             // A store client may need the user to press Play (Battle.net ignores launch
             // requests in some versions), log in or update first: give it longer.
             let timeout = if game_only { timeout.max(CLIENT_GAME_WAIT) } else { timeout };
             if e.stopping || now.duration_since(e.created) > timeout {
                 log::info!("game {} never showed up in its folder; no longer tracking it", e.id);
+                // A helper still waiting then would go on for a launch no one follows.
+                if e.helper && !e.stopping {
+                    end_waiting_helper(e, libc::SIGTERM);
+                }
                 events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
                 true
             } else {
                 false
             }
         }
+    }
+}
+
+/// End the launch's own helper (`lodestar --client-launch …`, `--epic-launch …`) while it still
+/// waits for the game: only that process, never the store client it started (that runs in a
+/// process group of its own and stays). An Epic helper (`e.helper`) goes with its launch
+/// even after the game was seen: one that hasn't seen it yet would show the launcher or send
+/// the link again for a game already over.
+fn end_waiting_helper(e: &Entry, sig: i32) {
+    if e.mode == Mode::GameFolder
+        && (e.started.is_none() || e.helper)
+        && e.child_done.is_none()
+        && !e.sid_reused
+        && e.child_start.is_some()
+        && read_stat(e.sid).is_some_and(|p| Some(p.start) == e.child_start && !p.zombie)
+    {
+        log::info!("ending the launch helper of game {} (pid {})", e.id, e.sid);
+        // SAFETY: kill(2) on our own child, checked to be the same process above.
+        unsafe { libc::kill(e.sid, sig) };
     }
 }
 
@@ -946,6 +985,7 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         not_in_folder: HashSet::new(),
         folder_seen: false,
         adopted: true,
+        helper: false,
     }
 }
 
@@ -2206,6 +2246,7 @@ mod tests {
             not_in_folder: HashSet::new(),
             folder_seen: false,
             adopted: false,
+            helper: false,
         };
         let mut reaper = p(50, 1, 50, 50);
         reaper.cmdline = Some(vec!["reaper".into(), "SteamLaunch".into(), "AppId=570".into()]);
@@ -2270,5 +2311,100 @@ mod tests {
         assert_eq!(tilde(Path::new("/tmp/l/1.log"), Some(home)), "/tmp/l/1.log");
         assert_eq!(tilde(Path::new("/home/user2/a.log"), Some(home)), "/home/user2/a.log");
         assert_eq!(tilde(Path::new("/tmp/a.log"), None), "/tmp/a.log");
+    }
+
+    /// An Epic helper launch whose child is a real `sleep` standing in for the helper.
+    fn helper_entry(child: &std::process::Child, folder: &Path, created: Instant) -> Entry {
+        let sid = child.id() as i32;
+        Entry {
+            token: 1,
+            id: 7,
+            mode: Mode::GameFolder,
+            sid,
+            child_start: read_stat(sid).map(|p| p.start),
+            sid_reused: false,
+            child_done: None,
+            created,
+            started: None,
+            known: HashSet::new(),
+            reapers: vec![],
+            gone_since: None,
+            tag: String::new(),
+            untagged: HashSet::new(),
+            log: PathBuf::new(),
+            stopping: false,
+            term_sent: None,
+            termed: HashSet::new(),
+            killed: false,
+            folder: Some(folder.to_path_buf()),
+            in_folder: HashSet::new(),
+            not_in_folder: HashSet::new(),
+            folder_seen: false,
+            adopted: false,
+            helper: true,
+        }
+    }
+
+    /// Ended by SIGTERM within a few seconds.
+    fn ended_by_term(child: &mut std::process::Child) -> bool {
+        use std::os::unix::process::ExitStatusExt;
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_secs(5) {
+            if let Some(st) = child.try_wait().unwrap() {
+                return st.signal() == Some(libc::SIGTERM);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        false
+    }
+
+    #[test]
+    fn an_epic_helper_ends_with_its_launch() {
+        let dir = tempfile::tempdir().unwrap();
+        let sleep = || std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let t0 = Instant::now();
+        // The monitor stops waiting for the game: the helper still waiting goes too.
+        let mut child = sleep();
+        let mut e = helper_entry(&child, dir.path(), t0);
+        let mut ev = vec![];
+        assert!(update_folder(
+            &mut e,
+            &[],
+            &mut ev,
+            t0 + CLIENT_GAME_WAIT + Duration::from_secs(1),
+            Duration::from_secs(60)
+        ));
+        assert_eq!(ev, vec![LaunchEvent::Exited { id: 7, secs: 0 }]);
+        assert!(ended_by_term(&mut child), "the waiting helper was left running");
+        // The game was seen (by the monitor first) and is over before the helper saw it.
+        let mut child = sleep();
+        let mut e = helper_entry(&child, dir.path(), t0);
+        e.started = Some(t0);
+        e.folder_seen = true;
+        let mut ev = vec![];
+        assert!(!update_folder(&mut e, &[], &mut ev, t0 + Duration::from_secs(5), Duration::from_secs(60)));
+        assert!(update_folder(
+            &mut e,
+            &[],
+            &mut ev,
+            t0 + Duration::from_secs(5) + FOLDER_GRACE,
+            Duration::from_secs(60)
+        ));
+        assert!(ended_by_term(&mut child), "the helper outlived its game");
+        // Not a helper (a store client's own command): left alone, as before.
+        let mut child = sleep();
+        let mut e = helper_entry(&child, dir.path(), t0);
+        e.helper = false;
+        e.started = Some(t0);
+        e.folder_seen = true;
+        let mut ev = vec![];
+        update_folder(&mut e, &[], &mut ev, t0 + Duration::from_secs(5), Duration::from_secs(60));
+        update_folder(&mut e, &[], &mut ev, t0 + Duration::from_secs(5) + FOLDER_GRACE, Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(child.try_wait().unwrap().is_none(), "a client's command was ended");
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
