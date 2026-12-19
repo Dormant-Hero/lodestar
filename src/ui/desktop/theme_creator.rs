@@ -726,6 +726,10 @@ pub(crate) fn show(
             editor(ui, st, d, pal, fam, height);
         }
     });
+    // The themes the start page asked to read and didn't take are of no use once it is left.
+    if (d.doc.is_some() || close || d.close) && std::mem::take(&mut d.start.reading) {
+        st.cancel_looks();
+    }
     if let Some(e) = &mut d.export {
         let keep = pages::export_window(ctx, st, d.doc.as_ref(), e, pal);
         if let Some(req) = std::mem::take(&mut e.request) {

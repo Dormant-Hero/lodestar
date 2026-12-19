@@ -1705,3 +1705,52 @@ fn the_start_page_fills_in_its_themes_as_they_are_read() {
     assert_eq!(accent(&d, "a"), "#999999");
     assert_eq!(crate::theme::full_loads_here(), read_here, "nothing was read on the UI thread");
 }
+
+/// One frame of the whole creator window.
+fn creator_frame(st: &mut crate::app::AppState, d: &mut super::CreatorDlg) -> super::CreatorOutcome {
+    let ctx = st.ctx().clone();
+    let input = egui::RawInput {
+        screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1480.0, 900.0))),
+        ..Default::default()
+    };
+    let pal = crate::ui::desktop::Pal::default();
+    let mut outcome = None;
+    let mut out = ctx.run_ui(input, |ui| {
+        outcome = Some(super::show(ui.ctx(), st, d, &pal, &egui::FontFamily::Proportional));
+    });
+    out.textures_delta.clear();
+    outcome.expect("a frame")
+}
+
+/// The themes the start page asked to read are dropped when it is left, by opening a theme or
+/// closing the creator: none of them is kept after it lands.
+#[test]
+fn leaving_the_start_page_drops_the_themes_it_still_reads() {
+    for open_one in [false, true] {
+        let dir = themes_dir();
+        let mut st = crate::app::AppState::for_test(dir.path());
+        for key in ["a", "b"] {
+            crate::test_support::write_file(
+                &st.paths.themes_dir().join(key).join("theme.toml"),
+                format!("[theme]\nname = \"{key}\"\n"),
+            );
+        }
+        let held = st.hold_theme_loads();
+        let mut d = super::CreatorDlg::new();
+        creator_frame(&mut st, &mut d);
+        held.started();
+        assert!(st.looking("a") && st.looking("b"));
+        if open_one {
+            d.open_key(&st, "a");
+            assert!(matches!(creator_frame(&mut st, &mut d), super::CreatorOutcome::Keep));
+        } else {
+            d.close = true;
+            assert!(matches!(creator_frame(&mut st, &mut d), super::CreatorOutcome::Close));
+        }
+        assert!(!st.looking("a") && !st.looking("b"));
+        held.release();
+        st.settle_theme_loads();
+        assert!(held.none_started(), "the other theme was never read");
+        assert!(st.take_look("a").is_none() && st.take_look("b").is_none());
+    }
+}

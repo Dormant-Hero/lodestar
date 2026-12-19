@@ -21,6 +21,8 @@ pub struct Start {
     /// The user themes' palettes, as the theme worker last read them (asked for when the list
     /// is read).
     user_palettes: std::collections::HashMap<String, Palette>,
+    /// Themes were asked to read for the cards (`AppState::request_look`).
+    pub(super) reading: bool,
     /// Live pictures of the templates.
     thumbs: super::preview::Thumbs,
     /// The theme (key) whose "Delete?" question is showing.
@@ -52,6 +54,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: 
         // Read on the theme worker; until each lands, its card keeps what it showed.
         for u in user_themes(st) {
             st.request_look(&u.key);
+            d.start.reading = true;
         }
     }
     // Each theme read gives its card its colours, and its live picture the first time.
