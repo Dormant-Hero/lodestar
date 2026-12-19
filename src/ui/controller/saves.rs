@@ -88,7 +88,7 @@ impl ControllerUi {
                 v.push(Item::value(label, value, Act::AskRestoreSaves(id, b.path.clone())));
             }
         }
-        if let Some(c) = view.cloud {
+        if let Some(c) = view.cloud.or(view.cloud_partly) {
             v.push(Item::info(cloud_name(c), cloud_note(c, view.cloud_heroic)));
         }
         if !view.folders.is_empty() {
@@ -117,7 +117,7 @@ impl ControllerUi {
         let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)) else { return };
         let mut text = RESTORE_NOTE.to_string();
         if let Some(v) = view
-            && let Some(c) = v.cloud
+            && let Some(c) = v.cloud.or(v.cloud_partly)
         {
             text = format!("{text}\n\n{}", cloud_note(c, v.cloud_heroic));
         }

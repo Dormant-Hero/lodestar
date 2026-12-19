@@ -146,7 +146,9 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             if let Some(c) = l.cloud {
                 let _ = write!(head, " — cloud: {}", super::cloud_name(c));
             }
-            if let Some(c) = l.cloud_unsynced {
+            if let Some(c) = l.cloud_partly {
+                let _ = write!(head, " — {} keeps only some of the saves found here", super::cloud_name(c));
+            } else if let Some(c) = l.cloud_unsynced {
                 let _ = write!(head, " — {} doesn't keep the saves found here", super::cloud_name(c));
             }
             let _ = writeln!(out, "{head}");

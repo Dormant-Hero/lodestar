@@ -131,6 +131,8 @@ pub struct View {
     pub cloud: Option<&'static str>,
     /// … synced by Heroic (when the game starts, with no question).
     pub cloud_heroic: bool,
+    /// The store whose cloud keeps some of its saves (not all: it is backed up with the others).
+    pub cloud_partly: Option<&'static str>,
     pub prefix: Option<PathBuf>,
     /// The player's own folders that have no files.
     pub own_missing: Vec<PathBuf>,
@@ -498,6 +500,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         backups: store::list_game(folder, &g.game),
         known: l.known,
         cloud: l.cloud,
+        cloud_partly: l.cloud_partly,
         cloud_heroic: g.syncs == find::Syncs::Heroic,
         prefix_shared: l.prefix.is_some() && !l.prefix_own,
         prefix: l.prefix,

@@ -351,6 +351,8 @@ pub struct Located {
     pub cloud: Option<&'static str>,
     /// The list says this store's cloud keeps the game's saves, but what runs it here doesn't.
     pub cloud_unsynced: Option<&'static str>,
+    /// Some of the saves found are kept in this store's cloud, not all (the game is backed up).
+    pub cloud_partly: Option<&'static str>,
     /// The game's Wine / Proton prefix, when it has one.
     pub prefix: Option<PathBuf>,
     /// The player's own folders that aren't there (or are a whole home folder).
@@ -450,15 +452,42 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         let saves_only = out.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| !setting(r, f)));
         let vdf_in =
             |d: &Path| !shared_folder(env, d) && walk::kind_of(&d.join("steam_autocloud.vdf")) == walk::Kind::File;
-        let synced = |r: &Path, f: &Path| {
+        // A file right in a folder others' files are in too (two games saving in one folder):
+        // the mark there may be another game's, so it counts only when all the files there are
+        // this game's.
+        let all_ours = |r: &Path, fs: &std::collections::BTreeSet<PathBuf>| {
+            std::fs::read_dir(r).into_iter().flatten().flatten().all(|e| {
+                let name = PathBuf::from(e.file_name());
+                walk::kind_of(&e.path()) != walk::Kind::File
+                    || name == Path::new("steam_autocloud.vdf")
+                    || fs.contains(&name)
+            })
+        };
+        let synced = |r: &Path, fs: &std::collections::BTreeSet<PathBuf>, f: &Path| {
             let file = r.join(f);
             remotes.iter().any(|d| file.starts_with(d))
-                || file.ancestors().skip(1).take_while(|a| a.starts_with(r)).any(vdf_in)
+                || file
+                    .ancestors()
+                    .skip(1)
+                    .take_while(|a| a.starts_with(r))
+                    .any(|a| vdf_in(a) && (a != r || f.components().count() > 1 || all_ours(r, fs)))
         };
-        if out.found.roots.iter().all(|(r, fs)| fs.iter().all(|f| synced(r, f) || (saves_only && setting(r, f)))) {
+        let judged: Vec<bool> = out
+            .found
+            .roots
+            .iter()
+            .flat_map(|(r, fs)| fs.iter().filter(|f| !(saves_only && setting(r, f))).map(|f| synced(r, fs, f)))
+            .collect();
+        if judged.iter().all(|s| *s) {
             out.cloud = Some("steam");
-        } else if out.cloud == Some("steam") {
-            out.cloud_unsynced = out.cloud.take();
+        } else {
+            if out.cloud == Some("steam") {
+                out.cloud_unsynced = out.cloud.take();
+            }
+            // Some of them are: a restore puts them back where Steam Cloud keeps them.
+            if judged.iter().any(|s| *s) {
+                out.cloud_partly = Some("steam");
+            }
         }
     }
     // 5. The player's own folders and files (never left out).
@@ -1546,6 +1575,20 @@ mod tests {
         let l = locate(&g, &h.env, Some(&m));
         assert_eq!(l.found.roots.len(), 2);
         assert_eq!((l.cloud, l.cloud_unsynced), (Some("steam"), None));
+        // Two games saving right in one folder: the other's mark there doesn't count for this
+        // game's file, and a game with some saves Steam keeps says so.
+        let shared_dir = user.join("AppData/Roaming/MMFApplications");
+        touch(&shared_dir.join("b.ini"));
+        touch(&shared_dir.join("a.ini"));
+        touch(&shared_dir.join("steam_autocloud.vdf"));
+        let mmf = list(vec![
+            tagged("<winAppData>/MMFApplications/b.ini", "save"),
+            tagged("<home>/Saved Games/MadeUp", "save"),
+        ]);
+        let l = locate(&g, &h.env, Some(&mmf));
+        assert_eq!((l.cloud, l.cloud_unsynced, l.cloud_partly), (None, Some("steam"), Some("steam")));
+        fs::remove_file(shared_dir.join("a.ini")).unwrap();
+        assert_eq!(locate(&g, &h.env, Some(&mmf)).cloud, Some("steam"), "the folder's files are all this game's");
         // Only settings found: judged on them.
         fs::remove_dir_all(&saves).unwrap();
         assert_eq!(locate(&g, &h.env, Some(&m)).cloud_unsynced, Some("steam"));
