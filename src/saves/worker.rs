@@ -523,6 +523,20 @@ pub fn back_up(
     if let Some(store) = find::left_out(&l, g, !skip_cloud) {
         return Outcome::Cloud(store);
     }
+    // Over the limit, the folders were read only in part: such a backup could hold none of the
+    // saves. Not made; the backups there are kept.
+    if l.found.too_many {
+        log::info!(
+            "save backups: {}: more than {} files in its save folders, not backed up",
+            g.game.name,
+            super::walk::MAX_FILES
+        );
+        return Outcome::Failed(format!(
+            "its save folders hold more than {} files, so it wasn't backed up (its earlier backups are kept). In its \
+             Save backups, leave out the folders that aren't saves, such as mods.",
+            "50,000"
+        ));
+    }
     let bytes: u64 = l
         .found
         .roots
@@ -831,6 +845,43 @@ mod tests {
         // Bought elsewhere (no store's cloud keeps it): backed up.
         let other = GameInfo { stores: &[], ..g };
         assert_eq!(back_up(&other, &env, Some(&m), &folder, Kind::AfterPlay, 400, true), Outcome::Same);
+    }
+
+    /// Save folders over the file limit are read only in part: no backup is made from them, and
+    /// the ones there are kept.
+    #[test]
+    fn too_many_files_make_no_backup() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let mods = home.join(".local/share/madeup/Mods");
+        fs::create_dir_all(&mods).unwrap();
+        for i in 0..=crate::saves::walk::MAX_FILES {
+            fs::write(mods.join(format!("{i}.package")), b"").unwrap();
+        }
+        let saves = home.join(".local/share/madeup/saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("slot.save"), b"one").unwrap();
+        let m = Manifest::new(super::super::manifest::Data {
+            games: vec![super::super::manifest::Entry {
+                name: "Made-up Quest".into(),
+                files: vec![
+                    super::super::manifest::FileEntry { path: "<xdgData>/madeup".into(), ..Default::default() },
+                    super::super::manifest::FileEntry { path: "<xdgData>/madeup/saves".into(), ..Default::default() },
+                ],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            game: archive::GameRef { source: "desktop".into(), source_id: "a".into(), name: "Made-up Quest".into() },
+            names: vec!["Made-up Quest".into()],
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let r = back_up(&g, &env, Some(&m), &folder, Kind::Manual, 100, false);
+        assert!(matches!(&r, Outcome::Failed(why) if why.contains("more than 50,000 files")), "{r:?}");
+        assert!(store::list_game(&folder, &g.game).is_empty());
     }
 
     /// A look while another Lodestar holds the lock says so, never "unknown game, no backups".
