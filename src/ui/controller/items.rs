@@ -61,6 +61,20 @@ impl ControllerUi {
         {
             v.push(Item::value("Back up saves", name, Act::BackUpCategorySaves));
         }
+        if st.config.save_backups.enabled {
+            let n = st.saves.totals.as_ref().map_or(0, |t| t.games);
+            let value = if n == 0 {
+                String::new()
+            } else if n == 1 {
+                "1 game".into()
+            } else {
+                format!("{n} games")
+            };
+            v.push(
+                Item::value("Save backups", value, Act::BackupsPageMenu)
+                    .with_help("Every game's backups: what each holds, and restore any of them."),
+            );
+        }
         let hidden = st.library.games.iter().filter(|g| g.hidden).count();
         if hidden > 0 || self.show_hidden {
             v.push(Item::value(format!("Show hidden games ({hidden})"), on(self.show_hidden), Act::ToggleShowHidden));
@@ -225,6 +239,14 @@ impl ControllerUi {
         // found (not emulated, streamed or cloud games yet).
         if st.config.save_backups.enabled && crate::saves_app::can_back_up(g) {
             items.push(Item::value("Save backups", super::saves::menu_value(st, g), Act::SaveBackupsMenu(id)));
+            // The quick way back after losing a save: its newest backup, one question.
+            if let Some(b) = st.latest_backup(id) {
+                let value = format!("from {}", crate::saves::store::day_label(b.created));
+                items.push(
+                    Item::value("Restore saves", value, Act::AskRestoreSaves(id, b.path))
+                        .with_help("Puts its newest backup back. It asks first."),
+                );
+            }
         }
         if crate::optiscaler_app::can_offer(g) {
             items.push(Item::value("OptiScaler", super::optiscaler::menu_value(st, id), Act::OptiScalerMenu(id)));

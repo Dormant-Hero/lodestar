@@ -2249,3 +2249,122 @@ fn a_preview_read_after_the_theme_menu_closed_is_dropped() {
     assert!(Arc::ptr_eq(&st.controller_theme, &original));
     assert!(st.take_look("u1").is_none() && !st.looking("u1"));
 }
+
+/// Backups of Alpha (two) and Bravo (one), as the backup thread lists them.
+fn backups_listed(st: &mut AppState) {
+    let of = |id: i64, path: &str, created: i64| crate::saves::store::Backup {
+        game: crate::saves::archive::GameRef {
+            source: Source::Steam.key().into(),
+            source_id: id.to_string(),
+            name: String::new(),
+        },
+        ..a_backup(path, created, false)
+    };
+    st.saves.totals = Some(crate::saves::worker::Totals {
+        all: vec![
+            vec![of(1, "/b/a-new.zip", 1_800_000_000), of(1, "/b/a-old.zip", 1_700_000_000)],
+            vec![of(2, "/b/b.zip", 1_850_000_000)],
+        ],
+        backups: 3,
+        games: 2,
+        ..Default::default()
+    });
+}
+
+/// Menu → Library → Save backups: the games with backups, newest first; a game's Restore saves
+/// (its newest backup) asks first, naming the game; each backup shows what it holds.
+#[test]
+fn the_save_backups_page_lists_games_and_restores_the_newest() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    ui.open(&st.library);
+    let line = ui.library_items(&st).into_iter().find(|i| i.label == "Save backups").expect("the Library line");
+    assert_eq!((line.value.as_deref(), line.act), (Some("2 games"), Some(Act::BackupsPageMenu)));
+    // The game menu's quick way back: its newest backup, one question.
+    let quick = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Restore saves").expect("the line");
+    assert_eq!(quick.act, Some(Act::AskRestoreSaves(1, "/b/a-new.zip".into())));
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.kind, MenuKind::BackupsPage);
+    let games: Vec<&str> =
+        m.items.iter().filter(|i| matches!(i.act, Some(Act::BackupsGame(_)))).map(|i| i.label.as_str()).collect();
+    assert_eq!(games, ["Bravo", "Alpha"], "newest backup first");
+    assert!(m.items.iter().any(|i| i.act == Some(Act::RestorePickMenu)));
+    let key = format!("{}-1", Source::Steam.key());
+    ui.menu_act(&mut st, Act::BackupsGame(key), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.items[0].label, "Restore saves");
+    assert_eq!(m.items[0].act, Some(Act::AskRestoreSaves(1, "/b/a-new.zip".into())));
+    let rows: Vec<_> = m.items.iter().filter_map(|i| i.act.clone()).skip(1).collect();
+    assert_eq!(rows, [Act::BackupContents("/b/a-new.zip".into()), Act::BackupContents("/b/a-old.zip".into())]);
+    ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/a-new.zip".into()), 0.0);
+    let c = ui.menus.last().unwrap();
+    assert_eq!(c.kind, MenuKind::RestoreSaves(1));
+    assert_eq!(c.title, format!("Restore the backup from {}?", crate::saves::store::when_in_text(1_800_000_000)));
+    assert_eq!(c.subtitle.as_deref(), Some("Alpha"));
+    assert_eq!(c.selected_act(), Some(&Act::CloseMenu), "a double press doesn't restore");
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    // A backup: what it holds once its list is read (names and sizes only).
+    ui.menu_act(&mut st, Act::BackupContents("/b/a-old.zip".into()), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.items[0].act, Some(Act::AskRestoreSaves(1, "/b/a-old.zip".into())));
+    assert!(m.items.iter().any(|i| i.value.as_deref() == Some("Reading its list of files…")));
+    let holds = crate::saves::contents::Holds {
+        folders: vec![crate::saves::contents::Folder {
+            path: "/h/.local/share/Alpha".into(),
+            files: 2,
+            bytes: 3072,
+            entries: vec![
+                crate::saves::contents::Entry { name: "slots".into(), dir: true, files: 1, bytes: 2048 },
+                crate::saves::contents::Entry { name: "prefs.ini".into(), dir: false, files: 1, bytes: 1024 },
+            ],
+            more: None,
+        }],
+        files: 2,
+        bytes: 3072,
+        skipped: 0,
+    };
+    st.saves.contents.insert("/b/a-old.zip".into(), Ok(holds));
+    ui.refresh_saves(&st);
+    let m = ui.menus.last().unwrap();
+    let folder = m.items.iter().find(|i| i.label.starts_with("/h/.local/share/Alpha")).expect("the folder");
+    assert_eq!(folder.label, "/h/.local/share/Alpha · 2 files · 3 KB");
+    assert_eq!(folder.value.as_deref(), Some("slots/  ·  1 file · 2 KB\nprefs.ini  ·  1 KB"));
+}
+
+/// "Restore latest for several games": tick games, one question naming them; a game running
+/// skips every game, and the page says how each went.
+#[test]
+fn restore_latest_for_several_games_asks_once_and_reports_each() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    ui.menu_act(&mut st, Act::RestorePickMenu, 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.kind, MenuKind::RestorePick);
+    assert!(!m.items.iter().any(|i| i.act == Some(Act::AskRestoreLatest)), "nothing ticked yet");
+    ui.menu_act(&mut st, Act::RestoreTick(1), 0.0);
+    ui.menu_act(&mut st, Act::RestoreTick(2), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.items[0].label, "Restore latest for these (2)");
+    let alpha = m.items.iter().find(|i| i.label == "Alpha").unwrap();
+    assert!(alpha.value.as_deref().unwrap().starts_with("✓ Ticked"), "{:?}", alpha.value);
+    ui.menu_act(&mut st, Act::AskRestoreLatest, 0.0);
+    let c = ui.menus.last().unwrap();
+    assert_eq!(c.kind, MenuKind::RestoreLatestAsk);
+    assert_eq!(c.title, "Restore the latest saves of 2 games?");
+    assert!(c.items[0].value.as_deref().unwrap().starts_with("Bravo, Alpha."), "{:?}", c.items[0].value);
+    assert_eq!(c.selected_act(), Some(&Act::CloseMenu));
+    st.launcher.pretend_running(2);
+    ui.menu_act(&mut st, Act::RestoreLatest, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage), "back on the page");
+    assert!(st.saves.restoring.is_none());
+    let page = ui.menus.last().unwrap();
+    let report = page.items.iter().find(|i| i.label == "Restore latest").expect("how each went");
+    assert_eq!(
+        report.value.as_deref(),
+        Some("Bravo: not restored (it is running)\nAlpha: not restored (Bravo is running)")
+    );
+}

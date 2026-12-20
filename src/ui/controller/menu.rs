@@ -197,6 +197,18 @@ pub enum Act {
     BackUpAllSaves,
     /// Menu → Library: back up the saves of the category the player is in.
     BackUpCategorySaves,
+    /// Menu → Library → Save backups: the page of every game's backups (backups.rs).
+    BackupsPageMenu,
+    /// A game on that page (`GameRef::key`): its Restore saves and backups.
+    BackupsGame(String),
+    /// A backup on it: what it holds, and Restore this backup.
+    BackupContents(std::path::PathBuf),
+    /// "Restore latest for several games": tick games, then the question.
+    RestorePickMenu,
+    RestoreTick(GameId),
+    AskRestoreLatest,
+    /// The question's Restore.
+    RestoreLatest,
 }
 
 /// The controller settings' switches and choices.
@@ -353,6 +365,13 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
+    /// Menu → Library → Save backups (backups.rs), a game on it, a backup's contents.
+    BackupsPage,
+    BackupsGame(String),
+    BackupContents(std::path::PathBuf),
+    /// "Restore latest for several games" and its question.
+    RestorePick,
+    RestoreLatestAsk,
     /// A game's OptiScaler (optiscaler.rs).
     OptiScaler(GameId),
     /// "Turn OptiScaler off?" over it.

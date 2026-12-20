@@ -1,0 +1,366 @@
+//! The Save backups page in controller mode (Menu → Library → Save backups; the work is
+//! `saves_app.rs`'s, the desktop page is `desktop/backups.rs`): every game with backups, newest
+//! first; a game's Restore saves (its newest backup, one question) and its backups, each with
+//! what it holds (folders and files by name and size, from the backup's own list); "Restore
+//! latest for several games" (tick games, one question); then what the last "Back up all" did
+//! and the games it leaves out, with why.
+
+use super::*;
+use crate::saves::contents::files_label;
+use crate::saves::store::{self, Backup};
+use crate::saves::{short_path, size_label};
+use crate::saves_app::BackedUp;
+use std::path::PathBuf;
+
+fn backups_word(n: usize) -> String {
+    if n == 1 { "1 backup".to_string() } else { format!("{n} backups") }
+}
+
+fn games_word(n: usize) -> String {
+    if n == 1 { "1 game".to_string() } else { format!("{n} games") }
+}
+
+impl ControllerUi {
+    /// Menu → Library → Save backups.
+    pub(super) fn open_backups_page(&mut self, st: &mut AppState, now: f64) {
+        st.open_backups_page();
+        let m = Menu::new(MenuKind::BackupsPage, "Save backups", self.backups_page_items(st), now).wide();
+        self.menus.push(m);
+    }
+
+    /// The page's lines: what the backups use, Back up all, Restore latest for several games,
+    /// the games newest first, what the last "Back up all" did and what it leaves out.
+    pub(super) fn backups_page_items(&self, st: &AppState) -> Vec<Item> {
+        let s = &st.saves;
+        let games = st.backed_up_games();
+        let mut v = vec![];
+        let progress = s.progress.as_ref().filter(|(_, of, _)| *of > 0);
+        let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
+        v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
+        if games.iter().filter(|g| g.id.is_some() && g.latest().is_some()).count() > 1 {
+            v.push(Item::action("Restore latest for several games", Act::RestorePickMenu).with_help(
+                "After a reinstall or on a new computer: tick games, and each one's newest backup goes back.",
+            ));
+        }
+        if let Some(b) = &s.batch {
+            v.push(Item::info("Restore latest", batch_lines(b)));
+        }
+        if let Some(l) = &s.last_all {
+            v.push(Item::info(format!("Last \"Back up all\" · {}", store::when_label(l.when)), last_all_lines(l)));
+        }
+        match s.totals.as_ref() {
+            None => v.push(Item::info("Backups", "Reading the backup folder…")),
+            Some(_) if games.is_empty() => {
+                v.push(Item::info("Backups", "None yet. \"Back up all saves now\" makes the first ones."))
+            }
+            Some(t) => {
+                v.push(Item::heading(format!(
+                    "{} of {} · {}",
+                    backups_word(t.backups),
+                    games_word(games.len()),
+                    size_label(t.bytes)
+                )));
+                for g in &games {
+                    let value = format!(
+                        "{} · {} · {}",
+                        store::day_label(g.newest),
+                        backups_word(g.backups.len()),
+                        size_label(g.bytes)
+                    );
+                    v.push(Item::value(&g.name, value, Act::BackupsGame(g.key.clone())));
+                }
+            }
+        }
+        match st.left_out_groups() {
+            None => v.push(Item::info("Left out of \"Back up all\"", "Looking…")),
+            Some(groups) if groups.is_empty() => {}
+            Some(groups) => {
+                v.push(Item::heading("Left out of \"Back up all\""));
+                for (k, games) in groups {
+                    let names: Vec<&str> = games.iter().map(|(_, n)| n.as_str()).collect();
+                    v.push(Item::info(format!("{} ({})", k.heading(), games.len()), names.join(", ")));
+                }
+            }
+        }
+        v
+    }
+
+    /// A on a game of the page: its Restore saves and its backups.
+    pub(super) fn open_backups_game(&mut self, st: &AppState, key: String, now: f64) {
+        let Some(g) = st.backed_up_games().into_iter().find(|g| g.key == key) else { return };
+        let m = Menu::new(MenuKind::BackupsGame(key), "Save backups", Self::backups_game_items(st, &g), now)
+            .with_subtitle(g.name.clone())
+            .wide();
+        self.menus.push(m);
+    }
+
+    fn backups_game_items(st: &AppState, g: &BackedUp) -> Vec<Item> {
+        let mut v = vec![];
+        match (g.id, g.latest()) {
+            (Some(id), Some(b)) => {
+                v.push(
+                    Item::value(
+                        "Restore saves",
+                        format!("from {}", store::when_in_text(b.created)),
+                        Act::AskRestoreSaves(id, b.path.clone()),
+                    )
+                    .with_help("Puts its newest backup back. It asks first."),
+                );
+                restored_lines(st, id, &mut v);
+            }
+            (None, _) => v.push(Item::info(
+                "Not in your library",
+                "This game isn't in your library any more, so its backups can't be restored from Lodestar.",
+            )),
+            _ => {}
+        }
+        v.push(Item::heading("Backups"));
+        for b in &g.backups {
+            let value = if b.newer {
+                "Made by a newer Lodestar".to_string()
+            } else {
+                format!("{} · {} · {}", b.kind.label(), files_label(b.files), size_label(b.size))
+            };
+            v.push(Item::value(store::when_label(b.created), value, Act::BackupContents(b.path.clone())));
+        }
+        v
+    }
+
+    /// A on a backup: what it holds, and Restore this backup.
+    pub(super) fn open_backup_contents(&mut self, st: &mut AppState, path: PathBuf, now: f64) {
+        st.backup_contents(&path);
+        let Some((g, b)) = find_backup(st, &path) else { return };
+        let m = Menu::new(
+            MenuKind::BackupContents(path),
+            store::when_label(b.created),
+            Self::backup_contents_items(st, &g, &b),
+            now,
+        )
+        .with_subtitle(g.name.clone())
+        .wide();
+        self.menus.push(m);
+    }
+
+    fn backup_contents_items(st: &AppState, g: &BackedUp, b: &Backup) -> Vec<Item> {
+        let mut v = vec![];
+        if let Some(id) = g.id.filter(|_| !b.newer) {
+            v.push(Item::action("Restore this backup", Act::AskRestoreSaves(id, b.path.clone())));
+            restored_lines(st, id, &mut v);
+        } else if b.newer {
+            v.push(Item::info("Made by a newer Lodestar", "Update Lodestar to restore it."));
+        }
+        match st.saves.contents.get(&b.path) {
+            Some(Ok(h)) => {
+                v.push(Item::heading(format!("What it holds · {} · {}", files_label(h.files), size_label(h.bytes))));
+                for f in &h.folders {
+                    let mut lines: Vec<String> = f
+                        .entries
+                        .iter()
+                        .map(|e| {
+                            if e.dir {
+                                format!("{}/  ·  {} · {}", e.name, files_label(e.files), size_label(e.bytes))
+                            } else {
+                                format!("{}  ·  {}", e.name, size_label(e.bytes))
+                            }
+                        })
+                        .collect();
+                    if let Some((n, files, bytes)) = f.more {
+                        lines.push(format!("and {n} more ({}, {})", files_label(files), size_label(bytes)));
+                    }
+                    let head = format!(
+                        "{} · {} · {}",
+                        short_path(&f.path, &st.paths.home),
+                        files_label(f.files),
+                        size_label(f.bytes)
+                    );
+                    v.push(Item::info(head, lines.join("\n")));
+                }
+                if h.skipped > 0 {
+                    v.push(Item::info(
+                        "Left out when it was made",
+                        format!("{} (links or special files).", files_label(h.skipped)),
+                    ));
+                }
+            }
+            Some(Err(why)) if !why.is_empty() => {
+                v.push(Item::info("What it holds", format!("Couldn't be read: {why}")))
+            }
+            _ => v.push(Item::info("What it holds", "Reading its list of files…")),
+        }
+        v
+    }
+
+    /// "Restore latest for several games": the games, each ticked or not, and the button.
+    pub(super) fn open_restore_pick(&mut self, st: &AppState, now: f64) {
+        self.restore_ticked.clear();
+        let m = Menu::new(MenuKind::RestorePick, "Restore latest", self.restore_pick_items(st), now)
+            .with_subtitle("Tick the games to restore")
+            .wide();
+        self.menus.push(m);
+    }
+
+    fn restore_pick_items(&self, st: &AppState) -> Vec<Item> {
+        let games: Vec<BackedUp> =
+            st.backed_up_games().into_iter().filter(|g| g.id.is_some() && g.latest().is_some()).collect();
+        let n = games.iter().filter(|g| g.id.is_some_and(|id| self.restore_ticked.contains(&id))).count();
+        let mut v = vec![];
+        if n > 0 {
+            v.push(Item::action(format!("Restore latest for these ({n})"), Act::AskRestoreLatest));
+        } else {
+            v.push(Item::info("Restore latest", "Tick the games whose newest backup should go back."));
+        }
+        v.push(Item::heading("Games"));
+        for g in &games {
+            let Some(id) = g.id else { continue };
+            let on = self.restore_ticked.contains(&id);
+            let latest = g.latest().map(|b| store::day_label(b.created)).unwrap_or_default();
+            let value = if on { format!("✓ Ticked · {latest}") } else { latest };
+            v.push(Item::value(&g.name, value, Act::RestoreTick(id)));
+        }
+        v
+    }
+
+    pub(super) fn restore_tick(&mut self, st: &AppState, id: GameId) {
+        if !self.restore_ticked.remove(&id) {
+            self.restore_ticked.insert(id);
+        }
+        let items = self.restore_pick_items(st);
+        if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == MenuKind::RestorePick) {
+            m.replace_items(items);
+        }
+    }
+
+    /// The question before restoring several: names the games (Cancel selected).
+    pub(super) fn ask_restore_latest(&mut self, st: &AppState, now: f64) {
+        let names: Vec<String> = st
+            .backed_up_games()
+            .into_iter()
+            .filter(|g| g.id.is_some_and(|id| self.restore_ticked.contains(&id)))
+            .map(|g| g.name)
+            .collect();
+        if names.is_empty() {
+            return;
+        }
+        let text = format!(
+            "{}.\n\nEach game's newest backup goes back, and the saves it has now are backed up first. A game that \
+             is running is skipped, and so is every game while one runs.",
+            names.join(", ")
+        );
+        let mut m = Menu::new(
+            MenuKind::RestoreLatestAsk,
+            format!("Restore the latest saves of {}?", games_word(names.len())),
+            vec![
+                Item::info("Games", text),
+                Item::action("Restore", Act::RestoreLatest).danger(),
+                Item::action("Cancel", Act::CloseMenu),
+            ],
+            now,
+        )
+        .centred();
+        m.select_act(&Act::CloseMenu);
+        self.menus.push(m);
+    }
+
+    /// The question's Restore: back to the page, which shows how each game goes.
+    pub(super) fn restore_latest(&mut self, st: &mut AppState) {
+        let ids: Vec<GameId> = st
+            .backed_up_games()
+            .into_iter()
+            .filter_map(|g| g.id)
+            .filter(|id| self.restore_ticked.contains(id))
+            .collect();
+        while self.menus.last().is_some_and(|m| matches!(m.kind, MenuKind::RestoreLatestAsk | MenuKind::RestorePick)) {
+            self.menus.pop();
+        }
+        self.restore_ticked.clear();
+        st.restore_latest(&ids);
+        self.refresh_backups_page(st);
+    }
+
+    /// The page's menus follow the backup thread's answers.
+    pub(super) fn refresh_backups_page(&mut self, st: &AppState) {
+        let games = st.backed_up_games();
+        let page = self.backups_page_items(st);
+        let pick = self.restore_pick_items(st);
+        for m in &mut self.menus {
+            match &m.kind {
+                MenuKind::BackupsPage => m.replace_items(page.clone()),
+                MenuKind::RestorePick => m.replace_items(pick.clone()),
+                MenuKind::BackupsGame(key) => {
+                    if let Some(g) = games.iter().find(|g| &g.key == key) {
+                        m.replace_items(Self::backups_game_items(st, g));
+                    }
+                }
+                MenuKind::BackupContents(path) => {
+                    if let Some((g, b)) = find_backup(st, path) {
+                        m.replace_items(Self::backup_contents_items(st, &g, &b));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The game and backup at `path`.
+fn find_backup(st: &AppState, path: &std::path::Path) -> Option<(BackedUp, Backup)> {
+    st.backed_up_games()
+        .into_iter()
+        .find_map(|g| g.backups.iter().find(|b| b.path == path).cloned().map(|b| (g.clone(), b)))
+}
+
+/// How the game's last restore went (or that it runs).
+fn restored_lines(st: &AppState, id: GameId, v: &mut Vec<Item>) {
+    let s = &st.saves;
+    if s.restoring == Some(id) {
+        v.push(Item::info("Restoring", "Putting the backup's saves in place…"));
+    } else if let Some((_, r)) = s.restored.as_ref().filter(|(r, _)| *r == id) {
+        match r {
+            Ok(t) => v.push(Item::info("Restored", t.clone())),
+            Err(t) => v.push(Item::info("Not restored", t.clone())),
+        }
+    } else if st.restore_waits(id) {
+        v.push(Item::info("Close the game first", "Saves are never restored while a game runs."));
+    }
+}
+
+/// "Restore latest for several games": how each went, and what still waits.
+fn batch_lines(b: &crate::saves_app::Batch) -> String {
+    let mut lines: Vec<String> = b
+        .done
+        .iter()
+        .map(|(_, name, r)| match r {
+            Ok(t) if t == "restored" => format!("Saves restored for {name}"),
+            Ok(t) => format!("{name}: {t}"),
+            Err(why) => format!("{name}: not restored ({why})"),
+        })
+        .collect();
+    for (i, (_, name, _)) in b.queue.iter().enumerate() {
+        lines.push(if i == 0 { format!("Restoring {name}…") } else { format!("{name}: waiting") });
+    }
+    lines.join("\n")
+}
+
+/// What the last "Back up all" did: new backups, unchanged, failed, left out.
+fn last_all_lines(l: &crate::saves_app::LastAll) -> String {
+    let mut lines = vec![];
+    if l.made.is_empty() {
+        lines.push("New backups: none, nothing had changed.".to_string());
+    } else {
+        let bytes: u64 = l.made.iter().map(|(_, _, b)| b).sum();
+        let names: Vec<&str> = l.made.iter().map(|(_, n, _)| n.as_str()).collect();
+        lines.push(format!("New backups ({}, {}): {}", l.made.len(), size_label(bytes), names.join(", ")));
+    }
+    if !l.same.is_empty() {
+        let names: Vec<&str> = l.same.iter().map(|(_, n)| n.as_str()).collect();
+        lines.push(format!("Unchanged since their last backup ({}): {}", l.same.len(), names.join(", ")));
+    }
+    if !l.failed.is_empty() {
+        let names: Vec<String> = l.failed.iter().map(|(_, n, why)| format!("{n} ({why})")).collect();
+        lines.push(format!("Couldn't be backed up ({}): {}", l.failed.len(), names.join("; ")));
+    }
+    if !l.left.is_empty() {
+        lines.push(format!("Left out: {}, listed below with why.", games_word(l.left.len())));
+    }
+    lines.join("\n")
+}

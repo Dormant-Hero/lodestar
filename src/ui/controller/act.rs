@@ -387,6 +387,13 @@ impl ControllerUi {
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
             Act::BackUpAllSaves => st.back_up_all_saves(),
             Act::BackUpCategorySaves => self.back_up_category_saves(st),
+            Act::BackupsPageMenu => self.open_backups_page(st, now),
+            Act::BackupsGame(key) => self.open_backups_game(st, key, now),
+            Act::BackupContents(path) => self.open_backup_contents(st, path, now),
+            Act::RestorePickMenu => self.open_restore_pick(st, now),
+            Act::RestoreTick(id) => self.restore_tick(st, id),
+            Act::AskRestoreLatest => self.ask_restore_latest(st, now),
+            Act::RestoreLatest => self.restore_latest(st),
             // Settings → Input → Combination: its own panel on top (combo.rs).
             Act::PickMenuCombo => self.open_combo_picker(st, now),
             // In-game menu / menu button screen entries live in their own panels (ingame.rs,

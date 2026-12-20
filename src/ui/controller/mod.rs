@@ -8,6 +8,7 @@
 
 mod achievements;
 mod act;
+mod backups;
 pub(crate) mod categories;
 pub(crate) mod combo;
 mod credits;
@@ -159,6 +160,8 @@ pub struct ControllerUi {
     music_place: music_place::Settle,
     /// The save backups' state the menus were last built for (saves.rs).
     saves_sig: u64,
+    /// "Restore latest for several games": the games ticked (backups.rs).
+    restore_ticked: std::collections::BTreeSet<GameId>,
     /// What the OptiScaler menus last showed (optiscaler.rs).
     opti_sig: u64,
 }
@@ -292,6 +295,7 @@ impl ControllerUi {
             hearing: Default::default(),
             music_place: Default::default(),
             saves_sig: 0,
+            restore_ticked: Default::default(),
             opti_sig: 0,
         }
     }

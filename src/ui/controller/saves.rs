@@ -114,7 +114,11 @@ impl ControllerUi {
             return;
         }
         let view = st.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
-        let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)) else { return };
+        // From the game's own menu, or from the Save backups page (any backup listed there).
+        let listed = st.saves.totals.as_ref().and_then(|t| t.all.iter().flatten().find(|b| b.path == path));
+        let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)).or(listed).cloned() else {
+            return;
+        };
         let mut text = RESTORE_NOTE.to_string();
         if let Some(v) = view
             && let Some(c) = v.cloud.or(v.cloud_partly)
@@ -131,6 +135,7 @@ impl ControllerUi {
             ],
             now,
         )
+        .with_subtitle(crate::ui::game_name(st, id))
         .centred();
         // A stray double press must not replace the saves.
         m.select_act(&Act::CloseMenu);
@@ -147,6 +152,7 @@ impl ControllerUi {
     }
 
     fn refresh_save_backups(&mut self, st: &AppState) {
+        self.refresh_backups_page(st);
         for m in &mut self.menus {
             if let MenuKind::SaveBackups(id) = m.kind {
                 m.replace_items(Self::save_backup_items(st, id));
@@ -243,7 +249,17 @@ impl ControllerUi {
     /// game starting or closing).
     pub(super) fn refresh_saves(&mut self, st: &AppState) {
         let shows = |k: &MenuKind| {
-            matches!(k, MenuKind::SaveBackups(_) | MenuKind::Settings | MenuKind::GameOptions(_) | MenuKind::Library)
+            matches!(
+                k,
+                MenuKind::SaveBackups(_)
+                    | MenuKind::Settings
+                    | MenuKind::GameOptions(_)
+                    | MenuKind::Library
+                    | MenuKind::BackupsPage
+                    | MenuKind::BackupsGame(_)
+                    | MenuKind::BackupContents(_)
+                    | MenuKind::RestorePick
+            )
         };
         if !self.menus.iter().any(|m| shows(&m.kind)) {
             return;
@@ -261,7 +277,12 @@ impl ControllerUi {
             view,
             s.restoring,
             &s.restored,
-            s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games)),
+            s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games, t.all.len())),
+            (
+                format!("{:?}", (&s.batch, &s.last_all, s.left_out.as_ref().map(Vec::len))),
+                s.contents.len(),
+                s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
+            ),
             &s.notice,
             (st.config.save_backups.enabled, st.config.save_backups.after_play, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,

@@ -3,6 +3,16 @@
 ## Unreleased
 
 ### Save backups
+- **A Save backups page** (menu → Save backups, or Show backups in Settings → Save backups): every game with
+  backups, newest first, with search. Pick a game to see its backups and what each one holds, its folders and
+  files with their sizes, without unpacking anything.
+- **Restore saves in one step**: right-click a game → Restore saves… (in controller mode, the game menu's Restore
+  saves) puts its newest backup back after one question naming the backup's date, and says "Saves restored" when
+  it's done. Any older backup can still be restored from the page or the game's Save backups.
+- **Restore the latest saves of several games at once**, after a reinstall or on a new computer: tick the games
+  on the page, answer one question, and the page reports how each game went. Running games are skipped.
+- **"Back up all" now says what it did**: which games got a new backup, which were unchanged and which were left
+  out and why, with a Show button that opens the page.
 - Each backup now carries a short README.txt for anyone who opens the zip, explaining what's inside and to restore
   through Lodestar. A backup that would hold no save files is never kept.
 

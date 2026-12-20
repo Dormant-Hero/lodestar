@@ -696,10 +696,11 @@ impl AppState {
                 if !one {
                     let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();
                     let last = last_all(&results);
-                    let text = summary(&outcomes, made, bytes, failed.len(), &last);
+                    let mut text = summary(&outcomes, made, bytes, failed.len(), &last);
                     self.saves.left_out = Some(last.left.clone());
                     self.saves.last_all = Some(last);
                     if self.mode == crate::app::Mode::Controller {
+                        text.push_str(" Menu → Library → Save backups shows them.");
                         self.notify_long(text);
                     } else {
                         self.push_toast_with(
