@@ -291,7 +291,7 @@ fn own_windows(conn: &impl Connection, root: Window, atoms: &Atoms) -> anyhow::R
 }
 
 /// Diagnostics (`lodestar --list-windows`): every managed window as
-/// `window pid state types title`.
+/// `window pid state transient types class title` (the class: WM_CLASS, its parts joined by `/`).
 pub fn list_windows(display: Option<&str>) -> anyhow::Result<Vec<String>> {
     let env_display = std::env::var("DISPLAY").ok();
     let name = display.or(env_display.as_deref()).filter(|d| !d.trim().is_empty()).context("no X display")?;
@@ -318,6 +318,20 @@ pub fn list_windows(display: Option<&str>) -> anyhow::Result<Vec<String>> {
                 conn.get_atom_name(a).ok()?.reply().ok().map(|r| String::from_utf8_lossy(&r.name).into_owned())
             })
             .collect();
+        let class = conn
+            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| {
+                r.value
+                    .split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .filter(|c| !c.is_empty())
+            .unwrap_or("-".into());
         let title = conn
             .get_property(false, w, atoms._NET_WM_NAME, atoms.UTF8_STRING, 0, 64)
             .ok()
@@ -325,10 +339,11 @@ pub fn list_windows(display: Option<&str>) -> anyhow::Result<Vec<String>> {
             .map(|r| String::from_utf8_lossy(&r.value).into_owned())
             .unwrap_or_default();
         out.push(format!(
-            "0x{w:08x} pid={} state={} transient={transient} types={} {title:?}",
+            "0x{w:08x} pid={} state={} transient={transient} types={} class={} {title:?}",
             pid.map(|p| p.to_string()).unwrap_or("-".into()),
             state.map(|p| p.to_string()).unwrap_or("-".into()),
-            type_names.join(",")
+            type_names.join(","),
+            class
         ));
     }
     Ok(out)
@@ -632,6 +647,18 @@ mod tests {
             }
         }
         assert_eq!(got, vec![big], "small {small}, steam {steam}");
+        // The diagnostics name each window's class.
+        let listed = list_windows(Some(&x.display)).unwrap();
+        assert!(
+            listed
+                .iter()
+                .any(|l| l.starts_with(&format!("0x{steam:08x} ")) && l.contains(" class=steamwebhelper/steam ")),
+            "{listed:?}"
+        );
+        assert!(
+            listed.iter().any(|l| l.starts_with(&format!("0x{big:08x} ")) && l.contains(" class=- ")),
+            "{listed:?}"
+        );
         // Only Steam's window there: none of the game's.
         conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, &[steam]).unwrap();
         conn.get_input_focus().unwrap().reply().unwrap();
