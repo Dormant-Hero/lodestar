@@ -5,7 +5,9 @@
 use super::actions::{self, Act, Acted};
 use super::bind::{EachItem, SelfState};
 use super::boxes::{Piece, What, in_frame};
+use super::states::{Drawn, Looks};
 use super::*;
+use crate::theme::layout as engine;
 use std::ops::Range;
 
 /// Where a part's clickable elements take the pointer. They are egui widgets, so egui decides
@@ -28,32 +30,40 @@ pub(super) struct Hits<'u> {
     /// What the part reports (`Output::action_rects`, `Output::acted`).
     pub rects: Vec<Rect>,
     pub acted: Vec<Acted>,
+    /// While states place elements: where each piece is with none doing so, by its state key
+    /// (part coordinates, and what it is cut to).
+    pub free: Option<HashMap<usize, (engine::Rect, Option<engine::Rect>)>>,
+    /// The part, when its states may place its elements (a part drawn once).
+    pub part: Option<DeskPart>,
+}
+
+/// A piece as the pointer sees it.
+struct Target<'p> {
+    acts: Option<&'p [Act]>,
+    each: Option<&'p EachItem>,
+    /// Its state key, and its rect cut to what shows.
+    key: usize,
+    rect: Rect,
+    /// It has a look for the pointer on it.
+    looks: bool,
 }
 
 impl<'u> Hits<'u> {
     pub(super) fn new(ui: &'u mut egui::Ui, on: bool, item: Option<u64>) -> Hits<'u> {
         let id = ui.scope_id().with("theme-actions");
-        Hits { ui, above: None, over_slots: false, on, id, item, rects: vec![], acted: vec![] }
+        Hits { ui, above: None, over_slots: false, on, id, item, rects: vec![], acted: vec![], free: None, part: None }
     }
 
     /// Register a piece that does something when clicked (`acts`), shows a tip or has a look
     /// for the pointer on it, with its state key and its rect cut to what shows. A click this
     /// frame writes its actions for it with `b`; resting the pointer on it shows its tip. Says
     /// whether the pointer is on it and, for one with actions, whether it is held down.
-    fn interact(
-        &mut self,
-        b: &Binder,
-        acts: Option<&[Act]>,
-        each: Option<&EachItem>,
-        key: usize,
-        rect: Rect,
-        common: &Common,
-    ) -> SelfState {
+    fn interact(&mut self, b: &Binder, t: Target, common: &Common) -> SelfState {
+        let Target { acts, each, key, rect, looks } = t;
         let tip = match common.tooltip.as_deref() {
             Some(Tooltip::Text(t)) => Some(t.as_str()),
             _ => None,
         };
-        let looks = common.states.is_some();
         if !self.on || !rect.is_positive() || (acts.is_none() && tip.is_none() && !looks) {
             return SelfState::default();
         }
@@ -174,30 +184,48 @@ impl Renderer {
                 None => base.clone(),
             };
             painter.multiply_opacity(p.alpha);
-            let mine = |key: usize| item.map_or(key, |id| child_key(key, id as usize));
+            let key = item.map_or(p.key, |id| child_key(p.key, id as usize));
             let rect = in_frame(p.rect, at);
-            let hit_rect = painter.clip_rect().intersect(rect);
+            let hit_rect = match hits.free.as_ref().and_then(|free| free.get(&p.key)) {
+                Some((r, clip)) => {
+                    let cut = clip.map_or(base.clip_rect(), |c| base.clip_rect().intersect(in_frame(c, at)));
+                    cut.intersect(in_frame(*r, at))
+                }
+                None => painter.clip_rect().intersect(rect),
+            };
             let each = p.each.as_deref();
             let b = match each {
                 Some(each) => f.base.with_each(each),
                 None => f.base,
             };
-            let acts = p.acts.as_deref();
+            let target = Target {
+                acts: p.acts.as_deref(),
+                each,
+                key,
+                rect: hit_rect,
+                looks: p.looks.as_ref().is_some_and(|l| l.states.pointer != 0),
+            };
             match &mut p.what {
                 What::Box { common, look, .. } => {
-                    hits.interact(&b, acts, each, mine(p.key), hit_rect, common);
-                    self.paint_box(&painter, rect, common, look);
+                    let this = hits.interact(&b, target, common);
+                    let b = b.with_this(SelfState { active: active(&b, common), ..this });
+                    match self.state_look(hits, &mut p.looks, &b, key) {
+                        Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),
+                        _ => self.paint_box(&painter, rect, common, look),
+                    }
                 }
                 What::Leaf { el } => {
                     if b.visible(el.common()) {
-                        let key = mine(p.key);
-                        let mut this = hits.interact(&b, acts, each, key, hit_rect, el.common());
-                        this.active = el.common().active_if.as_deref().is_some_and(|c| b.condition(c));
-                        let b = b.with_this(this);
+                        let this = hits.interact(&b, target, el.common());
                         let (frame, pos) = points::frame(pos2(p.rect.x, p.rect.y) + at, points::unit(p.rect.h));
-                        el.common_mut().pos = pos;
                         let screen = std::mem::replace(&mut f.screen, frame);
                         f.painter = painter;
+                        let b = b.with_this(SelfState { active: active(&b, el.common()), ..this });
+                        let el = match self.state_look(hits, &mut p.looks, &b, key) {
+                            Some(Drawn::Leaf(copy)) => copy,
+                            _ => el,
+                        };
+                        el.common_mut().pos = pos;
                         f.with_base(b, |f| self.draw_element(f, key, el, false));
                         f.screen = screen;
                     }
@@ -206,6 +234,39 @@ impl Renderer {
         }
         f.painter = base;
     }
+}
+
+impl Renderer {
+    /// What a piece with states draws for those that hold, read with `b` (its own `{self.*}`
+    /// in it): None for what it is as laid out. Notes the pointer's states that place it, for
+    /// its part's next layout (a new mix asks for that frame).
+    fn state_look<'l>(
+        &mut self,
+        hits: &Hits,
+        looks: &'l mut Option<Box<Looks>>,
+        b: &Binder,
+        key: usize,
+    ) -> Option<&'l mut Drawn> {
+        let looks = looks.as_deref_mut()?;
+        let holding = looks.states.holding(b);
+        if let Some(part) = hits.part {
+            let now = holding & looks.states.pointer & looks.states.places;
+            if now != self.pointed.get(&key).map_or(0, |(_, bits)| *bits) {
+                if now == 0 {
+                    self.pointed.remove(&key);
+                } else {
+                    self.pointed.insert(key, (part, now));
+                }
+                hits.ui.ctx().request_repaint();
+            }
+        }
+        looks.pick(holding)
+    }
+}
+
+/// Whether an element is active (`active_if`, `{self.active}`).
+fn active(b: &Binder, c: &Common) -> bool {
+    c.active_if.as_deref().is_some_and(|a| b.condition(a))
 }
 
 /// The tip of an element: the theme's text, and where a link goes, each on its own line.

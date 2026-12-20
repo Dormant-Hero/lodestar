@@ -8,6 +8,7 @@
 
 use super::actions::{self, Act};
 use super::bind::{EachItem, Vars};
+use super::states::{self, Looks, States};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -26,6 +27,8 @@ pub(super) struct Piece {
     pub acts: Option<Box<[Act]>>,
     /// Its state key.
     pub key: usize,
+    /// For an element with states, what it draws while they hold.
+    pub looks: Option<Box<Looks>>,
     pub what: What,
 }
 
@@ -58,6 +61,15 @@ struct Info<'v> {
     /// A repeated box's copy: the item it is laid out for, set on the copy's own nodes and
     /// read by everything under them.
     each: Option<Arc<EachItem>>,
+    /// The element's own keys as the states that place it set them, while some do.
+    placed: Option<Box<Common>>,
+}
+
+impl Info<'_> {
+    /// The keys that place the element in its box.
+    fn common(&self) -> Option<&Common> {
+        self.placed.as_deref().or(self.el.map(Element::common))
+    }
 }
 
 type BoxNode<'v> = Node<Info<'v>>;
@@ -85,6 +97,9 @@ const LONGEST: f32 = 1e6;
 /// What building a part's layout tree goes by.
 struct Build {
     part: DeskPart,
+    /// Elements' states place them (`states::placing`); not when finding where they are with
+    /// none doing so.
+    states: bool,
     /// Elements it may still lay out (`NODES`).
     left: usize,
 }
@@ -149,15 +164,23 @@ impl Renderer {
         // Not `rect.size()` as it is: a rect keeps two corners, and the side between them comes
         // out a rounding step apart for equal tiles at different places.
         let size = vec2(to_64ths(rect.width()), to_64ths(rect.height()));
-        let key = self.arrangement_key(f, view, part, size);
-        let mut pieces = match self.arranged.iter().position(|(k, ..)| *k == key) {
-            Some(i) => self.arranged.remove(i).2,
-            None => self.arrange_part(f, view, part, size),
-        };
+        let (key, placing) = self.arrangement_key(f, view, part, size, true);
+        let mut pieces = self.arrangement(f, view, part, size, key, true);
+        // While states place elements, the pointer finds each where it is with none doing so,
+        // so a state that moves an element can't move it from under the pointer and back.
+        let mut free = None;
+        if placing {
+            let (key, _) = self.arrangement_key(f, view, part, size, false);
+            let pieces = self.arrangement(f, view, part, size, key, false);
+            free = Some(pieces.iter().map(|p| (p.key, (p.rect, p.clip))).collect());
+            self.arranged.push((key, self.frame_nr, pieces));
+        }
         let at = rect.min.to_vec2();
         let mut steps = std::mem::take(&mut self.steps);
         self.plan(f, &pieces, at, &mut steps);
         let mut hits = plan::Hits::new(ui, f.scene.interactive, desk.item);
+        hits.free = free;
+        hits.part = (!repeats(part)).then_some(part);
         for step in &steps {
             match step {
                 Step::Paint(range) => self.paint_range(f, &mut hits, &mut pieces[range.clone()], at, desk.item),
@@ -178,6 +201,23 @@ impl Renderer {
         self.arranged.push((key, self.frame_nr, pieces));
     }
 
+    /// The pieces of `part` laid out at `size`, kept from an earlier frame under `key` or laid
+    /// out now (`states`: as `arrangement_key`). The caller keeps them again.
+    fn arrangement(
+        &mut self,
+        f: &mut Frame,
+        view: &View,
+        part: DeskPart,
+        size: Vec2,
+        key: u64,
+        states: bool,
+    ) -> Vec<Piece> {
+        match self.arranged.iter().position(|(k, ..)| *k == key) {
+            Some(i) => self.arranged.remove(i).2,
+            None => self.arrange_part(f, view, part, size, states),
+        }
+    }
+
     /// As a frame starts, let go of the oldest arrangements while there are more than `KEPT` or
     /// they hold more than `PIECES`, but none that the last frame (`last`) drew: a window that
     /// draws many parts each frame, or big ones, finds them all again in the next.
@@ -193,20 +233,36 @@ impl Renderer {
     /// What an arrangement of `part` depends on: the view, the size, the UI scale, the fonts, and
     /// for a part drawn once, the data its layout reads (`hash_layout_data`). There is no signal
     /// for "the data changed", so this is worked out every frame: resolves and hashing, never a
-    /// layout.
-    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> u64 {
+    /// layout. With `states`, the states that place elements count too, and the key says
+    /// whether any holds (else it is the key of the part with none placing anything).
+    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, states: bool) -> (u64, bool) {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let view_at = view as *const View as usize;
         (view_at, part, size.x.to_bits(), size.y.to_bits(), f.ppp.to_bits(), f.fonts.generation()).hash(&mut h);
-        self.hash_layout_data(f, repeats(part), &view.elements, &mut h);
-        h.finish()
+        let mut placing = false;
+        if states {
+            for (key, (_, bits)) in self.pointed.iter().filter(|(_, (p, _))| *p == part) {
+                (key, bits).hash(&mut h);
+                placing = true;
+            }
+        }
+        placing |= self.hash_layout_data(f, repeats(part), states, &view.elements, &mut h);
+        (h.finish(), placing)
     }
 
     /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn
     /// once, the conditions, texts, list values and picture sizes of the data shown. (A
     /// repeated part's layout reads no item data.)
-    fn hash_layout_data(&mut self, f: &mut Frame, repeated: bool, els: &[Element], h: &mut impl Hasher) {
+    fn hash_layout_data(
+        &mut self,
+        f: &mut Frame,
+        repeated: bool,
+        states: bool,
+        els: &[Element],
+        h: &mut impl Hasher,
+    ) -> bool {
         let b = f.base;
+        let mut placing = false;
         let setting = |l: &Length, h: &mut dyn Hasher| {
             if let Some(Size::Setting(tpl)) = l.size() {
                 h.write(b.resolve(tpl, true).as_bytes());
@@ -215,6 +271,11 @@ impl Renderer {
         for el in els {
             let c = el.common();
             if !repeated {
+                let mask = if states { states::placing(&b, c, 0) } else { 0 };
+                if mask != 0 {
+                    mask.hash(h);
+                    placing = true;
+                }
                 let shows = takes_space(&b, c);
                 shows.hash(h);
                 if !shows {
@@ -239,10 +300,11 @@ impl Renderer {
                             for item in repeat_items(&b, r) {
                                 item.hash(h);
                                 let base = b.with_each(&item);
-                                f.with_base(base, |f| self.hash_layout_data(f, repeated, children, h));
+                                placing |=
+                                    f.with_base(base, |f| self.hash_layout_data(f, repeated, states, children, h));
                             }
                         }
-                        None => self.hash_layout_data(f, repeated, children, h),
+                        None => placing |= self.hash_layout_data(f, repeated, states, children, h),
                     }
                 }
                 _ if repeated => {}
@@ -267,14 +329,16 @@ impl Renderer {
                 _ => {}
             }
         }
+        placing
     }
 
-    fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2) -> Vec<Piece> {
+    fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, states: bool) -> Vec<Piece> {
         #[cfg(test)]
         tests::laid_out();
         let key = part_key(part);
-        let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None, each: None });
-        let mut b = Build { part, left: NODES };
+        let mut root =
+            Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None, each: None, placed: None });
+        let mut b = Build { part, states, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
@@ -290,7 +354,8 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        pieces(&root, None, 1.0, None, &view.vars, 0.5 / f.ppp, &mut out);
+        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, states: HashMap::new() };
+        pieces(&root, None, 1.0, None, &mut walk, &mut out);
         out
     }
 
@@ -317,11 +382,18 @@ impl Renderer {
 
     fn node<'v>(&mut self, f: &mut Frame, b: &mut Build, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
         let part = b.part;
-        let mut n = Node::new(Info { el: Some(el), key, index, lays_out: None, stand_in: None, each: None });
-        let c = el.common();
+        let mut n =
+            Node::new(Info { el: Some(el), key, index, lays_out: None, stand_in: None, each: None, placed: None });
         // Item data never changes a repeated part's layout: there only `visible = false` takes
         // an element out, and its conditions are checked when it is painted.
         let repeated = repeats(part);
+        let mut placed = None;
+        if b.states && !repeated {
+            let pointed = self.pointed.get(&key).map_or(0, |(_, bits)| *bits);
+            let mask = states::placing(&f.base, el.common(), pointed);
+            placed = (mask != 0).then(|| states::placed(el, mask)).flatten();
+        }
+        let c = placed.as_deref().unwrap_or(el.common());
         let shows = if repeated { c.visible } else { takes_space(&f.base, c) };
         if !shows || !allow::allowed(ViewRef::Desktop(part), el.kind()) {
             n.vis = Vis::Collapsed;
@@ -331,20 +403,27 @@ impl Renderer {
         let sizes = Sizes { binder: &binder, palette: &theme.file.palette };
         place_keys(&mut n, c, &sizes);
         match el {
-            Element::Box { keys, common, children } => {
-                n.padding = sides(common.padding.as_deref());
+            Element::Box { keys, children, .. } => {
+                n.padding = sides(c.padding.as_deref());
                 n.border = sides(keys.border_width.as_ref());
                 n.data.lays_out = Some(keys);
                 n.children = self.box_children(f, b, keys, children, key);
                 lay_out_as(&mut n, keys, &sizes);
             }
-            Element::Scroll { keys, common, children } => {
-                n.padding = sides(common.padding.as_deref());
+            Element::Scroll { keys, children, .. } => {
+                n.padding = sides(c.padding.as_deref());
                 n.border = sides(keys.border_width.as_ref());
                 // Its content is laid out as a box's children are, measured at its full length
                 // along `direction`, and shown from its start (scrolling it is still to come).
-                let mut content =
-                    Node::new(Info { el: None, key, index: 0, lays_out: Some(keys), stand_in: None, each: None });
+                let mut content = Node::new(Info {
+                    el: None,
+                    key,
+                    index: 0,
+                    lays_out: Some(keys),
+                    stand_in: None,
+                    each: None,
+                    placed: None,
+                });
                 content.children = self.box_children(f, b, keys, children, key);
                 lay_out_as(&mut content, keys, &sizes);
                 let horizontal = keys.direction == Some(Direction::Horizontal);
@@ -353,6 +432,7 @@ impl Renderer {
             }
             _ => self.leaf(f, &mut n, el, repeated),
         }
+        n.data.placed = placed;
         n
     }
 
@@ -597,66 +677,90 @@ fn pieces(
     clip: Option<engine::Rect>,
     alpha: f32,
     each: Option<&Arc<EachItem>>,
-    vars: &Vars,
-    least: f32,
+    walk: &mut Walk,
     out: &mut Vec<Piece>,
 ) {
     if n.vis == Vis::Collapsed {
         return;
     }
     let each = n.data.each.as_ref().or(each);
-    let acts = |c: &Common| {
-        // An item with an address is one of the game's links.
-        let in_links = each.is_some_and(|e| e.fields.iter().any(|(k, _)| *k == "url"));
-        let acts = actions::parse(c.action.as_deref()?, actions::Context { vars, in_links }).ok()?;
-        (!acts.is_empty()).then(|| acts.into_boxed_slice())
-    };
-    let children = |clip, alpha, out: &mut Vec<Piece>| {
+    let children = |clip, alpha, walk: &mut Walk, out: &mut Vec<Piece>| {
         let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
         let mut kids: Vec<&BoxNode> = n.children.iter().collect();
         kids.sort_by_key(|k| k.data.index);
         kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
         for k in kids {
-            pieces(k, clip, alpha, each, vars, least, out);
+            pieces(k, clip, alpha, each, walk, out);
         }
     };
-    match n.data.el {
-        None => children(clip, alpha, out),
-        Some(Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. }) => {
+    let Some(source) = n.data.el else {
+        return children(clip, alpha, walk, out);
+    };
+    let acts = walk.acts(source.common(), each);
+    let looks = |walk: &mut Walk, size: [f32; 2]| {
+        let states = walk.states(source)?;
+        Some(Box::new(Looks::new(states, source, size, n.scale)))
+    };
+    match source {
+        Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. } => {
             let alpha = alpha * common.opacity.get().clamp(0.0, 1.0);
             let at = out.len();
             // Its rect comes scaled from the layout; its corners, border and shadow are scaled
             // here, by the same viewboxes.
             let mut common = common.clone();
             points::common_lengths(&mut common, n.scale);
-            let acts = acts(&common);
             let what = What::Box { common: Box::new(common), look: Box::new(look(keys, n.scale)), end: 0 };
-            out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), acts, key: n.data.key, what });
+            let looks = looks(walk, [n.rect.w, n.rect.h]);
+            out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });
             // A scroll box always cuts its content to its rect.
-            let cuts = keys.clip || matches!(n.data.el, Some(Element::Scroll { .. }));
+            let cuts = keys.clip || matches!(source, Element::Scroll { .. });
             let inner = if cuts { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
-            children(inner, alpha, out);
+            children(inner, alpha, walk, out);
             let end = out.len();
             if let What::Box { end: e, .. } = &mut out[at].what {
                 *e = end;
             }
         }
-        Some(el) => {
+        el => {
             let r = n.rect;
-            if r.w >= least && r.h >= least {
-                let el = points::place(el, [r.w, r.h], n.scale);
-                let acts = acts(el.common());
-                let what = What::Leaf { el: Box::new(el) };
-                out.push(Piece { rect: r, clip, alpha, each: each.cloned(), acts, key: n.data.key, what });
+            if r.w >= walk.least && r.h >= walk.least {
+                let looks = looks(walk, [r.w, r.h]);
+                let what = What::Leaf { el: Box::new(points::place(el, [r.w, r.h], n.scale)) };
+                out.push(Piece { rect: r, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });
             }
         }
+    }
+}
+
+/// What turning a part's layout into pieces reads besides the tree.
+struct Walk<'a> {
+    /// The part's variables as the view gives them (what `toggle:` may flip).
+    vars: &'a Vars,
+    /// Leaves under this many points either way are left out.
+    least: f32,
+    /// Each element's states, read once for all its copies.
+    states: HashMap<*const Element, Option<Arc<States>>>,
+}
+
+impl Walk<'_> {
+    /// What clicking an element with `c` in the copy for `each` does, None when it does nothing
+    /// or something the desktop can't.
+    fn acts(&self, c: &Common, each: Option<&Arc<EachItem>>) -> Option<Box<[Act]>> {
+        // An item with an address is one of the game's links.
+        let in_links = each.is_some_and(|e| e.fields.iter().any(|(k, _)| *k == "url"));
+        let acts = actions::parse(c.action.as_deref()?, actions::Context { vars: self.vars, in_links }).ok()?;
+        (!acts.is_empty()).then(|| acts.into_boxed_slice())
+    }
+
+    fn states(&mut self, el: &Element) -> Option<Arc<States>> {
+        self.states.entry(el as *const Element).or_insert_with(|| States::compile(el.common()).map(Arc::new)).clone()
     }
 }
 
 /// What a box with `keys` draws behind its children, its lengths times `k`. The pattern names
 /// every key, so a key added to boxes doesn't build until it is drawn here or left out on
 /// purpose.
-fn look(keys: &BoxKeys, k: f32) -> Look {
+pub(super) fn look(keys: &BoxKeys, k: f32) -> Look {
     let BoxKeys {
         background,
         border_color,
@@ -777,7 +881,7 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
             // Children sit at their `pos`, `size` giving the room they take where no `width` /
             // `height` does, in points from the box's content edge.
             for ch in &mut n.children {
-                let Some(c) = ch.data.el.map(Element::common) else { continue };
+                let Some(c) = ch.data.common() else { continue };
                 ch.canvas = [Some(finite(c.pos[0])), Some(finite(c.pos[1])), None, None];
                 for (axis, v) in c.size.into_iter().enumerate() {
                     let side = if axis == 0 { &mut ch.width } else { &mut ch.height };
@@ -790,7 +894,7 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
         }
         BoxLayout::Grid => {
             for ch in &mut n.children {
-                let cell = ch.data.el.and_then(|e| e.common().cell.as_deref()).unwrap_or_default();
+                let cell = ch.data.common().and_then(|c| c.cell.as_deref()).unwrap_or_default();
                 let at = |i: usize, unset: u32| cell.get(i).copied().unwrap_or(unset) as usize;
                 (ch.row, ch.col, ch.row_span, ch.col_span) = (at(0, 0), at(1, 0), at(2, 1), at(3, 1));
             }
@@ -799,14 +903,14 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
         }
         BoxLayout::Dock => {
             for ch in &mut n.children {
-                ch.dock = match ch.data.el.and_then(|e| e.common().dock) {
+                ch.dock = match ch.data.common().and_then(|c| c.dock) {
                     Some(Dock::Top) => engine::Dock::Top,
                     Some(Dock::Right) => engine::Dock::Right,
                     Some(Dock::Bottom) => engine::Dock::Bottom,
                     Some(Dock::Left | Dock::Fill) | None => engine::Dock::Left,
                 };
             }
-            let fills = |ch: &BoxNode| ch.data.el.is_some_and(|e| e.common().dock == Some(Dock::Fill));
+            let fills = |ch: &BoxNode| ch.data.common().is_some_and(|c| c.dock == Some(Dock::Fill));
             if let Some(i) = n.children.iter().rposition(fills) {
                 let fill = n.children.remove(i);
                 n.children.push(fill);

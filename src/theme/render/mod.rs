@@ -236,6 +236,10 @@ pub struct Renderer {
     arranged: Vec<(u64, u64, Vec<boxes::Piece>)>,
     /// Each desktop part's variables while its theme shows (`{var.*}`, bind/var.rs).
     vars: HashMap<DeskPart, Vars>,
+    /// The pointer's states that place an element and held in the last frame, by the element's
+    /// state key (states.rs): what the next layout of its part places it by. In key order, as
+    /// the arrangement key hashes them.
+    pointed: std::collections::BTreeMap<usize, (DeskPart, u16)>,
     /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
     /// sweep, kept arrangements) last ran in.
     frame_nr: u64,
@@ -538,6 +542,7 @@ impl Renderer {
             steps: Vec::new(),
             arranged: Vec::new(),
             vars: HashMap::new(),
+            pointed: Default::default(),
             frame_nr: 0,
             upkept: None,
         }
@@ -556,6 +561,7 @@ impl Renderer {
             self.fx_states.clear();
             self.arranged.clear();
             self.vars.clear();
+            self.pointed.clear();
             self.videos.stop_all();
         }
     }

@@ -1446,8 +1446,8 @@ fn lay_out_page(h: &mut Harness, game: bool) -> u64 {
         if !game {
             f.base.game = None;
         }
-        r.arrange_part(f, &prepared.view, DeskPart::Page, size);
-        r.arrangement_key(f, &prepared.view, DeskPart::Page, size)
+        r.arrange_part(f, &prepared.view, DeskPart::Page, size, true);
+        r.arrangement_key(f, &prepared.view, DeskPart::Page, size, true).0
     })
 }
 
@@ -2098,8 +2098,9 @@ fn the_ui_scale_is_part_of_what_an_arrangement_depends_on() {
     // Text is laid out on whole pixels, so its measured size depends on the scale.
     let mut h = Harness::new(&format!("{PAGE}type = \"text\"\ntext = \"Hello\"\n"));
     let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
-    let mut key =
-        |ppp| h.with_frame(ppp, &mut |r, f| r.arrangement_key(f, &prepared.view, DeskPart::Page, vec2(400.0, 300.0)));
+    let mut key = |ppp| {
+        h.with_frame(ppp, &mut |r, f| r.arrangement_key(f, &prepared.view, DeskPart::Page, vec2(400.0, 300.0), true).0)
+    };
     assert_eq!(key(1.0), key(1.0));
     assert_ne!(key(1.0), key(1.25));
 }
@@ -2270,7 +2271,7 @@ fn big_page_timings() {
     let key = h.with_frame(1.0, &mut |r, f| {
         let t = std::time::Instant::now();
         for _ in 0..runs {
-            std::hint::black_box(r.arrangement_key(f, &prepared.view, DeskPart::Page, size));
+            std::hint::black_box(r.arrangement_key(f, &prepared.view, DeskPart::Page, size, true));
         }
         t.elapsed() / runs
     });
@@ -2325,6 +2326,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
 
 mod actions;
 mod each;
+mod states;
 mod tiles;
 mod ui;
 mod vars;

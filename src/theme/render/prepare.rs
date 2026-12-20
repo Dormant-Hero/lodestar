@@ -58,7 +58,9 @@ pub fn merge_element(el: &Element, patch: &toml::Table) -> anyhow::Result<Elemen
 
 /// `merge_element` with `keep` saying whether a patch's values that can't be read inside a table
 /// are kept, and the places where the element's own value is drawn for the patch's.
-fn lay_over(el: &Element, patch: &toml::Table, keep: bool) -> anyhow::Result<(Element, Vec<String>)> {
+pub(super) fn lay_over(el: &Element, patch: &toml::Table, keep: bool) -> anyhow::Result<(Element, Vec<String>)> {
+    #[cfg(test)]
+    MERGES.with(|m| m.set(m.get() + 1));
     let own = el.to_table()?;
     let mut merged = own.clone();
     merge_table(&mut merged, patch);
@@ -68,6 +70,12 @@ fn lay_over(el: &Element, patch: &toml::Table, keep: bool) -> anyhow::Result<(El
     }
     let left_out = out.draw_own_under(&own, patch, keep);
     Ok((out, left_out))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread laid a table over an element (tests only).
+    pub(super) static MERGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) fn apply_tables(view: &mut View, tables: &std::collections::BTreeMap<String, toml::Table>) {
