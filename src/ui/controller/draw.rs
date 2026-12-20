@@ -456,7 +456,7 @@ impl ControllerUi {
         let hint = p.layout_no_wrap(
             if steam && crate::ui::launching::steam_asks(st, id) {
                 format!("Steam needs you in its window. {menu_button}: Steam's window, menu and library.")
-            } else if steam && st.config.launchers.hide_steam {
+            } else if steam && st.config.launchers.hide_steam && crate::ui::launching::steam_working(st, id) {
                 format!("Steam's window stays out of the way. {menu_button}: Steam's window, menu and library.")
             } else if steam {
                 format!("The game starts as soon as Steam is ready. {menu_button}: Steam's window, menu and library.")

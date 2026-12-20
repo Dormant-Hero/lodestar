@@ -218,6 +218,16 @@ pub(crate) fn steam_asks(st: &AppState, id: GameId) -> bool {
     st.starting_via_steam(id) && st.launcher.steam_step(id).is_some_and(|s| s.needs_player())
 }
 
+/// Steam named a step of its own for `id` (getting it ready, its shaders …): from then on its
+/// windows are kept under Lodestar (while it doesn't need the player). Before (a sign-in, Steam
+/// updating itself) they're left alone.
+pub(crate) fn steam_working(st: &AppState, id: GameId) -> bool {
+    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
+        return f.step.is_some();
+    }
+    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some()
+}
+
 /// Bring Steam's windows to the front for the launch of `id` (the player asked).
 pub(crate) fn show_steam(st: &mut AppState, id: GameId) {
     if fake(st).is_some() || st.no_launch {

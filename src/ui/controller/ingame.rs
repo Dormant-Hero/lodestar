@@ -864,8 +864,10 @@ mod tests {
         let has = |st: &AppState| ui.ingame_items(st, id).iter().any(|i| i.label == "Show Steam's window");
         assert!(crate::ui::launching::debug_fake(&st, id, "starting"));
         assert!(!has(&st), "not through Steam");
+        assert!(!crate::ui::launching::steam_working(&st, id), "no step of Steam's: its window is left alone");
         assert!(crate::ui::launching::debug_fake(&st, id, "starting-shaders"));
         assert!(has(&st));
+        assert!(crate::ui::launching::steam_working(&st, id));
         assert_eq!(crate::ui::launching::progress(&st, id), Some(0.34));
         assert!(!crate::ui::launching::steam_asks(&st, id));
         assert!(crate::ui::launching::debug_fake(&st, id, "starting-asks"));
