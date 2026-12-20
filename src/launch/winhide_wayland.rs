@@ -70,12 +70,12 @@ pub fn minimise(pids: &[u32]) -> Option<&'static str> {
 }
 
 /// Bring the first normal window of `pids` to the front and focus it (see the module docs).
-pub fn activate(pids: &[u32]) -> Option<&'static str> {
+pub fn activate(pids: &[u32], store_too: bool) -> Option<&'static str> {
     if pids.is_empty() || !env_has("WAYLAND_DISPLAY") {
         return None;
     }
     match detect() {
-        Compositor::Kwin => run_kwin_script("activate", &kwin_activate_script(pids)).then_some("kwin"),
+        Compositor::Kwin => run_kwin_script("activate", &kwin_activate_script(pids, store_too)).then_some("kwin"),
         Compositor::Hyprland => has("hyprctl")
             .then(|| {
                 pids.iter().any(|p| {
@@ -105,12 +105,14 @@ pub fn sway_focus_arg(pid: u32) -> String {
 }
 
 /// The largest normal window of `pids` un-minimised and given the focus, never a store client's
-/// own ([`STORE_CLIENT_CLASSES`](crate::launch::winhide::STORE_CLIENT_CLASSES)). With none, the
+/// own ([`STORE_CLIENT_CLASSES`](crate::launch::winhide::STORE_CLIENT_CLASSES)) unless
+/// `store_too`. With none, the
 /// script throws: KWin unloads a script that threw as it started, which is how
 /// [`run_kwin_script`] tells that none was found.
-pub fn kwin_activate_script(pids: &[u32]) -> String {
+pub fn kwin_activate_script(pids: &[u32], store_too: bool) -> String {
     let list: Vec<String> = pids.iter().map(u32::to_string).collect();
-    let store: Vec<String> = crate::launch::winhide::STORE_CLIENT_CLASSES.iter().map(|c| format!("\"{c}\"")).collect();
+    let classes: &[&str] = if store_too { &[] } else { crate::launch::winhide::STORE_CLIENT_CLASSES };
+    let store: Vec<String> = classes.iter().map(|c| format!("\"{c}\"")).collect();
     format!(
         "const pids = [{}];\n\
          const store = [{}];\n\
@@ -172,7 +174,7 @@ pub fn show_all(pids: &[u32]) -> Option<&'static str> {
     }
     match detect() {
         Compositor::Kwin => run_kwin_script("show", &kwin_raise_script(pids)).then_some("kwin"),
-        _ => activate(pids),
+        _ => activate(pids, true),
     }
 }
 
@@ -437,7 +439,8 @@ mod tests {
 
     #[test]
     fn activate_scripts_and_commands() {
-        let s = kwin_activate_script(&[42, 7]);
+        assert!(kwin_activate_script(&[42], true).contains("const store = [];"), "a launch on its way: Steam's too");
+        let s = kwin_activate_script(&[42, 7], false);
         assert!(s.contains("const pids = [42, 7];"), "{s}");
         assert!(
             s.contains("best.minimized = false")
@@ -454,6 +457,6 @@ mod tests {
         assert_eq!(s.matches('{').count(), s.matches('}').count(), "{s}");
         assert_eq!(hyprland_focus_args(42), ["dispatch", "focuswindow", "pid:42"]);
         assert_eq!(sway_focus_arg(42), "[pid=42] focus");
-        assert_eq!(activate(&[]), None);
+        assert_eq!(activate(&[], false), None);
     }
 }

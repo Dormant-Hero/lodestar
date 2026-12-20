@@ -139,6 +139,31 @@ pub(crate) fn running(st: &AppState) -> Option<GameId> {
         .or_else(|| fake(st).filter(|f| matches!(f.kind, FakeKind::Starting | FakeKind::Running)).map(|f| f.id))
 }
 
+/// The Steam app id game `id` runs under, for finding its processes (Steam's reaper names it):
+/// the launch's own (a non-Steam shortcut's too, and the one Steam was asked for), else the
+/// library's (`<appid>` or `shortcut:<appid>`). None for a game not through Steam.
+pub(crate) fn steam_appid(st: &AppState, id: GameId) -> Option<u32> {
+    use crate::launch::ResolvedKind;
+    if let Some(ResolvedKind::Steam { appid } | ResolvedKind::SteamShortcut { appid }) = st.launcher.launch_kind(id) {
+        return Some(appid);
+    }
+    let g = st.library.get(id).filter(|g| g.source == crate::model::Source::Steam)?;
+    g.source_id.strip_prefix("shortcut:").unwrap_or(&g.source_id).parse().ok().filter(|&n: &u32| n != 0)
+}
+
+/// Lodestar knows the processes of game `id` for sure while it runs: Steam's reaper for a game
+/// launched through Steam, or the launch's tag on a game it started itself. A game handed to
+/// another launcher (Heroic, Epic's, a store client), opened as a link or picked up running is
+/// followed by its folder instead: no process found for it then doesn't mean it ended.
+pub(crate) fn processes_known(st: &AppState, id: GameId) -> bool {
+    use crate::launch::{ResolvedKind, Via};
+    match st.launcher.launch_kind(id) {
+        Some(ResolvedKind::Steam { .. } | ResolvedKind::SteamShortcut { .. }) => true,
+        Some(ResolvedKind::Process) => st.launcher.launched_via(id) == Some(Via::Direct),
+        _ => false,
+    }
+}
+
 /// `id` is being launched, runs, or waits for another game to close (several can, with
 /// "Allow several").
 pub(crate) fn is_active(st: &AppState, id: GameId) -> bool {

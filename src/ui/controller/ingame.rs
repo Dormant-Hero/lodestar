@@ -347,26 +347,28 @@ impl ControllerUi {
             log::info!("screenshot run: not switching to game {id}");
             return;
         }
-        let game = st.library.get(id);
-        let appid = game.filter(|g| g.source == Source::Steam).and_then(|g| g.source_id.parse::<u32>().ok());
-        let in_browser = game.is_some_and(|g| g.is_cloud());
-        // A launch still on its way: whatever it shows (a launcher's login, its update) comes
-        // back; with nothing to show, Lodestar steps aside.
+        let appid = crate::ui::launching::steam_appid(st, id);
+        let in_browser = st.library.get(id).is_some_and(|g| g.is_cloud());
+        let known = crate::ui::launching::processes_known(st, id);
+        // A launch still on its way: whatever it shows (a launcher's login, its update, Steam's
+        // own window) comes back; with nothing to show, Lodestar steps aside.
         let starting = crate::ui::launching::starting(st, id);
         let ctx = st.ctx().clone();
         let flag = self.sys.resumed_minimised.clone();
         let missed = self.sys.resume_missed.clone();
+        let step_aside = move |ctx: &egui::Context| {
+            flag.store(true, Ordering::SeqCst);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            ctx.request_repaint();
+        };
         // Reading every process' environment takes a moment: not on the UI thread.
         let _ = std::thread::Builder::new().name("resume".into()).spawn(move || {
             use crate::launch::game_pids;
             let proc = std::path::Path::new("/proc");
+            let platform = crate::winctl::Platform::detect();
             if starting {
                 let pids = game_pids::game_pids(proc, id, appid);
-                crate::winctl::activate_pids(crate::winctl::Platform::detect(), pids, move || {
-                    flag.store(true, Ordering::SeqCst);
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                    ctx.request_repaint();
-                });
+                crate::winctl::activate_pids(platform, pids, true, move || step_aside(&ctx));
                 return;
             }
             // A cloud game: the browser Lodestar started is the game.
@@ -375,16 +377,22 @@ impl ControllerUi {
             } else {
                 game_pids::window_pids(proc, id, appid)
             };
-            crate::winctl::activate_pids(crate::winctl::Platform::detect(), pids, move || {
-                let alive = !game_pids::game_pids(proc, id, appid).is_empty();
-                if alive {
-                    log::info!("resume: none of game {id}'s own windows found (its store client's left out)");
-                } else {
-                    log::info!("resume: game {id} has no processes left");
+            let own = !pids.is_empty();
+            crate::winctl::activate_pids(platform, pids, false, move || {
+                let missed_as = after_no_window(own, known, tell);
+                match missed_as {
+                    Missed::NoWindow => {
+                        log::info!("resume: none of game {id}'s own windows found (its store client's left out)")
+                    }
+                    Missed::Closed => log::info!("resume: game {id} has no processes left"),
+                    Missed::StepAside => log::info!("resume: no window of game {id} found: Lodestar steps aside"),
                 }
-                if tell {
-                    *missed.lock() = Some((id, alive));
-                    ctx.request_repaint();
+                match missed_as {
+                    Missed::StepAside => step_aside(&ctx),
+                    m => {
+                        *missed.lock() = Some((id, m == Missed::NoWindow));
+                        ctx.request_repaint();
+                    }
                 }
             });
         });
@@ -434,8 +442,7 @@ impl ControllerUi {
             log::info!("screenshot run: not showing game {id}'s windows");
             return;
         }
-        let appid =
-            st.library.get(id).filter(|g| g.source == Source::Steam).and_then(|g| g.source_id.parse::<u32>().ok());
+        let appid = crate::ui::launching::steam_appid(st, id);
         let _ = std::thread::Builder::new().name("show-game".into()).spawn(move || {
             let pids = crate::launch::game_pids::game_pids(std::path::Path::new("/proc"), id, appid);
             crate::winctl::show_all_pids(crate::winctl::Platform::detect(), pids);
@@ -775,6 +782,30 @@ impl ControllerUi {
     }
 }
 
+/// What Resume does when none of the game's own windows came forward.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Missed {
+    /// Its processes are there: "Lodestar can't find its window", with what to do instead.
+    NoWindow,
+    /// None of its processes is left, and Lodestar would know them: "seems to have closed".
+    Closed,
+    /// Lodestar doesn't know the game's processes (a game another launcher started, one picked
+    /// up running), or nobody asked (a screenshot): Lodestar steps aside, uncovering the game.
+    StepAside,
+}
+
+/// [`Missed`], from whether any of the game's own processes were found (`own`), whether Lodestar
+/// knows them for sure ([`crate::ui::launching::processes_known`]) and whether the player asked
+/// (`tell`).
+fn after_no_window(own: bool, known: bool, tell: bool) -> Missed {
+    match (tell, own, known) {
+        (false, ..) => Missed::StepAside,
+        (true, true, _) => Missed::NoWindow,
+        (true, false, true) => Missed::Closed,
+        (true, false, false) => Missed::StepAside,
+    }
+}
+
 /// The menu button screens (the question, changing the combination): on top of the in-game
 /// menu, and kept when the focus goes back to the game.
 pub(super) fn on_top(kind: &MenuKind) -> bool {
@@ -843,6 +874,42 @@ mod tests {
         crate::ui::launching::show_steam(&mut st, id);
         crate::ui::launching::stop(&mut st, id);
         assert!(!has(&st));
+    }
+
+    /// What Resume does without a window: a message only when Lodestar can tell what happened;
+    /// for a game whose processes it doesn't know (another launcher's, picked up running) it steps
+    /// aside as before, and a screenshot never shows the message.
+    #[test]
+    fn resume_without_a_window_tells_only_what_it_knows() {
+        assert_eq!(after_no_window(true, true, true), Missed::NoWindow);
+        assert_eq!(after_no_window(true, false, true), Missed::NoWindow);
+        assert_eq!(after_no_window(false, true, true), Missed::Closed);
+        assert_eq!(after_no_window(false, false, true), Missed::StepAside, "not known: never 'closed'");
+        for (own, known) in [(true, true), (false, true), (false, false)] {
+            assert_eq!(after_no_window(own, known, false), Missed::StepAside, "a screenshot");
+        }
+        // Which games Lodestar knows the processes of, and Steam's app id for them.
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        assert!(!crate::ui::launching::processes_known(&st, id), "not launched (picked up running)");
+        st.launcher.pretend_kind(id, crate::launch::ResolvedKind::Process);
+        st.launcher.pretend_via(id, crate::launch::Via::Heroic);
+        assert!(!crate::ui::launching::processes_known(&st, id), "handed to Heroic");
+        st.launcher.pretend_via(id, crate::launch::Via::Direct);
+        assert!(crate::ui::launching::processes_known(&st, id), "started by Lodestar: its tag");
+        assert_eq!(crate::ui::launching::steam_appid(&st, id), None);
+        st.launcher.pretend_kind(id, crate::launch::ResolvedKind::SteamShortcut { appid: 3_000_000_123 });
+        assert!(crate::ui::launching::processes_known(&st, id), "Steam's reaper");
+        assert_eq!(crate::ui::launching::steam_appid(&st, id), Some(3_000_000_123), "a shortcut's own");
+        let dir2 = tempfile::tempdir().unwrap();
+        let (mut st2, id2) = st_with_game(dir2.path());
+        st2.library.games[0].source = Source::Steam;
+        st2.library.games[0].source_id = "shortcut:2876543210".into();
+        assert_eq!(crate::ui::launching::steam_appid(&st2, id2), Some(2_876_543_210), "the library's shortcut");
+        st2.library.games[0].source_id = "2679460".into();
+        assert_eq!(crate::ui::launching::steam_appid(&st2, id2), Some(2_679_460));
+        st.launcher.pretend_kind(id, crate::launch::ResolvedKind::Steam { appid: 2_679_461 });
+        assert_eq!(crate::ui::launching::steam_appid(&st, id), Some(2_679_461), "the launch's own first");
     }
 
     /// Resume found none of the game's own windows (Steam's are never taken for it): Lodestar

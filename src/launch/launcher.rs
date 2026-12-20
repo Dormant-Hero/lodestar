@@ -652,6 +652,12 @@ impl Launcher {
         self.active.push(id);
     }
 
+    /// Tests: `id` counts as launched as `kind`.
+    #[cfg(test)]
+    pub fn pretend_kind(&mut self, id: GameId, kind: ResolvedKind) {
+        self.kinds.insert(id, kind);
+    }
+
     /// Tests: `id` counts as launched through `via`.
     #[cfg(test)]
     pub fn pretend_via(&mut self, id: GameId, via: Via) {

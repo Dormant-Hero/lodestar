@@ -383,7 +383,7 @@ impl AppState {
         let eff = crate::game_options::effective(&defaults, &g.edits.game_options);
         let s = &self.screens;
         let output = (!user_output).then(|| screens::game_output(&eff.screen, &s.list, s.here.as_deref())).flatten();
-        let steam_appid = (g.source == crate::model::Source::Steam).then(|| g.source_id.parse().ok()).flatten();
+        let steam_appid = crate::ui::launching::steam_appid(self, id);
         log::info!("screens: game {id} opens on {}", output.as_deref().unwrap_or("its own choice of screen"));
         let here_pending = output.is_some() && eff.screen == crate::game_options::GameScreen::Lodestar;
         let in_browser = g.is_cloud();

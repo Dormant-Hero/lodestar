@@ -99,18 +99,29 @@ const SOURCE_PAGER: u32 = 2;
 
 /// Ask the window manager to activate (raise, focus, un-minimise) the first normal top-level
 /// window owned by one of `pids`. Ok(false): none found.
-pub fn activate_window_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result<bool> {
-    Ok(activate_windows_of(display, pids, false)? > 0)
+pub fn activate_window_of(display: Option<&str>, pids: &[u32], store_too: bool) -> anyhow::Result<bool> {
+    Ok(activate_windows_of(display, pids, if store_too { Pick::Largest } else { Pick::LargestOwn })? > 0)
+}
+
+/// Which windows of the pids [`activate_windows_of`] brings forward.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    /// All of them, in the window manager's order.
+    All,
+    /// The largest.
+    Largest,
+    /// The largest that isn't a store client's ([`STORE_CLIENT_CLASSES`]).
+    LargestOwn,
 }
 
 /// Bring every normal window of `pids` to the front, in the window manager's order (the newest
 /// last, so it ends on top with the focus), un-minimising them: a store client's own windows
 /// the player asked to see. Returns how many were asked to.
 pub fn show_windows_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result<usize> {
-    activate_windows_of(display, pids, true)
+    activate_windows_of(display, pids, Pick::All)
 }
 
-fn activate_windows_of(display: Option<&str>, pids: &[u32], all: bool) -> anyhow::Result<usize> {
+fn activate_windows_of(display: Option<&str>, pids: &[u32], pick: Pick) -> anyhow::Result<usize> {
     if pids.is_empty() {
         return Ok(0);
     }
@@ -143,12 +154,12 @@ fn activate_windows_of(display: Option<&str>, pids: &[u32], all: bool) -> anyhow
         if !is_main_window_of(&conn, w, &atoms, &want, true)? {
             continue;
         }
-        if all {
+        if pick == Pick::All {
             activate(w)?;
             n += 1;
             continue;
         }
-        if store_client_class(&conn, w)? {
+        if pick == Pick::LargestOwn && store_client_class(&conn, w)? {
             continue;
         }
         let area = conn.get_geometry(w)?.reply().map_or(0, |g| u64::from(g.width) * u64::from(g.height));
@@ -590,7 +601,7 @@ mod tests {
         conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, &[other, game])
             .unwrap();
         conn.get_input_focus().unwrap().reply().unwrap();
-        assert!(activate_window_of(Some(&x.display), &[4_000_012]).unwrap());
+        assert!(activate_window_of(Some(&x.display), &[4_000_012], false).unwrap());
         let t = Instant::now();
         let mut got = vec![];
         while t.elapsed() < Duration::from_millis(400) {
@@ -603,8 +614,8 @@ mod tests {
             }
         }
         assert_eq!(got, vec![(game, SOURCE_PAGER)]);
-        assert!(!activate_window_of(Some(&x.display), &[12345]).unwrap());
-        assert!(!activate_window_of(Some(&x.display), &[]).unwrap());
+        assert!(!activate_window_of(Some(&x.display), &[12345], false).unwrap());
+        assert!(!activate_window_of(Some(&x.display), &[], false).unwrap());
         // Every window of the pids, in the window manager's order.
         assert_eq!(show_windows_of(Some(&x.display), &[4_000_011, 4_000_012]).unwrap(), 2);
         let t = Instant::now();
@@ -636,7 +647,7 @@ mod tests {
         conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, &[steam, small, big])
             .unwrap();
         conn.get_input_focus().unwrap().reply().unwrap();
-        assert!(activate_window_of(Some(&x.display), &[4_000_013]).unwrap());
+        assert!(activate_window_of(Some(&x.display), &[4_000_013], false).unwrap());
         let t = Instant::now();
         let mut got = vec![];
         while t.elapsed() < Duration::from_millis(400) {
@@ -659,10 +670,11 @@ mod tests {
             listed.iter().any(|l| l.starts_with(&format!("0x{big:08x} ")) && l.contains(" class=- ")),
             "{listed:?}"
         );
-        // Only Steam's window there: none of the game's.
+        // Only Steam's window there: none of the game's; a launch on its way takes it.
         conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, &[steam]).unwrap();
         conn.get_input_focus().unwrap().reply().unwrap();
-        assert!(!activate_window_of(Some(&x.display), &[4_000_013]).unwrap());
+        assert!(!activate_window_of(Some(&x.display), &[4_000_013], false).unwrap());
+        assert!(activate_window_of(Some(&x.display), &[4_000_013], true).unwrap());
     }
 
     #[test]
