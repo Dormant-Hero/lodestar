@@ -184,12 +184,13 @@ pub(crate) fn offers_steam(st: &AppState, id: GameId) -> bool {
     st.starting_via_steam(id)
 }
 
-/// Steam waits for the player in its window for `id` (a licence agreement, a launch option …).
+/// Steam's window is for the player while `id` starts: it asks something (a licence agreement, a
+/// launch option …) or says why it couldn't start the game.
 pub(crate) fn steam_asks(st: &AppState, id: GameId) -> bool {
     if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        return f.step.is_some_and(|s| s.asks());
+        return f.step.is_some_and(|s| s.needs_player());
     }
-    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some_and(|s| s.asks())
+    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some_and(|s| s.needs_player())
 }
 
 /// Bring Steam's windows to the front for the launch of `id` (the player asked).

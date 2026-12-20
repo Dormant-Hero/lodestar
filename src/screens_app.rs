@@ -403,11 +403,12 @@ impl AppState {
             s.renew_covers = true;
         }
         // Steam getting the game ready: its windows stay under the covers, unless Steam asks
-        // the player something (its logs say) or the player asked to see them.
+        // the player something or says why it couldn't start the game (its logs say), or the
+        // player asked to see them.
         s.steam_starting = s.game.as_ref().is_some_and(|g| {
             self.launcher.launched_via(g.id) == Some(crate::launch::Via::Steam)
                 && !self.launcher.is_started(g.id)
-                && (self.launcher.steam_shown(g.id) || self.launcher.steam_step(g.id).is_some_and(|s| s.asks()))
+                && (self.launcher.steam_shown(g.id) || self.launcher.steam_step(g.id).is_some_and(|s| s.needs_player()))
         });
         let covers =
             screens::covers::rules_needed(&self.config.screens, s.available, &s.list, controller, s.game.is_some());
@@ -740,6 +741,9 @@ mod tests {
         assert!(marked(&mut st), "Steam asks the player");
         step(&mut st, SteamStep::Launching);
         assert!(!marked(&mut st), "answered");
+        step(&mut st, SteamStep::Failed(18));
+        assert!(marked(&mut st), "Steam says why it couldn't start it");
+        step(&mut st, SteamStep::Launching);
         st.launcher.show_steam(7);
         assert!(marked(&mut st), "the player asked to see Steam");
         st.launcher.pretend_event(crate::launch::LaunchEvent::Started { id: 7 });

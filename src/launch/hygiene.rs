@@ -542,8 +542,9 @@ impl<S: Sys> Hygiene<S> {
                 if same {
                     return;
                 }
-                if step.is_some_and(|s| s.asks()) {
-                    // Steam waits for the player in its window: to the front.
+                if step.is_some_and(|s| s.needs_player()) {
+                    // Steam waits for the player in its window, or says there why it couldn't
+                    // start the game: to the front.
                     self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(h) if *h == id));
                     self.jobs.push((now, Job::ShowSteam(id, false)));
                 } else if !l.steam_shown && step.is_some() {
@@ -651,7 +652,7 @@ impl<S: Sys> Hygiene<S> {
         let Some(l) = self.launches.get_mut(&id) else { return };
         // Steam before the game runs: its windows stay up while it asks the player something,
         // or after the player asked to see them.
-        if !l.started && (l.steam_shown || l.steam_step.is_some_and(|s| s.asks())) {
+        if !l.started && (l.steam_shown || l.steam_step.is_some_and(|s| s.needs_player())) {
             return;
         }
         let procs = self.sys.procs();
@@ -1509,6 +1510,14 @@ mod tests {
         h.handle(Msg::SteamStep(6, Some(SteamStep::Asks(SteamAsk::Other))), t0);
         h.run_due(at(10_000));
         assert_eq!(counts(&w), (0, 0));
+        // Steam couldn't start a game: its error window comes up like a question.
+        let w2 = Fake::default();
+        w2.0.lock().unwrap().procs = vec![proc_(51, 1, "/home/u/.local/share/Steam/ubuntu12_64/steamwebhelper")];
+        let mut h2 = hygiene(&w2);
+        h2.handle(Msg::Launch(info(7, Client::Steam, "t7", None, false)), t0);
+        h2.handle(Msg::SteamStep(7, Some(SteamStep::Failed(18))), t0);
+        h2.run_due(at(10_000));
+        assert_eq!(counts(&w2), (0, 1), "shown, never minimised");
         h.handle(Msg::ShowSteam(6), at(10_000));
         h.run_due(at(10_000));
         assert_eq!(counts(&w), (0, 1));

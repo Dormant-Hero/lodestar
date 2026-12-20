@@ -185,9 +185,10 @@ impl SteamStep {
         std::mem::discriminant(&self) == std::mem::discriminant(&other)
     }
 
-    /// Steam waits for the player in its window.
-    pub fn asks(self) -> bool {
-        matches!(self, SteamStep::Asks(_))
+    /// Steam's window is for the player now: it asks something, or says why it couldn't start
+    /// the game. Steam's windows then come to the front and through the black-out.
+    pub fn needs_player(self) -> bool {
+        matches!(self, SteamStep::Asks(_) | SteamStep::Failed(_))
     }
 }
 
