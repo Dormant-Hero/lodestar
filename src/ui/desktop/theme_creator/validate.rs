@@ -1,6 +1,10 @@
 //! Checking a theme, in plain words: what would stop it working, what looks like a mistake,
 //! and what is only worth knowing.
 
+mod desk;
+#[cfg(test)]
+mod desk_tests;
+
 use super::bindings;
 use super::fields::{Row, Widget};
 use super::ops::ElPath;
@@ -935,6 +939,7 @@ fn check_with<'a>(
             listed.add(Level::Note, || Finding { level: Level::Note, text, at: None, key: Some(key) });
         }
     }
+    desk::lines(file, &mut listed);
     patch_lines(file, &mut listed);
     scheme_lines(file, &mut listed);
     box_size_lines(file, &mut listed);

@@ -12,6 +12,7 @@
 //! Per-frame work is proportional to the number of *visible* items. Smooth scrolling, image
 //! cross-fades and text auto-scroll request repaints only while they move.
 
+pub(crate) mod actions;
 mod backdrop;
 pub mod bind;
 mod boxes;
