@@ -299,11 +299,11 @@ impl Tidy {
 }
 
 /// Bring the folder within the limits (see the module notes). `just_made` is never removed.
-pub fn enforce(folder: &Path, limits: Limits, just_made: Option<&Path>) -> Tidy {
+pub fn enforce(folder: &Path, limits: Limits, just_made: &[PathBuf]) -> Tidy {
     let mut tidy = Tidy::default();
     let mut games = list_all(folder);
     let protected = |b: &Backup, list: &[Backup]| {
-        just_made == Some(b.path.as_path())
+        just_made.contains(&b.path)
             || b.kind == Kind::BeforeRestore
             || list.iter().find(|x| x.kind != Kind::BeforeRestore).map(|x| &x.path) == Some(&b.path)
     };
@@ -453,7 +453,7 @@ mod tests {
         let undo = make(&f, "1", 500, Kind::BeforeRestore, 10);
         let undo2 = make(&f, "1", 600, Kind::BeforeRestore, 10);
         let undo3 = make(&f, "1", 700, Kind::BeforeRestore, 10);
-        let t = enforce(&f.folder, Limits { keep: 5, per_game: None, total: None }, None);
+        let t = enforce(&f.folder, Limits { keep: 5, per_game: None, total: None }, &[]);
         assert_eq!(t.removed.len(), 2);
         assert!(!made[0].exists() && !made[1].exists() && made[2].exists());
         assert!(undo.exists() && undo2.exists() && undo3.exists(), "a restore's undo is never removed");
@@ -466,11 +466,11 @@ mod tests {
         let a1 = make(&f, "a", 1_000, Kind::Manual, 40_000);
         let a2 = make(&f, "a", 2_000, Kind::Manual, 40_000);
         let a3 = make(&f, "a", 3_000, Kind::Manual, 40_000);
-        let t = enforce(&f.folder, Limits { keep: 0, per_game: Some(90_000), total: None }, None);
+        let t = enforce(&f.folder, Limits { keep: 0, per_game: Some(90_000), total: None }, &[]);
         assert!(!a1.exists() && a2.exists() && a3.exists(), "{t:?}");
         let b1 = make(&f, "b", 1_500, Kind::Manual, 40_000);
         let b2 = make(&f, "b", 4_000, Kind::Manual, 40_000);
-        let t = enforce(&f.folder, Limits { keep: 0, per_game: None, total: Some(90_000) }, None);
+        let t = enforce(&f.folder, Limits { keep: 0, per_game: None, total: Some(90_000) }, &[]);
         // Oldest of all first: b1 (1500), then a2 (2000).
         assert!(!b1.exists() && !a2.exists() && a3.exists() && b2.exists(), "{t:?}");
         assert_eq!(t.removed.len(), 2);
@@ -482,11 +482,23 @@ mod tests {
         let old = make(&f, "a", 1_000, Kind::Manual, 50_000);
         let undo = make(&f, "a", 1_500, Kind::BeforeRestore, 50_000);
         let new = make(&f, "a", 2_000, Kind::Manual, 50_000);
-        let t = enforce(&f.folder, Limits { keep: 1, per_game: Some(10), total: Some(10) }, Some(&new));
+        let t = enforce(&f.folder, Limits { keep: 1, per_game: Some(10), total: Some(10) }, std::slice::from_ref(&new));
         assert!(!old.exists() && undo.exists() && new.exists());
         assert!(!t.over_game.is_empty() && t.over_total.is_some());
         let s = t.summary().unwrap();
         assert!(s.contains("bigger than your limit per game") && s.contains("over your total limit"), "{s}");
+    }
+
+    /// With the clock set back, a backup just made has an earlier time than the ones before it:
+    /// still never the one removed.
+    #[test]
+    fn a_backup_made_with_the_clock_set_back_is_kept() {
+        let f = folder();
+        let later = make(&f, "a", 3_000, Kind::Manual, 10);
+        let earlier = make(&f, "a", 2_000, Kind::Manual, 10);
+        let made = make(&f, "a", 1_000, Kind::Manual, 10);
+        let t = enforce(&f.folder, Limits { keep: 1, per_game: None, total: None }, std::slice::from_ref(&made));
+        assert!(made.exists() && later.exists() && !earlier.exists(), "{t:?}");
     }
 
     #[test]
@@ -504,7 +516,7 @@ mod tests {
         for i in 0..5 {
             make(&f, "a", 2_000 + i, Kind::Manual, 10);
         }
-        enforce(&f.folder, Limits { keep: 1, per_game: Some(1), total: Some(1) }, None);
+        enforce(&f.folder, Limits { keep: 1, per_game: Some(1), total: Some(1) }, &[]);
         clean_parts(&f.folder);
         assert!(dir.join("broken.zip").exists() && dir.join("notes.txt").exists());
         assert!(f.folder.join("Holiday photos (2019)/a.zip").exists());

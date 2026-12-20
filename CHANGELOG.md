@@ -2,21 +2,7 @@
 
 ## Unreleased
 
-### Time to beat
-- **How long a game takes to finish**, on the game page and in controller mode: the main story, the main story
-  with extras, and everything (completionist). The times come from IGDB, so they show once you have set up IGDB
-  in Settings → Metadata; games already in your library get theirs quietly in the background.
-- **Sort by time to beat** (shortest first) and filter by it in the sidebar: under 5 hours, 5–15, 15–40, or 40
-  hours or more.
-- Add-ons can supply the times too, for example from HowLongToBeat; the game page says where they come from.
-
 ### Fixes
-- **Epic Games Launcher games no longer open again by themselves.** When Lodestar had to open the Epic Games
-  Launcher to start a game, the launcher could start that game again later on its own, after you had quit it.
-  Lodestar now starts the launcher first, in the background (it waits in the tray, with no window, until you open
-  it), and then starts the game. If the launcher needs you first, for example to sign in or to update the game, its
-  window comes up and Lodestar's Starting message tells you so. For a game set to "Don't track", the launcher opens
-  with its window, since Lodestar doesn't wait for that game.
 - **Steam games that process shaders before they start now start properly.** When Steam had to get a game
   ready or process its shaders first, Lodestar could take that for the game itself, count it as ended a minute
   later and close Steam in the middle of it, or think another game was running while Steam was only getting it
@@ -25,6 +11,57 @@
   blacked-out screens, and if you cancel and try again, Steam stays open in between.
 - **A launch that ends before the game has started no longer counts as a play** (you cancelled it, or Steam
   never started the game): the play count and "last played" stay as they were, and no save backup is made.
+
+## 0.18.21 — 20 December 2026
+
+### Time to beat
+- **How long a game takes to finish**, on the game page and in controller mode: the main story, the main story
+  with extras, and everything (completionist). The times come from IGDB, so they show once you have set up IGDB
+  in Settings → Metadata; games already in your library get theirs quietly in the background.
+- **Sort by time to beat** (shortest first) and filter by it in the sidebar: under 5 hours, 5–15, 15–40, or 40
+  hours or more.
+- Add-ons can supply the times too, for example from HowLongToBeat; the game page says where they come from.
+
+### Save backups
+- **Saves are found in many more places**: Wine, Lutris and Bottles prefixes whose Documents folder is your
+  home folder's, Steam's own cloud folder for each game, Steam paths that use your Steam account, and the
+  game's own Proton prefix when the save-location list doesn't know the game. Minecraft instances (Prism
+  Launcher, MultiMC, ATLauncher) have their worlds backed up too.
+- Games whose saves were found twice through Proton's old Windows folder names are now backed up once, and
+  backups made that way restore each folder once.
+- **Lutris games' saves are found**: Lodestar reads each game's Wine prefix and game folder from Lutris, so
+  saves are found in a prefix of its own, in one several games share, on another drive, and next to the
+  game's program. Steam games Lutris runs with Steam for Windows are found by their Steam id, with their
+  Steam Cloud saves.
+- **Games whose saves are kept in their store's cloud** are left out of "Back up all", category backups and
+  backups after playing, when what runs them syncs those saves: Steam (when Steam Cloud keeps the saves
+  found), the EA app, Ubisoft Connect, Epic's own launcher (unless its cloud saves are turned off), and
+  Heroic when its "sync saves" setting is on for the game and its save folder holds the saves found. GOG
+  and Epic games you run through Lutris, Wine or Legendary are always backed up. To back them up anyway,
+  tick their source under Settings → Save backups → Advanced → **Also back up games whose saves are kept
+  in the cloud** (Steam, EA app, Ubisoft Connect, Epic Games Launcher, Heroic), also in controller mode.
+  Backing up one game by hand always backs it up.
+- **"Back up all" says what it left out and why**: games kept in their store's cloud (by source), games
+  with no saves on this computer, and games Lodestar doesn't know where to look for. For a game Lodestar
+  doesn't know in a Wine prefix that other games use too, it says it doesn't guess there, and you can add
+  its save folder.
+- **Choose what each game's backups hold**: in a game's Save backups, **Leave out** a folder Lodestar found,
+  **Back up again** to take it back, and **Add folder…** or **Add file…** for saves Lodestar can't find
+  itself.
+- Paths the save-location list gives only for another store's version of a game are no longer looked in.
+- **A save file in a folder other programs use too** (your home folder, `~/.config`) is backed up on its own
+  and listed as a file: a restore puts back only the game's own files there, and another program using that
+  folder no longer holds a restore up.
+
+### Fixes
+- **Epic Games Launcher games no longer open again by themselves.** When Lodestar had to open the Epic Games
+  Launcher to start a game, the launcher could start that game again later on its own, after you had quit it.
+  Lodestar now starts the launcher first, in the background (it waits in the tray, with no window, until you open
+  it), and then starts the game. If the launcher needs you first, for example to sign in or to update the game, its
+  window comes up and Lodestar's Starting message tells you so. For a game set to "Don't track", the launcher opens
+  with its window, since Lodestar doesn't wait for that game.
+- **Switching themes no longer holds Lodestar up.** A theme you switch to, a change you save in the theme
+  creator and a theme previewed for controller mode now load in the background, so Lodestar stays responsive.
 - **Blacked-out screens stay black.** With other windows open on a blacked-out screen (a browser, a chat), the
   screen could show them instead of black, most often after you had switched to one of them and back to the game.
   The black now stays in front of them on KDE Plasma, and still goes away as soon as you bring another program

@@ -512,3 +512,475 @@ fn a_launch_that_never_started_is_no_play() {
     st.launcher.stop_game(id);
     assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.active_games().is_empty()));
 }
+
+/// A user theme "mine" with a "dark" colour scheme, saved as both modes' choice and drawn.
+fn mine_in_use(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    crate::test_support::write_file(
+        &st.themes.themes_dir().join("mine/theme.toml"),
+        "[theme]\nname = \"Mine\"\n[palette]\naccent = \"#123456\"\n\
+         [color_schemes.dark]\npalette = { accent = \"#654321\" }\n",
+    );
+    st.themes.refresh();
+    st.use_theme(Part::Desktop, "mine");
+    st.use_theme(Part::Controller, "mine");
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
+    st
+}
+
+/// Picking a colour scheme and reloading a changed theme read it on the theme worker: the
+/// theme drawn stays until the new one is ready, then it shows in one step, with one frame
+/// asked for per theme loaded.
+#[test]
+fn a_colour_scheme_or_a_reload_reads_the_theme_off_the_ui_thread() {
+    use crate::theme::full_loads_here;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    let held = st.hold_theme_loads();
+    let read_here = full_loads_here();
+    let (desktop, controller) = (st.desktop_theme.clone(), st.controller_theme.clone());
+
+    st.set_color_scheme(Part::Desktop, Some("dark".into()));
+    assert_eq!(held.started(), "mine");
+    st.poll_background();
+    assert!(Arc::ptr_eq(&st.desktop_theme, &desktop), "the old theme is drawn while the new one loads");
+    assert_eq!(st.config.desktop_color_scheme.as_deref(), Some("dark"));
+    assert!(st.theme_loads_pending());
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.file.palette.accent.to_hex(), "#654321");
+    assert_eq!(held.woken(), 1);
+
+    std::fs::write(
+        st.themes.themes_dir().join("mine/theme.toml"),
+        "[theme]\nname = \"Mine\"\n[palette]\naccent = \"#abcdef\"\n",
+    )
+    .unwrap();
+    st.reload_theme("mine");
+    // One load at a time: the desktop's, then controller mode's.
+    assert_eq!(held.started(), "mine");
+    held.release();
+    assert_eq!(held.started(), "mine");
+    st.poll_background();
+    assert!(Arc::ptr_eq(&st.controller_theme, &controller));
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.file.palette.accent.to_hex(), "#abcdef");
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#abcdef");
+    assert_eq!(held.woken(), 3);
+    assert_eq!(full_loads_here(), read_here, "nothing was read on the UI thread");
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
+}
+
+/// A theme folder deleted while its reload waits: Lodestar's own theme is drawn in its place,
+/// the player is told, and the choice stays saved.
+#[test]
+fn a_theme_deleted_while_it_reloads_is_drawn_as_lodestar_and_stays_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    let held = st.hold_theme_loads();
+    st.reload_theme("mine");
+    held.started();
+    std::fs::remove_dir_all(st.themes.themes_dir().join("mine")).unwrap();
+    held.release();
+    held.started();
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("Lodestar", "Lodestar"));
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("mine", "mine"));
+    let saved = crate::config::Config::load(&st.paths);
+    assert_eq!((saved.desktop_theme.as_str(), saved.controller.theme.as_str()), ("mine", "mine"));
+    assert!(st.toasts.iter().any(|t| t.text == "Theme “mine” couldn't be loaded, using Lodestar"));
+}
+
+/// A loader that panics ends like a theme that can't be read, never in a load that waits for
+/// ever.
+#[test]
+fn a_theme_load_that_panics_ends_with_lodestar_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    st.load_themes_with(Box::new(|_, _| panic!("a broken loader")));
+    st.reload_theme("mine");
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.key, "Lodestar");
+    assert_eq!(st.config.desktop_theme, "mine");
+    assert!(st.toasts.iter().any(|t| t.text.contains("couldn't be loaded")));
+}
+
+/// A built-in theme is shown at once, and a load of a user theme asked for that mode before
+/// is dropped when it lands.
+#[test]
+fn a_built_in_theme_shows_at_once_and_drops_an_older_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = mine_in_use(dir.path());
+    let held = st.hold_theme_loads();
+    st.reload_theme("mine");
+    assert_eq!(held.started(), "mine", "the desktop's");
+    st.use_theme(Part::Desktop, "Meridian");
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("Meridian", "Meridian"));
+    st.set_color_scheme(Part::Controller, None);
+    held.release();
+    assert_eq!(held.started(), "mine", "controller mode's newer load");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("Meridian", "Meridian"));
+    assert_eq!(st.controller_theme.key, "mine");
+}
+
+/// Two user themes, "a" (with a "dark" colour scheme) and "b"; both modes use Lodestar.
+fn two_user_themes(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    let themes = st.themes.themes_dir().to_path_buf();
+    crate::test_support::write_file(
+        &themes.join("a/theme.toml"),
+        "[theme]\nname = \"A\"\n[palette]\naccent = \"#111111\"\n\
+         [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+    );
+    crate::test_support::write_file(&themes.join("b/theme.toml"), "[theme]\nname = \"B\"\n");
+    st.themes.refresh();
+    st
+}
+
+/// A switch to a user theme reads it on the theme worker: until it lands, the theme drawn and
+/// the saved choice are the old ones; then it shows, is saved and is said in one step.
+#[test]
+fn a_switch_shows_the_theme_and_saves_it_only_once_it_is_read() {
+    use crate::theme::full_loads_here;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let read_here = full_loads_here();
+    let shown = st.desktop_theme.clone();
+
+    let ticket = st.use_theme_then(Part::Desktop, "a", crate::app::Then::Say("Theme changed".into()));
+    assert_eq!(held.started(), "a");
+    st.poll_background();
+    assert!(Arc::ptr_eq(&st.desktop_theme, &shown));
+    assert_eq!(st.config.desktop_theme, "Lodestar");
+    assert_eq!(crate::config::Config::load(&st.paths).desktop_theme, "Lodestar", "nothing saved yet");
+    assert_eq!(st.theme_outcome(ticket), None);
+    assert!(!st.toasts.iter().any(|t| t.text == "Theme changed"));
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("a", "a"));
+    assert_eq!(crate::config::Config::load(&st.paths).desktop_theme, "a");
+    assert_eq!(st.theme_outcome(ticket), Some(Ok(())));
+    assert!(st.toasts.iter().any(|t| t.text == "Theme changed"));
+    assert_eq!(held.woken(), 1);
+    assert_eq!(full_loads_here(), read_here, "nothing was read on the UI thread");
+}
+
+/// A switch to a theme that turns out unreadable keeps the theme shown and the saved choice,
+/// and says why.
+#[test]
+fn a_switch_to_a_theme_that_cant_be_read_keeps_the_theme_and_the_choice() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    std::fs::write(st.themes.themes_dir().join("b/theme.toml"), "this is = = not toml").unwrap();
+    let held = st.hold_theme_loads();
+    let shown = st.controller_theme.clone();
+    let ticket = st.use_theme_then(Part::Controller, "b", crate::app::Then::Say("Theme changed".into()));
+    held.started();
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &shown));
+    assert_eq!(st.config.controller.theme, "Lodestar");
+    let why = "Theme “b” couldn't be loaded";
+    assert_eq!(st.theme_outcome(ticket), Some(Err(why.to_string())));
+    assert!(st.toasts.iter().any(|t| t.text == why) && !st.toasts.iter().any(|t| t.text == "Theme changed"));
+    assert!(st.themes.failed_to_load("b"));
+}
+
+/// A second switch while the first is read: the second wins, and the first's result is
+/// dropped when it lands.
+#[test]
+fn the_newest_switch_wins_over_one_still_being_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let first = st.use_theme_then(Part::Desktop, "a", crate::app::Then::Say("Theme changed".into()));
+    assert_eq!(held.started(), "a");
+    let second = st.use_theme_then(Part::Desktop, "b", crate::app::Then::Say("Theme changed".into()));
+    held.release();
+    assert_eq!(held.started(), "b");
+    st.poll_background();
+    assert_eq!(st.desktop_theme.key, "Lodestar", "a's result was dropped");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("b", "b"));
+    assert_eq!((st.theme_outcome(first), st.theme_outcome(second)), (None, Some(Ok(()))));
+    assert_eq!(st.toasts.iter().filter(|t| t.text == "Theme changed").count(), 1);
+}
+
+/// A theme removed while a switch to it is read: the switch is dropped, and the theme shown
+/// before a live preview of it comes back.
+#[test]
+fn leaving_a_theme_drops_a_switch_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let before = st.controller_theme.clone();
+    let ticket = st.use_theme_then(Part::Controller, "a", crate::app::Then::RestoreOnFail(before.clone()));
+    held.started();
+    st.controller_theme = Arc::new(crate::theme::Theme::new("a", Default::default(), None));
+    st.leave_theme("a");
+    assert!(Arc::ptr_eq(&st.controller_theme, &before), "the preview of the theme going is put away");
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &before));
+    assert_eq!(st.config.controller.theme, "Lodestar");
+    assert_eq!(st.theme_outcome(ticket), None);
+}
+
+/// A colour scheme picked while a switch is read applies to the theme it switches to.
+#[test]
+fn a_colour_scheme_picked_during_a_switch_keeps_the_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let ticket = st.use_theme(Part::Desktop, "a");
+    assert_eq!(held.started(), "a");
+    st.set_color_scheme(Part::Desktop, Some("dark".into()));
+    held.release();
+    assert_eq!(held.started(), "a", "asked again with the scheme");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("a", "a"));
+    assert_eq!(st.desktop_theme.file.palette.accent.to_hex(), "#222222");
+    assert_eq!(st.theme_outcome(ticket), Some(Ok(())));
+}
+
+/// The saved theme's files changing while a switch to another is read never undo the
+/// switch; the theme switched to changing is read again.
+#[test]
+fn a_reload_during_a_switch_never_undoes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    st.use_theme(Part::Desktop, "a");
+    assert_eq!(st.desktop_theme.key, "a");
+    let held = st.hold_theme_loads();
+    st.use_theme(Part::Desktop, "b");
+    assert_eq!(held.started(), "b");
+    st.reload_theme("a");
+    held.release();
+    st.settle_theme_loads();
+    assert!(held.none_started(), "a was not read again");
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("b", "b"));
+
+    st.use_theme(Part::Desktop, "a");
+    assert_eq!(held.started(), "a");
+    std::fs::write(st.themes.themes_dir().join("a/theme.toml"), "[theme]\nname = \"A2\"\n").unwrap();
+    st.reload_theme("a");
+    held.release();
+    assert_eq!(held.started(), "a", "read again");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!(st.desktop_theme.file.theme.name, "A2");
+}
+
+/// A save in the theme creator of the theme a switch is reading, made after the worker read
+/// its files, is read again: the switch lands with the saved change.
+#[test]
+fn a_save_of_the_theme_a_switch_reads_is_read_again() {
+    for part in [Part::Desktop, Part::Controller] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        let (read_tx, read) = crossbeam_channel::unbounded::<String>();
+        let (go, go_rx) = crossbeam_channel::unbounded::<()>();
+        st.load_themes_with(Box::new(move |info, scheme| {
+            let theme = crate::theme::load_info(info, scheme);
+            let _ = read_tx.send(info.key.clone());
+            go_rx.recv_timeout(crate::theme::worker::BACKSTOP).map_err(|_| "held past the backstop".to_string())?;
+            theme
+        }));
+        st.use_theme(part, "b");
+        assert_eq!(read.recv_timeout(crate::theme::worker::BACKSTOP).unwrap(), "b");
+        std::fs::write(st.themes.themes_dir().join("b/theme.toml"), "[theme]\nname = \"B2\"\n").unwrap();
+        st.reload_drawn("b");
+        go.send(()).unwrap();
+        assert_eq!(read.recv_timeout(crate::theme::worker::BACKSTOP).unwrap(), "b", "read again");
+        go.send(()).unwrap();
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.theme.name.as_str(), saved.as_str()), ("B2", "b"), "{part:?}");
+    }
+}
+
+/// The theme a mode shows is saved in the creator, or installed again, while a switch of that
+/// mode to another theme is read, and the switch fails: the mode shows the changed theme, also
+/// when the switch was chosen from a live preview of another theme, or its theme was saved too.
+#[test]
+fn a_change_to_the_theme_kept_by_a_failing_switch_shows_when_it_fails() {
+    let cases = [
+        (Part::Desktop, "save"),
+        (Part::Controller, "save"),
+        (Part::Desktop, "install"),
+        (Part::Controller, "install"),
+        (Part::Controller, "save during a preview"),
+        (Part::Desktop, "save of both"),
+    ];
+    for (part, change) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        st.use_theme(part, "a");
+        let held = st.hold_theme_loads();
+        let themes = st.themes.themes_dir().to_path_buf();
+        std::fs::write(themes.join("b/theme.toml"), "not = = toml").unwrap();
+        let then = if change == "save during a preview" {
+            let before = st.controller_theme.clone();
+            st.controller_theme = crate::theme::default_theme(None);
+            crate::app::Then::RestoreOnFail(before)
+        } else {
+            crate::app::Then::Quiet
+        };
+        st.use_theme_then(part, "b", then);
+        assert_eq!(held.started(), "b");
+        std::fs::write(themes.join("a/theme.toml"), "[theme]\nname = \"A2\"\n").unwrap();
+        if change == "install" {
+            st.reload_theme("a");
+        } else {
+            st.reload_drawn("a");
+        }
+        if change == "save of both" {
+            st.reload_drawn("b");
+            held.release();
+            assert_eq!(held.started(), "b", "read again");
+        }
+        held.release();
+        held.release();
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.theme.name.as_str(), saved.as_str()), ("A2", "a"), "{part:?} {change}");
+    }
+}
+
+/// A colour scheme picked while a switch is read that then fails: the theme the mode keeps
+/// shows with that scheme, also when the switch was chosen from a live preview.
+#[test]
+fn a_scheme_picked_during_a_failing_switch_shows_on_the_theme_kept() {
+    for (part, from_preview) in [(Part::Desktop, false), (Part::Controller, false), (Part::Controller, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        st.use_theme(part, "a");
+        let held = st.hold_theme_loads();
+        std::fs::write(st.themes.themes_dir().join("b/theme.toml"), "not = = toml").unwrap();
+        let then = if from_preview {
+            let before = st.controller_theme.clone();
+            st.controller_theme = crate::theme::default_theme(None);
+            crate::app::Then::RestoreOnFail(before)
+        } else {
+            crate::app::Then::Quiet
+        };
+        st.use_theme_then(part, "b", then);
+        assert_eq!(held.started(), "b");
+        st.set_color_scheme(part, Some("dark".into()));
+        for _ in 0..3 {
+            held.release();
+        }
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.palette.accent.to_hex().as_str(), saved.as_str()), ("#222222", "a"), "{part:?}");
+    }
+}
+
+/// A screenshot run waits while a theme is read, so its shot shows the theme once it is in use.
+#[test]
+fn a_screenshot_waits_for_a_theme_being_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    assert!(!st.screenshot_waits());
+    st.use_theme(Part::Desktop, "b");
+    assert_eq!(held.started(), "b");
+    assert!(st.screenshot_waits());
+    held.release();
+    st.settle_theme_loads();
+    assert!(!st.screenshot_waits());
+    assert_eq!(st.desktop_theme.key, "b");
+}
+
+/// Settings saved by a Lodestar from before the saved themes had identities, beside a theme
+/// folder "mine" and a theme folder "night" claiming the id "maker.night".
+fn saved_before_identities(dir: &std::path::Path, desktop: &str, controller: &str) -> std::path::PathBuf {
+    let st = AppState::for_test(dir);
+    let themes = st.themes.themes_dir().to_path_buf();
+    crate::test_support::write_file(&themes.join("mine/theme.toml"), "[theme]\nname = \"Mine\"\n");
+    crate::test_support::write_file(
+        &themes.join("night/theme.toml"),
+        "[theme]\nname = \"Night Shelf\"\nid = \"maker.night\"\n",
+    );
+    let file = st.paths.config_file();
+    crate::test_support::write_file(
+        &file,
+        format!("desktop_theme = \"{desktop}\"\n\n[controller]\ntheme = \"{controller}\"\n"),
+    );
+    file
+}
+
+/// Settings from before: each mode shows the theme its key names, and learns that theme's
+/// identity in memory, with nothing written at start.
+#[test]
+fn settings_from_before_show_their_themes_and_learn_their_identities_without_a_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = saved_before_identities(dir.path(), "mine", "shelf");
+    let before = std::fs::read(&file).unwrap();
+    let st = AppState::for_test_from_saved(dir.path());
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("mine", "Shelf"));
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.desktop_theme_id.as_str()), ("mine", "dir.mine"));
+    assert_eq!(
+        (st.config.controller.theme.as_str(), st.config.controller.theme_id.as_str()),
+        ("shelf", "lodestar.shelf")
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing is written at start");
+}
+
+/// A choice saved with its theme's identity finds the theme after its folder is renamed, and
+/// takes the folder's new key, in memory until the next save.
+#[test]
+fn a_chosen_theme_with_an_id_is_found_after_its_folder_is_renamed() {
+    let dir = tempfile::tempdir().unwrap();
+    saved_before_identities(dir.path(), "Lodestar", "Lodestar");
+    let mut st = AppState::for_test_from_saved(dir.path());
+    st.use_theme(Part::Desktop, "night");
+    st.use_theme(Part::Controller, "night");
+    let saved = crate::config::Config::load(&st.paths);
+    assert_eq!((saved.desktop_theme.as_str(), saved.desktop_theme_id.as_str()), ("night", "maker.night"));
+    assert_eq!((saved.controller.theme.as_str(), saved.controller.theme_id.as_str()), ("night", "maker.night"));
+    let text = std::fs::read_to_string(st.paths.config_file()).unwrap();
+    assert!(text.contains("desktop_theme = \"night\"\n"), "the key is still saved: {text}");
+    drop(st);
+
+    let themes = dir.path().join("data/themes");
+    std::fs::rename(themes.join("night"), themes.join("night-2")).unwrap();
+    let file = dir.path().join("config/config.toml");
+    let before = std::fs::read(&file).unwrap();
+    let st = AppState::for_test_from_saved(dir.path());
+    assert_eq!((st.desktop_theme.key.as_str(), st.controller_theme.key.as_str()), ("night-2", "night-2"));
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.controller.theme.as_str()), ("night-2", "night-2"));
+    assert_eq!(st.theme_key(Part::Desktop), "night-2");
+    assert_eq!(st.controller_identity(), Some("maker.night"), "its choices stay with it");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "nothing is written at start");
+}
+
+/// A key and an identity that name two themes (a hand edit): the key wins, as an older
+/// Lodestar, which reads only the key, shows that theme too.
+#[test]
+fn a_saved_key_wins_over_an_identity_that_names_another_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = saved_before_identities(dir.path(), "mine", "Lodestar");
+    std::fs::write(&file, "desktop_theme = \"mine\"\ndesktop_theme_id = \"maker.night\"\n").unwrap();
+    let st = AppState::for_test_from_saved(dir.path());
+    assert_eq!(st.desktop_theme.key, "mine");
+    assert_eq!((st.config.desktop_theme.as_str(), st.config.desktop_theme_id.as_str()), ("mine", "dir.mine"));
+    assert_eq!(st.theme_key(Part::Desktop), "mine");
+    assert!(st.uses_theme("mine") && !st.uses_theme("night"));
+}

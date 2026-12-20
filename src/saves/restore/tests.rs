@@ -102,11 +102,14 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         backup: &f.backup,
         game: game(),
         fits: &|_| true,
+        shared: &|_| false,
+        fits_file: &|_| false,
         watch_dirs: vec![],
         steam_appid: None,
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
+        exact: vec![],
         never: vec![f.folder.clone(), f.journal.clone()],
         idle,
         now: 2_000,
@@ -362,7 +365,7 @@ fn the_saves_you_had_stay_after_many_restores() {
         if done.same {
             assert_eq!(done.undo, None, "a restore that changes nothing keeps no undo");
         }
-        super::super::store::enforce(&f.folder, limits, done.undo.as_deref());
+        super::super::store::enforce(&f.folder, limits, done.undo.as_slice());
     }
     let undo = undo_backups(&f);
     assert_eq!(undo.len(), 1);
@@ -464,6 +467,7 @@ fn a_finished_restore_only_tidies() {
         }],
         watch_dirs: vec![],
         roots: vec![],
+        watch: vec![],
         steam_appid: None,
     };
     write_journal(&f.journal, &j).unwrap();
@@ -496,6 +500,62 @@ fn never_through_a_link() {
     assert!(matches!(restore(&req(&h, &idle), Faults::default()), Err(Error::Link(_))));
 }
 
+/// A backup from 0.18.19 / 0.18.20 that holds a Proton save folder twice (once through the
+/// `My Documents` link) restores, once, through the real folder.
+#[test]
+fn an_earlier_backup_with_a_folder_twice_through_a_link_restores_once() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let user = home.join("pfx/drive_c/users/steamuser");
+    let real = user.join("Documents/My Games/MadeUp");
+    put(&real.join("slot.sav"), b"NEW slot");
+    put(&real.join("cfg/x.ini"), b"NEW cfg");
+    std::os::unix::fs::symlink("./Documents", user.join("My Documents")).unwrap();
+    let twin = user.join("My Documents/My Games/MadeUp");
+    let files: Vec<PathBuf> = ["slot.sav", "cfg/x.ini"].iter().map(PathBuf::from).collect();
+    let plan = Plan {
+        game: game(),
+        kind: archive::Kind::Manual,
+        created: 1_000,
+        roots: vec![
+            RootIn { path: real.clone(), portable: String::new(), files: files.clone() },
+            RootIn { path: twin.clone(), portable: String::new(), files },
+        ],
+        skipped: vec![],
+    };
+    let folder = home.join("backups");
+    let backup = super::super::store::new_path(&super::super::store::game_dir(&folder, &game()), 1_000);
+    archive::write(&backup, &plan).unwrap();
+    put(&real.join("slot.sav"), b"old slot");
+    let journal = home.join("data");
+    fs::create_dir_all(&journal).unwrap();
+    let f = Fx { _t: t, home: home.clone(), saves: real.clone(), folder, journal, backup };
+    let r = restore(&req(&f, &idle), Faults::default()).unwrap();
+    assert_eq!(r.written, 1);
+    assert_eq!(fs::read(real.join("slot.sav")).unwrap(), b"NEW slot");
+    let undo = undo_backups(&f);
+    assert_eq!(undo[0].roots.len(), 1, "the undo holds the real folder only");
+    assert_eq!(undo[0].roots[0].path, real.to_string_lossy());
+    assert!(fs::symlink_metadata(user.join("My Documents")).unwrap().file_type().is_symlink(), "the link stays");
+    no_leftovers(&f);
+
+    // A folder through a link that isn't the same files as the real one is still refused.
+    let plan2 = Plan {
+        roots: vec![
+            RootIn { path: real.clone(), portable: String::new(), files: vec![PathBuf::from("slot.sav")] },
+            RootIn { path: twin.clone(), portable: String::new(), files: vec![PathBuf::from("cfg/x.ini")] },
+        ],
+        created: 3_000,
+        ..plan
+    };
+    let b2 = super::super::store::new_path(&super::super::store::game_dir(&f.folder, &game()), 3_000);
+    archive::write(&b2, &plan2).unwrap();
+    let f2 = Fx { backup: b2, ..f };
+    let before = snapshot(&home.join("pfx"));
+    assert!(matches!(restore(&req(&f2, &idle), Faults::default()), Err(Error::Link(_))));
+    assert_eq!(snapshot(&home.join("pfx")), before);
+}
+
 #[test]
 fn a_folder_where_a_file_goes_is_refused() {
     let f = fx();
@@ -506,15 +566,58 @@ fn a_folder_where_a_file_goes_is_refused() {
     assert_eq!(snapshot(&f.home), before);
 }
 
+/// A save folder others share (the home folder, `.config`): restored file by file, each file one
+/// of the game's; nothing else there is counted or touched.
+#[test]
+fn a_shared_save_folder_takes_only_the_games_files() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    let mut r = req(&f, &idle);
+    r.allowed = vec![f.saves.clone()];
+    // Not a shared one: the whole allowed folder itself is refused.
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    let shared = |p: &Path| p == f.saves;
+    r.shared = &shared;
+    // One file that isn't the game's: refused, nothing written.
+    let all_but_c = |p: &Path| !p.ends_with("c.sav");
+    r.fits_file = &all_but_c;
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    assert_eq!(snapshot(&f.home), before);
+    // Each the game's: restored, and the other file there isn't counted as left alone.
+    let every = |_: &Path| true;
+    r.fits_file = &every;
+    let done = restore(&r, Faults::default()).unwrap();
+    assert_eq!(done.left_alone, 0);
+    assert_eq!(fs::read(f.saves.join("c.sav")).unwrap(), b"NEW file C");
+    assert_eq!(fs::read(f.saves.join("extra.sav")).unwrap(), b"a newer slot the backup doesn't have");
+}
+
 #[test]
 fn only_inside_the_games_folders() {
     let f = fx();
     let mut r = req(&f, &idle);
     r.allowed = vec![f.home.join("Games")];
     assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    // A save folder that is one of the folders allowed is too broad (a library, a prefix)…
+    r.allowed = vec![f.saves.clone()];
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    // … unless it is one of the game's own folders (its saves right in its install folder, on a
+    // games drive outside home).
+    r.exact = vec![f.saves.clone()];
+    assert!(restore(&r, Faults::default()).is_ok());
     let mut r = req(&f, &idle);
     r.never.push(f.home.join(".local"));
     assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.clone())));
+    // A save folder that holds one of Lodestar's (`~/.config` for a game's single file there):
+    // restored, as long as no file goes into Lodestar's.
+    let before = snapshot(&f.home);
+    let mut r = req(&f, &idle);
+    r.never.push(f.saves.join("sub"));
+    assert_eq!(restore(&r, Faults::default()), Err(Error::NotAllowed(f.saves.join("sub/b.sav"))));
+    assert_eq!(snapshot(&f.home), before);
+    let mut r = req(&f, &idle);
+    r.never.push(f.saves.join("lodestar"));
+    assert!(restore(&r, Faults::default()).is_ok());
 }
 
 #[test]
