@@ -402,3 +402,13 @@ mod pass {
         assert!(net.calls.lock().is_empty());
     }
 }
+
+#[test]
+fn the_card_is_off_until_the_player_turns_it_on() {
+    let off = CardConfig::default();
+    assert!(!off.show);
+    assert!(off.is_default(), "nothing about the card is written to config.toml until it changes");
+    let on: CardConfig = toml::from_str("show = true").unwrap();
+    assert!(on.show && !on.is_default(), "turned on, it is kept");
+    assert_eq!(CardConfig { show: true, ..CardConfig::default() }, on);
+}

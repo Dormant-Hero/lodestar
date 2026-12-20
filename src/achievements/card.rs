@@ -441,7 +441,8 @@ impl Card {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CardConfig {
-    /// The card is in the menus (off: hidden everywhere and nothing about it runs).
+    /// The card is in the menus (off, the default until the player turns it on: hidden everywhere
+    /// and nothing about it runs).
     pub show: bool,
     /// The card was opened once: its background pass keeps it up to date from the start.
     pub started: bool,
@@ -471,7 +472,7 @@ pub const STYLE_PICTURE: &str = "picture";
 impl Default for CardConfig {
     fn default() -> Self {
         CardConfig {
-            show: true,
+            show: false,
             started: false,
             name: String::new(),
             style: STYLES[0].to_string(),
