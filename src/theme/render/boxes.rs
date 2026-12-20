@@ -109,6 +109,15 @@ fn part_key(part: DeskPart) -> usize {
 impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
     pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, desk: DeskScene, rect: Rect) {
+        // The part's variables, as its actions left them since its theme was shown; taken out
+        // while it draws, so its bindings can read them.
+        let vars = self.vars.remove(&desk.part).unwrap_or_else(|| view.vars.clone());
+        let base = f.base.with_vars(&vars);
+        f.with_base(base, |f| self.draw_part_with(f, view, desk, rect));
+        self.vars.insert(desk.part, vars);
+    }
+
+    fn draw_part_with(&mut self, f: &mut Frame, view: &View, desk: DeskScene, rect: Rect) {
         let part = desk.part;
         #[cfg(test)]
         tests::drawn_with(self.opts);

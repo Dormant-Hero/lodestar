@@ -2290,6 +2290,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
 mod each;
 mod tiles;
 mod ui;
+mod vars;
 
 /// A part made in code: `els` in the page.
 fn page_of(els: Vec<Element>) -> Harness {

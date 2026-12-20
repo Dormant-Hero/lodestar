@@ -11,11 +11,13 @@ mod section;
 mod system;
 mod theme;
 mod ui;
+mod var;
 
 pub use dates::{format_date, local_time};
 pub(crate) use each::EachItem;
 pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
+pub(crate) use var::Vars;
 
 use super::expr;
 use crate::library::Collection;
@@ -126,6 +128,7 @@ const NAMESPACES: &[(&str, Namespace)] = &[
     ("system", system::field),
     ("theme", theme::field),
     ("ui", ui::field),
+    ("var", var::field),
 ];
 
 /// The field a key names and its argument. The key splits at its first `.` into namespace and
@@ -275,7 +278,8 @@ pub struct Binder<'a> {
     /// The theme's own pictures per collection (`Theme::own_art`) for `{collection.art.*}` /
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
     pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
-    /// Drawing a desktop part: what its own bindings read (`{ui.*}`, `{item.*}`, `{each}`).
+    /// Drawing a desktop part: what its own bindings read (`{ui.*}`, `{item.*}`, `{each}`,
+    /// `{var.*}`).
     pub desk: Option<DeskValues<'a>>,
 }
 
@@ -287,6 +291,8 @@ pub struct DeskValues<'a> {
     pub place: super::ItemPlace,
     /// The item of the innermost repeated box being laid out or drawn.
     pub each: Option<&'a EachItem>,
+    /// The part's variables (`{var.*}`).
+    pub vars: Option<&'a Vars>,
 }
 
 impl<'a> Binder<'a> {

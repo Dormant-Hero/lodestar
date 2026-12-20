@@ -32,6 +32,7 @@ mod scene;
 mod stack;
 mod video;
 
+use bind::Vars;
 pub use bind::{Binder, CollectionItem, DeskValues};
 pub use rows::{pick_rows, rail_entries};
 pub use scene::{DeskScene, DeskUi, ItemPlace, Items, RailScene, RowScene, Scene, SceneExtra};
@@ -227,6 +228,8 @@ pub struct Renderer {
     /// Desktop parts as laid out, by what they depend on (boxes.rs), with the frame each was
     /// last drawn in, most recently used last.
     arranged: Vec<(u64, u64, Vec<boxes::Piece>)>,
+    /// Each desktop part's variables while its theme shows (`{var.*}`, bind/var.rs).
+    vars: HashMap<DeskPart, Vars>,
     /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
     /// sweep, kept arrangements) last ran in.
     frame_nr: u64,
@@ -528,6 +531,7 @@ impl Renderer {
             fx_states: HashMap::new(),
             steps: Vec::new(),
             arranged: Vec::new(),
+            vars: HashMap::new(),
             frame_nr: 0,
             upkept: None,
         }
@@ -545,6 +549,7 @@ impl Renderer {
             self.row_states.clear();
             self.fx_states.clear();
             self.arranged.clear();
+            self.vars.clear();
             self.videos.stop_all();
         }
     }
