@@ -30,6 +30,7 @@ mod prepare;
 mod rows;
 mod scene;
 mod stack;
+mod states;
 mod video;
 
 use bind::Vars;

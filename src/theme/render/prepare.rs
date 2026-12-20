@@ -6,6 +6,7 @@ use super::*;
 impl Prepared {
     pub fn from_view(view: View, display_name: Option<String>) -> Prepared {
         super::expr::prepare_view(&view);
+        super::states::fixed_key_notes(&view).iter().for_each(|n| log::warn!("{n}"));
         let mut order: Vec<usize> = (0..view.elements.len()).collect();
         order.sort_by(|&a, &b| {
             view.elements[a].common().z.partial_cmp(&view.elements[b].common().z).unwrap_or(std::cmp::Ordering::Equal)
@@ -55,8 +56,8 @@ pub fn merge_element(el: &Element, patch: &toml::Table) -> anyhow::Result<Elemen
     lay_over(el, patch, true).map(|(e, _)| e)
 }
 
-/// `merge_element`, keeping a patch's values that can't be read inside a table or not, and
-/// the places where the element's own value is drawn for the patch's.
+/// `merge_element` with `keep` saying whether a patch's values that can't be read inside a table
+/// are kept, and the places where the element's own value is drawn for the patch's.
 fn lay_over(el: &Element, patch: &toml::Table, keep: bool) -> anyhow::Result<(Element, Vec<String>)> {
     let own = el.to_table()?;
     let mut merged = own.clone();
