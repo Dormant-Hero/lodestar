@@ -1,0 +1,251 @@
+# Test fixture: a desktop theme that uses every part of the desktop format: every part and every
+# kind of element a part takes, each of Lodestar's slots once, boxes repeated over the game's
+# genres and links, states on hover, press, active and the game's data, tabs and an expander on
+# the page's variables, a scroll box with a bar pinned under it, every action the desktop runs,
+# a tooltip and sizes from the desktop's settings (theme::render::boxes::tests::fixture). Its
+# controller screens are the least the Check page asks for.
+[theme]
+name = "Desk views"
+format = 3
+
+[[collections.elements]]
+type = "carousel"
+id = "collections"
+
+[[games.elements]]
+type = "grid"
+id = "games"
+
+[[desktop.views.backdrop.elements]]
+type = "image"
+id = "art"
+path = "{art.hero}"
+opacity = 0.4
+
+[[desktop.views.backdrop.elements]]
+type = "rect"
+id = "shade"
+color = "#00000080"
+visible_if = "{ui.background_image}"
+
+[[desktop.views.topbar.elements]]
+type = "box"
+id = "bar"
+layout = "stack"
+direction = "horizontal"
+gap = 8
+padding = [8, 4, 8, 4]
+background = "#202020"
+children = [
+    { type = "slot", id = "menu", slot = "menu", width = 32 },
+    { type = "slot", id = "search", slot = "search", width = 200 },
+    { type = "slot", id = "main-items", slot = "main_items", width = "auto" },
+    { type = "slot", id = "filters", slot = "filters_toggle", width = 32 },
+    { type = "slot", id = "progress", slot = "progress", width = 120 },
+    { type = "slot", id = "zoom", slot = "zoom", width = 120 },
+    { type = "datetime", id = "clock", value = "now", clock = true, format = "%H:%M" },
+    { type = "rect", id = "random", width = 24, height = 24, color = "#606060", action = "random", tooltip = "Pick a game for me" },
+]
+
+[[desktop.views.strip.elements]]
+type = "slot"
+id = "strip"
+slot = "strip_items"
+
+[[desktop.views.tile.elements]]
+type = "box"
+id = "tile"
+layout = "dock"
+corner_radius = 6
+background = "#303030"
+action = ["select", "play"]
+states = [
+    { when = "{item.hovered}", set = { background = "#404040" } },
+    { when = "{item.selected}", set = { border_color = "#ffffff", border_width = 2 } },
+    { when = "{game.favorite}", set = { shadow = { color = "#ffcc0080", blur = 8 } } },
+]
+children = [
+    { type = "text", id = "name", text = "{game.name}", dock = "bottom", visible_if = "{ui.show_names}" },
+    { type = "slot", id = "cover", slot = "cover", width = "{ui.cover_width}", height = "{ui.cover_height}" },
+    { type = "slot", id = "badges", slot = "badges", dock = "top", height = 20 },
+]
+
+[[desktop.views.row.elements]]
+type = "box"
+id = "row"
+layout = "stack"
+direction = "horizontal"
+gap = 6
+background = "#202020"
+states = [{ when = "{item.alt}", set = { background = "#262626" } }]
+children = [
+    { type = "image", id = "icon", path = "{art.icon}", width = 24, height = 24 },
+    { type = "text", id = "name", text = "{game.name}", width = "*" },
+    { type = "rating", id = "score", value = "{game.score}", height = 12 },
+    { type = "rect", id = "star", width = 12, height = 12, color = "#ffcc00", visible_if = "{game.favorite}", action = "favorite" },
+]
+
+[[desktop.views.group.elements]]
+type = "text"
+id = "header"
+text = "{section.name}"
+style = { font_size = 18.0 }
+
+[desktop.views.page]
+vars = { tab = 1, more = false }
+
+[[desktop.views.page.elements]]
+type = "box"
+id = "page"
+layout = "dock"
+
+[[desktop.views.page.elements.children]]
+type = "box"
+id = "actions"
+dock = "bottom"
+layout = "stack"
+direction = "horizontal"
+gap = 8
+padding = [8, 8, 8, 8]
+background = "#181818"
+children = [
+    { type = "slot", id = "play", slot = "play", width = "auto", height = "auto" },
+    { type = "slot", id = "more", slot = "more", width = 32 },
+    { type = "slot", id = "edit", slot = "edit", width = 32 },
+    { type = "slot", id = "favorite", slot = "favorite", width = 32 },
+    { type = "rect", id = "folder", width = 24, height = 24, color = "#505050", action = "install_folder" },
+    { type = "rect", id = "edit-too", width = 24, height = 24, color = "#505050", action = "edit" },
+    { type = "rect", id = "more-too", width = 24, height = 24, color = "#505050", action = "more" },
+]
+
+[[desktop.views.page.elements.children]]
+type = "box"
+id = "tabs"
+dock = "top"
+layout = "stack"
+direction = "horizontal"
+gap = 4
+children = [
+    { type = "text", id = "tab-about", text = "About", action = "set:var.tab=1", active_if = "{var.tab} == 1", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }, { when = "{self.hovered}", set = { style = { letter_spacing = 1.0 } } }] },
+    { type = "text", id = "tab-progress", text = "Progress", action = "set:var.tab=2", active_if = "{var.tab} == 2", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }, { when = "{self.pressed}", set = { opacity = 0.6 } }] },
+    { type = "text", id = "tab-extras", text = "Extras", action = "set:var.tab=3", active_if = "{var.tab} == 3", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }] },
+]
+
+[[desktop.views.page.elements.children]]
+type = "scroll"
+id = "body"
+dock = "fill"
+gap = 8
+padding = [12, 12, 12, 12]
+
+[[desktop.views.page.elements.children.children]]
+type = "box"
+id = "about"
+visible_if = "{var.tab} == 1"
+layout = "stack"
+gap = 6
+children = [
+    { type = "text", id = "title", text = "{game.name}", style = { font_size = 28.0 } },
+    { type = "slot", id = "notices", slot = "notices", height = 24 },
+    { type = "slot", id = "description", slot = "description", height = "auto" },
+    { type = "slot", id = "features", slot = "features", height = 24 },
+    { type = "text", id = "notes", text = "{game.notes}" },
+    { type = "text", id = "more-header", text = "More details", action = "toggle:var.more" },
+    { type = "text", id = "more-body", text = "{game.series} {game.version} {game.region}", visible_if = "{var.more}" },
+]
+
+[[desktop.views.page.elements.children.children]]
+type = "box"
+id = "genres"
+visible_if = "{var.tab} == 1"
+layout = "wrap"
+direction = "horizontal"
+gap = 4
+repeat = "{game.genres}"
+children = [
+    { type = "text", id = "genre", text = "{each}", action = "filter:genre:{each}", tooltip = "Show {each} games" },
+]
+
+[[desktop.views.page.elements.children.children]]
+type = "box"
+id = "links"
+visible_if = "{var.tab} == 1"
+layout = "stack"
+gap = 2
+repeat = "{game.links}"
+children = [
+    { type = "text", id = "link", text = "{each.name}", action = "link:{each.url}" },
+]
+
+[[desktop.views.page.elements.children.children]]
+type = "box"
+id = "facts"
+visible_if = "{var.tab} == 1"
+layout = "grid"
+row_sizes = ["auto", "auto", "auto"]
+column_sizes = [120, "*"]
+children = [
+    { type = "text", id = "developer-label", text = "Developer", cell = [0, 0] },
+    { type = "text", id = "developer", text = "{game.developer}", cell = [0, 1], action = "filter:developer" },
+    { type = "text", id = "platform-label", text = "Platform", cell = [1, 0] },
+    { type = "text", id = "platform", text = "{game.platform}", cell = [1, 1], action = "filter:platform" },
+    { type = "text", id = "year-label", text = "Released", cell = [2, 0] },
+    { type = "datetime", id = "released", value = "{game.releasedate}", format = "%Y", cell = [2, 1], action = "filter:year" },
+]
+
+[[desktop.views.page.elements.children.children]]
+type = "box"
+id = "progress"
+visible_if = "{var.tab} == 2"
+layout = "stack"
+gap = 6
+children = [
+    { type = "slot", id = "achievements", slot = "achievements", height = 60 },
+    { type = "slot", id = "completion", slot = "completion", width = "auto" },
+    { type = "text", id = "playtime", text = "{game.playtime}", action = "filter:playtime" },
+    { type = "badges", id = "badges" },
+]
+
+[[desktop.views.page.elements.children.children]]
+type = "box"
+id = "extras"
+visible_if = "{var.tab} == 3"
+layout = "stack"
+gap = 6
+children = [
+    { type = "slot", id = "extras", slot = "extras", height = 80 },
+    { type = "text", id = "tags", text = "{game.tags}", action = "filter:tag" },
+    { type = "text", id = "source", text = "{game.source}", action = "filter:source" },
+    { type = "text", id = "publisher", text = "{game.publisher}", action = "filter:publisher" },
+    { type = "text", id = "completion-status", text = "{game.completion}", action = "filter:completion" },
+    { type = "text", id = "score", text = "{game.score}", action = "filter:score" },
+    { type = "text", id = "size", text = "{game.size}", action = "filter:size" },
+    { type = "text", id = "feature", text = "{game.controller}", action = "filter:feature" },
+    { type = "text", id = "time-to-beat", text = "Time to beat", action = "filter:timetobeat" },
+    { type = "text", id = "wiki", text = "Lodestar's home page", action = "link:https://example.com/lodestar" },
+]
+
+[[desktop.views.panel.elements]]
+type = "box"
+id = "panel"
+layout = "grid"
+row_sizes = ["auto", "*", "auto"]
+padding = [8, 8, 8, 8]
+children = [
+    { type = "text", id = "title", text = "{game.name}", cell = [0, 0] },
+    { type = "image", id = "cover", path = ["{art.cover}", "{art.icon}"], cell = [1, 0], fit = "contain" },
+    { type = "box", id = "go", cell = [2, 0], layout = "stack", direction = "horizontal", gap = 4, children = [
+        { type = "rect", id = "library", width = 20, height = 20, color = "#404040", action = "open:library" },
+        { type = "rect", id = "stats", width = 20, height = 20, color = "#404040", action = "open:stats" },
+        { type = "rect", id = "addons", width = 20, height = 20, color = "#404040", action = "open:addons" },
+        { type = "rect", id = "settings", width = 20, height = 20, color = "#404040", action = "open:settings" },
+        { type = "rect", id = "grid", width = 20, height = 20, color = "#404040", action = "view:grid" },
+        { type = "rect", id = "list", width = 20, height = 20, color = "#404040", action = "view:list" },
+        { type = "rect", id = "details", width = 20, height = 20, color = "#404040", action = "view:details" },
+        { type = "rect", id = "menu", width = 20, height = 20, color = "#404040", action = "menu" },
+        { type = "rect", id = "search", width = 20, height = 20, color = "#404040", action = "search" },
+        { type = "rect", id = "filters", width = 20, height = 20, color = "#404040", action = "filters" },
+        { type = "rect", id = "play", width = 20, height = 20, color = "#404040", action = "play" },
+        { type = "rect", id = "filter-own", width = 20, height = 20, color = "#404040", action = "filter:genre" },
+    ] },
+]

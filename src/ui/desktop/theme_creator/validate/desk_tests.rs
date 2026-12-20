@@ -139,3 +139,11 @@ fn a_variable_the_part_doesnt_list_is_a_warning_and_still_works() {
     found.dedup();
     assert_eq!(found, want, "one line per name for each element");
 }
+
+#[test]
+fn the_desktop_fixture_has_no_lines() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/themes/desk-views/theme.toml");
+    let file = ThemeFile::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let lines: Vec<String> = check(&file, None).into_iter().map(|f| f.text).collect();
+    assert_eq!(lines, Vec::<String>::new());
+}
