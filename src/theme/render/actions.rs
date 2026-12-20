@@ -127,6 +127,17 @@ pub(crate) enum Problem {
     LinkOutsideLinks,
 }
 
+/// An element's actions, clicked: written for the element, for the host to run.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Acted {
+    pub acts: Vec<Act>,
+    /// The tile's, list row's or group header's item the part was drawn for.
+    pub item: Option<u64>,
+    /// The element's id, and the item of the repeated box it is in, from 0.
+    pub id: String,
+    pub copy: Option<usize>,
+}
+
 /// What an action is read against.
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
@@ -235,4 +246,18 @@ pub(crate) fn web(url: &str) -> Option<&str> {
         && url.len() <= LINK_CHARS
         && !url.chars().any(|c| c.is_whitespace() || c.is_control());
     ok.then_some(url)
+}
+
+impl Act {
+    /// The action with its texts written for the element clicked (`write` writes a template
+    /// with the element's bindings). A link's address is checked again: it may have come from
+    /// a store.
+    pub(crate) fn bound(&self, write: &mut dyn FnMut(&str) -> String) -> Option<Act> {
+        Some(match self {
+            Act::Filter(field, Some(v)) => Act::Filter(*field, Some(write(v)).filter(|v| !v.is_empty())),
+            Act::Link(url) => Act::Link(web(&write(url))?.to_string()),
+            Act::Set(name, v) => Act::Set(name.clone(), write(v)),
+            act => act.clone(),
+        })
+    }
 }

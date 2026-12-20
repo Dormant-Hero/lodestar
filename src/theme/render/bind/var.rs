@@ -36,6 +36,41 @@ fn write_value(v: &VarValue, out: &mut String) {
     }
 }
 
+/// `set:var.<name>=<value>`: the value read as the variable's kind (a value that isn't one
+/// changes nothing); a variable the view doesn't declare takes whatever kind the value reads as.
+pub(crate) fn set(vars: &mut Vars, name: &str, value: &str) {
+    let value = value.trim();
+    let new = match vars.get(name) {
+        Some(VarValue::Bool(_)) => value.parse().ok().map(VarValue::Bool),
+        Some(VarValue::Integer(_)) => value.parse().ok().map(VarValue::Integer),
+        Some(VarValue::Float(_)) => value.parse().ok().filter(|x: &f64| x.is_finite()).map(VarValue::Float),
+        Some(VarValue::Text(_)) => Some(VarValue::Text(value.to_string())),
+        Some(VarValue::Other(_)) => None,
+        None => Some(read(value)),
+    };
+    if let Some(v) = new {
+        vars.insert(name.to_string(), v);
+    }
+}
+
+/// `toggle:var.<name>`: true becomes false and anything else true.
+pub(crate) fn toggle(vars: &mut Vars, name: &str) {
+    let on = matches!(vars.get(name), Some(VarValue::Bool(true)));
+    vars.insert(name.to_string(), VarValue::Bool(!on));
+}
+
+fn read(value: &str) -> VarValue {
+    if let Ok(b) = value.parse() {
+        VarValue::Bool(b)
+    } else if let Ok(i) = value.parse() {
+        VarValue::Integer(i)
+    } else if let Some(x) = value.parse().ok().filter(|x: &f64| x.is_finite()) {
+        VarValue::Float(x)
+    } else {
+        VarValue::Text(value.to_string())
+    }
+}
+
 impl<'a> Binder<'a> {
     /// This binder for a part whose variables are `vars`.
     pub(crate) fn with_vars<'c>(&self, vars: &'c Vars) -> Binder<'c>

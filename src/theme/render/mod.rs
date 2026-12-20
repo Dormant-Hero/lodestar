@@ -76,6 +76,11 @@ pub struct Output {
     /// Desktop parts: where Lodestar draws its own controls, in paint order (the slot's name,
     /// its rect and what it is cut to).
     pub slots: Vec<(String, Rect, Rect)>,
+    /// Desktop parts: the elements clicked this frame, their actions for the host to run (the
+    /// renderer runs the ones that set the part's variables itself).
+    pub acted: Vec<actions::Acted>,
+    /// Desktop parts: where an element can be clicked, in paint order.
+    pub action_rects: Vec<Rect>,
 }
 
 /// A view ready to draw: overrides merged, elements in draw order.
@@ -681,7 +686,7 @@ impl Renderer {
             f.painter.rect_filled(screen, 0.0, bg.average().to_egui());
         }
         if let Some(desk) = scene.extra.desk {
-            self.draw_part(&mut f, &prepared.view, desk, screen);
+            self.draw_part(&mut f, ui, &prepared.view, desk, screen);
         } else {
             let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
             for &i in &prepared.order {

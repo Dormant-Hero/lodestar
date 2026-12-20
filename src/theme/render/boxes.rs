@@ -6,7 +6,8 @@
 //! unless it sets a `width`, a `height` or an alignment (`pos` and `size` count only in a canvas
 //! box).
 
-use super::bind::EachItem;
+use super::actions::{self, Act};
+use super::bind::{EachItem, Vars};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -20,14 +21,19 @@ pub(super) struct Piece {
     pub alpha: f32,
     /// The item of the innermost repeated box it is in (`{each}`).
     pub each: Option<Arc<EachItem>>,
+    /// What clicking it does: its `action`, read when the part is laid out. None when it has
+    /// none or one the desktop can't run.
+    pub acts: Option<Box<[Act]>>,
+    /// Its state key.
+    pub key: usize,
     pub what: What,
 }
 
 pub(super) enum What {
-    /// A leaf's placed copy (`points::place`) and its state key.
-    Leaf { key: usize, el: Box<Element> },
+    /// A leaf's placed copy (`points::place`).
+    Leaf { el: Box<Element> },
     /// A box's own look. The pieces after it, up to `end`, are inside it.
-    Box { common: Box<Common>, look: Look, end: usize },
+    Box { common: Box<Common>, look: Box<Look>, end: usize },
 }
 
 /// What a box draws behind its children.
@@ -108,16 +114,35 @@ fn part_key(part: DeskPart) -> usize {
 
 impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
-    pub(super) fn draw_part(&mut self, f: &mut Frame, view: &View, desk: DeskScene, rect: Rect) {
+    pub(super) fn draw_part(&mut self, f: &mut Frame, ui: &mut egui::Ui, view: &View, desk: DeskScene, rect: Rect) {
         // The part's variables, as its actions left them since its theme was shown; taken out
         // while it draws, so its bindings can read them.
-        let vars = self.vars.remove(&desk.part).unwrap_or_else(|| view.vars.clone());
+        let mut vars = self.vars.remove(&desk.part).unwrap_or_else(|| view.vars.clone());
+        let from = f.out.acted.len();
         let base = f.base.with_vars(&vars);
-        f.with_base(base, |f| self.draw_part_with(f, view, desk, rect));
+        f.with_base(base, |f| self.draw_part_with(f, ui, view, desk, rect));
+        // The actions that set the part's variables run here, the next frame showing what they
+        // changed; the host runs the rest.
+        let mut set = false;
+        for acted in &mut f.out.acted[from..] {
+            acted.acts.retain(|act| {
+                match act {
+                    Act::Set(name, value) => super::bind::set_var(&mut vars, name, value),
+                    Act::Toggle(name) => super::bind::toggle_var(&mut vars, name),
+                    _ => return true,
+                }
+                set = true;
+                false
+            });
+        }
+        if set {
+            f.out.acted.retain(|a| !a.acts.is_empty());
+            ui.ctx().request_repaint();
+        }
         self.vars.insert(desk.part, vars);
     }
 
-    fn draw_part_with(&mut self, f: &mut Frame, view: &View, desk: DeskScene, rect: Rect) {
+    fn draw_part_with(&mut self, f: &mut Frame, ui: &mut egui::Ui, view: &View, desk: DeskScene, rect: Rect) {
         let part = desk.part;
         #[cfg(test)]
         tests::drawn_with(self.opts);
@@ -132,19 +157,23 @@ impl Renderer {
         let at = rect.min.to_vec2();
         let mut steps = std::mem::take(&mut self.steps);
         self.plan(f, &pieces, at, &mut steps);
+        let mut hits = plan::Hits::new(ui, f.scene.interactive, desk.item);
         for step in &steps {
             match step {
-                Step::Paint(range) => self.paint_range(f, &mut pieces[range.clone()], at, desk.item),
+                Step::Paint(range) => self.paint_range(f, &mut hits, &mut pieces[range.clone()], at, desk.item),
                 Step::Slot { piece, rect, clip } => {
                     if let What::Leaf { el, .. } = &pieces[*piece].what
                         && let Element::Slot { slot, .. } = &**el
                     {
                         f.out.slots.push((slot.clone(), *rect, *clip));
                     }
+                    hits.over_slots = true;
                 }
             }
         }
         self.steps = steps;
+        f.out.action_rects.append(&mut hits.rects);
+        f.out.acted.append(&mut hits.acted);
         // Most recently used last.
         self.arranged.push((key, self.frame_nr, pieces));
     }
@@ -261,7 +290,7 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        pieces(&root, None, 1.0, None, 0.5 / f.ppp, &mut out);
+        pieces(&root, None, 1.0, None, &view.vars, 0.5 / f.ppp, &mut out);
         out
     }
 
@@ -568,6 +597,7 @@ fn pieces(
     clip: Option<engine::Rect>,
     alpha: f32,
     each: Option<&Arc<EachItem>>,
+    vars: &Vars,
     least: f32,
     out: &mut Vec<Piece>,
 ) {
@@ -575,13 +605,19 @@ fn pieces(
         return;
     }
     let each = n.data.each.as_ref().or(each);
+    let acts = |c: &Common| {
+        // An item with an address is one of the game's links.
+        let in_links = each.is_some_and(|e| e.fields.iter().any(|(k, _)| *k == "url"));
+        let acts = actions::parse(c.action.as_deref()?, actions::Context { vars, in_links }).ok()?;
+        (!acts.is_empty()).then(|| acts.into_boxed_slice())
+    };
     let children = |clip, alpha, out: &mut Vec<Piece>| {
         let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
         let mut kids: Vec<&BoxNode> = n.children.iter().collect();
         kids.sort_by_key(|k| k.data.index);
         kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
         for k in kids {
-            pieces(k, clip, alpha, each, least, out);
+            pieces(k, clip, alpha, each, vars, least, out);
         }
     };
     match n.data.el {
@@ -593,8 +629,9 @@ fn pieces(
             // here, by the same viewboxes.
             let mut common = common.clone();
             points::common_lengths(&mut common, n.scale);
-            let what = What::Box { common: Box::new(common), look: look(keys, n.scale), end: 0 };
-            out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), what });
+            let acts = acts(&common);
+            let what = What::Box { common: Box::new(common), look: Box::new(look(keys, n.scale)), end: 0 };
+            out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), acts, key: n.data.key, what });
             // A scroll box always cuts its content to its rect.
             let cuts = keys.clip || matches!(n.data.el, Some(Element::Scroll { .. }));
             let inner = if cuts { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
@@ -608,8 +645,9 @@ fn pieces(
             let r = n.rect;
             if r.w >= least && r.h >= least {
                 let el = points::place(el, [r.w, r.h], n.scale);
-                let what = What::Leaf { key: n.data.key, el: Box::new(el) };
-                out.push(Piece { rect: r, clip, alpha, each: each.cloned(), what });
+                let acts = acts(el.common());
+                let what = What::Leaf { el: Box::new(el) };
+                out.push(Piece { rect: r, clip, alpha, each: each.cloned(), acts, key: n.data.key, what });
             }
         }
     }

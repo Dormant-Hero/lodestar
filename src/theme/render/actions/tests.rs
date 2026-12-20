@@ -126,3 +126,20 @@ fn a_list_runs_in_order_and_one_bad_entry_costs_the_whole_action() {
     assert_eq!(list(&["select", "details"]), Err(Problem::ControllerOnly("details".into())));
     assert_eq!(list(&[]), Ok(vec![]));
 }
+
+#[test]
+fn bindings_are_written_when_clicked_and_a_link_is_checked_again() {
+    let mut write = |t: &str| t.replace("{each}", "Puzzle").replace("{each.url}", "javascript:alert(1)");
+    assert_eq!(
+        act("filter:genre:{each}").bound(&mut write),
+        Some(Act::Filter(FilterField::Genre, Some("Puzzle".into())))
+    );
+    assert_eq!(act("set:var.tab={each}").bound(&mut write), Some(Act::Set("tab".into(), "Puzzle".into())));
+    assert_eq!(act("play").bound(&mut write), Some(Act::Play));
+    let link = read("link:{each.url}", true).unwrap().remove(0);
+    assert_eq!(link.bound(&mut write), None, "a stored address that isn't a web one opens nothing");
+    let mut good = |_: &str| "https://store.example/game".to_string();
+    assert_eq!(link.bound(&mut good), Some(Act::Link("https://store.example/game".into())));
+    let mut blank = |_: &str| String::new();
+    assert_eq!(act("filter:genre:{each}").bound(&mut blank), Some(Act::Filter(FilterField::Genre, None)));
+}

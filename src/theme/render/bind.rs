@@ -17,7 +17,7 @@ pub use dates::{format_date, local_time};
 pub(crate) use each::EachItem;
 pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
-pub(crate) use var::Vars;
+pub(crate) use var::{Vars, set as set_var, toggle as toggle_var};
 
 use super::expr;
 use crate::library::Collection;

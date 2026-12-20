@@ -90,6 +90,9 @@ pub(super) fn collapsed(id: &str) -> bool {
     ARRANGED.with(|a| a.borrow().iter().find(|(i, ..)| i == id).map(|(.., c)| *c)).unwrap_or_else(|| panic!("{id}"))
 }
 
+/// What a test's host draws after the part, given what the part said.
+pub(crate) type Host = Box<dyn FnMut(&mut egui::Ui, &Output)>;
+
 /// A theme with desktop parts, drawn headless one frame at a time.
 pub(crate) struct Harness {
     pub theme: Theme,
@@ -109,6 +112,12 @@ pub(crate) struct Harness {
     pub time: f64,
     /// What the renderer said of the last frame.
     pub last_output: Output,
+    /// The pointer and keyboard events of the next frame.
+    pub events: Vec<egui::Event>,
+    /// Whether the part takes clicks (`Scene::interactive`).
+    pub interactive: bool,
+    /// What the host draws after the part, each frame.
+    pub host: Option<Host>,
     _dir: tempfile::TempDir,
 }
 
@@ -154,6 +163,9 @@ impl Harness {
             game,
             time: 0.0,
             last_output: Output::default(),
+            events: vec![],
+            interactive: true,
+            host: None,
             _dir: dir,
         }
     }
@@ -176,6 +188,7 @@ impl Harness {
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         self.time += 1.0 / 60.0;
@@ -191,7 +204,7 @@ impl Harness {
             hints: &[],
             prompts: Default::default(),
             opacity: 1.0,
-            interactive: false,
+            interactive: self.interactive,
             extra: SceneExtra {
                 desk: desk.map(|part| DeskScene { item: self.item, ui: self.ui, ..DeskScene::new(part) }),
                 ..Default::default()
@@ -200,9 +213,13 @@ impl Harness {
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let corner = self.corner;
         let mut said = Output::default();
+        let host = &mut self.host;
         let mut out = self.ctx.run_ui(input, |ui| {
             let screen = ui.max_rect().translate(corner);
             said = r.draw(ui, screen, theme, prepared, fonts, images, &scene);
+            if let Some(host) = host {
+                host(ui, &said);
+            }
         });
         self.last_output = said;
         out.textures_delta.clear();
@@ -297,6 +314,25 @@ impl Harness {
             }
         });
         out.textures_delta.clear();
+    }
+
+    /// Move the pointer to `at`, press and let go there, a frame each, and return what the part
+    /// said of the last one (egui finds what is under the pointer from the frame before).
+    pub fn click(&mut self, size: Vec2, at: Pos2) -> Output {
+        self.draw(size);
+        self.events.push(egui::Event::PointerMoved(at));
+        self.draw(size);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.events.push(button(true));
+        self.draw(size);
+        self.events.push(button(false));
+        self.draw(size);
+        self.last_output.clone()
     }
 
     /// Run `f` with a frame of the page drawn at `ppp` points to a pixel, as `draw` makes one.
@@ -2287,6 +2323,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
     assert_eq!(first_mesh[0], first_mesh[1], "the page's mesh was kept, not made again");
 }
 
+mod actions;
 mod each;
 mod tiles;
 mod ui;

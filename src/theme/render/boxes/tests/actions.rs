@@ -1,0 +1,153 @@
+//! Clicking a desktop part's elements: egui finds what is under the pointer, so a popup above
+//! the part blocks it and Lodestar's own controls take the clicks the theme leaves them.
+
+use super::*;
+use crate::theme::VarValue;
+use crate::theme::render::actions::{Act, Acted, FilterField};
+use std::cell::Cell;
+use std::rc::Rc;
+
+const SIZE: Vec2 = vec2(400.0, 300.0);
+
+/// Three chips side by side, one per genre, each filtering by its own.
+fn chips() -> Harness {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\ndirection = \"horizontal\"\nhalign = \"left\"\nvalign = \"top\"\n\
+         repeat = \"{{game.genres}}\"\n{}",
+        child("chip", "width = 50\nheight = 20\naction = \"filter:genre:{each}\"")
+    );
+    let mut h = Harness::new(&src);
+    h.game.meta.genres = vec!["Puzzle".into(), "Platformer".into(), "Indie".into()];
+    h
+}
+
+fn centre(r: engine::Rect) -> Pos2 {
+    pos2(r.x + r.w / 2.0, r.y + r.h / 2.0)
+}
+
+#[test]
+fn each_repeated_copy_takes_its_own_click() {
+    let mut h = chips();
+    h.draw(SIZE);
+    assert_eq!(
+        h.last_output.action_rects,
+        [r(0.0, 0.0, 50.0, 20.0), r(50.0, 0.0, 50.0, 20.0), r(100.0, 0.0, 50.0, 20.0)]
+    );
+    let out = h.click(SIZE, centre(all_of("chip")[1]));
+    let filter = Act::Filter(FilterField::Genre, Some("Platformer".into()));
+    assert_eq!(out.acted, [Acted { acts: vec![filter], item: None, id: "chip".into(), copy: Some(1) }]);
+    h.draw(SIZE);
+    assert!(h.last_output.acted.is_empty(), "a click reports once");
+}
+
+#[test]
+fn a_part_that_takes_no_clicks_reports_none() {
+    let mut h = chips();
+    h.interactive = false;
+    h.draw(SIZE);
+    let out = h.click(SIZE, centre(all_of("chip")[0]));
+    assert!(out.acted.is_empty() && out.action_rects.is_empty());
+}
+
+#[test]
+fn a_popup_over_an_element_blocks_its_click_and_its_pointer() {
+    let mut h = chips();
+    h.draw(SIZE);
+    let at = centre(all_of("chip")[0]);
+    let hover = |h: &mut Harness| {
+        h.events.push(egui::Event::PointerMoved(at));
+        h.draw(SIZE).platform_output.cursor_icon
+    };
+    assert_eq!(hover(&mut h), egui::CursorIcon::PointingHand);
+    h.host = Some(Box::new(|ui, _| {
+        egui::Area::new(egui::Id::unique("popup")).order(egui::Order::Foreground).fixed_pos(pos2(0.0, 0.0)).show(
+            ui.ctx(),
+            |ui| {
+                ui.allocate_exact_size(vec2(120.0, 60.0), egui::Sense::click());
+            },
+        );
+    }));
+    // An area shows from its second frame.
+    h.draw(SIZE);
+    h.draw(SIZE);
+    assert_eq!(hover(&mut h), egui::CursorIcon::Default);
+    assert!(h.click(SIZE, at).acted.is_empty());
+}
+
+/// A part with Lodestar's Play button in it and a rect painted over the button, with `keys`.
+fn over_play(keys: &str) -> (Harness, Rc<Cell<usize>>) {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"overlay\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"under\"\naction = \"menu\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"slot\"\nslot = \"play\"\nwidth = 120\nheight = 40\n\
+         [[desktop.views.page.elements.children]]\ntype = \"rect\"\nid = \"over\"\nwidth = 120\nheight = 40\n\
+         color = \"#ffffff40\"\n{keys}\n"
+    );
+    let mut h = Harness::new(&src);
+    let played = Rc::new(Cell::new(0));
+    let count = played.clone();
+    // The host draws its button where the part says, after the part.
+    h.host = Some(Box::new(move |ui, said| {
+        for (name, rect, _) in &said.slots {
+            if name == "play" && ui.interact(*rect, egui::Id::unique("play"), egui::Sense::click()).clicked() {
+                count.set(count.get() + 1);
+            }
+        }
+    }));
+    (h, played)
+}
+
+#[test]
+fn a_click_on_decoration_over_a_control_reaches_the_control() {
+    let (mut h, played) = over_play("");
+    let out = h.click(SIZE, pos2(200.0, 150.0));
+    assert_eq!(played.get(), 1);
+    assert!(out.acted.is_empty(), "neither the decoration nor the rect under the button: {:?}", out.acted);
+    // Beside the button, the rect under it takes the click.
+    let out = h.click(SIZE, pos2(20.0, 20.0));
+    assert_eq!(out.acted.iter().map(|a| a.acts.clone()).collect::<Vec<_>>(), [vec![Act::Menu]]);
+    assert_eq!(played.get(), 1);
+}
+
+#[test]
+fn an_element_with_an_action_over_a_control_takes_its_click() {
+    let (mut h, played) = over_play("action = \"more\"");
+    let out = h.click(SIZE, pos2(200.0, 150.0));
+    assert_eq!(
+        out.acted.iter().map(|a| (a.id.as_str(), a.acts.clone())).collect::<Vec<_>>(),
+        [("over", vec![Act::More])]
+    );
+    assert_eq!(played.get(), 0);
+}
+
+#[test]
+fn set_and_toggle_change_the_parts_variables_themselves() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ tab = 0, more = false }}\n\
+         {PAGE}type = \"box\"\nlayout = \"stack\"\nhalign = \"left\"\nvalign = \"top\"\n{}{}{}",
+        child("tab", "width = 50\nheight = 20\naction = [\"set:var.tab=2\", \"search\"]"),
+        child("more", "width = 50\nheight = 20\naction = \"toggle:var.more\""),
+        "[[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{var.tab}|{var.more}\"\n",
+    );
+    let mut h = Harness::new(&src);
+    let out = h.click(SIZE, pos2(25.0, 10.0));
+    assert_eq!(
+        out.acted.iter().map(|a| a.acts.clone()).collect::<Vec<_>>(),
+        [vec![Act::Search]],
+        "the host runs the rest"
+    );
+    assert_eq!(h.r.vars[&DeskPart::Page]["tab"], VarValue::Integer(2));
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["2|"]);
+    assert!(h.click(SIZE, pos2(25.0, 30.0)).acted.is_empty());
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["2|true"]);
+    h.click(SIZE, pos2(25.0, 30.0));
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["2|"]);
+}
+
+#[test]
+fn an_action_the_desktop_cant_run_leaves_the_element_unclickable() {
+    let src = format!("{PAGE}type = \"rect\"\naction = \"next_collection\"\n");
+    let mut h = Harness::new(&src);
+    let out = h.click(SIZE, pos2(20.0, 20.0));
+    assert!(out.acted.is_empty() && out.action_rects.is_empty());
+}
