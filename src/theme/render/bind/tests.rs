@@ -403,11 +403,11 @@ fn only_one_whole_stored_binding_is_a_stored_path() {
 #[test]
 fn ui_values_follow_the_desktop_settings_and_are_empty_elsewhere() {
     let ui = super::super::DeskUi { show_names: true, background_image: true, cover_width: 180.0, cover_height: 270.0 };
-    let b = Binder { desk: Some(DeskValues { ui }), ..Default::default() };
+    let b = Binder { desk: Some(DeskValues { ui, each: None }), ..Default::default() };
     let all = "{ui.show_names}|{ui.background_image}|{ui.cover_width}|{ui.cover_height}";
     assert_eq!(b.resolve(all, false), "true|true|180|270");
     let ui = super::super::DeskUi { cover_width: 170.5, ..Default::default() };
-    let b = Binder { desk: Some(DeskValues { ui }), ..Default::default() };
+    let b = Binder { desk: Some(DeskValues { ui, each: None }), ..Default::default() };
     assert_eq!(b.resolve(all, false), "||170.5|0");
     assert_eq!(Binder::default().resolve(all, false), "|||", "nothing outside the desktop's parts");
 }

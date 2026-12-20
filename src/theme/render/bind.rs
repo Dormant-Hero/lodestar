@@ -3,6 +3,7 @@
 mod art;
 mod collection;
 mod dates;
+mod each;
 mod game;
 mod item;
 mod list;
@@ -12,6 +13,7 @@ mod theme;
 mod ui;
 
 pub use dates::{format_date, local_time};
+pub(crate) use each::EachItem;
 pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
 
@@ -34,6 +36,11 @@ pub(crate) enum Form {
 type Write = fn(&Binder, &str, Form, &mut String);
 /// Calls the function with each item of a value that is a list (genres, tags).
 type Items = fn(&Binder, &str, &mut dyn FnMut(&str));
+/// Calls the function with each item of a list of records (the game's links): its text and its
+/// named fields.
+type Records = fn(&Binder, &str, &mut OnRecord);
+/// Called with an item of a list of records: its text and its named fields.
+pub(crate) type OnRecord<'f> = dyn FnMut(&str, &[(&'static str, &str)]) + 'f;
 type Namespace = fn(&str) -> Option<(Field, &str)>;
 
 /// What a binding key reads: found once by `field`, then called for every value written.
@@ -41,6 +48,7 @@ type Namespace = fn(&str) -> Option<(Field, &str)>;
 pub(crate) struct Field {
     write: Write,
     items: Option<Items>,
+    records: Option<Records>,
     /// The value is a path Lodestar stored (a game's art, a collection's pictures, console art),
     /// which may lie anywhere on the disk; a picture entry that is only this binding is used as
     /// stored, any other is a file of the theme's folder.
@@ -52,17 +60,22 @@ impl Field {
     pub(super) const NONE: Field = Field::new(|_, _, _, _| {});
 
     const fn new(write: Write) -> Field {
-        Field { write, items: None, stored: false }
+        Field { write, items: None, records: None, stored: false }
     }
 
     /// A value that is a list: written as text (`"Puzzle, FPS"`) and read item by item.
     const fn list(write: Write, items: Items) -> Field {
-        Field { write, items: Some(items), stored: false }
+        Field { write, items: Some(items), records: None, stored: false }
+    }
+
+    /// A list of records: `list`, its items also read with their fields.
+    const fn with_records(write: Write, items: Items, records: Records) -> Field {
+        Field { write, items: Some(items), records: Some(records), stored: false }
     }
 
     /// A path Lodestar stored (`stored`).
     const fn path(write: Write) -> Field {
-        Field { write, items: None, stored: true }
+        Field { write, items: None, records: None, stored: true }
     }
 
     pub(super) fn is_stored(self) -> bool {
@@ -85,6 +98,17 @@ impl Field {
         (self.items?)(b, arg, f);
         Some(())
     }
+
+    /// `items`, each with its fields (none for a list of texts).
+    pub(super) fn records(self, b: &Binder, arg: &str, f: &mut OnRecord) -> Option<()> {
+        match self.records {
+            Some(records) => {
+                records(b, arg, f);
+                Some(())
+            }
+            None => self.items(b, arg, &mut |x| f(x, &[])),
+        }
+    }
 }
 
 /// Each binding namespace lives in its own file; the first word of a key names it. A
@@ -94,6 +118,7 @@ impl Field {
 const NAMESPACES: &[(&str, Namespace)] = &[
     ("art", art::field),
     ("collection", collection::field),
+    ("each", each::field),
     ("game", game::field),
     ("item", item::field),
     ("list", list::field),
@@ -197,6 +222,10 @@ pub(crate) const KEYS: &[&str] = &[
     "art.sourceicon",
     "art.platformicon",
     "item.focused",
+    "each",
+    "each.index",
+    "each.name",
+    "each.url",
     "list.index",
     "list.count",
     "list.countlabel",
@@ -240,14 +269,16 @@ pub struct Binder<'a> {
     /// The theme's own pictures per collection (`Theme::own_art`) for `{collection.art.*}` /
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
     pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
-    /// Drawing a desktop part: what its own bindings read (`{ui.*}`).
-    pub desk: Option<DeskValues>,
+    /// Drawing a desktop part: what its own bindings read (`{ui.*}`, `{each}`).
+    pub desk: Option<DeskValues<'a>>,
 }
 
 /// What only a desktop part's bindings read.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct DeskValues {
+pub struct DeskValues<'a> {
     pub ui: super::DeskUi,
+    /// The item of the innermost repeated box being laid out or drawn.
+    pub each: Option<&'a EachItem>,
 }
 
 impl<'a> Binder<'a> {

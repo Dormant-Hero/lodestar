@@ -1,7 +1,7 @@
 //! A template: literal text and bindings, with each binding's field found once.
 
 use super::lex::{Piece, filters, key_and_filters, pieces};
-use crate::theme::render::bind::{Binder, Field, Form};
+use crate::theme::render::bind::{Binder, Field, Form, OnRecord};
 
 #[derive(Debug)]
 pub(crate) struct Template {
@@ -120,6 +120,14 @@ impl Template {
     pub(super) fn each_item(&self, b: &Binder, f: &mut dyn FnMut(&str)) -> Option<()> {
         match &*self.parts {
             [Part::Bind(x)] if x.index.is_none() => x.field.items(b, &x.arg, f),
+            _ => None,
+        }
+    }
+
+    /// `each_item`, each with its fields (`{game.links}`: a name and a url).
+    pub(crate) fn each_record(&self, b: &Binder, f: &mut OnRecord) -> Option<()> {
+        match &*self.parts {
+            [Part::Bind(x)] if x.index.is_none() => x.field.records(b, &x.arg, f),
             _ => None,
         }
     }

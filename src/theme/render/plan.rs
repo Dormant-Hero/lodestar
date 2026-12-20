@@ -30,7 +30,7 @@ impl Renderer {
         while i < pieces.len() {
             let p = &pieces[i];
             match &p.what {
-                What::Box { common, end, .. } if !f.base.visible(common) => {
+                What::Box { common, end, .. } if !f.binder_for(p).visible(common) => {
                     close(steps, start, i);
                     i = *end;
                     start = i;
@@ -38,7 +38,7 @@ impl Renderer {
                 }
                 What::Leaf { el, .. } if matches!(**el, Element::Slot { .. }) => {
                     close(steps, start, i);
-                    if f.base.visible(el.common()) {
+                    if f.binder_for(p).visible(el.common()) {
                         let clip =
                             p.clip.map_or(f.painter.clip_rect(), |c| f.painter.clip_rect().intersect(in_frame(c, at)));
                         steps.push(Step::Slot { piece: i, rect: in_frame(p.rect, at), clip });
@@ -66,13 +66,17 @@ impl Renderer {
             match &mut p.what {
                 What::Box { common, look, .. } => self.paint_box(&painter, in_frame(p.rect, at), common, look),
                 What::Leaf { key, el } => {
-                    if f.base.visible(el.common()) {
+                    let base = match &p.each {
+                        Some(each) => f.base.with_each(each),
+                        None => f.base,
+                    };
+                    if base.visible(el.common()) {
                         let (frame, pos) = points::frame(pos2(p.rect.x, p.rect.y) + at, points::unit(p.rect.h));
                         el.common_mut().pos = pos;
                         let screen = std::mem::replace(&mut f.screen, frame);
                         f.painter = painter;
                         let key = item.map_or(*key, |id| child_key(*key, id as usize));
-                        self.draw_element(f, key, el, false);
+                        f.with_base(base, |f| self.draw_element(f, key, el, false));
                         f.screen = screen;
                     }
                 }

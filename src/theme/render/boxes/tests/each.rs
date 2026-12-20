@@ -1,0 +1,78 @@
+//! A repeated box lays its children out once per item of a list value, each copy reading its
+//! own item.
+
+use super::*;
+
+/// A page with a box repeated over `repeat`, holding a text of `text` with id `t`.
+fn repeated(repeat: &str, text: &str) -> Harness {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\nvalign = \"top\"\nrepeat = \"{repeat}\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\nid = \"t\"\ntext = \"{text}\"\n"
+    );
+    Harness::new(&src)
+}
+
+#[test]
+fn three_genres_lay_out_three_copies_each_with_its_own_item() {
+    let mut h = repeated("{game.genres}", "{each.index}: {each}");
+    h.game.meta.genres = vec!["Puzzle".into(), "Platformer".into(), " ".into(), "Indie".into()];
+    let out = h.draw(vec2(400.0, 300.0));
+    assert_eq!(count_of("t"), 3, "a blank item lays nothing out");
+    assert_eq!(texts_drawn(&out), ["0: Puzzle", "1: Platformer", "2: Indie"]);
+    let ys: Vec<f32> = all_of("t").iter().map(|r| r.y).collect();
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "stacked: {ys:?}");
+}
+
+#[test]
+fn a_text_value_is_one_item_and_an_empty_one_none() {
+    let mut h = repeated("{game.developer}", "{each}");
+    assert!(texts_drawn(&h.draw(vec2(400.0, 300.0))).is_empty());
+    assert_eq!(count_of("t"), 0);
+    h.game.meta.developer = Some("Maddy Makes Games".into());
+    assert_eq!(texts_drawn(&h.draw(vec2(400.0, 300.0))), ["Maddy Makes Games"]);
+}
+
+#[test]
+fn a_link_gives_its_name_and_address() {
+    let mut h = repeated("{game.links}", "{each.name} at {each.url}");
+    h.game.meta.links = vec![
+        crate::model::GameLink { name: "Wiki".into(), url: "https://wiki.example/celeste".into() },
+        crate::model::GameLink { name: "Forum".into(), url: "https://forum.example/celeste".into() },
+    ];
+    let out = h.draw(vec2(600.0, 300.0));
+    assert_eq!(texts_drawn(&out), ["Wiki at https://wiki.example/celeste", "Forum at https://forum.example/celeste"]);
+}
+
+#[test]
+fn a_repeat_inside_a_repeat_reads_the_innermost_item() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\nvalign = \"top\"\nrepeat = \"{{game.genres}}\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nlayout = \"stack\"\nrepeat = \"{{game.tags}}\"\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"text\"\nid = \"t\"\ntext = \"{{each}}\"\n"
+    );
+    let mut h = Harness::new(&src);
+    h.game.meta.genres = vec!["Puzzle".into(), "Indie".into()];
+    h.game.tags = vec!["Done".into(), "Short".into()];
+    let out = h.draw(vec2(400.0, 300.0));
+    assert_eq!(texts_drawn(&out), ["Done", "Short", "Done", "Short"]);
+}
+
+#[test]
+fn six_hundred_items_lay_out_five_hundred_copies() {
+    let mut h = repeated("{game.tags}", "{each}");
+    h.game.tags = (0..600).map(|i| format!("t{i}")).collect();
+    h.draw(vec2(400.0, 300.0));
+    assert_eq!(count_of("t"), 500);
+}
+
+#[test]
+fn an_item_that_changes_lays_the_part_out_again_and_the_same_items_do_not() {
+    let mut h = repeated("{game.genres}", "{each}");
+    h.settle_fonts();
+    h.game.meta.genres = vec!["Puzzle".into(), "Indie".into()];
+    let size = vec2(400.0, 300.0);
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1);
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
+    h.game.meta.genres[1] = "Platformer".into();
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1, "as many items, one of them new");
+}

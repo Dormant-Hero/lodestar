@@ -342,8 +342,8 @@ pub static BOX_KEYS: &[Row] = &[
         "Repeat for",
         Group::Own,
         Widget::Binding,
-        "Lays its parts out once when this has something in it, or not at all; a list such as {game.tags} \
-         counts as one entry.",
+        "Lays its parts out once for each item of a list such as {game.genres}, at most 500 times; {each} \
+         inside is the item and {each.index} its place from 0. A text with something in it is one item.",
     )
     .ghost(Ghost::Absent("once")),
     Row::new("order", "Order", Group::Own, Widget::Text, "The id of the part to lay out first; the rest follow.")

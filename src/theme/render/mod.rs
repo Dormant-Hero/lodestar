@@ -647,7 +647,7 @@ impl Renderer {
             focused: false,
             page: scene.view_ref().is_game_page(),
             collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
-            desk: scene.extra.desk.map(|d| DeskValues { ui: d.ui }),
+            desk: scene.extra.desk.map(|d| DeskValues { ui: d.ui, each: None }),
         };
         let mut f = Frame {
             painter,

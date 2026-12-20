@@ -124,6 +124,10 @@ pub const ALL: &[Binding] = &[
     b("Desktop window", "ui.background_image", "The game's art shown behind the window", Flag),
     b("Desktop window", "ui.cover_width", "Cover width in the grid", Text),
     b("Desktop window", "ui.cover_height", "Cover height in the grid", Text),
+    b("Repeated box", "each", "The item this copy is laid out for", Text),
+    b("Repeated box", "each.index", "This copy's place, from 0", Text),
+    b("Repeated box", "each.name", "A link's name", Text),
+    b("Repeated box", "each.url", "A link's address", Text),
 ];
 
 pub fn find(key: &str) -> Option<&'static Binding> {

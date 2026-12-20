@@ -27,12 +27,17 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         // The game's links by name, as its page lists them.
         "links" => {
             let items: Items = |b, _, f| b.game.iter().flat_map(|g| g.links()).for_each(|l| f(&l.name));
+            let records: Records = |b, _, f| {
+                for l in b.game.iter().flat_map(|g| g.links()) {
+                    f(&l.name, &[("name", &l.name), ("url", &l.url)]);
+                }
+            };
             let write: Write = |b, _, _, out| {
                 let names: Vec<String> =
                     b.game.map(|g| g.links().into_iter().map(|l| l.name).collect()).unwrap_or_default();
                 joined(Some(&names), out);
             };
-            return Some((Field::list(write, items), ""));
+            return Some((Field::with_records(write, items, records), ""));
         }
         _ => {}
     }

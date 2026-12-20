@@ -2285,6 +2285,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
     assert_eq!(first_mesh[0], first_mesh[1], "the page's mesh was kept, not made again");
 }
 
+mod each;
 mod tiles;
 mod ui;
 

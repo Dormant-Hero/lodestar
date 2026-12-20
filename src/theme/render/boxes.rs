@@ -6,6 +6,7 @@
 //! unless it sets a `width`, a `height` or an alignment (`pos` and `size` count only in a canvas
 //! box).
 
+use super::bind::EachItem;
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -17,6 +18,8 @@ pub(super) struct Piece {
     pub clip: Option<engine::Rect>,
     /// The opacity of the boxes it is in.
     pub alpha: f32,
+    /// The item of the innermost repeated box it is in (`{each}`).
+    pub each: Option<Arc<EachItem>>,
     pub what: What,
 }
 
@@ -46,6 +49,9 @@ struct Info<'v> {
     /// For a picture kept only for what shows in place of its file: the room that needs
     /// (`stand_in_room`).
     stand_in: Option<f32>,
+    /// A repeated box's copy: the item it is laid out for, set on the copy's own nodes and
+    /// read by everything under them.
+    each: Option<Arc<EachItem>>,
 }
 
 type BoxNode<'v> = Node<Info<'v>>;
@@ -187,10 +193,19 @@ impl Renderer {
                         setting(l, h);
                     }
                     if !repeated {
-                        keys.order.as_deref().map(|o| items(&b, o)).hash(h);
-                        keys.repeat.as_deref().map(|r| copies(&b, r)).hash(h);
+                        keys.order.as_deref().map(|o| b.list_items(o)).hash(h);
                     }
-                    self.hash_layout_data(f, repeated, children, h);
+                    match keys.repeat.as_deref().filter(|_| !repeated) {
+                        // What each copy lays out reads its own item.
+                        Some(r) => {
+                            for item in repeat_items(&b, r) {
+                                item.hash(h);
+                                let base = b.with_each(&item);
+                                f.with_base(base, |f| self.hash_layout_data(f, repeated, children, h));
+                            }
+                        }
+                        None => self.hash_layout_data(f, repeated, children, h),
+                    }
                 }
                 _ if repeated => {}
                 // What a pill holds and whether it has an icon or a bar change its size.
@@ -220,7 +235,7 @@ impl Renderer {
         #[cfg(test)]
         tests::laid_out();
         let key = part_key(part);
-        let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None });
+        let mut root = Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None, each: None });
         let mut b = Build { part, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
@@ -237,7 +252,7 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        pieces(&root, None, 1.0, 0.5 / f.ppp, &mut out);
+        pieces(&root, None, 1.0, None, 0.5 / f.ppp, &mut out);
         out
     }
 
@@ -264,7 +279,7 @@ impl Renderer {
 
     fn node<'v>(&mut self, f: &mut Frame, b: &mut Build, el: &'v Element, key: usize, index: usize) -> BoxNode<'v> {
         let part = b.part;
-        let mut n = Node::new(Info { el: Some(el), key, index, lays_out: None, stand_in: None });
+        let mut n = Node::new(Info { el: Some(el), key, index, lays_out: None, stand_in: None, each: None });
         let c = el.common();
         // Item data never changes a repeated part's layout: there only `visible = false` takes
         // an element out, and its conditions are checked when it is painted.
@@ -290,7 +305,8 @@ impl Renderer {
                 n.border = sides(keys.border_width.as_ref());
                 // Its content is laid out as a box's children are, measured at its full length
                 // along `direction`, and shown from its start (scrolling it is still to come).
-                let mut content = Node::new(Info { el: None, key, index: 0, lays_out: Some(keys), stand_in: None });
+                let mut content =
+                    Node::new(Info { el: None, key, index: 0, lays_out: Some(keys), stand_in: None, each: None });
                 content.children = self.box_children(f, b, keys, children, key);
                 lay_out_as(&mut content, keys, &sizes);
                 let horizontal = keys.direction == Some(Direction::Horizontal);
@@ -317,9 +333,9 @@ impl Renderer {
         let repeated = repeats(b.part);
         let mut kids: Vec<(usize, &Element)> = children.iter().enumerate().collect();
         if let Some(order) = keys.order.as_deref().filter(|_| !repeated) {
-            let first = items(&f.base, order);
+            let first = f.base.list_items(order);
             // A stable sort: the ids named first in their order, the rest as the file has them.
-            kids.sort_by_key(|(_, e)| first.iter().position(|id| *id == e.common().id).unwrap_or(first.len()));
+            kids.sort_by_key(|(_, e)| first.iter().position(|id| id.text == e.common().id).unwrap_or(first.len()));
         }
         let Some(repeat) = &keys.repeat else {
             return self.nodes(f, b, &kids, |i| child_key(key, i), 0);
@@ -327,14 +343,21 @@ impl Renderer {
         if repeated {
             return vec![];
         }
-        let copies = copies(&f.base, repeat).min(COPIES);
         let mut out = vec![];
-        for copy in 0..copies {
+        for item in repeat_items(&f.base, repeat) {
             if b.left == 0 {
                 break;
             }
+            let copy = item.index;
             let root = child_key(key, copy);
-            out.extend(self.nodes(f, b, &kids, |i| child_key(root, i), copy * children.len()));
+            let item = Arc::new(item);
+            let base = f.base.with_each(&item);
+            let mut nodes =
+                f.with_base(base, |f| self.nodes(f, b, &kids, |i| child_key(root, i), copy * children.len()));
+            for n in &mut nodes {
+                n.data.each = Some(item.clone());
+            }
+            out.append(&mut nodes);
         }
         out
     }
@@ -471,6 +494,57 @@ impl Renderer {
     }
 }
 
+impl<'a, 'b> Frame<'a, 'b> {
+    /// Run `f` with this frame drawing for `base` (a repeated box's copy): what it draws and
+    /// reports goes on in this frame.
+    pub(super) fn with_base<'c, T>(&mut self, base: Binder<'c>, f: impl FnOnce(&mut Frame<'_, 'c>) -> T) -> T
+    where
+        'b: 'c,
+    {
+        let mut sub = Frame {
+            painter: self.painter.clone(),
+            screen: self.screen,
+            bounds: self.bounds,
+            letterbox: self.letterbox,
+            theme: self.theme,
+            fonts: self.fonts,
+            images: &mut *self.images,
+            scene: self.scene,
+            base,
+            now: self.now,
+            dt: self.dt,
+            ppp: self.ppp,
+            out: std::mem::take(&mut self.out),
+            hits: std::mem::take(&mut self.hits),
+            row_hits: std::mem::take(&mut self.row_hits),
+            rail_hits: std::mem::take(&mut self.rail_hits),
+            view_bg: self.view_bg,
+            ts: self.ts,
+            frame: self.frame,
+            bar_buttons: self.bar_buttons.take(),
+            bar_drawn: self.bar_drawn,
+        };
+        let result = f(&mut sub);
+        self.painter = sub.painter;
+        self.screen = sub.screen;
+        self.out = sub.out;
+        self.hits = sub.hits;
+        self.row_hits = sub.row_hits;
+        self.rail_hits = sub.rail_hits;
+        self.bar_buttons = sub.bar_buttons;
+        self.bar_drawn = sub.bar_drawn;
+        result
+    }
+
+    /// The binder a piece is drawn with: the frame's, for the item of its repeated box.
+    pub(super) fn binder_for<'p>(&'p self, piece: &'p Piece) -> Binder<'p> {
+        match &piece.each {
+            Some(item) => self.base.with_each(item),
+            None => self.base,
+        }
+    }
+}
+
 /// A part rect, in the frame where the part's corner is at `at`.
 pub(super) fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
     Rect::from_min_size(pos2(r.x, r.y) + at, vec2(r.w, r.h))
@@ -480,17 +554,25 @@ pub(super) fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
 /// order among equals (as a view's own elements, `Prepared::order`). `clip` and `alpha` are what
 /// the boxes above cut to and fade by. A leaf under `least` points either way (half a pixel) is
 /// left out: there is nothing to see.
-fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, least: f32, out: &mut Vec<Piece>) {
+fn pieces(
+    n: &BoxNode,
+    clip: Option<engine::Rect>,
+    alpha: f32,
+    each: Option<&Arc<EachItem>>,
+    least: f32,
+    out: &mut Vec<Piece>,
+) {
     if n.vis == Vis::Collapsed {
         return;
     }
+    let each = n.data.each.as_ref().or(each);
     let children = |clip, alpha, out: &mut Vec<Piece>| {
         let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
         let mut kids: Vec<&BoxNode> = n.children.iter().collect();
         kids.sort_by_key(|k| k.data.index);
         kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
         for k in kids {
-            pieces(k, clip, alpha, least, out);
+            pieces(k, clip, alpha, each, least, out);
         }
     };
     match n.data.el {
@@ -503,7 +585,7 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, least: f32, out: 
             let mut common = common.clone();
             points::common_lengths(&mut common, n.scale);
             let what = What::Box { common: Box::new(common), look: look(keys, n.scale), end: 0 };
-            out.push(Piece { rect: n.rect, clip, alpha, what });
+            out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), what });
             // A scroll box always cuts its content to its rect.
             let cuts = keys.clip || matches!(n.data.el, Some(Element::Scroll { .. }));
             let inner = if cuts { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
@@ -517,7 +599,8 @@ fn pieces(n: &BoxNode, clip: Option<engine::Rect>, alpha: f32, least: f32, out: 
             let r = n.rect;
             if r.w >= least && r.h >= least {
                 let el = points::place(el, [r.w, r.h], n.scale);
-                out.push(Piece { rect: r, clip, alpha, what: What::Leaf { key: n.data.key, el: Box::new(el) } });
+                let what = What::Leaf { key: n.data.key, el: Box::new(el) };
+                out.push(Piece { rect: r, clip, alpha, each: each.cloned(), what });
             }
         }
     }
@@ -686,21 +769,15 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
     };
 }
 
-/// The items of a list value. Every value is text for now: a text is one item, or none when
-/// empty.
-fn items(b: &Binder, value: &str) -> Vec<String> {
-    let v = b.resolve(value, false);
-    let v = v.trim();
-    if v.is_empty() { vec![] } else { vec![v.to_string()] }
-}
-
-/// How many copies `repeat`'s value asks for.
-fn copies(b: &Binder, repeat: &str) -> usize {
+/// The items a repeated box lays its children out for, at most `COPIES`.
+fn repeat_items(b: &Binder, repeat: &str) -> Vec<EachItem> {
     #[cfg(test)]
     if let Some(n) = tests::forced_copies() {
-        return n;
+        return (0..n.min(COPIES)).map(|index| EachItem { index, ..EachItem::default() }).collect();
     }
-    items(b, repeat).len()
+    let mut items = b.list_items(repeat);
+    items.truncate(COPIES);
+    items
 }
 
 /// A tile, a row or a group header: one part drawn for many items, laid out once for all.
