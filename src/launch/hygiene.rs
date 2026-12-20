@@ -529,17 +529,23 @@ impl<S: Sys> Hygiene<S> {
             }
             Msg::SteamStep(id, step) => {
                 let Some(l) = self.launches.get_mut(&id) else { return };
-                if l.started || l.info.client != Client::Steam || l.steam_step == step {
+                if l.started || l.info.client != Client::Steam {
                     return;
                 }
-                let asked = l.steam_step.is_some_and(|s| s.asks());
+                // Only a new step: Steam's progress within one (its shader percentage every ten
+                // seconds) changes nothing here, so a window the player brought up stays up.
+                let same = match (l.steam_step, step) {
+                    (Some(a), Some(b)) => a.same_step(b),
+                    (a, b) => a.is_none() && b.is_none(),
+                };
                 l.steam_step = step;
+                if same {
+                    return;
+                }
                 if step.is_some_and(|s| s.asks()) {
                     // Steam waits for the player in its window: to the front.
-                    if !asked {
-                        self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(h) if *h == id));
-                        self.jobs.push((now, Job::ShowSteam(id, false)));
-                    }
+                    self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(h) if *h == id));
+                    self.jobs.push((now, Job::ShowSteam(id, false)));
                 } else if !l.steam_shown && step.is_some() {
                     // Steam may open or raise a window for the new step a moment later.
                     for d in std::iter::once(Duration::ZERO).chain(STEAM_HIDE_AT) {
@@ -1468,9 +1474,14 @@ mod tests {
         h.handle(Msg::SteamStep(5, Some(SteamStep::Shaders(None))), at(2000));
         h.run_due(at(2000));
         assert_eq!(counts(&w), (2, 0), "the shader window too");
-        // The same step with its progress: a new step for Lodestar's line only.
-        h.handle(Msg::SteamStep(5, Some(SteamStep::Shaders(None))), at(2100));
-        h.run_due(at(2100));
+        // The same step with its progress (every ten seconds): a new line for Lodestar's
+        // Starting screen only, nothing minimised again.
+        let queued = h.jobs.len();
+        for (i, p) in [15, 23, 34].into_iter().enumerate() {
+            h.handle(Msg::SteamStep(5, Some(SteamStep::Shaders(Some(p)))), at(2100 + 100 * i as u64));
+        }
+        assert_eq!(h.jobs.len(), queued, "nothing more to minimise");
+        h.run_due(at(2300));
         assert_eq!(counts(&w), (2, 0));
         // Steam asks: to the front, and nothing minimised while it waits.
         h.handle(Msg::SteamStep(5, Some(SteamStep::Asks(SteamAsk::Licence))), at(2500));

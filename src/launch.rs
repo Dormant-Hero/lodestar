@@ -180,6 +180,11 @@ impl SteamStep {
         }
     }
 
+    /// The same step, whatever its progress (Steam's shader percentage moves every ten seconds).
+    pub fn same_step(self, other: SteamStep) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+
     /// Steam waits for the player in its window.
     pub fn asks(self) -> bool {
         matches!(self, SteamStep::Asks(_))

@@ -486,7 +486,10 @@ impl Launcher {
                 LaunchEvent::Failed { .. } => {}
                 LaunchEvent::Preparing { id, step } => match step {
                     Some(s) => {
-                        log::info!("game {id}: Steam is preparing it ({s:?})");
+                        // Once per step, not for each of its progress lines.
+                        if !self.steam_steps.get(id).is_some_and(|o| o.same_step(*s)) {
+                            log::info!("game {id}: Steam is preparing it ({s:?})");
+                        }
                         self.steam_steps.insert(*id, *s);
                     }
                     None => {
