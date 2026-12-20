@@ -567,10 +567,10 @@ pub struct Common {
     pub saturation: f32,
     /// What clicking the element does (desktop views).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<Action>,
+    pub action: Option<Box<Action>>,
     /// Shown when the pointer rests on the element (desktop views).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tooltip: Option<Tooltip>,
+    pub tooltip: Option<Box<Tooltip>>,
     /// Inside a box (boxes.rs): the edge it is pinned to (`layout = "dock"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dock: Option<Dock>,
