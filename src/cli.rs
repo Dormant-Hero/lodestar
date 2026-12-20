@@ -44,6 +44,8 @@ USAGE: lodestar [OPTIONS]
   --theme-options KEY       list an imported Playnite theme's options, exit
       --set K=V,K2=V2       apply these option values (the others keep the theme's own)
   --emulation-report        print the emulators, ROM folders and BIOS Lodestar finds, exit
+  --save-backups-report     print, game by game, where save backups find its saves or why none
+                            were found (read-only), exit
   --no-scan                 don't scan on startup
   --size WxH                initial window size (logical px)
   --screenshot FILE.png     render, save a screenshot, exit (for testing)
@@ -75,8 +77,10 @@ ENVIRONMENT
   LODESTAR_FAKE_SCREENS=..  screenshot runs: these screens instead of the real ones, e.g.
                             DP-2:Dell U2723QE:2560x1440,HDMI-A-1:LG TV:3840x2160
   LODESTAR_COVER_TEST=1     screenshot runs: black covers on every made-up screen but the first
-                            (checking they go with the process)
-  RUST_LOG=lodestar=debug   more logging
+                            (the ticked ones only, when screens to black out are ticked;
+                            checking they go with the process)
+  RUST_LOG=lodestar=debug   more logging on stderr (the window also writes its log to
+                            ~/.cache/lodestar/logs/lodestar.log; Settings → General → Troubleshooting)
 ";
 
 /// `--launch`'s default `--timeout`, in seconds.
@@ -105,6 +109,7 @@ pub enum Command {
     List,
     Play(String),
     Launch(launchtest::Opts),
+    SaveBackupsReport,
 }
 
 /// The simple commands; the last one given wins.
@@ -114,6 +119,7 @@ enum Action {
     List,
     Play,
     Launch,
+    SaveBackupsReport,
 }
 
 /// Parse the options (without the program name). Diagnostics and `--help` run here and exit.
@@ -144,6 +150,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Cli {
             "--tray" => opts.in_tray = true,
             "--scan" => action = Some(Action::Scan),
             "--list" => action = Some(Action::List),
+            "--save-backups-report" => action = Some(Action::SaveBackupsReport),
             "--play" => {
                 action = Some(Action::Play);
                 play_id = value("a game id (see --list)");
@@ -154,6 +161,11 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Cli {
                 let kind = args.next().unwrap_or_default();
                 let mut rest = args.by_ref();
                 std::process::exit(client_launch::cli(&kind, &mut rest));
+            }
+            "--epic-launch" => {
+                // Internal: started by Lodestar's launcher for Epic Games Launcher games.
+                let mut rest = args.by_ref();
+                std::process::exit(launch::epic::cli(&mut rest));
             }
             "--launch" => {
                 action = Some(Action::Launch);
@@ -218,6 +230,7 @@ pub fn parse(mut args: impl Iterator<Item = String>) -> Cli {
             Action::List => Command::List,
             Action::Play => Command::Play(play_id),
             Action::Launch => Command::Launch(lt),
+            Action::SaveBackupsReport => Command::SaveBackupsReport,
         })
     };
     Cli { opts, windowed, size, command }
@@ -232,6 +245,7 @@ pub fn run(command: Command, paths: &Paths, config: &Config) -> i32 {
         Command::List => list_library(paths),
         Command::Play(id) => play(paths, config, &id),
         Command::Launch(lt) => launch_test(paths, config, &lt),
+        Command::SaveBackupsReport => crate::saves::report::run(paths, config),
     }
 }
 

@@ -378,7 +378,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         },
         Kind::GameArt => Element::Image {
             common: Common {
-                corner_radius: Some(Corners::all(0.012)),
+                corner_radius: Some(Box::new(Corners::all(0.012))),
                 placeholder: true,
                 ..common([0.06, 0.25], [0.18, 0.4])
             },
@@ -413,7 +413,10 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
                 Kind::Title => (
                     title_text,
                     TextStyle {
-                        shadow: Some(Shadow { color: Some(Ref::new(Color([0, 0, 0, 128]))), ..Default::default() }),
+                        shadow: Some(Box::new(Shadow {
+                            color: Some(Ref::new(Color([0, 0, 0, 128]))),
+                            ..Default::default()
+                        })),
                         ..style(Some("title"), 0.06, pal.text)
                     },
                     [0.05, 0.12],
@@ -437,8 +440,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         Kind::Chips => Element::Text {
             common: Common {
                 chips: true,
-                corner_radius: Some(Corners::all(0.012)),
-                padding: Some(Sides::symmetric(0.012, 0.005)),
+                corner_radius: Some(Box::new(Corners::all(0.012))),
+                padding: Some(Box::new(Sides::symmetric(0.012, 0.005))),
                 ..common([0.05, 0.3], [0.5, 0.0])
             },
             text: "{game.genrelist}|{game.year}".into(),
@@ -448,7 +451,11 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             max_lines: None,
         },
         Kind::Panel => Element::Rect {
-            common: Common { corner_radius: Some(Corners::all(0.016)), z: 1.0, ..common([0.05, 0.6], [0.4, 0.3]) },
+            common: Common {
+                corner_radius: Some(Box::new(Corners::all(0.016))),
+                z: 1.0,
+                ..common([0.05, 0.6], [0.4, 0.3])
+            },
             color: Brush::solid(pal.surface.with_alpha(220)),
             border_color: None,
             border_width: Sides::default(),
@@ -467,7 +474,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         },
         Kind::ProgressBar => Element::Rect {
             common: Common {
-                corner_radius: Some(Corners::all(0.004)),
+                corner_radius: Some(Box::new(Corners::all(0.004))),
                 visible_if: Some("{game.achievements}".into()),
                 ..common([0.05, 0.45], [0.2, 0.008])
             },
@@ -488,8 +495,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
             Element::Carousel {
                 common: Common {
                     item_fit: Some(Fit::Cover),
-                    corner_radius: Some(Corners::all(0.014)),
-                    item_background: Some(Brush::solid(pal.surface_alt)),
+                    corner_radius: Some(Box::new(Corners::all(0.014))),
+                    item_background: Some(Box::new(Brush::solid(pal.surface_alt))),
                     controller_badge: games,
                     favorite_badge: games,
                     item_caption: (!games).then(|| "{collection.name}".to_string()),
@@ -525,8 +532,8 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         Kind::Grid => Element::Grid {
             common: Common {
                 item_fit: Some(Fit::Cover),
-                item_background: Some(Brush::solid(pal.surface_alt)),
-                corner_radius: Some(Corners::all(0.01)),
+                item_background: Some(Box::new(Brush::solid(pal.surface_alt))),
+                corner_radius: Some(Box::new(Corners::all(0.01))),
                 controller_badge: games,
                 favorite_badge: games,
                 ..common([0.05, 0.2], [0.9, 0.72])
@@ -545,7 +552,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         },
         Kind::List => Element::TextList {
             common: Common {
-                corner_radius: Some(Corners::all(0.008)),
+                corner_radius: Some(Box::new(Corners::all(0.008))),
                 controller_badge: games,
                 favorite_badge: games,
                 ..common([0.05, 0.2], [0.4, 0.7])
@@ -566,7 +573,7 @@ pub fn new_element(kind: Kind, view: ViewKind, pal: &Palette, name: String) -> E
         Kind::CoverRows => Element::Rows {
             common: Common {
                 item_fit: Some(Fit::Cover),
-                corner_radius: Some(Corners::all(0.01)),
+                corner_radius: Some(Box::new(Corners::all(0.01))),
                 ..common([0.08, 0.42], [0.9, 0.55])
             },
             rows: vec!["recent".into(), "favorites".into(), "platforms".into()],

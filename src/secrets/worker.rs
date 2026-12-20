@@ -749,7 +749,7 @@ fn forget_cleared(
                 !gone
             }
             Err(e) => {
-                log::warn!("keyring: removing a cleared copy of {name}: {e:#}");
+                log::warn!("keyring: removing a cleared copy of {name} failed ({e:#})");
                 true
             }
         }
@@ -814,17 +814,17 @@ fn unreadable_said(e: &anyhow::Error, to_keyring: bool) -> String {
 }
 
 fn stays_in_config(name: &str, e: &anyhow::Error) -> String {
-    log::warn!("keeping {name}: {e:#}");
+    log::warn!("keeping {name} failed ({e:#})");
     format!("Lodestar couldn't save {} in its keys file ({e:#}), so it stays in config.toml for now", said(name))
 }
 
 fn not_kept(name: &str, e: &anyhow::Error) -> String {
-    log::warn!("keeping {name}: {e:#}");
+    log::warn!("keeping {name} failed ({e:#})");
     format!("Lodestar couldn't save {} in its keys file ({e:#}), so it is used only until Lodestar closes", said(name))
 }
 
 fn not_removed(name: &str, e: &anyhow::Error) -> String {
-    log::warn!("removing {name}: {e:#}");
+    log::warn!("removing {name} failed ({e:#})");
     format!("Lodestar couldn't remove {} from its keys file ({e:#})", said(name))
 }
 

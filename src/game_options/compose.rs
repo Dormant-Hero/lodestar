@@ -381,6 +381,8 @@ struct Composer<'a> {
     wayland_applied: bool,
     mangohud_applied: bool,
     fsr4_effective: bool,
+    /// FSR 4 can run here (the GPU and the runner pass `opt_fsr4`'s checks).
+    fsr4_possible: bool,
     /// The user's own text turns MangoHud on (a typed `mangohud`, `MANGOHUD=1`).
     mango_user_on: bool,
     /// Composing Steam's launch-options string, not a command Lodestar runs.
@@ -389,6 +391,9 @@ struct Composer<'a> {
 }
 
 fn label(id: OptionId) -> &'static str {
+    if id == OptionId::OptiScaler {
+        return "OptiScaler";
+    }
     OPTIONS.iter().find(|m| m.id == id).map(|m| m.label).unwrap_or("Vulkan layer")
 }
 
@@ -443,6 +448,7 @@ fn is_set(o: &Effective, id: OptionId) -> bool {
         I::AudioLatency => o.audio_latency != Tri::Default,
         I::ProtonLog => o.proton_log != Tri::Default,
         I::HdrWsiLayer => o.hdr_wsi_layer != Tri::Default,
+        I::OptiScaler => o.optiscaler.is_some(),
         I::Layer => !o.layers.is_empty(),
     }
 }
@@ -452,6 +458,9 @@ fn wanted_labels(o: &Effective) -> Vec<String> {
     let mut v: Vec<String> =
         OPTIONS.iter().filter(|m| m.parent.is_none() && is_set(o, m.id)).map(|m| m.label.to_string()).collect();
     v.extend(o.layers.keys().cloned());
+    if o.optiscaler.is_some() {
+        v.push(label(OptionId::OptiScaler).into());
+    }
     v
 }
 
@@ -507,6 +516,7 @@ fn compose(input: &ComposeInput, force: Option<Core>) -> ComposeOutput {
         wayland_applied: false,
         mangohud_applied: false,
         fsr4_effective: false,
+        fsr4_possible: false,
         mango_user_on: false,
         steam_text: force.is_some(),
         make_dirs: vec![],
@@ -706,6 +716,7 @@ impl Composer<'_> {
         self.opt_fsr4();
         self.opt_dlss();
         self.opt_xess();
+        self.opt_optiscaler();
         self.opt_indicator();
         self.opt_lsfg();
         self.opt_obs();

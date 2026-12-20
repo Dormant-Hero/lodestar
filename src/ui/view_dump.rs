@@ -66,6 +66,10 @@ pub(crate) fn sort_value(lib: &Library, g: &Game, by: SortBy) -> String {
             Some((u, t)) if *t > 0 => format!("{u} of {t}"),
             _ => none(),
         },
+        SortBy::TimeToBeat => match g.meta.time_to_beat.as_ref().and_then(|t| t.typical()) {
+            Some(s) => format!("{} ({s} s)", crate::model::format_time_to_beat(s)),
+            None => none(),
+        },
     }
 }
 

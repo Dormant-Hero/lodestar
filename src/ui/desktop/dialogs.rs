@@ -62,6 +62,8 @@ pub(crate) struct Dialogs {
     pub creator: Option<super::theme_creator::CreatorDlg>,
     /// A game's Save backups (saves_ui.rs).
     pub saves: Option<super::saves_ui::SavesDlg>,
+    /// A game's OptiScaler (optiscaler_ui.rs).
+    pub optiscaler: Option<super::optiscaler_ui::OptiDlg>,
 }
 
 impl Dialogs {
@@ -90,6 +92,7 @@ impl Dialogs {
             || self.bulk_opts.is_some()
             || self.viewer.is_some()
             || self.saves.is_some()
+            || self.optiscaler.is_some()
     }
 }
 
@@ -196,7 +199,7 @@ pub(crate) fn link_text(ui: &mut Ui, label: &str, url: &str, pal: &Pal) -> bool 
     .clicked()
 }
 
-fn mono_box(ui: &mut Ui, text: &str, color: Color32, pal: &Pal) {
+pub(super) fn mono_box(ui: &mut Ui, text: &str, color: Color32, pal: &Pal) {
     egui::Frame::new()
         .fill(ui.visuals().extreme_bg_color)
         .stroke(egui::Stroke::new(1.0, pal.border))
@@ -233,6 +236,8 @@ pub(crate) struct LaunchDlg {
     /// The published LaunchEnv the preview was computed against (defaults, library options,
     /// caps, monitor): any change there swaps the Arc, so the preview is recomputed.
     preview_env: Option<std::sync::Arc<crate::game_options::LaunchEnv>>,
+    /// "OptiScaler…" was clicked: its dialog opens over this one.
+    pub open_optiscaler: bool,
 }
 
 /// The "Will run" result of the current edit.
@@ -279,6 +284,7 @@ impl LaunchDlg {
             preview_for: None,
             preview: Ok(LaunchPreview::default()),
             preview_env: None,
+            open_optiscaler: false,
         }
     }
 
@@ -405,6 +411,12 @@ impl DesktopUi {
         {
             self.dlg.launch = None;
         }
+        if let Some(d) = &mut self.dlg.launch
+            && std::mem::take(&mut d.open_optiscaler)
+        {
+            let id = d.id;
+            self.push(super::Action::OptiScaler(id));
+        }
         if let Some(d) = &mut self.dlg.rename
             && !rename_dialog(ctx, st, d, &pal, &fam)
         {
@@ -460,6 +472,7 @@ impl DesktopUi {
         self.cleanup_dialogs(ctx, st);
         self.missing_dialog(ctx, st);
         self.saves_dialog(ctx, st);
+        self.optiscaler_dialog(ctx, st);
         if let Some(id) = self.dlg.remove
             && !remove_dialog(ctx, st, id, &pal, &fam)
         {
@@ -935,6 +948,30 @@ fn game_options_section(ui: &mut Ui, st: &mut AppState, d: &mut LaunchDlg, pal: 
         screens_on: st.screens.available,
     };
     super::game_options_ui::options_editor(ui, &mut d.opts, &cx, pal);
+    optiscaler_section(ui, st, d, pal);
+}
+
+/// OptiScaler's line under the switches: what it is, whether it is on, and its own dialog (it
+/// changes the game's files, so it is never a plain switch here).
+fn optiscaler_section(ui: &mut Ui, st: &AppState, d: &mut LaunchDlg, pal: &Pal) {
+    if !st.library.get(d.id).is_some_and(crate::optiscaler_app::can_offer) {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("OptiScaler (experimental)").strong().size(14.0).color(pal.text))
+            .on_hover_text(crate::optiscaler::WHAT);
+        let (state, color) = match crate::optiscaler::launch_check(&st.paths.data_dir, d.id) {
+            Some(_) => ("Needs attention", pal.danger),
+            None if st.opti_on(d.id) => ("On", pal.accent),
+            None => ("Off", pal.dim),
+        };
+        ui.label(RichText::new(state).color(color));
+        if ui.button("OptiScaler…").clicked() {
+            d.open_optiscaler = true;
+        }
+    });
+    hint_text(ui, crate::optiscaler::WHAT, pal);
 }
 
 // ------------------------------------------------------------------------------- rename
@@ -1146,10 +1183,11 @@ fn remove_dialog(ctx: &egui::Context, st: &mut AppState, id: GameId, pal: &Pal, 
 }
 
 /// (keep it open, Credits clicked, the update line clicked).
-fn about_dialog(ctx: &egui::Context, st: &AppState, pal: &Pal, fam: &egui::FontFamily) -> (bool, bool, bool) {
+fn about_dialog(ctx: &egui::Context, st: &mut AppState, pal: &Pal, fam: &egui::FontFamily) -> (bool, bool, bool) {
     let mut keep = true;
     let mut credits = false;
     let mut update = false;
+    let mut logs = false;
     let (_, close) = modal(ctx, "ls_about_dlg", pal, 400.0, |ui| {
         ui.vertical_centered(|ui| {
             ui.label(RichText::new("Lodestar").family(fam.clone()).size(26.0).strong().color(pal.text));
@@ -1171,16 +1209,39 @@ fn about_dialog(ctx: &egui::Context, st: &AppState, pal: &Pal, fam: &egui::FontF
             );
             ui.label(RichText::new(format!("Config: {}", st.paths.config_file().display())).size(11.5).color(pal.dim));
             ui.label(RichText::new(format!("Library: {}", st.paths.db_file().display())).size(11.5).color(pal.dim));
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Having a problem? Save logs… makes one file for your bug report, with keys and private details hidden.")
+                    .size(11.5)
+                    .color(pal.dim),
+            );
+            super::settings::saved_line(ui, st, pal);
         });
+        let saving = st.logs.saving();
         let f = footer(ui, pal, Buttons::default().cancel("Close"), |ui| {
             if plain_button(ui, "Credits").on_hover_text("Thanks, data sources and open-source licences").clicked() {
                 credits = true;
+            }
+            let label = if saving { "Saving…" } else { "Save logs…" };
+            if ui
+                .add_enabled(!saving, egui::Button::new(label).min_size(vec2(80.0, 30.0)))
+                .on_hover_text(format!(
+                    "One text file for a bug report. {} {}",
+                    crate::logs::report::WHAT_IS_IN_IT,
+                    crate::logs::report::WHAT_IS_LEFT_OUT
+                ))
+                .clicked()
+            {
+                logs = true;
             }
         });
         if f.cancel {
             keep = false;
         }
     });
+    if logs {
+        st.save_logs(true);
+    }
     (keep && !close, credits, update)
 }
 
@@ -1188,10 +1249,7 @@ fn about_dialog(ctx: &egui::Context, st: &AppState, pal: &Pal, fam: &egui::FontF
 /// be loaded says why, and controller mode keeps its theme.
 fn try_in_controller_mode(st: &mut AppState, key: &str) {
     st.themes.refresh();
-    if st.use_theme(crate::theme::parts::Part::Controller, key) {
-        st.notify(format!("Controller mode uses “{}” now", st.controller_theme.file.theme.name));
-        st.switch_mode(crate::app::Mode::Controller);
-    }
+    st.use_theme_then(crate::theme::parts::Part::Controller, key, crate::app::Then::OpenControllerMode);
 }
 
 #[cfg(test)]
@@ -1217,6 +1275,25 @@ mod tests {
         try_in_controller_mode(&mut st, "mine");
         assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
         assert_eq!(st.pending_mode_for_test(), Some(crate::app::Mode::Controller));
+    }
+
+    /// The Test opens controller mode only once the theme is read and in use.
+    #[test]
+    fn test_in_controller_mode_switches_once_the_theme_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        crate::test_support::write_file(&st.themes.themes_dir().join("mine/theme.toml"), "[theme]\nname = \"Mine\"\n");
+        let held = st.hold_theme_loads();
+        try_in_controller_mode(&mut st, "mine");
+        assert_eq!(held.started(), "mine");
+        st.poll_theme_loads();
+        assert_eq!(st.pending_mode_for_test(), None);
+        assert_eq!(st.controller_theme.key, "Lodestar");
+        held.release();
+        st.settle_theme_loads();
+        assert_eq!(st.pending_mode_for_test(), Some(crate::app::Mode::Controller));
+        assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
+        assert!(st.toasts.iter().any(|t| t.text == "Controller mode uses “Mine” now"));
     }
 
     #[test]

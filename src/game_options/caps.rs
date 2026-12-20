@@ -171,6 +171,11 @@ impl ProbeRoots {
 
 // ------------------------------------------------------------------------------------- probe
 
+/// The GPUs on the running system, without the rest of [`probe`] (the logs report).
+pub fn gpus() -> Vec<Gpu> {
+    display::find_gpus(&ProbeRoots::real())
+}
+
 /// Detect everything on the running system (blocking; see the module CONTRACT).
 pub fn probe() -> Caps {
     probe_with(&ProbeRoots::real())

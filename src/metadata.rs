@@ -35,6 +35,9 @@
 //!   description, companies, genres or year, or every IGDB-only fact (scores, series, themes,
 //!   modes), are matched by Steam appid (IGDB external games) or exact name, and IGDB's answer
 //!   only fills what the Steam store left empty (`Metadata::fill_from`; user edits always win).
+//!   A matched game's time to beat comes with it (`game_time_to_beats`, one more request); games
+//!   looked up before without one get one quiet IGDB-only background lookup for it each
+//!   (`MetadataFetcher::request_time_to_beat`, once per game and Twitch app).
 //! - Metadata add-ons (`set_addons`): after the built-in sources, games still missing a
 //!   description or art are looked up through the enabled metadata add-ons
 //!   (`addons::metadata::lookup`). Their fields only fill gaps; their art URLs are downloaded
@@ -237,6 +240,9 @@ impl Wanted {
 pub enum OnlySource {
     /// IGDB set up later (`MetadataFetcher::request_igdb_backfill`).
     Igdb,
+    /// Only the game's time to beat from IGDB, for a game looked up before without one
+    /// (`MetadataFetcher::request_time_to_beat`). Nothing else about the game changes.
+    IgdbTimeToBeat,
     /// Wikipedia switched on, or "Wikipedia first" (`request_wikipedia_backfill`).
     Wikipedia,
     /// Exact-title matching switched on, or Steam picked for the game in Edit Game Details
@@ -391,6 +397,20 @@ impl Job {
         }
         j.want = Wanted { meta: w.meta, extra: w.extra, ..Wanted::default() };
         j.only = Some(OnlySource::Igdb);
+        j.known = Some(Box::new(g.meta.clone()));
+        Some(j)
+    }
+
+    /// IGDB time-to-beat lookup of a game looked up before (None when it has a time to beat
+    /// already, from IGDB or an add-on). `known` carries the game's IGDB page: the time is of the
+    /// game its metadata came from, the one the user picked included.
+    pub fn time_to_beat(g: &Game) -> Option<Job> {
+        if g.meta.time_to_beat.is_some() {
+            return None;
+        }
+        let mut j = Job::from_game(g);
+        j.want = Wanted::default();
+        j.only = Some(OnlySource::IgdbTimeToBeat);
         j.known = Some(Box::new(g.meta.clone()));
         Some(j)
     }
@@ -610,6 +630,23 @@ impl MetadataFetcher {
         }
         let cfg = self.shared.cfg.lock().clone();
         let Some(job) = Job::igdb_backfill(game).filter(|j| igdb_wanted(j, &cfg)) else {
+            return;
+        };
+        let mut q = self.shared.q.lock();
+        if q.ids.insert(job.id) {
+            q.background.push_back(job);
+            self.shared.cv.notify_one();
+        }
+    }
+
+    /// Queue a silent IGDB lookup of only the time to beat of a game looked up before (no-op when
+    /// IGDB isn't set up, the game has a time to beat, or it is already queued).
+    pub fn request_time_to_beat(&self, game: &Game) {
+        if crate::art::net::local_only() {
+            return; // screenshot runs never go online (nor show "Fetching metadata")
+        }
+        let cfg = self.shared.cfg.lock().clone();
+        let Some(job) = Job::time_to_beat(game).filter(|j| eligible(j, &cfg)) else {
             return;
         };
         let mut q = self.shared.q.lock();
@@ -895,6 +932,7 @@ fn no_source_text(cfg: &MetadataConfig) -> String {
 fn eligible(job: &Job, cfg: &MetadataConfig) -> bool {
     match job.only {
         Some(OnlySource::Igdb) => return igdb_wanted(job, cfg),
+        Some(OnlySource::IgdbTimeToBeat) => return igdb_set_up(cfg),
         Some(OnlySource::Wikipedia) => return wikipedia_wanted(job, cfg),
         Some(OnlySource::SteamTitle) => return title_wanted(job, cfg),
         Some(OnlySource::Rich) => return rich_wanted(job, cfg),
@@ -950,7 +988,12 @@ fn wikipedia_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
 
 /// IGDB is set up for metadata and the game misses something it could fill.
 fn igdb_wanted(job: &Job, cfg: &MetadataConfig) -> bool {
-    cfg.igdb_metadata && cfg.igdb_credentials().is_some() && (job.want.meta || job.want.extra)
+    igdb_set_up(cfg) && (job.want.meta || job.want.extra)
+}
+
+/// IGDB is switched on for metadata with the user's Twitch app.
+fn igdb_set_up(cfg: &MetadataConfig) -> bool {
+    cfg.igdb_metadata && cfg.igdb_credentials().is_some()
 }
 
 /// Something an add-on could fill (description or art).

@@ -1,5 +1,5 @@
 //! Wrapper options of the composer: GameMode, power profile, keep awake, MangoHud, frame limit,
-//! lsfg-vk and OBS capture.
+//! lsfg-vk, OBS capture and OptiScaler's DLL override.
 
 use super::*;
 
@@ -364,5 +364,24 @@ impl Composer<'_> {
             return;
         }
         self.applied(I);
+    }
+}
+
+impl Composer<'_> {
+    /// OptiScaler in the game's folder: Wine must load the game's copy of the library it took
+    /// the name of (`dxgi=n,b`, merged into any `WINEDLLOVERRIDES` already there), and FSR 4
+    /// needs Proton's upgrade switch when the player asked for it and the GPU and Proton can.
+    pub(super) fn opt_optiscaler(&mut self) {
+        use OptionId::OptiScaler as I;
+        let Some(o) = self.o.optiscaler.clone() else { return };
+        if !(self.core.protonish() || self.core == Core::Wine) {
+            return;
+        }
+        let name = o.dll.to_ascii_lowercase();
+        let name = name.strip_suffix(".dll").unwrap_or(&name);
+        self.list(I, "WINEDLLOVERRIDES", ';', format!("{name}=n,b"));
+        if o.fsr4 && self.fsr4_possible && self.o.fsr4_upgrade == Tri::Default {
+            self.set(I, "PROTON_FSR4_UPGRADE", "1");
+        }
     }
 }

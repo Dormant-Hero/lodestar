@@ -3,7 +3,7 @@
 
 use super::{
     Align, BoxKeys, Brush, Chain, Color, Common, Direction, Fit, GridTiles, Orientation, Overflow, Ref, Shadow, Sides,
-    StackAlign, TextStyle, Tile, is_false, is_zero, is_zero_u32,
+    StackAlign, TextStyle, Tile, Unread, is_false, is_zero, is_zero_u32,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -27,13 +27,13 @@ pub enum Element {
         /// Multiply colour: one, or two changing across the picture (a gradient of two stops
         /// along an axis). A blurred or tiled picture takes the first colour only, and a
         /// changing tint leaves out the edge `mask`.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         tint: Option<Brush>,
         /// Repeat the picture to fill the box (`Tile`).
         #[serde(default, with = "super::value::tile")]
         tile: Option<Tile>,
         /// Laid over the picture (a gradient, usually, to make text over it readable).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::lenient::opt_brush")]
         overlay: Option<Brush>,
         /// Drawn in the image's box when none of its pictures exist, e.g. "{collection.name}"
         /// for a per-console logo the theme has no file for ("" = nothing).
@@ -44,7 +44,7 @@ pub enum Element {
         fallback_style: Option<TextStyle>,
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shadow: Option<Shadow>,
+        shadow: Option<Box<Shadow>>,
         /// Seconds the picture shows before the video starts, each time the video's game is
         /// selected (0 = at once).
         #[serde(default, skip_serializing_if = "is_zero")]
@@ -64,7 +64,7 @@ pub enum Element {
         text: String,
         #[serde(default)]
         style: TextStyle,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         background: Option<Brush>,
         #[serde(default)]
         overflow: Overflow,
@@ -75,7 +75,7 @@ pub enum Element {
     Rect {
         #[serde(flatten)]
         common: Common,
-        #[serde(default = "default_rect_color")]
+        #[serde(default = "default_rect_color", deserialize_with = "super::lenient::brush")]
         color: Brush,
         #[serde(default)]
         border_color: Option<Ref<Color>>,
@@ -93,7 +93,7 @@ pub enum Element {
         track: Option<Ref<Color>>,
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shadow: Option<Shadow>,
+        shadow: Option<Box<Shadow>>,
     },
     /// Scrolling strip of items (collections or games). Focusable.
     Carousel {
@@ -121,7 +121,7 @@ pub enum Element {
         selected_scale: f32,
         #[serde(default = "default_unselected_opacity")]
         unselected_opacity: f32,
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         background: Option<Brush>,
         /// Item alignment across the strip: 0 = start, 0.5 = centre, 1 = end.
         #[serde(default = "half")]
@@ -204,7 +204,7 @@ pub enum Element {
         #[serde(default)]
         selected_color: Option<Ref<Color>>,
         /// Selector bar colour (its corners: `corner_radius`).
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         selector_color: Option<Brush>,
         /// Selector image (stretched over the row) instead of / on top of the colour.
         #[serde(default)]
@@ -263,7 +263,7 @@ pub enum Element {
         format: String,
         /// Box behind the text, like `Text::background` (uses `padding` / `corner_radius`): a
         /// clock on a pill.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         background: Option<Brush>,
     },
     /// Navigation rail (Playnite Fullscreen's side menu): a vertical list of sections with
@@ -286,10 +286,10 @@ pub enum Element {
         #[serde(default)]
         current_color: Option<Ref<Color>>,
         /// Selector colour while the rail has the focus.
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         selector_color: Option<Brush>,
         /// Panel colour behind the rail (None = transparent).
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         background: Option<Brush>,
         /// Show the labels only while the rail has the focus (icons only otherwise; the
         /// panel widens over the page then).
@@ -400,7 +400,7 @@ pub enum Element {
         justify: StackAlign,
         #[serde(default)]
         children: Vec<Element>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::lenient::opt_brush")]
         background: Option<Brush>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         border_color: Option<Ref<Color>>,
@@ -414,7 +414,7 @@ pub enum Element {
         max_width: Ref<f32>,
         /// Drawn by a later version.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        shadow: Option<Shadow>,
+        shadow: Option<Box<Shadow>>,
     },
     /// Controller button hints for the current screen ("A Launch  B Back  X Favourite …").
     HelpBar {
@@ -425,7 +425,7 @@ pub enum Element {
         #[serde(default)]
         icon_color: Option<Ref<Color>>,
         /// Box behind the hints (with `corner_radius`, and `padding` around them).
-        #[serde(default)]
+        #[serde(default, deserialize_with = "super::lenient::opt_brush")]
         background: Option<Brush>,
         /// Only the hints of these buttons ("a", "b", "x", "y", "start", "select", "lb",
         /// "rb"), in the screen's order; empty = all. Several bars can share a screen's hints.
@@ -511,9 +511,10 @@ fn default_row_title() -> String {
     "{collection.name}".into()
 }
 
-/// One section of a `rail`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// One section of a `rail`, read key by key (lenient.rs), always with its `key`: an entry
+/// without one it can read leaves the rail's `entries` unread as a whole.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct RailEntry {
     /// What it opens: "home", "all", "platforms", "sources", "collections", "filters",
     /// "search", "menu".
@@ -525,7 +526,10 @@ pub struct RailEntry {
     /// "menu", "star", "clock") or an image path (theme-relative). None = the key's icon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+super::lenient_section!(RailEntry, fixed["key"]);
 
 impl RailEntry {
     pub const KEYS: [&'static str; 8] =
@@ -533,7 +537,7 @@ impl RailEntry {
 
     /// The default rail: every section that browses the library.
     pub fn defaults() -> Vec<RailEntry> {
-        Self::KEYS[..6].iter().map(|k| RailEntry { key: (*k).into(), label: String::new(), icon: None }).collect()
+        Self::KEYS[..6].iter().map(|k| RailEntry { key: (*k).into(), ..RailEntry::default() }).collect()
     }
 
     pub fn label(&self) -> &str {
@@ -797,3 +801,6 @@ impl Element {
         )
     }
 }
+
+#[cfg(test)]
+mod tests;

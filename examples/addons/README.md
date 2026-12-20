@@ -197,6 +197,18 @@ counts as a failure. Replies are limited to 8 MB.
     longer offers), even with the `install` capability.
   - Reserved, not read yet: `description_rich`, `players`, `rating`. Don't use these names for
     anything else.
+- `time_to_beat` (optional, any contract; a Lodestar that doesn't know it ignores it): how long the
+  game takes to finish, in hours, for example
+  `"time_to_beat": {"main": 12.5, "extra": 20, "complete": 41, "source": "HowLongToBeat"}`.
+  `main` is the main story, `extra` the main story and the extras, `complete` everything. Send the
+  ones you know; numbers in strings (`"12.5"`) are read too, and a time of 0, below 0 or over
+  10,000 hours is left out. `source` (at most 40 characters) is credited on the game page; without
+  it the times are credited to your add-on's name. They show on the game page and in controller
+  mode, and the library can be sorted and filtered by them. The three times are kept together:
+  the first source with any of them gives all three. For your own games, yours come first (as
+  your other fields do); for other games, the user's IGDB times come first when they have IGDB set
+  up, and yours fill in where IGDB has none whenever Lodestar asks your add-on (see Metadata
+  add-ons below).
 - `same_as` (contract 2): the game is one another library already lists, for example a game of
   your store that the user installed through Lutris. Lodestar then shows it once, as your game:
   - `{"source": "lutris", "id": "42"}` names that library's own id of the game (Lutris's game

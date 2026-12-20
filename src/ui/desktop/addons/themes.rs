@@ -7,7 +7,7 @@ use super::super::Pal;
 use super::super::add::{Pick, PickKind};
 use super::super::dialogs::{Buttons, button_row, footer, hint_text, modal};
 use super::{Section, card_frame, kind_chip};
-use crate::app::AppState;
+use crate::app::{AppState, ThemeTicket, Then};
 use crate::theme::catalog::install::{self, Progress, Report};
 use crate::theme::catalog::installed::{self, From, InstalledTheme};
 use crate::theme::catalog::{self, Entry, Index};
@@ -67,6 +67,8 @@ pub(crate) struct Themes {
     pub generation: u64,
     /// Open the theme creator (on a user theme's key, or its start).
     pub open_creator: Option<Option<String>>,
+    /// The install report's "Use this theme" waiting for the theme to be read.
+    using: Option<ThemeTicket>,
 }
 
 /// A job asked for while another one runs (one theme job at a time).
@@ -416,13 +418,9 @@ pub(super) fn shown_on<'a>(page: Page, list: &'a [InstalledTheme], in_use: &str)
 }
 
 /// Use theme `key` in `part`'s mode. "Theme changed" only when it did: a theme that can't be
-/// loaded says so, and the saved choice stays. Whether it changed.
-fn use_theme(st: &mut AppState, part: Part, key: &str) -> bool {
-    let used = st.use_theme(part, key);
-    if used {
-        st.notify("Theme changed");
-    }
-    used
+/// loaded says so, and the saved choice stays.
+fn use_theme(st: &mut AppState, part: Part, key: &str) -> ThemeTicket {
+    st.use_theme_then(part, key, Then::Say("Theme changed".into()))
 }
 
 /// The theme the page's mode is set to (`AppState::theme_key`).
@@ -950,8 +948,13 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
         }
     });
     if let Some((key, controller)) = use_it {
-        // A theme that can't be used keeps the report open, next to the error saying why.
-        close = use_theme(st, if controller { Part::Controller } else { Part::Desktop }, &key);
+        t.using = Some(use_theme(st, if controller { Part::Controller } else { Part::Desktop }, &key));
+    }
+    // The report closes once the theme is in use. One that can't be used keeps it open, next
+    // to the error saying why.
+    if let Some(outcome) = t.using.and_then(|ticket| st.theme_outcome(ticket)) {
+        t.using = None;
+        close |= outcome.is_ok();
     }
     if let (Some(opts), Some(Ok(prev))) = (rerun, reports.first())
         && !t.busy()
@@ -959,6 +962,7 @@ pub(super) fn report_window(ctx: &egui::Context, st: &mut AppState, t: &mut Them
         t.start_reimport(st, prev.clone(), opts);
     }
     if (close || dismissed) && !t.busy() {
+        t.using = None;
         for r in t.reports.drain(..).flatten() {
             install::discard(&r);
         }
@@ -1212,6 +1216,42 @@ mod tests {
         click(&mut st, &mut t);
         assert_eq!(st.config.desktop_theme, "mine");
         assert!(t.reports.is_empty(), "the report closes once the theme is in use");
+    }
+
+    /// "Use this theme" keeps the report open while the theme is read, and closes it once
+    /// the theme is in use.
+    #[test]
+    fn the_install_report_waits_for_its_theme_to_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        crate::test_support::write_file(&st.themes.themes_dir().join("mine/theme.toml"), "[theme]\nname = \"Mine\"\n");
+        st.themes.refresh();
+        let held = st.hold_theme_loads();
+        let rep =
+            Report { key: "mine".into(), name: "Mine".into(), what: "Desktop theme".into(), ..Default::default() };
+        let mut t = Themes { reports: vec![Ok(rep)], ..Default::default() };
+        for _ in 0..3 {
+            report_frame(&mut st, &mut t, vec![], "");
+        }
+        let at = report_frame(&mut st, &mut t, vec![], "Use this theme").expect("the button is drawn");
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+            report_frame(&mut st, &mut t, events, "");
+        }
+        assert_eq!(held.started(), "mine");
+        report_frame(&mut st, &mut t, vec![], "");
+        assert_eq!(t.reports.len(), 1, "open while the theme is read");
+        assert_eq!(st.config.desktop_theme, "Lodestar");
+        held.release();
+        st.settle_theme_loads();
+        report_frame(&mut st, &mut t, vec![], "");
+        assert_eq!(st.config.desktop_theme, "mine");
+        assert!(t.reports.is_empty(), "closed once the theme is in use");
     }
 
     /// The install report names the page of each part the theme has.

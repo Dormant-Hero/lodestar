@@ -90,6 +90,11 @@ pub fn run(paths: &Paths, config: &Config, id_arg: &str) -> anyhow::Result<PlayR
     let game = db.get(id)?.ok_or_else(|| {
         anyhow!("there is no game with id {id} in the library (removed?); `lodestar --list` shows the ids")
     })?;
+    // The same check before a launch as the library window's: OptiScaler's files must still be
+    // the ones Lodestar put in (and its launch table filled, for its DLL override).
+    if let Some(p) = crate::optiscaler::before_launch(&paths.data_dir, id, game.install_dir.as_deref()) {
+        return Err(anyhow!("{} Open Lodestar to choose what to do.", p.why));
+    }
     publish_headless(paths, config);
     let ctx = egui::Context::default();
     let mut l = Launcher::with_log_dir(&ctx, paths.cache_dir.join("logs"));
@@ -128,6 +133,8 @@ pub fn play(
         db.set_edits(id, &e)?;
     }
     let mut report = PlayReport { untracked: l.running() != Some(id), ..Default::default() };
+    let launched = Instant::now();
+    let mut epic_said = false;
     loop {
         for ev in l.poll() {
             match ev {
@@ -163,8 +170,23 @@ pub fn play(
             }
         }
         say_notices(l, say);
+        // Not followed, through Epic's launcher: its helper stops with this run, so wait until
+        // it has handed the link over (or given up).
+        let handing_over = report.untracked
+            && report.failed.is_none()
+            && l.epic_handing_over(id)
+            && launched.elapsed() < EPIC_HANDOVER_WAIT;
+        if report.untracked && !epic_said && !handing_over && l.epic_note(id) == Some(super::epic::Note::Failed) {
+            epic_said = true;
+            let log = l.log_dir.join(super::spawn::log_file_name(id, &name));
+            let why = super::track::log_tail(&log).unwrap_or_else(|| "the Epic Games Launcher didn't start it".into());
+            // Failed: not a play.
+            db.undo_launch(id, prev)?;
+            say(&format!("{name} failed: {why}"));
+            report.failed = Some(why);
+        }
         // Not followed: done once it was handed off and its scripts ran.
-        if report.untracked && l.running() != Some(id) && !l.scripts_busy() {
+        if report.untracked && !handing_over && l.running() != Some(id) && !l.scripts_busy() {
             return Ok(finish(l, report, say));
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -178,6 +200,10 @@ fn say_notices(l: &mut Launcher, say: &mut dyn FnMut(&str)) {
         }
     }
 }
+
+/// The longest `--play` waits for an Epic launcher helper it doesn't follow to hand the link
+/// over (the helper itself gives up before).
+const EPIC_HANDOVER_WAIT: Duration = Duration::from_secs(600);
 
 /// "42s", "12m", "1h 5m".
 fn session_length(secs: u64) -> String {
@@ -270,6 +296,29 @@ mod tests {
         assert_eq!((g.play_count, g.last_played, g.playtime_secs), (0, None, 0));
         assert!(db.sessions().unwrap().is_empty(), "a failed start is no session");
         assert_eq!(g.completion(), Some(CompletionStatus::Beaten), "a set status isn't touched");
+    }
+
+    #[test]
+    fn a_desktop_shortcut_launch_checks_optiscaler_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+            config_dir: dir.path().join("config"),
+            data_dir: dir.path().join("data"),
+            cache_dir: dir.path().join("cache"),
+        };
+        paths.ensure();
+        let marker = dir.path().join("launched");
+        let mut db = Db::open(&paths.db_file()).unwrap();
+        let g = sh_game(&mut db, "Upscaled", &format!("touch '{}'", marker.display()));
+        drop(db);
+        let (_, bin, _) = crate::optiscaler::tests::turned_on(dir.path(), g.id);
+        // A game update replaced one of OptiScaler's files.
+        std::fs::write(bin.join("libxess.dll"), b"xess from an update").unwrap();
+        let e = run(&paths, &Config::default(), &g.id.to_string()).unwrap_err().to_string();
+        assert!(e.contains("changed") && e.contains("Open Lodestar"), "{e}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "the game wasn't started");
     }
 
     #[test]

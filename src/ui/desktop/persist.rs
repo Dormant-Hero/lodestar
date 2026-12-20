@@ -20,6 +20,7 @@ pub(crate) struct ExplorerState {
     pub playtime: Vec<String>,
     pub size: Vec<String>,
     pub score: Vec<String>,
+    pub time_to_beat: Vec<String>,
     /// Match all (else any) of several values picked in one field.
     pub match_all: bool,
     /// Collapsed section keys.
@@ -45,6 +46,7 @@ impl DesktopUi {
             playtime: f[Facet::Playtime.index()].clone(),
             size: f[Facet::Size.index()].clone(),
             score: f[Facet::Score.index()].clone(),
+            time_to_beat: f[Facet::TimeToBeat.index()].clone(),
             match_all: self.match_all,
             collapsed: self.collapsed.clone(),
             coll: self.coll_sel,
@@ -67,6 +69,7 @@ impl DesktopUi {
         self.facet_sel[Facet::Playtime.index()] = lower(&es.playtime);
         self.facet_sel[Facet::Size.index()] = lower(&es.size);
         self.facet_sel[Facet::Score.index()] = lower(&es.score);
+        self.facet_sel[Facet::TimeToBeat.index()] = lower(&es.time_to_beat);
         self.match_all = es.match_all;
         self.collapsed = es.collapsed.clone();
         self.coll_sel = es.coll;

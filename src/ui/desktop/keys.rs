@@ -15,6 +15,10 @@ impl DesktopUi {
     }
 
     pub(super) fn handle_keys(&mut self, ctx: &egui::Context, st: &mut AppState) {
+        // Ctrl+Q quits even while a dialog, a text field or an open menu has the keyboard.
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Q)) {
+            st.quit();
+        }
         if self.keyboard_taken(ctx, st) {
             return;
         }

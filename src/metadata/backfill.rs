@@ -108,14 +108,17 @@ impl<K: DoneKey> Backfill<K> {
             .collect()
     }
 
-    /// Game `id` had its lookup: never asked again for this key (saved at once).
-    pub fn mark_done(&mut self, db: &Db, id: GameId) {
-        let Some(st) = self.state.as_mut() else {
-            return;
-        };
-        if !st.done.insert(id) {
-            return;
+    /// Game `id` may be asked again (from the next session on): its answer was replaced.
+    pub fn unmark(&mut self, db: &Db, id: GameId) {
+        let kv = self.kv;
+        let st = self.state.get_or_insert_with(|| db.kv_get(kv).map(|s| Done::from_json(&s)).unwrap_or_default());
+        if st.done.remove(&id) {
+            self.save(db);
         }
+    }
+
+    fn save(&self, db: &Db) {
+        let Some(st) = self.state.as_ref() else { return };
         match st.to_json() {
             Ok(s) => {
                 if let Err(e) = db.kv_set(self.kv, &s) {
@@ -124,6 +127,17 @@ impl<K: DoneKey> Backfill<K> {
             }
             Err(e) => log::warn!("{}: saving lookups: {e}", self.what),
         }
+    }
+
+    /// Game `id` had its lookup: never asked again for this key (saved at once).
+    pub fn mark_done(&mut self, db: &Db, id: GameId) {
+        let Some(st) = self.state.as_mut() else {
+            return;
+        };
+        if !st.done.insert(id) {
+            return;
+        }
+        self.save(db);
     }
 }
 
@@ -169,6 +183,15 @@ mod tests {
         b.mark_done(&db, a);
         assert!(b.games_to_ask(&db, 3, &games, true).is_empty());
         assert_eq!(ids(b.games_to_ask(&db, 4, &games, false)), [a], "a new list without the kept games");
+        // Unmarked: asked again in the next session (saved at once).
+        let mut b: Backfill<u64> = Backfill::new("test_backfill", "Test");
+        b.enabled = true;
+        assert_eq!(ids(b.games_to_ask(&db, 4, &games, false)), [a]);
+        b.mark_done(&db, a);
+        b.unmark(&db, a);
+        let mut b: Backfill<u64> = Backfill::new("test_backfill", "Test");
+        b.enabled = true;
+        assert_eq!(ids(b.games_to_ask(&db, 4, &games, false)), [a]);
     }
 
     /// The saved lists keep the names 0.18.8 wrote and read (Wikipedia's key is `prefer`), so

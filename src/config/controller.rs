@@ -9,6 +9,10 @@ use std::collections::BTreeMap;
 pub struct ControllerConfig {
     /// Theme name used in controller mode.
     pub theme: String,
+    /// The identity of that theme (`ThemeInfo::identity`), which finds it after its folder is
+    /// renamed. `theme` decides when both name a theme.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub theme_id: String,
     /// Fullscreen when in controller mode.
     pub fullscreen: bool,
     /// Theme variant (themes can offer several).
@@ -586,6 +590,7 @@ impl Default for ControllerConfig {
     fn default() -> Self {
         ControllerConfig {
             theme: "Lodestar".into(),
+            theme_id: String::new(),
             fullscreen: true,
             variant: None,
             color_scheme: None,

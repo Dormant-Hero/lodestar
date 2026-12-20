@@ -110,6 +110,7 @@ impl App {
         }
         st.auto_art = crate::art_app::AutoArt::new(!scripted);
         st.igdb_backfill.enabled = !scripted;
+        st.ttb_backfill.enabled = !scripted;
         st.wiki_backfill.enabled = !scripted;
         st.title_backfill.enabled = !scripted;
         st.clip_backfill.enabled = !scripted;
@@ -575,7 +576,7 @@ impl App {
             return;
         }
         let hide_test_pending = !matches!(self.hide_test, HideTest::Done) && hide_test_wanted();
-        let busy = self.st.scan.running
+        let busy = self.st.screenshot_waits()
             || !self.opts.inject.is_empty()
             || hide_test_pending
             || self.desktop.debug_keys_pending();

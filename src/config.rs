@@ -490,6 +490,10 @@ pub struct Config {
     pub start_mode: StartMode,
     /// Theme name used in desktop mode (palette + fonts).
     pub desktop_theme: String,
+    /// The identity of that theme (`ThemeInfo::identity`), which finds it after its folder is
+    /// renamed. `desktop_theme` decides when both name a theme.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub desktop_theme_id: String,
     /// The desktop theme's colour scheme (None: its own colours).
     pub desktop_color_scheme: Option<String>,
     /// UI scale multiplier on top of the display scale.
@@ -556,6 +560,10 @@ pub struct Config {
     /// The release the user chose to skip ("Skip this version"): automatic checks don't announce
     /// it; a newer one is announced again.
     pub skipped_update: Option<String>,
+    /// Settings → General → Troubleshooting (logs.rs). Left out of config.toml while it holds
+    /// nothing.
+    #[serde(skip_serializing_if = "TroubleshootingConfig::is_default")]
+    pub troubleshooting: TroubleshootingConfig,
     /// The first start's welcome step (a SteamGridDB key for artwork, welcome_app.rs) still waits
     /// for an answer. Only a fresh install sets it (`Config::load` without a config file), so
     /// configs from before it existed never show the step.
@@ -593,6 +601,37 @@ pub struct Config {
     /// (secrets.rs), for Settings to ask for until they are typed again. Names only.
     #[serde(skip_serializing_if = "crate::secrets::KeysLost::is_empty")]
     pub keys_lost: crate::secrets::KeysLost,
+}
+
+/// Settings → General → Troubleshooting: detailed logging (logs.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TroubleshootingConfig {
+    /// Detailed logging is on until this time (unix seconds); it switches itself off then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detailed_logging_until: Option<i64>,
+}
+
+impl TroubleshootingConfig {
+    pub fn is_default(&self) -> bool {
+        *self == TroubleshootingConfig::default()
+    }
+    /// Is detailed logging on at `now`?
+    pub fn detailed_on(&self, now: i64) -> bool {
+        self.detailed_logging_until.is_some_and(|t| t > now)
+    }
+    /// Switch detailed logging on (for [`crate::logs::DETAILED_DAYS`] from `now`) or off.
+    pub fn set_detailed(&mut self, on: bool, now: i64) {
+        self.detailed_logging_until = on.then(|| now + crate::logs::DETAILED_DAYS * 86_400);
+    }
+    /// Forget a time that has passed (at start), so config.toml goes back to saying nothing.
+    pub fn expire(&mut self, now: i64) -> bool {
+        let gone = self.detailed_logging_until.is_some_and(|t| t <= now);
+        if gone {
+            self.detailed_logging_until = None;
+        }
+        gone
+    }
 }
 
 /// Achievements (achievements/mod.rs). Keys are kept like the other secrets (secrets.rs), never
@@ -918,6 +957,7 @@ impl Default for Config {
         Config {
             start_mode: StartMode::Desktop,
             desktop_theme: "Lodestar".into(),
+            desktop_theme_id: String::new(),
             desktop_color_scheme: None,
             ui_scale: 1.0,
             minimize_on_launch: true,
@@ -945,6 +985,7 @@ impl Default for Config {
             save_backups: Default::default(),
             check_updates: true,
             skipped_update: None,
+            troubleshooting: TroubleshootingConfig::default(),
             welcome_pending: false,
             keys_in_keyring: Default::default(),
             keys_cleared: Default::default(),
@@ -1225,6 +1266,26 @@ fn game_option_problems(text: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    /// Each mode's chosen theme is saved as its key, as before, with the theme's identity
+    /// beside it; an identity that isn't known is left out.
+    #[test]
+    fn the_chosen_themes_are_saved_by_key_with_their_identities_beside_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        let mut c = Config::default();
+        c.save(&file).unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("theme_id"));
+        c.desktop_theme = "night".into();
+        c.desktop_theme_id = "maker.night".into();
+        c.controller.theme = "Shelf".into();
+        c.controller.theme_id = "lodestar.shelf".into();
+        c.save(&file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("desktop_theme = \"night\"\ndesktop_theme_id = \"maker.night\"\n"), "{text}");
+        assert!(text.contains("\ntheme = \"Shelf\"\ntheme_id = \"lodestar.shelf\"\n"), "{text}");
+        assert_eq!(Config::load_with(&file, None), c);
+    }
+
     #[test]
     fn source_credentials_and_redaction() {
         let mut m = MetadataConfig::default();
@@ -1365,6 +1426,52 @@ mod tests {
         assert_eq!(s.hidden_sections, ["genre"]);
         s.set_section("genre", true);
         assert!(s.is_empty());
+    }
+
+    /// The top bar shows every control by default, and nothing about it is written then.
+    #[test]
+    fn desktop_topbar_shows_everything_by_default() {
+        let c = Config::default();
+        assert!(TopBarItem::ALL.iter().all(|&i| c.desktop.topbar.shows(i)));
+        let text = toml::to_string_pretty(&c).unwrap();
+        assert!(!text.contains("topbar"), "{text}");
+    }
+
+    /// Hidden top-bar controls survive a save and a load; a file from before the choice reads
+    /// as everything shown; an id this version doesn't know is kept and ignored.
+    #[test]
+    fn desktop_topbar_choice_round_trip() {
+        let mut c = Config::default();
+        c.desktop.topbar.set(TopBarItem::Random, false);
+        c.desktop.topbar.set(TopBarItem::Group, false);
+        let text = toml::to_string_pretty(&c).unwrap();
+        let (back, problems) = Config::parse_lenient(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(back.desktop.topbar, c.desktop.topbar);
+        assert!(!back.desktop.topbar.shows(TopBarItem::Random) && !back.desktop.topbar.shows(TopBarItem::Group));
+        assert!(back.desktop.topbar.shows(TopBarItem::Search));
+
+        let (old, problems) = Config::parse_lenient("[desktop]\nview = \"list\"\nshow_sidebar = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(old.desktop.topbar.is_empty());
+        assert!(TopBarItem::ALL.iter().all(|&i| old.desktop.topbar.shows(i)));
+
+        let future = "[desktop.topbar]\nhidden = [\"sort\", \"badges\"]\nsomething_new = 1\n";
+        let (f, problems) = Config::parse_lenient(future);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!f.desktop.topbar.shows(TopBarItem::Sort) && f.desktop.topbar.shows(TopBarItem::Reverse));
+        assert_eq!(f.desktop.topbar.hidden, ["sort", "badges"]);
+    }
+
+    /// Hiding twice keeps one id; showing again leaves no trace.
+    #[test]
+    fn desktop_topbar_choice_set() {
+        let mut t = TopBarChoice::default();
+        t.set(TopBarItem::Search, false);
+        t.set(TopBarItem::Search, false);
+        assert_eq!(t.hidden, ["search"]);
+        t.set(TopBarItem::Search, true);
+        assert!(t.is_empty());
     }
 
     /// Settings → Categories round trip: nothing is written while nothing was chosen; a wrong

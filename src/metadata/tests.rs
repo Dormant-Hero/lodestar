@@ -221,6 +221,130 @@ fn igdb_backfill_asks_only_igdb_and_only_fills_gaps() {
     crate::igdb::forget_token(id, secret);
 }
 
+fn ttb_route(game: u64) -> String {
+    format!("POST {}\n{}", crate::igdb::time_to_beat_url(), crate::igdb::time_to_beat_body(game))
+}
+
+/// A game IGDB matches gets its time to beat with the rest; trouble asking for the time to beat
+/// costs only that.
+#[test]
+fn igdb_brings_the_time_to_beat_along() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (id, secret) = ("md-cid-ttb", "md-secret-ttb");
+    crate::igdb::forget_token(id, secret);
+    let search = format!("POST {}\n{}", crate::igdb::games_url(), crate::igdb::search_body("Celeste"));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&token_route(id, secret), fixture!("twitch_token.json"))
+            .ok(&search, fixture!("igdb_games_celeste.json"))
+            .ok(&ttb_route(26226), fixture!("igdb_time_to_beat_celeste.json")),
+        tmp.path(),
+    );
+    let mut g = Game::blank("Celeste");
+    g.id = 3;
+    let mut job = Job::from_game(&g);
+    job.want = Wanted { meta: true, extra: true, ..Default::default() };
+    let cfg = igdb_cfg(id, secret);
+    let r = w.process(&job, &cfg).unwrap();
+    let t = r.meta.time_to_beat.clone().unwrap();
+    assert_eq!((t.main, t.extra, t.complete), (Some(8 * 3600), Some(12 * 3600), Some(38 * 3600)));
+    assert_eq!(t.source.as_deref(), Some("IGDB"));
+    assert_eq!(r.meta.series.as_deref(), Some("Celeste"));
+    // The time-to-beat request fails: the rest of IGDB's answer still comes.
+    w.http = std::mem::take(&mut w.http).net_err(&ttb_route(26226));
+    let r = w.process(&job, &cfg).unwrap();
+    assert_eq!((r.meta.time_to_beat, r.meta.series.as_deref()), (None, Some("Celeste")));
+    // IGDB has no time for it: none, and nothing else changes.
+    w.http = std::mem::take(&mut w.http).ok(&ttb_route(26226), b"[]");
+    let r = w.process(&job, &cfg).unwrap();
+    assert_eq!((r.meta.time_to_beat, r.meta.critic_score), (None, Some(92)));
+    crate::igdb::forget_token(id, secret);
+}
+
+/// A game looked up before without a time to beat gets one quiet IGDB lookup of only that.
+#[test]
+fn time_to_beat_lookup_asks_igdb_for_only_the_time() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (id, secret) = ("md-cid-ttb2", "md-secret-ttb2");
+    crate::igdb::forget_token(id, secret);
+    let mut g = steam_game_for_fetcher();
+    g.source_id = "1245620".into();
+    g.launch = Some(LaunchSpec::Steam { appid: 1245620 });
+    g.meta = Metadata { description: Some("From the Steam store".into()), ..Default::default() };
+    let job = Job::time_to_beat(&g).unwrap();
+    assert_eq!(job.only, Some(OnlySource::IgdbTimeToBeat));
+    assert!(!job.want.meta && !job.want.extra && !job.want.protondb && !job.want.any_art());
+    let mut has = g.clone();
+    has.meta.time_to_beat = Some(TimeToBeat { main: Some(60), ..Default::default() });
+    assert!(Job::time_to_beat(&has).is_none(), "an add-on's time to beat is kept");
+    let ext = format!("POST {}\n{}", crate::igdb::external_games_url(), crate::igdb::steam_body(1245620));
+    let by_id = format!("POST {}\n{}", crate::igdb::games_url(), crate::igdb::by_ids_body(&[26226]));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&token_route(id, secret), fixture!("twitch_token.json"))
+            .ok(&ext, fixture!("igdb_external_steam.json"))
+            .ok(&by_id, fixture!("igdb_games_celeste.json"))
+            .ok(&ttb_route(26226), fixture!("igdb_time_to_beat_celeste.json")),
+        tmp.path(),
+    );
+    let mut cfg = igdb_cfg(id, secret);
+    cfg.steam_store = true;
+    assert!(eligible(&job, &cfg));
+    let r = w.process(&job, &cfg).unwrap();
+    assert_eq!(r.only, Some(OnlySource::IgdbTimeToBeat));
+    assert_eq!(r.meta, Metadata { time_to_beat: r.meta.time_to_beat.clone(), ..Default::default() }, "only the time");
+    assert_eq!(r.meta.time_to_beat.as_ref().and_then(|t| t.main), Some(8 * 3600));
+    assert!(w.http.calls.iter().all(|(u, _)| !u.contains("steampowered")), "{:?}", w.http.calls);
+    // Trouble, or no answer at all from the time-to-beat request: the job fails, so the game
+    // is asked again another time (only IGDB's empty answer means it has none).
+    w.http = std::mem::take(&mut w.http).net_err(&ttb_route(26226));
+    assert!(w.process(&job, &cfg).is_err());
+    w.http = std::mem::take(&mut w.http).status(&ttb_route(26226), 400);
+    assert!(w.process(&job, &cfg).is_err());
+    w.http = std::mem::take(&mut w.http).ok(&ttb_route(26226), b"[]");
+    assert_eq!(w.process(&job, &cfg).unwrap().meta.time_to_beat, None);
+    // Without IGDB set up (or switched off) it isn't the fetcher's.
+    assert!(!eligible(&job, &MetadataConfig::default()));
+    let mut off = cfg.clone();
+    off.igdb_metadata = false;
+    assert!(!eligible(&job, &off));
+    crate::igdb::forget_token(id, secret);
+}
+
+/// The time to beat is of the game the metadata came from: by its stored IGDB page (the game
+/// the user picked in Download metadata… included), never another game of the same name.
+#[test]
+fn time_to_beat_lookup_takes_the_game_the_metadata_came_from() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (id, secret) = ("md-cid-ttb3", "md-secret-ttb3");
+    crate::igdb::forget_token(id, secret);
+    let mut g = Game::blank("Doom");
+    g.id = 5;
+    g.meta.igdb_url = Some("https://www.igdb.com/games/doom--1".into());
+    let slug = format!("POST {}\n{}", crate::igdb::games_url(), crate::igdb::by_slug_body("doom--1"));
+    let by_name = format!("POST {}\n{}", crate::igdb::games_url(), crate::igdb::search_body("Doom"));
+    let mut w = worker(
+        FakeHttp::default()
+            .ok(&token_route(id, secret), fixture!("twitch_token.json"))
+            .ok(&slug, br#"[{"id":673}]"#)
+            .ok(&by_name, fixture!("igdb_games_celeste.json"))
+            .ok(&ttb_route(673), br#"[{"game_id":673,"hastily":25200}]"#),
+        tmp.path(),
+    );
+    let cfg = igdb_cfg(id, secret);
+    let job = Job::time_to_beat(&g).unwrap();
+    let r = w.process(&job, &cfg).unwrap();
+    assert_eq!(r.meta.time_to_beat.and_then(|t| t.main), Some(25200));
+    assert!(w.http.calls.iter().all(|(u, _)| *u != by_name), "never by name: {:?}", w.http.calls);
+    // No answer for the page (a refused request): the job fails, so it's asked again later.
+    w.http = std::mem::take(&mut w.http).status(&slug, 400);
+    assert!(w.process(&job, &cfg).is_err());
+    // IGDB doesn't know the page: no time, and the lookup is settled.
+    w.http = std::mem::take(&mut w.http).ok(&slug, b"[]");
+    assert_eq!(w.process(&job, &cfg).unwrap().meta.time_to_beat, None);
+    crate::igdb::forget_token(id, secret);
+}
+
 #[test]
 fn igdb_trouble_never_leaks_secrets_or_retries_bad_credentials() {
     let tmp = tempfile::tempdir().unwrap();

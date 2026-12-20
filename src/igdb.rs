@@ -153,6 +153,46 @@ pub fn by_ids_body(ids: &[u64]) -> String {
     format!("fields {FIELDS}; where id = ({}); limit 10;", ids.join(","))
 }
 
+/// IGDB's time to beat of one game (its own endpoint, keyed by the game's IGDB id).
+pub fn time_to_beat_url() -> String {
+    format!("{IGDB_API}/game_time_to_beats")
+}
+
+pub fn time_to_beat_body(game: u64) -> String {
+    format!("fields game_id,hastily,normally,completely,count; where game_id = {game}; limit 1;")
+}
+
+/// `/game_time_to_beats` → the game's times, "IGDB" as their source (Ok(None): IGDB has none
+/// for it). None = malformed.
+pub fn parse_time_to_beat(body: &[u8]) -> Option<Option<crate::model::TimeToBeat>> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    let Some(row) = v.as_array()?.first() else { return Some(None) };
+    let secs = |k: &str| row.get(k).and_then(Value::as_u64);
+    Some(crate::model::TimeToBeat::checked(secs("hastily"), secs("normally"), secs("completely")).map(|mut t| {
+        t.source = Some("IGDB".into());
+        t
+    }))
+}
+
+/// The slug of an IGDB game page (`https://www.igdb.com/games/<slug>`), as stored with a game's
+/// metadata (`Metadata::igdb_url`). None for anything else.
+pub fn slug_of(url: &str) -> Option<&str> {
+    let slug = url.strip_prefix("https://www.igdb.com/games/")?.trim_end_matches('/');
+    (!slug.is_empty() && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+        .then_some(slug)
+}
+
+/// The IGDB game with this slug (its page's game): `parse_ids` reads the answer.
+pub fn by_slug_body(slug: &str) -> String {
+    format!("fields id; where slug = {}; limit 1;", quoted(slug))
+}
+
+/// `/games` asked for ids only → the ids. None = malformed.
+pub fn parse_ids(body: &[u8]) -> Option<Vec<u64>> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    Some(v.as_array()?.iter().filter_map(|g| g.get("id").and_then(Value::as_u64)).collect())
+}
+
 pub fn steam_body(appid: u32) -> String {
     format!("fields game; where external_game_source = {EXTERNAL_STEAM} & uid = \"{appid}\"; limit 5;")
 }
@@ -472,6 +512,10 @@ pub fn headers<'a>(client_id: &'a str, token: &'a str) -> [(&'static str, String
 /// The DB `kv` key of the IGDB backfill's list (`metadata::backfill`, keyed by `cache_key`).
 pub const BACKFILL_KV: &str = "igdb_backfill";
 
+/// The DB `kv` key of the time-to-beat lookups' list (games looked up before without one,
+/// keyed by `cache_key`).
+pub const TIME_TO_BEAT_KV: &str = "igdb_ttb_backfill";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,6 +587,38 @@ mod tests {
         assert_eq!(calls, 2);
         forget_token("cid", "sec");
         assert!(cached_token("cid", "sec").is_none());
+    }
+
+    #[test]
+    fn parses_time_to_beat() {
+        let t = parse_time_to_beat(fixture!("igdb_time_to_beat_celeste.json")).unwrap().unwrap();
+        assert_eq!((t.main, t.extra, t.complete), (Some(8 * 3600), Some(12 * 3600), Some(38 * 3600)));
+        assert_eq!(t.source.as_deref(), Some("IGDB"));
+        assert_eq!(parse_time_to_beat(b"[]"), Some(None), "IGDB has none for the game");
+        assert_eq!(parse_time_to_beat(br#"[{"game_id":1,"count":0}]"#), Some(None));
+        // A missing or nonsense time drops only itself.
+        let t = parse_time_to_beat(br#"[{"normally":-5,"completely":7200}]"#).unwrap().unwrap();
+        assert_eq!((t.main, t.extra, t.complete), (None, None, Some(7200)));
+        assert_eq!(parse_time_to_beat(b"{\"message\":\"x\"}"), None);
+        assert_eq!(
+            time_to_beat_body(26226),
+            "fields game_id,hastily,normally,completely,count; where game_id = 26226; limit 1;"
+        );
+        assert_eq!(time_to_beat_url(), format!("{IGDB_API}/game_time_to_beats"));
+    }
+
+    #[test]
+    fn finds_a_game_by_its_page() {
+        assert_eq!(slug_of("https://www.igdb.com/games/doom--1"), Some("doom--1"));
+        assert_eq!(slug_of("https://www.igdb.com/games/celeste/"), Some("celeste"));
+        for not in
+            ["https://www.igdb.com/games/", "https://www.igdb.com/games/a\"b", "https://example.com/games/x", "x"]
+        {
+            assert_eq!(slug_of(not), None, "{not}");
+        }
+        assert_eq!(by_slug_body("doom--1"), "fields id; where slug = \"doom--1\"; limit 1;");
+        assert_eq!(parse_ids(br#"[{"id":7351},{"x":1}]"#), Some(vec![7351]));
+        assert_eq!(parse_ids(b"{}"), None);
     }
 
     #[test]
