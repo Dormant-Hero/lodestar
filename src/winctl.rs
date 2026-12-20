@@ -20,8 +20,9 @@
 //! Hyprland / Sway are asked to focus our pid; other Wayland compositors only get a request
 //! for attention.
 //!
-//! `activate_pids(ctx, p, pids, on_fail)` brings another program's window (the running game,
-//! the in-game menu's Resume) to the front the same ways; `on_fail` runs when no route worked.
+//! `activate_pids(p, pids, store_too, on_fail)` brings another program's window (the running
+//! game, the in-game menu's Resume) to the front the same ways; `on_fail` runs when no route
+//! worked. `show_all_pids(p, pids)` brings every window of `pids` (the player asked for them all).
 //!
 //! `--tray` starts hidden: `start_out_of_sight(p)` runs before the window first shows (else it
 //! would show until Lodestar hides it in that first frame).

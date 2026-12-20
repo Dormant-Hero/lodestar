@@ -138,6 +138,7 @@ impl Launcher {
             hygiene: None,
             hygiene_ids: Default::default(),
             via: HashMap::new(),
+            modes: HashMap::new(),
             foreign: Default::default(),
             adopted_tags: HashMap::new(),
             ended_tags: Default::default(),
@@ -320,6 +321,7 @@ impl Launcher {
         };
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));
+        self.modes.insert(id, mode);
         self.register_hygiene(id, r, plan, mode, &tag);
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);
@@ -656,6 +658,19 @@ impl Launcher {
     #[cfg(test)]
     pub fn pretend_kind(&mut self, id: GameId, kind: ResolvedKind) {
         self.kinds.insert(id, kind);
+    }
+
+    /// Lodestar knows the processes of game `id` for sure: it follows them (the launch's tag and
+    /// its session, the started process, or Steam's reaper), not only its install folder (a game
+    /// handed to another launcher or a store client, one picked up running by its folder).
+    pub fn follows_processes(&self, id: GameId) -> bool {
+        matches!(self.modes.get(&id), Some(track::Mode::Session | track::Mode::Process | track::Mode::Steam { .. }))
+    }
+
+    /// Tests: `id` counts as followed as `mode`.
+    #[cfg(test)]
+    pub fn pretend_mode(&mut self, id: GameId, mode: track::Mode) {
+        self.modes.insert(id, mode);
     }
 
     /// Tests: `id` counts as launched through `via`.

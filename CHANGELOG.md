@@ -15,8 +15,8 @@
 ### Fixes
 - **Resume game goes back to the game, never to Steam.** When Lodestar had started Steam for a game, Resume in
   the in-game menu could bring Steam's store window to the front instead. It now brings back only the game's own
-  window. If Lodestar can't find it, it says so and lets you try again, show all of the game's windows or quit
-  the game.
+  window. If Lodestar can't find it, it says so and lets you try again, show all of the game's windows, hide
+  Lodestar or quit the game.
 - **Steam games that process shaders before they start now start properly.** When Steam had to get a game
   ready or process its shaders first, Lodestar could take that for the game itself, count it as ended a minute
   later and close Steam in the middle of it, or think another game was running while Steam was only getting it

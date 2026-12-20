@@ -861,6 +861,9 @@ pub struct Launcher {
     hygiene_ids: std::collections::HashSet<GameId>,
     /// What each game was last started through (for "Starting X via Y…").
     via: HashMap<GameId, Via>,
+    /// How the monitor follows each game's last launch or adoption (whether Lodestar knows its
+    /// processes, or only its folder).
+    modes: HashMap<GameId, track::Mode>,
     /// Adopted games another running Lodestar follows (it records their sessions).
     foreign: std::collections::HashSet<GameId>,
     /// Launch tags of adopted games that are followed now…

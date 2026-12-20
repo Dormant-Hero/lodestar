@@ -17,7 +17,7 @@ pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<
 /// game's screen): as [`game_pids`], but without the store client's own processes and what isn't
 /// the game.
 ///
-/// * A Steam game, once Steam's reaper for it runs: only the reaper's processes. A Steam that
+/// * A Steam game: only the processes of Steam's reaper for it (none before it starts). A Steam that
 ///   Lodestar started for the launch carries the launch's tag, so all of Steam (its library and
 ///   store windows, its web helper's sandbox with its own namespace pids) would count otherwise:
 ///   found on the real machine, where Resume brought Steam's store window to the front.
@@ -111,11 +111,9 @@ fn pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>, windows: bool) -
                 })
             })
             .collect();
-        if !reapers.is_empty() {
-            roots = reapers;
-        } else {
-            roots.retain(|r| !banned.contains(r));
-        }
+        // Steam runs the game under its reaper: nothing else is the game (before the reaper
+        // starts, or after it ended, nothing is).
+        roots = reapers;
     } else {
         roots.retain(|r| !banned.contains(r));
     }
@@ -276,9 +274,8 @@ mod tests {
             let mut got = window_pids(root, 63, Some(2679460));
             got.sort();
             assert_eq!(got, vec![32, (F + 5) as u32, (F + 6) as u32], "Steam ran before: {steam_was_running}");
-            // Before Steam's reaper runs: none of Steam either.
-            let reaperless = window_pids(root, 63, Some(1));
-            assert!(!reaperless.iter().any(|p| [3, 4, (F + 2) as u32, (F + 4) as u32].contains(p)), "{reaperless:?}");
+            // Before Steam's reaper runs (or after it ended): nothing, not the tagged `steam` script.
+            assert!(window_pids(root, 63, Some(1)).is_empty());
         }
         // Heroic's own window isn't the game's; the game it starts is.
         let dir = tempfile::tempdir().unwrap();

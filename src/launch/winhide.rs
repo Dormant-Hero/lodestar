@@ -12,9 +12,9 @@
 //!
 //! CONTRACT: `iconify_windows_of(display, pids) -> anyhow::Result<usize>` (windows asked to
 //! iconify). `display` None = `$DISPLAY`; no display at all → Ok(0). Never panics without a WM.
-//! `activate_window_of(display, pids) -> anyhow::Result<bool>`: ask the window manager to bring
-//! the largest normal window of `pids` (never one of a store client's classes, Steam's) to the
-//! front and focus it (`_NET_ACTIVE_WINDOW`, sent as
+//! `activate_window_of(display, pids, store_too) -> anyhow::Result<bool>`: ask the window manager
+//! to bring the largest normal window of `pids` (never one of a store client's classes, Steam's,
+//! unless `store_too`) to the front and focus it (`_NET_ACTIVE_WINDOW`, sent as
 //! a pager would, which focus-stealing prevention lets through) — un-minimising it too.
 //! `show_windows_of(display, pids) -> anyhow::Result<usize>`: the same for every normal window of
 //! `pids`, the newest last (Steam's windows the player asked to see while a game starts).

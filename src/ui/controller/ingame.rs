@@ -333,7 +333,8 @@ impl ControllerUi {
     /// Back to the game: the in-game menu closes, the game's own window comes to the front: the
     /// largest of its processes' windows, never its store client's (a Steam Lodestar started for
     /// the launch is among the game's processes; its store window used to win). When none is
-    /// found, Lodestar stays and says so ([`Self::resume_missed`]).
+    /// found, Lodestar stays and says so ([`Self::resume_missed`]) if it can tell what happened,
+    /// else it steps aside ([`after_no_window`]).
     fn resume(&mut self, st: &mut AppState) {
         self.back_to_game(st, true);
     }
@@ -412,6 +413,8 @@ impl ControllerUi {
                     Item::action("Try again", Act::Resume),
                     Item::action("Show all its windows", Act::ShowGameWindows(id))
                         .with_help("Every window of the game's processes, its store client's too."),
+                    Item::action("Hide Lodestar", Act::HideLodestar)
+                        .with_help("Lodestar minimises itself; the game may be under it."),
                     Item::action("Quit game…", Act::QuitGameAsk(id)).danger(),
                 ],
             )
@@ -574,6 +577,15 @@ impl ControllerUi {
                 crate::ui::launching::show_steam(st, id);
             }
             Act::ShowGameWindows(id) => self.show_game_windows(st, id),
+            Act::HideLodestar => {
+                self.sys.menus.retain(|m| on_top(&m.kind));
+                if st.no_launch {
+                    log::info!("screenshot run: not minimising Lodestar");
+                } else {
+                    self.sys.resumed_minimised.store(true, Ordering::SeqCst);
+                    st.ctx().send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+            }
             Act::QuitGameDo(id) => {
                 self.sys.menus.retain(|m| m.kind != MenuKind::InGameConfirm);
                 crate::ui::launching::stop(st, id);
@@ -893,15 +905,22 @@ mod tests {
         // Which games Lodestar knows the processes of, and Steam's app id for them.
         let dir = tempfile::tempdir().unwrap();
         let (mut st, id) = st_with_game(dir.path());
-        assert!(!crate::ui::launching::processes_known(&st, id), "not launched (picked up running)");
+        use crate::launch::track::Mode;
+        assert!(!crate::ui::launching::processes_known(&st, id), "not launched");
+        for (mode, known) in [
+            (Mode::Session, true),
+            (Mode::Process, true),
+            (Mode::Steam { appid: 1 }, true),
+            (Mode::Folder, false),
+            (Mode::GameFolder, false),
+            (Mode::Untracked, false),
+        ] {
+            st.launcher.pretend_mode(id, mode);
+            assert_eq!(crate::ui::launching::processes_known(&st, id), known, "{mode:?}");
+        }
         st.launcher.pretend_kind(id, crate::launch::ResolvedKind::Process);
-        st.launcher.pretend_via(id, crate::launch::Via::Heroic);
-        assert!(!crate::ui::launching::processes_known(&st, id), "handed to Heroic");
-        st.launcher.pretend_via(id, crate::launch::Via::Direct);
-        assert!(crate::ui::launching::processes_known(&st, id), "started by Lodestar: its tag");
-        assert_eq!(crate::ui::launching::steam_appid(&st, id), None);
+        assert_eq!(crate::ui::launching::steam_appid(&st, id), None, "a Steam game's own program");
         st.launcher.pretend_kind(id, crate::launch::ResolvedKind::SteamShortcut { appid: 3_000_000_123 });
-        assert!(crate::ui::launching::processes_known(&st, id), "Steam's reaper");
         assert_eq!(crate::ui::launching::steam_appid(&st, id), Some(3_000_000_123), "a shortcut's own");
         let dir2 = tempfile::tempdir().unwrap();
         let (mut st2, id2) = st_with_game(dir2.path());
@@ -938,7 +957,11 @@ mod tests {
             Some("It may still be loading, or it's on another screen or minimised.")
         );
         let acts: Vec<_> = top.items.iter().filter_map(|i| i.act.clone()).collect();
-        assert_eq!(acts, vec![Act::Resume, Act::ShowGameWindows(id), Act::QuitGameAsk(id)]);
+        assert_eq!(
+            acts,
+            vec![Act::Resume, Act::ShowGameWindows(id), Act::HideLodestar, Act::QuitGameAsk(id)],
+            "always a way back to the game"
+        );
         assert!(ui.wants_full_input(), "the pad reaches the message");
         assert!(ui.sys.resume_missed.lock().is_none(), "shown once");
         ui.sys_nav(&mut st, Nav::Back, 2.0);
