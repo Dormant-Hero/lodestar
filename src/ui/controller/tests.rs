@@ -2089,6 +2089,46 @@ fn a_theme_menu_reopened_during_a_failing_switch_keeps_the_theme_from_before() {
     }
 }
 
+/// A switch chosen in the theme menu lands in the frame the reopened menu is backed out of, or
+/// a theme that can't be read is chosen in it, before the menu previews anything: what shows
+/// is the theme that landed, with the colour scheme picked.
+#[test]
+fn a_theme_menu_used_in_the_frame_its_switch_lands_goes_back_to_that_theme() {
+    for choose_bad in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        crate::test_support::write_file(
+            &themes.join("good/theme.toml"),
+            "[theme]\nname = \"Good\"\n[palette]\naccent = \"#111111\"\n\
+             [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+        );
+        crate::test_support::write_file(&themes.join("bad/theme.toml"), "[theme]\nname = \"Bad\"\n");
+        st.themes.refresh();
+        std::fs::write(themes.join("bad/theme.toml"), "this is = = not toml").unwrap();
+        st.config.controller.color_scheme = Some("dark".into());
+        let held = st.hold_theme_loads();
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+        ui.menu_act(&mut st, Act::SetTheme("good".into()), 0.0);
+        assert_eq!(held.started(), "good");
+        ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+        held.release();
+        st.settle_theme_loads();
+        if choose_bad {
+            ui.menu_act(&mut st, Act::SetTheme("bad".into()), 2.0);
+            assert_eq!(held.started(), "bad");
+            held.release();
+            st.settle_theme_loads();
+        } else {
+            ui.menu_nav(&mut st, Nav::Back, 2.0);
+        }
+        assert!(ui.theme_preview.is_none());
+        assert_eq!((st.controller_theme.key.as_str(), st.config.controller.theme.as_str()), ("good", "good"));
+        assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#222222");
+    }
+}
+
 /// A look read for the theme creator's start page and never taken there is not what the theme
 /// menu previews: the theme's files changed since, and the menu reads them again.
 #[test]
