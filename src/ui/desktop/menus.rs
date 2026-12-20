@@ -249,6 +249,11 @@ pub(crate) fn game_menu(
     if caps.is_some_and(|c| c.save_backups) && ui.button("Save backups…").clicked() {
         actions.push(Action::SaveBackups(g.id));
     }
+    if caps.is_some_and(|c| c.save_backups && c.has_backup)
+        && ui.button("Restore saves…").on_hover_text("Put back its newest backup (it asks first)").clicked()
+    {
+        actions.push(Action::RestoreSaves(g.id));
+    }
     if crate::optiscaler_app::can_offer(g) && ui.button("OptiScaler…").on_hover_text(crate::optiscaler::WHAT).clicked()
     {
         actions.push(Action::OptiScaler(g.id));

@@ -66,6 +66,10 @@ pub(crate) enum Action {
     CalcSize(GameId),
     /// Right-click → Save backups…: the game's save folders and backups.
     SaveBackups(GameId),
+    /// Right-click → Restore saves…: its newest backup, after one question.
+    RestoreSaves(GameId),
+    /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
+    BackupsPage,
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
     OptiScaler(GameId),
     /// A sidebar entry's right-click → Back up saves of these games.
@@ -306,6 +310,13 @@ impl DesktopUi {
             Action::CreateShortcut(id) => st.create_desktop_shortcut(id),
             Action::CalcSize(id) => st.calc_install_size(id),
             Action::SaveBackups(id) => self.dlg.saves = saves_ui::SavesDlg::open(st, id),
+            Action::RestoreSaves(id) => {
+                self.dlg.saves = saves_ui::SavesDlg::open(st, id);
+                if let Some(d) = &mut self.dlg.saves {
+                    d.ask_latest = true;
+                }
+            }
+            Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),
             Action::HideSidebarSection(key) => {
@@ -358,7 +369,10 @@ impl DesktopUi {
             Action::About => self.dlg.about = true,
             Action::Credits => self.dlg.credits = Some(credits::CreditsDlg::default()),
             Action::WhatsNew => self.dlg.whats_new = true,
-            Action::Statistics => self.stats = Some(stats::StatsPage::default()),
+            Action::Statistics => {
+                self.backups = None;
+                self.stats = Some(stats::StatsPage::default());
+            }
         }
     }
 

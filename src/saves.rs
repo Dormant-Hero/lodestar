@@ -7,6 +7,7 @@
 //! * `manifest`: Ludusavi's save-location list, fetched rarely and conditionally, cached.
 //! * `find`: a game's save folders (the list's paths in its prefix / home, the player's own).
 //! * `report`: `lodestar --save-backups-report`, every game's saves or why none were found.
+//! * `contents`: what a backup holds, from its index (the Save backups page).
 //! * `store`: the backup folder's layout, listing, and the limits.
 //! * `restore`: putting a backup back without ever damaging the current saves (stage, verify,
 //!   journal, atomic swap, rollback, recovery after a crash).
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub mod archive;
+pub mod contents;
 pub mod find;
 pub mod lutris;
 pub mod manifest;

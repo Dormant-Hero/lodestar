@@ -23,6 +23,8 @@ pub(crate) struct SavesPage {
     pick: Option<Pick>,
     /// Testing hook (`settings-save-backups-advanced`): open the Advanced fold once.
     pub(crate) open_advanced: bool,
+    /// "Show backups" was clicked: Settings closes and the Save backups page opens.
+    pub(crate) show: bool,
 }
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
@@ -97,7 +99,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     let mut ch = false;
     let folder = st.config.save_backups.folder(&st.paths);
     let shown = short_path(&folder, &st.paths.home);
-    let (mut open, mut change, mut all) = (false, false, false);
+    let (mut open, mut change, mut all, mut show) = (false, false, false, false);
     let picking = p.pick.is_some();
     let (uses, sub) = uses_line(st);
     let progress = st.saves.progress.clone();
@@ -125,6 +127,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         row_separator(ui, pal);
         row(ui, pal, &uses, &[(sub, pal.dim)], |ui| {
             all = ui.add_enabled(progress.is_none(), egui::Button::new("Back up all saves now")).clicked();
+            show = ui.button("Show backups").on_hover_text("Every game's backups: what each holds, restore").clicked();
         });
         if let Some((done, of, name)) = &progress {
             row_separator(ui, pal);
@@ -145,6 +148,9 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     }
     if all {
         st.back_up_all_saves();
+    }
+    if show {
+        p.show = true;
     }
     if change {
         p.pick = Some(Pick::start(ui.ctx(), PickKind::Folder, "Choose where save backups go", Some(folder)));

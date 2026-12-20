@@ -32,8 +32,9 @@ pub(crate) struct SavesDlg {
     pick: Option<Pick>,
     /// Back up saves now was clicked and the backup thread hasn't finished yet.
     backing_up: bool,
-    /// Testing hook (`save-backups-confirm`): ask about the newest backup once it is listed.
-    pub debug_confirm: bool,
+    /// Right-click → Restore saves… (and the testing hook `save-backups-confirm`): ask about its
+    /// newest backup once it is listed.
+    pub ask_latest: bool,
 }
 
 impl SavesDlg {
@@ -49,7 +50,7 @@ impl SavesDlg {
             confirm: None,
             pick: None,
             backing_up: false,
-            debug_confirm: false,
+            ask_latest: false,
         })
     }
 }
@@ -108,10 +109,10 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         Some((id, v)) if *id == d.id => v.clone(),
         _ => None,
     };
-    if d.debug_confirm
-        && let Some(b) = view.as_ref().and_then(|v| v.backups.first())
+    if d.ask_latest
+        && let Some(b) = view.as_ref().and_then(|v| v.backups.iter().find(|b| !b.newer))
     {
-        d.debug_confirm = false;
+        d.ask_latest = false;
         d.confirm = Some(b.clone());
     }
     let blocked = st.restore_waits(d.id);

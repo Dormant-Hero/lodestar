@@ -36,6 +36,105 @@ pub struct SavesState {
     /// "Over your total limit" was said this session (it is said once).
     told_over: bool,
     started: bool,
+    /// The games a backup of many games leaves out, with why: from the last "Back up all", or
+    /// asked when the Save backups page opens (None while it looks).
+    pub left_out: Option<Vec<(GameId, String, Outcome)>>,
+    /// What the last backup of many games did (the Save backups page lists it).
+    pub last_all: Option<LastAll>,
+    /// What each backup holds, once asked (the Save backups page).
+    pub contents: std::collections::HashMap<PathBuf, Result<crate::saves::contents::Holds, String>>,
+    /// Restoring the newest backup of several games, one after the other.
+    pub batch: Option<Batch>,
+    /// The "Back up all" toast's Show was pressed: the Save backups page opens (desktop).
+    pub show_page: bool,
+}
+
+/// A game with backups, as the Save backups page lists it.
+#[derive(Clone, Debug)]
+pub struct BackedUp {
+    /// `GameRef::key`.
+    pub key: String,
+    /// In the library (else it can't be restored from Lodestar).
+    pub id: Option<GameId>,
+    pub name: String,
+    /// Newest first.
+    pub backups: Vec<crate::saves::store::Backup>,
+    pub newest: i64,
+    pub bytes: u64,
+}
+
+impl BackedUp {
+    /// Its newest backup this Lodestar can restore.
+    pub fn latest(&self) -> Option<&crate::saves::store::Backup> {
+        self.backups.iter().find(|b| !b.newer)
+    }
+}
+
+/// Why "Back up all" leaves games out, as the Save backups page groups them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOut {
+    /// Their store keeps their saves in its cloud.
+    Cloud(crate::saves::CloudSource),
+    /// The save-location list doesn't know them (and no folder was added).
+    Unknown,
+    /// In a Wine prefix other games may share: nothing is guessed there.
+    SharedPrefix,
+    /// No saves on this computer.
+    NoSaves,
+}
+
+impl LeftOut {
+    pub fn of(o: &Outcome) -> LeftOut {
+        match o {
+            Outcome::Cloud(_, s) => LeftOut::Cloud(*s),
+            Outcome::NoSaves { why: crate::saves::report::Why::NoEntry, .. } => LeftOut::Unknown,
+            Outcome::NoSaves { why: crate::saves::report::Why::SharedPrefix, .. } => LeftOut::SharedPrefix,
+            _ => LeftOut::NoSaves,
+        }
+    }
+
+    pub fn heading(self) -> String {
+        match self {
+            LeftOut::Cloud(s) => format!("{} keeps their saves in its cloud", s.name()),
+            LeftOut::Unknown => "Lodestar doesn't know where their saves are".into(),
+            LeftOut::SharedPrefix => "In a Wine prefix other games may share".into(),
+            LeftOut::NoSaves => "No saves found on this computer".into(),
+        }
+    }
+}
+
+/// The games of one kind of [`LeftOut`], by id and name.
+pub type LeftOutGroup = (LeftOut, Vec<(GameId, String)>);
+
+/// What the last backup of many games did, game by game.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LastAll {
+    /// When it finished (Unix seconds).
+    pub when: i64,
+    /// A new backup (its size).
+    pub made: Vec<(GameId, String, u64)>,
+    /// No changes since the game's last backup.
+    pub same: Vec<(GameId, String)>,
+    /// Left out, with why (`Outcome::Cloud` / `NoSaves`).
+    pub left: Vec<(GameId, String, Outcome)>,
+    /// Couldn't be backed up, with why.
+    pub failed: Vec<(GameId, String, String)>,
+}
+
+/// "Restore latest for these": the games still to do and how each went.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Batch {
+    /// Still to restore, in order (the first is running).
+    pub queue: Vec<(GameId, String, PathBuf)>,
+    /// Each game's outcome: the line said for it, or why it wasn't restored.
+    pub done: Vec<(GameId, String, Result<String, String>)>,
+}
+
+impl Batch {
+    /// The game being restored now.
+    pub fn running(&self) -> Option<GameId> {
+        self.queue.first().map(|(id, _, _)| *id)
+    }
 }
 
 /// Games whose saves Lodestar can look for (not emulated, streamed or cloud games yet).
@@ -244,6 +343,144 @@ impl AppState {
         self.saves_send(Job::Restore { game, backup });
     }
 
+    /// The library's game a backup is of (none: the game is no longer in the library).
+    pub fn game_of_backup(&self, game: &crate::saves::archive::GameRef) -> Option<GameId> {
+        self.library.games.iter().find(|g| g.source.key() == game.source && g.source_id == game.source_id).map(|g| g.id)
+    }
+
+    /// The Save backups page opened: its backups are listed again, and the games a backup of all
+    /// of them leaves out are found (unless the last "Back up all" just said).
+    pub fn open_backups_page(&mut self) {
+        self.count_saves();
+        self.survey_saves();
+    }
+
+    /// Ask which games a backup of many games leaves out, and why (`saves.left_out`).
+    pub fn survey_saves(&mut self) {
+        let games: Vec<GameInfo> =
+            self.library.games.iter().filter(|g| can_back_up(g)).map(|g| self.game_info(g)).collect();
+        self.saves.left_out = None;
+        self.saves_send(Job::Survey { games });
+    }
+
+    /// Ask what a backup holds (`saves.contents`), once.
+    pub fn backup_contents(&mut self, backup: &Path) {
+        if !self.saves.contents.contains_key(backup) {
+            // Asked once: "Reading…" until it is answered.
+            self.saves.contents.insert(backup.to_path_buf(), Err(String::new()));
+            self.saves_send(Job::Contents { backup: backup.to_path_buf() });
+        }
+    }
+
+    /// Every game with backups, newest backup first (then by name).
+    pub fn backed_up_games(&self) -> Vec<BackedUp> {
+        let Some(t) = self.saves.totals.as_ref() else { return vec![] };
+        let mut v: Vec<BackedUp> = t
+            .all
+            .iter()
+            .filter_map(|bs| {
+                let first = bs.first()?;
+                let id = self.game_of_backup(&first.game);
+                let name = id
+                    .and_then(|id| self.library.get(id))
+                    .map(|g| g.display_name().to_string())
+                    .unwrap_or_else(|| first.game.name.clone());
+                Some(BackedUp {
+                    key: first.game.key(),
+                    id,
+                    name,
+                    newest: bs.iter().map(|b| b.created).max().unwrap_or(0),
+                    bytes: bs.iter().map(|b| b.size).sum(),
+                    backups: bs.clone(),
+                })
+            })
+            .collect();
+        v.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        v
+    }
+
+    /// The games "Back up all" leaves out, by why (in the order first met), each by name; None
+    /// while that is being found out.
+    pub fn left_out_groups(&self) -> Option<Vec<LeftOutGroup>> {
+        let mut groups: Vec<LeftOutGroup> = vec![];
+        for (id, name, o) in self.saves.left_out.as_ref()? {
+            let k = LeftOut::of(o);
+            match groups.iter_mut().find(|g| g.0 == k) {
+                Some(g) => g.1.push((*id, name.clone())),
+                None => groups.push((k, vec![(*id, name.clone())])),
+            }
+        }
+        Some(groups)
+    }
+
+    /// A game's newest backup this Lodestar can restore.
+    pub fn latest_backup(&self, id: GameId) -> Option<crate::saves::store::Backup> {
+        let g = self.library.get(id)?;
+        let key = format!("{}-{}", g.source.key(), g.source_id);
+        self.saves
+            .totals
+            .as_ref()?
+            .all
+            .iter()
+            .find(|v| v.first().is_some_and(|b| b.game.key() == key))?
+            .iter()
+            .find(|b| !b.newer)
+            .cloned()
+    }
+
+    /// "Restore latest" for these games, one after the other: each game's newest backup goes back
+    /// (the saves it has now are backed up first, as for any restore). A game with no backup, or
+    /// while a game runs, is skipped and said so. Asked once, by the page, before this.
+    pub fn restore_latest(&mut self, ids: &[GameId]) {
+        if self.saves.restoring.is_some() || self.saves.batch.as_ref().is_some_and(|b| !b.queue.is_empty()) {
+            self.notify("One restore at a time: wait for the one running.");
+            return;
+        }
+        let mut batch = Batch::default();
+        for &id in ids {
+            let Some(g) = self.library.get(id) else { continue };
+            let name = g.display_name().to_string();
+            match self.latest_backup(id) {
+                None => batch.done.push((id, name, Err("no backup this Lodestar can restore".into()))),
+                Some(_) if self.restore_waits(id) => {
+                    let why = match crate::ui::launching::running(self) {
+                        Some(r) if r != id => format!("{} is running", crate::ui::game_name(self, r)),
+                        _ => "it is running".to_string(),
+                    };
+                    batch.done.push((id, name, Err(why)));
+                }
+                Some(b) => batch.queue.push((id, name, b.path)),
+            }
+        }
+        self.saves.batch = Some(batch);
+        self.restore_next();
+    }
+
+    /// The batch's next game, or its summary once all are done.
+    fn restore_next(&mut self) {
+        loop {
+            let Some(b) = self.saves.batch.as_mut() else { return };
+            let Some((id, _, path)) = b.queue.first().cloned() else { break };
+            match self.library.get(id) {
+                Some(g) => {
+                    let game = self.game_info(g);
+                    self.saves.restoring = Some(id);
+                    self.saves_send(Job::Restore { game, backup: path });
+                    return;
+                }
+                // Gone from the library meanwhile.
+                None => {
+                    let (id, name, _) = b.queue.remove(0);
+                    b.done.push((id, name, Err("no longer in your library".into())));
+                }
+            }
+        }
+        let Some(b) = self.saves.batch.take() else { return };
+        let line = batch_summary(&b.done);
+        self.saves.batch = Some(b);
+        self.notify_long(line);
+    }
+
     /// Look up a game's save folders and backups (`saves.view`).
     pub fn look_at_saves(&mut self, id: GameId) {
         let Some(g) = self.library.get(id) else { return };
@@ -346,6 +583,10 @@ impl AppState {
             }
             Done::Totals(t) => self.saves.totals = Some(t),
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
+            Done::Survey(v) => self.saves.left_out = Some(v),
+            Done::Contents { backup, holds } => {
+                self.saves.contents.insert(backup, holds);
+            }
             Done::ListChecked { checked, meta } => self.save_list_checked(&checked, meta),
             Done::Recovered(r) => {
                 if r.settled && r.was_done && r.unknown.is_empty() {
@@ -354,12 +595,32 @@ impl AppState {
                     self.notify_long(r.message());
                 }
             }
+            Done::Restored { id, name, result, tidy }
+                if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
+            {
+                self.saves.restoring = None;
+                let line = match result {
+                    Ok(r) if r.same => Ok("already the saves in its latest backup".to_string()),
+                    Ok(_) => Ok("restored".to_string()),
+                    Err(why) => {
+                        log::info!("save backups: {name}: the restore didn't go ahead");
+                        Err(why)
+                    }
+                };
+                if let Some(b) = self.saves.batch.as_mut() {
+                    let (id, name, _) = b.queue.remove(0);
+                    b.done.push((id, name, line));
+                }
+                self.saves_tidied(tidy);
+                self.count_saves();
+                self.restore_next();
+            }
             Done::Restored { id, name, result, tidy } => {
                 self.saves.restoring = None;
                 let line = match &result {
                     Ok(r) if r.same => Ok(format!("{name}'s saves are already the ones in this backup.")),
                     Ok(r) => {
-                        let mut t = format!("{name}: saves restored.");
+                        let mut t = format!("Saves restored for {name}.");
                         if r.undo.is_some() {
                             t.push_str(
                                 " The saves you had are kept as a \"Before a restore\" backup: restore it to put them \
@@ -434,7 +695,19 @@ impl AppState {
                 }
                 if !one {
                     let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();
-                    self.notify_long(summary(&outcomes, made, bytes, failed.len()));
+                    let last = last_all(&results);
+                    let text = summary(&outcomes, made, bytes, failed.len(), &last);
+                    self.saves.left_out = Some(last.left.clone());
+                    self.saves.last_all = Some(last);
+                    if self.mode == crate::app::Mode::Controller {
+                        self.notify_long(text);
+                    } else {
+                        self.push_toast_with(
+                            text,
+                            Some(crate::app::ToastAction::SaveBackups),
+                            std::time::Duration::from_secs(12),
+                        );
+                    }
                 }
                 for f in failed.iter().take(3) {
                     // The worker logged each without the file it names.
@@ -480,9 +753,65 @@ impl AppState {
     }
 }
 
-/// What a backup of many games did, in plain words: what was backed up, then each kind of game
-/// left out and why.
-fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> String {
+/// A backup of many games, game by game.
+fn last_all(results: &[(GameId, String, Outcome)]) -> LastAll {
+    let mut l = LastAll {
+        when: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
+        ..Default::default()
+    };
+    for (id, name, r) in results {
+        let (id, name) = (*id, name.clone());
+        match r {
+            Outcome::Made(b) => l.made.push((id, name, *b)),
+            Outcome::Same => l.same.push((id, name)),
+            Outcome::Cloud(..) | Outcome::NoSaves { .. } => l.left.push((id, name, r.clone())),
+            Outcome::Failed(why) | Outcome::Changing(why) => l.failed.push((id, name, why.clone())),
+        }
+    }
+    l
+}
+
+/// "Elden Ring, Hades and 3 more": the first few names.
+fn names(v: &[&str]) -> String {
+    const SHOWN: usize = 3;
+    match v.len() {
+        0 => String::new(),
+        n if n <= SHOWN => match v.split_last() {
+            Some((last, [])) => last.to_string(),
+            Some((last, first)) => format!("{} and {last}", first.join(", ")),
+            None => String::new(),
+        },
+        n => format!("{} and {} more", v[..SHOWN].join(", "), n - SHOWN),
+    }
+}
+
+/// "Restore latest for these", game by game: which were restored, which already had those saves,
+/// and which weren't, with why.
+fn batch_summary(done: &[(GameId, String, Result<String, String>)]) -> String {
+    let ok: Vec<&str> =
+        done.iter().filter(|(_, _, r)| r.as_deref() == Ok("restored")).map(|(_, n, _)| n.as_str()).collect();
+    let same: Vec<&str> =
+        done.iter().filter(|(_, _, r)| matches!(r, Ok(t) if t != "restored")).map(|(_, n, _)| n.as_str()).collect();
+    let mut parts = vec![];
+    if !ok.is_empty() {
+        parts.push(format!(
+            "Latest backups restored: {}. The saves they had are kept as \"Before a restore\" backups.",
+            names(&ok)
+        ));
+    }
+    if !same.is_empty() {
+        parts.push(format!("Already the saves in their latest backup: {}.", names(&same)));
+    }
+    let not: Vec<String> = done.iter().filter_map(|(_, n, r)| r.as_ref().err().map(|w| format!("{n} ({w})"))).collect();
+    if !not.is_empty() {
+        parts.push(format!("Not restored: {}.", not.join("; ")));
+    }
+    if parts.is_empty() { "Nothing to restore.".to_string() } else { parts.join(" ") }
+}
+
+/// What a backup of many games did, in plain words: what was backed up (the first few games by
+/// name), then each kind of game left out and why.
+fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &LastAll) -> String {
     use crate::saves::report::Why;
     let games = |n: usize| if n == 1 { "1 game".to_string() } else { format!("{n} games") };
     let count = |f: &dyn Fn(&Outcome) -> bool| results.iter().filter(|r| f(r)).count();
@@ -500,7 +829,13 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize) -> Stri
     let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
     let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared;
     let mut t = if made > 0 {
-        format!("Save backups: saves of {} backed up ({}).", games(made), crate::saves::size_label(bytes))
+        let made_names: Vec<&str> = last.made.iter().map(|(_, n, _)| n.as_str()).collect();
+        format!(
+            "Save backups: saves of {} backed up ({}): {}.",
+            games(made),
+            crate::saves::size_label(bytes),
+            names(&made_names)
+        )
     } else {
         "Save backups: nothing new to back up.".to_string()
     };
@@ -579,9 +914,16 @@ mod tests {
             Outcome::Failed("disk".into()),
         ];
         let all: Vec<&Outcome> = r.iter().collect();
+        let results: Vec<(GameId, String, Outcome)> =
+            r.iter().enumerate().map(|(i, o)| (i as GameId, format!("Game {i}"), o.clone())).collect();
+        let last = last_all(&results);
+        assert_eq!(last.made, [(0, "Game 0".to_string(), 1024)]);
+        assert_eq!(last.same, [(1, "Game 1".to_string())]);
+        assert_eq!(last.left.len(), 7);
+        assert_eq!(last.failed, [(9, "Game 9".to_string(), "disk".to_string())]);
         assert_eq!(
-            summary(&all, 1, 1024, 1),
-            "Save backups: saves of 1 game backed up (1 KB). 1 game had no changes since the last backup. 1 game \
+            summary(&all, 1, 1024, 1, &last),
+            "Save backups: saves of 1 game backed up (1 KB): Game 0. 1 game had no changes since the last backup. 1 game \
              couldn't be backed up. Left out: 3 kept in their store's cloud (Steam 2, Heroic 1; Settings → Save \
              backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
              where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
@@ -590,9 +932,80 @@ mod tests {
         let same = [Outcome::Same, Outcome::Same];
         let all: Vec<&Outcome> = same.iter().collect();
         assert_eq!(
-            summary(&all, 0, 0, 0),
+            summary(&all, 0, 0, 0, &LastAll::default()),
             "Save backups: nothing new to back up. 2 games had no changes since the last backup."
         );
+    }
+
+    #[test]
+    fn names_say_the_first_few() {
+        assert_eq!(names(&[]), "");
+        assert_eq!(names(&["A"]), "A");
+        assert_eq!(names(&["A", "B"]), "A and B");
+        assert_eq!(names(&["A", "B", "C"]), "A, B and C");
+        assert_eq!(names(&["A", "B", "C", "D", "E"]), "A, B, C and 2 more");
+    }
+
+    #[test]
+    fn restore_latest_says_how_each_game_went() {
+        let done = vec![
+            (1, "Alpha".to_string(), Ok("restored".to_string())),
+            (2, "Beta".to_string(), Ok("already the saves in its latest backup".to_string())),
+            (3, "Gamma".to_string(), Err("Delta is running".to_string())),
+            (4, "Omega".to_string(), Ok("restored".to_string())),
+        ];
+        assert_eq!(
+            batch_summary(&done),
+            "Latest backups restored: Alpha and Omega. The saves they had are kept as \"Before a restore\" backups. \
+             Already the saves in their latest backup: Beta. Not restored: Gamma (Delta is running)."
+        );
+        assert_eq!(batch_summary(&[]), "Nothing to restore.");
+    }
+
+    /// "Restore latest for these": each game's newest backup goes back, one after the other; a
+    /// game with none is skipped and said so; the saves each had are kept first.
+    #[test]
+    fn restore_latest_restores_each_games_newest_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        {
+            let a = ScannedGame::new(Source::Desktop, "madeup.desktop", "Made-up Quest");
+            let b = ScannedGame::new(Source::Desktop, "other.desktop", "Other Game");
+            let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+            db.merge_scan(&[a, b], &[Source::Desktop]).unwrap();
+            st.reload_library();
+        }
+        let named = |st: &AppState, n: &str| st.library.games.iter().find(|g| g.name == n).unwrap().id;
+        let (id, other) = (named(&st, "Made-up Quest"), named(&st, "Other Game"));
+        st.config.save_backups.enabled = true;
+        let saves = dir.path().join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("a.sav"), b"old").unwrap();
+        let key = st.library.get(id).map(crate::saves::SavesConfig::key).unwrap();
+        st.config.save_backups.own.insert(key, vec![saves.clone()]);
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        std::fs::write(saves.join("a.sav"), b"new").unwrap();
+        st.count_saves();
+        settle(&mut st);
+        assert!(st.latest_backup(id).is_some() && st.latest_backup(other).is_none());
+        st.restore_latest(&[id, other]);
+        settle(&mut st);
+        assert_eq!(std::fs::read(saves.join("a.sav")).unwrap(), b"old");
+        let b = st.saves.batch.clone().unwrap();
+        assert!(b.queue.is_empty());
+        assert_eq!(
+            b.done,
+            [
+                (other, "Other Game".to_string(), Err("no backup this Lodestar can restore".to_string())),
+                (id, "Made-up Quest".to_string(), Ok("restored".to_string())),
+            ]
+        );
+        assert_eq!(st.saves.restoring, None);
+        // The saves it had are kept as a "Before a restore" backup.
+        st.count_saves();
+        settle(&mut st);
+        assert_eq!(st.saves.totals.as_ref().unwrap().backups, 2);
     }
 
     /// A new save-location list counts the games each cloud source keeps again (Settings shows

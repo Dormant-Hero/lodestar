@@ -57,6 +57,8 @@ pub struct Toast {
 pub enum ToastAction {
     /// Lodestar's own update: "What's new" / Restart now (update_app.rs).
     Update,
+    /// "Back up all" finished: Show opens the Save backups page (saves_app.rs).
+    SaveBackups,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -198,6 +198,9 @@ impl DesktopUi {
             if ui.button("Statistics").on_hover_text("Play time, completion, sources and more").clicked() {
                 self.push(Action::Statistics);
             }
+            if ui.button("Save backups").on_hover_text("Every game's backups: see what each holds, restore").clicked() {
+                self.push(Action::BackupsPage);
+            }
             ui.separator();
             if ui.button("Settings…").clicked() {
                 self.push(Action::Settings(Tab::General));
