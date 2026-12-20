@@ -268,6 +268,13 @@ fn header(
                 Some((done, of, _)) if *of > 0 => format!("Backing up… {} of {of}", (done + 1).min(*of)),
                 _ => "Back up all saves now".to_string(),
             };
+            // Switched off (in Settings, with the page open): the way to switch them on.
+            if !st.config.save_backups.enabled {
+                if ui.add(egui::Button::new(RichText::new("Save backups are off: Settings…").size(13.5))).clicked() {
+                    *click = Some(Click::Settings);
+                }
+                return;
+            }
             let b = egui::Button::new(RichText::new(label).size(13.5).color(pal.accent_text).strong()).fill(pal.accent);
             if ui.add_enabled(!busy, b).clicked() {
                 *click = Some(Click::BackUpAll);
