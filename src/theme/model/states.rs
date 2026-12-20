@@ -34,6 +34,14 @@ pub struct State {
     pub extra: toml::Table,
 }
 
+impl State {
+    /// The keys of `set` a state can't change: the renderer leaves them as the element has
+    /// them, and the Check page names them.
+    pub fn fixed_keys(&self) -> impl Iterator<Item = &str> {
+        self.set.keys().map(String::as_str).filter(|k| NOT_OVERRIDABLE.contains(k))
+    }
+}
+
 /// A view variable's value, written in its short form: `true` / `false`, a number or a text. Any
 /// other value (a later version's long form) is kept as it is and not used.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

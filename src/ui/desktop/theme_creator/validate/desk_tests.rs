@@ -97,6 +97,31 @@ fn each_link_rule_has_its_line() {
 }
 
 #[test]
+fn a_slot_lodestar_has_no_control_for_is_a_problem() {
+    let found = lines("", "elements = [{ type = \"slot\", id = \"b\", slot = \"buy\" }]\n");
+    assert_eq!(found, line(Level::Problem, "Lodestar has no control called “buy” to draw in a slot."));
+    for slot in crate::theme::SLOTS {
+        assert_eq!(lines("", &format!("elements = [{{ type = \"slot\", slot = \"{slot}\" }}]\n")), vec![], "{slot}");
+    }
+}
+
+#[test]
+fn a_state_that_sets_a_key_it_cant_change_or_has_no_condition_is_named() {
+    let found = lines(
+        "",
+        "elements = [{ type = \"rect\", id = \"b\", states = [\n\
+         { when = \"{self.hovered}\", set = { action = \"play\", color = \"#ffffff\" } },\n\
+         { set = { color = \"#000000\" } },\n] }]\n",
+    );
+    let mut want = line(Level::Warning, "A state can't change “action”; it stays as the element has it.");
+    want.extend(line(Level::Warning, "State 2 has no condition (when), so it never applies."));
+    let mut found = found;
+    found.sort();
+    want.sort();
+    assert_eq!(found, want);
+}
+
+#[test]
 fn a_variable_the_part_doesnt_list_is_a_warning_and_still_works() {
     let found = lines(
         "tab = 0",

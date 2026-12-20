@@ -1,5 +1,5 @@
-//! The Check page's lines about what the desktop window can't use in a desktop part: its
-//! actions and the part's variables.
+//! The Check page's lines about what the desktop window can't use in a desktop part: actions,
+//! slots, states and the part's variables.
 
 use super::{Finding, Level, Listed, note_place, texts};
 use crate::theme::model::notes::element_place;
@@ -55,6 +55,19 @@ impl Walk<'_, '_> {
                         }
                     }
                 }
+            }
+        }
+        if let Element::Slot { slot, .. } = e
+            && !SLOTS.contains(&slot.as_str())
+        {
+            self.add(Level::Problem, at, format!("Lodestar has no control called “{slot}” to draw in a slot."));
+        }
+        for (i, s) in c.states.iter().flat_map(|s| s.iter()).enumerate() {
+            if s.when.is_none() {
+                self.add(Level::Warning, at, format!("State {} has no condition (when), so it never applies.", i + 1));
+            }
+            for k in s.fixed_keys() {
+                self.add(Level::Warning, at, format!("A state can't change “{k}”; it stays as the element has it."));
             }
         }
         let mut read: Vec<&str> = texts(e);

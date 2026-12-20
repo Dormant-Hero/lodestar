@@ -67,6 +67,29 @@ impl DeskPart {
     }
 }
 
+/// The controls a desktop part can have Lodestar draw in a `slot`, by the slot's name.
+pub const SLOTS: [&str; 19] = [
+    "play",
+    "more",
+    "edit",
+    "notices",
+    "description",
+    "achievements",
+    "features",
+    "favorite",
+    "completion",
+    "extras",
+    "search",
+    "menu",
+    "main_items",
+    "filters_toggle",
+    "progress",
+    "zoom",
+    "strip_items",
+    "cover",
+    "badges",
+];
+
 /// Which view: one of the controller screens, or a part of the desktop window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ViewRef {
