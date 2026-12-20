@@ -110,7 +110,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         _ => None,
     };
     if d.ask_latest
-        && let Some(b) = view.as_ref().and_then(|v| v.backups.iter().find(|b| !b.newer))
+        && let Some(b) = view.as_ref().and_then(|v| crate::saves_app::latest_of(&v.backups))
     {
         d.ask_latest = false;
         d.confirm = Some(b.clone());

@@ -64,10 +64,18 @@ pub struct BackedUp {
 }
 
 impl BackedUp {
-    /// Its newest backup this Lodestar can restore.
+    /// Its newest backup this Lodestar can restore ([`latest_of`]).
     pub fn latest(&self) -> Option<&crate::saves::store::Backup> {
-        self.backups.iter().find(|b| !b.newer)
+        latest_of(&self.backups)
     }
+}
+
+/// The backup "Restore saves" and "Restore latest" put back: the newest this Lodestar can
+/// restore, leaving out the copies a restore keeps of the saves it replaced ("Before a restore":
+/// putting one back would undo that restore), unless a game has nothing else.
+pub fn latest_of(backups: &[crate::saves::store::Backup]) -> Option<&crate::saves::store::Backup> {
+    let usable = || backups.iter().filter(|b| !b.newer);
+    usable().find(|b| b.kind != Kind::BeforeRestore).or_else(|| usable().next())
 }
 
 /// Why "Back up all" leaves games out, as the Save backups page groups them.
@@ -422,9 +430,8 @@ impl AppState {
             .as_ref()?
             .all
             .iter()
-            .find(|v| v.first().is_some_and(|b| b.game.key() == key))?
-            .iter()
-            .find(|b| !b.newer)
+            .find(|v| v.first().is_some_and(|b| b.game.key() == key))
+            .and_then(|v| latest_of(v))
             .cloned()
     }
 
@@ -936,6 +943,30 @@ mod tests {
             summary(&all, 0, 0, 0, &LastAll::default()),
             "Save backups: nothing new to back up. 2 games had no changes since the last backup."
         );
+    }
+
+    /// "Restore saves" puts back the newest real backup, not the copy an earlier restore kept
+    /// (that would undo it), nor one made by a newer Lodestar.
+    #[test]
+    fn the_latest_backup_is_never_a_restores_own_copy() {
+        let b = |path: &str, kind, newer| crate::saves::store::Backup {
+            path: path.into(),
+            game: Default::default(),
+            created: 0,
+            kind,
+            size: 0,
+            files: 0,
+            saves_bytes: 0,
+            newer,
+        };
+        let v = [
+            b("newer.zip", Kind::Manual, true),
+            b("undo.zip", Kind::BeforeRestore, false),
+            b("real.zip", Kind::AfterPlay, false),
+        ];
+        assert_eq!(latest_of(&v).map(|b| b.path.clone()), Some("real.zip".into()));
+        assert_eq!(latest_of(&v[..2]).map(|b| b.path.clone()), Some("undo.zip".into()), "nothing else");
+        assert_eq!(latest_of(&v[..1]), None);
     }
 
     #[test]
