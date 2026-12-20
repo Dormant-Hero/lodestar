@@ -117,6 +117,14 @@ impl CardView {
                 Rect::from_min_max(pos2(left, below), pos2(left + cw, screen.bottom() - 0.1 * look.sh)),
             );
         }
+        // RetroAchievements records come from the library's counts: say so while they are off.
+        let a = &st.config.achievements;
+        if a.retroachievements && a.ra_ready() && !a.library_counts {
+            let note = "RetroAchievements games show here once \"Achievement counts in the library\" is on \
+                        (Settings → Visuals); until then only those whose page you opened.";
+            let g = p.layout(note.into(), look.font(0.017), look.dim, cw);
+            p.galley(pos2(left, screen.bottom() - 0.1 * look.sh - g.size().y), g, look.dim);
+        }
         // The games.
         let lx = card_rect.right() + 0.035 * look.sw;
         let list_top = card_rect.top();
