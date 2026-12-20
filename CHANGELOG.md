@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.21 — 20 December 2026
 
 ### Time to beat
 - **How long a game takes to finish**, on the game page and in controller mode: the main story, the main story
@@ -48,6 +48,8 @@
   it), and then starts the game. If the launcher needs you first, for example to sign in or to update the game, its
   window comes up and Lodestar's Starting message tells you so. For a game set to "Don't track", the launcher opens
   with its window, since Lodestar doesn't wait for that game.
+- **Switching themes no longer holds Lodestar up.** A theme you switch to, a change you save in the theme
+  creator and a theme previewed for controller mode now load in the background, so Lodestar stays responsive.
 - **Blacked-out screens stay black.** With other windows open on a blacked-out screen (a browser, a chat), the
   screen could show them instead of black, most often after you had switched to one of them and back to the game.
   The black now stays in front of them on KDE Plasma, and still goes away as soon as you bring another program
