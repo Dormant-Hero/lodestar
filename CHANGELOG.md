@@ -25,6 +25,10 @@
   blacked-out screens, and if you cancel and try again, Steam stays open in between.
 - **A launch that ends before the game has started no longer counts as a play** (you cancelled it, or Steam
   never started the game): the play count and "last played" stay as they were, and no save backup is made.
+- **Blacked-out screens stay black.** With other windows open on a blacked-out screen (a browser, a chat), the
+  screen could show them instead of black, most often after you had switched to one of them and back to the game.
+  The black now stays in front of them on KDE Plasma, and still goes away as soon as you bring another program
+  forward.
 
 ## 0.18.20 — 18 December 2026
 
