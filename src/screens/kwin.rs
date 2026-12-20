@@ -430,7 +430,8 @@ mod tests {
             t.contains("return w.caption.slice(coverTitle.length).replace(steamMark, \"\").trim().split(\" ·\")[0];"),
             "{t}"
         );
-        assert!(t.contains("w.output.name !== coverScreen(w) || (quietOf.get(w) || 0) * beatMs > staleAfter;"));
+        assert!(t.contains("w.output.name !== coverScreen(w) || dropped(w);"));
+        assert!(t.contains("return (quietOf.get(w) || 0) * beatMs > staleAfter;"));
     }
 
     #[test]
@@ -474,7 +475,7 @@ mod tests {
         assert!(t.contains("w.captionChanged.connect(function () {"), "{t}");
         // Each cover's own count too: one Lodestar dropped (no new title) goes, the others stay.
         assert!(t.contains("        quietOf.set(w, n + 1);"), "{t}");
-        assert!(t.contains("dropped = dropped || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);"));
+        assert!(t.contains("gone = gone || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);"));
         assert!(t.contains("const heartbeat = new QTimer();"), "{t}");
         // Ticks counted, not the clock (set back, or a suspend in between).
         assert!(t.contains("    quiet += 1;\n    if (!stale && quiet * heartbeat.interval > staleAfter && "), "{t}");
@@ -499,7 +500,10 @@ mod tests {
         let t =
             session_script(&Session { me: 10, game: Some(7), covers: true, ..Default::default() }, &Load::default());
         assert!(t.contains("const steamMark = \" - Steam is starting the game -\";"), "{t}");
-        assert!(t.contains("return isCover(c) && c.caption.includes(steamMark);"), "{t}");
+        // A cover Lodestar dropped (no longer renamed) keeps its old title: its mark doesn't count,
+        // and once it is taken for dropped the Steam rule looks again.
+        assert!(t.contains("return isCover(c) && !dropped(c) && c.caption.includes(steamMark);"), "{t}");
+        assert!(t.contains("    if (gone) {\n        steamAside = steamStarting();\n        coverRules();"), "{t}");
         // Steam's client by its class (`steam` / `steamwebhelper`), only windows added since.
         assert!(t.contains("String(w.resourceClass).toLowerCase() === \"steam\""), "{t}");
         assert!(t.contains("    if (isSteamClient(w)) {\n        steamAdd(w);"), "{t}");

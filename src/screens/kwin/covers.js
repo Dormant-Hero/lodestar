@@ -20,8 +20,11 @@ function coverScreen(w) {
 }
 // A cover that isn't where it should be: on another screen than its own (KWin moved it there when
 // its screen went, or it opened elsewhere), or dropped by Lodestar.
+function dropped(w) {
+    return (quietOf.get(w) || 0) * beatMs > staleAfter;
+}
 function misplaced(w) {
-    return w.output === null || w.output.name !== coverScreen(w) || (quietOf.get(w) || 0) * beatMs > staleAfter;
+    return w.output === null || w.output.name !== coverScreen(w) || dropped(w);
 }
 function sameScreen(a, b) {
     return a.output !== null && b.output !== null && a.output.name === b.output.name;
@@ -52,7 +55,7 @@ function isSteamClient(w) {
 }
 function steamStarting() {
     return workspace.windowList().some(function (c) {
-        return isCover(c) && c.caption.includes(steamMark);
+        return isCover(c) && !dropped(c) && c.caption.includes(steamMark);
     });
 }
 let steamAside = steamStarting();
@@ -280,12 +283,13 @@ heartbeat.timeout.connect(function () {
     if (waiting) {
         coverRules();
     }
-    let dropped = false;
+    let gone = false;
     for (const [w, n] of quietOf) {
         quietOf.set(w, n + 1);
-        dropped = dropped || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);
+        gone = gone || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);
     }
-    if (dropped) {
+    if (gone) {
+        steamAside = steamStarting();
         coverRules();
     }
     quiet += 1;
