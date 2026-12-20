@@ -108,6 +108,8 @@ pub const FONT_PX: f32 = 512.0;
 pub const NOTES: usize = 1_000;
 /// The rows, and the columns, of one grid box.
 pub const TRACKS: usize = 256;
+/// The states of one element.
+pub const STATES: usize = 16;
 /// The elements of one view, nested ones counted, and of the whole theme.
 pub const ELEMENTS_PER_VIEW: usize = 5_000;
 pub const ELEMENTS: usize = 50_000;
@@ -310,6 +312,20 @@ fn elements(view: &str, parent: &str, els: &mut [Value], unit: Unit, out: &mut N
 /// (an element has one; a patch has the kinds of the elements it is laid on, or its own when it
 /// gives them another).
 fn element(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Notes) {
+    Clamp { place: format!("{place}."), out: &mut *out }.count(e, "", "states", STATES);
+    element_keys(place, e, kinds, unit, out);
+    // What a state sets is drawn as the element's own keys, so it is held to the same ranges.
+    if let Some(Value::Array(states)) = e.get_mut("states") {
+        for (i, s) in states.iter_mut().enumerate() {
+            if let Some(Value::Table(set)) = s.get_mut("set") {
+                element_keys(&format!("{place}.states[{i}].set"), set, kinds, unit, out);
+            }
+        }
+    }
+}
+
+/// The keys of one element's table (or of what one of its states sets), held as `element` says.
+fn element_keys(place: &str, e: &mut Table, kinds: &[&str], unit: Unit, out: &mut Notes) {
     let mut c = Clamp { place: format!("{place}."), out };
     c.not_finite(e, "");
     for kind in kinds {

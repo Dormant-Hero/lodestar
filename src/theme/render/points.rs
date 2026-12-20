@@ -151,6 +151,9 @@ pub(super) fn common_lengths(c: &mut Common, k: f32) {
         caption_background: _,
         action: _,
         tooltip: _,
+        active_if: _,
+        // Laid over the element before it is placed.
+        states: _,
         extra: _,
         unread: _,
         // Lists' item templates, and transitions, which desktop parts don't run yet.

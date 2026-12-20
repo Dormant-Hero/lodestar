@@ -17,6 +17,8 @@ pub use kinds::{KINDS, Kind};
 
 /// The first release that reads a format-3 theme: every key that exists in it is `since` this.
 pub const FORMAT_3_RELEASE: &str = "0.18.2";
+/// The first release that reads element states, `active_if` and view variables.
+pub const STATES_RELEASE: &str = "0.19.0";
 
 /// One key of a theme file, as the settings panel shows it.
 #[derive(Clone, Copy, Debug)]
@@ -102,6 +104,11 @@ impl Row {
         self
     }
 
+    pub const fn since(mut self, release: &'static str) -> Row {
+        self.since = release;
+        self
+    }
+
     pub const fn fixed_id(mut self, id: &'static str) -> Row {
         self.fixed_id = Some(id);
         self
@@ -127,18 +134,6 @@ impl Row {
 /// what it holds. Paint, text, pictures, placement and size may change; the keys that make an
 /// element what it is may not; any other key goes by its group.
 const fn overridable_by_rule(path: &str, group: Group, widget: &Widget) -> bool {
-    const NEVER: &[&str] = &[
-        "type",
-        "id",
-        "children",
-        "item_elements",
-        "repeat",
-        "rows",
-        "action",
-        "visible_if",
-        "hidden_if",
-        "transitions",
-    ];
     const FAMILIES: &[&str] = &[
         "opacity",
         "tint",
@@ -167,7 +162,7 @@ const fn overridable_by_rule(path: &str, group: Group, widget: &Widget) -> bool 
         "valign",
         "visible",
     ];
-    if one_of(path, NEVER) {
+    if one_of(path, crate::theme::model::states::NOT_OVERRIDABLE) {
         return false;
     }
     if matches!(widget, Widget::Color | Widget::Brush) || one_of(path, FAMILIES) {
