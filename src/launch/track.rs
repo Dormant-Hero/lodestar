@@ -51,6 +51,9 @@ pub enum Msg {
         announced: bool,
         /// The launched program is a helper that may give up ([`EXIT_GAVE_UP`]).
         helper: bool,
+        /// `Mode::Steam`: Steam's logs, from where they ended before the launch command ran
+        /// ([`steam_log_tail`]).
+        steam_logs: Option<super::steam::logs::Tail>,
     },
     /// Follow a game that was already running when Lodestar started (see [`find_running`]):
     /// there is no child to reap and no session id to match, only the processes found.
@@ -260,7 +263,7 @@ impl Monitor {
     /// Returns true when a scan should happen right away.
     fn handle(&mut self, m: Msg) -> bool {
         match m {
-            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper } => {
+            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper, steam_logs } => {
                 let token = self.next_token;
                 self.next_token += 1;
                 let sid = child.id() as i32;
@@ -305,9 +308,7 @@ impl Monitor {
                     helper,
                     step: None,
                     busy_at: None,
-                    // Unit tests never read the user's real Steam logs.
-                    steam_logs: matches!(mode, Mode::Steam { .. })
-                        .then(|| super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() })),
+                    steam_logs: steam_logs.filter(|_| matches!(mode, Mode::Steam { .. })),
                     steam_said: Default::default(),
                     step_since: None,
                 });
@@ -1619,6 +1620,12 @@ fn normalized(path: &str) -> String {
     }
     let joined = out.join("/");
     if absolute { format!("/{joined}") } else { joined }
+}
+
+/// Steam's logs from where they end now, to follow a launch through Steam (unit tests never read
+/// the user's real ones).
+pub(crate) fn steam_log_tail() -> super::steam::logs::Tail {
+    super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() })
 }
 
 /// Where Steam is installed here, as its processes show it: its usual folders as they are and as
