@@ -1,5 +1,24 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Gamer card
+- A **gamer card** (menu → **Gamer card**; in controller mode Menu → Library → Gamer card) shows your level, worked out
+  from the Steam and RetroAchievements achievements you have earned. Rarer achievements count for more: one that
+  fewer than 1 % of players have is worth 16 times a common one. Levels never run out.
+- Each game gets a tier from **Rookie** to **Master** by how much of it you have earned, with the rarer
+  achievements weighing more. **Grandmaster** is kept for earning every single one. The card shows how many games
+  reached each tier and your rarest achievements.
+- Pick a look for your card from six original illustrated styles, the artwork of a game you choose or a picture
+  of your own, and change the name shown on it. **Save picture** saves the card as an image to your Pictures folder
+  and **Copy picture** copies it.
+- Nothing is gathered until you first open the card. After that Lodestar keeps it up to date in the background,
+  mostly from the files Steam and your emulators already keep. Achievement rarity it doesn't have yet is fetched
+  slowly and kept for a month. Reaching a new level shows a short note.
+- In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
+  Settings → Achievements can hide the card altogether.
+- The card is new: the points needed for each level may still be adjusted.
+
 ## 0.18.21 — 20 December 2026
 
 ### Time to beat
@@ -99,23 +118,6 @@
   font.
 
 ## 0.18.19 — 17 December 2026
-
-### Gamer card
-- A **gamer card** (menu → **Gamer card**; in controller mode Menu → Library → Gamer card) shows your level, worked out
-  from the Steam and RetroAchievements achievements you have earned. Rarer achievements count for more: one that
-  fewer than 1 % of players have is worth 16 times a common one. Levels never run out.
-- Each game gets a tier from **Rookie** to **Master** by how much of it you have earned, with the rarer
-  achievements weighing more. **Grandmaster** is kept for earning every single one. The card shows how many games
-  reached each tier and your rarest achievements.
-- Pick a look for your card from six original illustrated styles, the artwork of a game you choose or a picture
-  of your own, and change the name shown on it. **Save picture** saves the card as an image to your Pictures folder
-  and **Copy picture** copies it.
-- Nothing is gathered until you first open the card. After that Lodestar keeps it up to date in the background,
-  mostly from the files Steam and your emulators already keep. Achievement rarity it doesn't have yet is fetched
-  slowly and kept for a month. Reaching a new level shows a short note.
-- In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
-  Settings → Achievements can hide the card altogether.
-- The card is new: the points needed for each level may still be adjusted.
 
 ### Save backups
 - **Save backups**, built in (Settings → Save backups; off until you switch it on): Lodestar keeps zipped copies
