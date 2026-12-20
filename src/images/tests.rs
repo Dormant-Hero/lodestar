@@ -140,6 +140,34 @@ fn an_svg_reads_only_plain_small_files_it_links_to() {
 }
 
 #[test]
+fn an_svgs_pictures_are_read_within_one_budget_and_drawn_only_when_small_enough() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A small picture padded past half the budget (decoders stop at its end): one use fits,
+    // a second doesn't.
+    let padded = tmp.path().join("padded.png");
+    write_png(&padded, 4, 4, false);
+    let mut f = std::fs::OpenOptions::new().append(true).open(&padded).unwrap();
+    std::io::Write::write_all(&mut f, &vec![0u8; 20 * 1024 * 1024]).unwrap();
+    // A picture too big to decode (by its header), however small its file.
+    image::GrayImage::new(4097, 4096).save(tmp.path().join("huge.png")).unwrap();
+    let src = tmp.path().join("pics.svg");
+    std::fs::write(
+        &src,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10">
+            <image href="padded.png" x="0" width="10" height="10"/>
+            <image href="padded.png" x="10" width="10" height="10"/>
+            <image href="huge.png" x="20" width="10" height="10"/></svg>"#,
+    )
+    .unwrap();
+    let p = load_pixels(tmp.path(), &src, 30).unwrap();
+    let alpha = |x: u32| p.data[((5 * p.w + x) * 4 + 3) as usize];
+    assert_eq!((p.w, p.h), (30, 10));
+    assert!(alpha(5) > 0, "the first use is drawn");
+    assert_eq!(alpha(15), 0, "the second is over the budget");
+    assert_eq!(alpha(25), 0, "the huge picture isn't decoded");
+}
+
+#[test]
 fn svg_rendered_at_target_size() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("logo.svg");
