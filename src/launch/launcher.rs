@@ -147,6 +147,7 @@ impl Launcher {
             others_look: None,
             epic_notes: HashMap::new(),
             steam_steps: HashMap::new(),
+            steam_shown: Default::default(),
             unstarted_ends: Default::default(),
             epic_seen: Default::default(),
         }
@@ -441,6 +442,9 @@ impl Launcher {
                     LaunchEvent::Exited { id, .. } if self.hygiene_ids.remove(id) => {
                         let _ = tx.send(hygiene::Msg::Exited(*id));
                     }
+                    LaunchEvent::Preparing { id, step } if self.hygiene_ids.contains(id) => {
+                        let _ = tx.send(hygiene::Msg::SteamStep(*id, *step));
+                    }
                     _ => {}
                 }
             }
@@ -448,6 +452,7 @@ impl Launcher {
                 LaunchEvent::Exited { id, .. } => {
                     self.forget_epic_note(*id);
                     self.steam_steps.remove(id);
+                    self.steam_shown.remove(id);
                     if self.active.contains(id) && !self.started.contains(id) {
                         self.unstarted_ends.insert(*id);
                     } else {
@@ -468,6 +473,7 @@ impl Launcher {
                 }
                 LaunchEvent::Started { id } => {
                     self.steam_steps.remove(id);
+                    self.steam_shown.remove(id);
                     if !self.started.contains(id) {
                         self.started.push(*id);
                     }
@@ -595,6 +601,24 @@ impl Launcher {
     /// such a launch).
     pub fn steam_step(&self, id: GameId) -> Option<super::SteamStep> {
         self.steam_steps.get(&id).copied()
+    }
+
+    /// The player asked to see Steam's windows while `id` starts through Steam: brought to the
+    /// front, and (launcher hygiene) none minimised until the game runs.
+    pub fn show_steam(&mut self, id: GameId) {
+        self.steam_shown.insert(id);
+        if self.hygiene_ids.contains(&id)
+            && let Some(tx) = &self.hygiene
+        {
+            let _ = tx.send(hygiene::Msg::ShowSteam(id));
+        } else if !cfg!(test) {
+            let _ = std::thread::Builder::new().name("show-steam".into()).spawn(hygiene::show_steam_now);
+        }
+    }
+
+    /// The player asked to see Steam's windows while `id` starts ([`Launcher::show_steam`]).
+    pub fn steam_shown(&self, id: GameId) -> bool {
+        self.steam_shown.contains(&id)
     }
 
     /// An Epic launcher helper of `id` hasn't yet said the link is out or that it gave up

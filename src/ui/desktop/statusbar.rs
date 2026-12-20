@@ -84,6 +84,18 @@ impl DesktopUi {
                         self.push(Action::Stop(id));
                     }
                     if let Some(text) = status {
+                        if crate::ui::launching::offers_steam(st, id) {
+                            let asks = crate::ui::launching::steam_asks(st, id);
+                            let label = RichText::new("Show Steam").size(12.0);
+                            let label = if asks { label.color(pal.accent).strong() } else { label };
+                            if ui
+                                .add(egui::Button::new(label).small())
+                                .on_hover_text("Bring Steam's window to the front (to skip its shaders, for one)")
+                                .clicked()
+                            {
+                                self.push(Action::ShowSteam(id));
+                            }
+                        }
                         // Right to left: the text, its progress, then its spinner on the left.
                         capped_label(ui, &text, pal.text, cap);
                         if let Some(f) = crate::ui::launching::progress(st, id) {

@@ -106,6 +106,12 @@ pub fn sway_focus_arg(pid: u32) -> String {
 
 /// KWin script: un-minimise the first normal window of `pids` and make it the active one.
 pub fn kwin_activate_script(pids: &[u32]) -> String {
+    kwin_raise_script(pids, false)
+}
+
+/// Every normal window of `pids` un-minimised and raised in KWin's order, the newest last (it
+/// ends on top with the focus); `all` false: only the first.
+fn kwin_raise_script(pids: &[u32], all: bool) -> String {
     let list: Vec<String> = pids.iter().map(u32::to_string).collect();
     format!(
         "const pids = [{}];\n\
@@ -118,11 +124,24 @@ pub fn kwin_activate_script(pids: &[u32]) -> String {
          \x20       }} else {{\n\
          \x20           workspace.activeClient = w;\n\
          \x20       }}\n\
-         \x20       break;\n\
+         {}\
          \x20   }}\n\
          }}\n",
-        list.join(", ")
+        list.join(", "),
+        if all { "" } else { "\x20       break;\n" }
     )
+}
+
+/// Bring every normal window of `pids` to the front through the compositor, the newest last
+/// (KWin); Hyprland and Sway focus the first, as [`activate`].
+pub fn show_all(pids: &[u32]) -> Option<&'static str> {
+    if pids.is_empty() || !env_has("WAYLAND_DISPLAY") {
+        return None;
+    }
+    match detect() {
+        Compositor::Kwin => run_kwin_script("show", &kwin_raise_script(pids, true)).then_some("kwin"),
+        _ => activate(pids),
+    }
 }
 
 /// The KWin script: KWin 6 (`windowList`) and 5 (`clientList`); only normal, non-transient
@@ -394,6 +413,10 @@ mod tests {
                 && s.contains("workspace.activeClient = w")
         );
         assert!(s.contains("break;"), "only the first window");
+        let all = kwin_raise_script(&[42, 7], true);
+        assert!(all.contains("w.minimized = false") && !all.contains("break;"), "{all}");
+        assert_eq!(all.matches('{').count(), all.matches('}').count(), "{all}");
+        assert_eq!(show_all(&[]), None);
         assert_eq!(s.matches('{').count(), s.matches('}').count(), "{s}");
         assert_eq!(hyprland_focus_args(42), ["dispatch", "focuswindow", "pid:42"]);
         assert_eq!(sway_focus_arg(42), "[pid=42] focus");

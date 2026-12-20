@@ -145,8 +145,9 @@ pub const COVER_TITLE: &str = "Lodestar screen cover";
 /// A cover's title: [`COVER_TITLE`], its screen, and (`beat`) the number of Lodestar's last sign
 /// of life. Lodestar renames its covers every [`crate::screens_app::BEAT_EVERY`] while it runs;
 /// the session script hides them all when none was renamed for [`STALE_AFTER_MS`]. While a
-/// Steam game Lodestar started is still starting (`steam`), it ends in [`STEAM_MARK`]: then a
-/// window Steam opens uncovers its screen (`cover_rules`).
+/// Steam game Lodestar started is still starting and Steam asks the player something, or the
+/// player asked to see Steam (`steam`), it ends in [`STEAM_MARK`]: then a window Steam opens
+/// uncovers its screen (`cover_rules`).
 pub fn cover_title(output: &str, beat: Option<u64>, steam: bool) -> String {
     let mark = if steam { STEAM_MARK } else { "" };
     match beat {
@@ -155,7 +156,8 @@ pub fn cover_title(output: &str, beat: Option<u64>, steam: bool) -> String {
     }
 }
 
-/// The end of the covers' titles while Steam gets a game Lodestar started ready ([`cover_title`]).
+/// The end of the covers' titles while Steam, getting a game Lodestar started ready, needs the
+/// player in its window, or the player asked to see it ([`cover_title`]).
 ///
 /// Plain ASCII, and looked for anywhere in a cover's caption: KWin may add to a caption (" <2>",
 /// "(Not Responding)").
@@ -271,7 +273,9 @@ const COVERS_JS: &str = include_str!("kwin/covers.js");
 /// go on (it dropped that cover, and its window closes only with Lodestar's next drawn frame,
 /// which may be a long way off while Lodestar is hidden).
 ///
-/// And they never hide Steam's questions while a Steam game starts: while their titles carry
+/// And they never hide Steam's questions while a Steam game starts (Steam's logs say when it asks,
+/// `launch::steam::logs`; while it only gets the game ready its windows stay covered and
+/// minimised, and Lodestar's Starting screen says how far it is): while their titles carry
 /// [`STEAM_MARK`], a window of the Steam client (class `steam`, `steamwebhelper`) that opened
 /// since the script was loaded, shown (a normal window or a dialog, not minimised), uncovers its
 /// screen. The script tells Lodestar of them (`SteamWindow`), and a script loaded later (the

@@ -273,6 +273,9 @@ impl Sys for Fake {
         self.0.lock().unwrap().iconified += 1;
         1
     }
+    fn show(&mut self, _: &[u32]) -> usize {
+        0
+    }
     fn started_clients(&mut self) -> Vec<StartedClient> {
         vec![]
     }

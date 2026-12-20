@@ -176,6 +176,31 @@ pub(crate) fn progress(st: &AppState, id: GameId) -> Option<f32> {
     st.launch_progress(id)
 }
 
+/// The launch of `id` goes through Steam and waits for it: offer to show Steam's windows.
+pub(crate) fn offers_steam(st: &AppState, id: GameId) -> bool {
+    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
+        return f.step.is_some();
+    }
+    st.starting_via_steam(id)
+}
+
+/// Steam waits for the player in its window for `id` (a licence agreement, a launch option …).
+pub(crate) fn steam_asks(st: &AppState, id: GameId) -> bool {
+    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
+        return f.step.is_some_and(|s| s.asks());
+    }
+    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some_and(|s| s.asks())
+}
+
+/// Bring Steam's windows to the front for the launch of `id` (the player asked).
+pub(crate) fn show_steam(st: &mut AppState, id: GameId) {
+    if fake(st).is_some() || st.no_launch {
+        log::info!("screenshot run: not showing Steam's windows for game {id}");
+        return;
+    }
+    st.launcher.show_steam(id);
+}
+
 /// Stop / cancel `id`: a launch waiting for another game to close is dropped, a launching or
 /// running game is asked to quit (asking again later forces it).
 pub(crate) fn stop(st: &mut AppState, id: GameId) {

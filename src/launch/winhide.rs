@@ -15,6 +15,8 @@
 //! `activate_window_of(display, pids) -> anyhow::Result<bool>`: ask the window manager to bring
 //! the first normal window of `pids` to the front and focus it (`_NET_ACTIVE_WINDOW`, sent as
 //! a pager would, which focus-stealing prevention lets through) — un-minimising it too.
+//! `show_windows_of(display, pids) -> anyhow::Result<usize>`: the same for every normal window of
+//! `pids`, the newest last (Steam's windows the player asked to see while a game starts).
 //! `keep_out_of_sight(display, pid, on) -> anyhow::Result<usize>`: Lodestar's own window, before
 //! it first maps, is taken in minimised and out of the taskbar (`--tray`); off undoes it.
 //! `wait_until_shown(display, pid, limit) -> anyhow::Result<bool>`: blocks until a main window
@@ -97,17 +99,29 @@ const SOURCE_PAGER: u32 = 2;
 /// Ask the window manager to activate (raise, focus, un-minimise) the first normal top-level
 /// window owned by one of `pids`. Ok(false): none found.
 pub fn activate_window_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result<bool> {
+    Ok(activate_windows_of(display, pids, false)? > 0)
+}
+
+/// Bring every normal window of `pids` to the front, in the window manager's order (the newest
+/// last, so it ends on top with the focus), un-minimising them: a store client's own windows
+/// the player asked to see. Returns how many were asked to.
+pub fn show_windows_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result<usize> {
+    activate_windows_of(display, pids, true)
+}
+
+fn activate_windows_of(display: Option<&str>, pids: &[u32], all: bool) -> anyhow::Result<usize> {
     if pids.is_empty() {
-        return Ok(false);
+        return Ok(0);
     }
     let env_display = std::env::var("DISPLAY").ok();
     let Some(name) = display.or(env_display.as_deref()).filter(|d| !d.trim().is_empty()) else {
-        return Ok(false);
+        return Ok(0);
     };
     let (conn, screen) = x11rb::connect(Some(name)).with_context(|| format!("X display {name}"))?;
     let root = conn.setup().roots.get(screen).map(|s| s.root).context("no X screen")?;
     let atoms = Atoms::new(&conn)?.reply()?;
     let want: HashSet<u32> = pids.iter().copied().collect();
+    let mut n = 0;
     for w in candidate_windows(&conn, root, &atoms)? {
         if !is_main_window_of(&conn, w, &atoms, &want, true)? {
             continue;
@@ -122,9 +136,12 @@ pub fn activate_window_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result
         };
         conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)?;
         conn.get_input_focus()?.reply()?;
-        return Ok(true);
+        n += 1;
+        if !all {
+            break;
+        }
     }
-    Ok(false)
+    Ok(n)
 }
 
 /// `_NET_WM_STATE` client message actions.
@@ -540,6 +557,19 @@ mod tests {
         assert_eq!(got, vec![(game, SOURCE_PAGER)]);
         assert!(!activate_window_of(Some(&x.display), &[12345]).unwrap());
         assert!(!activate_window_of(Some(&x.display), &[]).unwrap());
+        // Every window of the pids, in the window manager's order.
+        assert_eq!(show_windows_of(Some(&x.display), &[4_000_011, 4_000_012]).unwrap(), 2);
+        let t = Instant::now();
+        let mut got = vec![];
+        while t.elapsed() < Duration::from_millis(400) {
+            match obs.poll_for_event().unwrap() {
+                Some(Event::ClientMessage(e)) if e.type_ == atoms._NET_ACTIVE_WINDOW => got.push(e.window),
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        assert_eq!(got, vec![other, game]);
+        assert_eq!(show_windows_of(Some(&x.display), &[]).unwrap(), 0);
     }
 
     #[test]

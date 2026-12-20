@@ -282,6 +282,11 @@ impl ControllerUi {
         // whatever the launch shows, and quitting cancels it.
         let starting = crate::ui::launching::starting(st, id);
         let mut v = vec![Item::action(if starting { "Back to the launch" } else { "Resume game" }, Act::Resume)];
+        // Steam's windows stay under Lodestar while it gets the game ready: the player can still
+        // see them (to skip its shader processing, or answer it).
+        if starting && crate::ui::launching::offers_steam(st, id) {
+            v.push(Item::action("Show Steam's window", Act::ShowSteam(id)));
+        }
         if self.sys.shot.flatten().is_some() {
             v.push(Item::action("Take a screenshot", Act::Screenshot));
         }
@@ -464,6 +469,10 @@ impl ControllerUi {
                 self.go(self.first_screen(st), now);
             }
             Act::QuitGameAsk(id) => self.ask_quit(st, id, now),
+            Act::ShowSteam(id) => {
+                self.sys.menus.retain(|m| on_top(&m.kind));
+                crate::ui::launching::show_steam(st, id);
+            }
             Act::QuitGameDo(id) => {
                 self.sys.menus.retain(|m| m.kind != MenuKind::InGameConfirm);
                 crate::ui::launching::stop(st, id);
@@ -705,6 +714,31 @@ mod tests {
             assert!(ui.overlay_shown(), "the Playing overlay stays after {nav:?}");
         }
         assert_eq!(crate::ui::launching::running(&st), Some(id), "the game still runs");
+    }
+
+    /// While Steam gets the game ready, the in-game menu offers Steam's window (it stays under
+    /// Lodestar meanwhile); for another launch on its way, or a running game, it doesn't.
+    #[test]
+    fn the_in_game_menu_offers_steams_window_while_steam_starts_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = ControllerUi::new();
+        let has = |st: &AppState| ui.ingame_items(st, id).iter().any(|i| i.label == "Show Steam's window");
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting"));
+        assert!(!has(&st), "not through Steam");
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting-shaders"));
+        assert!(has(&st));
+        assert_eq!(crate::ui::launching::progress(&st, id), Some(0.34));
+        assert!(!crate::ui::launching::steam_asks(&st, id));
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting-asks"));
+        assert!(has(&st) && crate::ui::launching::steam_asks(&st, id));
+        // A screenshot run shows nothing of the real Steam.
+        crate::ui::launching::show_steam(&mut st, id);
+        crate::ui::launching::stop(&mut st, id);
+        assert!(!has(&st));
     }
 
     /// The in-game menu is what's in front once it opens: lists over the library close.

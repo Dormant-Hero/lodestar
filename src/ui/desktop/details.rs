@@ -68,12 +68,14 @@ fn play_state_now(
     }
 }
 
-/// Under the Play row while `id` is starting: spinner + what the launch waits for, and Steam's
-/// progress when its logs say.
-fn launch_status_line(ui: &mut Ui, st: &AppState, id: crate::model::GameId, pal: &Pal) {
+/// Under the Play row while `id` is starting: spinner + what the launch waits for, Steam's
+/// progress when its logs say, and "Show Steam's window" for a launch through Steam (its windows
+/// stay under Lodestar meanwhile). True when that button was clicked.
+fn launch_status_line(ui: &mut Ui, st: &AppState, id: crate::model::GameId, pal: &Pal) -> bool {
     let Some(text) = crate::ui::launching::status(st, id) else {
-        return;
+        return false;
     };
+    let mut show = false;
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -85,6 +87,18 @@ fn launch_status_line(ui: &mut Ui, st: &AppState, id: crate::model::GameId, pal:
         let w = ui.available_width().clamp(120.0, 320.0);
         ui.add(egui::ProgressBar::new(f).desired_width(w).desired_height(8.0).fill(pal.accent));
     }
+    if crate::ui::launching::offers_steam(st, id) {
+        ui.add_space(6.0);
+        let asks = crate::ui::launching::steam_asks(st, id);
+        let label = RichText::new("Show Steam's window").size(12.5);
+        let button =
+            if asks { egui::Button::new(label.color(pal.play_text)).fill(pal.play) } else { egui::Button::new(label) };
+        show = ui
+            .add(button)
+            .on_hover_text("Steam's windows stay under Lodestar while it gets the game ready. Bring them to the front, to skip its shader processing for one.")
+            .clicked();
+    }
+    show
 }
 
 /// Human file size: "12.4 GB".
@@ -169,7 +183,9 @@ impl DesktopUi {
             let caps = self.caps_now(st, g.id);
             let state = play_state_now(st, g, running, Some(&caps));
             self.play_row(ui, g, state, 42.0);
-            launch_status_line(ui, st, g.id, &pal);
+            if launch_status_line(ui, st, g.id, &pal) {
+                self.push(Action::ShowSteam(g.id));
+            }
             super::romm_ui::progress_line(ui, st, g.id, &pal);
             super::missing_ui::page_hint(ui, g, &pal);
             super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);
@@ -477,7 +493,9 @@ impl DesktopUi {
         let caps = self.caps_now(st, g.id);
         let state = play_state_now(st, g, running, Some(&caps));
         self.play_row(ui, g, state, 44.0);
-        launch_status_line(ui, st, g.id, &pal);
+        if launch_status_line(ui, st, g.id, &pal) {
+            self.push(Action::ShowSteam(g.id));
+        }
         super::romm_ui::progress_line(ui, st, g.id, &pal);
         super::missing_ui::page_hint(ui, g, &pal);
         super::missing_ui::steam_library_hint(ui, Some(&caps), &pal);

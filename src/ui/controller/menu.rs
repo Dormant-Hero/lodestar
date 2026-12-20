@@ -167,6 +167,8 @@ pub enum Act {
     Volume,
     Library,
     QuitGameAsk(GameId),
+    /// Bring Steam's windows to the front while the game starts through it.
+    ShowSteam(GameId),
     QuitGameDo(GameId),
     /// "Which button opens Lodestar's menu?"'s answers (ingame.rs).
     MenuButtonPick(crate::config::MenuButton),

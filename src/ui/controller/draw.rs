@@ -430,6 +430,7 @@ impl ControllerUi {
             p.rect_filled(done, rd::cr(h / 2.0), look.accent);
             y += look.h(0.012);
         }
+        let steam = starting && crate::ui::launching::offers_steam(st, id);
         let armed = self.stop_armed.is_some_and(|t| now - t < STOP_CONFIRM_SECS);
         let a = look.prompts.name(Button::A);
         let label = match (armed, starting) {
@@ -453,7 +454,9 @@ impl ControllerUi {
         // and library are reachable meanwhile.
         let menu_button = settings::menu_button_name(st);
         let hint = p.layout_no_wrap(
-            if starting {
+            if steam {
+                format!("Steam's window stays out of the way. {menu_button}: Steam's window, menu and library.")
+            } else if starting {
                 format!("The game starts as soon as its launcher is ready. {menu_button}: menu and library.")
             } else {
                 format!("The game runs outside Lodestar; this screen returns when it exits. {menu_button}: menu and library.")

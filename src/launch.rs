@@ -179,6 +179,11 @@ impl SteamStep {
             _ => None,
         }
     }
+
+    /// Steam waits for the player in its window.
+    pub fn asks(self) -> bool {
+        matches!(self, SteamStep::Asks(_))
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -872,6 +877,8 @@ pub struct Launcher {
     epic_notes: HashMap<GameId, PathBuf>,
     /// What Steam does for a Steam game that hasn't started yet (`LaunchEvent::Preparing`).
     steam_steps: HashMap<GameId, SteamStep>,
+    /// Steam launches not started yet whose player asked to see Steam's windows.
+    steam_shown: std::collections::HashSet<GameId>,
     /// Launches that ended before their game was ever seen running (`ended_unstarted`).
     unstarted_ends: std::collections::HashSet<GameId>,
     epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,

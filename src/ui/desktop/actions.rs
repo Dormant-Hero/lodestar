@@ -10,6 +10,8 @@ pub(crate) enum Action {
     Install(GameId),
     /// Stop / cancel this game's launch (ui/launching.rs `stop`).
     Stop(GameId),
+    /// Bring Steam's windows to the front while this game starts through it.
+    ShowSteam(GameId),
     ToggleFavorite(GameId),
     Hide(GameId),
     Unhide(GameId),
@@ -202,6 +204,7 @@ impl DesktopUi {
             Action::Play(id) => Self::play(ctx, st, id),
             Action::Install(id) => Self::install(st, id),
             Action::Stop(id) => crate::ui::launching::stop(st, id),
+            Action::ShowSteam(id) => crate::ui::launching::show_steam(st, id),
             Action::ToggleFavorite(id) => st.toggle_favorite(id),
             Action::Hide(id) => {
                 if st.library.get(id).is_some_and(|g| g.hidden) {
