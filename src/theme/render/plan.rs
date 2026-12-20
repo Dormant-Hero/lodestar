@@ -3,7 +3,7 @@
 //! after it.
 
 use super::actions::{self, Act, Acted};
-use super::bind::EachItem;
+use super::bind::{EachItem, SelfState};
 use super::boxes::{Piece, What, in_frame};
 use super::*;
 use std::ops::Range;
@@ -36,9 +36,10 @@ impl<'u> Hits<'u> {
         Hits { ui, above: None, over_slots: false, on, id, item, rects: vec![], acted: vec![] }
     }
 
-    /// Register a piece that does something when clicked (`acts`) or shows a tip, with its
-    /// state key and its rect cut to what shows. A click this frame writes its actions for it
-    /// with `b`; resting the pointer on it shows its tip.
+    /// Register a piece that does something when clicked (`acts`), shows a tip or has a look
+    /// for the pointer on it, with its state key and its rect cut to what shows. A click this
+    /// frame writes its actions for it with `b`; resting the pointer on it shows its tip. Says
+    /// whether the pointer is on it and, for one with actions, whether it is held down.
     fn interact(
         &mut self,
         b: &Binder,
@@ -47,21 +48,30 @@ impl<'u> Hits<'u> {
         key: usize,
         rect: Rect,
         common: &Common,
-    ) {
+    ) -> SelfState {
         let tip = match common.tooltip.as_deref() {
             Some(Tooltip::Text(t)) => Some(t.as_str()),
             _ => None,
         };
-        if !self.on || !rect.is_positive() || (acts.is_none() && tip.is_none()) {
-            return;
+        let looks = common.states.is_some();
+        if !self.on || !rect.is_positive() || (acts.is_none() && tip.is_none() && !looks) {
+            return SelfState::default();
         }
         let widget = self.id.with(key);
         let mut response = match acts {
             Some(_) => {
                 self.ui().interact(rect, widget, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
             }
-            // A tip alone never takes a click: one on it goes to whatever is under it.
+            // A tip or a look alone never takes a click: one on it goes to whatever is under
+            // it.
             None => self.ui.interact(rect, widget, egui::Sense::hover()),
+        };
+        // Pointer on it, even where another widget of the part's layer is over it (a box's
+        // child): only a layer above the part (a popup) takes the pointer from it.
+        let state = SelfState {
+            hovered: response.contains_pointer(),
+            pressed: acts.is_some() && response.is_pointer_button_down_on(),
+            active: false,
         };
         if response.hovered()
             && let Some(text) = tip_text(b, tip, acts)
@@ -69,11 +79,11 @@ impl<'u> Hits<'u> {
             response = response.on_hover_text(text);
         }
         let Some(acts) = acts else {
-            return;
+            return state;
         };
         self.rects.push(rect);
         if !response.clicked() {
-            return;
+            return state;
         }
         let mut write = |text: &str| b.resolve(text, false).into_owned();
         // An action that can't be written for this element runs none of the element's actions.
@@ -84,6 +94,7 @@ impl<'u> Hits<'u> {
             }
             None => log::info!("theme element {:?}: a link whose address isn't a web one was not opened", common.id),
         }
+        state
     }
 
     fn ui(&mut self) -> &mut egui::Ui {
@@ -174,13 +185,15 @@ impl Renderer {
             let acts = p.acts.as_deref();
             match &mut p.what {
                 What::Box { common, look, .. } => {
-                    self.paint_box(&painter, rect, common, look);
                     hits.interact(&b, acts, each, mine(p.key), hit_rect, common);
+                    self.paint_box(&painter, rect, common, look);
                 }
                 What::Leaf { el } => {
                     if b.visible(el.common()) {
                         let key = mine(p.key);
-                        hits.interact(&b, acts, each, key, hit_rect, el.common());
+                        let mut this = hits.interact(&b, acts, each, key, hit_rect, el.common());
+                        this.active = el.common().active_if.as_deref().is_some_and(|c| b.condition(c));
+                        let b = b.with_this(this);
                         let (frame, pos) = points::frame(pos2(p.rect.x, p.rect.y) + at, points::unit(p.rect.h));
                         el.common_mut().pos = pos;
                         let screen = std::mem::replace(&mut f.screen, frame);

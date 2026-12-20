@@ -217,3 +217,52 @@ fn a_tip_over_a_control_leaves_it_the_click() {
     assert!(h.click(SIZE, pos2(200.0, 150.0)).acted.is_empty());
     assert_eq!(played.get(), 1);
 }
+
+/// A button reading its own state, and a label with a look for the pointer reading its own.
+const STATES: &str = "[desktop.views.page]\nvars = { on = true }\n\
+    [[desktop.views.page.elements]]\ntype = \"box\"\nlayout = \"stack\"\nhalign = \"left\"\nvalign = \"top\"\n\
+    [[desktop.views.page.elements.children]]\ntype = \"text\"\nwidth = 200\nheight = 20\naction = \"search\"\n\
+    active_if = \"{var.on}\"\ntext = \"button {self.hovered}|{self.pressed}|{self.active}\"\n\
+    [[desktop.views.page.elements.children]]\ntype = \"text\"\nwidth = 200\nheight = 20\n\
+    states = [{ when = \"{self.hovered}\", set = { color = \"#ff0000\" } }]\n\
+    text = \"label {self.hovered}|{self.pressed}|{self.active}\"\n";
+
+fn press(h: &mut Harness, at: Pos2, pressed: bool) -> Vec<String> {
+    let modifiers = egui::Modifiers::NONE;
+    h.events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers });
+    texts_drawn(&h.draw(SIZE))
+}
+
+#[test]
+fn an_element_reads_whether_the_pointer_is_on_it_and_holds_it_down() {
+    let mut h = Harness::new(STATES);
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["button ||true", "label ||"]);
+    h.events.push(egui::Event::PointerMoved(pos2(10.0, 10.0)));
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["button true||true", "label ||"]);
+    assert_eq!(press(&mut h, pos2(10.0, 10.0), true), ["button true|true|true", "label ||"]);
+    assert_eq!(press(&mut h, pos2(10.0, 10.0), false), ["button true||true", "label ||"]);
+    h.events.push(egui::Event::PointerMoved(pos2(10.0, 30.0)));
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["button ||true", "label true||"]);
+    assert_eq!(press(&mut h, pos2(10.0, 30.0), true), ["button ||true", "label true||"], "only an action is pressed");
+    h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("on".into(), VarValue::Bool(false));
+    assert_eq!(press(&mut h, pos2(10.0, 30.0), false), ["button ||", "label true||"], "active follows active_if");
+}
+
+#[test]
+fn a_popup_takes_the_pointer_from_an_element() {
+    let mut h = Harness::new(STATES);
+    h.host = Some(Box::new(|ui, _| {
+        egui::Area::new(egui::Id::unique("popup")).order(egui::Order::Foreground).fixed_pos(pos2(0.0, 0.0)).show(
+            ui.ctx(),
+            |ui| {
+                ui.allocate_exact_size(vec2(300.0, 60.0), egui::Sense::click());
+            },
+        );
+    }));
+    h.draw(SIZE);
+    h.draw(SIZE);
+    h.events.push(egui::Event::PointerMoved(pos2(10.0, 10.0)));
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["button ||true", "label ||"]);
+    h.events.push(egui::Event::PointerMoved(pos2(10.0, 30.0)));
+    assert_eq!(texts_drawn(&h.draw(SIZE)), ["button ||true", "label ||"]);
+}

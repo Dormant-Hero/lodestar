@@ -134,6 +134,9 @@ pub const ALL: &[Binding] = &[
     b("Repeated box", "each.index", "This copy's place, from 0", Text),
     b("Repeated box", "each.name", "A link's name", Text),
     b("Repeated box", "each.url", "A link's address", Text),
+    b("This element", "self.hovered", "The pointer is on it (a box: on anything in it)", Flag),
+    b("This element", "self.pressed", "It is held down (an element with an action)", Flag),
+    b("This element", "self.active", "Its “Active when” holds", Flag),
 ];
 
 pub fn find(key: &str) -> Option<&'static Binding> {

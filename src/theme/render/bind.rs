@@ -4,6 +4,7 @@ mod art;
 mod collection;
 mod dates;
 mod each;
+mod element;
 mod game;
 mod item;
 mod list;
@@ -15,6 +16,7 @@ mod var;
 
 pub use dates::{format_date, local_time};
 pub(crate) use each::EachItem;
+pub(crate) use element::SelfState;
 pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
 pub(crate) use var::{Vars, set as set_var, toggle as toggle_var};
@@ -121,6 +123,7 @@ const NAMESPACES: &[(&str, Namespace)] = &[
     ("art", art::field),
     ("collection", collection::field),
     ("each", each::field),
+    ("self", element::field),
     ("game", game::field),
     ("item", item::field),
     ("list", list::field),
@@ -235,6 +238,9 @@ pub(crate) const KEYS: &[&str] = &[
     "each.index",
     "each.name",
     "each.url",
+    "self.hovered",
+    "self.pressed",
+    "self.active",
     "list.index",
     "list.count",
     "list.countlabel",
@@ -279,7 +285,7 @@ pub struct Binder<'a> {
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
     pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
     /// Drawing a desktop part: what its own bindings read (`{ui.*}`, `{item.*}`, `{each}`,
-    /// `{var.*}`).
+    /// `{var.*}`, `{self.*}`).
     pub desk: Option<DeskValues<'a>>,
 }
 
@@ -293,6 +299,8 @@ pub struct DeskValues<'a> {
     pub each: Option<&'a EachItem>,
     /// The part's variables (`{var.*}`).
     pub vars: Option<&'a Vars>,
+    /// The element being drawn (`{self.*}`).
+    pub this: SelfState,
 }
 
 impl<'a> Binder<'a> {
