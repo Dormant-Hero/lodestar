@@ -25,6 +25,20 @@ path = ["covers/{game.sourcekey}.png", "{art.cover}"]
   `{collection.hero}`, `{collection.art.card}`, `{game.consoleart.mark}`), is used where Lodestar keeps it; any
   other path names a file of the theme's folder.
 
+## Values of the desktop parts
+
+The parts of the desktop window ([desktop.md](desktop.md)) read a few values more:
+
+| Group | Values |
+|---|---|
+| Game | `game.notes`, `game.series`, `game.version`, `game.region`, `game.agerating`, `game.installdir`, `game.releasedate`, `game.modified`, and the lists `game.features` and `game.links` (the links by name) |
+| Game art | `art.sourceicon` and `art.platformicon`: the small store and console icons Lodestar's list draws (empty for a PC game's platform) |
+| Settings | `ui.show_names` and `ui.background_image` (true while the window shows names under covers and the game's background), `ui.cover_width` and `ui.cover_height` (the cover size, in points: `width = "{ui.cover_width}"`) |
+| Item | in a tile, list row or group header: `item.hovered`, `item.selected`, `item.index` (from 0), `item.first`, `item.last`, `item.alt` (every other one) |
+| Element | `self.hovered`, `self.pressed`, `self.active` (desktop.md, "States") |
+| Variables | `var.<name>`, the part's own (desktop.md, "Variables") |
+| Repeat | in a repeated box: `each` (the item), `each.index`, and for a link `each.name` and `each.url` ([boxes.md](boxes.md)) |
+
 ## Chips
 
 A `text` element with `chips = true` draws each part of its text as a pill. A `|` outside the braces separates

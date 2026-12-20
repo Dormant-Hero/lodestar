@@ -37,9 +37,8 @@ things out:
   wrap), `"grid"` (rows and columns, `row_sizes` / `column_sizes`), `"dock"` (pinned to an edge, the last child
   takes the rest), `"overlay"` (on top of each other), `"canvas"` (free positions) or `"viewbox"` (one child,
   scaled to fit). It has `gap`, `background`, `corner_radius`, `border_color`, `border_width`, `padding`,
-  `shadow` and `clip`. `repeat` lays the children out once when its value has something in it and not at all
-  when it is empty; a list value such as `{game.genres}` counts as one item.
-- **`scroll`** is a box whose content scrolls.
+  `shadow` and `clip`. `repeat` lays the children out once for each item of a list such as `{game.genres}`.
+- **`scroll`** is a box whose content scrolls with the mouse wheel.
 - **`slot`** is where Lodestar draws one of its own controls: `slot = "play"`, `"search"`, `"menu"` …
 
 How boxes size and place what is in them is in [boxes.md](boxes.md).
@@ -50,7 +49,7 @@ share), or `{ size = "*", min = 200, max = 600 }`.
 Inside a box an element is placed with `dock`, `cell = [row, column, row span, column span]`, `width` /
 `height`, `min` / `max`, `margin`, and `halign` / `valign` (where its box sits in its cell; a text's
 `style.align` places the text inside that box). `pos` and `size` count only in a canvas box. Any element can
-have an `action` (what a click does) and a `tooltip`.
+have an `action` (what a click does), a `tooltip` and `states`.
 
 ```toml
 [[desktop.views.page.elements]]
@@ -68,3 +67,86 @@ A box whose children are all simple elements keeps them in its own table, one pe
 box writes that child as a block of its own, so the file's headers go only as deep as its boxes.
 
 Boxes, scrolls and slots are not used on controller screens yet; there they load as parts Lodestar can't use.
+
+## Actions
+
+`action` is what a click on the element does: one action, or a list run in order, `["select", "play"]`. The
+pointer turns into a hand over an element with an action.
+
+| Action | Does |
+|---|---|
+| `play` | Play, Install or Stop, as the game's state says |
+| `more`, `edit` | the game's menu, the Edit dialog |
+| `select` | selects the tile's or row's game |
+| `favorite` | adds the game to the favourites or takes it out |
+| `install_folder` | opens the game's install folder |
+| `menu`, `search`, `filters`, `random` | Lodestar's menu, the search field, the filter panel, a game picked at random |
+| `open:library`, `open:stats`, `open:addons`, `open:settings` | that part of the window |
+| `view:grid`, `view:list`, `view:details` | that way of showing the library |
+| `filter:<field>` | filters the library by the game's own value of `<field>`, as clicking it on the game page does |
+| `filter:<field>:<value>` | filters by `<value>`, such as `filter:genre:{each}` in a box repeated over `{game.genres}` |
+| `link:<address>` | opens an `http://` or `https://` address in the browser |
+| `set:var.<name>=<value>` | sets one of the part's variables |
+| `toggle:var.<name>` | turns a true or false variable the other way |
+
+The fields `filter:` takes are `genre`, `platform`, `developer`, `publisher`, `tag`, `source`, `year`,
+`completion`, `score`, `playtime`, `size`, `feature` and `timetobeat`. Holding Ctrl or Shift adds to the filter.
+
+A `link:` is the element's only action. Its address is written out, at most 2,048 characters, with no values in
+braces, except `link:{each.url}` in a box repeated over `{game.links}`, which opens that link. Resting the
+pointer on a link shows where it goes.
+
+An action in a tile, list row or group header acts on that item's game without selecting it; `["select",
+"play"]` does both. An action controller mode has but the desktop hasn't (`details`, `back` …), one a later
+version runs, or a `link:` that breaks these rules leaves the element unclickable, and the Check page names it.
+
+`tooltip = "…"` shows its text while the pointer rests on the element, its values in braces filled in.
+
+## States
+
+`states` changes how an element looks while a condition holds:
+
+```toml
+{ type = "rect", color = "#303030", action = "play", states = [
+    { when = "{self.hovered}", set = { color = "#404040" } },
+    { when = "{self.pressed}", set = { color = "#202020" } },
+] }
+```
+
+`when` is a condition, as `visible_if` reads one; while it holds, the keys of `set` are laid over the element's
+own, later states over earlier ones. A state without `when` never applies. An element has at most 16 states.
+
+- `{self.hovered}` holds while the pointer is on the element; on a box, while it is on anything inside it. A
+  popup over the element takes it away.
+- `{self.pressed}` holds while the mouse button is held down on an element with an action.
+- `{self.active}` holds while the element's `active_if` condition does: a tab that is the shown one.
+- `{item.hovered}` and `{item.selected}` say the same of a tile, list row or group header.
+
+A hover or press look never takes a click: whatever is under the element still gets it. A state can't change
+`type`, `id`, `children`, `item_elements`, `repeat`, `rows`, `action`, `visible_if`, `hidden_if`,
+`transitions`, `states` or `active_if`; the Check page names a state that tries. A state that changes where an
+element goes or how big it is (`pos`, `size`, `width`, `height`, `min`, `max`, `margin`, `padding`, `dock`,
+`cell`, `halign`, `valign`, `visible`) lays the part out again while it holds, and the pointer still finds the
+element where it is without it, so growing under the pointer doesn't make it flicker. In a tile, list row or
+group header those keys stay as they are.
+
+## Variables
+
+A part can keep values of its own while its theme is shown, for tabs and sections that open and close:
+
+```toml
+[desktop.views.page]
+vars = { tab = 1, more = false }
+
+[[desktop.views.page.elements]]
+type = "text"
+text = "About"
+action = "set:var.tab=1"
+active_if = "{var.tab} == 1"
+states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }]
+```
+
+A variable holds `true` or `false`, a number or a text; `{var.<name>}` reads it, `set:` and `toggle:` change it.
+A box with `visible_if = "{var.tab} == 1"` is the first tab's page: while another tab is shown it takes no room
+and nothing in it can be clicked. Variables keep their values from game to game and start again when another
+theme is shown. A name uses letters, digits, `_` and `-`, and a part has at most 64 variables.

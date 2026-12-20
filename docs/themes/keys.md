@@ -17,11 +17,15 @@ the same.
 | `shadow` | `"#00000080"` | `{ color, blur, offset, spread }`; a text's `style.shadow` has no `spread` |
 | `tile` (image) | `true` | `{ size = [w, h], anchor = [x, y] }` |
 | `columns` (grid) | `4` | `"fit"` |
+| `action` (desktop parts) | `"play"` | `["select", "play"]`: run in order |
 
 Some full forms are read and kept before they are drawn: per-side borders and per-corner radii draw with one
 value, a gradient on a text, list or view background draws as its average colour, a `tile` table and
 `columns = "fit"` draw as `true` and six columns, and `overflow = "clip"` / `"ticker"` and `case` other than
 `"upper"` draw as the default. A later version draws them as written.
+
+A desktop part's `vars` take only the short form, `{ tab = 1, more = false, mode = "about" }`: true or false, a
+number or a text. Any other value is kept in the file and not used.
 
 ## Palette names
 
