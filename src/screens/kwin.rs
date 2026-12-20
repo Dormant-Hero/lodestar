@@ -478,7 +478,11 @@ mod tests {
         let odd = Load { steam_windows: vec!["{s-1}".into(), "\"];x();[\"".into()], ..Load::default() };
         let t = session_script(&s, &odd);
         assert!(t.contains(r#"const steamKnown = ["{s-1}","\"];x();[\""];"#), "{t}");
-        assert!(t.contains("if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {\n        steamAdd(w);\n        steamTell(w);"), "{t}");
+        assert!(t.contains("if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {\n        steamAdd(w);\n        steamOld.push(w);"), "{t}");
+        // Told again only when a Steam game starts (at load or later), and only while open.
+        assert!(t.contains("if (steamAside) {\n    steamRetell();\n}"), "{t}");
+        assert!(t.contains("        if (aside && !steamAside) {\n            steamRetell();"), "{t}");
+        assert!(t.contains("        if (steamNew.has(w)) {\n            steamTell(w);"), "{t}");
         // Only with the covers.
         let bare = session_script(&Session { covers: false, ..s }, &odd);
         assert!(!bare.contains("steamKnown"), "{bare}");

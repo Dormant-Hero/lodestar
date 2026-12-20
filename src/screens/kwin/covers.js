@@ -56,12 +56,24 @@ function steamTell(w) {
         callDBus(feed, feedPath, feedIface, "SteamWindow", String(w.internalId));
     }
 }
-// Told again: it counts for another ten minutes from now.
+// Those an earlier script told of: told again whenever a Steam game starts while they are
+// open, so they count for another ten minutes from then.
+const steamOld = [];
 for (const w of workspace.windowList()) {
     if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {
         steamAdd(w);
-        steamTell(w);
+        steamOld.push(w);
     }
+}
+function steamRetell() {
+    for (const w of steamOld) {
+        if (steamNew.has(w)) {
+            steamTell(w);
+        }
+    }
+}
+if (steamAside) {
+    steamRetell();
 }
 function steamAsks(w) {
     return !w.deleted && !w.minimized && (w.normalWindow || w.dialog || w.utility || w.splash);
@@ -155,6 +167,9 @@ function beat() {
     quiet = 0;
     const aside = steamStarting();
     if (stale || aside !== steamAside) {
+        if (aside && !steamAside) {
+            steamRetell();
+        }
         stale = false;
         steamAside = aside;
         coverRules();
