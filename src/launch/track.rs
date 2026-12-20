@@ -139,6 +139,8 @@ struct Entry {
     /// `Mode::Steam`: Steam's logs, followed from the launch on, and what they said so far.
     steam_logs: Option<super::steam::logs::Tail>,
     steam_said: super::steam::logs::Launch,
+    /// `Mode::Steam`: when Steam's current step began (its progress within it doesn't count).
+    step_since: Option<Instant>,
     /// When Steam was last seen preparing the game (the wait for it counts from then); once the
     /// game started, when Steam was last seen starting it again (its setup step, then shaders).
     busy_at: Option<Instant>,
@@ -179,6 +181,12 @@ pub const TAG_VAR: &str = "LODESTAR_GAME_TAG";
 const STEAM_GRACE: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const STEAM_GRACE: Duration = Duration::from_secs(2);
+
+/// How long Steam's question for the player keeps a launch waiting (Steam logs nothing when the
+/// player dismisses it); then the usual wait for Steam applies.
+const STEAM_QUESTION_WAIT: Duration = Duration::from_secs(15 * 60);
+/// The same for Steam downloading what the game needs, or checking its files.
+const STEAM_DOWNLOAD_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// How long the Starting line says Steam couldn't start the game before the launch ends.
 const STEAM_FAILED_SHOWN: Duration = Duration::from_secs(8);
@@ -301,6 +309,7 @@ impl Monitor {
                     steam_logs: matches!(mode, Mode::Steam { .. })
                         .then(|| super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() })),
                     steam_said: Default::default(),
+                    step_since: None,
                 });
                 if announced && let Some(e) = self.entries.last_mut() {
                     e.started = Some(e.created);
@@ -674,10 +683,22 @@ fn update_steam(
         let seen = steam_step(procs, appid);
         let step = e.steam_said.shown().or(seen);
         if step != e.step {
+            let same = matches!((e.step, step), (Some(a), Some(b)) if a.same_step(b));
+            if !same {
+                e.step_since = step.map(|_| now);
+            }
             e.step = step;
             events.push(LaunchEvent::Preparing { id: e.id, step });
         }
-        let working = matches!(step, Some(SteamStep::Downloading | SteamStep::Verifying | SteamStep::Asks(_)));
+        // Steps that log nothing for a long while (a download, Steam's question) keep the wait
+        // going, up to a limit: Steam logs nothing when the player dismisses its question.
+        let longest = match step {
+            Some(SteamStep::Downloading | SteamStep::Verifying) => Some(STEAM_DOWNLOAD_WAIT),
+            Some(SteamStep::Asks(_)) => Some(STEAM_QUESTION_WAIT),
+            _ => None,
+        };
+        let working =
+            longest.zip(e.step_since).is_some_and(|(longest, since)| now.saturating_duration_since(since) < longest);
         if heard || seen.is_some() || working {
             e.busy_at = Some(now);
         }
@@ -1106,6 +1127,7 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         busy_at: None,
         steam_logs: None,
         steam_said: Default::default(),
+        step_since: None,
     }
 }
 
@@ -2410,6 +2432,7 @@ mod tests {
             busy_at: None,
             steam_logs: None,
             steam_said: Default::default(),
+            step_since: None,
         }
     }
 
@@ -2549,15 +2572,49 @@ mod tests {
         log(&console, &ga("waiting for user response to ShowEula \"\""));
         assert!(!update_steam(&mut e, 570, &[], &mut ev, at(4), to));
         assert_eq!(ev[2..], [prep(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)))]);
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1000), to));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(800), to));
         log(&console, &ga("continues with user response \"0\""));
         log(&console, &ga("failed with AppError_18 with \"\""));
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1001), to));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(801), to));
         assert_eq!(ev[3..], [prep(Some(SteamStep::Failed(18)))]);
         // Steam gave up: said for a few seconds, then the launch ends.
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1001) + STEAM_FAILED_SHOWN, to));
-        assert!(update_steam(&mut e, 570, &[], &mut ev, at(1002) + STEAM_FAILED_SHOWN, to));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(801) + STEAM_FAILED_SHOWN, to));
+        assert!(update_steam(&mut e, 570, &[], &mut ev, at(802) + STEAM_FAILED_SHOWN, to));
         assert_eq!(ev.last(), Some(&LaunchEvent::Exited { id: 9, secs: 0 }));
+    }
+
+    /// Steam's question the player dismissed (Steam logs nothing more) keeps the launch waiting
+    /// for a long while, not for ever; so does a download.
+    #[test]
+    fn a_dismissed_steam_question_ends_the_wait_in_the_end() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Steam");
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        let console = root.join("logs/console_log.txt");
+        std::fs::write(&console, "").unwrap();
+        let t0 = Instant::now();
+        let to = Duration::from_secs(180);
+        for (line, longest) in [
+            ("waiting for user response to SynchronizingCloud \"syncfailed\"", STEAM_QUESTION_WAIT),
+            ("changed task to DownloadingDepots with \"\"", STEAM_DOWNLOAD_WAIT),
+        ] {
+            let mut e = steam_entry(t0);
+            e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
+            let mut f = std::fs::OpenOptions::new().append(true).open(&console).unwrap();
+            writeln!(f, "[t] GameAction [AppID 570, ActionID 1] : LaunchApp {line}").unwrap();
+            let mut ev = vec![];
+            let mut now = t0;
+            // Looked at every second, as the monitor does.
+            let ended = loop {
+                now += Duration::from_secs(1);
+                if update_steam(&mut e, 570, &[], &mut ev, now, to) {
+                    break now - t0;
+                }
+                assert!(now - t0 < longest + to + Duration::from_secs(5), "{line}: never ends");
+            };
+            assert!(ended > longest, "{line}: waits while Steam may still be busy ({ended:?})");
+        }
     }
 
     /// A started game that Steam starts again (its launcher hands over through Steam) isn't
@@ -2697,6 +2754,7 @@ mod tests {
             busy_at: None,
             steam_logs: None,
             steam_said: Default::default(),
+            step_since: None,
         }
     }
 
