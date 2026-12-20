@@ -1686,3 +1686,93 @@ S2	text	{game.name} fixture-box-repeat	Bare fixture-box-repeat
 S3	text	{game.name} fixture-box-repeat	Okami fixture-box-repeat
 S4	text	{game.name} fixture-box-repeat	 fixture-box-repeat
 S5	text	{game.name} fixture-box-repeat	 fixture-box-repeat
+S0	text	{game.notes}	
+S1	text	{game.notes}	Finish the co-op campaign.
+S2	text	{game.notes}	
+S3	text	{game.notes}	
+S4	text	{game.notes}	
+S5	text	{game.notes}	
+S0	text	{game.links}	
+S1	text	{game.links}	Wiki, Steam, ProtonDB, PCGamingWiki, SteamDB
+S2	text	{game.links}	
+S3	text	{game.links}	
+S4	text	{game.links}	
+S5	text	{game.links}	
+S0	text	{game.series}	
+S1	text	{game.series}	Portal
+S2	text	{game.series}	
+S3	text	{game.series}	
+S4	text	{game.series}	
+S5	text	{game.series}	
+S0	text	{game.version}	
+S1	text	{game.version}	1.2
+S2	text	{game.version}	
+S3	text	{game.version}	
+S4	text	{game.version}	
+S5	text	{game.version}	
+S0	text	{game.region}	
+S1	text	{game.region}	Europe
+S2	text	{game.region}	
+S3	text	{game.region}	
+S4	text	{game.region}	
+S5	text	{game.region}	
+S0	text	{game.agerating}	
+S1	text	{game.agerating}	PEGI 12
+S2	text	{game.agerating}	
+S3	text	{game.agerating}	
+S4	text	{game.agerating}	
+S5	text	{game.agerating}	
+S0	text	{game.installdir}	
+S1	text	{game.installdir}	/games/Portal 2
+S2	text	{game.installdir}	
+S3	text	{game.installdir}	
+S4	text	{game.installdir}	
+S5	text	{game.installdir}	
+S0	text	{game.features}	
+S1	text	{game.features}	Steam Cloud, Achievements
+S2	text	{game.features}	
+S3	text	{game.features}	
+S4	text	{game.features}	
+S5	text	{game.features}	
+S0	text	{game.releasedate}	
+S1	text	{game.releasedate}	2011-04-19
+S2	text	{game.releasedate}	
+S3	text	{game.releasedate}	
+S4	text	{game.releasedate}	
+S5	text	{game.releasedate}	
+S0	text	{game.modified}	
+S1	text	{game.modified}	9 Nov 2004
+S2	text	{game.modified}	1 Jan 1970
+S3	text	{game.modified}	1 Jan 1970
+S4	text	{game.modified}	
+S5	text	{game.modified}	
+S0	raw	{game.modified}	
+S1	raw	{game.modified}	1100000000
+S2	raw	{game.modified}	0
+S3	raw	{game.modified}	0
+S4	raw	{game.modified}	
+S5	raw	{game.modified}	
+S0	raw	{game.releasedate}	
+S1	raw	{game.releasedate}	2011-04-19
+S2	raw	{game.releasedate}	
+S3	raw	{game.releasedate}	
+S4	raw	{game.releasedate}	
+S5	raw	{game.releasedate}	
+S0	cond	{game.links}	false
+S1	cond	{game.links}	true
+S2	cond	{game.links}	false
+S3	cond	{game.links}	false
+S4	cond	{game.links}	false
+S5	cond	{game.links}	false
+S0	path	{art.sourceicon}	stored=1 crop=0 ⟂ 
+S1	path	{art.sourceicon}	stored=1 crop=0 ⟂ 
+S2	path	{art.sourceicon}	stored=1 crop=0 ⟂ 
+S3	path	{art.sourceicon}	stored=1 crop=0 ⟂ 
+S4	path	{art.sourceicon}	stored=1 crop=0 ⟂ 
+S5	path	{art.sourceicon}	stored=1 crop=0 ⟂ 
+S0	path	{art.platformicon}	stored=1 crop=0 ⟂ 
+S1	path	{art.platformicon}	stored=1 crop=0 ⟂ 
+S2	path	{art.platformicon}	stored=1 crop=0 ⟂ 
+S3	path	{art.platformicon}	stored=1 crop=0 ⟂ $ICONS/console.svg
+S4	path	{art.platformicon}	stored=1 crop=0 ⟂ 
+S5	path	{art.platformicon}	stored=1 crop=0 ⟂ 

@@ -9,6 +9,7 @@ use crate::library::{Collection, CollectionKind};
 use crate::model::Game;
 use egui::{Color32, Context, Painter, Rect, TextureHandle, pos2, vec2};
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 /// A device outline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -42,7 +43,6 @@ pub enum Shape {
 }
 
 impl Shape {
-    #[cfg(test)]
     pub const ALL: [Shape; 13] = [
         Shape::Monitor,
         Shape::Computer,
@@ -58,6 +58,10 @@ impl Shape {
         Shape::Collection,
         Shape::Smart,
     ];
+
+    fn file_name(self) -> String {
+        format!("{self:?}.svg").to_lowercase()
+    }
 
     fn svg(self) -> &'static [u8] {
         match self {
@@ -76,6 +80,42 @@ impl Shape {
             Shape::Smart => include_bytes!("../../assets/platforms/smart.svg"),
         }
     }
+}
+
+/// The outline as a file, for a theme's picture (`{art.platformicon}`). The outlines are written
+/// to `<cache>/platform-icons` the first time one is asked for (any that differ from this
+/// version's), as console art is.
+pub fn file(shape: Shape) -> Option<std::path::PathBuf> {
+    static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let dir = DIR.get_or_init(|| {
+        let dir = if cfg!(test) {
+            std::env::temp_dir().join("lodestar-test-platform-icons")
+        } else {
+            crate::config::Paths::detect().cache_dir.join("platform-icons")
+        };
+        match write_files(&dir) {
+            Ok(()) => Some(dir),
+            Err(e) => {
+                log::warn!("platform icons: can't write {}: {e}", dir.display());
+                None
+            }
+        }
+    });
+    Some(dir.as_ref()?.join(shape.file_name()))
+}
+
+/// Every outline into `dir`, each through a temporary file so none is seen half written.
+fn write_files(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    for shape in Shape::ALL {
+        let path = dir.join(shape.file_name());
+        if std::fs::read(&path).ok().as_deref() != Some(shape.svg()) {
+            let tmp = dir.join(format!(".tmp-{}-{}", std::process::id(), shape.file_name()));
+            std::fs::write(&tmp, shape.svg())?;
+            std::fs::rename(&tmp, &path)?;
+        }
+    }
+    Ok(())
 }
 
 /// The outline for a Playnite platform id.
