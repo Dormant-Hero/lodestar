@@ -1145,7 +1145,17 @@ impl ControllerUi {
             self.hints(st)
         };
         let look = Look::new(st, screen);
-        let pass = ScreenPass { screen, hints: &hints, opacity: menu::ease(t_in), interactive: !overlay_open, now, dt };
+        let pointer = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked())));
+        // A click on the level chip opens the card only: nothing drawn under it takes it too.
+        let chip_click = chip_clicked(self.card_chip, pointer, overlay_open);
+        let pass = ScreenPass {
+            screen,
+            hints: &hints,
+            opacity: menu::ease(t_in),
+            interactive: !overlay_open && !chip_click,
+            now,
+            dt,
+        };
         if self.colls.is_empty() {
             animating |= self.draw_empty(ui, st, screen, &look, now, &hints);
         } else {
@@ -1189,13 +1199,16 @@ impl ControllerUi {
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
             }
         }
-        let pointer = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked())));
-        let menu_pointer =
-            if self.osk.is_some() || switch_ask.is_some() || !self.sys.menus.is_empty() || st.welcome.open {
-                None
-            } else {
-                pointer
-            };
+        let menu_pointer = if self.osk.is_some()
+            || switch_ask.is_some()
+            || !self.sys.menus.is_empty()
+            || st.welcome.open
+            || chip_click
+        {
+            None
+        } else {
+            pointer
+        };
         animating |= self.draw_top_menu(ui, st, &look, menu_pointer, now, dt);
         if st.welcome.open {
             let card_pointer = if self.osk.is_some() { None } else { pointer };
@@ -1224,10 +1237,7 @@ impl ControllerUi {
         {
             self.draw_status(ui.painter(), st, screen, &look, now);
             // The level chip takes a click while nothing is open over the screen.
-            if let (Some(r), Some((pos, true))) = (self.card_chip, pointer)
-                && !overlay_open
-                && r.contains(pos)
-            {
+            if chip_click {
                 self.open_card(st);
             }
         } else {
@@ -1437,6 +1447,12 @@ impl ControllerUi {
 }
 
 /// The Random button's hint: last on a bar, and left out before the others get smaller.
+/// Whether this frame's click is on the level chip (drawn at `chip` last frame) while nothing
+/// is open over the screen.
+fn chip_clicked(chip: Option<Rect>, pointer: Option<(egui::Pos2, bool)>, overlay_open: bool) -> bool {
+    matches!((chip, pointer), (Some(r), Some((pos, true))) if !overlay_open && r.contains(pos))
+}
+
 fn random_hint() -> Hint {
     Hint::new(Button::R3, "Random").extra()
 }
