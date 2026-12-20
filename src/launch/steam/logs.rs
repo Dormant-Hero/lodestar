@@ -44,7 +44,9 @@ pub fn console(line: &str, appid: u32) -> Option<Said> {
     let rest = line.split_once(&format!("GameAction [AppID {appid}, "))?.1;
     let rest = rest.split_once("] : LaunchApp ")?.1;
     if let Some(step) = rest.strip_prefix("changed task to ") {
-        return Some(Said::Step(step_of(word(step))));
+        // "Failed" follows Steam's error line (`failed with AppError_<n>`), which says it all.
+        let step = word(step);
+        return (step != "Failed").then(|| Said::Step(step_of(step)));
     }
     if let Some(step) = rest.strip_prefix("waiting for user response to ") {
         let step = word(step);
@@ -114,8 +116,10 @@ impl Launch {
         match said {
             Said::Step(s) => {
                 self.step = Some(s);
-                // A new step: whatever Steam asked was answered.
+                // A new step: whatever Steam asked was answered, and after an error the player
+                // tried again (Steam runs that as a new action for the same game).
                 self.asks = None;
+                self.failed = None;
             }
             Said::Asks(a) => self.asks = Some(a),
             Said::Answered => self.asks = None,
@@ -319,6 +323,12 @@ mod tests {
         feed(&mut l, console(&line(&ga("failed with AppError_18 with \"\"")), APP));
         assert_eq!(l.failed, Some(18));
         assert_eq!(l.shown(), Some(SteamStep::Failed(18)));
+        feed(&mut l, console(&line(&ga("changed task to Failed with \"\"")), APP));
+        assert_eq!(l.shown(), Some(SteamStep::Failed(18)), "Steam's Failed step says nothing more");
+        // The player tried again: Steam's new action for the game.
+        let retry = "GameAction [AppID 2679460, ActionID 2] : LaunchApp changed task to SynchronizingCloud with \"\"";
+        feed(&mut l, console(&line(retry), APP));
+        assert_eq!((l.failed, l.shown()), (None, Some(SteamStep::Cloud)));
     }
 
     #[test]
