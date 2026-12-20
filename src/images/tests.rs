@@ -114,6 +114,32 @@ fn opaque_rgba_becomes_rgb() {
 }
 
 #[test]
+fn an_svg_reads_only_plain_small_files_it_links_to() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_png(&tmp.path().join("dot.png"), 4, 4, false);
+    let big = tmp.path().join("big.png");
+    std::fs::File::create(&big).unwrap().set_len(64 * 1024 * 1024).unwrap();
+    let svg = |href: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">
+                <image href="{href}" width="10" height="10"/></svg>"#
+        )
+    };
+    // A picture next to it still shows (themes use this).
+    let src = tmp.path().join("ok.svg");
+    std::fs::write(&src, svg("dot.png")).unwrap();
+    let p = load_pixels(tmp.path(), &src, 16).unwrap();
+    assert!(p.data.chunks(4).any(|px| px[3] > 0), "the linked picture is drawn");
+    // A device, a folder or a file past the limit is never read: the SVG renders without it.
+    for (k, href) in ["/dev/zero", "/tmp", big.to_str().unwrap()].iter().enumerate() {
+        let src = tmp.path().join(format!("bad{k}.svg"));
+        std::fs::write(&src, svg(href)).unwrap();
+        let p = load_pixels(tmp.path(), &src, 16).unwrap();
+        assert!(p.data.chunks(4).all(|px| px[3] == 0), "{href} isn't drawn");
+    }
+}
+
+#[test]
 fn svg_rendered_at_target_size() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("logo.svg");

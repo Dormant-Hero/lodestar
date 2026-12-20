@@ -331,9 +331,20 @@ pub(super) fn raster_size(sw: f32, sh: f32, target_px: u32) -> (u32, u32, f32) {
     (fit(sw), fit(sh), scale)
 }
 
+/// A picture an SVG links to (`<image href="…">`) is read only when it is a plain file of at
+/// most this size.
+const MAX_LINKED_BYTES: u64 = 32 * 1024 * 1024;
+
 fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
     use resvg::{tiny_skia, usvg};
-    let opt = usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
+    let mut opt = usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
+    // usvg reads whatever a link names: a device (/dev/zero) or a pipe would never end, so only
+    // plain files of a sensible size are passed on to its own reader.
+    let read = usvg::ImageHrefResolver::default_string_resolver();
+    opt.image_href_resolver.resolve_string = Box::new(move |href, opts| {
+        let meta = std::fs::metadata(opts.get_abs_path(Path::new(href))).ok()?;
+        (meta.is_file() && meta.len() <= MAX_LINKED_BYTES).then(|| read(href, opts)).flatten()
+    });
     let tree = usvg::Tree::from_data(bytes, &opt).map_err(|e| DecodeError::Decode(e.to_string()))?;
     let size = tree.size();
     let (sw, sh) = (size.width(), size.height());
