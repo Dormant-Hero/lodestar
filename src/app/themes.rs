@@ -132,8 +132,15 @@ impl AppState {
         let ticket = ThemeTicket(self.theme_loads.last_ticket);
         let asked = builtin::current_key(key.trim()).to_string();
         let after = After::Switch(ticket, then);
+        // A switch this one replaces was marked to show the mode's theme again if it failed
+        // (that theme changed while it was read): this one keeps the mark.
+        let reshow_on_fail =
+            self.theme_loads.waiting(part).is_some_and(|p| matches!(p.after, After::Switch(..)) && p.reshow_on_fail);
         match self.themes.find(&asked).cloned() {
-            Some(info) => self.load_theme(part, info, &asked, after),
+            Some(info) => {
+                let pending = Pending { reshow_on_fail, ..Pending::new(&info.key, &asked, after) };
+                self.load(part, info, pending);
+            }
             None => {
                 let problem = if asked.is_empty() {
                     "No theme was chosen".to_string()
@@ -206,9 +213,12 @@ impl AppState {
     /// Ask again for the theme `part`'s mode waits for, with the mode's colour scheme now and
     /// the theme's files now.
     fn ask_again(&mut self, part: Part) {
-        let Some(pending) = self.theme_loads.slot(part).take() else { return };
+        let Some(mut pending) = self.theme_loads.slot(part).take() else { return };
         match self.themes.find(&pending.key).cloned() {
-            Some(info) => self.load(part, info, pending),
+            Some(info) => {
+                pending.key.clone_from(&info.key);
+                self.load(part, info, pending);
+            }
             None => {
                 self.cancel_theme_load(part);
                 let problem = format!("Theme “{}” not found", pending.asked);
