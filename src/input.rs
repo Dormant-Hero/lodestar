@@ -721,15 +721,8 @@ mod tests {
         total
     }
 
-    /// Runs in a process of its own: every other test that starts the app has pad threads too,
-    /// and those would be counted with this one's.
     #[test]
     fn idle_input_threads_sleep() {
-        const NAME: &str = "input::tests::idle_input_threads_sleep";
-        if !crate::test_support::alone(NAME) {
-            crate::test_support::run_alone(NAME).unwrap_or_else(|out| panic!("{out}"));
-            return;
-        }
         let ctx = egui::Context::default();
         let hub = InputHub::new(&ctx, &ControllerConfig::default());
         std::thread::sleep(Duration::from_millis(300)); // let gilrs finish starting

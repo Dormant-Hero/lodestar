@@ -57,28 +57,13 @@ fn dialog_presses_follow_the_tab_order() {
     assert_eq!(plan(Nav::Left, Mode::Dialog, Focused::Value), A::Step(false));
     assert_eq!(plan(Nav::Right, Mode::Dialog, Focused::Value), A::Step(true));
     assert_eq!(plan(Nav::Down, Mode::Dialog, Focused::Value), A::Focus(F::Next));
-    // A tile of the top bar's editor: the D-pad is its arrows, A picks it up, X takes it off.
-    assert_eq!(plan(Nav::Left, Mode::Dialog, Focused::Tile), A::Key(Key::ArrowLeft));
-    assert_eq!(plan(Nav::Right, Mode::Dialog, Focused::Tile), A::Key(Key::ArrowRight));
-    assert_eq!(plan(Nav::Up, Mode::Dialog, Focused::Tile), A::Key(Key::ArrowUp));
-    assert_eq!(plan(Nav::Down, Mode::Dialog, Focused::Tile), A::Key(Key::ArrowDown));
-    assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Tile), A::Key(Key::Enter));
-    assert_eq!(plan(Nav::Favorite, Mode::Dialog, Focused::Tile), A::Key(Key::Delete));
-    // B puts a carried tile down (the tile's Esc), without first dropping the focus.
-    assert_eq!(plan(Nav::Back, Mode::Dialog, Focused::Tile), A::Key(Key::Escape));
-    assert_eq!(plan(Nav::Back, Mode::Dialog, Focused::Other), A::Escape);
     // A presses the focused widget; with nothing focused it first shows where you are.
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Other), A::Key(Key::Enter));
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Nothing), A::Focus(F::Next));
     // A text field keeps the focus (Enter would end the typing and let go of it).
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Text), A::Nothing);
-    // Y opens a Settings row's explanation, as F1 does; not while typing.
-    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Other), A::Key(Key::F1));
-    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Value), A::Key(Key::F1));
-    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Text), A::Nothing);
-    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Nothing), A::Nothing);
     // The library's own buttons do nothing in a dialog.
-    for n in [Nav::Favorite, Nav::Menu, Nav::Select, Nav::PageUp, Nav::JumpDown] {
+    for n in [Nav::Favorite, Nav::Search, Nav::Menu, Nav::Select, Nav::PageUp, Nav::JumpDown] {
         assert_eq!(plan(n, Mode::Dialog, Focused::Other), A::Nothing, "{n:?}");
     }
 }
@@ -468,26 +453,6 @@ fn the_ring_follows_the_last_input() {
     let key = Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
     rig.pass_with(RawInput { events: vec![key], ..Default::default() }, |_, _| {});
     assert!(!rig.ui.pad.ring);
-}
-
-/// Hints (Settings → Top bar's key line) name the pad's buttons after a press, the keys again
-/// after the mouse or a real key.
-#[test]
-fn hints_follow_the_last_input() {
-    let mut rig = Rig::new();
-    rig.pass(|_, _| {});
-    assert!(!used_last(&rig.ctx), "keys until the pad is used");
-    rig.press(Nav::Down);
-    rig.pass(|_, _| {});
-    assert!(used_last(&rig.ctx));
-    let moved = RawInput { events: vec![Event::PointerMoved(egui::pos2(10.0, 10.0))], ..Default::default() };
-    rig.pass_with(moved, |_, _| {});
-    assert!(!used_last(&rig.ctx));
-    rig.press(Nav::Down);
-    rig.pass(|_, _| {});
-    let key = Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
-    rig.pass_with(RawInput { events: vec![key], ..Default::default() }, |_, _| {});
-    assert!(!used_last(&rig.ctx), "a real key: the keys again");
 }
 
 /// X opens the selected game's right-click menu under the game, its first entry focused (as

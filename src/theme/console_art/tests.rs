@@ -123,19 +123,6 @@ fn pictures_are_written_once_and_found_by_path() {
     assert!(p.parent().unwrap().parent().unwrap().join(MARKER).is_file());
 }
 
-/// Only the files Lodestar wrote are drawn inside Lodestar (`images::decode`).
-#[test]
-fn only_files_lodestar_wrote_are_its_own() {
-    let card = path("steam", ArtKind::Card).unwrap();
-    assert!(is_own_file(&card));
-    let version = card.parent().unwrap().parent().unwrap();
-    assert!(is_own_file(&version.join("addon/demo-0.svg")));
-    for other in ["card/../../evil.svg", "card/..", "evil.svg", "card/more/evil.svg", "card"] {
-        assert!(!is_own_file(&version.join(other)), "{other}");
-    }
-    assert!(!is_own_file(Path::new("/usr/share/icons/steam.svg")));
-}
-
 #[test]
 fn bindings_resolve_to_lodestars_art() {
     let ps2 = coll(CollectionKind::Platform("sony_playstation2".into()));

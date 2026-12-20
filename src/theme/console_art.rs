@@ -227,18 +227,13 @@ fn base_dir() -> PathBuf {
     }
 }
 
-/// The folder this version's pictures belong in.
-fn version_dir() -> PathBuf {
-    base_dir().join(format!("{:016x}", pack().version))
-}
-
 /// The folder holding this version's pictures, written the first time it is needed. None when
 /// it can't be written (the art is then simply missing, like a theme without it).
 fn extracted() -> Option<&'static Path> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
         let base = base_dir();
-        let dir = version_dir();
+        let dir = base.join(format!("{:016x}", pack().version));
         if dir.join(MARKER).is_file() {
             return Some(dir);
         }
@@ -307,19 +302,8 @@ pub fn path(key: &str, kind: ArtKind) -> Option<PathBuf> {
     Some(extracted()?.join(file_name(key, kind)))
 }
 
-/// `path` is one of the pictures Lodestar wrote itself: the console art or an add-on's card.
-/// The folder is compared as written, so a path that leads elsewhere through `..` isn't one.
-pub fn is_own_file(path: &Path) -> bool {
-    static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
-    let dirs = DIRS.get_or_init(|| {
-        let dir = version_dir();
-        ArtKind::ALL.iter().map(|k| k.name()).chain(["addon"]).map(|n| dir.join(n)).collect()
-    });
-    path.file_name().is_some() && path.parent().is_some_and(|p| dirs.iter().any(|d| d.as_os_str() == p.as_os_str()))
-}
-
 mod addon;
-pub use addon::{addon_path, draws_on};
+pub use addon::addon_path;
 
 #[cfg(test)]
 mod tests;

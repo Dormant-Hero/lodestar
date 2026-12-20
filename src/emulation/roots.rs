@@ -203,18 +203,6 @@ pub fn user_dir(emu: &Emulator, home: &Path) -> Option<UserDir> {
     }
 }
 
-/// RetroArch's own folder, which its built-in folders (`saves`, `config` …) are in: the one its
-/// environment gives, wherever its settings file is.
-pub fn retroarch_own(emu: &Emulator, home: &Path) -> PathBuf {
-    let b = base(emu, home);
-    let usual = b.config.join("retroarch");
-    // Its settings file is there: it runs without the `$XDG_CONFIG_HOME` Lodestar has.
-    if super::detect::retroarch_cfg(&emu.kind, home).starts_with(&usual) {
-        return usual;
-    }
-    native_xdg_config(&b, home).map_or(usual, |x| x.join("retroarch"))
-}
-
 /// Is `rom` in this install's own folders: an AppImage's `.home` / `.config` beside it (see
 /// [`appimage_dir`]), or the `portable` folder next to its program? A game installed into one
 /// copy of an emulator (RPCS3's dev_hdd0, Vita3K's ux0) starts only in that copy. Compares

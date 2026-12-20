@@ -25,7 +25,7 @@ impl DesktopUi {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             self.focus_search = true;
         }
-        if ctx.text_edit_focused() || self.menu_open {
+        if ctx.text_edit_focused() || ctx.any_popup_open() {
             return;
         }
         // Esc = Done in Arrange mode.
@@ -36,20 +36,6 @@ impl DesktopUi {
         }
         // ← to the explorer and the keys inside it (Esc there returns to the games first).
         if self.sidebar_keys(ctx, st) {
-            return;
-        }
-        // The Save backups page: Esc closes its question, else goes back to the games.
-        if let Some(p) = self.backups.as_mut() {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) && !p.close_question() {
-                self.backups = None;
-            }
-            return;
-        }
-        // The gamer card page: the same.
-        if self.card.is_some() {
-            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-                self.card = None;
-            }
             return;
         }
         // The Statistics page: Esc goes back to the games; the games' keys wait until then.

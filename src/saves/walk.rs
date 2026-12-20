@@ -33,57 +33,21 @@ impl Pattern {
 }
 
 impl Pattern {
-    /// `path` below [`Pattern::base`] (its names compared as the pattern's are); None elsewhere.
-    fn below(&self, path: &Path) -> Option<PathBuf> {
-        if !self.ci {
-            return path.strip_prefix(&self.base).ok().map(Path::to_path_buf);
-        }
-        let want: Vec<String> =
-            self.base.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
-        let have: Vec<_> = path.components().collect();
-        let same = have.len() >= want.len()
-            && have.iter().zip(&want).all(|(c, w)| c.as_os_str().to_string_lossy().to_lowercase() == *w);
-        same.then(|| have[want.len()..].iter().collect())
-    }
-
-    /// Whether the pattern names `file`, or a folder it is in: the whole pattern, not only its
-    /// first parts as for [`Pattern::holds`].
-    pub fn takes(&self, file: &Path) -> bool {
-        fn go(rest: &[String], parts: &[String], ci: bool) -> bool {
-            match rest.split_first() {
-                None => true,
-                Some((p, after)) if p == "**" => (0..=parts.len()).any(|i| go(after, &parts[i..], ci)),
-                Some((p, after)) => {
-                    parts.split_first().is_some_and(|(n, more)| glob_match(p, n, ci) && go(after, more, ci))
-                }
-            }
-        }
-        let Some(rel) = self.below(file).filter(|_| !self.rest.is_empty()) else { return false };
-        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-        !parts.is_empty() && go(&self.rest, &parts, self.ci)
-    }
-
-    /// Whether `dir` is in a folder this pattern names, or around one.
-    pub fn meets(&self, dir: &Path) -> bool {
-        if self.base.starts_with(dir) {
-            return true;
-        }
-        let Some(rel) = self.below(dir) else { return false };
-        for (i, part) in rel.iter().enumerate() {
-            match self.rest.get(i) {
-                None => return true,
-                Some(p) if p == "**" => return true,
-                Some(p) if glob_match(p, &part.to_string_lossy(), self.ci) => {}
-                Some(_) => return false,
-            }
-        }
-        true
-    }
-
     /// Whether `root` is a folder this pattern can give as a save folder: below `base`, each part
     /// after it matching the pattern's part there (a `**` matches the rest).
     pub fn holds(&self, root: &Path) -> bool {
-        let Some(rel) = self.below(root) else { return false };
+        let base_ci = |root: &Path| -> Option<PathBuf> {
+            if !self.ci {
+                return root.strip_prefix(&self.base).ok().map(Path::to_path_buf);
+            }
+            let want: Vec<String> =
+                self.base.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+            let have: Vec<_> = root.components().collect();
+            let same = have.len() >= want.len()
+                && have.iter().zip(&want).all(|(c, w)| c.as_os_str().to_string_lossy().to_lowercase() == *w);
+            same.then(|| have[want.len()..].iter().collect())
+        };
+        let Some(rel) = base_ci(root) else { return false };
         let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
         if parts.is_empty() {
             return false;
@@ -106,10 +70,6 @@ pub struct Found {
     pub roots: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     /// Links and special files met (never followed or read).
     pub skipped: Vec<PathBuf>,
-    /// Folders that couldn't be read, or lie too deep: what is in them isn't in `roots`.
-    pub unread: Vec<PathBuf>,
-    /// Files of an emulated game that the last check (`emu::guard`) refused.
-    pub refused: usize,
     /// The walk stopped at [`MAX_FILES`].
     pub too_many: bool,
     /// Never walked, nor counted: the folders the player left out, Lodestar's own.
@@ -154,12 +114,6 @@ impl Found {
         self.skip.iter().any(|s| p.starts_with(s))
     }
 
-    fn cant_read(&mut self, dir: &Path) {
-        if !self.skips(dir) && !self.unread.iter().any(|d| d == dir) {
-            self.unread.push(dir.to_path_buf());
-        }
-    }
-
     fn add(&mut self, root: &Path, rel: PathBuf) -> bool {
         if self.skips(&root.join(&rel)) {
             return true;
@@ -187,11 +141,6 @@ pub enum Kind {
     /// A link, a device, a socket …
     Other,
     Missing,
-}
-
-/// `p` can't be looked at, as the folder it is in may not be read.
-fn denied(p: &Path) -> bool {
-    std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 pub fn kind_of(p: &Path) -> Kind {
@@ -244,10 +193,6 @@ fn resolve_literal(base: &Path, parts: &[String], ci: bool, out: &mut Found) -> 
         }
         let exact = p.join(part);
         let next = match kind_of(&exact) {
-            Kind::Missing if denied(&exact) => {
-                out.cant_read(&p);
-                return None;
-            }
             Kind::Missing if ci => find_ci(&p, part)?,
             Kind::Missing => return None,
             _ => exact,
@@ -288,22 +233,9 @@ fn walk_parts(
     depth: usize,
     out: &mut Found,
 ) {
-    // (What can't be read in the home folder, AppData … needn't be the game's.)
-    let its = !broad.iter().any(|b| b == root);
     if out.too_many || depth > MAX_DEPTH {
-        if its && !out.too_many {
-            out.cant_read(dir);
-        }
         return;
     }
-    let in_it = |out: &mut Found| {
-        let before = out.unread.len();
-        let v = entries(dir, out);
-        if !its {
-            out.unread.truncate(before);
-        }
-        v
-    };
     let Some((part, after)) = rest.split_first() else {
         // Matched: a folder means all of it, and is a save folder of its own.
         match kind_of(dir) {
@@ -327,7 +259,7 @@ fn walk_parts(
             return;
         }
         // … or one more, and still `**`.
-        for (name, path) in in_it(out) {
+        for (name, path) in entries(dir, out) {
             if kind_of(&path) == Kind::Dir {
                 walk_parts(root, &path, rel.join(&name), rest, ci, broad, depth + 1, out);
             }
@@ -338,7 +270,7 @@ fn walk_parts(
         // Everything in a placeholder's folder is that whole folder.
         return;
     }
-    for (name, path) in in_it(out) {
+    for (name, path) in entries(dir, out) {
         if glob_match(part, &name.to_string_lossy(), ci) {
             match kind_of(&path) {
                 Kind::Dir => walk_parts(root, &path, rel.join(&name), after, ci, broad, depth + 1, out),
@@ -353,21 +285,9 @@ fn walk_parts(
 
 /// A folder's plain entries (sorted); links and special files go to `skipped`.
 fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
-    let rd = match std::fs::read_dir(dir) {
-        Ok(rd) => rd,
-        Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                out.cant_read(dir);
-            }
-            return vec![];
-        }
-    };
+    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
     let mut v = vec![];
-    for e in rd {
-        let Ok(e) = e else {
-            out.cant_read(dir);
-            continue;
-        };
+    for e in rd.flatten() {
         let path = e.path();
         if out.skips(&path) {
             continue;
@@ -375,7 +295,6 @@ fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
         match kind_of(&path) {
             Kind::File | Kind::Dir => v.push((e.file_name(), path)),
             Kind::Other => out.skipped.push(path),
-            Kind::Missing if denied(&path) => out.cant_read(dir),
             Kind::Missing => {}
         }
     }
@@ -385,11 +304,7 @@ fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
 
 /// Every plain file under `dir` into `root`'s list (`rel` = `dir` relative to `root`).
 fn all_files(root: &Path, dir: &Path, rel: &Path, depth: usize, out: &mut Found) {
-    if out.too_many {
-        return;
-    }
-    if depth > MAX_DEPTH {
-        out.cant_read(dir);
+    if depth > MAX_DEPTH || out.too_many {
         return;
     }
     for (name, path) in entries(dir, out) {
@@ -523,15 +438,6 @@ mod tests {
         assert!(glob_match("*", ".hidden", false));
         assert!(glob_match("a*b*c", "aXXbYYc", false));
         assert!(!glob_match("a*b*c", "aXXbYY", false));
-    }
-
-    #[test]
-    fn a_pattern_takes_only_what_it_names_in_full() {
-        let takes = |rest: &str, file: &str| Pattern::new("/g", rest, true).takes(Path::new(file));
-        assert!(takes("Saves", "/g/saves/a/b.sav") && takes("a/b.sav", "/g/A/b.sav"));
-        assert!(takes("*/s*", "/g/x/slot.sav") && takes("**/x.sav", "/g/a/b/x.sav") && takes("a/**", "/g/a/b/c"));
-        assert!(!takes("a/b", "/g/a/x") && !takes("a/b", "/g/a") && !takes("*.sav", "/g/x.txt"));
-        assert!(!takes("a", "/h/a/x") && !takes("", "/g/a"));
     }
 
     #[test]

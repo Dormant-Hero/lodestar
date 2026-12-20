@@ -667,15 +667,3 @@ fn app_cache_decides_what_it_knows() {
     assert_eq!(by_id(&games, "80").unwrap().name, "Eighty");
     assert_eq!(by_id(&games, "90").unwrap().name, "Ninety");
 }
-
-#[test]
-fn the_profile_name_is_the_most_recent_users() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    crate::test_support::write_file(
-        &root.join("config/loginusers.vdf"),
-        "\"users\"\n{\n\t\"76561197960265829\"\n\t{\n\t\t\"PersonaName\"\t\t\"Old Me\"\n\t\t\"MostRecent\"\t\t\"0\"\n\t\t\"Timestamp\"\t\t\"900\"\n\t}\n\t\"76561197960265830\"\n\t{\n\t\t\"PersonaName\"\t\t\"Star Pilot\"\n\t\t\"MostRecent\"\t\t\"1\"\n\t\t\"Timestamp\"\t\t\"100\"\n\t}\n}\n",
-    );
-    assert_eq!(persona_name(root).as_deref(), Some("Star Pilot"));
-    assert_eq!(persona_name(&root.join("nowhere")), None);
-}

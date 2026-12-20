@@ -83,74 +83,15 @@ impl DesktopUi {
                     {
                         self.push(Action::Stop(id));
                     }
-                    // Pause game, once turned on in Settings → Controller. A paused game keeps its
-                    // Resume even if the switch was turned off meanwhile.
-                    let paused = crate::ui::launching::is_paused(st, id);
-                    if paused || crate::ui::launching::pause_offered(st, id) {
-                        let (label, tip) = if paused {
-                            ("Resume", "The game continues where it stopped.".to_string())
-                        } else {
-                            (
-                                "Pause",
-                                format!(
-                                    "Freeze the game until you resume it. {}",
-                                    crate::ui::controller::settings::PAUSE_GAME_WARNING
-                                ),
-                            )
-                        };
-                        if ui
-                            .add(egui::Button::new(RichText::new(label).size(12.0)).small())
-                            .on_hover_text(tip)
-                            .clicked()
-                        {
-                            self.push(Action::Pause(id, !paused));
-                        }
-                    }
                     if let Some(text) = status {
-                        if crate::ui::launching::offers_steam(st, id) {
-                            let asks = crate::ui::launching::steam_asks(st, id);
-                            let label = RichText::new("Show Steam").size(12.0);
-                            let label = if asks { label.color(pal.accent).strong() } else { label };
-                            if ui
-                                .add(egui::Button::new(label).small())
-                                .on_hover_text("Bring Steam's window to the front (to skip its shaders, for one)")
-                                .clicked()
-                            {
-                                self.push(Action::ShowSteam(id));
-                            }
-                        }
-                        // Right to left: the text, its progress, then its spinner on the left.
+                        // Right to left: the text, then its spinner on the left.
                         capped_label(ui, &text, pal.text, cap);
-                        if let Some(f) = crate::ui::launching::progress(st, id) {
-                            ui.add(egui::ProgressBar::new(f).desired_width(64.0).desired_height(6.0).fill(pal.accent));
-                        }
                         lazy_spinner(ui, 12.0, pal.accent);
                     } else {
                         let name = st.library.get(id).map(|g| g.display_name()).unwrap_or("game");
-                        let (text, dot) = if paused {
-                            (format!("Paused {name}"), pal.dim)
-                        } else {
-                            (format!("Playing {name}"), pal.accent)
-                        };
-                        capped_label(ui, &text, pal.text, cap);
+                        capped_label(ui, &format!("Playing {name}"), pal.text, cap);
                         let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                        ui.painter().circle_filled(r.center(), 4.0, dot);
-                    }
-                    // Another game left paused (the bar shows only the newest): resume it here.
-                    for other in crate::ui::launching::paused_others(st, id) {
-                        let name = crate::ui::game_name(st, other);
-                        let short: String = if name.chars().count() > 24 {
-                            name.chars().take(23).chain(['…']).collect()
-                        } else {
-                            name.clone()
-                        };
-                        if ui
-                            .add(egui::Button::new(RichText::new(format!("Resume {short}")).size(12.0)).small())
-                            .on_hover_text(format!("{name} is paused. It continues where it stopped."))
-                            .clicked()
-                        {
-                            self.push(Action::Pause(other, false));
-                        }
+                        ui.painter().circle_filled(r.center(), 4.0, pal.accent);
                     }
                     ui.add_space(8.0);
                 }

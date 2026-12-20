@@ -584,7 +584,6 @@ impl AppState {
                     self.update.show_notes = true;
                 }
             }
-            ToastAction::SaveBackups => self.saves.show_page = true,
         }
         self.ctx().request_repaint();
     }

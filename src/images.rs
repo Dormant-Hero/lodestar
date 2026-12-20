@@ -11,8 +11,7 @@
 //!   tune_allocator(): once at start (see its docs).
 //!   begin_frame(&mut self): upload finished decodes (bounded per frame) and evict
 //!     least-recently-used textures above the memory budget. Called once per frame by App.
-//!   Supports jpg/png/webp/gif(first frame)/bmp/ico/qoi and SVG (rasterised at target size; in a
-//!   process with limits unless it is Lodestar's own drawing, see `images/child.rs`).
+//!   Supports jpg/png/webp/gif(first frame)/bmp/ico/qoi and SVG (rasterised at target size).
 //!   `ImgSize::Original` (artwork viewer) decodes the file at its own size, bypassing the disk
 //!   cache; `image_dimensions(path)` reads a file's pixel size from its header.
 //!   `get_adjusted` / `prefetch_adjusted` / `is_failed_adjusted`: the same with a colour
@@ -32,13 +31,9 @@
 //! - Uploads to egui happen in `begin_frame` under a per-frame budget; textures are
 //!   LINEAR + mipmapped and evicted LRU by estimated GPU bytes.
 
-mod child;
-pub(crate) mod decode;
+mod decode;
 
-pub use child::serve_if_asked;
-pub use decode::{
-    DecodeError, check_svg, image_dimensions, load_image, load_original, load_svg_alone, prune_disk_cache,
-};
+pub use decode::{DecodeError, image_dimensions, load_image, load_original, prune_disk_cache};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{ColorImage, TextureFilter, TextureHandle, TextureOptions};

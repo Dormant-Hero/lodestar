@@ -4,10 +4,7 @@ mod achievements;
 mod addgame;
 mod addons;
 mod app;
-mod app_icon_app;
 mod app_locate;
-mod app_menu;
-mod app_menu_app;
 mod art;
 mod art_app;
 mod autostart;
@@ -37,7 +34,6 @@ mod instance;
 mod launch;
 mod launchtest;
 mod library;
-mod limited;
 mod logs;
 mod logs_app;
 mod main_window;
@@ -81,8 +77,6 @@ use app::{LaunchOptions, Mode};
 use config::{Config, Paths};
 
 fn main() {
-    images::serve_if_asked();
-    icon::child::serve_if_asked();
     images::tune_allocator();
     logs::init();
 
@@ -196,14 +190,7 @@ fn run_window(paths: Paths, mut config: Config, opts: LaunchOptions, size: Optio
         viewport = main_window::restore(viewport, saved, wayland || placed, &monitors);
         main_window::set_monitors(monitors);
     }
-    let app_icon = app_icon_app::choice_for(&config.app_icon, &paths.data_dir);
-    if opts.screenshot.is_none()
-        && let Some(home) = dirs::home_dir()
-    {
-        app_icon_app::update_menu_icon(&icon::menu::user_hicolor(&home), &paths.data_dir, &app_icon);
-    }
-    icon::set_current(app_icon.art);
-    if let Some(ic) = icon::window_icon(&icon::current()) {
+    if let Some(ic) = icon::window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(ic));
     }
     if controller_start && config.controller.fullscreen && !opts.windowed {

@@ -13,9 +13,6 @@ mod add_videos;
 mod addons;
 mod ambient;
 mod artwork;
-mod backups;
-mod card_choices;
-mod card_page;
 mod cleanup;
 mod credits;
 mod debug_input;
@@ -56,7 +53,6 @@ mod statusbar;
 mod style;
 mod targets;
 mod theme_creator;
-mod tiles;
 mod topbar;
 mod undo;
 pub(crate) mod update_ui;
@@ -124,10 +120,6 @@ pub(crate) struct StoreCaps {
     pub addon_actions: Vec<crate::addons::actions::MenuItem>,
     /// Save backups are on and its saves can be backed up (right-click → Save backups…).
     pub save_backups: bool,
-    /// It has a backup to restore (right-click → Restore saves…).
-    pub has_backup: bool,
-    /// … of its settings alone.
-    pub settings_backup: bool,
 }
 
 impl StoreCaps {
@@ -143,8 +135,6 @@ impl StoreCaps {
             addon_actions: st.addon_game_actions(id),
             save_backups: st.config.save_backups.enabled
                 && st.library.get(id).is_some_and(crate::saves_app::can_back_up),
-            has_backup: st.latest_backup(id).is_some(),
-            settings_backup: st.latest_backup(id).is_some_and(|b| b.settings),
         }
     }
 }
@@ -174,13 +164,6 @@ pub struct DesktopUi {
     pub(crate) match_all: bool,
     /// The Statistics page, shown instead of the games while open (stats.rs).
     pub(crate) stats: Option<stats::StatsPage>,
-    /// The Save backups page, shown instead of the games while open (backups.rs).
-    pub(crate) backups: Option<backups::BackupsPage>,
-    /// The gamer card page, shown instead of the games while open (card_page.rs).
-    pub(crate) card: Option<card_page::CardPage>,
-    /// A menu or drop-down was open in the last frame. (egui's `any_popup_open` only knows those
-    /// drawn so far in this one.)
-    menu_open: bool,
     /// Collapsed explorer sections (by key: "library", "sources", "tags", "genre", …).
     pub(crate) collapsed: Vec<String>,
     /// The user's collection shown instead of a Library entry (by id).
@@ -319,9 +302,6 @@ impl Default for DesktopUi {
             facet_sel: Default::default(),
             match_all: false,
             stats: None,
-            backups: None,
-            card: None,
-            menu_open: false,
             collapsed: vec!["developer".into(), "publisher".into()],
             coll_sel: None,
             coll_dlg: None,
@@ -437,7 +417,6 @@ impl DesktopUi {
     pub fn show(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let t0 = Instant::now();
         self.show_inner(ui, st);
-        self.menu_open = ui.ctx().any_popup_open();
         if let Some((sum, n, max)) = &mut self.timing {
             let el = t0.elapsed();
             *sum += el;
@@ -587,22 +566,8 @@ impl DesktopUi {
             self.paint_art(ui, st, top_bar);
         }
         self.draw_explorer_panel(ui, st);
-        // "Back up all" finished and its toast's Show was clicked.
-        if std::mem::take(&mut st.saves.show_page) {
-            self.open_backups_page(st, backups::BackupsPage::default());
-        }
         let view_mode = st.config.desktop.view;
         match view_mode {
-            _ if self.backups.is_some() => {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(self.fills.center))
-                    .show(ui, |ui| self.backups_page(ui, st));
-            }
-            _ if self.card.is_some() => {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::new().fill(self.fills.center))
-                    .show(ui, |ui| self.card_page(ui, st));
-            }
             _ if self.stats.is_some() => {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(self.fills.center))

@@ -336,17 +336,10 @@ fn print_windows() -> ! {
 }
 
 /// `--export-icons [DIR]`: write the app icon in every size (default: the user's hicolor theme).
-/// In the user's own theme (install.sh) the desktop is told, as after a change in Settings.
 fn export_icons(dir: Option<PathBuf>) -> ! {
     let dir = dir.unwrap_or_else(|| dirs::data_dir().unwrap_or_default().join("icons/hicolor"));
     match icon::export(&dir) {
-        Ok(()) => {
-            println!("icons written to {}", dir.display());
-            let own = dirs::home_dir().and_then(|h| icon::menu::user_hicolor(&h).canonicalize().ok());
-            if own.is_some() && own == dir.canonicalize().ok() {
-                icon::menu::refresh(&dir);
-            }
-        }
+        Ok(()) => println!("icons written to {}", dir.display()),
         Err(e) => {
             eprintln!("icon export failed: {e:#}");
             std::process::exit(1);

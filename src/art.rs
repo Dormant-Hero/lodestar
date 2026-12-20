@@ -648,11 +648,13 @@ pub fn is_user_art_file(art_dir: &Path, game: GameId, path: &Path) -> bool {
 pub fn validate_image(bytes: &[u8]) -> Result<&'static str, String> {
     let ext = sources::sniff_ext(bytes).ok_or("not a supported image (PNG, JPEG, WebP, GIF, BMP, ICO, QOI or SVG)")?;
     if ext == "svg" {
-        return match crate::images::check_svg(bytes) {
-            Ok(()) => Ok(ext),
-            Err(crate::images::DecodeError::Decode(e)) => Err(format!("broken SVG: {e}")),
-            Err(e) => Err(format!("SVG {e}")),
-        };
+        let tree = resvg::usvg::Tree::from_data(bytes, &resvg::usvg::Options::default())
+            .map_err(|e| format!("broken SVG: {e}"))?;
+        let s = tree.size();
+        if !(s.width() > 0.0 && s.height() > 0.0) {
+            return Err("SVG has no size".into());
+        }
+        return Ok(ext);
     }
     let fmt = image::ImageFormat::from_extension(ext).ok_or("unsupported image format")?;
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes), fmt);

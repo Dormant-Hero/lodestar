@@ -102,19 +102,19 @@ fn file_safe(s: &str) -> String {
 
 /// How a theme's videos or sounds and music play, in words that are true wherever the report
 /// is read: on by default, changed in controller mode (Settings → Visuals / Audio) or on the desktop
-/// (Settings → Controller → Videos and sounds).
+/// (Settings → Controller → More options).
 /// `plural`: "videos play" / "music plays".
 pub(crate) fn media_line(what: &str, plural: bool, video: bool) -> String {
     let play = if plural { "play" } else { "plays" };
     if video {
         format!(
             "{what} {play} automatically in controller mode when ffmpeg is installed, else {} \
-             (change it in Settings → Controller → Videos and sounds, or in controller mode: Settings → Visuals)",
+             (change it in Settings → Controller → More options, or in controller mode: Settings → Visuals)",
             if plural { "their still pictures show" } else { "its still picture shows" },
         )
     } else {
         format!(
-            "{what} {play} automatically in controller mode (change it in Settings → Controller → Videos and sounds, or in controller mode: Settings → Audio)"
+            "{what} {play} automatically in controller mode (change it in Settings → Controller → More options, or in controller mode: Settings → Audio)"
         )
     }
 }
@@ -287,11 +287,11 @@ mod tests {
         assert_eq!(
             v,
             "Theme videos play automatically in controller mode when ffmpeg is installed, else their still pictures show \
-             (change it in Settings → Controller → Videos and sounds, or in controller mode: Settings → Visuals)"
+             (change it in Settings → Controller → More options, or in controller mode: Settings → Visuals)"
         );
         assert_eq!(
             media_line("The theme's background music", false, false),
-            "The theme's background music plays automatically in controller mode (change it in Settings → Controller → Videos and sounds, or in controller mode: Settings → Audio)"
+            "The theme's background music plays automatically in controller mode (change it in Settings → Controller → More options, or in controller mode: Settings → Audio)"
         );
     }
 }

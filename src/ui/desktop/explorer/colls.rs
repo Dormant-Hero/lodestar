@@ -446,9 +446,7 @@ impl DesktopUi {
                     acts.push(Action::AddToCollection(id, p.0.clone()));
                 }
             }
-            // (The one shown already is let go of by a click, but not when the click leaves the
-            // gamer card to see it.)
-            if r.clicked() && !(self.card.is_some() && self.coll_sel == Some(id)) {
+            if r.clicked() {
                 acts.push(Action::SelectCollection(Some(id)));
             }
             let r =

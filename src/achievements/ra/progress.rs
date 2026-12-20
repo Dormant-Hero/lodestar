@@ -25,7 +25,7 @@ pub(crate) fn user_key(user: &str) -> String {
     user.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '-' }).collect()
 }
 
-pub(crate) fn cache_file(dir: &Path, user: &str, game: u32) -> PathBuf {
+fn cache_file(dir: &Path, user: &str, game: u32) -> PathBuf {
     dir.join("progress").join(user_key(user)).join(format!("{game}.json"))
 }
 
@@ -60,13 +60,6 @@ pub fn fetch(c: &Client, dir: &Path, user: &str, game: u32, force: bool) -> Resu
             None => Err(e),
         },
     }
-}
-
-/// The saved answer for (user, game) whatever its age, with when it was asked.
-pub fn saved(dir: &Path, user: &str, game: u32) -> Option<(i64, serde_json::Value)> {
-    let b = std::fs::read(cache_file(dir, user, game)).ok()?;
-    let c: Cached = serde_json::from_slice(&b).ok()?;
-    Some((c.fetched, c.body))
 }
 
 /// A parsed answer: None when RetroAchievements doesn't know the user or the game (`{}` / `[]`).

@@ -85,12 +85,6 @@ impl Since {
     pub fn played(&self, now: Clocks) -> Duration {
         now.awake.saturating_sub(self.awake)
     }
-
-    /// The same start, with `paused` (Pause game) left out of the time played since: the
-    /// session time stands still while the game is paused. "Started" keeps the real time.
-    pub fn without(self, paused: Duration) -> Since {
-        Since { unix: self.unix, awake: self.awake + paused }
-    }
 }
 
 #[cfg(test)]
@@ -142,10 +136,6 @@ mod tests {
         let now = at(8 * H, 16 * H);
         assert_eq!(since.played(now), Duration::from_secs(3 * H));
         assert_eq!(since.unix, 1_000_000);
-        // 1 h of the 3 paused (Pause game): 2 h played, started at the same time.
-        let paused = since.without(Duration::from_secs(H));
-        assert_eq!(paused.played(now), Duration::from_secs(2 * H));
-        assert_eq!(paused.unix, 1_000_000);
         // Picked up 30 min (awake) after its start, which was 9 h ago in real time.
         let picked = Since::ago(now, 2_000_000, Duration::from_secs(9 * H), Duration::from_secs(H / 2));
         assert_eq!((picked.unix, picked.played(now)), (2_000_000 - 9 * H as i64, Duration::from_secs(H / 2)));

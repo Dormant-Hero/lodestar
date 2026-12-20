@@ -20,12 +20,9 @@ use crate::ui::platform_icons::{self, Shape};
 const ROW_H: f32 = 26.0;
 
 impl DesktopUi {
-    /// The sidebar's sections. While the gamer card is shown, a click anywhere here goes back to
-    /// the games (those just picked).
     pub(super) fn explorer(&mut self, ui: &mut Ui, st: &mut AppState) {
         let pal = self.pal;
-        let scroll = egui::ScrollArea::vertical().id_salt("ls_explorer_scroll").auto_shrink([false, false]);
-        let shown = scroll.show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("ls_explorer_scroll").auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             colls::drag_ghost(ui.ctx(), st, &pal);
             let shows = |st: &AppState, key: &str| st.config.desktop.sidebar.shows_section(key);
@@ -86,17 +83,6 @@ impl DesktopUi {
             }
             ui.add_space(4.0);
         });
-        // (A click that closes a menu does only that.)
-        if self.card.is_some() && !self.menu_open {
-            let mut area = shown.inner_rect;
-            if shown.content_size.y > area.height() {
-                // The scroll bar only scrolls.
-                area.max.x -= ui.spacing().scroll.bar_width;
-            }
-            if clicked_in(ui, area) {
-                self.card = None;
-            }
-        }
     }
 
     /// LIBRARY: All games, Installed, Not installed (and under it, Not in your Steam library),
@@ -664,12 +650,6 @@ pub(crate) fn games_menu_items(ui: &mut Ui, n: usize, saves: bool) -> Option<Row
 /// Under a menu's "Hide …": where hidden things come back.
 fn back_hint(ui: &mut Ui, pal: &Pal) {
     ui.label(egui::RichText::new("Settings → Appearance → Sidebar shows it again").size(11.5).color(pal.dim));
-}
-
-/// A plain click (not a drag, nor on a window above) ended in `area`, whatever took it.
-fn clicked_in(ui: &Ui, area: egui::Rect) -> bool {
-    let at = ui.input(|i| if i.pointer.primary_clicked() { i.pointer.interact_pos() } else { None });
-    at.is_some_and(|p| area.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id()))
 }
 
 /// Ids of the library's games matching `pred`, in library order.

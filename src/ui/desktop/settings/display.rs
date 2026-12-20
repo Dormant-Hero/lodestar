@@ -2,74 +2,62 @@
 //! (the Screen game option for every game), and blacking out the other screens (KDE Plasma
 //! only; greyed out with one line elsewhere).
 
-use super::rows::{self, Section, section};
 use super::*;
 use crate::game_options::GameScreen;
 use crate::screens::{Screen, ScreenRef};
-use crate::ui::desktop::emulation_ui::row_separator;
 
-/// Width of a screen picker.
-const PICKER_W: f32 = 280.0;
+const LABEL_W: f32 = 210.0;
 
-pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
+pub(super) fn page(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     let mut ch = false;
     let on = st.screens.available;
     let list = st.screens.list.clone();
-    ch |= section(ui, st, d, pal, Section::open("display.screens", "Screens (KDE Plasma)"), |ui, st, _| {
-        let mut ch = false;
-        if !on {
-            rows::warning(ui, pal, st.screens.support.why_not());
-        }
-        ui.add_enabled_ui(on, |ui| {
-            let c = &mut st.config.screens;
-            ch |= picker_row(ui, "Desktop mode opens on", "desktop", &mut c.desktop, &list, on, pal);
-            row_separator(ui, pal);
-            ch |= picker_row(ui, "Controller mode opens on", "controller", &mut c.controller, &list, on, pal);
-            row_separator(ui, pal);
-            ch |= games_row(ui, &mut st.config.game_options.screen, &list, on, pal);
-            row_separator(ui, pal);
-            let mut identify = false;
-            rows::row(ui, pal, "Identify screens", "Shows each screen's number on it for a few seconds", None, |ui| {
-                identify = ui.add_enabled(!list.is_empty(), egui::Button::new("Identify")).clicked();
-            });
-            if identify {
-                st.identify_screens();
-            }
-        });
-        if on {
-            rows::note(ui, pal, "Automatic leaves it to KDE Plasma, as without these settings.");
-        }
-        ch
+    heading(ui, "Screens (KDE Plasma)", pal);
+    if !on {
+        hint_text(ui, st.screens.support.why_not(), pal);
+        ui.add_space(6.0);
+    }
+    ui.add_enabled_ui(on, |ui| {
+        let c = &mut st.config.screens;
+        ch |= picker_row(ui, "Desktop mode opens on", "desktop", &mut c.desktop, &list, on, pal);
+        ch |= picker_row(ui, "Controller mode opens on", "controller", &mut c.controller, &list, on, pal);
+        ch |= games_row(ui, &mut st.config.game_options.screen, &list, on, pal);
     });
-    let help = "The black screens go away as soon as another program is in front (Alt+Tab, the panel), when the \
-                game ends and when you leave controller mode.";
-    ch |= section(ui, st, d, pal, Section::open("display.blackout", "Black out other screens"), |ui, st, _| {
-        let mut ch = false;
-        ui.add_enabled_ui(on, |ui| {
-            let c = &mut st.config.screens;
-            ch |= rows::switch(
-                ui,
-                pal,
-                "Black out the other screens in controller mode",
-                "",
-                Some(help),
-                &mut c.blackout_controller,
-            );
-            row_separator(ui, pal);
-            ch |= rows::switch(
-                ui,
-                pal,
-                "Black out the other screens while playing",
-                "",
-                Some(help),
-                &mut c.blackout_playing,
-            );
-            let either = c.blackout_controller || c.blackout_playing;
-            row_separator(ui, pal);
-            ui.add_enabled_ui(either, |ui| ch |= blackout_screens(ui, c, &list, pal));
-        });
-        ch
+    if on {
+        hint_text(ui, "Automatic leaves it to KDE Plasma, as without these settings.", pal);
+        hint_text(
+            ui,
+            "Libraries and games can choose their own screen in their game options. Some games pick their own \
+             screen when they start; with Gamescope they stay where Lodestar puts them.",
+            pal,
+        );
+    }
+    ui.add_space(8.0);
+    ui.add_enabled_ui(on, |ui| {
+        let c = &mut st.config.screens;
+        ch |= ui.checkbox(&mut c.blackout_controller, "Black out the other screens in controller mode").changed();
+        ch |= ui.checkbox(&mut c.blackout_playing, "Black out the other screens while playing").changed();
     });
+    if on {
+        hint_text(
+            ui,
+            "The black screens go away as soon as another program is in front (Alt+Tab, the panel), when the \
+             game ends and when you leave controller mode.",
+            pal,
+        );
+    }
+    ui.add_space(4.0);
+    let either = st.config.screens.blackout_controller || st.config.screens.blackout_playing;
+    ui.add_enabled_ui(on && either, |ui| ch |= blackout_screens(ui, &mut st.config.screens, &list, pal));
+    ui.add_space(6.0);
+    let identify = egui::Button::new("Identify screens").min_size(vec2(140.0, 28.0));
+    if ui
+        .add_enabled(on && !list.is_empty(), identify)
+        .on_hover_text("Shows each screen's number on it for a few seconds.")
+        .clicked()
+    {
+        st.identify_screens();
+    }
     ch
 }
 
@@ -77,25 +65,33 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
 /// (each connected screen, then any ticked one that isn't connected now).
 fn blackout_screens(ui: &mut Ui, c: &mut crate::screens::ScreensConfig, list: &[Screen], pal: &Pal) -> bool {
     use crate::screens::{BLACKOUT_ALL, BLACKOUT_CHOSEN, BLACKOUT_CHOSEN_HELP};
-    let mut chosen = c.blackout_chosen;
-    let choices = [(false, BLACKOUT_ALL.to_string()), (true, BLACKOUT_CHOSEN.to_string())];
     let mut changed = false;
-    if rows::choice(ui, pal, "ls_blackout_which", "Screens to black out", "", None, 200.0, &mut chosen, &choices) {
-        c.set_blackout_chosen(chosen, list);
-        changed = true;
-    }
-    if !c.blackout_chosen {
-        return changed;
-    }
-    rows::pills(ui, None, |ui| {
-        for (i, row) in c.blackout_rows(list).into_iter().enumerate() {
-            if rows::pill(ui, pal, &row.label, row.ticked, true).clicked() {
-                c.toggle_blackout_row(i, list);
+    ui.horizontal(|ui| {
+        row_label(ui, "Screens to black out");
+        for (chosen, text) in [(false, BLACKOUT_ALL), (true, BLACKOUT_CHOSEN)] {
+            if ui.radio(c.blackout_chosen == chosen, text).clicked() && c.blackout_chosen != chosen {
+                c.set_blackout_chosen(chosen, list);
                 changed = true;
             }
         }
     });
-    rows::note(ui, pal, BLACKOUT_CHOSEN_HELP);
+    if !c.blackout_chosen {
+        return changed;
+    }
+    for (i, row) in c.blackout_rows(list).into_iter().enumerate() {
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_W + 8.0);
+            let mut ticked = row.ticked;
+            if ui.checkbox(&mut ticked, &row.label).changed() {
+                c.toggle_blackout_row(i, list);
+                changed = true;
+            }
+        });
+    }
+    ui.horizontal(|ui| {
+        ui.add_space(LABEL_W + 8.0);
+        ui.vertical(|ui| hint_text(ui, BLACKOUT_CHOSEN_HELP, pal));
+    });
     changed
 }
 
@@ -121,10 +117,9 @@ fn games_row(ui: &mut Ui, v: &mut Option<GameScreen>, list: &[Screen], on: bool,
         items.push((chosen.as_deref() == Some(s.output.as_str()), Some(GameScreen::Screen(ScreenRef::of(s)))));
     }
     let mut changed = false;
-    let help = "Libraries and games can choose their own screen in their game options. Some games pick their own \
-                screen when they start; with Gamescope they stay where Lodestar puts them.";
-    rows::row(ui, pal, "Games open on", "", Some(help), |ui| {
-        egui::ComboBox::from_id_salt("ls_screen_games").width(PICKER_W).selected_text(name(v)).show_ui(ui, |ui| {
+    ui.horizontal(|ui| {
+        row_label(ui, "Games open on");
+        egui::ComboBox::from_id_salt("ls_screen_games").width(300.0).selected_text(name(v)).show_ui(ui, |ui| {
             for (sel, new) in items {
                 if ui.selectable_label(sel, name(&new)).clicked() && !sel {
                     *v = new;
@@ -137,12 +132,23 @@ fn games_row(ui: &mut Ui, v: &mut Option<GameScreen>, list: &[Screen], on: bool,
         && let Some(GameScreen::Screen(r)) = v
         && r.resolve(list).is_none()
     {
-        rows::warning(ui, pal, &r.missing_note());
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_W + 8.0);
+            hint_text(ui, &r.missing_note(), pal);
+        });
     }
     changed
 }
 
-/// A row with a screen picker; the note under it when the chosen screen isn't connected.
+/// A row's label, left-aligned in a column of its own.
+fn row_label(ui: &mut Ui, text: &str) {
+    ui.allocate_ui_with_layout(vec2(LABEL_W, 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(LABEL_W);
+        ui.label(text);
+    });
+}
+
+/// A label and a screen picker; the note under it when the chosen screen isn't connected.
 fn picker_row(
     ui: &mut Ui,
     label: &str,
@@ -153,22 +159,28 @@ fn picker_row(
     pal: &Pal,
 ) -> bool {
     let mut changed = false;
-    rows::row(ui, pal, label, "", None, |ui| changed = screen_picker(ui, salt, v, list, PICKER_W));
+    ui.horizontal(|ui| {
+        row_label(ui, label);
+        changed = screen_picker(ui, salt, v, list);
+    });
     if on
         && let Some(r) = v
         && r.resolve(list).is_none()
     {
-        rows::warning(ui, pal, &r.missing_note());
+        ui.horizontal(|ui| {
+            ui.add_space(LABEL_W + 8.0);
+            hint_text(ui, &r.missing_note(), pal);
+        });
     }
     changed
 }
 
 /// "Automatic", then every connected screen by number. A chosen screen that isn't connected
-/// stays chosen (and listed) until another is picked. `width` wide.
-fn screen_picker(ui: &mut Ui, salt: &str, v: &mut Option<ScreenRef>, list: &[Screen], width: f32) -> bool {
+/// stays chosen (and listed) until another is picked.
+pub(crate) fn screen_picker(ui: &mut Ui, salt: &str, v: &mut Option<ScreenRef>, list: &[Screen]) -> bool {
     let shown = crate::screens::choice_label(v, list);
     let mut changed = false;
-    egui::ComboBox::from_id_salt(("ls_screen", salt)).width(width).selected_text(shown).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(("ls_screen", salt)).width(300.0).selected_text(shown).show_ui(ui, |ui| {
         if ui.selectable_label(v.is_none(), "Automatic").clicked() && v.is_some() {
             *v = None;
             changed = true;

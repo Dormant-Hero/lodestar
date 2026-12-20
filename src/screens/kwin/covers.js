@@ -1,6 +1,5 @@
 // The covers' rules, added to the session script when Lodestar blacks out screens
-// (screens/kwin.rs `cover_rules`, which puts the values before it: coverTitle, staleAfter,
-// steamMark, steamKnown).
+// (screens/kwin.rs `cover_rules`, which puts the values before it: coverTitle, staleAfter).
 // The heartbeat's ticks since Lodestar last renamed a cover: counted, not measured with the
 // clock, so a clock set back doesn't hide a stall and a suspend doesn't look like one.
 let quiet = 0;
@@ -13,18 +12,14 @@ const quietOf = new Map();
 function isCover(w) {
     return w.pid === me && w.caption.startsWith(coverTitle);
 }
-// The screen a cover's title names ("Lodestar screen cover DP-3 · 17" → DP-3), with or without
-// the Steam mark (a title without a beat ends in it: "… DP-3 - Steam is starting the game -").
+// The screen a cover's title names ("Lodestar screen cover DP-3 · 17" → DP-3).
 function coverScreen(w) {
-    return w.caption.slice(coverTitle.length).replace(steamMark, "").trim().split(" ·")[0];
+    return w.caption.slice(coverTitle.length).trim().split(" ·")[0];
 }
 // A cover that isn't where it should be: on another screen than its own (KWin moved it there when
 // its screen went, or it opened elsewhere), or dropped by Lodestar.
-function dropped(w) {
-    return (quietOf.get(w) || 0) * beatMs > staleAfter;
-}
 function misplaced(w) {
-    return w.output === null || w.output.name !== coverScreen(w) || dropped(w);
+    return w.output === null || w.output.name !== coverScreen(w) || (quietOf.get(w) || 0) * beatMs > staleAfter;
 }
 function sameScreen(a, b) {
     return a.output !== null && b.output !== null && a.output.name === b.output.name;
@@ -41,66 +36,6 @@ let gameSeen = gameShown();
 function gameOn(c) {
     for (const g of workspace.windowList()) {
         if (shown(g) && sameScreen(g, c) && isGame(g)) {
-            return true;
-        }
-    }
-    return false;
-}
-// While a Steam game Lodestar started is still starting, the covers' titles carry steamMark.
-// A window the Steam client opens meanwhile (its shaders, an update, the game's terms) uncovers
-// its screen: Steam puts it where it last was, often under a cover, and it asks the player.
-// Lodestar is told of it, and a script loaded later (the launch tried again) has it in steamKnown.
-function isSteamClient(w) {
-    return String(w.resourceClass).toLowerCase() === "steam" || String(w.resourceName).toLowerCase() === "steamwebhelper";
-}
-function steamStarting() {
-    return workspace.windowList().some(function (c) {
-        return isCover(c) && !dropped(c) && c.caption.includes(steamMark);
-    });
-}
-let steamAside = steamStarting();
-const steamNew = new Set();
-function steamAdd(w) {
-    if (steamNew.has(w)) {
-        return;
-    }
-    steamNew.add(w);
-    w.outputChanged.connect(coverRules);
-    w.minimizedChanged.connect(coverRules);
-}
-function steamTell(w) {
-    if (feed !== "") {
-        callDBus(feed, feedPath, feedIface, "SteamWindow", String(w.internalId));
-    }
-}
-// Those an earlier script told of: told again whenever a Steam game starts while they are
-// open, so they count for another ten minutes from then.
-const steamOld = [];
-for (const w of workspace.windowList()) {
-    if (isSteamClient(w) && steamKnown.includes(String(w.internalId))) {
-        steamAdd(w);
-        steamOld.push(w);
-    }
-}
-function steamRetell() {
-    for (const w of steamOld) {
-        if (steamNew.has(w)) {
-            steamTell(w);
-        }
-    }
-}
-if (steamAside) {
-    steamRetell();
-}
-function steamAsks(w) {
-    return !w.deleted && !w.minimized && (w.normalWindow || w.dialog || w.utility || w.splash);
-}
-function steamOn(c) {
-    if (!steamAside) {
-        return false;
-    }
-    for (const w of steamNew) {
-        if (steamAsks(w) && sameScreen(w, c)) {
             return true;
         }
     }
@@ -149,7 +84,7 @@ function coverRules() {
         if (!isCover(w)) {
             continue;
         }
-        const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w) || misplaced(w) || steamOn(w);
+        const hide = !keep || (a !== w && sameScreen(a, w)) || gameOn(w) || misplaced(w);
         if (w.minimized !== hide) {
             w.minimized = hide;
             if (!hide) {
@@ -215,20 +150,14 @@ function onRemoved(w) {
         last = null;
     }
     adopted.delete(w);
-    steamNew.delete(w);
     followed.delete(w);
     quietOf.delete(w);
     coverRules();
 }
 function beat() {
     quiet = 0;
-    const aside = steamStarting();
-    if (stale || aside !== steamAside) {
-        if (aside && !steamAside) {
-            steamRetell();
-        }
+    if (stale) {
         stale = false;
-        steamAside = aside;
         coverRules();
     }
 }
@@ -265,15 +194,6 @@ answerHooks.push(function () {
     coverRules();
 });
 workspace.windowActivated.connect(onActivated);
-// Before coverRules below sees the new window.
-workspace.windowAdded.connect(function (w) {
-    if (isSteamClient(w)) {
-        steamAdd(w);
-        if (steamAside) {
-            steamTell(w);
-        }
-    }
-});
 workspace.windowAdded.connect(watch);
 workspace.windowAdded.connect(coverRules);
 workspace.windowRemoved.connect(onRemoved);
@@ -283,13 +203,12 @@ heartbeat.timeout.connect(function () {
     if (waiting) {
         coverRules();
     }
-    let gone = false;
+    let dropped = false;
     for (const [w, n] of quietOf) {
         quietOf.set(w, n + 1);
-        gone = gone || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);
+        dropped = dropped || ((n + 1) * beatMs > staleAfter && n * beatMs <= staleAfter);
     }
-    if (gone) {
-        steamAside = steamStarting();
+    if (dropped) {
         coverRules();
     }
     quiet += 1;

@@ -18,21 +18,6 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 pub const INDEX_NAME: &str = "lodestar-backup.json";
-
-/// A note for a person who opens the zip, at its top (Lodestar never reads it back).
-pub const README_NAME: &str = "README.txt";
-
-/// The note's words (`name`: the game's).
-pub fn readme(name: &str) -> String {
-    format!(
-        "Lodestar save backup: {name}\n\n\
-         files/ holds the game's save files as they were when this backup was made, one numbered folder per save \
-         folder.\n\
-         lodestar-backup.json tells Lodestar where each file goes back, with its size and checksum.\n\n\
-         To put these saves back, use Lodestar: Menu → Save backups, or right-click the game → Save backups…, then \
-         Restore. Lodestar backs up the saves you have now first, and checks every file before it replaces one.\n"
-    )
-}
 /// The index's format. A newer one is listed but never restored by this version.
 pub const FORMAT: u32 = 1;
 /// The largest index read (a backup of 50 000 files is a few MB).
@@ -44,8 +29,6 @@ const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Kind {
     /// When the game closed.
     AfterPlay,
-    /// Its day or week was up (`rules::When`).
-    Timed,
     /// Back up saves now (a game, a category or everything).
     #[default]
     Manual,
@@ -60,7 +43,6 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::AfterPlay => "After playing",
-            Kind::Timed => "On schedule",
             Kind::Manual => "Backed up by you",
             Kind::BeforeRestore => "Before a restore",
             Kind::Other => "Backup",
@@ -93,29 +75,6 @@ pub struct RootRec {
     /// `<prefix>/drive_c/…`, `<base>/…`), for restoring on another computer later.
     #[serde(default)]
     pub portable: String,
-    /// The player added it to the game's save folders (not in older backups).
-    #[serde(default, skip_serializing_if = "Added::no")]
-    pub added: Added,
-}
-
-/// Whether a save folder is one the player added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Added {
-    /// The folder, or one it is in.
-    Folder,
-    /// Its files, one by one.
-    Files,
-    /// (Or what a newer Lodestar says.)
-    #[default]
-    #[serde(other)]
-    No,
-}
-
-impl Added {
-    fn no(&self) -> bool {
-        *self == Added::No
-    }
 }
 
 /// A file in the backup.
@@ -151,48 +110,6 @@ pub struct Index {
     /// Links, special files and unreadable names that were left out.
     #[serde(default)]
     pub skipped: Vec<String>,
-    /// The save-location list's name for the game, when it knew the game: a game added to the
-    /// library again (another id) still finds its backups by it. Older backups have none (an
-    /// older Lodestar reading this one passes it by).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub list: String,
-    /// An emulated game's console (`EmuRef::platform`): a game of the same name on another console,
-    /// or on the PC, isn't it. Empty for other games, and in the copy a restore keeps.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub console: String,
-    /// The RetroArch cores its saves may be of: another core may not read them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cores: Vec<String>,
-    /// It has only the game's settings: no saves of it were found.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub settings: bool,
-    /// The name its launcher gives the game, when the player gave it another (`game.name`).
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub store_name: String,
-    /// A folder of its saves couldn't be read, so what is in it isn't here.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub partial: bool,
-}
-
-/// What a backup says of its game besides its id and name, all empty when not known.
-#[derive(Clone, Debug, Default)]
-pub struct About {
-    /// [`Index::list`].
-    pub list: String,
-    /// [`Index::console`].
-    pub console: String,
-    /// [`Index::cores`].
-    pub cores: Vec<String>,
-    /// [`Index::settings`].
-    pub settings: bool,
-    /// [`Index::store_name`].
-    pub store_name: String,
-    /// [`Index::partial`].
-    pub partial: bool,
-    /// [`RootRec::added`], for the folders that aren't `No`.
-    pub added: Vec<(PathBuf, Added)>,
-    /// The backup folder has to be there: it isn't made (its drive may have gone just now).
-    pub there: bool,
 }
 
 impl Index {
@@ -262,9 +179,6 @@ pub enum Error {
     Write(std::io::Error),
     /// The written backup didn't read back the same.
     Damaged(String),
-    /// No save file could be put in it (every one had a name a backup can't store): nothing is
-    /// kept.
-    Empty,
 }
 
 impl std::fmt::Display for Error {
@@ -277,7 +191,6 @@ impl std::fmt::Display for Error {
             }
             Error::Write(e) => write!(f, "couldn't write the backup: {e}"),
             Error::Damaged(why) => write!(f, "the backup didn't read back correctly ({why})"),
-            Error::Empty => write!(f, "nothing to back up: none of its save files has a name a backup can store"),
         }
     }
 }
@@ -314,48 +227,28 @@ pub fn part_path(dest: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// [`write_about`], saying no more than its id and name.
-#[cfg(test)]
+/// Write `plan` as the zip `dest` (see the module notes). `dest` must not exist. On any
+/// failure nothing is left behind.
 pub fn write(dest: &Path, plan: &Plan) -> Result<Index, Error> {
-    write_about(dest, plan, &About::default())
-}
-
-/// Write `plan` as the zip `dest` (see the module notes), saying more of the game. `dest` must not
-/// exist. On any failure nothing is left behind.
-pub fn write_about(dest: &Path, plan: &Plan, about: &About) -> Result<Index, Error> {
-    write_in(dest, plan, about, |f| f)
+    write_with(dest, plan, |f| f)
 }
 
 /// [`write`] with the file wrapped (tests put a writer that fails part-way, like a full drive).
-#[cfg(test)]
 pub fn write_with<W: Write + Seek>(
     dest: &Path,
     plan: &Plan,
     wrap: impl FnOnce(std::fs::File) -> W,
 ) -> Result<Index, Error> {
-    write_in(dest, plan, &About::default(), wrap)
-}
-
-fn write_in<W: Write + Seek>(
-    dest: &Path,
-    plan: &Plan,
-    about: &About,
-    wrap: impl FnOnce(std::fs::File) -> W,
-) -> Result<Index, Error> {
     let part = part_path(dest);
     if let Some(dir) = dest.parent() {
-        let made = match about.there {
-            true => std::fs::create_dir(dir).or_else(|e| if dir.is_dir() { Ok(()) } else { Err(e) }),
-            false => std::fs::create_dir_all(dir),
-        };
-        made.map_err(Error::Write)?;
+        std::fs::create_dir_all(dir).map_err(Error::Write)?;
     }
     if dest.exists() {
         return Err(Error::Write(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a backup of that name")));
     }
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(Error::Write)?;
     let done = (|| {
-        let index = write_zip(wrap(file), plan, about)?;
+        let index = write_zip(wrap(file), plan)?;
         // On disk (fsync through any descriptor flushes the file), then read back before it
         // gets its name.
         std::fs::File::open(&part).and_then(|f| f.sync_all()).map_err(Error::Write)?;
@@ -373,7 +266,7 @@ fn write_in<W: Write + Seek>(
     done
 }
 
-fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index, Error> {
+fn write_zip<W: Write + Seek>(w: W, plan: &Plan) -> Result<Index, Error> {
     let mut zip = zip::ZipWriter::new(w);
     let mut index = Index {
         format: FORMAT,
@@ -384,20 +277,9 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         roots: vec![],
         files: vec![],
         skipped: plan.skipped.clone(),
-        list: about.list.clone(),
-        console: about.console.clone(),
-        cores: about.cores.clone(),
-        settings: about.settings,
-        store_name: about.store_name.clone(),
-        partial: about.partial,
     };
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    zip.start_file(README_NAME, opts).map_err(zerr)?;
-    zip.write_all(readme(&plan.game.name).as_bytes()).map_err(Error::Write)?;
     for (ri, root) in plan.roots.iter().enumerate() {
-        let added = about.added.iter().find(|(p, _)| *p == root.path).map(|(_, a)| *a).unwrap_or_default();
-        let path = root.path.to_string_lossy().into_owned();
-        index.roots.push(RootRec { path, portable: root.portable.clone(), added });
+        index.roots.push(RootRec { path: root.path.to_string_lossy().into_owned(), portable: root.portable.clone() });
         if root.path.to_str().is_none() {
             index.skipped.push(format!("{} (a folder name Lodestar can't store)", root.path.display()));
             continue;
@@ -412,12 +294,8 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
             index.files.push(rec);
         }
     }
-    // A backup with no saves in it is never kept (only its index: a person opening it finds
-    // nothing).
-    if index.files.is_empty() {
-        return Err(Error::Empty);
-    }
     let json = serde_json::to_vec_pretty(&index).map_err(|e| Error::Write(std::io::Error::other(e)))?;
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(INDEX_NAME, opts).map_err(zerr)?;
     zip.write_all(&json).map_err(Error::Write)?;
     let mut w = zip.finish().map_err(zerr)?;
@@ -664,46 +542,6 @@ pub(crate) mod tests {
         assert!(idx.same_saves(&verify(&dest).unwrap()));
     }
 
-    /// A person opening the zip finds a note on what it holds, and the saves in files/; the note
-    /// changes nothing for a restore (only the entries the index names are read).
-    #[test]
-    fn a_backup_carries_a_note_for_a_person_who_opens_it() {
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path().join("saves");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("a.sav"), b"slot one").unwrap();
-        let dest = t.path().join("out/2026.zip");
-        let idx = write(&dest, &plan_of(&root, &["a.sav"])).unwrap();
-        let mut z = zip::ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap();
-        let names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
-        assert_eq!(names, [README_NAME, "files/0/a.sav", INDEX_NAME]);
-        let mut note = String::new();
-        z.by_name(README_NAME).unwrap().read_to_string(&mut note).unwrap();
-        assert!(note.starts_with("Lodestar save backup: Made-up Game\n"), "{note}");
-        assert!(note.contains("files/") && note.contains("lodestar-backup.json") && note.contains("Restore"));
-        assert_eq!(verify(&dest).unwrap(), idx);
-    }
-
-    /// No save file could go in: no backup is kept, and it says there was nothing to back up.
-    #[test]
-    fn a_backup_with_no_saves_in_it_is_never_kept() {
-        use std::os::unix::ffi::OsStrExt;
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path().join("saves");
-        fs::create_dir_all(&root).unwrap();
-        let odd = std::ffi::OsStr::from_bytes(b"bad\xffname.sav");
-        fs::write(root.join(odd), b"x").unwrap();
-        let mut plan = plan_of(&root, &[]);
-        plan.roots[0].files = vec![PathBuf::from(odd)];
-        let dest = t.path().join("out/2026.zip");
-        let e = write(&dest, &plan).unwrap_err();
-        assert!(matches!(e, Error::Empty));
-        assert!(e.to_string().starts_with("nothing to back up"));
-        assert!(!dest.exists() && !part_path(&dest).exists());
-        // A plan with no files at all: the same.
-        assert!(matches!(write(&dest, &plan_of(&root, &[])), Err(Error::Empty)));
-    }
-
     #[test]
     fn a_failing_write_leaves_nothing_behind() {
         struct Full {
@@ -774,11 +612,7 @@ pub(crate) mod tests {
         assert!(r.extract(&idx.files[0], &mut std::io::sink()).is_err());
         // Bytes flipped in the file on disk.
         let mut bytes = fs::read(&dest).unwrap();
-        // In the save file's bytes (its local header names it), not the note before it.
-        let at = (0..bytes.len() - 36)
-            .find(|&i| bytes[i..i + 4] == *b"PK\x03\x04" && bytes[i + 30..].starts_with(b"files/"))
-            .unwrap()
-            + 60;
+        let at = bytes.windows(4).position(|w| w == b"PK\x03\x04").unwrap() + 60;
         bytes[at] ^= 0xff;
         fs::write(&dest, &bytes).unwrap();
         assert!(verify(&dest).is_err());
@@ -789,50 +623,6 @@ pub(crate) mod tests {
         assert_eq!(plain_rel("a/b.sav"), Some(PathBuf::from("a/b.sav")));
         for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a/.", "a\0b"] {
             assert_eq!(plain_rel(bad), None, "{bad:?}");
-        }
-    }
-
-    /// The drive with the backup folder goes just before a backup is written: the folder isn't made anew.
-    #[test]
-    fn a_backup_folder_that_went_is_not_made() {
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path().join("saves");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("a.sav"), b"one").unwrap();
-        let folder = t.path().join("backups");
-        let dest = folder.join("Made-up Quest (steam-1)/a.zip");
-        let about = About { there: true, ..Default::default() };
-        let write = || write_about(&dest, &plan_of(&root, &["a.sav"]), &about);
-        assert!(matches!(write(), Err(Error::Write(_))));
-        assert!(!folder.exists());
-        fs::create_dir(&folder).unwrap();
-        write().unwrap();
-        fs::remove_file(&dest).unwrap();
-        write().unwrap();
-    }
-
-    /// The save-location list's name is kept in the index when known; an index without it (made
-    /// by 0.18.21) still reads, and one with it has nothing else changed (0.18.21 passes it by).
-    #[test]
-    fn the_lists_name_is_kept_and_older_indexes_read() {
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path().join("saves");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("a.sav"), b"slot one").unwrap();
-        let dest = t.path().join("out/2026.zip");
-        let about = About { list: "Made-up Quest".into(), ..Default::default() };
-        let idx = write_about(&dest, &plan_of(&root, &["a.sav"]), &about).unwrap();
-        assert_eq!(read_index(&dest).unwrap().list, "Made-up Quest");
-        let mut json = serde_json::to_value(&idx).unwrap();
-        json.as_object_mut().unwrap().remove("list");
-        let old: Index = serde_json::from_value(json.clone()).unwrap();
-        assert_eq!(old, Index { list: String::new(), ..idx.clone() });
-        // Without a name, none is written.
-        assert!(!serde_json::to_string(&old).unwrap().contains("\"list\""));
-        // The fields 0.18.21 reads are the same.
-        let new = serde_json::to_value(&idx).unwrap();
-        for (k, v) in json.as_object().unwrap() {
-            assert_eq!(new.get(k), Some(v), "{k}");
         }
     }
 

@@ -85,7 +85,6 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     );
     ui.add_space(6.0);
     let c = &mut st.config.achievements;
-    let mut level_on = false;
     card(ui, pal, |ui| {
         ch |=
             switch_row(ui, "Show achievements on game pages", "Steam and RetroAchievements progress", &mut c.show, pal);
@@ -110,48 +109,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             &mut c.retroachievements,
             pal,
         );
-        row_separator(ui, pal);
-        let show = c.show;
-        let g = &mut st.config.gamer_card;
-        ui.add_enabled_ui(show, |ui| {
-            ch |= switch_row(
-                ui,
-                "Gamer card (menu → Gamer card)",
-                "A level and a tier per game from the achievements you earned, rarer ones worth more",
-                &mut g.show,
-                pal,
-            );
-            if g.show {
-                row_separator(ui, pal);
-                if switch_row(
-                    ui,
-                    "Show my level in the top bar",
-                    "After the view buttons, in a window wide enough; click it to open the card",
-                    &mut g.bar_chip,
-                    pal,
-                ) {
-                    ch = true;
-                    level_on = g.bar_chip;
-                }
-                row_separator(ui, pal);
-                ch |= switch_row(
-                    ui,
-                    "Controller mode: show my level next to the clock",
-                    "Click it to open the card",
-                    &mut g.home_chip,
-                    pal,
-                );
-            }
-        });
     });
-    // On an arranged top bar without the level, switching it on puts it back in its place.
-    if level_on {
-        st.config.desktop.topbar.set(crate::config::TopBarItem::Card, true);
-    }
-    if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
-        ch |= card_icons(ui, st, pal);
-    }
-    let c = &mut st.config.achievements;
 
     ui.add_space(14.0);
     heading(ui, "Steam Web API key (optional)", pal);
@@ -343,26 +301,6 @@ fn emulators(ui: &mut Ui, st: &mut AppState, p: &mut AchPage, pal: &Pal) {
             None => st.notify_error("That emulator isn't found any more".to_string()),
         }
     }
-}
-
-/// The gamer card's icon sets, and the folder for the player's own (true: another one chosen).
-fn card_icons(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
-    use crate::ui::gamer_card::{icons, paint};
-    ui.add_space(14.0);
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("Gamer card icons").size(15.0).strong().color(pal.text));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("Open icon folder").on_hover_text("Make your own set from pictures").clicked() {
-                icons::open_folder(st);
-            }
-        });
-    });
-    hint_text(ui, "Only the pictures change: your level and points stay the same.", pal);
-    ui.add_space(6.0);
-    let fonts = paint::Fonts { regular: egui::FontFamily::Proportional, bold: egui::FontFamily::Proportional };
-    let Some(v) = crate::ui::desktop::card_choices::icon_sets(ui, st, pal, &fonts) else { return false };
-    st.config.gamer_card.icons = v;
-    true
 }
 
 /// "DuckStation (Flatpak)" → "DuckStation".

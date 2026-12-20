@@ -172,24 +172,13 @@ fn write_once(
     Ok(())
 }
 
-/// Where [`write_playlist`] writes the playlist of these discs.
-pub fn playlist_path(e: &EmuRef, files: &[PathBuf]) -> PathBuf {
-    let stem = files.first().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    game_dir(e).join(format!("{stem}.m3u"))
-}
-
-/// Where [`corrected_sheet`] writes its copy of `sheet`.
-pub fn corrected_path(e: &EmuRef, sheet: &Path) -> PathBuf {
-    let folder = format!("{:08x}", crc32fast::hash(sheet.as_os_str().as_encoded_bytes()));
-    game_dir(e).join("sheets").join(folder).join(sheet.file_name().unwrap_or_default())
-}
-
 /// The playlist of `e`'s discs (`files`, lowest disc first), written when it is new or the
 /// discs changed. It is named like the first disc's file, so emulators that name saves after
 /// the file they start keep using the first disc's saves.
 pub fn write_playlist(e: &EmuRef, files: &[PathBuf]) -> std::io::Result<PathBuf> {
     let dir = game_dir(e);
-    let path = playlist_path(e, files);
+    let stem = files.first().and_then(|f| f.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let path = dir.join(format!("{stem}.m3u"));
     let text: String = files.iter().map(|f| format!("{}\n", f.display())).collect();
     write_once(&path, text, |path, text| {
         std::fs::create_dir_all(&dir)?;
@@ -222,7 +211,8 @@ pub fn corrected_sheet(e: &EmuRef, sheet: &Path) -> std::io::Result<PathBuf> {
             }
         }
     }
-    let path = corrected_path(e, sheet);
+    let folder = format!("{:08x}", crc32fast::hash(sheet.as_os_str().as_encoded_bytes()));
+    let path = game_dir(e).join("sheets").join(folder).join(sheet.file_name().unwrap_or_default());
     write_once(&path, out, |path, text| {
         std::fs::create_dir_all(path.parent().unwrap_or(path))?;
         std::fs::write(path, text)

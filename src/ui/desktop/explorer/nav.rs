@@ -152,7 +152,7 @@ impl DesktopUi {
             return true;
         }
         let mut mv = None;
-        let (mut leave, mut enter) = (false, false);
+        let mut leave = false;
         ctx.input_mut(|i| {
             let m = Modifiers::NONE;
             for (k, v) in [
@@ -167,18 +167,13 @@ impl DesktopUi {
                     mv = Some(v);
                 }
             }
-            enter = i.consume_key(m, Key::Enter);
-            for k in [Key::ArrowRight, Key::Escape] {
+            for k in [Key::ArrowRight, Key::Enter, Key::Escape] {
                 leave |= i.consume_key(m, k);
             }
             // Already in the leftmost zone: keep egui from moving widget focus with it.
             i.consume_key(m, Key::ArrowLeft);
         });
-        if enter {
-            // Like a click: from the gamer card to the games picked.
-            self.card = None;
-        }
-        if leave || enter {
+        if leave {
             self.side_nav.active = false;
             // Back on the games: the kept selection, or the first game of the filtered view
             // (`refresh_view_for` picks it when the old one is filtered out).

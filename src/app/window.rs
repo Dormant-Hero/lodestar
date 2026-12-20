@@ -33,8 +33,6 @@ pub struct App {
     desktop_pad_logged: Option<Option<input::gate::PadOff>>,
     /// The main window's size / place / maximised, remembered (main_window.rs).
     main_win: crate::main_window::Tracker,
-    /// The main window's own icon on Wayland.
-    window_icon: crate::icon::wayland::WindowIcon,
     /// Gamepad navigation drained in `logic` (which also runs while the window is hidden, so
     /// the Home button can summon it) for the next `ui` pass.
     pad_navs: Vec<Nav>,
@@ -143,8 +141,6 @@ impl App {
         st.init_updates(opts.screenshot.is_none());
         // Starting at login starts this Lodestar, wherever it was started from now.
         st.refresh_autostart(&opts);
-        // Its entry in the app menu starts the AppImage where it is now.
-        st.follow_in_app_menu(&opts);
         // A theme named in the config that isn't there (deleted, typo): say so once, for the
         // mode it shows in first (the other one's message would be a stale toast by then).
         if let Some(p) = theme_problem {
@@ -179,7 +175,6 @@ impl App {
             was_focused: None,
             desktop_pad_logged: None,
             main_win: Default::default(),
-            window_icon: Default::default(),
             pad_navs: vec![],
             pad_pressed: false,
             guide: Default::default(),
@@ -490,11 +485,7 @@ impl App {
         let buttons = !controller && self.st.toasts.iter().any(|t| t.action.is_some());
         // Room for the button next to the text.
         let width = toast_width(widest + if buttons { TOAST_BUTTON_ROOM } else { 0.0 }, screen_w);
-        let update_label = self.st.update.button_label();
-        let label = |a: crate::app::ToastAction| match a {
-            crate::app::ToastAction::Update => update_label,
-            crate::app::ToastAction::SaveBackups => "Show",
-        };
+        let label = self.st.update.button_label();
         let (accent, accent_text) = (pal.accent.to_egui(), pal.accent_text.to_egui());
         let mut clicked = None;
         egui::Area::new(egui::Id::unique("lodestar_toasts"))
@@ -514,10 +505,9 @@ impl App {
                                 Some(a) => {
                                     // The text on the left, the button at the right edge.
                                     ui.horizontal(|ui| {
-                                        let b = egui::Button::new(
-                                            egui::RichText::new(label(a)).color(accent_text).strong(),
-                                        )
-                                        .fill(accent);
+                                        let b =
+                                            egui::Button::new(egui::RichText::new(label).color(accent_text).strong())
+                                                .fill(accent);
                                         ui.allocate_ui(
                                             egui::vec2((ui.available_width() - TOAST_BUTTON_ROOM).max(80.0), 0.0),
                                             |ui| ui.add(egui::Label::new(text).wrap()),
@@ -718,8 +708,6 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if self.st.quit || (close && !cancel) {
-            // A paused game never stays frozen after Lodestar (its watchdog covers a crash).
-            self.st.launcher.resume_all();
             self.desktop.on_quit(&mut self.st);
             // After the settings' last save: keys still on their way are kept.
             self.st.finish_secrets();
@@ -740,8 +728,6 @@ impl eframe::App for App {
         let gap = self.latency.as_mut().map_or(0.0, |p| p.frame_start());
         self.frames += 1;
         self.ui_inner(ui);
-        // After the UI, where another icon may have been chosen, and before this frame is shown.
-        self.window_icon.update(frame.winit_window().map(|w| &**w));
         if let Some(f) = &mut self.frame_stats {
             f.push(t_ui.elapsed());
         }

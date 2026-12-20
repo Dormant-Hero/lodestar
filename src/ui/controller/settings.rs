@@ -61,24 +61,6 @@ pub(crate) const MENU_BUTTON_LABEL: &str = "Lodestar's menu button";
 pub(crate) const MENU_COMBO_LABEL: &str = "Combination";
 pub(crate) const MENU_BUTTON_IN_GAME: &str = "During a game it brings up Lodestar";
 pub(crate) const MENU_BUTTON_DESKTOP: &str = "In desktop mode it switches to controller mode";
-/// Pause game: the switch's name in controller Settings → Input and desktop Settings →
-/// Controller, and what it can do to a game, said wherever it's offered.
-pub(crate) const PAUSE_GAME_LABEL: &str = "Pause game in the in-game menu";
-/// What a pause does to play time: Lodestar's own count leaves it out; a store that times the
-/// game itself (Steam …) keeps counting.
-pub(crate) const PAUSE_GAME_PLAY_TIME: &str =
-    "Lodestar doesn't count the paused time as play (Steam and other stores keep their own count).";
-pub(crate) const PAUSE_GAME_WARNING: &str = "Online games can lose their connection, anti-cheat may flag it, and sound can stutter or cut out when the game \
-     continues.";
-
-/// What the Pause game switch does, with its warning.
-pub(crate) fn pause_game_help() -> String {
-    format!(
-        "Adds Pause game to the in-game menu: the game freezes until you resume it. {PAUSE_GAME_PLAY_TIME} \
-         {PAUSE_GAME_WARNING}"
-    )
-}
-
 /// The same switch in "Which button opens Lodestar's menu?", under the buttons it names.
 pub(crate) const MENU_BUTTON_DESKTOP_ASK: &str = "In desktop mode, this button switches to controller mode";
 /// Settings → Visuals: the games' own videos are added in desktop mode.
@@ -121,9 +103,6 @@ fn shown(b: bool) -> &'static str {
 
 impl ControllerUi {
     pub(super) fn open_settings(&mut self, st: &AppState, now: f64) {
-        // Whether the app menu's icon is Lodestar's own (App icon's help says).
-        st.check_menu_icon(false);
-        st.look_at_app_menu();
         let m = Menu::new(MenuKind::Settings, "Settings", Self::settings_items(st, 0), now)
             .with_subtitle("Controller mode")
             .with_tabs(TABS.iter().map(|t| t.to_string()).collect(), 0);
@@ -170,7 +149,6 @@ impl ControllerUi {
                     Act::Setting(Setting::StartMode),
                 ));
                 Self::autostart_items(st, &mut v);
-                Self::app_menu_items(st, &mut v);
                 v.push(Item::action("Launchers", Act::LaunchersMenu));
                 v.push(Item::value("Categories", Self::categories_summary(st), Act::CategoriesMenu));
                 Self::saves_settings_items(st, &mut v);
@@ -226,24 +204,6 @@ impl ControllerUi {
                         on(st.config.achievements.library_counts),
                         Act::Setting(Setting::AchievementCounts),
                     ));
-                    v.push(Item::value("Gamer card", on(st.config.gamer_card.show), Act::Setting(Setting::GamerCard)));
-                    if st.config.gamer_card.show {
-                        v.push(Item::value(
-                            "Level next to the clock",
-                            on(st.config.gamer_card.home_chip),
-                            Act::Setting(Setting::GamerCardChip),
-                        ));
-                        v.push(Item::value(
-                            "Gamer card look",
-                            crate::ui::gamer_card::style(&st.config.gamer_card.style).label,
-                            Act::CardLooksMenu,
-                        ));
-                        v.push(Item::value(
-                            "Gamer card icons",
-                            crate::ui::gamer_card::icons::label(&st.config.gamer_card.icons, &st.paths.data_dir),
-                            Act::CardIconsMenu,
-                        ));
-                    }
                 }
                 v.push(Item::value("Text size", c.text_size.label(), Act::Setting(Setting::TextSize)));
                 v.push(Item::value("Theme videos", on(c.theme_videos), Act::Setting(Setting::Videos)));
@@ -264,10 +224,6 @@ impl ControllerUi {
                     on(c.prompts_follow_input),
                     Act::Setting(Setting::KeyboardPrompts),
                 ));
-                v.push(
-                    Item::value(APP_ICON, st.app_icon_choice().name, Act::Setting(Setting::AppIcon))
-                        .with_help(app_icon_help(st)),
-                );
             }
             2 => {
                 v.push(Item::info(
@@ -397,34 +353,6 @@ impl ControllerUi {
         }
     }
 
-    /// Settings → General: Lodestar in the app menu, for the AppImage (app_menu_app.rs), as in
-    /// desktop Settings → General.
-    fn app_menu_items(st: &AppState, v: &mut Vec<Item>) {
-        use crate::app_menu::State;
-        use crate::app_menu_app::{self, ADD, ADD_THIS, CHANGED, Do, IN_MENU, REMOVE, WHY};
-        let Some(shown) = st.app_menu() else { return };
-        let row = |label: &str, what: Do| match shown.busy {
-            true => Item::value(label, "One moment…", Act::AppMenu(what)),
-            false => Item::action(label, Act::AppMenu(what)),
-        };
-        match &shown.state {
-            Some(State::Missing) => v.push(row(ADD, Do::Add).with_help(WHY)),
-            Some(State::Ours(starts)) => {
-                if Some(starts) != st.app_menu.appimage.as_ref() {
-                    let help = app_menu_app::starts_other(&st.tilde(starts));
-                    v.push(row(ADD_THIS, Do::Add).with_help(help));
-                }
-                v.push(row(REMOVE, Do::Remove).with_help(IN_MENU));
-            }
-            Some(State::Changed) => v.push(row(REMOVE, Do::Remove).with_help(CHANGED)),
-            Some(State::Theirs(file)) => v.push(Item::info("App menu", app_menu_app::theirs(&st.tilde(file)))),
-            None => {}
-        }
-        if let Some(text) = shown.last_text() {
-            v.push(Item::info("App menu", text));
-        }
-    }
-
     /// One of the start-at-login rows: change it, redraw Settings.
     pub(super) fn step_autostart(&mut self, st: &mut AppState, act: &Act) {
         use crate::autostart::State;
@@ -545,16 +473,6 @@ impl ControllerUi {
         }
     }
 
-    /// Per frame: the App icon row's help follows the look at the app menu's icon, which ends
-    /// after the row was drawn.
-    pub(super) fn follow_menu_icon(&mut self, st: &AppState) {
-        static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = st.menu_icon_answers();
-        if SEEN.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
-            self.refresh_settings(st);
-        }
-    }
-
     /// The music folder picker's answer, once it has one (per frame; cheap).
     pub(super) fn poll_music_folder(&mut self, st: &mut AppState) {
         let Some(picked) = PICKED_FOLDER.lock().take() else { return };
@@ -629,10 +547,6 @@ impl ControllerUi {
             on(c.guide_opens_controller_mode),
             Act::Setting(Setting::GuideDesktop),
         ));
-        v.push(
-            Item::value(PAUSE_GAME_LABEL, on(c.pause_game), Act::Setting(Setting::PauseGame))
-                .with_help(pause_game_help()),
-        );
     }
 
     /// Settings → Lodestar: Detailed logging and Save logs (logs_app.rs).
@@ -752,17 +666,6 @@ impl ControllerUi {
             }
             _ => {}
         }
-        if s == Setting::AppIcon {
-            // The next icon: the built-in ones, then the picture chosen in desktop mode.
-            let choices = st.app_icon_choices();
-            let cur = st.app_icon_choice().id;
-            let next = choices.iter().position(|c| c.id == cur).map_or(0, |i| (i + 1) % choices.len());
-            if let Some(c) = choices.get(next) {
-                st.set_app_icon(&c.id.clone());
-            }
-            self.refresh_settings(st);
-            return;
-        }
         if s == Setting::GameBackground {
             // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
             crate::ui::game_background::set(st, st.game_background().next());
@@ -850,31 +753,6 @@ pub(crate) fn places_text(p: &crate::config::PlaceSongs, own: &crate::media::mus
     })
 }
 
-/// Settings → Visuals: the app icon's row.
-pub(crate) const APP_ICON: &str = "App icon";
-
-/// The help of the App icon row: where the icon shows, what became of the app menu's icon, and
-/// where a picture of one's own is chosen.
-pub(crate) fn app_icon_help(st: &AppState) -> String {
-    use crate::app_icon_app::MenuIcon;
-    let menu = match st.menu_icon() {
-        _ if st.missing_from_app_menu() => " Lodestar isn't in your app menu. You can add it in Settings → General.",
-        MenuIcon::Shows(id) if id == st.app_icon_choice().id => " Your app menu shows it too.",
-        MenuIcon::Missing => {
-            " Lodestar found no icon of its own in your app menu, so that one stays as it is. An AppImage tool \
-             keeps its own copy."
-        }
-        MenuIcon::Foreign => " The icon in your app menu wasn't put there by Lodestar, so it stays as it is.",
-        MenuIcon::Failed(_) => " Lodestar couldn't change the app menu's icon.",
-        MenuIcon::Checking | MenuIcon::Shows(_) | MenuIcon::Earlier => "",
-    };
-    let taskbar = st.taskbar_note().map(|n| format!(" {n}")).unwrap_or_default();
-    format!(
-        "{}{menu}{taskbar} To use a picture of your own, choose it in desktop mode: Settings → Appearance → App icon.",
-        crate::app_icon_app::shown_where()
-    )
-}
-
 /// Change one setting in the config (pure; saved by the caller).
 pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
     let c = &mut cfg.controller;
@@ -898,7 +776,6 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::ShowPower(p) => p.toggle(&mut c.power),
         Setting::AllowQuit => c.allow_quit = !c.allow_quit,
         Setting::GuideLodestar => c.guide_opens_lodestar = !c.guide_opens_lodestar,
-        Setting::PauseGame => c.pause_game = !c.pause_game,
         Setting::GuideDesktop => c.guide_opens_controller_mode = !c.guide_opens_controller_mode,
         Setting::HideCursor => c.hide_cursor = !c.hide_cursor,
         Setting::ForegroundOnly => c.background_input = !c.background_input,
@@ -923,12 +800,9 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
-        Setting::GamerCard => cfg.gamer_card.show = !cfg.gamer_card.show,
-        Setting::GamerCardChip => cfg.gamer_card.home_chip = !cfg.gamer_card.home_chip,
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
-        Setting::SavesMark => cfg.save_backups.show_mark = !cfg.save_backups.show_mark,
-        Setting::SavesMarkPage => cfg.save_backups.mark_page = !cfg.save_backups.mark_page,
+        Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
         Setting::SavesCloud(s) => {
             let on = cfg.save_backups.cloud_backed().contains(&s);
             cfg.save_backups.set_cloud(s, !on);
@@ -937,7 +811,6 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
         // Per theme / with the screen list: `apply_setting` does them.
         Setting::GameBackground
-        | Setting::AppIcon
         | Setting::ControllerScreen
         | Setting::IdentifyScreens
         | Setting::BlackoutChosen
@@ -1103,7 +976,6 @@ text = "{system.battery}"
             Setting::ShowPower(Power::Lock),
             Setting::AllowQuit,
             Setting::GuideLodestar,
-            Setting::PauseGame,
             Setting::GuideDesktop,
             Setting::HideCursor,
             Setting::ForegroundOnly,
@@ -1112,8 +984,6 @@ text = "{system.battery}"
             Setting::MenuButton,
             Setting::Achievements,
             Setting::AchievementCounts,
-            Setting::GamerCard,
-            Setting::GamerCardChip,
             Setting::RandomAsks,
         ];
         for s in all {
@@ -1341,38 +1211,6 @@ text = "{system.battery}"
         ui.refresh_settings(&st);
         let l = labels(&ui);
         assert!(!l.contains(&GAME_VIDEO_SOUND.to_string()) && !l.contains(&GAME_VIDEO_VOLUME.to_string()));
-    }
-
-    /// Settings → Visuals → App icon goes round the built-in icons, then the picture chosen in
-    /// desktop mode, and back to the default; its help says where a picture is chosen.
-    #[test]
-    fn app_icon_goes_round_the_choices() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        let row = |st: &AppState| {
-            let items = ControllerUi::settings_items(st, 1);
-            let i = items.into_iter().find(|i| i.label == APP_ICON).expect("listed");
-            assert_eq!(i.act, Some(Act::Setting(Setting::AppIcon)));
-            (i.value.unwrap_or_default(), i.help.unwrap_or_default())
-        };
-        let (value, help) = row(&st);
-        assert_eq!(value, "Aurora");
-        assert!(help.contains("desktop mode"), "{help}");
-        let mut ui = ControllerUi::new();
-        let mut seen = vec![];
-        for _ in crate::icon::BUILTINS {
-            ui.apply_setting(&mut st, Setting::AppIcon);
-            seen.push(row(&st).0);
-        }
-        assert_eq!(seen[..3], ["Star chart", "Star chart bold", "Dusk"]);
-        assert_eq!(seen.last().map(String::as_str), Some("Aurora"), "round to the first");
-        assert_eq!(st.config.app_icon, "aurora", "the default again");
-        let src = dir.path().join("mine.png");
-        image::RgbaImage::from_pixel(64, 64, image::Rgba([9, 9, 200, 255])).save(&src).unwrap();
-        st.use_own_app_icon(crate::icon::custom::read(&src).unwrap()).unwrap();
-        assert_eq!(row(&st).0, "Your image");
-        ui.apply_setting(&mut st, Setting::AppIcon);
-        assert_eq!(row(&st).0, "Aurora", "after the picture, the first again");
     }
 
     /// Settings → Visuals → Add videos switches to desktop mode and asks it to open the screen.

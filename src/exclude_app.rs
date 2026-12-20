@@ -43,19 +43,16 @@ impl AppState {
     /// Put freshly loaded games into the library; excluded ones go to `excl.games`.
     pub(crate) fn set_games(&mut self, games: Vec<Game>) {
         self.refresh_matcher();
-        self.note_renamed(&games);
         let (shown, out) = exclude::split(games, &self.excl.matcher);
         self.library.replace(shown);
         // The user's collections as stored (a delete / merge may have changed them).
         self.library.user = crate::library::user::load(&self.db);
-        self.excl.games = out;
-        // A game added again (another id) has its mark at once.
-        self.name_backups();
         // Folds move sessions with the rows they fold.
         match self.db.sessions() {
             Ok(all) => self.history.replace(all),
             Err(e) => log::warn!("reading the play history: {e:#}"),
         }
+        self.excl.games = out;
         self.excl.generation += 1;
     }
 

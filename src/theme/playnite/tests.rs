@@ -340,10 +340,7 @@ fn a_row_theme_gets_single_row_with_its_videos_and_sounds() {
     assert!(all.contains("navigation sounds and music play automatically in controller mode"), "{all}");
     assert!(all.contains("background video plays automatically in controller mode"), "{all}");
     // Where to change it, on the desktop and in controller mode.
-    assert!(
-        all.contains("Settings → Controller → Videos and sounds, or in controller mode: Settings → Audio"),
-        "{all}"
-    );
+    assert!(all.contains("Settings → Controller → More options, or in controller mode: Settings → Audio"), "{all}");
     assert!(
         !all.contains("turn them on") && !all.contains("→ Theme videos") && !all.contains("→ Background music"),
         "{all}"

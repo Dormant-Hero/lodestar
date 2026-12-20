@@ -158,13 +158,7 @@ pub fn parse_game_achievements(v: &serde_json::Value) -> Vec<WebAch> {
 
 /// Global unlock percentages (API name → 0..=100), keyless. Empty = Steam has none for the game.
 pub fn global_percentages(w: &Web) -> Result<HashMap<String, f32>, Fail> {
-    global_percentages_aged(w, WEEK)
-}
-
-/// The same, taking a saved answer up to `max_age` seconds old as it is (the gamer card asks
-/// rarely: rarity hardly moves).
-pub fn global_percentages_aged(w: &Web, max_age: i64) -> Result<HashMap<String, f32>, Fail> {
-    if let Some(v) = w.cached("global.json", max_age) {
+    if let Some(v) = w.cached("global.json", WEEK) {
         return Ok(v);
     }
     let url = format!("{API}/ISteamUserStats/GetGlobalAchievementPercentagesForApp/v2/?gameid={}", w.appid);
@@ -176,11 +170,6 @@ pub fn global_percentages_aged(w: &Web, max_age: i64) -> Result<HashMap<String, 
     };
     w.store("global.json", &map);
     Ok(map)
-}
-
-/// The saved global percentages whatever their age (None: never asked).
-pub fn saved_global_percentages(w: &Web) -> Option<HashMap<String, f32>> {
-    w.cached("global.json", i64::MAX)
 }
 
 pub fn parse_global_percentages(v: &serde_json::Value) -> HashMap<String, f32> {

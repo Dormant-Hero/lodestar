@@ -37,12 +37,7 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         return;
     }
     // "drag:x1:y1:x2:y2" (points): press, move in steps, release (one batch per frame).
-    // "drag-hold:…" the same without the release: the screenshot shows the drag under way.
-    let (hold, drag) = match k.strip_prefix("drag-hold:") {
-        Some(rest) => (true, Some(rest)),
-        None => (false, k.strip_prefix("drag:")),
-    };
-    if let Some(rest) = drag {
+    if let Some(rest) = k.strip_prefix("drag:") {
         let v: Vec<f32> = rest.split(':').filter_map(|n| n.parse().ok()).collect();
         if let [x1, y1, x2, y2] = v[..] {
             let at = |t: f32| egui::pos2(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
@@ -58,9 +53,7 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
             for i in 1..=10 {
                 q.push_back(vec![egui::Event::PointerMoved(at(i as f32 / 10.0))]);
             }
-            if !hold {
-                q.push_back(vec![press(at(1.0), false)]);
-            }
+            q.push_back(vec![press(at(1.0), false)]);
         }
         return;
     }
@@ -290,11 +283,10 @@ impl DesktopUi {
     /// viewer[-cover|-hero|-logo|-icon|-banner][-zoom] (the artwork viewer),
     /// art[-cover|-hero|-logo|-icon|-banner][-online][-pick][-reset][-close][:term] (with
     /// LODESTAR_DESKTOP_ART_INPUT=<path or URL> submitted through the field), bulkart[-run], pencil,
-    /// settings[-library|-appearance|-controller|-metadata], settings-<page>:<section|all> (that
-    /// section, or every one, open), edit[-<tab>] (Edit Game Details),
+    /// settings[-library|-appearance|-controller|-metadata], edit[-<tab>] (Edit Game Details),
     /// edit-video (its Media tab's Video tab), add-videos[:<folder or file>] (Add videos),
     /// playmenu (Play's drop-down), appmenu-add (Add game submenu), add-program:<file>,
-    /// add-scan[:<folder>], gamer-card[-looks][:<style>] (the gamer card page), merge-banner, settings-libraries, settings-hidden[:<search>],
+    /// add-scan[:<folder>], merge-banner, settings-libraries, settings-hidden[:<search>],
     /// notagame-like (the "…and everything named like this" dialog), bulk-options,
     /// addons[-libraries|-metadata|-generic|-builtin|-themes|-controller-themes|-browse|-updates][:<id>[:enable]],
     /// playnite-import:<path> (Add-ons theme import + report),
@@ -318,23 +310,10 @@ impl DesktopUi {
         if let Some(rest) = what.strip_prefix("theme-creator") {
             // theme-creator[:<theme>[:<option>…]] (theme_creator.rs `CreatorDlg::debug`).
             self.dlg.creator = Some(theme_creator::CreatorDlg::debug(st, rest.trim_start_matches(':')));
-        } else if let Some(rest) = what.strip_prefix("gamer-card") {
-            // gamer-card[-looks][:<style>]: the gamer card page in that style (-looks: with "Look
-            // and icons" open).
-            let looks = rest.strip_prefix("-looks");
-            let rest = looks.unwrap_or(rest);
-            if let Some(style) = rest.strip_prefix(':').filter(|s| !s.is_empty()) {
-                st.config.gamer_card.style = style.to_string();
-            }
-            if looks.is_some() { self.open_card_looks(st) } else { self.open_card_page(st) }
         } else if let Some(rest) = what.strip_prefix("stats") {
             // stats[-filter][-hidden][-time]: the Statistics page (on the current filter,
             // with hidden games, bars by play time).
             self.stats = Some(stats::StatsPage::debug(rest));
-        } else if let Some(rest) = what.strip_prefix("save-backups-page") {
-            // save-backups-page[-second][-ticked][-ask][-many]: the Save backups page (backups.rs
-            // `debug_hook`).
-            self.open_backups_page(st, backups::BackupsPage::debug(rest));
         } else if let Some(rest) = what.strip_prefix("save-backups") {
             self.debug_open_saves(st, rest, id);
         } else if let Some(rest) = what.strip_prefix("optiscaler") {
@@ -563,17 +542,6 @@ impl DesktopUi {
             let mut d = settings::SettingsDlg::new(settings::Tab::SaveBackups);
             d.saves.open_advanced = rest == "-advanced";
             self.dlg.settings = Some(d);
-        } else if let Some((page, section)) = what.strip_prefix("settings-").and_then(|w| w.split_once(':'))
-            && let Some(tab) = settings::Tab::named(page)
-        {
-            // settings-<page>:<section> (Settings with that section open and in view, as a link
-            // to it opens it), settings-<page>:all (every section open).
-            let mut d = settings::SettingsDlg::new(tab);
-            match section {
-                "all" => d.all_open = true,
-                s => d.reveal = Some(format!("{page}.{s}")),
-            }
-            self.dlg.settings = Some(d);
         } else if what == "settings-missing" {
             // Settings → Libraries → Missing games.
             let mut d = settings::SettingsDlg::new(settings::Tab::Library);
@@ -592,7 +560,7 @@ impl DesktopUi {
         let named = st.library.games.iter().find(|g| g.display_name().eq_ignore_ascii_case(name)).map(|g| g.id);
         self.dlg.saves = saves_ui::SavesDlg::open(st, named.unwrap_or(id));
         if let Some(d) = &mut self.dlg.saves {
-            d.ask_latest = flags == "-confirm";
+            d.debug_confirm = flags == "-confirm";
         }
     }
 

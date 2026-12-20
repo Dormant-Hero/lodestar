@@ -315,7 +315,7 @@ impl DesktopUi {
     /// it would still leave the game out. A hidden game has no place in the list while the
     /// Hidden entry is taken out and Settings → Libraries keeps hidden games out of the
     /// library: the list stays as it is (no setting changes) and the game page shows it.
-    pub(super) fn bring_into_view(&mut self, st: &mut AppState, id: GameId) {
+    fn bring_into_view(&mut self, st: &mut AppState, id: GameId) {
         let Some(g) = st.library.get(id) else { return };
         let d = &mut st.config.desktop;
         let shows = |sel| super::explorer::choice::shows_entry(&d.sidebar, sel);

@@ -257,10 +257,6 @@ pub struct DesktopConfig {
     /// What the top bar leaves out (Settings → Appearance → Top bar).
     #[serde(skip_serializing_if = "TopBarChoice::is_empty")]
     pub topbar: TopBarChoice,
-    /// Settings sections opened or closed by hand, by "<page>.<section>" ("controller.screen"):
-    /// only the ones that differ from how the section starts.
-    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub settings_open: std::collections::BTreeMap<String, bool>,
 }
 
 /// What shows over a game's background on its page or in the side panel.
@@ -391,9 +387,6 @@ pub enum TopBarItem {
     Sidebar,
     /// The button showing or hiding the details panel.
     Details,
-    /// The gamer card's level. Whether it shows is the gamer card's own choice
-    /// (`gamer_card.bar_chip`); the layout says where.
-    Card,
 }
 
 impl TopBarItem {
@@ -426,36 +419,6 @@ impl TopBarItem {
             TopBarItem::Reverse => "reverse",
             TopBarItem::Sidebar => "sidebar",
             TopBarItem::Details => "details",
-            TopBarItem::Card => "card",
-        }
-    }
-
-    /// The item with this id, if this version knows it.
-    pub fn from_key(key: &str) -> Option<TopBarItem> {
-        TopBarItem::PLACED.into_iter().find(|i| i.key() == key)
-    }
-
-    /// Every item a layout can place: the controls and the gamer card's level.
-    pub const PLACED: [TopBarItem; 12] = [
-        TopBarItem::Name,
-        TopBarItem::Views,
-        TopBarItem::Card,
-        TopBarItem::CoverSize,
-        TopBarItem::Search,
-        TopBarItem::Show,
-        TopBarItem::Random,
-        TopBarItem::Group,
-        TopBarItem::Sort,
-        TopBarItem::Reverse,
-        TopBarItem::Sidebar,
-        TopBarItem::Details,
-    ];
-
-    /// Where an item is in today's order, the default.
-    pub fn default_lane(self) -> Lane {
-        match self {
-            TopBarItem::Name | TopBarItem::Views | TopBarItem::Card | TopBarItem::CoverSize => Lane::Left,
-            _ => Lane::Right,
         }
     }
 
@@ -473,187 +436,32 @@ impl TopBarItem {
             TopBarItem::Reverse => "Reverse order",
             TopBarItem::Sidebar => "Sidebar button",
             TopBarItem::Details => "Details panel button",
-            TopBarItem::Card => "Gamer card level",
         }
     }
 }
 
-/// A part of the top bar: after ☰ on the left, centred in the window, or at the right edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lane {
-    Left,
-    Middle,
-    Right,
-}
-
-/// What the top bar shows where, each part left to right. Only items this version knows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Lanes {
-    pub left: Vec<TopBarItem>,
-    pub middle: Vec<TopBarItem>,
-    pub right: Vec<TopBarItem>,
-}
-
-impl Lanes {
-    /// Today's order: the default for everyone who doesn't customise the bar.
-    pub fn today() -> Lanes {
-        let lane = |l: Lane| TopBarItem::PLACED.into_iter().filter(|i| i.default_lane() == l).collect();
-        Lanes { left: lane(Lane::Left), middle: vec![], right: lane(Lane::Right) }
-    }
-
-    pub fn lane(&self, l: Lane) -> &Vec<TopBarItem> {
-        match l {
-            Lane::Left => &self.left,
-            Lane::Middle => &self.middle,
-            Lane::Right => &self.right,
-        }
-    }
-
-    pub fn lane_mut(&mut self, l: Lane) -> &mut Vec<TopBarItem> {
-        match l {
-            Lane::Left => &mut self.left,
-            Lane::Middle => &mut self.middle,
-            Lane::Right => &mut self.right,
-        }
-    }
-
-    /// Which part `item` is in, if it is on the bar.
-    pub fn find(&self, item: TopBarItem) -> Option<Lane> {
-        [Lane::Left, Lane::Middle, Lane::Right].into_iter().find(|&l| self.lane(l).contains(&item))
-    }
-
-    fn remove(&mut self, item: TopBarItem) {
-        for l in [Lane::Left, Lane::Middle, Lane::Right] {
-            self.lane_mut(l).retain(|&i| i != item);
-        }
-    }
-}
-
-/// Settings → Appearance → Top bar: the controls the user took off the desktop top bar and,
-/// once the bar was customised, where each one is. Only what was taken out is kept in `hidden`,
-/// so everything shows by default, including controls added later. An id this version doesn't
-/// know is kept in `hidden`; in the layout it is ignored, and left out once this version
-/// arranges the bar again.
-///
-/// The layout (`left`, `middle`, `right`) is written only once the user arranges the bar; until
-/// then the bar keeps today's order. `hidden` stays in step with it, so a Lodestar from before
-/// the layout still leaves off what the user took off. (A control such a Lodestar puts back
-/// stays off an arranged bar: the layout doesn't have it.)
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Settings → Appearance → Top bar: the controls the user took off the desktop top bar. Only
+/// what was taken out is kept, so everything shows by default, including controls added later.
+/// An id this version doesn't know is kept and ignored.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TopBarChoice {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub hidden: Vec<String>,
-    /// The ids after ☰, left to right.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub left: Option<Vec<String>>,
-    /// The ids centred in the window.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub middle: Option<Vec<String>>,
-    /// The ids at the right edge, left to right.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub right: Option<Vec<String>>,
-    /// The More button (•••) for the controls off the bar. Off, they are in the bar's
-    /// right-click menu and ☰ → Top bar; the button still comes back while the bar is too short
-    /// for what it holds.
-    #[serde(skip_serializing_if = "is_true")]
-    pub more: bool,
-}
-
-fn is_true(b: &bool) -> bool {
-    *b
-}
-
-impl Default for TopBarChoice {
-    fn default() -> Self {
-        TopBarChoice { hidden: vec![], left: None, middle: None, right: None, more: true }
-    }
 }
 
 impl TopBarChoice {
     pub fn is_empty(&self) -> bool {
-        *self == TopBarChoice::default()
+        self.hidden.is_empty()
     }
 
-    /// Has the user arranged the bar (Customise top bar)? Else it keeps today's order.
-    pub fn customised(&self) -> bool {
-        self.left.is_some() || self.middle.is_some() || self.right.is_some()
-    }
-
-    /// What the bar shows where: the user's layout, or today's order without what was taken
-    /// off.
-    pub fn lanes(&self) -> Lanes {
-        let off = |i: &TopBarItem| self.hidden.iter().any(|x| x == i.key());
-        if !self.customised() {
-            let mut l = Lanes::today();
-            for lane in [Lane::Left, Lane::Middle, Lane::Right] {
-                l.lane_mut(lane).retain(|i| !off(i));
-            }
-            return l;
-        }
-        let mut seen = vec![];
-        let mut read = |ids: &Option<Vec<String>>| -> Vec<TopBarItem> {
-            ids.iter()
-                .flatten()
-                .filter_map(|k| TopBarItem::from_key(k))
-                .filter(|i| {
-                    let new = !seen.contains(i) && !off(i);
-                    seen.push(*i);
-                    new
-                })
-                .collect()
-        };
-        Lanes { left: read(&self.left), middle: read(&self.middle), right: read(&self.right) }
-    }
-
-    /// Does the top bar show `item` (on its bar, room allowing)? The same as finding it in
-    /// `lanes()`, without building them: it is asked many times a frame.
+    /// Does the top bar show `item`?
     pub fn shows(&self, item: TopBarItem) -> bool {
-        let key = item.key();
-        if self.hidden.iter().any(|x| x == key) {
-            return false;
-        }
-        !self.customised() || [&self.left, &self.middle, &self.right].into_iter().flatten().flatten().any(|k| k == key)
+        !self.hidden.iter().any(|x| x == item.key())
     }
 
-    /// Put `item` on the bar or take it off. Back on a customised bar, it goes to the part it is
-    /// in by default, where today's order puts it among what is there.
     pub fn set(&mut self, item: TopBarItem, shown: bool) {
-        if !self.customised() {
-            set_listed(&mut self.hidden, item.key(), !shown);
-            return;
-        }
-        let mut lanes = self.lanes();
-        lanes.remove(item);
-        if shown {
-            let home = item.default_lane();
-            let order = Lanes::today();
-            let rank = |i: &TopBarItem| order.lane(home).iter().position(|x| x == i);
-            let lane = lanes.lane_mut(home);
-            let at = lane.iter().take_while(|i| rank(i).is_some_and(|r| Some(r) < rank(&item))).count();
-            lane.insert(at, item);
-        }
-        self.set_lanes(&lanes);
-    }
-
-    /// Back to the standard bar: today's order, every control of this version on it and the More
-    /// button on. What a newer Lodestar took off stays off.
-    pub fn reset(&mut self) {
-        self.hidden.retain(|k| TopBarItem::from_key(k).is_none());
-        (self.left, self.middle, self.right) = (None, None, None);
-        self.more = true;
-    }
-
-    /// Keep `lanes` as the user's layout. What isn't in it is off the bar, and listed in
-    /// `hidden` too for a Lodestar from before the layout.
-    pub fn set_lanes(&mut self, lanes: &Lanes) {
-        let ids = |v: &Vec<TopBarItem>| Some(v.iter().map(|i| i.key().to_string()).collect());
-        self.left = ids(&lanes.left);
-        self.middle = ids(&lanes.middle);
-        self.right = ids(&lanes.right);
-        for i in TopBarItem::PLACED {
-            set_listed(&mut self.hidden, i.key(), lanes.find(i).is_none());
-        }
+        set_listed(&mut self.hidden, item.key(), !shown);
     }
 }
 
@@ -699,24 +507,6 @@ impl Default for DesktopConfig {
             windows: Default::default(),
             sidebar: SidebarChoice::default(),
             topbar: TopBarChoice::default(),
-            settings_open: Default::default(),
-        }
-    }
-}
-
-impl DesktopConfig {
-    /// Whether the Settings section `key` is open; `start` is how it starts.
-    pub fn section_open(&self, key: &str, start: bool) -> bool {
-        self.settings_open.get(key).copied().unwrap_or(start)
-    }
-
-    /// Open or close the Settings section `key` (`start`: how it starts). Back to how it starts
-    /// leaves no trace.
-    pub fn set_section_open(&mut self, key: &str, start: bool, open: bool) {
-        if open == start {
-            self.settings_open.remove(key);
-        } else {
-            self.settings_open.insert(key.to_string(), open);
         }
     }
 }

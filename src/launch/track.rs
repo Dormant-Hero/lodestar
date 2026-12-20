@@ -1,15 +1,14 @@
 //! Session tracking for launched games: one monitor thread that polls /proc only while
 //! something is tracked, plus one blocked waiter thread per spawned child (reaps it, costs nothing).
 
-use super::pause::{self, Frozen, PauseError};
-use super::{LaunchEvent, SteamStep};
+use super::LaunchEvent;
 use crate::model::GameId;
 pub use crate::procfs::{ProcInfo, boot_time, clock_ticks, read_procs, read_procs_in, started_ago};
 use crate::procfs::{env_entries, read_environ, read_stat};
 #[cfg(test)]
 pub(crate) use crate::procfs::{fake, parse_stat};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
@@ -52,26 +51,12 @@ pub enum Msg {
         announced: bool,
         /// The launched program is a helper that may give up ([`EXIT_GAVE_UP`]).
         helper: bool,
-        /// `Mode::Steam`: Steam's logs, from where they ended before the launch command ran
-        /// ([`steam_log_tail`]).
-        steam_logs: Option<super::steam::logs::Tail>,
     },
     /// Follow a game that was already running when Lodestar started (see [`find_running`]):
     /// there is no child to reap and no session id to match, only the processes found.
     Adopt(Adopt),
     Stop {
         id: GameId,
-    },
-    /// Pause game (`pause: true`, SIGSTOP to everything Stop would signal) or continue it
-    /// (SIGCONT). The answer comes on `reply`.
-    Pause {
-        id: GameId,
-        pause: bool,
-        reply: Sender<Result<(), PauseError>>,
-    },
-    /// Continue every paused game (Lodestar quits); `reply` once done.
-    ResumeAll {
-        reply: Sender<()>,
     },
     ChildExited {
         token: u64,
@@ -147,22 +132,8 @@ struct Entry {
     folder_seen: bool,
     /// Picked up already running (`Msg::Adopt`): no child of ours, only `known` processes.
     adopted: bool,
-    /// Paused now (Pause game): what was stopped.
-    paused: Option<Frozen>,
-    /// Time spent paused in earlier pauses (play time leaves it out).
-    paused_total: Duration,
     /// Our child is a launch helper that says when it gives up ([`EXIT_GAVE_UP`]).
     helper: bool,
-    /// `Mode::Steam` before the game started: what Steam was last seen doing for it.
-    step: Option<SteamStep>,
-    /// `Mode::Steam`: Steam's logs, followed from the launch on, and what they said so far.
-    steam_logs: Option<super::steam::logs::Tail>,
-    steam_said: super::steam::logs::Launch,
-    /// `Mode::Steam`: when Steam's current step began (its progress within it doesn't count).
-    step_since: Option<Instant>,
-    /// When Steam was last seen preparing the game (the wait for it counts from then); once the
-    /// game started, when Steam was last seen starting it again (its setup step, then shaders).
-    busy_at: Option<Instant>,
 }
 
 /// A second stop request at least this long after the SIGTERM escalates to SIGKILL (a quick
@@ -190,25 +161,15 @@ const ASK_ALL_AFTER: Duration = Duration::from_secs(3);
 /// directly: Stop ended the launcher while the game kept running).
 pub const TAG_VAR: &str = "LODESTAR_GAME_TAG";
 
-/// Some games restart themselves through Steam, and a launcher of theirs can hand over to the
-/// game through it. So a Steam game only counts as exited once no reaper for its AppId has been
-/// seen for this long. Found on a real launch: CHRONO TRIGGER's first reaper ended after ~14 s,
-/// the game itself started a few seconds later. (Steam's setup step for a game, its install
-/// scripts, also runs under the game's AppId; it is told apart by its command,
-/// [`is_setup_step`], and never counts as the game.)
+/// Steam can run short-lived steps under the game's own AppId before the real game starts
+/// (seat checkout, first-run setup, install scripts) and some games restart themselves through
+/// Steam. So a Steam game only counts as exited once no reaper for its AppId has been seen for
+/// this long. Found on a real launch: CHRONO TRIGGER's first reaper ended after ~14 s, the game
+/// itself started a few seconds later.
 #[cfg(not(test))]
 const STEAM_GRACE: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const STEAM_GRACE: Duration = Duration::from_secs(2);
-
-/// How long Steam's question for the player keeps a launch waiting (Steam logs nothing when the
-/// player dismisses it); then the usual wait for Steam applies.
-const STEAM_QUESTION_WAIT: Duration = Duration::from_secs(15 * 60);
-/// The same for Steam downloading what the game needs, or checking its files.
-const STEAM_DOWNLOAD_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
-
-/// How long the Starting line says Steam couldn't start the game before the launch ends.
-const STEAM_FAILED_SHOWN: Duration = Duration::from_secs(8);
 
 /// `Mode::Folder`: the game only counts as exited once nothing of it (session or folder) has
 /// been seen for this long, so a launcher that hands off to the game through some other process
@@ -222,18 +183,6 @@ impl Entry {
     /// Session/process-group id to match, unless it was reused.
     fn session(&self) -> Option<i32> {
         (!self.sid_reused).then_some(self.sid)
-    }
-
-    /// Time spent paused by `now` (earlier pauses and the one going on).
-    fn paused_for(&self, now: Instant) -> Duration {
-        pause::paused_for(self.paused_total, self.paused.as_ref(), now)
-    }
-
-    /// Seconds played in `ran`, the session's length up to `end` (when its last process went):
-    /// paused time left out, a pause going on counted only up to `end`, so a game that ended
-    /// while paused isn't short of the grace period after it.
-    fn played_secs(&self, ran: Duration, end: Instant) -> u64 {
-        ran.saturating_sub(self.paused_for(end)).as_secs_f64().round() as u64
     }
 }
 
@@ -267,14 +216,14 @@ impl Monitor {
                 // Nothing tracked: sleep until the next launch.
                 match rx.recv() {
                     Ok(m) => Some(m),
-                    Err(_) => return self.resume_all(),
+                    Err(_) => return,
                 }
             } else {
                 let wait = (last_scan + self.every).saturating_duration_since(Instant::now());
                 match rx.recv_timeout(wait) {
                     Ok(m) => Some(m),
                     Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => return self.resume_all(),
+                    Err(RecvTimeoutError::Disconnected) => return,
                 }
             };
             let mut scan_now = false;
@@ -291,7 +240,7 @@ impl Monitor {
     /// Returns true when a scan should happen right away.
     fn handle(&mut self, m: Msg) -> bool {
         match m {
-            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper, steam_logs } => {
+            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper } => {
                 let token = self.next_token;
                 self.next_token += 1;
                 let sid = child.id() as i32;
@@ -333,14 +282,7 @@ impl Monitor {
                     not_in_folder: HashSet::new(),
                     folder_seen: false,
                     adopted: false,
-                    paused: None,
-                    paused_total: Duration::ZERO,
                     helper,
-                    step: None,
-                    busy_at: None,
-                    steam_logs: steam_logs.filter(|_| matches!(mode, Mode::Steam { .. })),
-                    steam_said: Default::default(),
-                    step_since: None,
                 });
                 if announced && let Some(e) = self.entries.last_mut() {
                     e.started = Some(e.created);
@@ -356,23 +298,6 @@ impl Monitor {
                 self.next_token += 1;
                 self.entries.push(adopted_entry(token, a, Instant::now()));
                 true
-            }
-            Msg::Pause { id, pause, reply } => {
-                let answer = match self.entries.iter_mut().find(|e| e.id == id) {
-                    None => Err(PauseError::NotRunning),
-                    Some(e) if pause => pause_entry(e),
-                    Some(e) => {
-                        resume_entry(e);
-                        Ok(())
-                    }
-                };
-                let _ = reply.send(answer);
-                false
-            }
-            Msg::ResumeAll { reply } => {
-                self.resume_all();
-                let _ = reply.send(());
-                false
             }
             Msg::ChildExited { token, status } => {
                 let Some(e) = self.entries.iter_mut().find(|e| e.token == token) else {
@@ -396,8 +321,6 @@ impl Monitor {
                     self.emit(LaunchEvent::Exited { id, secs: 0 });
                     return false;
                 }
-                // A paused game is continued first: it can only quit (and save) running.
-                resume_entry(&mut self.entries[i]);
                 let procs = read_procs(matches!(self.entries[i].mode, Mode::Steam { .. }));
                 if matches!(self.entries[i].mode, Mode::Folder | Mode::GameFolder) {
                     let e = &mut self.entries[i];
@@ -427,13 +350,6 @@ impl Monitor {
         }
     }
 
-    /// Continue every paused game (Lodestar quits, or the monitor's channel closed).
-    fn resume_all(&mut self) {
-        for e in &mut self.entries {
-            resume_entry(e);
-        }
-    }
-
     fn emit(&self, ev: LaunchEvent) {
         let _ = self.ev_tx.send(ev);
         self.ctx.request_repaint();
@@ -453,11 +369,6 @@ impl Monitor {
                 Mode::Steam { appid } => update_steam(e, appid, &procs, &mut events, now, timeout),
                 Mode::Untracked => true,
             };
-            if done {
-                // Ended while paused (killed from outside, or its first process gone in
-                // `Process` tracking): nothing of it is left stopped.
-                resume_entry(e);
-            }
             if !done && e.stopping && !e.killed {
                 if e.term_sent.is_some_and(|t| t.elapsed() >= AUTO_KILL_AFTER) {
                     log::info!("game {} ignored the stop request; killing what is left", e.id);
@@ -505,13 +416,13 @@ fn update_session(e: &mut Entry, procs: &[ProcInfo], events: &mut Vec<LaunchEven
         // The child is gone from /proc listings only as a zombie; wait for its waiter thread.
         return false;
     };
-    finish_entry(e, status, e.created.elapsed(), Instant::now(), events);
+    finish_entry(e, status, e.created.elapsed(), events);
     true
 }
 
 /// The session is over: `Failed` first when the command failed right away, then `Exited`.
-fn finish_entry(e: &Entry, status: Option<ExitStatus>, ran: Duration, end: Instant, events: &mut Vec<LaunchEvent>) {
-    let secs = e.played_secs(ran, end);
+fn finish_entry(e: &Entry, status: Option<ExitStatus>, ran: Duration, events: &mut Vec<LaunchEvent>) {
+    let secs = ran.as_secs_f64().round() as u64;
     if let Some(st) = status
         && !st.success()
         && !e.stopping
@@ -539,7 +450,7 @@ fn update_process(e: &mut Entry, procs: &[ProcInfo], events: &mut Vec<LaunchEven
     let Some(status) = e.child_done else {
         return false;
     };
-    finish_entry(e, status, e.created.elapsed(), Instant::now(), events);
+    finish_entry(e, status, e.created.elapsed(), events);
     true
 }
 
@@ -593,7 +504,7 @@ fn update_folder(
             if e.helper && !e.stopping {
                 end_waiting_helper(e, libc::SIGTERM);
             }
-            finish_entry(e, status, gone.saturating_duration_since(t), gone, events);
+            finish_entry(e, status, gone.saturating_duration_since(t), events);
             true
         }
         None => {
@@ -732,90 +643,32 @@ fn update_steam(
         .filter(|p| !p.zombie && p.cmdline.as_ref().is_some_and(|c| is_reaper_for(c, &needle)))
         .map(|p| p.pid)
         .collect();
-    if e.started.is_none() && e.reapers.is_empty() {
-        // Not started yet: what Steam does for the game meanwhile (said when it changes), from
-        // its logs when it wrote about the game, else from its processes. The wait goes on while
-        // Steam does something: a new line about the game, its setup step or shaders running, an
-        // update, or a question waiting for the player.
-        let said = e.steam_logs.as_mut().map(|t| t.read(appid)).unwrap_or_default();
-        let heard = !said.is_empty();
-        for s in said {
-            e.steam_said.take(s);
-        }
-        let seen = steam_step(procs, appid);
-        let step = e.steam_said.shown().or(seen);
-        if step != e.step {
-            let same = matches!((e.step, step), (Some(a), Some(b)) if a.same_step(b));
-            if !same {
-                e.step_since = step.map(|_| now);
-            }
-            e.step = step;
-            events.push(LaunchEvent::Preparing { id: e.id, step });
-        }
-        // Steps that log nothing for a long while (a download, Steam's question) keep the wait
-        // going, up to a limit: Steam logs nothing when the player dismisses its question.
-        let longest = match step {
-            Some(SteamStep::Downloading | SteamStep::Verifying) => Some(STEAM_DOWNLOAD_WAIT),
-            Some(SteamStep::Asks(_)) => Some(STEAM_QUESTION_WAIT),
-            _ => None,
-        };
-        let working =
-            longest.zip(e.step_since).is_some_and(|(longest, since)| now.saturating_duration_since(since) < longest);
-        if heard || seen.is_some() || working {
-            e.busy_at = Some(now);
-        }
-    }
     match (e.reapers.is_empty(), e.started) {
         (false, None) => {
             e.started = Some(now);
             e.gone_since = None;
-            e.step = None;
-            e.busy_at = None;
             events.push(LaunchEvent::Started { id: e.id });
             false
         }
         (false, Some(_)) => {
             e.gone_since = None;
-            e.busy_at = None;
             false
         }
         (true, Some(t)) => {
-            // Steam starting the game again (a launcher of the game handing over through Steam):
-            // its setup step, then maybe its shaders, can outlast the grace period. Steam's own
-            // shader work for the game after it ended, without a setup step first, doesn't count;
-            // shaders count only while Steam was busy with the game within the grace period. The
-            // setup step is looked for on its own: shader work beside it doesn't hide it.
-            let setup = procs
-                .iter()
-                .filter(|p| !p.zombie)
-                .filter_map(|p| p.cmdline.as_deref())
-                .any(|c| setup_reaper_appid(c) == Some(appid));
-            let busy_lately = e.busy_at.is_some_and(|b| now.saturating_duration_since(b) < STEAM_GRACE);
-            if !e.stopping && (setup || (busy_lately && steam_step(procs, appid).is_some())) {
-                e.busy_at = Some(now);
-                e.gone_since = None;
-                return false;
-            }
             let gone = *e.gone_since.get_or_insert(now);
             // A stop the user asked for needs no grace period.
             if !e.stopping && now.duration_since(gone) < STEAM_GRACE {
                 return false;
             }
-            events.push(LaunchEvent::Exited { id: e.id, secs: e.played_secs(gone.saturating_duration_since(t), gone) });
+            events.push(LaunchEvent::Exited {
+                id: e.id,
+                secs: gone.saturating_duration_since(t).as_secs_f64().round() as u64,
+            });
             true
         }
         (true, None) => {
-            // Counted from when Steam last did something for the game: processing its shaders
-            // can take many minutes, waiting on the player in Steam's window.
-            let since = e.busy_at.map_or(e.created, |b| b.max(e.created));
-            // Steam gave up: said for a few seconds, then the launch ends.
-            let failed = e.steam_said.failed;
-            let limit = if failed.is_some() { STEAM_FAILED_SHOWN } else { timeout };
-            if now.saturating_duration_since(since) > limit {
-                match failed {
-                    Some(n) => log::info!("Steam couldn't start game {} (AppError_{n})", e.id),
-                    None => log::info!("game {} never showed up in Steam; no longer tracking it", e.id),
-                }
+            if now.duration_since(e.created) > timeout {
+                log::info!("game {} never showed up in Steam; no longer tracking it", e.id);
                 events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
                 true
             } else {
@@ -825,64 +678,15 @@ fn update_steam(
     }
 }
 
-/// Steam's reaper running the game: `…/reaper SteamLaunch AppId=<id> -- <game command…>`, also
-/// when it is itself started through a wrapper (`steam-launch-wrapper -- …/reaper SteamLaunch
-/// AppId=<id> -- …`). `AppId=` must belong to that `SteamLaunch` (before the next `--`), so a game
-/// whose own arguments happen to contain `SteamLaunch` or `AppId=…` isn't mistaken for a reaper.
-/// Not Steam's setup step for the game ([`is_setup_step`]).
+/// Steam's reaper: `…/reaper SteamLaunch AppId=<id> -- <game command…>`, also when it is itself
+/// started through a wrapper (`steam-launch-wrapper -- …/reaper SteamLaunch AppId=<id> -- …`).
+/// `AppId=` must belong to that `SteamLaunch` (before the next `--`), so a game whose own
+/// arguments happen to contain `SteamLaunch` or `AppId=…` isn't mistaken for a reaper.
 fn is_reaper_for(cmdline: &[String], needle: &str) -> bool {
-    launch_args(cmdline).is_some_and(|a| a.iter().any(|w| w == needle) && !is_setup_step(a))
-}
-
-/// What Steam does for `appid` before its game runs: its setup step ([`setup_reaper_appid`]) or
-/// processing its shaders ([`shader_appid`]).
-fn steam_step(procs: &[ProcInfo], appid: u32) -> Option<SteamStep> {
-    let live = || procs.iter().filter(|p| !p.zombie).filter_map(|p| p.cmdline.as_deref());
-    if live().any(|c| shader_appid(c) == Some(appid)) {
-        Some(SteamStep::Shaders(None))
-    } else if live().any(|c| setup_reaper_appid(c) == Some(appid)) {
-        Some(SteamStep::Setup)
-    } else {
-        None
-    }
-}
-
-/// The AppId whose shaders a `fossilize_replay` process works on: Steam runs it on the game's
-/// pipeline cache, `<library>/steamapps/shadercache/<appid>/fozpipelinesv6/….foz` (Steam's
-/// `shader_log.txt`: "Starting replay of FOZ databases for AppID 2679460 with
-/// …/ubuntu12_64/fossilize_replay in: /mnt/…/steamapps/shadercache/2679460/fozpipelinesv6/…").
-/// Shader work is Steam's own, never the game: only what the Starting line says.
-pub(crate) fn shader_appid(cmdline: &[String]) -> Option<u32> {
-    let prog = cmdline.first()?;
-    if prog.rsplit('/').next() != Some("fossilize_replay") {
-        return None;
-    }
-    cmdline[1..].iter().find_map(|a| {
-        let (_, rest) = a.split_once("/shadercache/")?;
-        let id = rest.split('/').next()?;
-        id.parse::<u32>().ok().filter(|&n| n != 0)
-    })
-}
-
-/// The words of a reaper's `SteamLaunch` (up to the game command's `--`).
-fn launch_args(cmdline: &[String]) -> Option<&[String]> {
-    let i = cmdline.iter().position(|a| a == "SteamLaunch")?;
-    let rest = &cmdline[i + 1..];
-    Some(&rest[..rest.iter().position(|w| w == "--").unwrap_or(rest.len())])
-}
-
-/// A reaper's `SteamLaunch` words name a setup step Steam runs under the game's AppId, not the
-/// game: the install scripts it runs before a launch (`SteamLaunch AppId=<id> Install=1 -- …`,
-/// Steam's "ProcessingInstallScript", which can take a minute on a cold start) and the uninstall
-/// ones. Steam's logs show only these two forms (`AppId=<id> --` for the game itself). Found
-/// launching Metaphor: ReFantazio on the real machine: the setup step was taken for the game,
-/// which then "ended" while Steam waited on its shaders, and the same step of another game
-/// Steam set up meanwhile was picked up as that game running.
-fn is_setup_step(launch_args: &[String]) -> bool {
-    launch_args.iter().any(|w| {
-        let v = w.strip_prefix("Install=").or_else(|| w.strip_prefix("Uninstall="));
-        v.is_some_and(|v| v != "0")
-    })
+    cmdline
+        .iter()
+        .enumerate()
+        .any(|(i, a)| a == "SteamLaunch" && cmdline[i + 1..].iter().take_while(|w| *w != "--").any(|w| w == needle))
 }
 
 /// Add processes started since the launch whose environment carries this launch's tag to
@@ -956,99 +760,6 @@ fn descendants<'a>(roots: &[i32], procs: &'a [ProcInfo]) -> Vec<&'a ProcInfo> {
         }
     }
     out
-}
-
-/// Pause game: SIGSTOP to what Stop would signal (`stop_targets`), looked at again until no
-/// new process of the game shows up (one may have started between reading /proc and the
-/// signal), at most a few rounds. A watchdog then makes sure the game is continued even if
-/// Lodestar dies (pause.rs).
-fn pause_entry(e: &mut Entry) -> Result<(), PauseError> {
-    if e.paused.is_some() {
-        return Ok(());
-    }
-    if e.stopping {
-        return Err(PauseError::Closing);
-    }
-    if e.started.is_none() || e.mode == Mode::Untracked {
-        return Err(PauseError::Starting);
-    }
-    let steam = matches!(e.mode, Mode::Steam { .. });
-    if steam && steam_starts_it_again(e, &read_procs(true)) {
-        return Err(PauseError::Starting);
-    }
-    let mut f = Frozen::new(Instant::now());
-    for _ in 0..4 {
-        let procs = read_procs(steam);
-        if matches!(e.mode, Mode::Folder | Mode::GameFolder) {
-            e.reapers = folder_procs(e, &procs, Path::new("/proc"));
-        }
-        let (groups, pids) = stop_targets(e, &procs, Myself::now());
-        let start: HashMap<i32, u64> = procs.iter().map(|p| (p.pid, p.start)).collect();
-        let new_groups: Vec<i32> = groups.into_iter().filter(|g| !f.groups.contains(g)).collect();
-        let new_pids: Vec<(i32, u64)> =
-            pids.into_iter().filter_map(|p| start.get(&p).map(|&s| (p, s))).filter(|k| !f.pids.contains(k)).collect();
-        if new_groups.is_empty() && new_pids.is_empty() {
-            break;
-        }
-        for &g in &new_groups {
-            pause::signal_group(g, libc::SIGSTOP);
-        }
-        for &(p, _) in &new_pids {
-            pause::signal_pid(p, libc::SIGSTOP);
-        }
-        f.groups.extend(new_groups);
-        f.pids.extend(new_pids);
-    }
-    if f.pids.is_empty() {
-        return Err(PauseError::NothingFound);
-    }
-    if !f.watch() {
-        // No pause without the watchdog: what was stopped continues, and no time was paused.
-        let total = e.paused_total;
-        e.paused = Some(f);
-        resume_entry(e);
-        e.paused_total = total;
-        log::warn!("not pausing game {}: the watchdog couldn't start", e.id);
-        return Err(PauseError::NoWatchdog);
-    }
-    log::info!(
-        "paused game {} (groups {:?}, pids {:?})",
-        e.id,
-        f.groups,
-        f.pids.iter().map(|k| k.0).collect::<Vec<_>>()
-    );
-    e.paused = Some(f);
-    Ok(())
-}
-
-/// Continue a paused game: the watchdog goes, then SIGCONT to what the pause stopped (a group
-/// only while one of the processes stopped in it is still there, a process only while it is
-/// the same one) and to whatever of the game runs now. Nothing when it isn't paused.
-fn resume_entry(e: &mut Entry) {
-    let Some(mut f) = e.paused.take() else { return };
-    f.end_watchdog();
-    // A game whose last process went while paused (killed from outside) is paused only until
-    // then, not through the grace period after it.
-    let end = e.gone_since.map_or_else(Instant::now, |g| g.max(f.at));
-    e.paused_total += end.saturating_duration_since(f.at);
-    let procs = read_procs(matches!(e.mode, Mode::Steam { .. }));
-    let alive: BTreeSet<(i32, u64)> = procs.iter().map(|p| (p.pid, p.start)).filter(|k| f.pids.contains(k)).collect();
-    for &g in &f.groups {
-        if procs.iter().any(|p| p.pgrp == g && alive.contains(&(p.pid, p.start))) {
-            pause::signal_group(g, libc::SIGCONT);
-        }
-    }
-    for &(p, _) in &alive {
-        pause::signal_pid(p, libc::SIGCONT);
-    }
-    let (groups, pids) = stop_targets(e, &procs, Myself::now());
-    for g in groups {
-        pause::signal_group(g, libc::SIGCONT);
-    }
-    for p in pids {
-        pause::signal_pid(p, libc::SIGCONT);
-    }
-    log::info!("resumed game {} after {} s paused", e.id, f.at.elapsed().as_secs());
 }
 
 /// SIGKILL to everything of the game, whole process groups included.
@@ -1274,14 +985,7 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         not_in_folder: HashSet::new(),
         folder_seen: false,
         adopted: true,
-        paused: None,
-        paused_total: Duration::ZERO,
         helper: false,
-        step: None,
-        busy_at: None,
-        steam_logs: None,
-        steam_said: Default::default(),
-        step_since: None,
     }
 }
 
@@ -1382,38 +1086,18 @@ fn library_id_of(data_dir: &Path) -> String {
 }
 
 /// The AppId of Steam's reaper command line (`… SteamLaunch AppId=<id> -- …`, as
-/// [`is_reaper_for`] matches it), its setup steps too ([`is_setup_step`]): what Steam runs for
-/// a game, a game or not (its windows are the game's, and something runs that the controller
-/// must not drive). For the game itself, [`game_reaper_appid`].
+/// [`is_reaper_for`] matches it).
 pub(crate) fn reaper_appid(cmdline: &[String]) -> Option<u32> {
-    launch_args(cmdline)?.iter().find_map(|w| w.strip_prefix("AppId=")?.parse::<u32>().ok()).filter(|&n| n != 0)
-}
-
-/// The AppId of a reaper that runs the game itself, not one of Steam's setup steps for it
-/// ([`is_setup_step`]): a game that runs (picked up, started, keeping Steam open).
-pub(crate) fn game_reaper_appid(cmdline: &[String]) -> Option<u32> {
-    reaper_appid(cmdline).filter(|_| launch_args(cmdline).is_some_and(|a| !is_setup_step(a)))
-}
-
-/// A Steam game seen running whose game Steam is starting (again): none of its reapers runs
-/// (a launcher of the game that handed over through Steam, the grace period after it went), or
-/// Steam's setup step for it runs beside the reaper (the launcher's, while Steam sets up the game
-/// it starts next). Pausing then would stop at most the launcher, and Steam would start the game
-/// itself unpaused: Pause game waits. Steam's shader work alone doesn't count: it can run beside
-/// the game.
-fn steam_starts_it_again(e: &Entry, procs: &[ProcInfo]) -> bool {
-    let Mode::Steam { appid } = e.mode else { return false };
-    e.reapers.is_empty()
-        || procs
+    cmdline.iter().enumerate().find_map(|(i, a)| {
+        if a != "SteamLaunch" {
+            return None;
+        }
+        cmdline[i + 1..]
             .iter()
-            .filter(|p| !p.zombie)
-            .filter_map(|p| p.cmdline.as_deref())
-            .any(|c| setup_reaper_appid(c) == Some(appid))
-}
-
-/// The AppId of a reaper that runs one of Steam's setup steps for a game ([`is_setup_step`]).
-pub(crate) fn setup_reaper_appid(cmdline: &[String]) -> Option<u32> {
-    reaper_appid(cmdline).filter(|_| launch_args(cmdline).is_some_and(is_setup_step))
+            .take_while(|w| *w != "--")
+            .find_map(|w| w.strip_prefix("AppId=")?.parse::<u32>().ok())
+            .filter(|&n| n != 0)
+    })
 }
 
 /// `TAG_VAR` in process `pid`'s environment (None: not set, or not readable: another user's).
@@ -1484,8 +1168,7 @@ pub fn find_running(procs: &[ProcInfo], proc_root: &Path, me: i32) -> Vec<Found>
         if p.zombie || p.pid == me {
             continue;
         }
-        // Steam's setup step for a game (it can run for a game nobody started) isn't that game.
-        if let Some(appid) = p.cmdline.as_deref().and_then(game_reaper_appid).filter(|_| !mine.contains(&p.pid)) {
+        if let Some(appid) = p.cmdline.as_deref().and_then(reaper_appid).filter(|_| !mine.contains(&p.pid)) {
             steam.entry(appid).or_default().push((p.pid, p.start));
         }
         if let Some(tag) = tag_of(proc_root, p.pid)
@@ -1789,12 +1472,6 @@ fn normalized(path: &str) -> String {
     }
     let joined = out.join("/");
     if absolute { format!("/{joined}") } else { joined }
-}
-
-/// Steam's logs from where they end now, to follow a launch through Steam (unit tests never read
-/// the user's real ones).
-pub(crate) fn steam_log_tail() -> super::steam::logs::Tail {
-    super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() })
 }
 
 /// Where Steam is installed here, as its processes show it: its usual folders as they are and as
@@ -2142,12 +1819,6 @@ mod tests {
         let garbage = format!("{TAG_VAR}=nonsense");
         fake::add(root, P::new(FAKE + 31, 901, &["/x"]).env(&[&garbage]));
         fake::add(root, P::new(FAKE + 32, 902, &["/g/run", "AppId=10", "SteamLaunch"]));
-        // Steam's setup step for another game it was asked to prepare (its install scripts, as
-        // logged on a real launch): not that game running.
-        let wrapper = "/s/steamrt64/steam-launch-wrapper";
-        let setup = ["/s/steamrt64/reaper", "SteamLaunch", "AppId=4259190", "Install=1", "--", "/s/common/x/run"];
-        fake::add(root, P::new(FAKE + 33, 903, &[&[wrapper, "--"][..], &setup[..]].concat()));
-        fake::add(root, P::new(FAKE + 34, 904, &setup));
         let procs = read_procs_in(root, true);
         let found = find_running(&procs, root, me);
         assert_eq!(found.len(), 4, "{found:#?}");
@@ -2373,63 +2044,6 @@ mod tests {
         assert_eq!(stop_targets(&e, &procs, my), (vec![], vec![FAKE + 20, FAKE + 21]));
     }
 
-    /// Pause game through Steam: nothing is paused while Steam gets the game ready (its setup
-    /// step, its shader processing), and once the game runs only Steam's reaper for it and what
-    /// that runs are, never the Steam client, its helpers or its shader work.
-    #[test]
-    fn pausing_a_steam_game_waits_for_the_game_and_leaves_steam_alone() {
-        let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
-        let t0 = Instant::now();
-        let to = Duration::from_secs(180);
-        let mut e = steam_entry(t0);
-        let cmd = |pid: i32, ppid: i32, words: &[&str]| {
-            let mut q = p(pid, ppid, FAKE + 30, FAKE + 30);
-            q.cmdline = Some(words.iter().map(|w| w.to_string()).collect());
-            q
-        };
-        let client = cmd(FAKE + 30, 1, &["/s/steam"]);
-        let helper = cmd(FAKE + 31, FAKE + 30, &["/s/steamwebhelper"]);
-        let shaders = cmd(
-            FAKE + 32,
-            FAKE + 30,
-            &["/s/ubuntu12_64/fossilize_replay", "/l/steamapps/shadercache/570/fozpipelinesv6/steam.foz"],
-        );
-        let setup =
-            cmd(FAKE + 33, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/setup"]);
-        let mut ev = vec![];
-        let preparing = vec![client.clone(), helper.clone(), shaders.clone(), setup];
-        assert!(!update_steam(&mut e, 570, &preparing, &mut ev, t0, to));
-        assert!(e.started.is_none() && e.reapers.is_empty());
-        assert_eq!(pause_entry(&mut e), Err(PauseError::Starting), "Steam's work isn't the game");
-        assert!(e.paused.is_none());
-        // The game runs: its reaper shares the Steam client's group, so no group is signalled.
-        let reaper = cmd(FAKE + 40, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/game"]);
-        let mut game = p(FAKE + 41, FAKE + 40, FAKE + 41, FAKE + 41);
-        game.cmdline = Some(vec!["/g/game".into()]);
-        let running = vec![client.clone(), helper.clone(), shaders.clone(), reaper.clone(), game.clone()];
-        assert!(!update_steam(&mut e, 570, &running, &mut ev, t0 + Duration::from_secs(5), to));
-        assert!(e.started.is_some());
-        assert_eq!(stop_targets(&e, &running, my), (vec![], vec![FAKE + 40, FAKE + 41]));
-        // Steam's shader work beside the running game doesn't hold a pause up.
-        assert!(!steam_starts_it_again(&e, &running));
-        // Steam setting the game up again beside the reaper (a launcher of the game handing over
-        // through Steam): the setup step is never a target, and Pause game waits.
-        let setup2 = cmd(FAKE + 50, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/s"]);
-        let both = vec![client.clone(), helper.clone(), reaper, game, setup2.clone()];
-        assert!(!update_steam(&mut e, 570, &both, &mut ev, t0 + Duration::from_secs(6), to));
-        assert_eq!(stop_targets(&e, &both, my), (vec![], vec![FAKE + 40, FAKE + 41]));
-        assert!(steam_starts_it_again(&e, &both));
-        // The reaper gone, Steam setting the game up again: seen running still, but nothing to
-        // pause, and the pause is refused before anything is signalled.
-        let again = vec![client, helper, setup2];
-        assert!(!update_steam(&mut e, 570, &again, &mut ev, t0 + Duration::from_secs(7), to));
-        assert!(e.started.is_some() && e.reapers.is_empty());
-        assert!(steam_starts_it_again(&e, &again));
-        assert_eq!(stop_targets(&e, &again, my), (vec![], vec![]));
-        assert_eq!(pause_entry(&mut e), Err(PauseError::Starting));
-        assert!(e.paused.is_none());
-    }
-
     #[test]
     fn stop_asks_the_game_first_and_what_runs_it_once_it_has_gone() {
         let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
@@ -2602,71 +2216,12 @@ mod tests {
         assert!(is_reaper_for(&game_args, "AppId=10"));
         let not_reaper = v(&["/g/run", "AppId=570", "SteamLaunch"]);
         assert!(!is_reaper_for(&not_reaper, "AppId=570"));
-        assert_eq!(reaper_appid(&wrapped), Some(570));
-        assert_eq!(game_reaper_appid(&wrapped), Some(570));
-        assert_eq!(reaper_appid(&not_reaper), None);
-        // Steam's setup step for the game (install scripts, uninstall): Steam runs it under the
-        // game's AppId, but it isn't the game.
-        let setup = v(&[
-            "/s/steamrt64/steam-launch-wrapper",
-            "--",
-            "/s/steamrt64/reaper",
-            "SteamLaunch",
-            "AppId=2679460",
-            "Install=1",
-            "--",
-            "/s/common/SteamLinuxRuntime_4/_v2-entry-point",
-            "--verb=run",
-        ]);
-        assert!(!is_reaper_for(&setup, "AppId=2679460"));
-        assert_eq!(reaper_appid(&setup), Some(2679460), "still what Steam runs for that game");
-        assert_eq!(game_reaper_appid(&setup), None);
-        assert_eq!(setup_reaper_appid(&setup), Some(2679460));
-        assert_eq!(setup_reaper_appid(&wrapped), None);
-        let uninstall = v(&["reaper", "SteamLaunch", "AppId=570", "Uninstall=1", "--", "/x/uninstall"]);
-        assert_eq!((game_reaper_appid(&uninstall), reaper_appid(&uninstall)), (None, Some(570)));
-        // Only the reaper's own words: a game given `Install=1` is still the game.
-        let game_args = v(&["reaper", "SteamLaunch", "AppId=570", "--", "/g/setup.sh", "Install=1"]);
-        assert!(is_reaper_for(&game_args, "AppId=570"));
-        assert_eq!(game_reaper_appid(&game_args), Some(570));
-        let zero = v(&["reaper", "SteamLaunch", "AppId=570", "Install=0", "--", "/g/run"]);
-        assert!(is_reaper_for(&zero, "AppId=570"));
     }
 
-    /// Resumed (or stopped) during the grace period after a paused game went: the pause counts
-    /// only up to when it went. (Steam mode with no reapers: nothing is signalled.)
     #[test]
-    fn a_pause_resumed_after_the_game_went_counts_up_to_its_end() {
-        let now = Instant::now();
-        let ago = |s| now.checked_sub(Duration::from_secs(s)).unwrap();
-        let mut e = adopted_entry(
-            1,
-            Adopt {
-                id: 9,
-                mode: Mode::Steam { appid: 570 },
-                tag: String::new(),
-                folder: None,
-                known: HashSet::new(),
-                since: 0,
-                age: Duration::from_secs(60),
-            },
-            now,
-        );
-        e.paused = Some(Frozen::new(ago(20)));
-        e.gone_since = Some(ago(12));
-        resume_entry(&mut e);
-        assert!(e.paused.is_none());
-        assert_eq!(e.paused_total.as_secs(), 8);
-        // Still there (no `gone_since`): counted to now.
-        e.paused = Some(Frozen::new(ago(5)));
-        e.gone_since = None;
-        resume_entry(&mut e);
-        assert_eq!(e.paused_total.as_secs(), 13);
-    }
-
-    /// A launch through Steam (game 9, AppId 570) made at `created`, nothing seen yet.
-    fn steam_entry(created: Instant) -> Entry {
-        Entry {
+    fn steam_state_machine() {
+        let t0 = Instant::now();
+        let mut e = Entry {
             token: 1,
             id: 9,
             mode: Mode::Steam { appid: 570 },
@@ -2674,7 +2229,7 @@ mod tests {
             child_start: None,
             sid_reused: false,
             child_done: None,
-            created,
+            created: t0,
             started: None,
             known: HashSet::new(),
             reapers: vec![],
@@ -2691,21 +2246,8 @@ mod tests {
             not_in_folder: HashSet::new(),
             folder_seen: false,
             adopted: false,
-            paused: None,
-            paused_total: Duration::ZERO,
             helper: false,
-            step: None,
-            busy_at: None,
-            steam_logs: None,
-            steam_said: Default::default(),
-            step_since: None,
-        }
-    }
-
-    #[test]
-    fn steam_state_machine() {
-        let t0 = Instant::now();
-        let mut e = steam_entry(t0);
+        };
         let mut reaper = p(50, 1, 50, 50);
         reaper.cmdline = Some(vec!["reaper".into(), "SteamLaunch".into(), "AppId=570".into()]);
         let mut ev = vec![];
@@ -2721,18 +2263,9 @@ mod tests {
         assert!(!update_steam(&mut e, 570, std::slice::from_ref(&reaper), &mut ev, t0 + Duration::from_secs(80), to));
         assert_eq!(ev.len(), 1);
         assert!(!update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(100), to));
-        // 25 s of it paused (Pause game): left out of the time played.
-        e.paused_total = Duration::from_secs(25);
         // Gone for the whole grace period: exited, timed to when it disappeared.
         assert!(update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(101) + STEAM_GRACE, to));
-        assert_eq!(ev[1], LaunchEvent::Exited { id: 9, secs: 65 });
-        e.paused_total = Duration::ZERO;
-        // Ended while paused (killed from outside): the pause counts up to when it went, not
-        // through the grace period after.
-        e.paused = Some(Frozen::new(t0 + Duration::from_secs(95)));
-        assert_eq!(e.played_secs(Duration::from_secs(90), t0 + Duration::from_secs(100)), 85);
-        assert_eq!(e.played_secs(Duration::from_secs(90), t0 + Duration::from_secs(150)), 35);
-        e.paused = None;
+        assert_eq!(ev[1], LaunchEvent::Exited { id: 9, secs: 90 });
         e.gone_since = None;
         // Never seen -> silent stop after the timeout.
         e.started = None;
@@ -2740,222 +2273,6 @@ mod tests {
         assert!(!update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(179), to));
         assert!(update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(181), to));
         assert_eq!(ev, vec![LaunchEvent::Exited { id: 9, secs: 0 }]);
-    }
-
-    /// Steam's setup step for the game (`SteamLaunch AppId=<id> Install=1`) runs before the
-    /// game, under its AppId, for up to a minute on a cold start; then Steam may wait on its
-    /// shaders. Neither is the game: it starts with the game's own reaper, and nothing "ends"
-    /// in between (found launching Metaphor: ReFantazio, which "exited after 56 s" before it had
-    /// started). Each step is said (the Starting line) and keeps the wait going.
-    #[test]
-    fn steams_setup_step_is_not_the_game() {
-        let t0 = Instant::now();
-        let mut e = steam_entry(t0);
-        let mut setup = p(50, 1, 50, 50);
-        setup.cmdline =
-            Some(["reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/run"].map(String::from).to_vec());
-        let mut game = p(60, 1, 60, 60);
-        game.cmdline = Some(["reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"].map(String::from).to_vec());
-        let mut ev = vec![];
-        let to = Duration::from_secs(180);
-        let at = |s: u64| t0 + Duration::from_secs(s);
-        let prep = |step| LaunchEvent::Preparing { id: 9, step };
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(5), to));
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(60), to));
-        assert!(e.started.is_none() && e.reapers.is_empty(), "{ev:?}");
-        assert_eq!(ev, vec![prep(Some(SteamStep::Setup))], "said once");
-        // The step ended, Steam processes the game's shaders (its own fossilize_replay; another
-        // game's shaders don't count): still waiting, nothing ended, and said so.
-        let foz = |pid, app: u32| {
-            let mut f = p(pid, 1, pid, pid);
-            let cache = format!("/mnt/lib/steamapps/shadercache/{app}/fozpipelinesv6/steam_pipeline_cache.foz");
-            f.cmdline = Some(vec![
-                "/home/u/.local/share/Steam/steamrt64/../ubuntu12_64/fossilize_replay".into(),
-                "--master-process".into(),
-                cache,
-            ]);
-            f
-        };
-        let other = [foz(70, 4259190)];
-        assert!(!update_steam(&mut e, 570, &other, &mut ev, at(61), to));
-        assert_eq!(ev[1..], [prep(None)]);
-        let shaders = [foz(71, 570), foz(72, 4259190)];
-        assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(62), to));
-        assert_eq!(ev[2..], [prep(Some(SteamStep::Shaders(None)))]);
-        // Shaders for minutes (Steam's window waits on the player): no timeout meanwhile, and
-        // the wait counts from the last time Steam was seen at it.
-        assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(400), to));
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(401), to));
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(570), to));
-        assert_eq!(ev[3..], [prep(None)]);
-        // The game's own reaper: started now.
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(575), to));
-        assert_eq!(ev[4..], [LaunchEvent::Started { id: 9 }]);
-        assert_eq!(e.reapers, vec![60]);
-        assert_eq!(e.step, None);
-        // Never started, Steam idle long enough after its last step: given up.
-        let mut e = steam_entry(t0);
-        let mut ev = vec![];
-        assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(100), to));
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(279), to));
-        assert!(update_steam(&mut e, 570, &[], &mut ev, at(281), to));
-        assert_eq!(ev.last(), Some(&LaunchEvent::Exited { id: 9, secs: 0 }));
-        assert!(shader_appid(&["fossilize_replay".to_string(), "/x/shadercache/abc/y.foz".into()]).is_none());
-        assert!(shader_appid(&["/bin/cp".to_string(), "/x/shadercache/570/y.foz".into()]).is_none());
-    }
-
-    /// With Steam's logs: each step as Steam writes it, its shader progress, a question that
-    /// keeps the wait going however long, and Steam giving up ending the launch soon after.
-    #[test]
-    fn steams_logs_say_each_step_as_it_happens() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("Steam");
-        std::fs::create_dir_all(root.join("logs")).unwrap();
-        let console = root.join("logs/console_log.txt");
-        let shader = root.join("logs/shader_log.txt");
-        std::fs::write(&console, "[old] GameAction [AppID 570, ActionID 1] : LaunchApp changed task to Completed\n")
-            .unwrap();
-        std::fs::write(&shader, "").unwrap();
-        let log = |path: &std::path::Path, text: &str| {
-            let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
-            writeln!(f, "[2026-12-19 21:02:18] {text}").unwrap();
-        };
-        let ga = |rest: &str| format!("GameAction [AppID 570, ActionID 1] : LaunchApp {rest}");
-        let t0 = Instant::now();
-        let at = |s: u64| t0 + Duration::from_secs(s);
-        let to = Duration::from_secs(180);
-        let prep = |step| LaunchEvent::Preparing { id: 9, step };
-        let mut e = steam_entry(t0);
-        e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
-        let mut ev = vec![];
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1), to));
-        assert!(ev.is_empty(), "the line from before the launch isn't read: {ev:?}");
-        log(&console, &ga("changed task to CheckShaderDepotManifest with \"\""));
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(2), to));
-        log(&console, &ga("changed task to ProcessingShaderCache with \"\""));
-        log(&console, &ga("waiting for user response to ProcessingShaderCache \"\""));
-        log(&shader, "Still replaying 570 (15%, 9641/31843).");
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(3), to));
-        assert_eq!(ev, vec![prep(Some(SteamStep::Setup)), prep(Some(SteamStep::Shaders(Some(15))))]);
-        // Silence for longer than the wait: given up as before.
-        let mut quiet = steam_entry(t0);
-        quiet.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
-        let mut qev = vec![];
-        assert!(update_steam(&mut quiet, 570, &[], &mut qev, at(181), to));
-        // A question in Steam's window: the wait goes on however long the player takes.
-        log(&console, &ga("waiting for user response to ShowEula \"\""));
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(4), to));
-        assert_eq!(ev[2..], [prep(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)))]);
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(800), to));
-        log(&console, &ga("continues with user response \"0\""));
-        log(&console, &ga("failed with AppError_18 with \"\""));
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(801), to));
-        assert_eq!(ev[3..], [prep(Some(SteamStep::Failed(18)))]);
-        // Steam gave up: said for a few seconds, then the launch ends.
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(801) + STEAM_FAILED_SHOWN, to));
-        assert!(update_steam(&mut e, 570, &[], &mut ev, at(802) + STEAM_FAILED_SHOWN, to));
-        assert_eq!(ev.last(), Some(&LaunchEvent::Exited { id: 9, secs: 0 }));
-    }
-
-    /// Steam's question the player dismissed (Steam logs nothing more) keeps the launch waiting
-    /// for a long while, not for ever; so does a download.
-    #[test]
-    fn a_dismissed_steam_question_ends_the_wait_in_the_end() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("Steam");
-        std::fs::create_dir_all(root.join("logs")).unwrap();
-        let console = root.join("logs/console_log.txt");
-        std::fs::write(&console, "").unwrap();
-        let t0 = Instant::now();
-        let to = Duration::from_secs(180);
-        for (line, longest) in [
-            ("waiting for user response to SynchronizingCloud \"syncfailed\"", STEAM_QUESTION_WAIT),
-            ("changed task to DownloadingDepots with \"\"", STEAM_DOWNLOAD_WAIT),
-        ] {
-            let mut e = steam_entry(t0);
-            e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
-            let mut f = std::fs::OpenOptions::new().append(true).open(&console).unwrap();
-            writeln!(f, "[t] GameAction [AppID 570, ActionID 1] : LaunchApp {line}").unwrap();
-            let mut ev = vec![];
-            let mut now = t0;
-            // Looked at every second, as the monitor does.
-            let ended = loop {
-                now += Duration::from_secs(1);
-                if update_steam(&mut e, 570, &[], &mut ev, now, to) {
-                    break now - t0;
-                }
-                assert!(now - t0 < longest + to + Duration::from_secs(5), "{line}: never ends");
-            };
-            assert!(ended > longest, "{line}: waits while Steam may still be busy ({ended:?})");
-        }
-    }
-
-    /// A started game that Steam starts again (its launcher hands over through Steam) isn't
-    /// over while Steam runs its setup step and then its shaders, however long; Steam's shader
-    /// work after the game ended, with no setup step first, doesn't keep it running.
-    #[test]
-    fn a_restart_through_steams_setup_step_is_still_the_game() {
-        let t0 = Instant::now();
-        let mut e = steam_entry(t0);
-        let mut game = p(60, 1, 60, 60);
-        game.cmdline = Some(["reaper", "SteamLaunch", "AppId=570", "--", "/g/dota"].map(String::from).to_vec());
-        let mut setup = p(70, 1, 70, 70);
-        setup.cmdline =
-            Some(["reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/run"].map(String::from).to_vec());
-        let mut foz = p(80, 1, 80, 80);
-        foz.cmdline = Some(vec![
-            "/s/ubuntu12_64/fossilize_replay".into(),
-            "/l/steamapps/shadercache/570/fozpipelinesv6/steam_pipeline_cache.foz".into(),
-        ]);
-        let mut ev = vec![];
-        let to = Duration::from_secs(180);
-        let at = |s: u64| t0 + Duration::from_secs(s);
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(1), to));
-        // Setup for a minute, then shaders for a minute: still running.
-        for s in 2..62 {
-            assert!(!update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(s), to), "{ev:?}");
-        }
-        for s in 62..122 {
-            assert!(!update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(s), to), "{ev:?}");
-        }
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(123), to));
-        assert_eq!(ev, vec![LaunchEvent::Started { id: 9 }]);
-        // The game ends, Steam processes its shaders afterwards: over after the grace period,
-        // timed to when the game went.
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(200), to));
-        let mut done = false;
-        for s in 201..(202 + STEAM_GRACE.as_secs()) {
-            done |= update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(s), to);
-            if done {
-                break;
-            }
-        }
-        assert!(done);
-        assert_eq!(ev[1..], [LaunchEvent::Exited { id: 9, secs: 199 }]);
-        // Stopped by the player: no wait for Steam's setup step.
-        let mut e = steam_entry(t0);
-        let mut ev = vec![];
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(1), to));
-        e.stopping = true;
-        assert!(update_steam(&mut e, 570, std::slice::from_ref(&setup), &mut ev, at(2), to));
-        // The setup step with shader work beside it (Steam lists shaders first): still running.
-        let mut e = steam_entry(t0);
-        let mut ev = vec![];
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&game), &mut ev, at(1), to));
-        let both = [setup.clone(), foz.clone()];
-        for s in 2..62 {
-            assert!(!update_steam(&mut e, 570, &both, &mut ev, at(s), to), "ended at {s}: {ev:?}");
-        }
-        // A setup step, then the game doesn't come back: shader work seen once Steam has been
-        // idle for the grace period doesn't keep the run going (the run ends when the grace
-        // period counted from the setup step's end is over).
-        let g = STEAM_GRACE.as_secs();
-        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(62), to));
-        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(61 + g), to));
-        assert!(update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(62 + g), to), "{ev:?}");
-        assert_eq!(ev[1..], [LaunchEvent::Exited { id: 9, secs: 61 }]);
     }
 
     #[test]
@@ -3024,14 +2341,7 @@ mod tests {
             not_in_folder: HashSet::new(),
             folder_seen: false,
             adopted: false,
-            paused: None,
-            paused_total: Duration::ZERO,
             helper: true,
-            step: None,
-            busy_at: None,
-            steam_logs: None,
-            steam_said: Default::default(),
-            step_since: None,
         }
     }
 

@@ -513,10 +513,6 @@ pub struct Config {
     pub tray_icon: bool,
     /// "Lodestar is in the system tray" was shown once already.
     pub tray_hint_shown: bool,
-    /// The app icon (Settings → Appearance → App icon): a built-in icon's id (`icon::BUILTINS`),
-    /// "custom" for the user's own image (kept in the data folder), empty for the default.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub app_icon: String,
     /// Set a game's completion status to Playing when it is launched and was unset / not played /
     /// plan to play (Playnite does the same).
     pub auto_playing: bool,
@@ -553,9 +549,6 @@ pub struct Config {
     pub romm: RommConfig,
     /// Achievements on game pages (Settings → Achievements).
     pub achievements: AchievementsConfig,
-    /// The gamer card (Settings → Achievements → Gamer card).
-    #[serde(skip_serializing_if = "crate::achievements::card::CardConfig::is_default")]
-    pub gamer_card: crate::achievements::card::CardConfig,
     /// Save backups (Settings → Save backups; off until switched on).
     #[serde(skip_serializing_if = "crate::saves::SavesConfig::is_default")]
     pub save_backups: crate::saves::SavesConfig,
@@ -897,8 +890,7 @@ pub struct LaunchersConfig {
     /// Close store clients Lodestar itself started for a game when that game exits (never one
     /// that was already open).
     pub close_launchers_after: bool,
-    /// Minimise the Steam client's windows while a Steam game starts (unless Steam asks the
-    /// player something) and while it runs.
+    /// Minimise the Steam client's windows while a Steam game runs.
     pub hide_steam: bool,
     /// Close Steam when its game ends, only a Steam Lodestar started (cold start, `steam -silent`)
     /// and only once it is idle (cloud sync done), through `steam -shutdown`. Off by default:
@@ -970,7 +962,6 @@ impl Default for Config {
             close_while_playing: None,
             tray_icon: true,
             tray_hint_shown: false,
-            app_icon: String::new(),
             auto_playing: true,
             scripts: Default::default(),
             scan: ScanConfig::default(),
@@ -987,7 +978,6 @@ impl Default for Config {
             emulation: EmulationConfig::default(),
             romm: RommConfig::default(),
             achievements: AchievementsConfig::default(),
-            gamer_card: Default::default(),
             save_backups: Default::default(),
             check_updates: true,
             skipped_update: None,
@@ -1334,22 +1324,6 @@ mod tests {
         assert!(text.contains("video_sound = true") && text.contains("video_volume = 40"));
     }
 
-    /// Pause game is off for everyone, new and existing settings alike, and not written until
-    /// turned on.
-    #[test]
-    fn pause_game_is_off_and_unwritten_until_turned_on() {
-        let c = Config::default();
-        assert!(!c.controller.pause_game);
-        assert!(!toml::to_string_pretty(&c).unwrap().contains("pause_game"));
-        let (old, problems) = Config::parse_lenient("[controller]\nguide_opens_lodestar = true\n");
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(!old.controller.pause_game);
-        let (on, problems) = Config::parse_lenient("[controller]\npause_game = true\n");
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(on.controller.pause_game);
-        assert!(toml::to_string_pretty(&on).unwrap().contains("pause_game = true"));
-    }
-
     /// "Your choices for <theme>": kept by the theme's identity, nothing written for a theme
     /// left at its own, and a choice a later Lodestar writes loads as the theme's own.
     #[test]
@@ -1483,116 +1457,6 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         assert!(!f.desktop.topbar.shows(TopBarItem::Sort) && f.desktop.topbar.shows(TopBarItem::Reverse));
         assert_eq!(f.desktop.topbar.hidden, ["sort", "badges"]);
-    }
-
-    /// Settings sections opened or closed by hand survive a save and a load; back to how they
-    /// start, nothing is written; a file from before reads as every section as it starts.
-    #[test]
-    fn settings_sections_round_trip() {
-        let mut c = Config::default();
-        assert!(!toml::to_string_pretty(&c).unwrap().contains("settings_open"));
-        c.desktop.set_section_open("controller.screen", false, true);
-        c.desktop.set_section_open("general.startup", true, false);
-        let text = toml::to_string_pretty(&c).unwrap();
-        let (back, problems) = Config::parse_lenient(&text);
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(back.desktop.section_open("controller.screen", false));
-        assert!(!back.desktop.section_open("general.startup", true));
-        assert!(back.desktop.section_open("general.updates", true), "untouched: as it starts");
-        let mut c = back;
-        c.desktop.set_section_open("controller.screen", false, false);
-        c.desktop.set_section_open("general.startup", true, true);
-        assert!(!toml::to_string_pretty(&c).unwrap().contains("settings_open"));
-        let (old, problems) = Config::parse_lenient("[desktop]\nview = \"list\"\n");
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(old.desktop.settings_open.is_empty());
-    }
-
-    /// Until the bar is arranged it keeps today's order, without what was taken off; the
-    /// gamer card's level has its place after the view buttons.
-    #[test]
-    fn desktop_topbar_keeps_todays_order_until_arranged() {
-        use crate::config::{Lanes, TopBarItem as I};
-        let mut t = TopBarChoice::default();
-        assert!(!t.customised());
-        let today = Lanes::today();
-        assert_eq!(today.left, [I::Name, I::Views, I::Card, I::CoverSize]);
-        assert!(today.middle.is_empty());
-        assert_eq!(today.right, [I::Search, I::Show, I::Random, I::Group, I::Sort, I::Reverse, I::Sidebar, I::Details]);
-        assert_eq!(t.lanes(), today);
-        t.set(I::Random, false);
-        assert!(!t.customised(), "taking a control off doesn't arrange the bar");
-        assert!(!t.lanes().right.contains(&I::Random));
-        assert_eq!(t.hidden, ["random"]);
-    }
-
-    /// An arranged bar survives a save and a load; what isn't on it is listed as hidden too, so
-    /// a Lodestar from before the layout leaves it off as well; the More switch is written only
-    /// when off.
-    #[test]
-    fn desktop_topbar_layout_round_trip() {
-        use crate::config::{Lanes, TopBarItem as I};
-        let mut c = Config::default();
-        let lanes = Lanes { left: vec![I::Sidebar], middle: vec![I::Search], right: vec![I::Details] };
-        c.desktop.topbar.set_lanes(&lanes);
-        c.desktop.topbar.more = false;
-        let text = toml::to_string_pretty(&c).unwrap();
-        assert!(text.contains("more = false"), "{text}");
-        let (back, problems) = Config::parse_lenient(&text);
-        assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(back.desktop.topbar, c.desktop.topbar);
-        assert_eq!(back.desktop.topbar.lanes(), lanes);
-        let off: Vec<&str> = back.desktop.topbar.hidden.iter().map(String::as_str).collect();
-        assert_eq!(off, ["name", "views", "card", "cover_size", "show", "random", "group", "sort", "reverse"]);
-        assert!(TopBarItem::ALL.iter().all(|&i| back.desktop.topbar.shows(i) == !off.contains(&i.key())));
-        // What a Lodestar from before the layout reads: `hidden` alone, the rest unknown to it.
-        #[derive(serde::Deserialize)]
-        struct OldBar {
-            #[serde(default)]
-            hidden: Vec<String>,
-        }
-        #[derive(serde::Deserialize)]
-        struct OldDesktop {
-            topbar: OldBar,
-        }
-        #[derive(serde::Deserialize)]
-        struct Old {
-            desktop: OldDesktop,
-        }
-        let old: Old = toml::from_str(&text).unwrap();
-        assert_eq!(old.desktop.topbar.hidden, back.desktop.topbar.hidden);
-    }
-
-    /// Reset brings the standard bar back: no layout, everything on it, More on; a newer
-    /// Lodestar's choices stay.
-    #[test]
-    fn desktop_topbar_reset() {
-        use crate::config::{Lanes, TopBarItem as I};
-        let mut t = TopBarChoice { hidden: vec!["badges".into()], ..Default::default() };
-        t.set_lanes(&Lanes { left: vec![I::Views], middle: vec![I::Search], right: vec![I::Sort] });
-        t.more = false;
-        t.reset();
-        assert!(!t.customised() && t.more);
-        assert_eq!(t.hidden, ["badges"]);
-        assert_eq!(t.lanes(), Lanes::today());
-    }
-
-    /// On an arranged bar a control put back goes to its own part, where today's order puts it;
-    /// an id this version doesn't know, or one listed twice, is left out of the layout.
-    #[test]
-    fn desktop_topbar_put_back_goes_home() {
-        use crate::config::{Lanes, TopBarItem as I};
-        let mut t = TopBarChoice::default();
-        t.set_lanes(&Lanes { left: vec![I::Views], middle: vec![I::Search], right: vec![I::Sort, I::Details] });
-        t.set(I::Reverse, true);
-        assert_eq!(t.lanes().right, [I::Sort, I::Reverse, I::Details]);
-        t.set(I::Name, true);
-        assert_eq!(t.lanes().left, [I::Name, I::Views]);
-        t.set(I::Search, false);
-        assert!(t.lanes().middle.is_empty());
-        assert!(t.hidden.contains(&"search".to_string()));
-        t.right = Some(vec!["sort".into(), "badges".into(), "sort".into()]);
-        assert_eq!(t.lanes().right, [I::Sort]);
     }
 
     /// Hiding twice keeps one id; showing again leaves no trace.
@@ -2034,26 +1898,6 @@ gs_sharpness = 5
         assert_eq!(Config::parse_lenient(&s).0.when_closing, Some(WhenClosing::MinimiseWhilePlaying));
         let s = toml::to_string_pretty(&Config::default()).unwrap();
         assert!(!s.contains("when_closing") && s.contains("tray_icon = true"), "{s}");
-    }
-
-    /// The app icon: unset (the default) is left out of config.toml; a choice is kept; a key a
-    /// Lodestar doesn't know is passed over, as an older one passes over this one.
-    #[test]
-    fn app_icon_default_and_round_trip() {
-        let d = Config::default();
-        assert_eq!(d.app_icon, "");
-        let s = toml::to_string_pretty(&d).unwrap();
-        assert!(!s.contains("app_icon"), "{s}");
-        let (c, p) = Config::parse_lenient("ui_scale = 1.25\n");
-        assert_eq!((c.app_icon.as_str(), p.len()), ("", 0), "configs from before it");
-        for id in ["star-chart", "custom"] {
-            let s = toml::to_string_pretty(&Config { app_icon: id.into(), ..Config::default() }).unwrap();
-            assert!(s.contains(&format!("app_icon = \"{id}\"")), "{s}");
-            let (back, p) = Config::parse_lenient(&s);
-            assert_eq!((back.app_icon.as_str(), p.len()), (id, 0));
-        }
-        let (c, p) = Config::parse_lenient("app_icon = \"star-chart\"\nsome_later_setting = 3\n");
-        assert_eq!((c.app_icon.as_str(), p.len()), ("star-chart", 0));
     }
 
     #[test]

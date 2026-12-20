@@ -80,30 +80,6 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.18.24" date="2026-12-25" type="stable">
-      <description>
-        <p>Save backups, now marked Experimental, find where a game saves now, also on a new computer and between a
-          normal launcher and its Flatpak, and ask instead of guessing when it isn't clear. Saves of Linux games in
-          Flatpak launchers and of RetroArch games are backed up, and backups can be made when saves change. New: arrange
-          the top bar the way you like, and settings pages that are easier to read.</p>
-      </description>
-    </release>
-    <release version="0.18.23" date="2026-12-22" type="stable">
-      <description>
-        <p>Restoring saves follows a game to where it saves now, for example after it moved to another Wine prefix, and
-          the limits on save backups never remove the last backup from an earlier save folder. New: Lodestar's
-          Aurora icon, a button that adds the AppImage to your app menu, previews of the gamer card's looks and
-          icons, and Pause game (off until you turn it on).</p>
-      </description>
-    </release>
-    <release version="0.18.22" date="2026-12-21" type="stable">
-      <description>
-        <p>A Save backups page shows every backup and what it holds, and restores saves in one step; you can choose
-          when saves are backed up and how long backups are kept. Lodestar shows what Steam is doing while it gets a
-          game ready, and Resume always goes back to the game. New: a gamer card with a level from your
-          achievements, and a choice of icons for Lodestar.</p>
-      </description>
-    </release>
     <release version="0.18.21" date="2026-12-20" type="stable">
       <description>
         <p>Save backups now find many more saves (Lutris, Wine and Bottles prefixes, Steam's cloud folders,

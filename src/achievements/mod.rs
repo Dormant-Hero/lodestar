@@ -11,7 +11,6 @@
 //! never the emulators' login (`dorequest.php`), and send a descriptive User-Agent. Lodestar never
 //! asks for the RetroAchievements password and never reads or writes emulators' login tokens.
 
-pub mod card;
 pub mod ra;
 pub mod steam;
 pub mod summary;
@@ -177,37 +176,6 @@ pub struct Hub {
     cache_dir: PathBuf,
     ra_check: Option<(Receiver<RaCheck>, Option<RaCheck>)>,
     lib: Library,
-    /// The gamer card's records, once the card was opened (None: it never was).
-    card: Option<CardLib>,
-    /// The generation a card started after a stop goes on from.
-    card_generation_floor: u64,
-}
-
-/// A level reached this soon after a game exits is announced.
-const CARD_LEVEL_UP_AFTER_PLAY: Duration = Duration::from_secs(30 * 60);
-
-/// The gamer card's side of the hub (`card.rs`): the records, the card's background pass.
-#[derive(Default)]
-struct CardLib {
-    saved: card::Saved,
-    /// Bumped whenever the records (or the level seen) change.
-    generation: u64,
-    worker: Option<(Sender<card::collect::Cmd>, Receiver<card::collect::Out>)>,
-    /// Screenshot runs: made-up records, no pass.
-    fake: bool,
-    /// `card.json` was read (before that nothing is saved: it would lose the records).
-    loaded: bool,
-    /// The last pass ended with nothing left to ask: the level is the real one (while records
-    /// still come in it may climb, which isn't a level-up).
-    settled: bool,
-    /// When a game last exited (a level reached soon after is a level-up; one reached as
-    /// records were filled in otherwise isn't).
-    played_at: Option<Instant>,
-    /// Library generation, snapshot and settings last sent to the pass.
-    sent_generation: Option<u64>,
-    sent_fingerprint: Option<u64>,
-    sent_config: Option<AchievementsConfig>,
-    save_at: Option<Instant>,
 }
 
 /// The library's counts (`summary`): what is known, what may be shown, the pass in the background.
@@ -236,29 +204,6 @@ struct Library {
     /// Unsaved changes are written then.
     save_at: Option<Instant>,
     loaded: bool,
-}
-
-impl CardLib {
-    /// A game's record came in.
-    fn put(&mut self, id: GameId, r: card::Record) {
-        if self
-            .saved
-            .games
-            .get(&id)
-            .is_some_and(|old| old.rarity == r.rarity && old.unlocked == r.unlocked && old.shown == r.shown)
-        {
-            return;
-        }
-        self.saved.games.insert(id, r);
-        self.changed();
-    }
-
-    fn changed(&mut self) {
-        self.generation += 1;
-        if !self.fake {
-            self.save_at.get_or_insert_with(|| Instant::now() + SAVE_AFTER);
-        }
-    }
 }
 
 /// The next job: the newest one, with every older job for the same game folded into it (only the
@@ -341,8 +286,6 @@ impl Hub {
             cache_dir,
             ra_check: None,
             lib: Library::default(),
-            card: None,
-            card_generation_floor: 0,
         }
     }
 
@@ -441,12 +384,6 @@ impl Hub {
                     if let Some(s) = summary::Summary::of(p) {
                         self.set_summary(id, Some(s));
                     }
-                    if let Some(c) = self.card.as_mut()
-                        && !c.fake
-                        && let Some(r) = card::Record::of(p, crate::model::now_unix())
-                    {
-                        c.put(id, r);
-                    }
                 }
                 State::None if self.lib.all.contains_key(&id) => self.set_summary(id, None),
                 _ => {}
@@ -522,12 +459,6 @@ impl Hub {
         if let Some((tx, _)) = &self.lib.worker {
             let _ = tx.send(cmd);
         }
-        if let Some(c) = self.card.as_mut()
-            && let Some((tx, _)) = &c.worker
-        {
-            let _ = tx.send(card::collect::Cmd::Refresh);
-            c.played_at = Some(Instant::now());
-        }
     }
 
     /// Once a frame: keep the library's counts in step with the library and the settings.
@@ -538,8 +469,13 @@ impl Hub {
             lib.loaded = true;
             lib.worker = summary::spawn(&self.ctx, self.cache_dir.clone(), self.net.clone());
         }
-        // Another RetroAchievements account: its counts aren't this one's. Before the answers are
-        // taken: at the first sync the saved counts may be among them already.
+        // Answers of the pass.
+        let outs: Vec<summary::Out> = lib.worker.as_ref().map(|(_, rx)| rx.try_iter().collect()).unwrap_or_default();
+        for o in outs {
+            self.take_library(o, config);
+        }
+        let lib = &mut self.lib;
+        // Another RetroAchievements account: its counts aren't this one's.
         let user = summary::ra_user_key(config);
         if user != lib.ra_user {
             let before = lib.all.len();
@@ -548,12 +484,6 @@ impl Hub {
             lib.ra_user = user;
             lib.save_at.get_or_insert_with(|| Instant::now() + SAVE_AFTER);
         }
-        // Answers of the pass.
-        let outs: Vec<summary::Out> = lib.worker.as_ref().map(|(_, rx)| rx.try_iter().collect()).unwrap_or_default();
-        for o in outs {
-            self.take_library(o, config);
-        }
-        let lib = &mut self.lib;
         if let Some((tx, _)) = &lib.worker {
             if lib.sent_config.as_ref() != Some(config) {
                 lib.sent_config = Some(config.clone());
@@ -585,7 +515,6 @@ impl Hub {
                 self.refresh(&g, config);
             }
         }
-        self.sync_card(games, generation, config);
         let lib = &mut self.lib;
         let switches = (config.show, config.library_counts, config.steam, config.retroachievements);
         if lib.dirty || lib.shown_for != Some(switches) {
@@ -596,166 +525,6 @@ impl Hub {
                 lib.shown = Arc::new(shown);
                 lib.generation += 1;
             }
-        }
-    }
-
-    // ------------------------------------------------------------------ gamer card
-
-    /// Start the gamer card (it was opened): load its records and start its background pass.
-    /// Nothing about the card runs before this.
-    pub fn card_start(&mut self) {
-        if self.card.is_some() {
-            return;
-        }
-        let worker = card::collect::spawn(&self.ctx, self.cache_dir.clone(), self.net.clone());
-        // Generations go on from a card stopped before, so a card worked out then isn't taken
-        // for this one's.
-        self.card = Some(CardLib { worker, generation: self.card_generation_floor, ..Default::default() });
-    }
-
-    pub fn card_started(&self) -> bool {
-        self.card.is_some()
-    }
-
-    /// Stop the gamer card (switched off): its pass ends, unsaved changes are saved now.
-    pub fn card_stop(&mut self) {
-        let Some(c) = self.card.take() else { return };
-        self.card_generation_floor = c.generation + 1;
-        if c.save_at.is_some() && c.loaded && !c.fake {
-            match &c.worker {
-                // After any save it still holds, so the newest one is written last.
-                Some((tx, _)) => {
-                    let _ = tx.send(card::collect::Cmd::Save(c.saved.clone()));
-                }
-                None => card::save(&self.cache_dir, &c.saved),
-            }
-        }
-    }
-
-    /// A game exited lately (see `CardLib::played_at`).
-    pub fn card_played_lately(&self) -> bool {
-        self.card.as_ref().and_then(|c| c.played_at).is_some_and(|t| t.elapsed() < CARD_LEVEL_UP_AFTER_PLAY)
-    }
-
-    /// Screenshot runs' made-up card.
-    pub fn card_fake(&self) -> bool {
-        self.card.as_ref().is_some_and(|c| c.fake)
-    }
-
-    /// Every record the card had to gather is in (see `CardLib::settled`).
-    pub fn card_settled(&self) -> bool {
-        self.card.as_ref().is_some_and(|c| c.settled)
-    }
-
-    /// The saved records are in (`card.json` read).
-    #[cfg(test)]
-    pub fn card_loaded(&self) -> bool {
-        self.card.as_ref().is_some_and(|c| c.loaded)
-    }
-
-    /// Every game's record (None: the card isn't started).
-    pub fn card_records(&self) -> Option<&HashMap<GameId, card::Record>> {
-        self.card.as_ref().map(|c| &c.saved.games)
-    }
-
-    /// Changes whenever `card_records` or `card_level_seen` does.
-    pub fn card_generation(&self) -> u64 {
-        self.card.as_ref().map_or(0, |c| c.generation)
-    }
-
-    /// The level the player was last shown (a higher one is new).
-    pub fn card_level_seen(&self) -> u32 {
-        self.card.as_ref().map_or(0, |c| c.saved.level_seen)
-    }
-
-    /// Remember `level` as seen (only ever raised: a level that went down and back up again,
-    /// with an account or a service switched, isn't new).
-    pub fn set_card_level_seen(&mut self, level: u32) {
-        if let Some(c) = self.card.as_mut()
-            && c.saved.level_seen < level
-        {
-            c.saved.level_seen = level;
-            c.changed();
-        }
-    }
-
-    /// Screenshot runs: show these records and never start the card's pass.
-    pub fn set_fake_card(&mut self, games: HashMap<GameId, card::Record>, level_seen: u32) {
-        let c = self.card.get_or_insert_with(CardLib::default);
-        c.fake = true;
-        c.loaded = true;
-        c.settled = true;
-        c.worker = None;
-        c.saved = card::Saved { games, level_seen, ..Default::default() };
-        c.generation += 1;
-    }
-
-    /// Once a frame (from `sync`): the card's pass gets the library and the settings, its
-    /// answers come in, changes are saved a moment later.
-    fn sync_card(&mut self, games: &[Game], generation: u64, config: &AchievementsConfig) {
-        let Some(c) = self.card.as_mut() else { return };
-        let outs: Vec<card::collect::Out> =
-            c.worker.as_ref().map(|(_, rx)| rx.try_iter().collect()).unwrap_or_default();
-        let user = summary::ra_user_key(config);
-        // Another RetroAchievements account: its records aren't this one's (before the answers are
-        // taken, as for the counts).
-        if c.saved.ra_user != user {
-            c.saved.games.retain(|_, r| r.service != Service::RetroAchievements);
-            c.saved.ra_user = user.clone();
-            c.changed();
-        }
-        for o in outs {
-            match o {
-                card::collect::Out::Loaded(saved) => {
-                    let same_user = saved.ra_user == user;
-                    for (id, r) in saved.games {
-                        if r.service == Service::RetroAchievements && !same_user {
-                            continue;
-                        }
-                        // A page answered already this run: that one is newer.
-                        c.saved.games.entry(id).or_insert(r);
-                    }
-                    c.saved.level_seen = c.saved.level_seen.max(saved.level_seen);
-                    c.loaded = true;
-                    c.generation += 1;
-                }
-                card::collect::Out::PassDone { queued } => c.settled = queued == 0,
-                card::collect::Out::Records { ra_user, games } => {
-                    for (id, r) in games {
-                        if r.service == Service::RetroAchievements && ra_user != user {
-                            continue;
-                        }
-                        c.put(id, r);
-                    }
-                }
-            }
-        }
-        let Some((tx, _)) = &c.worker else { return };
-        if c.sent_config.as_ref() != Some(config) {
-            // Another service or account: records come in again before the level settles.
-            let sources =
-                |a: &AchievementsConfig| (a.steam, a.retroachievements, summary::ra_user_key(a), a.ra_ready());
-            if c.sent_config.as_ref().is_some_and(|old| sources(old) != sources(config)) {
-                c.settled = false;
-            }
-            c.sent_config = Some(config.clone());
-            let _ = tx.send(card::collect::Cmd::Config(config.clone()));
-        }
-        if c.sent_generation != Some(generation) {
-            c.sent_generation = Some(generation);
-            let fp = summary::Snapshot::fingerprint(games);
-            if c.sent_fingerprint != Some(fp) {
-                c.sent_fingerprint = Some(fp);
-                let _ = tx.send(card::collect::Cmd::Library(Arc::new(summary::Snapshot::of(games))));
-            }
-        }
-        if c.loaded && c.save_at.is_some_and(|t| t <= Instant::now()) {
-            c.save_at = None;
-            let _ = tx.send(card::collect::Cmd::Save(c.saved.clone()));
-        } else if let Some(t) = c.save_at
-            && c.loaded
-        {
-            self.ctx.request_repaint_after(t.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -809,13 +578,6 @@ impl Drop for Hub {
         if self.lib.save_at.is_some() && !self.lib.fake && self.lib.worker.is_some() {
             let saved = summary::Saved { ra_user: self.lib.ra_user.clone(), games: self.lib.all.clone() };
             summary::save(&self.cache_dir, &saved);
-        }
-        if let Some(c) = &self.card
-            && c.save_at.is_some()
-            && c.loaded
-            && !c.fake
-        {
-            card::save(&self.cache_dir, &c.saved);
         }
     }
 }
