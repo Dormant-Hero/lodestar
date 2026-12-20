@@ -1,5 +1,11 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Save backups
+- Each backup now carries a short README.txt for anyone who opens the zip, explaining what's inside and to restore
+  through Lodestar. A backup that would hold no save files is never kept.
+
 ## 0.18.21 — 20 December 2026
 
 ### Time to beat

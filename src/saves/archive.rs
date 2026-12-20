@@ -18,6 +18,21 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 pub const INDEX_NAME: &str = "lodestar-backup.json";
+
+/// A note for a person who opens the zip, at its top (Lodestar never reads it back).
+pub const README_NAME: &str = "README.txt";
+
+/// The note's words (`name`: the game's).
+pub fn readme(name: &str) -> String {
+    format!(
+        "Lodestar save backup: {name}\n\n\
+         files/ holds the game's save files as they were when this backup was made, one numbered folder per save \
+         folder.\n\
+         lodestar-backup.json tells Lodestar where each file goes back, with its size and checksum.\n\n\
+         To put these saves back, use Lodestar: Menu → Save backups, or right-click the game → Save backups…, then \
+         Restore. Lodestar backs up the saves you have now first, and checks every file before it replaces one.\n"
+    )
+}
 /// The index's format. A newer one is listed but never restored by this version.
 pub const FORMAT: u32 = 1;
 /// The largest index read (a backup of 50 000 files is a few MB).
@@ -179,6 +194,9 @@ pub enum Error {
     Write(std::io::Error),
     /// The written backup didn't read back the same.
     Damaged(String),
+    /// No save file could be put in it (every one had a name a backup can't store): nothing is
+    /// kept.
+    Empty,
 }
 
 impl std::fmt::Display for Error {
@@ -191,6 +209,7 @@ impl std::fmt::Display for Error {
             }
             Error::Write(e) => write!(f, "couldn't write the backup: {e}"),
             Error::Damaged(why) => write!(f, "the backup didn't read back correctly ({why})"),
+            Error::Empty => write!(f, "nothing to back up: none of its save files has a name a backup can store"),
         }
     }
 }
@@ -278,6 +297,9 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan) -> Result<Index, Error> {
         files: vec![],
         skipped: plan.skipped.clone(),
     };
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    zip.start_file(README_NAME, opts).map_err(zerr)?;
+    zip.write_all(readme(&plan.game.name).as_bytes()).map_err(Error::Write)?;
     for (ri, root) in plan.roots.iter().enumerate() {
         index.roots.push(RootRec { path: root.path.to_string_lossy().into_owned(), portable: root.portable.clone() });
         if root.path.to_str().is_none() {
@@ -294,8 +316,12 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan) -> Result<Index, Error> {
             index.files.push(rec);
         }
     }
+    // A backup with no saves in it is never kept (only its index: a person opening it finds
+    // nothing).
+    if index.files.is_empty() {
+        return Err(Error::Empty);
+    }
     let json = serde_json::to_vec_pretty(&index).map_err(|e| Error::Write(std::io::Error::other(e)))?;
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(INDEX_NAME, opts).map_err(zerr)?;
     zip.write_all(&json).map_err(Error::Write)?;
     let mut w = zip.finish().map_err(zerr)?;
@@ -542,6 +568,46 @@ pub(crate) mod tests {
         assert!(idx.same_saves(&verify(&dest).unwrap()));
     }
 
+    /// A person opening the zip finds a note on what it holds, and the saves in files/; the note
+    /// changes nothing for a restore (only the entries the index names are read).
+    #[test]
+    fn a_backup_carries_a_note_for_a_person_who_opens_it() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.sav"), b"slot one").unwrap();
+        let dest = t.path().join("out/2026.zip");
+        let idx = write(&dest, &plan_of(&root, &["a.sav"])).unwrap();
+        let mut z = zip::ZipArchive::new(fs::File::open(&dest).unwrap()).unwrap();
+        let names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, [README_NAME, "files/0/a.sav", INDEX_NAME]);
+        let mut note = String::new();
+        z.by_name(README_NAME).unwrap().read_to_string(&mut note).unwrap();
+        assert!(note.starts_with("Lodestar save backup: Made-up Game\n"), "{note}");
+        assert!(note.contains("files/") && note.contains("lodestar-backup.json") && note.contains("Restore"));
+        assert_eq!(verify(&dest).unwrap(), idx);
+    }
+
+    /// No save file could go in: no backup is kept, and it says there was nothing to back up.
+    #[test]
+    fn a_backup_with_no_saves_in_it_is_never_kept() {
+        use std::os::unix::ffi::OsStrExt;
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        let odd = std::ffi::OsStr::from_bytes(b"bad\xffname.sav");
+        fs::write(root.join(odd), b"x").unwrap();
+        let mut plan = plan_of(&root, &[]);
+        plan.roots[0].files = vec![PathBuf::from(odd)];
+        let dest = t.path().join("out/2026.zip");
+        let e = write(&dest, &plan).unwrap_err();
+        assert!(matches!(e, Error::Empty));
+        assert!(e.to_string().starts_with("nothing to back up"));
+        assert!(!dest.exists() && !part_path(&dest).exists());
+        // A plan with no files at all: the same.
+        assert!(matches!(write(&dest, &plan_of(&root, &[])), Err(Error::Empty)));
+    }
+
     #[test]
     fn a_failing_write_leaves_nothing_behind() {
         struct Full {
@@ -612,7 +678,11 @@ pub(crate) mod tests {
         assert!(r.extract(&idx.files[0], &mut std::io::sink()).is_err());
         // Bytes flipped in the file on disk.
         let mut bytes = fs::read(&dest).unwrap();
-        let at = bytes.windows(4).position(|w| w == b"PK\x03\x04").unwrap() + 60;
+        // In the save file's bytes (its local header names it), not the note before it.
+        let at = (0..bytes.len() - 36)
+            .find(|&i| bytes[i..i + 4] == *b"PK\x03\x04" && bytes[i + 30..].starts_with(b"files/"))
+            .unwrap()
+            + 60;
         bytes[at] ^= 0xff;
         fs::write(&dest, &bytes).unwrap();
         assert!(verify(&dest).is_err());

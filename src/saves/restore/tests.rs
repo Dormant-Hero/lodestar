@@ -85,9 +85,11 @@ fn fx() -> Fx {
     Fx { _t: t, home, saves, folder, journal, backup }
 }
 
-/// Where the first zip entry's data starts.
+/// Where the first save file's bytes start in a backup (after the note for people, README.txt).
 fn data_start(bytes: &[u8]) -> usize {
-    let at = bytes.windows(4).position(|w| w == b"PK\x03\x04").unwrap();
+    let at = (0..bytes.len() - 36)
+        .find(|&i| bytes[i..i + 4] == *b"PK\x03\x04" && bytes[i + 30..].starts_with(b"files/"))
+        .unwrap();
     let n = u16::from_le_bytes([bytes[at + 26], bytes[at + 27]]) as usize;
     let m = u16::from_le_bytes([bytes[at + 28], bytes[at + 29]]) as usize;
     at + 30 + n + m

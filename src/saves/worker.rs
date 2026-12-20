@@ -680,6 +680,7 @@ fn back_up_into(
                 archive::Error::Write(io) => format!("the backup couldn't be written ({:?})", io.kind()),
                 archive::Error::Damaged(_) => "the backup didn't read back correctly".into(),
                 archive::Error::Changing(_) => "a save file changed while it was copied".into(),
+                archive::Error::Empty => "nothing to back up (no save file could go in)".into(),
             };
             log::info!("save backups: {}: {what}", g.game.name);
             Outcome::Failed(e.to_string())
