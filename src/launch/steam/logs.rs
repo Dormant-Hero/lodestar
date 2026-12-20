@@ -11,8 +11,10 @@
 //!   response`. `LaunchApp failed with AppError_<n>` ends the launch.
 //! * `logs/shader_log.txt`: `Still replaying <id> (34%, 21872/31954).` about every ten seconds
 //!   while Steam processes the game's shaders.
-//! * `logs/content_log.txt`: `AppID <id> update started : download <done>/<total>, …` while Steam
-//!   updates the game before starting it.
+//!
+//! content_log.txt says an update's size only once, when it starts (`update started : download
+//! 0/404499168`), so updates get no progress; at a launch Steam's download (DownloadingDepots) is
+//! often the game's shader depot rather than a game update, so the line names neither.
 //!
 //! Only lines written after the launch are read ([`Tail::new`] starts at the files' ends), from
 //! every Steam install found (native, Flatpak). No other log is read; Steam's login files never.
@@ -33,8 +35,6 @@ pub enum Said {
     Answered,
     /// Steam's shader processing for the game, this far (percent).
     Shaders(u8),
-    /// Steam's update of the game before it starts, this far (percent).
-    Update(u8),
     /// Steam gave up starting the game (`AppError_<n>`).
     Failed(u32),
 }
@@ -76,14 +76,6 @@ pub fn shader(line: &str, appid: u32) -> Option<Said> {
     Some(Said::Shaders(pct.min(100) as u8))
 }
 
-/// What `line` of content_log says about `appid`'s update.
-pub fn content(line: &str, appid: u32) -> Option<Said> {
-    let rest = line.split_once(&format!("AppID {appid} update started : download "))?.1;
-    let (done, total) = rest.split_once(',')?.0.split_once('/')?;
-    let (done, total): (u64, u64) = (done.trim().parse().ok()?, total.trim().parse().ok()?);
-    (total > 0).then(|| Said::Update((done.saturating_mul(100) / total).min(100) as u8))
-}
-
 /// The first word (Steam's step names are one word).
 fn word(s: &str) -> &str {
     s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("")
@@ -92,7 +84,7 @@ fn word(s: &str) -> &str {
 /// Steam's step name as Lodestar says it.
 fn step_of(name: &str) -> SteamStep {
     match name {
-        "DownloadingDepots" => SteamStep::Updating(None),
+        "DownloadingDepots" => SteamStep::Downloading,
         "VerifyingFiles" => SteamStep::Verifying,
         "SynchronizingCloud" => SteamStep::Cloud,
         "ProcessingShaderCache" => SteamStep::Shaders(None),
@@ -132,11 +124,6 @@ impl Launch {
                     self.step = Some(SteamStep::Shaders(Some(p)));
                 }
             }
-            Said::Update(p) => {
-                if matches!(self.step, Some(SteamStep::Updating(_))) {
-                    self.step = Some(SteamStep::Updating(Some(p)));
-                }
-            }
             Said::Failed(n) => self.failed = Some(n),
         }
     }
@@ -168,7 +155,6 @@ struct Followed {
 enum Kind {
     Console,
     Shader,
-    Content,
 }
 
 impl Tail {
@@ -184,11 +170,7 @@ impl Tail {
         }
         let mut files = vec![];
         for d in dirs {
-            for (name, kind) in [
-                ("console_log.txt", Kind::Console),
-                ("shader_log.txt", Kind::Shader),
-                ("content_log.txt", Kind::Content),
-            ] {
+            for (name, kind) in [("console_log.txt", Kind::Console), ("shader_log.txt", Kind::Shader)] {
                 let path = d.join(name);
                 let meta = std::fs::metadata(&path).ok();
                 let at = meta.as_ref().map_or(0, |m| m.len());
@@ -208,7 +190,6 @@ impl Tail {
                 let said = match f.kind {
                     Kind::Console => console(&line, appid),
                     Kind::Shader => shader(&line, appid),
-                    Kind::Content => content(&line, appid),
                 };
                 out.extend(said);
             }
@@ -266,7 +247,7 @@ mod tests {
         let ga = |rest: &str| c(&format!("GameAction [AppID 2679460, ActionID 1] : LaunchApp {rest}"));
         assert_eq!(ga("changed task to CheckShaderDepotManifest with \"\""), Some(Said::Step(SteamStep::Setup)));
         assert_eq!(ga("changed task to ProcessingInstallScript with \"\""), Some(Said::Step(SteamStep::Setup)));
-        assert_eq!(ga("changed task to DownloadingDepots with \"\""), Some(Said::Step(SteamStep::Updating(None))));
+        assert_eq!(ga("changed task to DownloadingDepots with \"\""), Some(Said::Step(SteamStep::Downloading)));
         assert_eq!(ga("changed task to SynchronizingCloud with \"\""), Some(Said::Step(SteamStep::Cloud)));
         assert_eq!(ga("changed task to ProcessingShaderCache with \"\""), Some(Said::Step(SteamStep::Shaders(None))));
         assert_eq!(ga("changed task to WaitingPrevProcess with \"\""), Some(Said::Step(SteamStep::WaitingPrevious)));
@@ -298,7 +279,7 @@ mod tests {
     }
 
     #[test]
-    fn shader_and_update_progress() {
+    fn shader_progress() {
         let s = |t: &str| shader(&line(t), APP);
         assert_eq!(s("Starting processing job for app 2679460!"), Some(Said::Shaders(0)));
         assert_eq!(s("Still replaying 2679460 (34%, 21872/31954)."), Some(Said::Shaders(34)));
@@ -306,14 +287,6 @@ mod tests {
         assert_eq!(s("Still replaying 1086940 (34%, 1/2)."), None);
         assert_eq!(s("Still replaying 26794601 (34%, 1/2)."), None);
         assert_eq!(s("[ App ID 2679460 ] fossilize_replay completed, remove from build queue."), None);
-        let c = |t: &str| content(&line(t), APP);
-        assert_eq!(
-            c("AppID 2679460 update started : download 0/404499168, store 0/0, reuse 0/0, delta 0/0, stage 0/426"),
-            Some(Said::Update(0))
-        );
-        assert_eq!(c("AppID 2679460 update started : download 101/404, store 0/0"), Some(Said::Update(25)));
-        assert_eq!(c("AppID 2679460 update started : download 0/0, store 0/0"), None);
-        assert_eq!(c("AppID 1086940 update started : download 1/2, store 0/0"), None);
     }
 
     /// The real launch of 19 December, step by step: what the Starting line says at each.
@@ -363,7 +336,7 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&root, &link).unwrap();
         let mut t = Tail::new(&[root.clone(), link, dir.path().join("none")]);
-        assert_eq!(t.files.len(), 3);
+        assert_eq!(t.files.len(), 2);
         assert!(t.read(APP).is_empty(), "what was there before the launch isn't read");
         let mut f = std::fs::OpenOptions::new().append(true).open(&console_log).unwrap();
         let half = "[2026-12-19 21:02:19] GameAction [AppID 2679460, ActionID 2] : LaunchApp changed task to Proc";

@@ -677,7 +677,7 @@ fn update_steam(
             e.step = step;
             events.push(LaunchEvent::Preparing { id: e.id, step });
         }
-        let working = matches!(step, Some(SteamStep::Updating(_) | SteamStep::Verifying | SteamStep::Asks(_)));
+        let working = matches!(step, Some(SteamStep::Downloading | SteamStep::Verifying | SteamStep::Asks(_)));
         if heard || seen.is_some() || working {
             e.busy_at = Some(now);
         }

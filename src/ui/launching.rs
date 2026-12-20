@@ -260,9 +260,9 @@ fn set_fake(f: Option<Fake>) {
 }
 
 /// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
-/// `starting-setup` / `starting-update` / `starting-shaders` / `starting-asks` /
-/// `starting-launching`: Steam getting the game ready, updating it, processing its shaders,
-/// asking the player, starting it; the update and shaders with Steam's progress). Returns false
+/// `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
+/// `starting-launching`: Steam getting the game ready, downloading for it, processing its
+/// shaders with Steam's progress, asking the player, starting it). Returns false
 /// for another `what` or a run that could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     use crate::launch::SteamStep;
@@ -270,7 +270,7 @@ pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
         "starting" => (FakeKind::Starting, None),
         "starting-setup" => (FakeKind::Starting, Some(SteamStep::Setup)),
         "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders(Some(34)))),
-        "starting-update" => (FakeKind::Starting, Some(SteamStep::Updating(Some(62)))),
+        "starting-download" => (FakeKind::Starting, Some(SteamStep::Downloading)),
         "starting-asks" => (FakeKind::Starting, Some(SteamStep::Asks(crate::launch::SteamAsk::Licence))),
         "starting-launching" => (FakeKind::Starting, Some(SteamStep::Launching)),
         "switch" => (FakeKind::Switch, None),

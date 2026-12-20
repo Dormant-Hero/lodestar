@@ -4,10 +4,10 @@
 
 ### Starting Steam games
 - **Lodestar now shows what Steam is doing while it gets a game ready**, instead of Steam's own windows sitting
-  on top: updating the game, syncing cloud saves, processing shaders, starting it. Shader processing and updates
-  show a progress bar with Steam's own percentage. Steam's windows stay minimised under Lodestar meanwhile;
-  **Show Steam's window** on the Starting screen (in controller mode: in the menu) brings them back, for
-  example to skip the shader processing.
+  on top: downloading what the game needs, syncing cloud saves, processing shaders, starting it. Shader
+  processing shows a progress bar with Steam's own percentage. Steam's windows stay minimised under Lodestar
+  meanwhile; **Show Steam's window** on the Starting screen (in controller mode: in the menu) brings them back,
+  for example to skip the shader processing.
 - **When Steam needs you, Lodestar says so and shows Steam's window**: a game's licence agreement, which way to
   start it, or cloud saves that couldn't be synced. If Steam can't start the game, Lodestar tells you instead of
   waiting.

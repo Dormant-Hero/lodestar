@@ -114,8 +114,9 @@ pub enum SteamStep {
     /// Getting the game ready: its install scripts (first-run installers, redistributables),
     /// checking its shader depot, stats, controller layout and the like.
     Setup,
-    /// Updating the game first (how far, when Steam logs it).
-    Updating(Option<u8>),
+    /// Downloading what the game needs first: an update, or its shader depot (Steam's logs don't
+    /// say how far).
+    Downloading,
     /// Checking the game's files.
     Verifying,
     /// Syncing the game's cloud saves.
@@ -152,8 +153,7 @@ impl SteamStep {
     pub fn line(self, name: &str) -> String {
         match self {
             SteamStep::Setup => format!("Steam is getting {name} ready…"),
-            SteamStep::Updating(Some(p)) => format!("Steam is updating {name} first… {p}%"),
-            SteamStep::Updating(None) => format!("Steam is updating {name} first…"),
+            SteamStep::Downloading => format!("Steam is downloading what {name} needs…"),
             SteamStep::Verifying => format!("Steam is checking {name}'s files…"),
             SteamStep::Cloud => format!("Steam is syncing {name}'s cloud saves…"),
             SteamStep::Shaders(Some(p)) => format!("Steam is processing shaders for {name}… {p}%"),
@@ -175,7 +175,7 @@ impl SteamStep {
     /// How far along (0–1), when Steam logs it.
     pub fn progress(self) -> Option<f32> {
         match self {
-            SteamStep::Shaders(Some(p)) | SteamStep::Updating(Some(p)) => Some(f32::from(p.min(100)) / 100.0),
+            SteamStep::Shaders(Some(p)) => Some(f32::from(p.min(100)) / 100.0),
             _ => None,
         }
     }
