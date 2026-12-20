@@ -112,7 +112,7 @@ fn a_state_that_moves_an_element_lays_out_once_and_keeps_its_hit_area() {
     assert_eq!(laid, 1, "{widths:?}");
     assert!(widths[1..].iter().all(|w| *w == 200.0), "{widths:?}");
     assert_eq!(h.last_output.action_rects, [r(0.0, 0.0, 100.0, 20.0)], "hit where it is without the state");
-    // Back off it, onto where it grew to: it shrinks, and the arrangement without the state is kept.
+    // Off it, onto where it grew to: it shrinks, and the arrangement without the state is kept.
     let mut laid = 0;
     let mut widths = vec![];
     for _ in 0..10 {

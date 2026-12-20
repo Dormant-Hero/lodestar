@@ -29,6 +29,7 @@ mod prefetch;
 mod prepare;
 mod rows;
 mod scene;
+mod scroll;
 mod stack;
 mod states;
 mod video;

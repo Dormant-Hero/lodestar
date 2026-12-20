@@ -35,8 +35,9 @@ pub(super) struct Piece {
 pub(super) enum What {
     /// A leaf's placed copy (`points::place`).
     Leaf { el: Box<Element> },
-    /// A box's own look. The pieces after it, up to `end`, are inside it.
-    Box { common: Box<Common>, look: Box<Look>, end: usize },
+    /// A box's own look. The pieces after it, up to `end`, are inside it. A scroll box has
+    /// `room`: how far its content can scroll each way.
+    Box { common: Box<Common>, look: Box<Look>, end: usize, room: Option<[f32; 2]> },
 }
 
 /// What a box draws behind its children.
@@ -168,22 +169,35 @@ impl Renderer {
         let mut pieces = self.arrangement(f, view, part, size, key, true);
         // While states place elements, the pointer finds each where it is with none doing so,
         // so a state that moves an element can't move it from under the pointer and back.
-        let mut free = None;
+        let at = rect.min.to_vec2();
+        let mut hits = plan::Hits::new(ui, f.scene.interactive, desk.item);
+        // A repeated part's scroll boxes stay at their start.
+        let game = f.base.game.map(|g| g.id);
+        let offset = |hits: &plan::Hits, key| if repeats(part) { Vec2::ZERO } else { hits.offset(key, game) };
+        let mut placed = scroll::place(&pieces, |key| offset(&hits, key));
+        if let Some(moved) = &placed
+            && !repeats(part)
+            && hits.scroll(&pieces, moved, at, game)
+        {
+            placed = scroll::place(&pieces, |key| offset(&hits, key));
+        }
         if placing {
             let (key, _) = self.arrangement_key(f, view, part, size, false);
-            let pieces = self.arrangement(f, view, part, size, key, false);
-            free = Some(pieces.iter().map(|p| (p.key, (p.rect, p.clip))).collect());
-            self.arranged.push((key, self.frame_nr, pieces));
+            let free = self.arrangement(f, view, part, size, key, false);
+            let moved = scroll::place(&free, |key| offset(&hits, key));
+            let at = |i: usize, p: &Piece| moved.as_ref().map_or((p.rect, p.clip), |m| (m[i].rect, m[i].clip));
+            hits.free = Some(free.iter().enumerate().map(|(i, p)| (p.key, at(i, p))).collect());
+            self.arranged.push((key, self.frame_nr, free));
         }
-        let at = rect.min.to_vec2();
         let mut steps = std::mem::take(&mut self.steps);
-        self.plan(f, &pieces, at, &mut steps);
-        let mut hits = plan::Hits::new(ui, f.scene.interactive, desk.item);
-        hits.free = free;
+        self.plan(f, &pieces, placed.as_deref(), at, &mut steps);
         hits.part = (!repeats(part)).then_some(part);
         for step in &steps {
             match step {
-                Step::Paint(range) => self.paint_range(f, &mut hits, &mut pieces[range.clone()], at, desk.item),
+                Step::Paint(range) => {
+                    let placed = placed.as_deref().map(|p| &p[range.clone()]);
+                    self.paint_range(f, &mut hits, &mut pieces[range.clone()], placed, at, desk.item);
+                }
                 Step::Slot { piece, rect, clip } => {
                     if let What::Leaf { el, .. } = &pieces[*piece].what
                         && let Element::Slot { slot, .. } = &**el
@@ -414,7 +428,7 @@ impl Renderer {
                 n.padding = sides(c.padding.as_deref());
                 n.border = sides(keys.border_width.as_ref());
                 // Its content is laid out as a box's children are, measured at its full length
-                // along `direction`, and shown from its start (scrolling it is still to come).
+                // along `direction`, and moved by how far it is scrolled when drawn (scroll.rs).
                 let mut content = Node::new(Info {
                     el: None,
                     key,
@@ -709,12 +723,24 @@ fn pieces(
             // here, by the same viewboxes.
             let mut common = common.clone();
             points::common_lengths(&mut common, n.scale);
-            let what = What::Box { common: Box::new(common), look: Box::new(look(keys, n.scale)), end: 0 };
+            // How far the content, laid out at its full length, reaches past the box's inside.
+            let room = n.children.first().filter(|_| matches!(source, Element::Scroll { .. })).map(|content| {
+                let inside = |axis: usize| {
+                    let size = if axis == 0 { n.rect.w } else { n.rect.h };
+                    size - n.padding[axis] - n.padding[axis + 2] - n.border[axis] - n.border[axis + 2]
+                };
+                [(content.rect.w - inside(0)).max(0.0), (content.rect.h - inside(1)).max(0.0)]
+            });
+            let what = What::Box { common: Box::new(common), look: Box::new(look(keys, n.scale)), end: 0, room };
             let looks = looks(walk, [n.rect.w, n.rect.h]);
             out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });
-            // A scroll box always cuts its content to its rect.
-            let cuts = keys.clip || matches!(source, Element::Scroll { .. });
-            let inner = if cuts { Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))) } else { clip };
+            // A scroll box always cuts its content to its rect, where it is drawn (scroll.rs):
+            // what its content's pieces keep is only what boxes in the content cut them to.
+            let inner = match room {
+                Some(_) => None,
+                None if keys.clip => Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))),
+                None => clip,
+            };
             children(inner, alpha, walk, out);
             let end = out.len();
             if let What::Box { end: e, .. } = &mut out[at].what {

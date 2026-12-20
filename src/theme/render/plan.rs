@@ -5,6 +5,7 @@
 use super::actions::{self, Act, Acted};
 use super::bind::{EachItem, SelfState};
 use super::boxes::{Piece, What, in_frame};
+use super::scroll::Placed;
 use super::states::{Drawn, Looks};
 use super::*;
 use crate::theme::layout as engine;
@@ -107,6 +108,22 @@ impl<'u> Hits<'u> {
         state
     }
 
+    /// Register a scroll box's view, with its state key: whether the pointer is on it (or in
+    /// it, over its content), and not on a popup over the part.
+    pub(super) fn pointer_on(&mut self, rect: Rect, key: usize) -> bool {
+        self.on
+            && rect.is_positive()
+            && self.ui.interact(rect, self.id.with("scroll").with(key), egui::Sense::hover()).contains_pointer()
+    }
+
+    pub(super) fn ctx(&self) -> &egui::Context {
+        self.ui.ctx()
+    }
+
+    pub(super) fn ui_ref(&self) -> &egui::Ui {
+        self.ui
+    }
+
     fn ui(&mut self) -> &mut egui::Ui {
         if !self.over_slots {
             return self.ui;
@@ -132,7 +149,7 @@ impl Renderer {
     /// The steps that paint `pieces` with the part's corner at `at`, into `steps` (cleared
     /// first). A box that doesn't show (`visible`, its conditions, opacity 0) leaves out
     /// everything in it, slots too.
-    pub(super) fn plan(&self, f: &Frame, pieces: &[Piece], at: Vec2, steps: &mut Vec<Step>) {
+    pub(super) fn plan(&self, f: &Frame, pieces: &[Piece], placed: Option<&[Placed]>, at: Vec2, steps: &mut Vec<Step>) {
         steps.clear();
         let mut start = 0;
         let mut i = 0;
@@ -153,9 +170,10 @@ impl Renderer {
                 What::Leaf { el, .. } if matches!(**el, Element::Slot { .. }) => {
                     close(steps, start, i);
                     if f.binder_for(p).visible(el.common()) {
+                        let (rect, clip) = placed.map_or((p.rect, p.clip), |m| (m[i].rect, m[i].clip));
                         let clip =
-                            p.clip.map_or(f.painter.clip_rect(), |c| f.painter.clip_rect().intersect(in_frame(c, at)));
-                        steps.push(Step::Slot { piece: i, rect: in_frame(p.rect, at), clip });
+                            clip.map_or(f.painter.clip_rect(), |c| f.painter.clip_rect().intersect(in_frame(c, at)));
+                        steps.push(Step::Slot { piece: i, rect: in_frame(rect, at), clip });
                     }
                     start = i + 1;
                 }
@@ -174,18 +192,21 @@ impl Renderer {
         f: &mut Frame,
         hits: &mut Hits,
         pieces: &mut [Piece],
+        placed: Option<&[Placed]>,
         at: Vec2,
         item: Option<u64>,
     ) {
         let base = f.painter.clone();
-        for p in pieces {
-            let mut painter = match p.clip {
+        for (i, p) in pieces.iter_mut().enumerate() {
+            // Where its scroll boxes put it.
+            let (spot, cut) = placed.map_or((p.rect, p.clip), |m| (m[i].rect, m[i].clip));
+            let mut painter = match cut {
                 Some(c) => base.with_clip_rect(in_frame(c, at)),
                 None => base.clone(),
             };
             painter.multiply_opacity(p.alpha);
             let key = item.map_or(p.key, |id| child_key(p.key, id as usize));
-            let rect = in_frame(p.rect, at);
+            let rect = in_frame(spot, at);
             let hit_rect = match hits.free.as_ref().and_then(|free| free.get(&p.key)) {
                 Some((r, clip)) => {
                     let cut = clip.map_or(base.clip_rect(), |c| base.clip_rect().intersect(in_frame(c, at)));
@@ -217,7 +238,7 @@ impl Renderer {
                 What::Leaf { el } => {
                     if b.visible(el.common()) {
                         let this = hits.interact(&b, target, el.common());
-                        let (frame, pos) = points::frame(pos2(p.rect.x, p.rect.y) + at, points::unit(p.rect.h));
+                        let (frame, pos) = points::frame(pos2(spot.x, spot.y) + at, points::unit(spot.h));
                         let screen = std::mem::replace(&mut f.screen, frame);
                         f.painter = painter;
                         let b = b.with_this(SelfState { active: active(&b, el.common()), ..this });
