@@ -19,7 +19,7 @@
   stars, trophies, crests, blades, sigils or dragons. Every tier has its own picture, growing grander as you climb,
   from a wooden plaque, buckler, dagger, rune stone or dragon egg up to a grand trophy, dragon crest, crowned blade,
   great crown or great dragon.
-- Or make icons of your own: **Open icon folder** and add a folder of pictures, one per tier plus the level badge,
+- Or make icons of your own: **Open icon folder** (Settings → Achievements) and add a folder of pictures, one per tier plus the level badge,
   the controller chip and each rarity if you like. Anything you leave out keeps the star or gem. Your level and
   points stay exactly the same whichever icons you use.
 - In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
