@@ -255,6 +255,8 @@ pub enum Setting {
     GamerCard,
     /// The gamer card's level chip next to the clock.
     GamerCardChip,
+    /// The gamer card's icon set (the next one).
+    GamerCardIcons,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
     /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).

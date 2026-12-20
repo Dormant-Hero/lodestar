@@ -15,6 +15,8 @@ use egui::{Rect, Stroke, StrokeKind, pos2, vec2};
 /// The open card.
 #[derive(Default)]
 pub struct CardView {
+    /// The gamer card's icons, this frame.
+    icons: gc::icons::IconSet,
     sel: usize,
     sel_anim: f32,
     scroll: f32,
@@ -66,6 +68,8 @@ impl CardView {
         p.rect_filled(screen, 0.0, look.bg);
         let card = gc::card(st);
         let model = gc::model(st);
+        self.icons = gc::icons::resolve(st);
+        let icons = self.icons.clone();
         let left = screen.left() + 0.05 * look.sw;
         let right = screen.right() - 0.05 * look.sw;
         let top = screen.top() + 0.05 * look.sh;
@@ -93,7 +97,7 @@ impl CardView {
             .unwrap_or(paint::Backdrop::Plain);
             let frame = gc::art(&ctx, style, true).map(|t| t.id());
             let fonts = paint::Fonts { regular: look.regular.clone(), bold: look.bold.clone() };
-            paint::paint(&p, card_rect, m, &style.palette, &back, frame, &fonts);
+            paint::paint(&p, card_rect, m, &style.palette, &back, frame, &fonts, &icons);
         }
         if std::mem::take(&mut self.save) {
             self.shot = Some(gc::Shot::take(&ctx, card_rect, false));
@@ -173,7 +177,7 @@ impl CardView {
                 Some(t) => {
                     p.image(t.id(), icon, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
                 }
-                None => paint::gem(p, icon.center(), icon.height() * 0.45, paint::grade_colour(grade)),
+                None => paint::rarity_mark(p, &self.icons, icon.center(), icon.height() * 0.45, grade, 1.0),
             }
             let x = r.left() + tile_h;
             let w = r.right() - x - look.h(0.01);
@@ -224,7 +228,7 @@ impl CardView {
                 vec2(list.width(), row_h),
             );
             let badge = pos2(r.left() + pad + row_h * 0.3, r.center().y);
-            paint::tier_badge(&lp, badge, row_h * 0.26, g.tier, look.bg, 1.0);
+            paint::tier_badge(&lp, &self.icons, badge, row_h * 0.26, g.tier, look.bg, 1.0);
             let x = r.left() + 2.0 * pad + row_h * 0.6;
             let w = r.right() - pad - x;
             let ng = layout_line(&lp, &crate::ui::game_name(st, g.id), font.clone(), look.text, w);

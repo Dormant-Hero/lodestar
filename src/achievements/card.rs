@@ -456,6 +456,9 @@ pub struct CardConfig {
     pub picture: Option<PathBuf>,
     /// Controller mode: the level in a small chip on the home screen, next to the clock.
     pub home_chip: bool,
+    /// The pictures for the level, the tiers and rarity: "stars", a built-in set's id or
+    /// "own:<folder>" for one of the player's sets (`ui::gamer_card::icons`).
+    pub icons: String,
 }
 
 /// The card's drawn styles, the first is the default.
@@ -475,6 +478,7 @@ impl Default for CardConfig {
             game: None,
             picture: None,
             home_chip: false,
+            icons: "stars".to_string(),
         }
     }
 }

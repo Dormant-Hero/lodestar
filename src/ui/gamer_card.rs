@@ -278,6 +278,21 @@ pub fn model(st: &AppState) -> Option<Model> {
     Some(Model::of(&c, &name, &game_name, crate::model::now_unix()))
 }
 
+/// The gamer card's icon set picker (true: changed).
+pub fn icons_combo(ui: &mut egui::Ui, salt: &str, choices: &[(String, String)], value: &mut String) -> bool {
+    let mut changed = false;
+    let shown = choices.iter().find(|(v, _)| v == value).map_or("Stars", |(_, l)| l.as_str()).to_string();
+    egui::ComboBox::from_id_salt(salt).selected_text(shown).width(180.0).show_ui(ui, |ui| {
+        for (v, label) in choices {
+            if ui.selectable_label(v == value, label).clicked() && v != value {
+                *value = v.clone();
+                changed = true;
+            }
+        }
+    });
+    changed
+}
+
 /// Open the card: start its pass (and remember it, so it keeps up from the next start).
 pub fn open(st: &mut AppState) {
     st.achievements.card_start();

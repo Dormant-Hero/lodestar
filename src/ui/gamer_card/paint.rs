@@ -3,7 +3,7 @@
 //! stars and compass roses (a lodestar is the star you steer by), drawn as meshes with a
 //! one-pixel soft edge, or one of the illustrated icon sets (`icons`).
 
-use super::icons::{self, Icons, Mark};
+use super::icons::{self, IconSet, Mark, Slot};
 use super::{Model, Palette};
 use crate::achievements::card::{Grade, Tier};
 use crate::theme::render::draw::layout_line;
@@ -143,12 +143,38 @@ fn arc(p: &Painter, c: Pos2, r: f32, from: f32, to: f32, stroke: Stroke) {
     p.add(Shape::line(pts, stroke));
 }
 
+/// The icon set's picture for `mark`, `size` across: false when the set has none for it (the
+/// star or gem is drawn instead). A picture still loading counts as drawn (nothing shows).
+fn picture(p: &Painter, set: &IconSet, mark: Mark, c: Pos2, size: f32, colour: Color32, alpha: f32) -> bool {
+    match set {
+        IconSet::Stars => false,
+        IconSet::Drawn(_) if matches!(mark, Mark::Grade(_)) => false,
+        IconSet::Drawn(b) => {
+            icons::draw_builtin(p, *b, mark, c, size, colour, alpha);
+            true
+        }
+        IconSet::Own(_) => match set.own(mark) {
+            Some(Slot::Ready(t)) => {
+                icons::image(p, t, c, size, alpha);
+                true
+            }
+            Some(Slot::Loading) => true,
+            _ => false,
+        },
+    }
+}
+
+/// A rarity grade's mark, `h` high: a gem in the grade's colour (or the icon set's picture).
+pub fn rarity_mark(p: &Painter, set: &IconSet, c: Pos2, h: f32, g: Grade, alpha: f32) {
+    if !picture(p, set, Mark::Grade(g), c, h * 2.0, grade_colour(g), alpha) {
+        gem(p, c, h, fade(grade_colour(g), alpha));
+    }
+}
+
 /// A tier's badge, about `r` in radius: a compass-rose family, more points the higher the tier
-/// (or the icon set's drawing).
-pub fn tier_badge(p: &Painter, c: Pos2, r: f32, t: Tier, ink: Color32, alpha: f32) {
-    let set = icons::current();
-    if set != Icons::Stars {
-        icons::draw(p, set, Mark::Tier(t), c, r * 2.3, tier_colour(t), alpha);
+/// (or the icon set's picture).
+pub fn tier_badge(p: &Painter, set: &IconSet, c: Pos2, r: f32, t: Tier, ink: Color32, alpha: f32) {
+    if picture(p, set, Mark::Tier(t), c, r * 2.3, tier_colour(t), alpha) {
         return;
     }
     let col = fade(tier_colour(t), alpha);
@@ -175,7 +201,8 @@ pub fn tier_badge(p: &Painter, c: Pos2, r: f32, t: Tier, ink: Color32, alpha: f3
 
 /// The level emblem: a star (or the icon set's emblem) in the level's colour, and a ring
 /// showing the way to the next level.
-pub fn emblem(p: &Painter, c: Pos2, r: f32, level: u32, fraction: f32, pal: &Palette, font: FontFamily) {
+#[allow(clippy::too_many_arguments)]
+pub fn emblem(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, fraction: f32, pal: &Palette, font: FontFamily) {
     let col = level_colour(level);
     let ring = r * 1.22;
     let width = r * 0.1;
@@ -198,12 +225,10 @@ pub fn emblem(p: &Painter, c: Pos2, r: f32, level: u32, fraction: f32, pal: &Pal
     if fraction > 0.0 {
         arc(p, c, ring, -FRAC_PI_2, -FRAC_PI_2 + fraction.min(1.0) * TAU, Stroke::new(width, col));
     }
-    let set = icons::current();
-    if set == Icons::Stars {
+    let drawn = picture(p, set, Mark::Level, c, r * 2.25, col, 1.0);
+    if !drawn {
         star(p, c, 8, r * 1.02, r * 0.66, fade(col, 0.3));
         star(p, c, 5, r, r * 0.55, col);
-    } else {
-        icons::draw(p, set, Mark::Emblem, c, r * 2.25, col, 1.0);
     }
     let text = level.to_string();
     let size = match text.len() {
@@ -211,23 +236,33 @@ pub fn emblem(p: &Painter, c: Pos2, r: f32, level: u32, fraction: f32, pal: &Pal
         3 => r * 0.42,
         _ => r * 0.32,
     };
+    let font = FontId::new(size, font);
     let ink = Color32::from_rgb(0x1a, 0x14, 0x08);
-    p.text(c + vec2(0.0, r * set.number_drop()), Align2::CENTER_CENTER, text, FontId::new(size, font), ink);
+    if drawn && matches!(set, IconSet::Own(_)) {
+        // On a player's picture (any colours): light with a dark edge, readable on both.
+        let at = c + vec2(0.0, r * set.number_drop());
+        let e = (size * 0.06).max(1.0);
+        for d in [vec2(-e, 0.0), vec2(e, 0.0), vec2(0.0, -e), vec2(0.0, e)] {
+            p.text(at + d, Align2::CENTER_CENTER, &text, font.clone(), ink);
+        }
+        p.text(at, Align2::CENTER_CENTER, text, font, Color32::WHITE);
+    } else {
+        let drop = if drawn { set.number_drop() } else { IconSet::Stars.number_drop() };
+        p.text(c + vec2(0.0, r * drop), Align2::CENTER_CENTER, text, font, ink);
+    }
 }
 
 /// The level's small mark (the controller chip), `size` across, centred at `c`.
-pub fn level_mark(p: &Painter, c: Pos2, size: f32, level: u32) {
+pub fn level_mark(p: &Painter, set: &IconSet, c: Pos2, size: f32, level: u32) {
     let col = level_colour(level);
-    let set = icons::current();
-    if set == Icons::Stars {
+    if !picture(p, set, Mark::Chip, c, size * 1.1, col, 1.0) {
         let pts = star_points(c, 5, size / 2.0, size / 4.2, 0.0);
         p.add(Shape::mesh(fan(c, &pts, col, 1.0 / p.pixels_per_point())));
-    } else {
-        icons::draw(p, set, Mark::Chip, c, size * 1.1, col, 1.0);
     }
 }
 
 /// Paint the whole card into `rect` (which should be `ASPECT` wide).
+#[allow(clippy::too_many_arguments)]
 pub fn paint(
     p: &Painter,
     rect: Rect,
@@ -236,6 +271,7 @@ pub fn paint(
     back: &Backdrop,
     frame: Option<egui::TextureId>,
     f: &Fonts,
+    icons: &IconSet,
 ) {
     let s = rect.width() / W;
     let at = |x: f32, y: f32| rect.min + vec2(x * s, y * s);
@@ -270,7 +306,7 @@ pub fn paint(
         p.galley(pos, layout_line(&p, t, font, c, w), c);
     };
     // Emblem.
-    emblem(&p, at(200.0, 235.0), 118.0 * s, m.level, m.fraction, pal, f.bold.clone());
+    emblem(&p, icons, at(200.0, 235.0), 118.0 * s, m.level, m.fraction, pal, f.bold.clone());
     // Name and level.
     line(at(392.0, 66.0), &m.name, bold(56.0), pal.text, 760.0 * s);
     text(at(394.0, 150.0), Align2::LEFT_TOP, &m.level_line, font(26.0), pal.dim);
@@ -303,7 +339,7 @@ pub fn paint(
         let x = 100.0 + k as f32 * 116.0;
         let n = m.tiers[k];
         let alpha = if n > 0 { 1.0 } else { 0.35 };
-        tier_badge(&p, at(x, 462.0), 30.0 * s, *t, pal.ink, alpha);
+        tier_badge(&p, icons, at(x, 462.0), 30.0 * s, *t, pal.ink, alpha);
         text(at(x, 506.0), Align2::CENTER_TOP, t.label(), font(16.0), fade(pal.dim, alpha.max(0.6)));
         text(at(x, 530.0), Align2::CENTER_TOP, &grouped(u64::from(n)), bold(30.0), fade(pal.text, alpha.max(0.6)));
     }
@@ -313,7 +349,7 @@ pub fn paint(
         let x = 836.0 + k as f32 * 74.0;
         let n = m.grades[k];
         let alpha = if n > 0 { 1.0 } else { 0.35 };
-        gem(&p, at(x, 462.0), 30.0 * s, fade(grade_colour(*g), alpha));
+        rarity_mark(&p, icons, at(x, 462.0), 30.0 * s, *g, alpha);
         text(at(x, 506.0), Align2::CENTER_TOP, &grouped(u64::from(n)), bold(28.0), fade(pal.text, alpha.max(0.6)));
         let label = match g {
             Grade::VeryRare => "Very rare",

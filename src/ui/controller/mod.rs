@@ -151,6 +151,8 @@ pub struct ControllerUi {
     card: Option<card::CardView>,
     /// Where the level chip was drawn (a click opens the card).
     card_chip: Option<Rect>,
+    /// The gamer card's icons for the chip, this frame.
+    card_icons: crate::ui::gamer_card::icons::IconSet,
     /// Home page, navigation rail and section pages of rail themes (home.rs).
     home: home::HomeState,
     /// The menu button's in-game menu and screens, clock / battery, the mouse pointer
@@ -293,6 +295,7 @@ impl ControllerUi {
             history: None,
             card: None,
             card_chip: None,
+            card_icons: Default::default(),
             home: Default::default(),
             sys: Default::default(),
             welcome: Default::default(),
@@ -1084,6 +1087,9 @@ impl ControllerUi {
         let screen = ui.max_rect();
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt.clamp(1.0 / 240.0, 1.0 / 20.0)));
         let kb = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        // The gamer card's icons, for its chip by the clock.
+        self.card_icons =
+            if st.config.gamer_card.home_chip { crate::ui::gamer_card::icons::resolve(st) } else { Default::default() };
         if let Some(l) = &mut self.achievements {
             l.hold_ends(ui.input(|i| (i.keys_down.contains(&egui::Key::Home), i.keys_down.contains(&egui::Key::End))));
         }

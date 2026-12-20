@@ -32,6 +32,7 @@ enum Click {
     Save,
     Copy,
     Style(String),
+    Icons(String),
     Game(Option<GameId>),
     ChoosePicture,
     Open(GameId),
@@ -54,6 +55,7 @@ impl DesktopUi {
         }
         let card = gc::card(st);
         let model = gc::model(st);
+        let icons = gc::icons::resolve(st);
         let Some(page) = self.card.as_mut() else { return };
         // A picture being taken or chosen.
         if let Some(shot) = &page.shot
@@ -92,7 +94,7 @@ impl DesktopUi {
                 let w = ui.available_width().min(980.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(w, w / paint::ASPECT), Sense::hover());
                 if let Some(m) = &model {
-                    paint_card(ui, st, rect, m, card.as_deref(), &fonts);
+                    paint_card(ui, st, rect, m, card.as_deref(), &fonts, &icons);
                 }
                 if let Some((copy, waited)) = page.want_shot {
                     let view = ui.clip_rect().expand(1.0);
@@ -112,7 +114,7 @@ impl DesktopUi {
                 controls(ui, st, &pal, page, card.as_deref(), &mut click);
                 if let Some(c) = &card {
                     ui.add_space(18.0);
-                    lists(ui, st, &pal, &self.fonts.bold, c, w, &mut click);
+                    lists(ui, st, &pal, &self.fonts.bold, c, w, &icons, &mut click);
                 }
                 ui.add_space(14.0);
                 let a = &st.config.achievements;
@@ -140,6 +142,10 @@ impl DesktopUi {
             }
             Some(Click::Style(s)) => {
                 st.config.gamer_card.style = s;
+                st.save_config();
+            }
+            Some(Click::Icons(v)) => {
+                st.config.gamer_card.icons = v;
                 st.save_config();
             }
             Some(Click::Game(g)) => {
@@ -181,7 +187,15 @@ fn grade_lines() -> String {
 }
 
 /// The card itself, over its style's art.
-fn paint_card(ui: &Ui, st: &mut AppState, rect: Rect, m: &gc::Model, card: Option<&Card>, fonts: &paint::Fonts) {
+fn paint_card(
+    ui: &Ui,
+    st: &mut AppState,
+    rect: Rect,
+    m: &gc::Model,
+    card: Option<&Card>,
+    fonts: &paint::Fonts,
+    icons: &gc::icons::IconSet,
+) {
     let ctx = ui.ctx().clone();
     let style = gc::style(&st.config.gamer_card.style);
     let back = match style.art {
@@ -195,7 +209,7 @@ fn paint_card(ui: &Ui, st: &mut AppState, rect: Rect, m: &gc::Model, card: Optio
     }
     .unwrap_or(paint::Backdrop::Plain);
     let frame = gc::art(&ctx, style, true).map(|t| t.id());
-    paint::paint(ui.painter(), rect, m, &style.palette, &back, frame, fonts);
+    paint::paint(ui.painter(), rect, m, &style.palette, &back, frame, fonts, icons);
 }
 
 fn full_uv() -> Rect {
@@ -247,6 +261,13 @@ fn controls(
             }
         }
         ui.add_space(12.0);
+        ui.label(RichText::new("Icons").color(pal.dim));
+        let choices = gc::icons::choices(&st.paths.data_dir);
+        let mut icons = st.config.gamer_card.icons.clone();
+        if gc::icons_combo(ui, "ls_card_icons", &choices, &mut icons) {
+            *click = Some(Click::Icons(icons));
+        }
+        ui.add_space(12.0);
         ui.label(RichText::new("Name").color(pal.dim));
         let auto = gc::automatic_name(&st.config.achievements.ra_username);
         let name = page.name.get_or_insert_with(|| st.config.gamer_card.name.clone());
@@ -275,6 +296,7 @@ fn controls(
 }
 
 /// "Your games" by tier and "Rarest awards", side by side.
+#[allow(clippy::too_many_arguments)]
 fn lists(
     ui: &mut Ui,
     st: &mut AppState,
@@ -282,6 +304,7 @@ fn lists(
     bold: &egui::FontFamily,
     c: &Card,
     w: f32,
+    icons: &gc::icons::IconSet,
     click: &mut Option<Click>,
 ) {
     if c.games.is_empty() {
@@ -306,7 +329,7 @@ fn lists(
                 if r.hovered() {
                     p.rect_filled(rect, 6.0, pal.hover);
                 }
-                paint::tier_badge(p, pos2(rect.left() + 20.0, rect.center().y), 12.0, g.tier, pal.bg, 1.0);
+                paint::tier_badge(p, icons, pos2(rect.left() + 20.0, rect.center().y), 12.0, g.tier, pal.bg, 1.0);
                 let name = crate::ui::game_name(st, g.id);
                 let x = rect.left() + 42.0;
                 let right = format!("{} of {} · {} points", g.earned, g.total, paint::grouped(g.points));
@@ -347,7 +370,7 @@ fn lists(
                     Some(t) => {
                         p.image(t.id(), icon, full_uv(), Color32::WHITE);
                     }
-                    None => paint::gem(p, icon.center(), 14.0, paint::grade_colour(grade)),
+                    None => paint::rarity_mark(p, icons, icon.center(), 14.0, grade, 1.0),
                 }
                 let x = rect.left() + 44.0;
                 let pct = s.rarity.map(gc::percent).unwrap_or_default();

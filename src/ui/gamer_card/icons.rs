@@ -1,18 +1,68 @@
-//! The gamer card's icon sets: what stands for the level and for each tier. Stars are drawn as
-//! meshes in `paint`; the illustrated sets are SVG (`assets/gamer-card/icons/<set>-<mark>.svg`)
+//! The gamer card's icon sets: the pictures for the level, each tier, the controller chip and
+//! the rarity grades. The player picks one (`CardConfig::icons`): stars and gems (drawn as
+//! meshes in `paint`), a built-in set (SVG in `assets/gamer-card/icons/<set>-<mark>.svg`
 //! whose colour placeholders are filled in with the tier's or level's colour, rasterised once
-//! per colour and size.
+//! per colour and size), or a set of their own: a folder of pictures under
+//! `<data>/gamer-card-icons/`, loaded through the image cache like theme pictures. A picture
+//! a set doesn't have (or can't be shown) falls back to the star or gem for its place.
 
-use crate::achievements::card::Tier;
+use crate::achievements::card::{Grade, Tier};
+use crate::app::AppState;
+use crate::images::ImgSize;
 use egui::{Color32, Context, Painter, Pos2, Rect, TextureHandle, TextureOptions, pos2, vec2};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
-/// The drawings for levels and tiers.
+/// The places a set has a picture for; their names are also the player's file names.
+pub const SLOTS: [&str; 13] = [
+    "rookie",
+    "apprentice",
+    "journeyman",
+    "expert",
+    "master",
+    "grandmaster",
+    "level",
+    "chip",
+    "common",
+    "uncommon",
+    "rare",
+    "very-rare",
+    "legendary",
+];
+const LEVEL: usize = 6;
+const CHIP: usize = 7;
+
+/// What a picture stands for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Icons {
-    /// Stars and compass roses.
-    Stars,
+pub enum Mark {
+    Tier(Tier),
+    /// The level emblem.
+    Level,
+    /// The level chip in controller mode.
+    Chip,
+    Grade(Grade),
+}
+
+impl Mark {
+    pub fn slot(self) -> usize {
+        match self {
+            Mark::Tier(t) => t.index(),
+            Mark::Level => LEVEL,
+            Mark::Chip => CHIP,
+            Mark::Grade(g) => 8 + Grade::ALL.iter().position(|x| *x == g).unwrap_or(0),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ built-in sets
+
+/// The sets that come with Lodestar (besides the stars).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Builtin {
+    /// A wooden plaque up to a grand trophy.
+    Trophies,
     /// Shields: a wooden buckler up to a dragon crest.
     Crests,
     /// Weapons: a dagger up to a crowned greatsword.
@@ -21,23 +71,30 @@ pub enum Icons {
     Sigils,
 }
 
-/// The set the card uses.
-pub const ICONS: Icons = Icons::Stars;
-
-impl Icons {
-    pub const ALL: [Icons; 4] = [Icons::Stars, Icons::Crests, Icons::Blades, Icons::Sigils];
+impl Builtin {
+    pub const ALL: [Builtin; 4] = [Builtin::Trophies, Builtin::Crests, Builtin::Blades, Builtin::Sigils];
 
     pub fn id(self) -> &'static str {
         match self {
-            Icons::Stars => "stars",
-            Icons::Crests => "crests",
-            Icons::Blades => "blades",
-            Icons::Sigils => "sigils",
+            Builtin::Trophies => "trophies",
+            Builtin::Crests => "crests",
+            Builtin::Blades => "blades",
+            Builtin::Sigils => "sigils",
         }
     }
 
-    /// The set's drawings: the six tiers, the level emblem, the chip (None: stars).
-    fn svgs(self) -> Option<&'static [&'static str; 8]> {
+    pub fn label(self) -> &'static str {
+        match self {
+            Builtin::Trophies => "Trophies",
+            Builtin::Crests => "Crests",
+            Builtin::Blades => "Blades",
+            Builtin::Sigils => "Sigils",
+        }
+    }
+
+    /// The set's drawings: the six tiers, the level emblem, the chip (the rarity grades stay
+    /// gems).
+    pub fn svgs(self) -> &'static [&'static str; 8] {
         macro_rules! set {
             ($id:literal) => {
                 [
@@ -52,61 +109,33 @@ impl Icons {
                 ]
             };
         }
+        static TROPHIES: [&str; 8] = set!("trophies");
         static CRESTS: [&str; 8] = set!("crests");
         static BLADES: [&str; 8] = set!("blades");
         static SIGILS: [&str; 8] = set!("sigils");
         match self {
-            Icons::Stars => None,
-            Icons::Crests => Some(&CRESTS),
-            Icons::Blades => Some(&BLADES),
-            Icons::Sigils => Some(&SIGILS),
+            Builtin::Trophies => &TROPHIES,
+            Builtin::Crests => &CRESTS,
+            Builtin::Blades => &BLADES,
+            Builtin::Sigils => &SIGILS,
         }
     }
 
     /// Where the level's number sits in the emblem, below its centre (a share of its radius).
-    pub fn number_drop(self) -> f32 {
+    fn number_drop(self) -> f32 {
         match self {
-            Icons::Stars => 0.06,
-            Icons::Crests => -0.03,
-            Icons::Blades => 0.0,
-            Icons::Sigils => 0.09,
+            Builtin::Trophies => -0.12,
+            Builtin::Crests => -0.03,
+            Builtin::Blades => 0.0,
+            Builtin::Sigils => 0.09,
         }
     }
 }
 
-/// The set in use: `ICONS`, or in a screenshot run with made-up achievements, the one its
-/// `icons-<set>` names (to compare the sets).
-pub fn current() -> Icons {
-    static SET: OnceLock<Icons> = OnceLock::new();
-    *SET.get_or_init(|| crate::ui::achievements::fake_kind().and_then(|k| chosen(&k)).unwrap_or(ICONS))
-}
-
-/// The set an `icons-<set>` among `kind`'s words names.
-fn chosen(kind: &str) -> Option<Icons> {
-    kind.split(',')
-        .find_map(|w| w.trim().strip_prefix("icons-"))
-        .and_then(|id| Icons::ALL.into_iter().find(|i| i.id() == id))
-}
-
-/// What a drawing stands for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Mark {
-    Tier(Tier),
-    /// The level emblem.
-    Emblem,
-    /// The level chip in controller mode.
-    Chip,
-}
-
-impl Mark {
-    fn index(self) -> usize {
-        match self {
-            Mark::Tier(t) => t.index(),
-            Mark::Emblem => 6,
-            Mark::Chip => 7,
-        }
-    }
-}
+/// The setting's value for the stars (the default).
+pub const STARS: &str = "stars";
+/// A player's set is chosen as this and its folder's name.
+const OWN: &str = "own:";
 
 /// A drawing's SVG with its placeholders filled in from `colour`: $M itself, $D darker, $S much
 /// darker, $L lighter, $H nearly white.
@@ -121,68 +150,337 @@ pub fn coloured(svg: &str, colour: Color32) -> String {
         .replace("$H", &hex(mix(0.8, 255.0)))
 }
 
-/// Sizes are rendered in steps of this many pixels (a resize doesn't render every size).
+/// Built-in drawings are rendered in steps of this many pixels (a resize doesn't render every
+/// size), and never larger than `MAX_PX`.
 const STEP: u32 = 16;
 const MAX_PX: u32 = 512;
 
-type Key = (Icons, Mark, [u8; 4], u32);
+type Key = (Builtin, usize, [u8; 4], u32);
 type Cache = Arc<Mutex<HashMap<Key, Option<TextureHandle>>>>;
 
-fn texture(ctx: &Context, set: Icons, mark: Mark, colour: Color32, px: u32) -> Option<TextureHandle> {
-    let svg = set.svgs()?[mark.index()];
+fn builtin_texture(ctx: &Context, set: Builtin, slot: usize, colour: Color32, px: u32) -> Option<TextureHandle> {
+    let svg = set.svgs().get(slot)?;
     let cache: Cache =
         ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("ls_gamer_card_icons")).clone());
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    let key = (set, mark, colour.to_array(), px);
     cache
-        .entry(key)
+        .entry((set, slot, colour.to_array(), px))
         .or_insert_with(|| {
             let img = super::rasterize(coloured(svg, colour).as_bytes(), px)?;
-            let name = format!("gamer-card-icon-{}-{}-{px}", set.id(), mark.index());
+            let name = format!("gamer-card-icon-{}-{slot}-{px}", set.id());
             Some(ctx.load_texture(name, img, TextureOptions::LINEAR))
         })
         .clone()
 }
 
-/// Draw `mark` of `set` (not stars) `size` points across, centred at `c`, in `colour`, faded
-/// to `alpha`.
-pub fn draw(p: &Painter, set: Icons, mark: Mark, c: Pos2, size: f32, colour: Color32, alpha: f32) {
-    let px = ((size * p.pixels_per_point()).ceil().max(1.0) as u32).div_ceil(STEP) * STEP;
-    let Some(t) = texture(p.ctx(), set, mark, colour, px.min(MAX_PX)) else { return };
-    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-    p.image(t.id(), Rect::from_center_size(c, vec2(size, size)), uv, Color32::WHITE.gamma_multiply(alpha));
+// ------------------------------------------------------------------ the player's sets
+
+/// The player's sets live in this folder of Lodestar's data folder, one folder each.
+pub fn own_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("gamer-card-icons")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// At most this many of the player's sets are listed (by name).
+pub const MAX_SETS: usize = 50;
+/// A set's folder name is used up to this many characters (longer ones are left out).
+pub const MAX_NAME_CHARS: usize = 60;
+/// A picture over this size isn't shown (its place keeps the star or gem).
+pub const MAX_PICTURE_BYTES: u64 = 8 * 1024 * 1024;
+/// The picture types a set's files may be, in the order they are looked for.
+pub const EXTENSIONS: [&str; 5] = ["png", "svg", "webp", "jpg", "jpeg"];
+/// The folder is looked at again at most this often.
+const RESCAN: Duration = Duration::from_secs(3);
 
-    #[test]
-    fn every_drawing_renders_with_its_colours_filled_in() {
-        for set in Icons::ALL {
-            let Some(svgs) = set.svgs() else { continue };
-            for (k, svg) in svgs.iter().enumerate() {
-                let filled = coloured(svg, Color32::from_rgb(0x5a, 0xa2, 0xff));
-                assert!(!filled.contains('$'), "{} {k}: a placeholder left", set.id());
-                let img = crate::ui::gamer_card::rasterize(filled.as_bytes(), 48)
-                    .unwrap_or_else(|| panic!("{} {k} doesn't render", set.id()));
-                assert_eq!(img.size, [48, 48]);
-                assert!(img.pixels.iter().any(|p| p.a() > 0), "{} {k} is empty", set.id());
-            }
+/// A place's file in a player's set.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum File {
+    Missing,
+    /// Over `MAX_PICTURE_BYTES`.
+    TooBig(PathBuf),
+    Found(PathBuf, (u64, SystemTime)),
+}
+
+/// One of the player's sets as found in its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnSet {
+    pub name: String,
+    pub files: Vec<File>,
+}
+
+impl OwnSet {
+    /// How many places have a picture that will be shown.
+    pub fn found(&self) -> usize {
+        self.files.iter().filter(|f| matches!(f, File::Found(..))).count()
+    }
+}
+
+/// Read the player's sets in `dir` (no cache): folders with a usable name, by name, at most
+/// `MAX_SETS`; in each, the first file `<place>.<ext>` per place.
+pub fn scan(dir: &Path) -> Vec<OwnSet> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| usable_name(n))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.truncate(MAX_SETS);
+    names
+        .into_iter()
+        .map(|name| {
+            let folder = dir.join(&name);
+            let files = SLOTS.iter().map(|slot| find(&folder, slot)).collect();
+            OwnSet { name, files }
+        })
+        .collect()
+}
+
+fn usable_name(n: &str) -> bool {
+    !n.is_empty() && !n.starts_with('.') && n.chars().count() <= MAX_NAME_CHARS && !n.chars().any(char::is_control)
+}
+
+fn find(folder: &Path, slot: &str) -> File {
+    for ext in EXTENSIONS {
+        let p = folder.join(format!("{slot}.{ext}"));
+        // Only plain files (a link is followed; a device or folder isn't a picture).
+        let Ok(meta) = std::fs::metadata(&p) else { continue };
+        if !meta.is_file() {
+            continue;
+        }
+        if meta.len() > MAX_PICTURE_BYTES {
+            return File::TooBig(p);
+        }
+        let at = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        return File::Found(p, (meta.len(), at));
+    }
+    File::Missing
+}
+
+/// The last scan of a folder, when, and pictures changed since (to load them again).
+struct Scanned {
+    at: Instant,
+    sets: Arc<Vec<OwnSet>>,
+    changed: Vec<PathBuf>,
+}
+
+fn scans() -> &'static Mutex<HashMap<PathBuf, Scanned>> {
+    static SCANS: OnceLock<Mutex<HashMap<PathBuf, Scanned>>> = OnceLock::new();
+    SCANS.get_or_init(Default::default)
+}
+
+/// The player's sets in `dir`, looked at again at most every `RESCAN`.
+pub fn own_sets(dir: &Path) -> Arc<Vec<OwnSet>> {
+    let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(s) = scans.get(dir)
+        && s.at.elapsed() < RESCAN
+    {
+        return s.sets.clone();
+    }
+    let sets = Arc::new(scan(dir));
+    let entry = scans.entry(dir.to_path_buf()).or_insert_with(|| Scanned {
+        at: Instant::now(),
+        sets: Arc::new(vec![]),
+        changed: vec![],
+    });
+    // A picture replaced (another size or time) is loaded again.
+    let before: HashMap<&PathBuf, &(u64, SystemTime)> = entry
+        .sets
+        .iter()
+        .flat_map(|s| &s.files)
+        .filter_map(|f| match f {
+            File::Found(p, stamp) => Some((p, stamp)),
+            _ => None,
+        })
+        .collect();
+    for f in sets.iter().flat_map(|s| &s.files) {
+        if let File::Found(p, stamp) = f
+            && before.get(p).is_some_and(|b| *b != stamp)
+        {
+            entry.changed.push(p.clone());
+        }
+    }
+    entry.at = Instant::now();
+    entry.sets = sets.clone();
+    sets
+}
+
+fn take_changed(dir: &Path) -> Vec<PathBuf> {
+    let mut scans = scans().lock().unwrap_or_else(|e| e.into_inner());
+    scans.get_mut(dir).map(|s| std::mem::take(&mut s.changed)).unwrap_or_default()
+}
+
+// ------------------------------------------------------------------ choosing
+
+/// The choices for the setting, in order: (value, label).
+pub fn choices(data_dir: &Path) -> Vec<(String, String)> {
+    let mut v = vec![(STARS.to_string(), "Stars".to_string())];
+    v.extend(Builtin::ALL.iter().map(|b| (b.id().to_string(), b.label().to_string())));
+    v.extend(own_sets(&own_dir(data_dir)).iter().map(|s| (format!("{OWN}{}", s.name), format!("{} (yours)", s.name))));
+    v
+}
+
+/// The label of the setting's value (a player's set that's gone: the stars it falls back to).
+pub fn label(value: &str, data_dir: &Path) -> String {
+    choices(data_dir).into_iter().find(|(v, _)| v == value).map_or_else(|| "Stars".to_string(), |(_, l)| l)
+}
+
+/// The player's set a setting's value names.
+pub fn own_name(value: &str) -> Option<&str> {
+    value.strip_prefix(OWN)
+}
+
+/// A place of a player's set this frame.
+#[derive(Clone)]
+pub enum Slot {
+    /// No picture (or one that can't be shown): the star or gem.
+    Fallback,
+    /// Being loaded: nothing yet.
+    Loading,
+    Ready(TextureHandle),
+}
+
+/// The pictures to draw with this frame.
+#[derive(Clone, Default)]
+pub enum IconSet {
+    #[default]
+    Stars,
+    Drawn(Builtin),
+    Own(Arc<Vec<Slot>>),
+}
+
+impl IconSet {
+    /// Where the level's number sits in the emblem, below its centre (a share of its radius).
+    pub fn number_drop(&self) -> f32 {
+        match self {
+            IconSet::Stars => 0.06,
+            IconSet::Drawn(b) => b.number_drop(),
+            IconSet::Own(_) => 0.0,
         }
     }
 
-    #[test]
-    fn a_screenshot_run_can_pick_a_set() {
-        assert_eq!(chosen("steam,card,icons-crests"), Some(Icons::Crests));
-        assert_eq!(chosen("steam, icons-sigils ,card"), Some(Icons::Sigils));
-        assert_eq!(chosen("steam,card"), None);
-        assert_eq!(chosen("icons-hearts"), None);
-    }
-
-    #[test]
-    fn colours_are_filled_in_lighter_and_darker() {
-        let s = coloured("$M $D $S $L $H", Color32::from_rgb(200, 100, 0));
-        assert_eq!(s, "#c86400 #6e3700 #381c00 #e1aa73 #f4e0cc");
+    /// A player's set's picture for `mark` (None: not a player's set).
+    pub fn own(&self, mark: Mark) -> Option<&Slot> {
+        match self {
+            IconSet::Own(slots) => Some(slots.get(mark.slot()).unwrap_or(&Slot::Fallback)),
+            _ => None,
+        }
     }
 }
+
+/// The set the player chose, with this frame's pictures.
+pub fn resolve(st: &mut AppState) -> IconSet {
+    let value = st.config.gamer_card.icons.as_str();
+    if let Some(b) = Builtin::ALL.into_iter().find(|b| b.id() == value) {
+        return IconSet::Drawn(b);
+    }
+    let Some(name) = own_name(value).map(str::to_string) else { return IconSet::Stars };
+    let dir = own_dir(&st.paths.data_dir);
+    let sets = own_sets(&dir);
+    for p in take_changed(&dir) {
+        st.images.invalidate(&p);
+    }
+    // The folder is gone (renamed, removed): the stars, until it's back.
+    let Some(set) = sets.iter().find(|s| s.name == name) else { return IconSet::Stars };
+    let slots = set
+        .files
+        .iter()
+        .map(|f| match f {
+            File::Found(p, _) => match st.images.get(p, ImgSize::Thumb) {
+                Some(t) => Slot::Ready(t),
+                None if st.images.is_failed(p, ImgSize::Thumb) => Slot::Fallback,
+                None => Slot::Loading,
+            },
+            File::Missing | File::TooBig(_) => Slot::Fallback,
+        })
+        .collect();
+    IconSet::Own(Arc::new(slots))
+}
+
+// ------------------------------------------------------------------ drawing
+
+/// Draw a built-in set's `mark` `size` points across, centred at `c`, in `colour`, faded to
+/// `alpha`.
+pub fn draw_builtin(p: &Painter, set: Builtin, mark: Mark, c: Pos2, size: f32, colour: Color32, alpha: f32) {
+    let px = ((size * p.pixels_per_point()).ceil().max(1.0) as u32).div_ceil(STEP) * STEP;
+    let Some(t) = builtin_texture(p.ctx(), set, mark.slot(), colour, px.min(MAX_PX)) else { return };
+    image(p, &t, c, size, alpha);
+}
+
+/// A picture fitted into a square `size` across centred at `c` (its own shape kept).
+pub fn image(p: &Painter, t: &TextureHandle, c: Pos2, size: f32, alpha: f32) {
+    let [w, h] = t.size().map(|v| v.max(1) as f32);
+    let s = size / w.max(h);
+    let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    p.image(t.id(), Rect::from_center_size(c, vec2(w * s, h * s)), uv, Color32::WHITE.gamma_multiply(alpha));
+}
+
+// ------------------------------------------------------------------ making one
+
+/// What the folder's readme says.
+const README: &str = "\
+Gamer card icons
+================
+
+Each folder here is an icon set for your gamer card. Pick it in Settings → Achievements (or on the
+gamer card's page) once its folder is here.
+
+A set is a folder of pictures, named after what they stand for:
+
+  rookie, apprentice, journeyman, expert, master, grandmaster   the six tiers of a game
+  level                                                         the level badge (your level's number is written on top, in its middle)
+  chip                                                          the small mark next to the clock in controller mode
+  common, uncommon, rare, very-rare, legendary                  achievement rarity
+
+each as .png, .svg, .webp, .jpg or .jpeg (for example rookie.png). Every picture is optional: a place
+without one keeps the star (or the gem, for rarity). Square pictures with a see-through background
+look best; up to 8 MB each. Lodestar notices new and changed pictures within a few seconds.
+
+The folder \"Example\" holds the Trophies set as pictures to start from: copy it, rename the copy and
+change or replace its pictures.
+
+Your level and points work the same whichever set you use: only the pictures change.
+";
+
+/// The example set: the Trophies drawn in their tiers' colours, the level badge in gold.
+fn example_files() -> Vec<(String, String)> {
+    let svgs = Builtin::Trophies.svgs();
+    let mut v: Vec<(String, String)> = Tier::ALL
+        .iter()
+        .map(|t| (format!("{}.svg", SLOTS[t.index()]), coloured(svgs[t.index()], super::paint::tier_colour(*t))))
+        .collect();
+    let gold = super::paint::level_colour(30);
+    v.push((format!("{}.svg", SLOTS[LEVEL]), coloured(svgs[6], gold)));
+    v.push((format!("{}.svg", SLOTS[CHIP]), coloured(svgs[7], gold)));
+    v
+}
+
+/// The folder for the player's sets, with its readme and (when it has no set yet) the example
+/// set written the first time.
+pub fn prepare_folder(data_dir: &Path) -> std::io::Result<PathBuf> {
+    let dir = own_dir(data_dir);
+    std::fs::create_dir_all(&dir)?;
+    let readme = dir.join("README.txt");
+    if !readme.exists() {
+        crate::fsutil::write_atomic(&readme, README.as_bytes())?;
+    }
+    if scan(&dir).is_empty() {
+        let example = dir.join("Example");
+        std::fs::create_dir_all(&example)?;
+        for (name, text) in example_files() {
+            crate::fsutil::write_atomic(&example.join(name), text.as_bytes())?;
+        }
+    }
+    Ok(dir)
+}
+
+/// "Open icon folder": make it ready and show it.
+pub fn open_folder(st: &mut AppState) {
+    match prepare_folder(&st.paths.data_dir) {
+        Ok(dir) => st.open_path(&dir),
+        Err(e) => st.notify_error(format!("Couldn't make the icon folder: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod tests;

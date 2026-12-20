@@ -211,6 +211,11 @@ impl ControllerUi {
                             on(st.config.gamer_card.home_chip),
                             Act::Setting(Setting::GamerCardChip),
                         ));
+                        v.push(Item::value(
+                            "Gamer card icons",
+                            crate::ui::gamer_card::icons::label(&st.config.gamer_card.icons, &st.paths.data_dir),
+                            Act::Setting(Setting::GamerCardIcons),
+                        ));
                     }
                 }
                 v.push(Item::value("Text size", c.text_size.label(), Act::Setting(Setting::TextSize)));
@@ -674,6 +679,16 @@ impl ControllerUi {
             }
             _ => {}
         }
+        if s == Setting::GamerCardIcons {
+            // The player's sets come from their folder: the list is the icons module's.
+            let choices = crate::ui::gamer_card::icons::choices(&st.paths.data_dir);
+            let at = choices.iter().position(|(v, _)| *v == st.config.gamer_card.icons);
+            let next = at.map_or(0, |i| (i + 1) % choices.len());
+            st.config.gamer_card.icons = choices[next].0.clone();
+            st.save_config();
+            self.refresh_settings(st);
+            return;
+        }
         if s == Setting::GameBackground {
             // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
             crate::ui::game_background::set(st, st.game_background().next());
@@ -810,6 +825,8 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
         Setting::GamerCard => cfg.gamer_card.show = !cfg.gamer_card.show,
         Setting::GamerCardChip => cfg.gamer_card.home_chip = !cfg.gamer_card.home_chip,
+        // Stepped through in `apply_setting` (the player's sets are read from their folder).
+        Setting::GamerCardIcons => {}
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
         Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
