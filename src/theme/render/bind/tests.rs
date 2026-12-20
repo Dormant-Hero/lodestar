@@ -166,6 +166,7 @@ fn resolves_bindings() {
         focused: false,
         page: false,
         collection_art: None,
+        desk: None,
     };
     assert_eq!(b.resolve("{list.countlabel} · {section.name}", false), "12 games · Sources");
     assert_eq!(b.resolve("{game.genrelist}", false), "Puzzle|FPS");
@@ -396,5 +397,45 @@ fn only_one_whole_stored_binding_is_a_stored_path() {
         "",
     ] {
         assert!(!stored(e), "{e}");
+    }
+}
+
+#[test]
+fn ui_values_follow_the_desktop_settings_and_are_empty_elsewhere() {
+    let ui = super::super::DeskUi { show_names: true, background_image: true, cover_width: 180.0, cover_height: 270.0 };
+    let b = Binder { desk: Some(DeskValues { ui }), ..Default::default() };
+    let all = "{ui.show_names}|{ui.background_image}|{ui.cover_width}|{ui.cover_height}";
+    assert_eq!(b.resolve(all, false), "true|true|180|270");
+    let ui = super::super::DeskUi { cover_width: 170.5, ..Default::default() };
+    let b = Binder { desk: Some(DeskValues { ui }), ..Default::default() };
+    assert_eq!(b.resolve(all, false), "||170.5|0");
+    assert_eq!(Binder::default().resolve(all, false), "|||", "nothing outside the desktop's parts");
+}
+
+#[test]
+fn the_background_rule_is_the_ambient_one_for_every_choice_and_theme() {
+    use crate::config::DesktopView;
+    use crate::theme::DesktopStyle;
+    use crate::ui::desktop::DesktopUi;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    for choice in [None, Some(true), Some(false)] {
+        for (theme, details_only) in [(false, false), (true, false), (true, true)] {
+            for view in [DesktopView::Grid, DesktopView::Details] {
+                let style = DesktopStyle {
+                    background_image: theme,
+                    background_image_details_only: details_only,
+                    ..Default::default()
+                };
+                let mut t = (*st.desktop_theme).clone();
+                t.file.desktop = style.clone();
+                st.desktop_theme = Arc::new(t);
+                st.config.desktop.background_image = choice;
+                st.config.desktop.view = view;
+                let rule = super::super::DeskUi::background_image(choice, &style, view == DesktopView::Details);
+                assert_eq!(rule, DesktopUi::ambient_enabled(&st), "{choice:?} {theme} {details_only} {view:?}");
+                assert_eq!(rule, choice.unwrap_or(theme && (!details_only || view == DesktopView::Details)));
+            }
+        }
     }
 }

@@ -160,6 +160,7 @@ impl Renderer {
                     focused: false,
                     page: kind == ViewKind::Details,
                     collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
+                    desk: None,
                 };
                 for &ei in &view.order {
                     let Element::Image { common, path, fit, .. } = &view.view.elements[ei] else {

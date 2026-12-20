@@ -32,9 +32,9 @@ mod scene;
 mod stack;
 mod video;
 
-pub use bind::{Binder, CollectionItem};
+pub use bind::{Binder, CollectionItem, DeskValues};
 pub use rows::{pick_rows, rail_entries};
-pub use scene::{DeskScene, Items, RailScene, RowScene, Scene, SceneExtra};
+pub use scene::{DeskScene, DeskUi, Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_element, prepare_view.
 pub use prepare::*;
 
@@ -647,6 +647,7 @@ impl Renderer {
             focused: false,
             page: scene.view_ref().is_game_page(),
             collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
+            desk: scene.extra.desk.map(|d| DeskValues { ui: d.ui }),
         };
         let mut f = Frame {
             painter,

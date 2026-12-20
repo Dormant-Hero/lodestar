@@ -67,7 +67,7 @@ fn draw(theme: &Theme, views: &[ViewRef], frames: usize) {
                     section: Some("Platforms"),
                     rail: None,
                     row: 0,
-                    desk: desk.map(|part| DeskScene { part, item: None }),
+                    desk: desk.map(DeskScene::new),
                 },
             };
             for _ in 0..frames {

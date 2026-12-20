@@ -9,6 +9,7 @@ mod list;
 mod section;
 mod system;
 mod theme;
+mod ui;
 
 pub use dates::{format_date, local_time};
 pub use game::{format_size, set_achievements, set_library_achievements};
@@ -99,6 +100,7 @@ const NAMESPACES: &[(&str, Namespace)] = &[
     ("section", section::field),
     ("system", system::field),
     ("theme", theme::field),
+    ("ui", ui::field),
 ];
 
 /// The field a key names and its argument. The key splits at its first `.` into namespace and
@@ -190,6 +192,10 @@ pub(crate) const KEYS: &[&str] = &[
     "system.battery",
     "system.charging",
     "theme.dir",
+    "ui.show_names",
+    "ui.background_image",
+    "ui.cover_width",
+    "ui.cover_height",
 ];
 
 /// One entry of the collections view.
@@ -222,6 +228,14 @@ pub struct Binder<'a> {
     /// The theme's own pictures per collection (`Theme::own_art`) for `{collection.art.*}` /
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
     pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
+    /// Drawing a desktop part: what its own bindings read (`{ui.*}`).
+    pub desk: Option<DeskValues>,
+}
+
+/// What only a desktop part's bindings read.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DeskValues {
+    pub ui: super::DeskUi,
 }
 
 impl<'a> Binder<'a> {

@@ -5,7 +5,7 @@
 use super::draw::Hint;
 use super::{Binder, CollectionItem};
 use crate::model::Game;
-use crate::theme::{DeskPart, ViewKind, ViewRef};
+use crate::theme::{DeskPart, DesktopStyle, ViewKind, ViewRef};
 
 /// The focusable items a view shows.
 #[derive(Clone, Copy)]
@@ -93,10 +93,41 @@ pub struct SceneExtra<'a> {
 
 /// A desktop part being drawn, and for a tile, a list row or a group header, the item it is
 /// drawn for (a stable key, such as the game's id): each item's pictures fade on their own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeskScene {
     pub part: DeskPart,
     pub item: Option<u64>,
+    /// The desktop's settings the part follows (`{ui.*}`).
+    pub ui: DeskUi,
+}
+
+#[cfg(test)]
+impl DeskScene {
+    /// The part drawn once, with Lodestar's default settings.
+    pub fn new(part: DeskPart) -> DeskScene {
+        DeskScene { part, item: None, ui: DeskUi::default() }
+    }
+}
+
+/// The desktop's settings a part follows instead of values of its own (`{ui.*}`), as the host
+/// window has them: the covers sized as its grid sizes them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DeskUi {
+    /// Names under the covers.
+    pub show_names: bool,
+    /// The game's art behind the window.
+    pub background_image: bool,
+    /// The grid's cover size, in points.
+    pub cover_width: f32,
+    pub cover_height: f32,
+}
+
+impl DeskUi {
+    /// Whether the game's art is drawn behind the window: the user's choice, else the theme's
+    /// (`details`: the details view shows, where a theme may ask for it alone).
+    pub fn background_image(choice: Option<bool>, style: &DesktopStyle, details: bool) -> bool {
+        choice.unwrap_or(style.background_image && (!style.background_image_details_only || details))
+    }
 }
 
 impl Scene<'_> {

@@ -105,9 +105,8 @@ fn solid(c: Color32, o: Option<f32>) -> Color32 {
 
 impl DesktopUi {
     pub(crate) fn ambient_enabled(st: &AppState) -> bool {
-        let d = &st.desktop_theme.file.desktop;
-        let in_view = !d.background_image_details_only || st.config.desktop.view == DesktopView::Details;
-        st.config.desktop.background_image.unwrap_or(d.background_image && in_view)
+        let (cfg, style) = (&st.config.desktop, &st.desktop_theme.file.desktop);
+        crate::theme::render::DeskUi::background_image(cfg.background_image, style, cfg.view == DesktopView::Details)
     }
 
     pub(crate) fn fills(&mut self, st: &AppState, ambient: bool) -> Fills {

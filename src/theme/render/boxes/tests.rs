@@ -102,6 +102,8 @@ pub(crate) struct Harness {
     pub corner: Vec2,
     /// The item a repeated part is drawn for.
     pub item: Option<u64>,
+    /// The desktop's settings the part follows.
+    pub ui: DeskUi,
     pub game: Game,
     /// The time of the next frame, seconds.
     pub time: f64,
@@ -148,6 +150,7 @@ impl Harness {
             part: DeskPart::Page,
             corner: Vec2::ZERO,
             item: None,
+            ui: DeskUi::default(),
             game,
             time: 0.0,
             last_output: Output::default(),
@@ -189,7 +192,10 @@ impl Harness {
             prompts: Default::default(),
             opacity: 1.0,
             interactive: false,
-            extra: SceneExtra { desk: desk.map(|part| DeskScene { part, item: self.item }), ..Default::default() },
+            extra: SceneExtra {
+                desk: desk.map(|part| DeskScene { item: self.item, ui: self.ui, ..DeskScene::new(part) }),
+                ..Default::default()
+            },
         };
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let corner = self.corner;
@@ -224,6 +230,7 @@ impl Harness {
         self.time += 1.0 / 60.0;
         self.images.begin_frame();
         self.fonts.ensure(&self.ctx, &[&self.theme]);
+        let desk_ui = self.ui;
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let mut out = self.ctx.run_ui(input, |ui| {
             for (rect, g) in rects.iter().zip(games.iter().cycle()) {
@@ -238,7 +245,10 @@ impl Harness {
                     prompts: Default::default(),
                     opacity: 1.0,
                     interactive: false,
-                    extra: SceneExtra { desk: Some(DeskScene { part, item: Some(g.id as u64) }), ..Default::default() },
+                    extra: SceneExtra {
+                        desk: Some(DeskScene { item: Some(g.id as u64), ui: desk_ui, ..DeskScene::new(part) }),
+                        ..Default::default()
+                    },
                 };
                 r.draw(ui, *rect, theme, &prepared, fonts, images, &scene);
             }
@@ -261,6 +271,7 @@ impl Harness {
         self.time += 1.0 / 60.0;
         self.images.begin_frame();
         self.fonts.ensure(&self.ctx, &[&self.theme]);
+        let desk_ui = self.ui;
         let (r, theme, fonts, images, game) = (&mut self.r, &self.theme, &self.fonts, &mut self.images, &self.game);
         let mut out = self.ctx.run_ui(input, |ui| {
             for (part, prepared) in parts.iter().zip(&prepared) {
@@ -275,7 +286,10 @@ impl Harness {
                     prompts: Default::default(),
                     opacity: 1.0,
                     interactive: false,
-                    extra: SceneExtra { desk: Some(DeskScene { part: *part, item: None }), ..Default::default() },
+                    extra: SceneExtra {
+                        desk: Some(DeskScene { ui: desk_ui, ..DeskScene::new(*part) }),
+                        ..Default::default()
+                    },
                 };
                 r.draw(ui, ui.max_rect(), theme, prepared, fonts, images, &scene);
             }
@@ -296,7 +310,10 @@ impl Harness {
             prompts: Default::default(),
             opacity: 1.0,
             interactive: false,
-            extra: SceneExtra { desk: Some(DeskScene { part: DeskPart::Page, item: None }), ..Default::default() },
+            extra: SceneExtra {
+                desk: Some(DeskScene { ui: self.ui, ..DeskScene::new(DeskPart::Page) }),
+                ..Default::default()
+            },
         };
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let mut result = None;
@@ -2249,7 +2266,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
             prompts: Default::default(),
             opacity: 1.0,
             interactive: false,
-            extra: SceneExtra { desk: Some(DeskScene { part: desk, item: None }), ..Default::default() },
+            extra: SceneExtra { desk: Some(DeskScene::new(desk)), ..Default::default() },
         };
         let (r, theme, fonts, images) = (&mut h.r, &h.theme, &h.fonts, &mut h.images);
         let mut out = h.ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
@@ -2269,6 +2286,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
 }
 
 mod tiles;
+mod ui;
 
 /// A part made in code: `els` in the page.
 fn page_of(els: Vec<Element>) -> Harness {

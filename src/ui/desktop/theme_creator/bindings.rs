@@ -108,6 +108,10 @@ pub const ALL: &[Binding] = &[
     b("System", "system.battery", "Battery level (“82%”)", Text),
     b("System", "system.charging", "Charging", Flag),
     b("System", "theme.dir", "The theme's folder", Text),
+    b("Desktop window", "ui.show_names", "Names shown under covers", Flag),
+    b("Desktop window", "ui.background_image", "The game's art shown behind the window", Flag),
+    b("Desktop window", "ui.cover_width", "Cover width in the grid", Text),
+    b("Desktop window", "ui.cover_height", "Cover height in the grid", Text),
 ];
 
 pub fn find(key: &str) -> Option<&'static Binding> {
