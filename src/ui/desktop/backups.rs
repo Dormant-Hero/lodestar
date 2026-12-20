@@ -115,7 +115,8 @@ impl DesktopUi {
                     if two {
                         ui.horizontal_top(|ui| {
                             let lw = (w * 0.42).clamp(340.0, 520.0);
-                            ui.allocate_ui(vec2(lw, 0.0), |ui| {
+                            // Its own top-down column (the row around it lays out sideways).
+                            ui.vertical(|ui| {
                                 ui.set_width(lw);
                                 list(ui, st, page, &shown, busy, &pal, &mut click);
                             });
@@ -662,7 +663,7 @@ fn holds(ui: &mut Ui, st: &AppState, h: &Holds, pal: &Pal) {
             ui.add_space(6.0);
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label(text(format!("🗀 {}", short_path(&f.path, &st.paths.home)), pal.text).strong());
+            ui.label(text(format!("🗀\u{a0}{}", short_path(&f.path, &st.paths.home)), pal.text).strong());
             ui.label(text(format!("{} · {}", files_label(f.files), size_label(f.bytes)), pal.dim));
         });
         for e in &f.entries {
