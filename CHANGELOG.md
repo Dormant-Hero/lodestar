@@ -2,13 +2,21 @@
 
 ## Unreleased
 
+### Starting Steam games
+- **Lodestar now shows what Steam is doing while it gets a game ready**, instead of Steam's own windows sitting
+  on top: updating the game, syncing cloud saves, processing shaders, starting it. Shader processing and updates
+  show a progress bar with Steam's own percentage. Steam's windows stay minimised under Lodestar meanwhile;
+  **Show Steam's window** on the Starting screen (in controller mode: in the menu) brings them back, for
+  example to skip the shader processing.
+- **When Steam needs you, Lodestar says so and shows Steam's window**: a game's licence agreement, which way to
+  start it, or cloud saves that couldn't be synced. If Steam can't start the game, Lodestar tells you instead of
+  waiting.
+
 ### Fixes
 - **Steam games that process shaders before they start now start properly.** When Steam had to get a game
   ready or process its shaders first, Lodestar could take that for the game itself, count it as ended a minute
   later and close Steam in the middle of it, or think another game was running while Steam was only getting it
-  ready. Lodestar now waits for the game itself, and its Starting message says what Steam is doing ("Steam is
-  processing shaders for …"). Steam's window with its progress and Skip button is no longer hidden behind the
-  blacked-out screens, and if you cancel and try again, Steam stays open in between.
+  ready. Lodestar now waits for the game itself, and if you cancel and try again, Steam stays open in between.
 - **A launch that ends before the game has started no longer counts as a play** (you cancelled it, or Steam
   never started the game): the play count and "last played" stay as they were, and no save backup is made.
 
