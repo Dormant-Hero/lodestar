@@ -10,7 +10,8 @@
   saves) puts its newest backup back after one question naming the backup's date, and says "Saves restored" when
   it's done. Any older backup can still be restored from the page or the game's Save backups.
 - **Restore the latest saves of several games at once**, after a reinstall or on a new computer: tick the games
-  on the page, answer one question, and the page reports how each game went. Running games are skipped.
+  on the page, answer one question, and the page reports how each game went. Nothing is restored while a game
+  is running.
 - **"Back up all" now says what it did**: which games got a new backup, which were unchanged and which were left
   out and why, with a Show button that opens the page.
 - Each backup now carries a short README.txt for anyone who opens the zip, explaining what's inside and to restore

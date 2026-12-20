@@ -405,11 +405,12 @@ fn search_and_ticks(
         let ids: Vec<GameId> = ticked.iter().filter_map(|e| e.id).collect();
         let text = format!("Restore latest for these ({})", ids.len());
         let b = egui::Button::new(RichText::new(text).color(pal.accent_text).strong()).fill(pal.accent);
+        // While any game runs nothing is restored: said, rather than asked and refused.
         let blocked = !st.launcher.active_games().is_empty();
-        let r = ui.add_enabled(!busy && !ids.is_empty(), b).on_disabled_hover_text(if busy {
+        let r = ui.add_enabled(!busy && !blocked && !ids.is_empty(), b).on_disabled_hover_text(if busy {
             "Wait for the backup or restore running"
         } else {
-            ""
+            "Close the running game first"
         });
         if r.clicked() {
             *click = Some(Click::Ask(Ask::Many { ids, names: ticked.iter().map(|e| e.name.clone()).collect() }));
@@ -418,7 +419,8 @@ fn search_and_ticks(
             *click = Some(Click::TickNone);
         }
         if blocked {
-            ui.label(RichText::new("A game is running: it is skipped.").size(12.5).color(tone(ChipTone::Warn, pal)));
+            let text = "A game is running: nothing is restored until it closes.";
+            ui.label(RichText::new(text).size(12.5).color(tone(ChipTone::Warn, pal)));
         }
     });
 }
@@ -503,14 +505,12 @@ fn game_row(
             Rect::from_min_size(pos2(rect.right() - button_w - 10.0, rect.center().y - 14.0), vec2(button_w, 28.0));
         let blocked = st.restore_waits(id);
         let r = ui
-            .put(br, egui::Button::new(RichText::new("Restore latest").size(13.0)))
-            .on_hover_text(format!("Restore the backup from {}", when_in_text(b.created)));
-        let r = if blocked || busy {
-            r.on_hover_text("Saves are never restored while a game runs, or during another restore")
-        } else {
-            r
-        };
-        if r.clicked() && !blocked && !busy {
+            .put(br, |ui: &mut Ui| {
+                ui.add_enabled(!blocked && !busy, egui::Button::new(RichText::new("Restore latest").size(13.0)))
+            })
+            .on_hover_text(format!("Restore the backup from {}", when_in_text(b.created)))
+            .on_disabled_hover_text("Saves are never restored while a game runs, or during another restore");
+        if r.clicked() {
             *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: b.clone() }));
         }
     }

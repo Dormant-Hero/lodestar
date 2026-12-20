@@ -2350,12 +2350,18 @@ fn restore_latest_for_several_games_asks_once_and_reports_each() {
     assert_eq!(m.items[0].label, "Restore latest for these (2)");
     let alpha = m.items.iter().find(|i| i.label == "Alpha").unwrap();
     assert!(alpha.value.as_deref().unwrap().starts_with("✓ Ticked"), "{:?}", alpha.value);
+    // While a game runs it isn't asked: nothing would be restored.
+    st.launcher.pretend_running(2);
+    ui.menu_act(&mut st, Act::AskRestoreLatest, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::RestorePick), "not asked");
+    st.launcher.pretend_stopped(2);
     ui.menu_act(&mut st, Act::AskRestoreLatest, 0.0);
     let c = ui.menus.last().unwrap();
     assert_eq!(c.kind, MenuKind::RestoreLatestAsk);
     assert_eq!(c.title, "Restore the latest saves of 2 games?");
     assert!(c.items[0].value.as_deref().unwrap().starts_with("Bravo, Alpha."), "{:?}", c.items[0].value);
     assert_eq!(c.selected_act(), Some(&Act::CloseMenu));
+    // A game started while the question was open: every game is skipped, and said so.
     st.launcher.pretend_running(2);
     ui.menu_act(&mut st, Act::RestoreLatest, 0.0);
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage), "back on the page");

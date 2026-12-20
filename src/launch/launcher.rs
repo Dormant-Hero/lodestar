@@ -593,6 +593,12 @@ impl Launcher {
         self.active.push(id);
     }
 
+    /// Tests: `id` no longer counts as running.
+    #[cfg(test)]
+    pub fn pretend_stopped(&mut self, id: GameId) {
+        self.active.retain(|&a| a != id);
+    }
+
     /// Log file (stdout/stderr) of the last launch of `id` this session.
     #[cfg(test)]
     pub fn last_log(&self, id: GameId) -> Option<&Path> {

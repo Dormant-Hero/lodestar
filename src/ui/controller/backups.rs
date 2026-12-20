@@ -228,7 +228,7 @@ impl ControllerUi {
     }
 
     /// The question before restoring several: names the games (Cancel selected).
-    pub(super) fn ask_restore_latest(&mut self, st: &AppState, now: f64) {
+    pub(super) fn ask_restore_latest(&mut self, st: &mut AppState, now: f64) {
         let names: Vec<String> = st
             .backed_up_games()
             .into_iter()
@@ -236,6 +236,10 @@ impl ControllerUi {
             .map(|g| g.name)
             .collect();
         if names.is_empty() {
+            return;
+        }
+        if !st.launcher.active_games().is_empty() {
+            st.notify("Close the running game first: nothing is restored while a game runs.");
             return;
         }
         let text = format!(
