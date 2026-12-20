@@ -136,7 +136,7 @@ pub(crate) fn answer_switch(st: &mut AppState, close_and_start: bool) {
 pub(crate) fn running(st: &AppState) -> Option<GameId> {
     st.switch_pending()
         .or_else(|| st.running_game())
-        .or_else(|| fake(st).filter(|f| f.kind == FakeKind::Starting).map(|f| f.id))
+        .or_else(|| fake(st).filter(|f| matches!(f.kind, FakeKind::Starting | FakeKind::Running)).map(|f| f.id))
 }
 
 /// `id` is being launched, runs, or waits for another game to close (several can, with
@@ -144,7 +144,7 @@ pub(crate) fn running(st: &AppState) -> Option<GameId> {
 pub(crate) fn is_active(st: &AppState, id: GameId) -> bool {
     st.launcher.active_games().contains(&id)
         || st.switch_pending() == Some(id)
-        || fake(st).is_some_and(|f| f.kind == FakeKind::Starting && f.id == id)
+        || fake(st).is_some_and(|f| matches!(f.kind, FakeKind::Starting | FakeKind::Running) && f.id == id)
 }
 
 /// `id` is on its way but not seen running yet (a store client may sit on a login, update or
@@ -231,6 +231,9 @@ pub(crate) enum FakeKind {
     Switch,
     /// The "quit while a game runs?" prompt, `id` being the game.
     Close,
+    /// The game runs (`resume-missed` / `resume-gone`: the in-game menu's message that Resume
+    /// found none of its windows, or none of its processes either).
+    Running,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -263,7 +266,8 @@ fn set_fake(f: Option<Fake>) {
 /// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
 /// `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
 /// `starting-launching`: Steam getting the game ready, downloading for it, processing its
-/// shaders with Steam's progress, asking the player, starting it). Returns false
+/// shaders with Steam's progress, asking the player, starting it; `running`, `resume-missed` /
+/// `resume-gone`: the game runs, and the controller UI shows Resume's message). Returns false
 /// for another `what` or a run that could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     use crate::launch::SteamStep;
@@ -276,6 +280,7 @@ pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
         "starting-launching" => (FakeKind::Starting, Some(SteamStep::Launching)),
         "switch" => (FakeKind::Switch, None),
         "close" => (FakeKind::Close, None),
+        "running" | "resume-missed" | "resume-gone" => (FakeKind::Running, None),
         _ => return false,
     };
     if !st.no_launch {

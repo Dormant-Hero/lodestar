@@ -1,7 +1,8 @@
 //! The menu button (Home / Guide / PS and/or a held button combination, input/pad.rs) and
 //! what it brings up, in both modes:
 //! * the IN-GAME MENU while a game runs: the game and its session time, Resume (back to the
-//!   game's window), Screenshot (spectacle / grim / gnome-screenshot, when one is installed),
+//!   game's own window, never its store client's; when there is none, a message says so and
+//!   offers Try again / Show all its windows / Quit game…), Screenshot (spectacle / grim / gnome-screenshot, when one is installed),
 //!   Volume (wpctl / pactl, when installed), Library (browse while the game runs; the menu button or Back
 //!   on the first screen returns), Quit game (asks first; asked to close politely, forced if it
 //!   ignores that). Controller mode draws it over the library, desktop mode as a centred panel.
@@ -61,6 +62,9 @@ pub(super) struct SysState {
     /// Resume found no game window and minimised Lodestar instead: show it again when the
     /// game ends (set from the activation thread).
     resumed_minimised: Arc<AtomicBool>,
+    /// Resume found no window of the game's own (set from the activation thread): the game, and
+    /// whether any of its processes are still there.
+    resume_missed: Arc<Mutex<Option<(GameId, bool)>>>,
     pub cursor: settings::CursorHider,
     battery: Option<(f64, Option<(u8, bool)>)>,
 }
@@ -221,7 +225,9 @@ impl ControllerUi {
     // ------------------------------------------------------------------ the in-game menu
 
     fn open_ingame(&mut self, st: &mut AppState, id: GameId, now: f64) {
-        self.sys.menus.retain(|m| !matches!(m.kind, MenuKind::InGame | MenuKind::InGameConfirm));
+        self.sys
+            .menus
+            .retain(|m| !matches!(m.kind, MenuKind::InGame | MenuKind::InGameConfirm | MenuKind::ResumeMissed));
         // The library's own menus / keyboard close: the in-game menu is what's in front now.
         self.close_menus(st);
         self.close_osk(st);
@@ -324,9 +330,16 @@ impl ControllerUi {
         self.sys.left_for_game = !self.sys.menus.is_empty();
     }
 
-    /// Back to the game: the in-game menu closes, the game's window comes to the front (or,
-    /// when none is found, Lodestar steps aside).
+    /// Back to the game: the in-game menu closes, the game's own window comes to the front: the
+    /// largest of its processes' windows, never its store client's (a Steam Lodestar started for
+    /// the launch is among the game's processes; its store window used to win). When none is
+    /// found, Lodestar stays and says so ([`Self::resume_missed`]).
     fn resume(&mut self, st: &mut AppState) {
+        self.back_to_game(st, true);
+    }
+
+    /// [`Self::resume`]; `tell` false (a screenshot): no message when no window is found.
+    fn back_to_game(&mut self, st: &mut AppState, tell: bool) {
         self.sys.menus.retain(|m| on_top(&m.kind));
         self.sys.library = false;
         let Some(id) = crate::ui::launching::running(st) else { return };
@@ -334,18 +347,98 @@ impl ControllerUi {
             log::info!("screenshot run: not switching to game {id}");
             return;
         }
-        let appid =
-            st.library.get(id).filter(|g| g.source == Source::Steam).and_then(|g| g.source_id.parse::<u32>().ok());
+        let game = st.library.get(id);
+        let appid = game.filter(|g| g.source == Source::Steam).and_then(|g| g.source_id.parse::<u32>().ok());
+        let in_browser = game.is_some_and(|g| g.is_cloud());
+        // A launch still on its way: whatever it shows (a launcher's login, its update) comes
+        // back; with nothing to show, Lodestar steps aside.
+        let starting = crate::ui::launching::starting(st, id);
         let ctx = st.ctx().clone();
         let flag = self.sys.resumed_minimised.clone();
+        let missed = self.sys.resume_missed.clone();
         // Reading every process' environment takes a moment: not on the UI thread.
         let _ = std::thread::Builder::new().name("resume".into()).spawn(move || {
-            let pids = crate::launch::game_pids::game_pids(std::path::Path::new("/proc"), id, appid);
+            use crate::launch::game_pids;
+            let proc = std::path::Path::new("/proc");
+            if starting {
+                let pids = game_pids::game_pids(proc, id, appid);
+                crate::winctl::activate_pids(crate::winctl::Platform::detect(), pids, move || {
+                    flag.store(true, Ordering::SeqCst);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    ctx.request_repaint();
+                });
+                return;
+            }
+            // A cloud game: the browser Lodestar started is the game.
+            let pids = if in_browser {
+                game_pids::game_pids(proc, id, appid)
+            } else {
+                game_pids::window_pids(proc, id, appid)
+            };
             crate::winctl::activate_pids(crate::winctl::Platform::detect(), pids, move || {
-                flag.store(true, Ordering::SeqCst);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                ctx.request_repaint();
+                let alive = !game_pids::game_pids(proc, id, appid).is_empty();
+                if alive {
+                    log::info!("resume: none of game {id}'s own windows found (its store client's left out)");
+                } else {
+                    log::info!("resume: game {id} has no processes left");
+                }
+                if tell {
+                    *missed.lock() = Some((id, alive));
+                    ctx.request_repaint();
+                }
             });
+        });
+    }
+
+    /// Resume found no window of the game's own: the in-game menu again, with what the player can
+    /// do on top. `alive`: some of the game's processes are still there (its window may still
+    /// load, be on another screen or minimised); else the game seems to have closed.
+    fn resume_missed(&mut self, st: &mut AppState, id: GameId, alive: bool, now: f64) {
+        self.open_ingame(st, id, now);
+        let name = crate::ui::game_name(st, id);
+        let (heading, text, items) = if alive {
+            (
+                format!("Lodestar can't find {name}'s window"),
+                "It may still be loading, or it's on another screen or minimised.",
+                vec![
+                    Item::action("Try again", Act::Resume),
+                    Item::action("Show all its windows", Act::ShowGameWindows(id))
+                        .with_help("Every window of the game's processes, its store client's too."),
+                    Item::action("Quit game…", Act::QuitGameAsk(id)).danger(),
+                ],
+            )
+        } else {
+            (
+                format!("{name} seems to have closed"),
+                "Lodestar can't find its window or any of its processes.",
+                vec![Item::action("Back to library", Act::Library)],
+            )
+        };
+        let mut v = vec![Item::info(heading, text)];
+        v.extend(items);
+        let m = Menu::new(MenuKind::ResumeMissed, name, v, now).centred();
+        self.sys.menus.insert(self.under_menu_button_screens(), m);
+    }
+
+    /// Screenshot runs (`LODESTAR_CONTROLLER_OPEN=resume-missed|resume-gone`): Resume's message.
+    pub(super) fn debug_resume_missed(&mut self, st: &mut AppState, id: GameId, alive: bool, now: f64) {
+        if st.no_launch {
+            self.resume_missed(st, id, alive, now);
+        }
+    }
+
+    /// Every window of the game's processes to the front (Steam's too): the player asked for it.
+    fn show_game_windows(&mut self, st: &mut AppState, id: GameId) {
+        self.sys.menus.retain(|m| on_top(&m.kind));
+        if st.no_launch {
+            log::info!("screenshot run: not showing game {id}'s windows");
+            return;
+        }
+        let appid =
+            st.library.get(id).filter(|g| g.source == Source::Steam).and_then(|g| g.source_id.parse::<u32>().ok());
+        let _ = std::thread::Builder::new().name("show-game".into()).spawn(move || {
+            let pids = crate::launch::game_pids::game_pids(std::path::Path::new("/proc"), id, appid);
+            crate::winctl::show_all_pids(crate::winctl::Platform::detect(), pids);
         });
     }
 
@@ -353,7 +446,7 @@ impl ControllerUi {
         let Some(tool) = self.sys.shot.flatten() else { return };
         let Some(id) = crate::ui::launching::running(st) else { return };
         let name = crate::ui::game_name(st, id);
-        self.resume(st);
+        self.back_to_game(st, false);
         if st.no_launch {
             return;
         }
@@ -473,6 +566,7 @@ impl ControllerUi {
                 self.sys.menus.retain(|m| on_top(&m.kind));
                 crate::ui::launching::show_steam(st, id);
             }
+            Act::ShowGameWindows(id) => self.show_game_windows(st, id),
             Act::QuitGameDo(id) => {
                 self.sys.menus.retain(|m| m.kind != MenuKind::InGameConfirm);
                 crate::ui::launching::stop(st, id);
@@ -525,7 +619,12 @@ impl ControllerUi {
                     self.put_off_menu_button_question(st);
                 } else if matches!(
                     top,
-                    Some(MenuKind::InGameConfirm | MenuKind::MenuComboPick | MenuKind::MenuComboRecord)
+                    Some(
+                        MenuKind::InGameConfirm
+                            | MenuKind::ResumeMissed
+                            | MenuKind::MenuComboPick
+                            | MenuKind::MenuComboRecord
+                    )
                 ) {
                     self.sys.menus.pop();
                 } else {
@@ -564,10 +663,15 @@ impl ControllerUi {
                 self.sys.library = false;
             }
             self.sys.quitting = None;
+            *self.sys.resume_missed.lock() = None;
             if self.sys.resumed_minimised.swap(false, Ordering::SeqCst) {
                 st.show_window();
             }
             return;
+        }
+        let missed = self.sys.resume_missed.lock().take();
+        if let Some((id, alive)) = missed.filter(|(g, _)| running == Some(*g)) {
+            self.resume_missed(st, id, alive, now);
         }
         if let Some((id, t)) = self.sys.quitting {
             if !crate::ui::launching::is_active(st, id) {
@@ -739,6 +843,51 @@ mod tests {
         crate::ui::launching::show_steam(&mut st, id);
         crate::ui::launching::stop(&mut st, id);
         assert!(!has(&st));
+    }
+
+    /// Resume found none of the game's own windows (Steam's are never taken for it): Lodestar
+    /// stays on the in-game menu with a message and what the player can do; with the game's
+    /// processes gone too, it says the game seems to have closed. Back returns to the menu.
+    #[test]
+    fn resume_without_a_game_window_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(crate::ui::launching::debug_fake(&st, id, "running"));
+        assert!(!crate::ui::launching::starting(&st, id));
+        let mut ui = ControllerUi::new();
+        // What the activation thread reports.
+        *ui.sys.resume_missed.lock() = Some((id, true));
+        ui.sys_tick(&mut st, 1.0);
+        let top = ui.sys.menus.last().unwrap();
+        assert_eq!(top.kind, MenuKind::ResumeMissed);
+        assert_eq!(top.items[0].label, "Lodestar can't find Test Game's window");
+        assert_eq!(
+            top.items[0].value.as_deref(),
+            Some("It may still be loading, or it's on another screen or minimised.")
+        );
+        let acts: Vec<_> = top.items.iter().filter_map(|i| i.act.clone()).collect();
+        assert_eq!(acts, vec![Act::Resume, Act::ShowGameWindows(id), Act::QuitGameAsk(id)]);
+        assert!(ui.wants_full_input(), "the pad reaches the message");
+        assert!(ui.sys.resume_missed.lock().is_none(), "shown once");
+        ui.sys_nav(&mut st, Nav::Back, 2.0);
+        assert_eq!(ui.sys.menus.last().map(|m| m.kind.clone()), Some(MenuKind::InGame), "Back: the in-game menu");
+        // Gone: only the way back to the library.
+        *ui.sys.resume_missed.lock() = Some((id, false));
+        ui.sys_tick(&mut st, 3.0);
+        let top = ui.sys.menus.last().unwrap();
+        assert_eq!(top.items[0].label, "Test Game seems to have closed");
+        let acts: Vec<_> = top.items.iter().filter_map(|i| i.act.clone()).collect();
+        assert_eq!(acts, vec![Act::Library]);
+        assert_eq!(ui.sys.menus.iter().filter(|m| m.kind == MenuKind::ResumeMissed).count(), 1);
+        // Another game's report (it ended meanwhile) isn't shown.
+        ui.sys.menus.clear();
+        *ui.sys.resume_missed.lock() = Some((id + 1, true));
+        ui.sys_tick(&mut st, 4.0);
+        assert!(ui.sys.menus.is_empty());
+        crate::ui::launching::stop(&mut st, id);
     }
 
     /// The in-game menu is what's in front once it opens: lists over the library close.

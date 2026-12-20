@@ -397,6 +397,7 @@ impl ControllerUi {
             | Act::Library
             | Act::QuitGameAsk(_)
             | Act::ShowSteam(_)
+            | Act::ShowGameWindows(_)
             | Act::QuitGameDo(_)
             | Act::MenuButtonPick(_)
             | Act::MenuComboPreset(_)

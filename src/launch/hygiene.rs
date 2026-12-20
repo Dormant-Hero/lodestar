@@ -966,14 +966,14 @@ fn is_wine_system(argv0: &str) -> bool {
 }
 
 /// `/opt/Heroic/heroic`, `/app/bin/heroic/heroic` (Flatpak), `/tmp/.mount_Heroic…/heroic`.
-fn is_heroic_process(cmdline: &[String]) -> bool {
+pub(crate) fn is_heroic_process(cmdline: &[String]) -> bool {
     cmdline.first().is_some_and(|a| matches!(base_name(a).as_str(), "heroic" | "heroic.bin"))
 }
 
 /// The Steam client's own processes (whose windows are Steam's library, popups, "launching…"):
 /// `…/ubuntu12_32/steam` and `steamwebhelper` (native or Flatpak). Never the game: games run
 /// through `reaper` / Proton, which have other names.
-fn is_steam_client_process(cmdline: &[String]) -> bool {
+pub(crate) fn is_steam_client_process(cmdline: &[String]) -> bool {
     cmdline.first().is_some_and(|a| {
         let b = base_name(a);
         b == "steamwebhelper" || (b == "steam" && (a.contains("ubuntu12_32") || a.contains("Steam/")))

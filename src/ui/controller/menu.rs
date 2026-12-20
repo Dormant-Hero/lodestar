@@ -169,6 +169,9 @@ pub enum Act {
     QuitGameAsk(GameId),
     /// Bring Steam's windows to the front while the game starts through it.
     ShowSteam(GameId),
+    /// Every window of the game's processes to the front, Steam's among them: what Resume did
+    /// before it looked only for the game's own window (offered when it finds none).
+    ShowGameWindows(GameId),
     QuitGameDo(GameId),
     /// "Which button opens Lodestar's menu?"'s answers (ingame.rs).
     MenuButtonPick(crate::config::MenuButton),
@@ -343,6 +346,8 @@ pub enum MenuKind {
     InGame,
     /// "Quit <game>?" of the in-game menu.
     InGameConfirm,
+    /// Resume found no window of the game's own: what the player can do instead (ingame.rs).
+    ResumeMissed,
     /// "Which button opens Lodestar's menu?": asked once, on the first press.
     MenuButtonAsk,
     /// "Change combination": the presets and "Record a combination".
