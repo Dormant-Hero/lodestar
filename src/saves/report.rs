@@ -12,7 +12,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 /// Why a game has saves to back up, or hasn't.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Why {
     /// Saves were found.
     Found,

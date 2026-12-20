@@ -338,7 +338,7 @@ fn batch_lines(b: &crate::saves_app::Batch) -> String {
 fn last_all_lines(l: &crate::saves_app::LastAll) -> String {
     let mut lines = vec![];
     if l.made.is_empty() {
-        lines.push("New backups: none, nothing had changed.".to_string());
+        lines.push("No new backups.".to_string());
     } else {
         let bytes: u64 = l.made.iter().map(|(_, _, b)| b).sum();
         let names: Vec<&str> = l.made.iter().map(|(_, n, _)| n.as_str()).collect();

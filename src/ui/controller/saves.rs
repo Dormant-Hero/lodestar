@@ -279,7 +279,8 @@ impl ControllerUi {
             &s.restored,
             s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games, t.all.len())),
             (
-                format!("{:?}", (&s.batch, &s.last_all, s.left_out.as_ref().map(Vec::len))),
+                // The page names games: a renamed or removed one shows at once.
+                (hash_of((&s.batch, &s.last_all, &s.left_out)), st.library.generation),
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),

@@ -115,7 +115,7 @@ impl LeftOut {
 pub type LeftOutGroup = (LeftOut, Vec<(GameId, String)>);
 
 /// What the last backup of many games did, game by game.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct LastAll {
     /// When it finished (Unix seconds).
     pub when: i64,
@@ -130,7 +130,7 @@ pub struct LastAll {
 }
 
 /// "Restore latest for these": the games still to do and how each went.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Batch {
     /// Still to restore, in order (the first is running).
     pub queue: Vec<(GameId, String, PathBuf)>,
@@ -139,7 +139,7 @@ pub struct Batch {
 }
 
 /// How one game of "Restore latest for these" went.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Went {
     /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty).
     Restored { notes: String },
@@ -394,16 +394,17 @@ impl AppState {
         self.saves_send(Job::Restore { game, backup });
     }
 
-    /// The library's game a backup is of (none: the game is no longer in the library).
-    pub fn game_of_backup(&self, game: &crate::saves::archive::GameRef) -> Option<GameId> {
-        self.library.games.iter().find(|g| g.source.key() == game.source && g.source_id == game.source_id).map(|g| g.id)
-    }
-
-    /// The Save backups page opened: its backups are listed again, and the games a backup of all
-    /// of them leaves out are found (unless the last "Back up all" just said).
+    /// The Save backups page opened: its backups are listed again, what a backup holds is read
+    /// again when shown, and the games a backup of all of them leaves out are found (unless a
+    /// "Back up all" said so in the last few minutes: then the page shows its answer).
     pub fn open_backups_page(&mut self) {
         self.count_saves();
-        self.survey_saves();
+        self.saves.contents.clear();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let fresh = self.saves.last_all.as_ref().is_some_and(|l| (0..300).contains(&(now - l.when)));
+        if !(fresh && self.saves.left_out.is_some()) {
+            self.survey_saves();
+        }
     }
 
     /// Ask which games a backup of many games leaves out, and why (`saves.left_out`).
@@ -426,12 +427,15 @@ impl AppState {
     /// Every game with backups, newest backup first (then by name).
     pub fn backed_up_games(&self) -> Vec<BackedUp> {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
+        // Each frame the page is open: the library by store and id, once.
+        let by_ref: std::collections::HashMap<(&str, &str), GameId> =
+            self.library.games.iter().map(|g| ((g.source.key(), g.source_id.as_str()), g.id)).collect();
         let mut v: Vec<BackedUp> = t
             .all
             .iter()
             .filter_map(|bs| {
                 let first = bs.first()?;
-                let id = self.game_of_backup(&first.game);
+                let id = by_ref.get(&(first.game.source.as_str(), first.game.source_id.as_str())).copied();
                 let name = id
                     .and_then(|id| self.library.get(id))
                     .map(|g| g.display_name().to_string())

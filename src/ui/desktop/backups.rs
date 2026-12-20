@@ -312,7 +312,7 @@ fn last_all(ui: &mut Ui, st: &AppState, pal: &Pal, click: &mut Option<Click>) {
                 });
             };
             if l.made.is_empty() {
-                line(ui, "New backups:".into(), pal.dim, "none, nothing had changed".into());
+                line(ui, "No new backups.".into(), pal.dim, String::new());
             } else {
                 let bytes: u64 = l.made.iter().map(|(_, _, b)| b).sum();
                 line(

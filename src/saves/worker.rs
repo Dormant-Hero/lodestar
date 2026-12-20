@@ -105,7 +105,7 @@ pub enum Job {
 }
 
 /// How one game's backup went.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Outcome {
     /// A new backup (its zip size).
     Made(u64),
