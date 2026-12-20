@@ -134,8 +134,51 @@ pub struct LastAll {
 pub struct Batch {
     /// Still to restore, in order (the first is running).
     pub queue: Vec<(GameId, String, PathBuf)>,
-    /// Each game's outcome: the line said for it, or why it wasn't restored.
-    pub done: Vec<(GameId, String, Result<String, String>)>,
+    /// How each game went.
+    pub done: Vec<(GameId, String, Went)>,
+}
+
+/// How one game of "Restore latest for these" went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Went {
+    /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty).
+    Restored { notes: String },
+    /// Its saves were already the ones in its latest backup.
+    Same,
+    /// Not restored, and why.
+    Not(String),
+}
+
+impl Went {
+    /// "Saves restored for X" and the like, for the page's list.
+    pub fn line(&self, name: &str) -> String {
+        match self {
+            Went::Restored { notes } if notes.is_empty() => format!("Saves restored for {name}."),
+            Went::Restored { notes } => format!("Saves restored for {name}. {notes}"),
+            Went::Same => format!("{name}: already the saves in its latest backup."),
+            Went::Not(why) => format!("{name}: not restored ({why})."),
+        }
+    }
+}
+
+/// What a finished restore adds after "Saves restored": files that changed while it ran and
+/// files it left alone (empty when neither).
+pub fn restore_notes(r: &crate::saves::restore::Restored) -> String {
+    let mut t = vec![];
+    if !r.kept.is_empty() {
+        t.push(format!(
+            "{} file(s) changed while restoring; the earlier version of each is kept beside it as \
+             \".before-restore\".",
+            r.kept.len()
+        ));
+    }
+    if r.left_alone > 0 {
+        t.push(format!(
+            "{} other file(s) in the save folders that the backup doesn't have were left as they are.",
+            r.left_alone
+        ));
+    }
+    t.join(" ")
 }
 
 impl Batch {
@@ -448,13 +491,13 @@ impl AppState {
             let Some(g) = self.library.get(id) else { continue };
             let name = g.display_name().to_string();
             match self.latest_backup(id) {
-                None => batch.done.push((id, name, Err("no backup this Lodestar can restore".into()))),
+                None => batch.done.push((id, name, Went::Not("no backup this Lodestar can restore".into()))),
                 Some(_) if self.restore_waits(id) => {
                     let why = match crate::ui::launching::running(self) {
                         Some(r) if r != id => format!("{} is running", crate::ui::game_name(self, r)),
                         _ => "it is running".to_string(),
                     };
-                    batch.done.push((id, name, Err(why)));
+                    batch.done.push((id, name, Went::Not(why)));
                 }
                 Some(b) => batch.queue.push((id, name, b.path)),
             }
@@ -478,7 +521,7 @@ impl AppState {
                 // Gone from the library meanwhile.
                 None => {
                     let (id, name, _) = b.queue.remove(0);
-                    b.done.push((id, name, Err("no longer in your library".into())));
+                    b.done.push((id, name, Went::Not("no longer in your library".into())));
                 }
             }
         }
@@ -606,17 +649,23 @@ impl AppState {
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
                 self.saves.restoring = None;
-                let line = match result {
-                    Ok(r) if r.same => Ok("already the saves in its latest backup".to_string()),
-                    Ok(_) => Ok("restored".to_string()),
+                let went = match result {
+                    Ok(r) if r.same => Went::Same,
+                    Ok(r) => Went::Restored { notes: restore_notes(&r) },
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
-                        Err(why)
+                        Went::Not(why)
                     }
                 };
+                // The game's own result follows (its page and menus show the last one).
+                let line = match &went {
+                    Went::Not(why) => Err(why.clone()),
+                    w => Ok(w.line(&name)),
+                };
+                self.saves.restored = Some((id, line));
                 if let Some(b) = self.saves.batch.as_mut() {
                     let (id, name, _) = b.queue.remove(0);
-                    b.done.push((id, name, line));
+                    b.done.push((id, name, went));
                 }
                 self.saves_tidied(tidy);
                 self.count_saves();
@@ -634,18 +683,10 @@ impl AppState {
                                  back (files this restore added stay).",
                             );
                         }
-                        if !r.kept.is_empty() {
-                            t.push_str(&format!(
-                                " {} file(s) changed while restoring; the earlier version of each is kept beside it as \
-                                 \".before-restore\".",
-                                r.kept.len()
-                            ));
-                        }
-                        if r.left_alone > 0 {
-                            t.push_str(&format!(
-                                " {} other file(s) in the save folders that the backup doesn't have were left as they are.",
-                                r.left_alone
-                            ));
+                        let notes = restore_notes(r);
+                        if !notes.is_empty() {
+                            t.push(' ');
+                            t.push_str(&notes);
                         }
                         Ok(t)
                     }
@@ -795,11 +836,10 @@ fn names(v: &[&str]) -> String {
 
 /// "Restore latest for these", game by game: which were restored, which already had those saves,
 /// and which weren't, with why.
-fn batch_summary(done: &[(GameId, String, Result<String, String>)]) -> String {
+fn batch_summary(done: &[(GameId, String, Went)]) -> String {
     let ok: Vec<&str> =
-        done.iter().filter(|(_, _, r)| r.as_deref() == Ok("restored")).map(|(_, n, _)| n.as_str()).collect();
-    let same: Vec<&str> =
-        done.iter().filter(|(_, _, r)| matches!(r, Ok(t) if t != "restored")).map(|(_, n, _)| n.as_str()).collect();
+        done.iter().filter(|(_, _, w)| matches!(w, Went::Restored { .. })).map(|(_, n, _)| n.as_str()).collect();
+    let same: Vec<&str> = done.iter().filter(|(_, _, w)| *w == Went::Same).map(|(_, n, _)| n.as_str()).collect();
     let mut parts = vec![];
     if !ok.is_empty() {
         parts.push(format!(
@@ -810,10 +850,21 @@ fn batch_summary(done: &[(GameId, String, Result<String, String>)]) -> String {
     if !same.is_empty() {
         parts.push(format!("Already the saves in their latest backup: {}.", names(&same)));
     }
-    let not: Vec<String> = done.iter().filter_map(|(_, n, r)| r.as_ref().err().map(|w| format!("{n} ({w})"))).collect();
+    let not: Vec<String> = done
+        .iter()
+        .filter_map(|(_, n, w)| if let Went::Not(why) = w { Some(format!("{n} ({why})")) } else { None })
+        .collect();
+    let notes: Vec<String> = done
+        .iter()
+        .filter_map(|(_, n, w)| match w {
+            Went::Restored { notes } if !notes.is_empty() => Some(format!("{n}: {notes}")),
+            _ => None,
+        })
+        .collect();
     if !not.is_empty() {
         parts.push(format!("Not restored: {}.", not.join("; ")));
     }
+    parts.extend(notes);
     if parts.is_empty() { "Nothing to restore.".to_string() } else { parts.join(" ") }
 }
 
@@ -981,16 +1032,19 @@ mod tests {
     #[test]
     fn restore_latest_says_how_each_game_went() {
         let done = vec![
-            (1, "Alpha".to_string(), Ok("restored".to_string())),
-            (2, "Beta".to_string(), Ok("already the saves in its latest backup".to_string())),
-            (3, "Gamma".to_string(), Err("Delta is running".to_string())),
-            (4, "Omega".to_string(), Ok("restored".to_string())),
+            (1, "Alpha".to_string(), Went::Restored { notes: String::new() }),
+            (2, "Beta".to_string(), Went::Same),
+            (3, "Gamma".to_string(), Went::Not("Delta is running".to_string())),
+            (4, "Omega".to_string(), Went::Restored { notes: "1 file(s) changed while restoring.".into() }),
         ];
         assert_eq!(
             batch_summary(&done),
             "Latest backups restored: Alpha and Omega. The saves they had are kept as \"Before a restore\" backups. \
-             Already the saves in their latest backup: Beta. Not restored: Gamma (Delta is running)."
+             Already the saves in their latest backup: Beta. Not restored: Gamma (Delta is running). Omega: 1 file(s) \
+             changed while restoring."
         );
+        assert_eq!(done[0].2.line("Alpha"), "Saves restored for Alpha.");
+        assert_eq!(done[2].2.line("Gamma"), "Gamma: not restored (Delta is running).");
         assert_eq!(batch_summary(&[]), "Nothing to restore.");
     }
 
@@ -1029,11 +1083,24 @@ mod tests {
         assert_eq!(
             b.done,
             [
-                (other, "Other Game".to_string(), Err("no backup this Lodestar can restore".to_string())),
-                (id, "Made-up Quest".to_string(), Ok("restored".to_string())),
+                (other, "Other Game".to_string(), Went::Not("no backup this Lodestar can restore".to_string())),
+                (id, "Made-up Quest".to_string(), Went::Restored { notes: String::new() }),
             ]
         );
         assert_eq!(st.saves.restoring, None);
+        // The game's own result says so too (its page shows it).
+        assert_eq!(st.saves.restored, Some((id, Ok("Saves restored for Made-up Quest.".to_string()))));
+        // One restore at a time: not while one runs.
+        st.saves.restoring = Some(other);
+        st.restore_latest(&[id]);
+        assert_eq!(st.saves.batch, Some(b), "the finished batch stays as it was");
+        st.saves.restoring = None;
+        // A game gone from the library while it waited is said so.
+        st.saves.batch = Some(Batch { queue: vec![(9_999, "Gone".to_string(), "/b/x.zip".into())], done: vec![] });
+        st.restore_next();
+        let b = st.saves.batch.clone().unwrap();
+        assert_eq!(b.done, [(9_999, "Gone".to_string(), Went::Not("no longer in your library".to_string()))]);
+        assert!(b.queue.is_empty() && st.saves.restoring.is_none());
         // The saves it had are kept as a "Before a restore" backup.
         st.count_saves();
         settle(&mut st);

@@ -16,7 +16,7 @@ use crate::model::GameId;
 use crate::saves::contents::{Holds, files_label};
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::{short_path, size_label};
-use crate::saves_app::{BackedUp, LeftOut};
+use crate::saves_app::{BackedUp, LeftOut, Went};
 use crate::ui::widgets::{mix, name_tint, paint_cover, truncated, with_alpha};
 use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use std::collections::{BTreeSet, HashSet};
@@ -352,12 +352,13 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
-            for (_, name, r) in &b.done {
-                let (text, colour) = match r {
-                    Ok(t) if t == "restored" => (format!("Saves restored for {name}"), tone(ChipTone::Good, pal)),
-                    Ok(t) => (format!("{name}: {t}"), pal.dim),
-                    Err(why) => (format!("{name}: not restored ({why})"), pal.danger),
+            for (_, name, w) in &b.done {
+                let colour = match w {
+                    Went::Restored { .. } => tone(ChipTone::Good, pal),
+                    Went::Same => pal.dim,
+                    Went::Not(_) => pal.danger,
                 };
+                let text = w.line(name);
                 ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
             }
             for (i, (_, name, _)) in b.queue.iter().enumerate() {

@@ -323,15 +323,7 @@ fn restored_lines(st: &AppState, id: GameId, v: &mut Vec<Item>) {
 
 /// "Restore latest for several games": how each went, and what still waits.
 fn batch_lines(b: &crate::saves_app::Batch) -> String {
-    let mut lines: Vec<String> = b
-        .done
-        .iter()
-        .map(|(_, name, r)| match r {
-            Ok(t) if t == "restored" => format!("Saves restored for {name}"),
-            Ok(t) => format!("{name}: {t}"),
-            Err(why) => format!("{name}: not restored ({why})"),
-        })
-        .collect();
+    let mut lines: Vec<String> = b.done.iter().map(|(_, name, w)| w.line(name)).collect();
     for (i, (_, name, _)) in b.queue.iter().enumerate() {
         lines.push(if i == 0 { format!("Restoring {name}…") } else { format!("{name}: waiting") });
     }

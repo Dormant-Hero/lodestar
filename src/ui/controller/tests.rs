@@ -2364,6 +2364,6 @@ fn restore_latest_for_several_games_asks_once_and_reports_each() {
     let report = page.items.iter().find(|i| i.label == "Restore latest").expect("how each went");
     assert_eq!(
         report.value.as_deref(),
-        Some("Bravo: not restored (it is running)\nAlpha: not restored (Bravo is running)")
+        Some("Bravo: not restored (it is running).\nAlpha: not restored (Bravo is running).")
     );
 }
