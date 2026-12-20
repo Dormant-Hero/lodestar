@@ -241,6 +241,8 @@ pub struct Renderer {
     /// state key (states.rs): what the next layout of its part places it by. In key order, as
     /// the arrangement key hashes them.
     pointed: std::collections::BTreeMap<usize, (DeskPart, u16)>,
+    /// The sizes Lodestar's controls in a part's `"auto"` slots last came out at (`slot_size`).
+    slot_sizes: HashMap<DeskPart, boxes::SlotSizes>,
     /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
     /// sweep, kept arrangements) last ran in.
     frame_nr: u64,
@@ -544,6 +546,7 @@ impl Renderer {
             arranged: Vec::new(),
             vars: HashMap::new(),
             pointed: Default::default(),
+            slot_sizes: HashMap::new(),
             frame_nr: 0,
             upkept: None,
         }
@@ -563,6 +566,7 @@ impl Renderer {
             self.arranged.clear();
             self.vars.clear();
             self.pointed.clear();
+            self.slot_sizes.clear();
             self.videos.stop_all();
         }
     }
@@ -618,6 +622,15 @@ impl Renderer {
         }
         let rel = theme.dir().and_then(|d| Path::new(c).strip_prefix(d).ok()).and_then(Path::to_str);
         theme.resolve(rel.unwrap_or(c))
+    }
+
+    /// The size Lodestar's control in slot `slot` of desktop part `part` came out at, for a slot
+    /// whose `width` or `height` is `"auto"`: the part is laid out again with it. True for a new
+    /// size, which the window asks one more frame for. A size that keeps changing is held at the
+    /// largest it was. (No window draws desktop parts yet: the tests stand in for one.)
+    #[cfg(test)]
+    pub fn slot_size(&mut self, part: DeskPart, slot: &str, size: Vec2) -> bool {
+        self.slot_sizes.entry(part).or_default().report(slot, size)
     }
 
     #[allow(clippy::too_many_arguments)]

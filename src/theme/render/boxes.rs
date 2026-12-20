@@ -105,6 +105,90 @@ struct Build {
     left: usize,
 }
 
+/// The sizes Lodestar's controls in one part's `"auto"` slots came out at (`Renderer::slot_size`).
+/// A control's size can depend on the room it is given (text that wraps), so a size that changes
+/// more than `RESIZES` times after its first is held at the largest it was, until the part's
+/// size, game or variables change (`thaw`).
+#[derive(Default)]
+pub(super) struct SlotSizes {
+    /// What the part was drawn for when its sizes were last let change.
+    drawn_for: u64,
+    slots: Vec<(String, SlotSize)>,
+}
+
+struct SlotSize {
+    size: Vec2,
+    /// Changes since the first size or the last thaw, the largest size among them, and whether
+    /// it is held.
+    changes: u8,
+    largest: Vec2,
+    held: bool,
+}
+
+/// The changes to a slot's size a part is laid out again for before the size is held.
+#[cfg(test)]
+const RESIZES: u8 = 2;
+
+impl SlotSizes {
+    /// Note the size a slot's control came out at; whether the part is to be laid out again.
+    #[cfg(test)]
+    pub(super) fn report(&mut self, slot: &str, size: Vec2) -> bool {
+        let size = vec2(to_64ths(size.x), to_64ths(size.y));
+        let Some((_, s)) = self.slots.iter_mut().find(|(name, _)| name == slot) else {
+            self.slots.push((slot.to_string(), SlotSize { size, changes: 0, largest: size, held: false }));
+            return true;
+        };
+        if s.held || size == s.size {
+            return false;
+        }
+        s.changes += 1;
+        s.largest = s.largest.max(size);
+        let now = if s.changes >= RESIZES { s.largest } else { size };
+        s.held = s.changes >= RESIZES;
+        std::mem::replace(&mut s.size, now) != now
+    }
+
+    /// Let the sizes change again when the part is drawn for something else (`drawn_for`).
+    fn thaw(&mut self, drawn_for: u64) {
+        if self.drawn_for != drawn_for {
+            self.drawn_for = drawn_for;
+            for (_, s) in &mut self.slots {
+                (s.changes, s.largest, s.held) = (0, s.size, false);
+            }
+        }
+    }
+
+    fn get(&self, slot: &str) -> Option<Vec2> {
+        self.slots.iter().find(|(name, _)| name == slot).map(|(_, s)| s.size)
+    }
+}
+
+/// Whether `el` is a slot with a side sized by Lodestar's control (`"auto"`).
+fn sized_by_control(el: &Element) -> bool {
+    matches!(el, Element::Slot { common, .. } if is_auto(&common.width) || is_auto(&common.height))
+}
+
+fn is_auto(l: &Option<Length>) -> bool {
+    l.as_ref().and_then(Length::size) == Some(Size::Auto)
+}
+
+/// What a part is drawn for, as far as its slots' sizes go: its size, the game and its variables.
+fn drawn_for(size: Vec2, game: Option<i64>, vars: Option<&Vars>) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (size.x.to_bits(), size.y.to_bits(), game).hash(&mut h);
+    for (name, value) in vars.into_iter().flatten() {
+        name.hash(&mut h);
+        match value {
+            VarValue::Bool(b) => b.hash(&mut h),
+            VarValue::Integer(i) => i.hash(&mut h),
+            VarValue::Float(x) => x.to_bits().hash(&mut h),
+            VarValue::Text(t) => t.hash(&mut h),
+            VarValue::Other(_) => {}
+        }
+    }
+    h.finish()
+}
+
 /// The least room, in points each way, in which a picture with no file shows something else in
 /// its place, as its drawing does: a placeholder for a game, or a fallback text that comes out
 /// with something in it. None when nothing would show.
@@ -165,6 +249,11 @@ impl Renderer {
         // Not `rect.size()` as it is: a rect keeps two corners, and the side between them comes
         // out a rounding step apart for equal tiles at different places.
         let size = vec2(to_64ths(rect.width()), to_64ths(rect.height()));
+        if let Some(sizes) = self.slot_sizes.get_mut(&part) {
+            // Tiles and rows share their slots' sizes, whatever game each shows.
+            let game = f.base.game.filter(|_| !repeats(part)).map(|g| g.id);
+            sizes.thaw(drawn_for(size, game, f.base.desk.and_then(|d| d.vars)));
+        }
         let (key, placing) = self.arrangement_key(f, view, part, size, true);
         let mut pieces = self.arrangement(f, view, part, size, key, true);
         // While states place elements, the pointer finds each where it is with none doing so,
@@ -253,6 +342,11 @@ impl Renderer {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let view_at = view as *const View as usize;
         (view_at, part, size.x.to_bits(), size.y.to_bits(), f.ppp.to_bits(), f.fonts.generation()).hash(&mut h);
+        if let Some(sizes) = self.slot_sizes.get(&part) {
+            for (slot, s) in &sizes.slots {
+                (slot, s.size.x.to_bits(), s.size.y.to_bits()).hash(&mut h);
+            }
+        }
         let mut placing = false;
         if states {
             for (key, (_, bits)) in self.pointed.iter().filter(|(_, (p, _))| *p == part) {
@@ -444,7 +538,7 @@ impl Renderer {
                 n.panel = Panel::Scroll { horizontal, vertical: !horizontal };
                 n.children = vec![content];
             }
-            _ => self.leaf(f, &mut n, el, repeated),
+            _ => self.leaf(f, &mut n, el, part),
         }
         n.data.placed = placed;
         n
@@ -498,7 +592,8 @@ impl Renderer {
     /// without a file takes no space, unless its box is reserved (a fixed `width` and
     /// `height`). In a repeated part they keep their space, a text with a binding is as tall as
     /// its lines whatever it says, and a picture takes the room it is given.
-    fn leaf(&mut self, f: &mut Frame, n: &mut BoxNode, el: &Element, repeated: bool) {
+    fn leaf(&mut self, f: &mut Frame, n: &mut BoxNode, el: &Element, part: DeskPart) {
+        let repeated = repeats(part);
         let reserved = n.width.is_some() && n.height.is_some();
         let collapse_when = |empty: bool, n: &mut BoxNode| {
             if empty && !repeated && !reserved {
@@ -556,6 +651,16 @@ impl Renderer {
             Element::Rating { .. } => {
                 let h = n.height.or(n.width.map(|w| w / 5.0)).unwrap_or(0.0);
                 n.content = Content::Fixed([h * 5.0, h]);
+            }
+            Element::Slot { common, slot } => {
+                // An `"auto"` side is as long as Lodestar's control came out (`slot_size`).
+                let came_out = self.slot_sizes.get(&part).and_then(|s| s.get(slot));
+                let side = |set: Option<f32>, auto: bool, came_out: Option<f32>| {
+                    if auto { came_out.unwrap_or(0.0) } else { set.unwrap_or(0.0) }
+                };
+                let w = side(n.width, is_auto(&common.width), came_out.map(|s| s.x));
+                let h = side(n.height, is_auto(&common.height), came_out.map(|s| s.y));
+                n.content = Content::Fixed([w, h]);
             }
             _ => n.content = Content::Fixed([n.width.unwrap_or(0.0), n.height.unwrap_or(0.0)]),
         }
@@ -749,7 +854,9 @@ fn pieces(
         }
         el => {
             let r = n.rect;
-            if r.w >= walk.least && r.h >= walk.least {
+            // A slot sized by its control is reported however small, so its control can say
+            // how big it comes out.
+            if r.w >= walk.least && r.h >= walk.least || sized_by_control(el) {
                 let looks = looks(walk, [r.w, r.h]);
                 let what = What::Leaf { el: Box::new(points::place(el, [r.w, r.h], n.scale)) };
                 out.push(Piece { rect: r, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });

@@ -1,0 +1,82 @@
+//! Slots sized by Lodestar's controls (`"auto"`): laid out again for a new size, held at the
+//! largest once the size keeps changing, let go when the part is drawn for something else.
+
+use super::*;
+
+const SLOT: &str = "[[desktop.views.page.elements]]\ntype = \"slot\"\nslot = \"description\"\n\
+    width = \"auto\"\nheight = \"auto\"\nhalign = \"left\"\nvalign = \"top\"\n";
+
+const SIZE: Vec2 = vec2(400.0, 300.0);
+
+/// Draw a frame, then report the size the control comes out at in the slot's rect as `host`
+/// says, as a window would. Returns whether that asks for another frame, and the layouts the
+/// frame did.
+fn frame(h: &mut Harness, size: Vec2, host: &dyn Fn(Rect) -> Vec2) -> (bool, usize) {
+    let laid = layouts_in(|| {
+        h.draw(size);
+    });
+    let rect = h.last_output.slots[0].1;
+    (h.r.slot_size(DeskPart::Page, "description", host(rect)), laid)
+}
+
+fn slot_rect(h: &Harness) -> Rect {
+    h.last_output.slots[0].1
+}
+
+#[test]
+fn a_steady_size_lays_the_part_out_once_more() {
+    let mut h = Harness::new(SLOT);
+    h.settle_fonts();
+    let host = |_: Rect| vec2(120.0, 40.0);
+    let (asked, laid) = frame(&mut h, SIZE, &host);
+    assert!(asked && laid == 1);
+    assert_eq!(slot_rect(&h).size(), Vec2::ZERO, "nothing reported yet");
+    let (asked, laid) = frame(&mut h, SIZE, &host);
+    assert!(!asked && laid == 1, "laid out for the size, which stays");
+    assert_eq!(slot_rect(&h), Rect::from_min_size(Pos2::ZERO, vec2(120.0, 40.0)));
+    for _ in 0..10 {
+        assert_eq!(frame(&mut h, SIZE, &host), (false, 0), "at rest");
+    }
+}
+
+/// A control whose text wraps to the room it is given: narrow, it is tall; wide, short.
+fn wraps(rect: Rect) -> Vec2 {
+    if rect.width() < 150.0 { vec2(150.0, 20.0) } else { vec2(80.0, 60.0) }
+}
+
+#[test]
+fn a_size_that_keeps_changing_is_held_at_the_largest() {
+    let mut h = Harness::new(SLOT);
+    h.settle_fonts();
+    let mut layouts = 0;
+    for _ in 0..20 {
+        layouts += frame(&mut h, SIZE, &wraps).1;
+    }
+    // The first frame's, the first size's and at most two changes'.
+    assert!(layouts <= 4, "{layouts}");
+    assert_eq!(slot_rect(&h).size(), vec2(150.0, 60.0), "the largest each way");
+    assert_eq!(frame(&mut h, SIZE, &wraps), (false, 0));
+}
+
+#[test]
+fn a_held_size_is_let_go_for_a_new_part_size_or_game() {
+    let mut h = Harness::new(SLOT);
+    h.settle_fonts();
+    for _ in 0..10 {
+        frame(&mut h, SIZE, &wraps);
+    }
+    let steady = |_: Rect| vec2(50.0, 10.0);
+    frame(&mut h, SIZE, &steady);
+    assert_eq!(slot_rect(&h).size(), vec2(150.0, 60.0), "still held");
+    let (asked, _) = frame(&mut h, vec2(500.0, 300.0), &steady);
+    assert!(asked);
+    frame(&mut h, vec2(500.0, 300.0), &steady);
+    assert_eq!(slot_rect(&h).size(), vec2(50.0, 10.0), "a new part size takes it");
+    for _ in 0..10 {
+        frame(&mut h, vec2(500.0, 300.0), &wraps);
+    }
+    h.game = Game { id: 9, ..Game::blank("Another") };
+    frame(&mut h, vec2(500.0, 300.0), &steady);
+    frame(&mut h, vec2(500.0, 300.0), &steady);
+    assert_eq!(slot_rect(&h).size(), vec2(50.0, 10.0), "and so does another game");
+}
