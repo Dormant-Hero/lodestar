@@ -375,8 +375,11 @@ fn do_job(
             send(Done::Survey(survey(&games, &env, the_list(ctx, list), &ctx.cloud_backed)));
         }
         Job::Contents { backup } => {
-            // Only a backup in the backup folder (a zip's index, nothing unpacked).
-            let holds = if backup.starts_with(&ctx.folder) {
+            // Only a backup in the backup folder (a zip's index, nothing unpacked): no `..` that
+            // would climb out of it, and only a zip.
+            let plain = !backup.components().any(|c| c == std::path::Component::ParentDir);
+            let zip = backup.extension().is_some_and(|e| e == "zip");
+            let holds = if plain && zip && backup.starts_with(&ctx.folder) {
                 archive::read_index(&backup).map(|i| super::contents::of(&i)).map_err(|e| e.to_string())
             } else {
                 Err("not in the backup folder".to_string())
@@ -1089,11 +1092,18 @@ mod tests {
         let elsewhere = t.path().join("elsewhere.zip");
         fs::copy(&zip, &elsewhere).unwrap();
         do_job(&ctx, Job::Contents { backup: elsewhere }, &mut list, &Default::default(), &send);
+        // Climbing out through the folder's name, or not a zip: refused too.
+        let climbs = folder.join("..").join("elsewhere.zip");
+        do_job(&ctx, Job::Contents { backup: climbs }, &mut list, &Default::default(), &send);
+        let not_zip = folder.join("notes.txt");
+        fs::write(&not_zip, b"x").unwrap();
+        do_job(&ctx, Job::Contents { backup: not_zip }, &mut list, &Default::default(), &send);
         let got = got.into_inner();
         let Done::Contents { holds: Ok(h), .. } = &got[0] else { panic!("{got:?}") };
         assert_eq!((h.files, h.bytes, h.folders.len()), (2, 6, 1));
         assert_eq!(h.folders[0].entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["sub", "a.sav"]);
-        assert!(matches!(&got[1], Done::Contents { holds: Err(_), .. }));
+        assert!(got[1..].iter().all(|d| matches!(d, Done::Contents { holds: Err(_), .. })), "{got:?}");
+        assert_eq!(got.len(), 4);
     }
 
     /// The cloud note says what syncs the saves: Heroic does with no question when the game
