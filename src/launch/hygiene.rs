@@ -25,7 +25,7 @@
 //!   between two Battle.net games) cancels the close; the client then belongs to the new launch
 //!   and closes after that game instead.
 //! * Steam: its windows are minimised like a client's once the game itself runs, and while
-//!   Steam gets the game ready (at the launch and each step Steam's logs name, see
+//!   Steam gets the game ready (at each step Steam's logs name, see
 //!   `launch::steam::logs`; Lodestar's Starting screen says the step and its progress): its
 //!   "Starting game" and "Processing Vulkan shaders" windows stay under Lodestar. They come to
 //!   the front when Steam asks the player something (a licence agreement, which launch option,
@@ -347,8 +347,10 @@ fn window_pids(procs: &[&Proc]) -> Vec<u32> {
     pids
 }
 
-/// When Steam's windows are minimised after a launch through it, before the game runs: its
-/// "Starting game" window opens at once, and again after each step Steam moves on to.
+/// When Steam's windows are minimised after each step Steam's logs name for a game that hasn't
+/// started yet (its "Starting game" window, then the shader window …). Nothing before the first:
+/// Steam may still be starting, asking for a sign-in or updating itself, which its logs don't
+/// mark as a question.
 const STEAM_HIDE_AT: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(3), Duration::from_secs(6)];
 
 /// When the client's windows are minimised after the game showed up (clients re-show them).
@@ -518,11 +520,6 @@ impl<S: Sys> Hygiene<S> {
                         }
                     } else {
                         i += 1;
-                    }
-                }
-                if l.info.client == Client::Steam && !l.started {
-                    for d in STEAM_HIDE_AT {
-                        self.jobs.push((now + d, Job::Hide(l.info.id)));
                     }
                 }
                 self.launches.insert(l.info.id, l);
@@ -1467,14 +1464,12 @@ mod tests {
             (w.iconified.len(), w.shown.len())
         };
         h.handle(Msg::Launch(info(5, Client::Steam, "t5", None, false)), t0);
-        h.run_due(at(500));
-        assert_eq!(counts(&w), (0, 0));
-        h.run_due(at(1000));
-        assert_eq!(counts(&w), (1, 0), "Steam's Starting window, a moment after the launch");
+        h.run_due(at(10_000));
+        assert_eq!(counts(&w), (0, 0), "nothing before Steam names a step (it may want a sign-in)");
+        h.handle(Msg::SteamStep(5, Some(SteamStep::Shaders(None))), at(10_000));
+        h.run_due(at(10_000));
+        assert_eq!(counts(&w), (1, 0), "Steam's windows, once it works on the game");
         assert_eq!(w.0.lock().unwrap().iconified[0], vec![50, 51]);
-        h.handle(Msg::SteamStep(5, Some(SteamStep::Shaders(None))), at(2000));
-        h.run_due(at(2000));
-        assert_eq!(counts(&w), (2, 0), "the shader window too");
         // The same step with its progress (every ten seconds): a new line for Lodestar's
         // Starting screen only, nothing minimised again.
         let queued = h.jobs.len();
@@ -1482,25 +1477,25 @@ mod tests {
             h.handle(Msg::SteamStep(5, Some(SteamStep::Shaders(Some(p)))), at(2100 + 100 * i as u64));
         }
         assert_eq!(h.jobs.len(), queued, "nothing more to minimise");
-        h.run_due(at(2300));
-        assert_eq!(counts(&w), (2, 0));
+        h.run_due(at(10_000));
+        assert_eq!(counts(&w), (1, 0));
         // Steam asks: to the front, and nothing minimised while it waits.
-        h.handle(Msg::SteamStep(5, Some(SteamStep::Asks(SteamAsk::Licence))), at(2500));
+        h.handle(Msg::SteamStep(5, Some(SteamStep::Asks(SteamAsk::Licence))), at(10_500));
         h.run_due(at(30_000));
-        assert_eq!(counts(&w), (2, 1));
+        assert_eq!(counts(&w), (1, 1));
         // Answered: minimised again with the next step.
         h.handle(Msg::SteamStep(5, Some(SteamStep::Launching)), at(31_000));
         h.run_due(at(31_000));
-        assert_eq!(counts(&w), (3, 1));
+        assert_eq!(counts(&w), (2, 1));
         // The player asks to see Steam: to the front, and nothing more minimised before the game.
         h.handle(Msg::ShowSteam(5), at(32_000));
         h.handle(Msg::SteamStep(5, Some(SteamStep::Setup)), at(32_000));
         h.run_due(at(60_000));
-        assert_eq!(counts(&w), (3, 2));
+        assert_eq!(counts(&w), (2, 2));
         // The game runs: minimised as before.
         h.handle(Msg::Started(5), at(61_000));
         h.run_due(at(61_000));
-        assert_eq!(counts(&w), (4, 2));
+        assert_eq!(counts(&w), (3, 2));
         // With hiding Steam off: nothing minimised, Steam's question shows nothing either (its
         // window was never minimised); the player asking still shows Steam.
         let w = Fake::default();

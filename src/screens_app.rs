@@ -73,9 +73,9 @@ pub struct ScreensState {
     renew_covers: bool,
     /// One of the covers had the focus last pass.
     pub cover_focused: bool,
-    /// A Steam game Lodestar started is still starting and Steam asks the player something, or
-    /// the player asked to see Steam (the covers' titles say so: Steam's windows then uncover
-    /// their screen, `kwin::cover_title`).
+    /// A Steam game Lodestar started is still starting and Steam hasn't named a step for it yet,
+    /// asks the player something or couldn't start it, or the player asked to see Steam (the
+    /// covers' titles say so: Steam's windows then uncover their screen, `kwin::cover_title`).
     steam_starting: bool,
     /// The covers' last sign of life (`cover_heartbeat`): its number and time.
     beat: u64,
@@ -402,13 +402,14 @@ impl AppState {
             s.game = None;
             s.renew_covers = true;
         }
-        // Steam getting the game ready: its windows stay under the covers, unless Steam asks
-        // the player something or says why it couldn't start the game (its logs say), or the
-        // player asked to see them.
+        // Steam getting the game ready: its windows stay under the covers once it works on the
+        // game, unless Steam asks the player something or says why it couldn't start the game
+        // (its logs say), or the player asked to see them. Before Steam names a step its windows
+        // stay uncovered: it may still be starting, asking for a sign-in or updating itself.
         s.steam_starting = s.game.as_ref().is_some_and(|g| {
             self.launcher.launched_via(g.id) == Some(crate::launch::Via::Steam)
                 && !self.launcher.is_started(g.id)
-                && (self.launcher.steam_shown(g.id) || self.launcher.steam_step(g.id).is_some_and(|s| s.needs_player()))
+                && (self.launcher.steam_shown(g.id) || self.launcher.steam_step(g.id).is_none_or(|s| s.needs_player()))
         });
         let covers =
             screens::covers::rules_needed(&self.config.screens, s.available, &s.list, controller, s.game.is_some());
@@ -710,10 +711,10 @@ mod tests {
         st
     }
 
-    /// While a Steam game Lodestar started is still starting and Steam asks the player something,
-    /// or the player asked to see Steam, the covers' titles say so (Steam's windows then uncover
-    /// their screen); while Steam just gets the game ready, once it runs, or for a game not
-    /// through Steam, they don't.
+    /// While a Steam game Lodestar started is still starting and Steam hasn't named a step yet,
+    /// asks the player something or couldn't start it, or the player asked to see Steam, the
+    /// covers' titles say so (Steam's windows then uncover their screen); while Steam works on
+    /// the game, once it runs, or for a game not through Steam, they don't.
     #[test]
     fn covers_say_when_a_steam_game_is_starting() {
         let dir = tempfile::tempdir().unwrap();
@@ -729,12 +730,14 @@ mod tests {
         st.launcher.pretend_running(7);
         assert!(!marked(&mut st), "not through Steam");
         st.launcher.pretend_via(7, crate::launch::Via::Steam);
-        assert!(!marked(&mut st), "Steam gets it ready: its windows stay covered");
+        assert!(marked(&mut st), "Steam hasn't named a step yet: it may ask for a sign-in");
         let step = |st: &mut AppState, step| {
             st.launcher.pretend_event(crate::launch::LaunchEvent::Preparing { id: 7, step: Some(step) });
             st.launcher.poll();
         };
         use crate::launch::{SteamAsk, SteamStep};
+        step(&mut st, SteamStep::Setup);
+        assert!(!marked(&mut st), "Steam gets it ready: its windows stay covered");
         step(&mut st, SteamStep::Shaders(Some(40)));
         assert!(!marked(&mut st), "its shaders: covered too");
         step(&mut st, SteamStep::Asks(SteamAsk::Licence));
