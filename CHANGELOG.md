@@ -15,6 +15,12 @@
 - Nothing is gathered until you first open the card. After that Lodestar keeps it up to date in the background,
   mostly from the files Steam and your emulators already keep. Achievement rarity it doesn't have yet is fetched
   slowly and kept for a month. Reaching a new level shows a short note.
+- Choose the card's icons on its page or in Settings → Achievements (Settings → Visuals in controller mode):
+  stars, trophies, crests, blades or sigils. Every tier has its own picture, growing grander as you climb, from a
+  wooden plaque, buckler, dagger or rune stone up to a grand trophy, dragon crest, crowned blade or great crown.
+- Or make icons of your own: **Open icon folder** and add a folder of pictures, one per tier plus the level badge,
+  the controller chip and each rarity if you like. Anything you leave out keeps the star or gem. Your level and
+  points stay exactly the same whichever icons you use.
 - In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
   Settings → Achievements can hide the card altogether.
 - The card is new: the points needed for each level may still be adjusted.
