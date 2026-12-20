@@ -99,13 +99,27 @@ pub struct DeskScene {
     pub item: Option<u64>,
     /// The desktop's settings the part follows (`{ui.*}`).
     pub ui: DeskUi,
+    /// For a tile, a list row or a group header: where its item is in the list (`{item.*}`).
+    pub place: ItemPlace,
+}
+
+/// Where a tile's or a list row's item is in its list, and whether the pointer is on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ItemPlace {
+    /// The pointer is over the item.
+    pub hovered: bool,
+    /// The item is the selected game.
+    pub selected: bool,
+    /// Its place in the list, from 0, and how many items the list has.
+    pub index: usize,
+    pub count: usize,
 }
 
 #[cfg(test)]
 impl DeskScene {
     /// The part drawn once, with Lodestar's default settings.
     pub fn new(part: DeskPart) -> DeskScene {
-        DeskScene { part, item: None, ui: DeskUi::default() }
+        DeskScene { part, item: None, ui: DeskUi::default(), place: ItemPlace::default() }
     }
 }
 

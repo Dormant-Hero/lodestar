@@ -403,11 +403,11 @@ fn only_one_whole_stored_binding_is_a_stored_path() {
 #[test]
 fn ui_values_follow_the_desktop_settings_and_are_empty_elsewhere() {
     let ui = super::super::DeskUi { show_names: true, background_image: true, cover_width: 180.0, cover_height: 270.0 };
-    let b = Binder { desk: Some(DeskValues { ui, each: None }), ..Default::default() };
+    let b = Binder { desk: Some(DeskValues { ui, ..Default::default() }), ..Default::default() };
     let all = "{ui.show_names}|{ui.background_image}|{ui.cover_width}|{ui.cover_height}";
     assert_eq!(b.resolve(all, false), "true|true|180|270");
     let ui = super::super::DeskUi { cover_width: 170.5, ..Default::default() };
-    let b = Binder { desk: Some(DeskValues { ui, each: None }), ..Default::default() };
+    let b = Binder { desk: Some(DeskValues { ui, ..Default::default() }), ..Default::default() };
     assert_eq!(b.resolve(all, false), "||170.5|0");
     assert_eq!(Binder::default().resolve(all, false), "|||", "nothing outside the desktop's parts");
 }
@@ -438,4 +438,19 @@ fn the_background_rule_is_the_ambient_one_for_every_choice_and_theme() {
             }
         }
     }
+}
+
+#[test]
+fn item_values_say_where_a_tile_is_in_its_list() {
+    use super::super::ItemPlace;
+    let all = "{item.hovered}|{item.selected}|{item.index}|{item.first}|{item.last}|{item.alt}";
+    let at = |place: ItemPlace| {
+        Binder { desk: Some(DeskValues { place, ..Default::default() }), ..Default::default() }.resolve(all, false)
+    };
+    assert_eq!(at(ItemPlace { hovered: true, selected: false, index: 0, count: 3 }), "true||0|true||");
+    assert_eq!(at(ItemPlace { hovered: false, selected: true, index: 1, count: 3 }), "|true|1|||true");
+    assert_eq!(at(ItemPlace { index: 2, count: 3, ..Default::default() }), "||2||true|");
+    assert_eq!(at(ItemPlace { index: 0, count: 1, ..Default::default() }), "||0|true|true|");
+    assert_eq!(at(ItemPlace::default()), "|||||", "a part drawn once has no item");
+    assert_eq!(Binder::default().resolve(all, false), "|||||");
 }

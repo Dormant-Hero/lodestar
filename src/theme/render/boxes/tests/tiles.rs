@@ -251,3 +251,21 @@ fn controller_views_stay_far_below_the_state_sweep() {
     }
     assert!(most > 0 && most < 400, "{most} states at most: the sweep (past 4,096) never reaches a controller view");
 }
+
+#[test]
+fn a_tile_that_reads_its_place_in_the_list_still_shares_one_arrangement() {
+    let src = format!(
+        "{TILE}[[desktop.views.tile.elements]]\ntype = \"rect\"\nheight = 4\ncolor = \"#00ff01\"\n\
+         visible_if = \"{{item.hovered}}\"\n\
+         [[desktop.views.tile.elements]]\ntype = \"rect\"\nheight = 4\ncolor = \"#00ff02\"\nvisible_if = \"{{item.alt}}\"\n"
+    );
+    let mut h = Harness::new(&src);
+    h.part = DeskPart::Tile;
+    h.settle_fonts();
+    let all = games(100);
+    let mut out = None;
+    assert_eq!(layouts_in(|| out = Some(h.draw_items(vec2(120.0, 160.0), &all))), 1);
+    let colours: Vec<Color32> = filled(&out.unwrap()).iter().map(|(_, c)| *c).collect();
+    assert_eq!(colours.iter().filter(|c| **c == Color32::from_rgb(0, 255, 1)).count(), 1, "the tile under the pointer");
+    assert_eq!(colours.iter().filter(|c| **c == Color32::from_rgb(0, 255, 2)).count(), 50, "every other tile");
+}

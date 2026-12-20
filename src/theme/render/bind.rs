@@ -222,6 +222,12 @@ pub(crate) const KEYS: &[&str] = &[
     "art.sourceicon",
     "art.platformicon",
     "item.focused",
+    "item.hovered",
+    "item.selected",
+    "item.index",
+    "item.first",
+    "item.last",
+    "item.alt",
     "each",
     "each.index",
     "each.name",
@@ -269,7 +275,7 @@ pub struct Binder<'a> {
     /// The theme's own pictures per collection (`Theme::own_art`) for `{collection.art.*}` /
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
     pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
-    /// Drawing a desktop part: what its own bindings read (`{ui.*}`, `{each}`).
+    /// Drawing a desktop part: what its own bindings read (`{ui.*}`, `{item.*}`, `{each}`).
     pub desk: Option<DeskValues<'a>>,
 }
 
@@ -277,6 +283,8 @@ pub struct Binder<'a> {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DeskValues<'a> {
     pub ui: super::DeskUi,
+    /// A tile's, a list row's or a group header's item (`{item.*}`).
+    pub place: super::ItemPlace,
     /// The item of the innermost repeated box being laid out or drawn.
     pub each: Option<&'a EachItem>,
 }

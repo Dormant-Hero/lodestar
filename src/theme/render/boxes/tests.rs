@@ -217,7 +217,8 @@ impl Harness {
         self.draw_tiles(&rects, games)
     }
 
-    /// Draw the part once in each of `rects` in one frame, for each game in turn.
+    /// Draw the part once in each of `rects` in one frame, for each game in turn, each tile at
+    /// its place in the list and the second one under the pointer.
     pub fn draw_tiles(&mut self, rects: &[Rect], games: &[Game]) -> egui::FullOutput {
         let part = self.part;
         let prepared = self.r.prepare(&self.theme, ViewRef::Desktop(part), None, None).unwrap();
@@ -233,7 +234,8 @@ impl Harness {
         let desk_ui = self.ui;
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let mut out = self.ctx.run_ui(input, |ui| {
-            for (rect, g) in rects.iter().zip(games.iter().cycle()) {
+            for (i, (rect, g)) in rects.iter().zip(games.iter().cycle()).enumerate() {
+                let place = ItemPlace { hovered: i == 1, selected: false, index: i, count: rects.len() };
                 let scene = Scene {
                     kind: ViewKind::Games,
                     game: Some(g),
@@ -246,7 +248,7 @@ impl Harness {
                     opacity: 1.0,
                     interactive: false,
                     extra: SceneExtra {
-                        desk: Some(DeskScene { item: Some(g.id as u64), ui: desk_ui, ..DeskScene::new(part) }),
+                        desk: Some(DeskScene { item: Some(g.id as u64), ui: desk_ui, place, ..DeskScene::new(part) }),
                         ..Default::default()
                     },
                 };
