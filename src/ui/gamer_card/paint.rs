@@ -34,36 +34,42 @@ pub enum Backdrop {
     Plain,
 }
 
-/// The level emblem's colour, like the stars': cool red at first, hotter as the level climbs.
+// Colours of metals and cut stones rather than bright paint: muted, a little deep, still apart
+// from each other on the card's dark backdrops.
+
+/// The level emblem's colour: garnet at first, then copper, gold, emerald, and the deep stones
+/// past level 100 (never white: a pale badge looks unpainted).
 pub fn level_colour(level: u32) -> Color32 {
     match level {
-        0..=9 => Color32::from_rgb(0xe0, 0x64, 0x4f),
-        10..=24 => Color32::from_rgb(0xf0, 0x8a, 0x3e),
-        25..=49 => Color32::from_rgb(0xf2, 0xc1, 0x4e),
-        50..=99 => Color32::from_rgb(0xee, 0xf1, 0xf7),
-        100..=199 => Color32::from_rgb(0x6f, 0xa8, 0xff),
-        _ => Color32::from_rgb(0xb9, 0x8c, 0xff),
+        0..=9 => Color32::from_rgb(0xc4, 0x5e, 0x4c),
+        10..=24 => Color32::from_rgb(0xc8, 0x82, 0x47),
+        25..=49 => Color32::from_rgb(0xd6, 0xb0, 0x5c),
+        50..=99 => Color32::from_rgb(0x4f, 0xae, 0x86),
+        100..=199 => Color32::from_rgb(0x62, 0x8a, 0xcc),
+        _ => Color32::from_rgb(0x98, 0x76, 0xcf),
     }
 }
 
+/// Pewter, patina, moss, sapphire, amethyst, old gold.
 pub fn tier_colour(t: Tier) -> Color32 {
     match t {
-        Tier::Rookie => Color32::from_rgb(0x9a, 0xa4, 0xbd),
-        Tier::Apprentice => Color32::from_rgb(0x3f, 0xc1, 0xb0),
-        Tier::Journeyman => Color32::from_rgb(0x7b, 0xcf, 0x5a),
-        Tier::Expert => Color32::from_rgb(0x5a, 0xa2, 0xff),
-        Tier::Master => Color32::from_rgb(0xb2, 0x7c, 0xff),
-        Tier::Grandmaster => Color32::from_rgb(0xff, 0xd9, 0x8a),
+        Tier::Rookie => Color32::from_rgb(0x8e, 0x95, 0xa3),
+        Tier::Apprentice => Color32::from_rgb(0x52, 0x9c, 0x8e),
+        Tier::Journeyman => Color32::from_rgb(0x7a, 0x9e, 0x52),
+        Tier::Expert => Color32::from_rgb(0x52, 0x82, 0xc4),
+        Tier::Master => Color32::from_rgb(0x8f, 0x69, 0xc4),
+        Tier::Grandmaster => Color32::from_rgb(0xd8, 0xb2, 0x62),
     }
 }
 
+/// Quartz, jade, sapphire, amethyst, amber.
 pub fn grade_colour(g: Grade) -> Color32 {
     match g {
-        Grade::Common => Color32::from_rgb(0xa8, 0xb3, 0xcc),
-        Grade::Uncommon => Color32::from_rgb(0x4f, 0xc3, 0xd9),
-        Grade::Rare => Color32::from_rgb(0x6f, 0x8c, 0xff),
-        Grade::VeryRare => Color32::from_rgb(0xc5, 0x8c, 0xff),
-        Grade::Legendary => Color32::from_rgb(0xff, 0x9f, 0x6e),
+        Grade::Common => Color32::from_rgb(0xa0, 0xa7, 0xb5),
+        Grade::Uncommon => Color32::from_rgb(0x4f, 0xa6, 0x9c),
+        Grade::Rare => Color32::from_rgb(0x55, 0x78, 0xcc),
+        Grade::VeryRare => Color32::from_rgb(0x93, 0x66, 0xcc),
+        Grade::Legendary => Color32::from_rgb(0xd9, 0x86, 0x44),
     }
 }
 
@@ -120,12 +126,14 @@ fn star(p: &Painter, c: Pos2, n: usize, ro: f32, ri: f32, fill: Color32) {
     p.add(Shape::mesh(fan(c, &star_points(c, n, ro, ri, 0.0), fill, feather)));
 }
 
-/// A diamond gem with a lighter facet.
+/// A diamond gem, cut: its right side in shade, a lighter facet at the top.
 pub fn gem(p: &Painter, c: Pos2, h: f32, fill: Color32) {
     let feather = 1.0 / p.pixels_per_point();
     let w = h * 0.62;
     let pts = [c - vec2(0.0, h), c + vec2(w, 0.0), c + vec2(0.0, h), c - vec2(w, 0.0)];
     p.add(Shape::mesh(fan(c, &pts, fill, feather)));
+    let shade = Color32::from_black_alpha((fill.a() as f32 * 0.3) as u8);
+    p.add(Shape::convex_polygon(vec![c - vec2(0.0, h), c + vec2(w, 0.0), c + vec2(0.0, h)], shade, Stroke::NONE));
     let light = Color32::from_white_alpha(70);
     let facet = [c - vec2(0.0, h), c + vec2(w * 0.35, -h * 0.1), c - vec2(w * 0.45, h * 0.05)];
     p.add(Shape::convex_polygon(facet.to_vec(), light, Stroke::NONE));
@@ -238,17 +246,21 @@ pub fn emblem(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, fraction:
     };
     let font = FontId::new(size, font);
     let ink = Color32::from_rgb(0x1a, 0x14, 0x08);
-    if drawn && matches!(set, IconSet::Own(_)) {
-        // On a player's picture (any colours): light with a dark edge, readable on both.
+    if drawn {
+        // On a drawn badge's dark enamel, a light tint of the level's colour; on a player's
+        // picture (any colours), white. Both with a dark edge, readable on light or dark.
+        let light = match set {
+            IconSet::Own(_) => Color32::WHITE,
+            _ => col.lerp_to_gamma(Color32::WHITE, 0.8),
+        };
         let at = c + vec2(0.0, r * set.number_drop());
         let e = (size * 0.06).max(1.0);
         for d in [vec2(-e, 0.0), vec2(e, 0.0), vec2(0.0, -e), vec2(0.0, e)] {
             number(p, at + d, &text, font.clone(), ink);
         }
-        number(p, at, &text, font, Color32::WHITE);
+        number(p, at, &text, font, light);
     } else {
-        let drop = if drawn { set.number_drop() } else { IconSet::Stars.number_drop() };
-        number(p, c + vec2(0.0, r * drop), &text, font, ink);
+        number(p, c + vec2(0.0, r * IconSet::Stars.number_drop()), &text, font, ink);
     }
 }
 
