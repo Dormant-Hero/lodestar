@@ -136,7 +136,8 @@ struct Entry {
     helper: bool,
     /// `Mode::Steam` before the game started: what Steam was last seen doing for it.
     step: Option<SteamStep>,
-    /// When Steam was last seen preparing the game (the wait for it counts from then).
+    /// When Steam was last seen preparing the game (the wait for it counts from then); once the
+    /// game started, when Steam was last seen starting it again (its setup step, then shaders).
     busy_at: Option<Instant>,
 }
 
@@ -2532,18 +2533,13 @@ mod tests {
         for s in 2..62 {
             assert!(!update_steam(&mut e, 570, &both, &mut ev, at(s), to), "ended at {s}: {ev:?}");
         }
-        // A setup step, then the game doesn't come back: shader work that starts well after it
-        // doesn't keep the run going.
+        // A setup step, then the game doesn't come back: shader work seen once Steam has been
+        // idle for the grace period doesn't keep the run going (the run ends when the grace
+        // period counted from the setup step's end is over).
+        let g = STEAM_GRACE.as_secs();
         assert!(!update_steam(&mut e, 570, &[], &mut ev, at(62), to));
-        let mut done = false;
-        for s in 63..(64 + STEAM_GRACE.as_secs()) {
-            let procs = if s < 91 { vec![] } else { vec![foz.clone()] };
-            done |= update_steam(&mut e, 570, &procs, &mut ev, at(s), to);
-            if done {
-                break;
-            }
-        }
-        assert!(done, "{ev:?}");
+        assert!(!update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(61 + g), to));
+        assert!(update_steam(&mut e, 570, std::slice::from_ref(&foz), &mut ev, at(62 + g), to), "{ev:?}");
         assert_eq!(ev[1..], [LaunchEvent::Exited { id: 9, secs: 61 }]);
     }
 
