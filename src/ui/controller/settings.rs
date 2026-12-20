@@ -682,9 +682,8 @@ impl ControllerUi {
         if s == Setting::GamerCardIcons {
             // The player's sets come from their folder: the list is the icons module's.
             let choices = crate::ui::gamer_card::icons::choices(&st.paths.data_dir);
-            let at = choices.iter().position(|(v, _)| *v == st.config.gamer_card.icons);
-            let next = at.map_or(0, |i| (i + 1) % choices.len());
-            st.config.gamer_card.icons = choices[next].0.clone();
+            st.config.gamer_card.icons =
+                crate::ui::gamer_card::icons::next_choice(&choices, &st.config.gamer_card.icons);
             st.save_config();
             self.refresh_settings(st);
             return;

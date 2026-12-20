@@ -165,6 +165,10 @@ pub fn coloured(svg: &str, colour: Color32) -> String {
 const STEP: u32 = 16;
 const MAX_PX: u32 = 512;
 
+/// At most this many built-in pictures are kept rendered (a card draws about 14; more come
+/// with zooming and resizing).
+const KEPT: usize = 64;
+
 type Key = (Builtin, usize, [u8; 4], u32);
 type Cache = Arc<Mutex<HashMap<Key, Option<TextureHandle>>>>;
 
@@ -173,14 +177,24 @@ fn builtin_texture(ctx: &Context, set: Builtin, slot: usize, colour: Color32, px
     let cache: Cache =
         ctx.data_mut(|d| d.get_temp_mut_or_default::<Cache>(egui::Id::unique("ls_gamer_card_icons")).clone());
     let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
-    cache
-        .entry((set, slot, colour.to_array(), px))
-        .or_insert_with(|| {
-            let img = super::rasterize(coloured(svg, colour).as_bytes(), px)?;
-            let name = format!("gamer-card-icon-{}-{slot}-{px}", set.id());
-            Some(ctx.load_texture(name, img, TextureOptions::LINEAR))
-        })
-        .clone()
+    remember(&mut cache, (set, slot, colour.to_array(), px), || {
+        let img = super::rasterize(coloured(svg, colour).as_bytes(), px)?;
+        let name = format!("gamer-card-icon-{}-{slot}-{px}", set.id());
+        Some(ctx.load_texture(name, img, TextureOptions::LINEAR))
+    })
+}
+
+/// `key`'s picture, made once. Another set's pictures are let go when one of this set is made,
+/// and all of them when `KEPT` are kept.
+fn remember<T: Clone>(cache: &mut HashMap<Key, T>, key: Key, make: impl FnOnce() -> T) -> T {
+    if let Some(v) = cache.get(&key) {
+        return v.clone();
+    }
+    cache.retain(|k, _| k.0 == key.0);
+    if cache.len() >= KEPT {
+        cache.clear();
+    }
+    cache.entry(key).or_insert_with(make).clone()
 }
 
 // ------------------------------------------------------------------ the player's sets
@@ -224,13 +238,14 @@ impl OwnSet {
     }
 }
 
-/// A set's folder is read up to this many entries (pictures are looked up among them).
+/// The icon folder and each set's folder are read up to this many entries.
 const MAX_FOLDER_ENTRIES: usize = 1000;
 
 /// Read the player's sets in `dir` (no cache): folders with a usable name, by name, at most
 /// `MAX_SETS`; in each, the file `<place>.<ext>` per place (any upper or lower case).
 pub fn scan(dir: &Path) -> Vec<OwnSet> {
     let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
+    let entries = entries.take(MAX_FOLDER_ENTRIES);
     let is_dir =
         |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()));
     // Names first (no file looked at for a name that can't be a set), then folders only.
@@ -441,7 +456,11 @@ fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
 /// Draw a built-in set's `mark` `size` points across, centred at `c`, in `colour`, faded to
 /// `alpha`.
 pub fn draw_builtin(p: &Painter, set: Builtin, mark: Mark, c: Pos2, size: f32, colour: Color32, alpha: f32) {
-    let px = ((size * p.pixels_per_point()).ceil().max(1.0) as u32).div_ceil(STEP) * STEP;
+    let px = (size * p.pixels_per_point()).ceil();
+    if !(px.is_finite() && px > 0.0) {
+        return;
+    }
+    let px = (px.min(MAX_PX as f32) as u32).div_ceil(STEP) * STEP;
     let Some(t) = builtin_texture(p.ctx(), set, mark.slot(), colour, px.min(MAX_PX)) else { return };
     image(p, &t, c, size, alpha);
 }
@@ -499,18 +518,34 @@ fn example_files() -> Vec<(String, String)> {
 pub fn prepare_folder(data_dir: &Path) -> std::io::Result<PathBuf> {
     let dir = own_dir(data_dir);
     std::fs::create_dir_all(&dir)?;
+    // The readme and the example are a help, not needed: the folder opens without them. Anything
+    // already there by their names (whatever it is) is left alone.
+    let there = |p: &Path| std::fs::symlink_metadata(p).is_ok();
     let readme = dir.join("README.txt");
-    if !readme.exists() {
-        crate::fsutil::write_atomic(&readme, README.as_bytes())?;
+    if !there(&readme)
+        && let Err(e) = crate::fsutil::write_atomic(&readme, README.as_bytes())
+    {
+        log::warn!("gamer card icons: couldn't write the readme: {e}");
     }
-    if scan(&dir).is_empty() {
-        let example = dir.join("Example");
-        std::fs::create_dir_all(&example)?;
-        for (name, text) in example_files() {
-            crate::fsutil::write_atomic(&example.join(name), text.as_bytes())?;
+    let example = dir.join("Example");
+    if scan(&dir).is_empty() && !there(&example) {
+        let wrote = std::fs::create_dir(&example).and_then(|()| {
+            example_files()
+                .into_iter()
+                .try_for_each(|(name, text)| crate::fsutil::write_atomic(&example.join(name), text.as_bytes()))
+        });
+        if let Err(e) = wrote {
+            log::warn!("gamer card icons: couldn't write the example set: {e}");
         }
     }
     Ok(dir)
+}
+
+/// The choice after `value` in `choices` (a set no longer there counts as the stars, the one it
+/// shows as).
+pub fn next_choice(choices: &[(String, String)], value: &str) -> String {
+    let at = choices.iter().position(|(v, _)| v == value).unwrap_or(0);
+    choices.get((at + 1) % choices.len().max(1)).map_or_else(|| STARS.to_string(), |(v, _)| v.clone())
 }
 
 /// "Open icon folder": make it ready and show it.

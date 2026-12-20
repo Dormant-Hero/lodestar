@@ -147,3 +147,46 @@ fn the_icon_folder_is_written_once_with_a_readme_and_an_example() {
     assert_eq!(std::fs::read_to_string(dir.join("README.txt")).unwrap(), "mine");
     assert!(!dir.join("Example").exists(), "no example once the player has a set");
 }
+
+#[test]
+fn the_folder_opens_whatever_is_already_there_by_the_examples_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = own_dir(tmp.path());
+    write(&dir.join("Example"), b"a file of the player's");
+    assert_eq!(prepare_folder(tmp.path()).unwrap(), dir);
+    assert_eq!(std::fs::read(dir.join("Example")).unwrap(), b"a file of the player's", "left alone");
+    assert!(dir.join("README.txt").is_file());
+}
+
+#[test]
+fn the_controller_steps_from_a_set_no_longer_there_as_from_the_stars() {
+    let c: Vec<(String, String)> =
+        ["stars", "trophies", "own:Mine"].iter().map(|v| (v.to_string(), String::new())).collect();
+    assert_eq!(next_choice(&c, "stars"), "trophies");
+    assert_eq!(next_choice(&c, "own:Mine"), "stars");
+    assert_eq!(next_choice(&c, "own:Gone"), "trophies", "it showed as Stars, so the next is Trophies");
+    assert_eq!(next_choice(&[], "stars"), "stars");
+}
+
+#[test]
+fn rendered_built_in_pictures_are_kept_for_one_set_and_up_to_a_limit() {
+    let mut cache: HashMap<Key, u32> = HashMap::new();
+    let mut made = 0;
+    let mut get = |cache: &mut HashMap<Key, u32>, set, px| {
+        remember(cache, (set, 0, [0; 4], px), || {
+            made += 1;
+            px
+        })
+    };
+    get(&mut cache, Builtin::Trophies, 16);
+    get(&mut cache, Builtin::Trophies, 16);
+    assert_eq!(cache.len(), 1, "made once");
+    get(&mut cache, Builtin::Dragons, 16);
+    assert!(cache.keys().all(|k| k.0 == Builtin::Dragons), "the other set's are let go");
+    for px in 0..200 {
+        get(&mut cache, Builtin::Dragons, 32 + px);
+        assert!(cache.len() <= KEPT);
+    }
+    drop(get);
+    assert_eq!(made, 202);
+}
