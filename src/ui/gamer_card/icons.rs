@@ -214,36 +214,53 @@ impl OwnSet {
     }
 }
 
+/// A set's folder is read up to this many entries (pictures are looked up among them).
+const MAX_FOLDER_ENTRIES: usize = 1000;
+
 /// Read the player's sets in `dir` (no cache): folders with a usable name, by name, at most
-/// `MAX_SETS`; in each, the first file `<place>.<ext>` per place.
+/// `MAX_SETS`; in each, the file `<place>.<ext>` per place (any upper or lower case).
 pub fn scan(dir: &Path) -> Vec<OwnSet> {
     let Ok(entries) = std::fs::read_dir(dir) else { return vec![] };
-    let mut names: Vec<String> = entries
+    let is_dir =
+        |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && e.path().is_dir()));
+    // Names first (no file looked at for a name that can't be a set), then folders only.
+    let mut found: Vec<(String, std::fs::DirEntry)> = entries
         .flatten()
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| usable_name(n))
+        .filter_map(|e| e.file_name().into_string().ok().filter(|n| usable_name(n)).map(|n| (n, e)))
         .collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    names.truncate(MAX_SETS);
-    names
+    found.sort_by_key(|(n, _)| n.to_lowercase());
+    found
         .into_iter()
-        .map(|name| {
-            let folder = dir.join(&name);
-            let files = SLOTS.iter().map(|slot| find(&folder, slot)).collect();
+        .filter(|(_, e)| is_dir(e))
+        .take(MAX_SETS)
+        .map(|(name, _)| {
+            let files = files(&dir.join(&name));
             OwnSet { name, files }
         })
         .collect()
+}
+
+/// A set folder's picture per place, from one listing of the folder.
+fn files(folder: &Path) -> Vec<File> {
+    let mut by_name: HashMap<String, PathBuf> = HashMap::new();
+    if let Ok(entries) = std::fs::read_dir(folder) {
+        for e in entries.flatten().take(MAX_FOLDER_ENTRIES) {
+            if let Ok(n) = e.file_name().into_string() {
+                by_name.entry(n.to_lowercase()).or_insert_with(|| e.path());
+            }
+        }
+    }
+    SLOTS.iter().map(|slot| find(&by_name, slot)).collect()
 }
 
 fn usable_name(n: &str) -> bool {
     !n.is_empty() && !n.starts_with('.') && n.chars().count() <= MAX_NAME_CHARS && !n.chars().any(char::is_control)
 }
 
-fn find(folder: &Path, slot: &str) -> File {
+fn find(by_name: &HashMap<String, PathBuf>, slot: &str) -> File {
     for ext in EXTENSIONS {
-        let p = folder.join(format!("{slot}.{ext}"));
-        // Only plain files (a link is followed; a device or folder isn't a picture).
+        let Some(p) = by_name.get(&format!("{slot}.{ext}")).cloned() else { continue };
+        // Only plain files (a link is followed; a device, pipe or folder isn't a picture).
         let Ok(meta) = std::fs::metadata(&p) else { continue };
         if !meta.is_file() {
             continue;
@@ -283,7 +300,8 @@ pub fn own_sets(dir: &Path) -> Arc<Vec<OwnSet>> {
         sets: Arc::new(vec![]),
         changed: vec![],
     });
-    // A picture replaced (another size or time) is loaded again.
+    // A picture replaced (another size or time) or added back is loaded again (one never loaded
+    // isn't in the image cache, so forgetting it costs nothing).
     let before: HashMap<&PathBuf, &(u64, SystemTime)> = entry
         .sets
         .iter()
@@ -295,7 +313,7 @@ pub fn own_sets(dir: &Path) -> Arc<Vec<OwnSet>> {
         .collect();
     for f in sets.iter().flat_map(|s| &s.files) {
         if let File::Found(p, stamp) = f
-            && before.get(p).is_some_and(|b| *b != stamp)
+            && before.get(p).is_none_or(|b| *b != stamp)
         {
             entry.changed.push(p.clone());
         }
@@ -370,6 +388,15 @@ impl IconSet {
 
 /// The set the player chose, with this frame's pictures.
 pub fn resolve(st: &mut AppState) -> IconSet {
+    resolve_only(st, None)
+}
+
+/// The same with only the chip's picture loaded (controller mode's home screen).
+pub fn resolve_chip(st: &mut AppState) -> IconSet {
+    resolve_only(st, Some(Mark::Chip))
+}
+
+fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
     let value = st.config.gamer_card.icons.as_str();
     if let Some(b) = Builtin::ALL.into_iter().find(|b| b.id() == value) {
         return IconSet::Drawn(b);
@@ -385,7 +412,9 @@ pub fn resolve(st: &mut AppState) -> IconSet {
     let slots = set
         .files
         .iter()
-        .map(|f| match f {
+        .enumerate()
+        .map(|(k, f)| match f {
+            _ if only.is_some_and(|m| m.slot() != k) => Slot::Fallback,
             File::Found(p, _) => match st.images.get(p, ImgSize::Thumb) {
                 Some(t) => Slot::Ready(t),
                 None if st.images.is_failed(p, ImgSize::Thumb) => Slot::Fallback,

@@ -62,6 +62,34 @@ fn a_players_sets_are_read_from_their_folders() {
 }
 
 #[test]
+fn a_players_pictures_are_found_in_any_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    write(&tmp.path().join("Mine/Rookie.PNG"), b"x");
+    write(&tmp.path().join("Mine/LEVEL.Svg"), b"<svg/>");
+    let set = &scan(tmp.path())[0];
+    assert!(matches!(&set.files[0], File::Found(p, _) if p.ends_with("Rookie.PNG")));
+    assert!(matches!(&set.files[LEVEL], File::Found(p, _) if p.ends_with("LEVEL.Svg")));
+}
+
+#[test]
+fn a_picture_added_back_is_loaded_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("icons");
+    write(&dir.join("Mine/level.png"), b"x");
+    own_sets(&dir);
+    take_changed(&dir);
+    // Gone, then back (another picture) at the next looks.
+    let again = || scans().lock().unwrap().get_mut(&dir).unwrap().at -= RESCAN;
+    std::fs::remove_file(dir.join("Mine/level.png")).unwrap();
+    again();
+    own_sets(&dir);
+    write(&dir.join("Mine/level.png"), b"xy");
+    again();
+    own_sets(&dir);
+    assert_eq!(take_changed(&dir), [dir.join("Mine/level.png")]);
+}
+
+#[test]
 fn a_players_set_has_limits() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
