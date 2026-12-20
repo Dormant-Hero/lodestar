@@ -97,17 +97,29 @@ impl DesktopUi {
                     paint_card(ui, st, rect, m, card.as_deref(), &fonts, &icons);
                 }
                 if let Some((copy, waited)) = page.want_shot {
-                    let view = ui.clip_rect().expand(1.0);
-                    if view.contains_rect(rect) {
-                        page.shot = Some(gc::Shot::take(&ctx, rect, copy));
-                        page.want_shot = None;
-                    } else if rect.height() > view.height() || waited >= 10 {
-                        page.want_shot = None;
-                        page.message = Some("Make the window taller to take a picture of the whole card".into());
-                    } else {
-                        ui.scroll_to_rect(rect, Some(egui::Align::TOP));
-                        page.want_shot = Some((copy, waited + 1));
-                        ctx.request_repaint();
+                    match shot_step(ui.clip_rect(), rect, waited) {
+                        ShotStep::Take => {
+                            page.shot = Some(gc::Shot::take(&ctx, rect, copy));
+                            page.want_shot = None;
+                        }
+                        ShotStep::TooTall => {
+                            page.want_shot = None;
+                            page.message = Some("Make the window taller to take a picture of the whole card".into());
+                        }
+                        ShotStep::GiveUp => {
+                            page.want_shot = None;
+                            page.message = Some("Scroll the whole card into view, then try again".into());
+                        }
+                        ShotStep::Scroll => {
+                            // At once, not animated: an animation can take longer than the frames we wait.
+                            ui.scroll_to_rect_animation(
+                                rect,
+                                Some(egui::Align::TOP),
+                                egui::style::ScrollAnimation::none(),
+                            );
+                            page.want_shot = Some((copy, waited + 1));
+                            ctx.request_repaint();
+                        }
                     }
                 }
                 ui.add_space(12.0);
@@ -398,4 +410,54 @@ fn lists(
 
 fn tier_hint(t: Tier) -> &'static str {
     t.needs()
+}
+
+/// What a Save or Copy does this frame, the card at `rect` in the page's `view`.
+#[derive(Debug, PartialEq)]
+enum ShotStep {
+    /// The whole card is in view: take the picture.
+    Take,
+    /// The card is taller than the view: it can never be all in view.
+    TooTall,
+    /// Scroll the card into view and look again next frame.
+    Scroll,
+    /// Still not in view after many frames (something else keeps moving it).
+    GiveUp,
+}
+
+/// Frames to wait for the card to come into view before giving up.
+const SHOT_FRAMES: u8 = 30;
+
+fn shot_step(view: egui::Rect, rect: egui::Rect, waited: u8) -> ShotStep {
+    let view = view.expand(1.0);
+    if view.contains_rect(rect) {
+        ShotStep::Take
+    } else if rect.height() > view.height() {
+        ShotStep::TooTall
+    } else if waited >= SHOT_FRAMES {
+        ShotStep::GiveUp
+    } else {
+        ShotStep::Scroll
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Rect, pos2};
+
+    #[test]
+    fn a_save_scrolls_until_the_card_is_in_view_and_says_taller_only_when_it_cant_fit() {
+        let view = Rect::from_min_max(pos2(0.0, 100.0), pos2(1000.0, 700.0));
+        let card = |top: f32, h: f32| Rect::from_min_size(pos2(10.0, top), egui::vec2(980.0, h));
+        assert_eq!(shot_step(view, card(120.0, 523.0), 0), ShotStep::Take);
+        // Exactly fitting, give or take rounding.
+        assert_eq!(shot_step(view, card(99.6, 600.6), 0), ShotStep::Take);
+        // Scrolled away: scroll, even after a few frames (a long way back takes no longer).
+        assert_eq!(shot_step(view, card(-900.0, 523.0), 0), ShotStep::Scroll);
+        assert_eq!(shot_step(view, card(-900.0, 523.0), 12), ShotStep::Scroll);
+        assert_eq!(shot_step(view, card(-900.0, 523.0), SHOT_FRAMES), ShotStep::GiveUp);
+        // Taller than the view: never in view, so say so at once.
+        assert_eq!(shot_step(view, card(120.0, 640.0), 0), ShotStep::TooTall);
+    }
 }
