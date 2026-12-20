@@ -192,6 +192,8 @@ pub struct AppState {
     pub fonts: FontRegistry,
     pub desktop_theme: Arc<Theme>,
     pub controller_theme: Arc<Theme>,
+    /// User themes being loaded off the UI thread (app/themes.rs).
+    pub(crate) theme_loads: themes::ThemeLoads,
     pub mode: Mode,
     pub scan: ScanStatus,
     pub toasts: Vec<Toast>,
@@ -307,13 +309,15 @@ impl AppState {
     pub(crate) fn new(
         ctx: &egui::Context,
         paths: Paths,
-        config: Config,
+        mut config: Config,
         db: Db,
         mode: Mode,
         autostart: crate::autostart_app::AutostartState,
     ) -> (AppState, Option<String>) {
         crate::ui::desktop::zoom::set_up(ctx, config.ui_scale);
         let themes = ThemeManager::new(paths.themes_dir());
+        themes::resolve_saved(&themes, &mut config.desktop_theme, &mut config.desktop_theme_id);
+        themes::resolve_saved(&themes, &mut config.controller.theme, &mut config.controller.theme_id);
         let (desktop_theme, desktop_problem) =
             themes.load_with_scheme(&config.desktop_theme, config.desktop_color_scheme.as_deref());
         let (controller_theme, controller_problem) =
@@ -324,6 +328,11 @@ impl AppState {
             desktop_problem.or(controller_problem)
         };
         let (bg_tx, bg_rx) = unbounded();
+        let repaint = ctx.clone();
+        let theme_loads = themes::ThemeLoads::new(crate::theme::worker::Worker::thread(
+            Box::new(crate::theme::load_info),
+            Box::new(move || repaint.request_repaint()),
+        ));
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
         let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
@@ -365,6 +374,7 @@ impl AppState {
             themes,
             desktop_theme,
             controller_theme,
+            theme_loads,
             mode,
             scan: ScanStatus::default(),
             toasts: vec![],
@@ -781,6 +791,12 @@ impl AppState {
         self.ctx.request_repaint();
     }
 
+    /// A library scan or a theme read is still running: a screenshot run waits for it before
+    /// its shot.
+    pub(crate) fn screenshot_waits(&self) -> bool {
+        self.scan.running || self.theme_loads_pending()
+    }
+
     /// `quit()` was asked for.
     pub(crate) fn quitting(&self) -> bool {
         self.quit
@@ -809,142 +825,6 @@ impl AppState {
             self.notify_error(format!("Couldn't save settings: {e:#}"));
         }
         self.store_secrets();
-    }
-
-    /// The controller theme `key` with the colour scheme the user picked for it.
-    pub fn load_controller_theme(&self, key: &str) -> (Arc<Theme>, Option<String>) {
-        self.themes.load_with_scheme(key, self.config.controller.color_scheme.as_deref())
-    }
-
-    /// Switch `part`'s mode to listed theme `key`. When it can't be loaded the player is told
-    /// why, and the theme shown and the saved choice stay as they were (no other theme is
-    /// saved in its place). Whether it switched.
-    pub fn use_theme(&mut self, part: Part, key: &str) -> bool {
-        let scheme = match part {
-            Part::Desktop => self.config.desktop_color_scheme.as_deref(),
-            Part::Controller => self.config.controller.color_scheme.as_deref(),
-        };
-        match self.themes.try_load_with_scheme(key, scheme) {
-            Ok(theme) => {
-                self.show_theme(part, theme);
-                true
-            }
-            Err(problem) => {
-                self.notify_error(problem);
-                false
-            }
-        }
-    }
-
-    /// Pick colour scheme `scheme` (None: the theme's own) for `part`'s mode and show it.
-    pub fn set_color_scheme(&mut self, part: Part, scheme: Option<String>) {
-        match part {
-            Part::Desktop => self.config.desktop_color_scheme = scheme,
-            Part::Controller => self.config.controller.color_scheme = scheme,
-        }
-        self.reshow_theme(part);
-    }
-
-    /// Load the theme `part`'s mode is set to again, with its colour scheme (the scheme or the
-    /// theme's files changed). While that theme can't be loaded, Lodestar's own theme is drawn
-    /// in its place, as at start, and the choice stays saved: a change to something else never
-    /// swaps a broken theme for Lodestar.
-    pub fn reshow_theme(&mut self, part: Part) {
-        let (saved, scheme) = match part {
-            Part::Desktop => (&self.config.desktop_theme, self.config.desktop_color_scheme.as_deref()),
-            Part::Controller => (&self.config.controller.theme, self.config.controller.color_scheme.as_deref()),
-        };
-        let (theme, problem) = self.themes.load_with_scheme(saved, scheme);
-        match problem {
-            None => self.show_theme(part, theme),
-            Some(p) => {
-                self.notify_error(p);
-                self.draw_theme(part, theme);
-                self.save_config();
-            }
-        }
-    }
-
-    /// Show `theme` in `part`'s mode and save it as that mode's choice.
-    fn show_theme(&mut self, part: Part, theme: Arc<Theme>) {
-        match part {
-            Part::Desktop => self.config.desktop_theme = theme.key.clone(),
-            Part::Controller => self.config.controller.theme = theme.key.clone(),
-        }
-        self.draw_theme(part, theme);
-        self.save_config();
-    }
-
-    /// Draw `part`'s mode with `theme`, leaving the saved choice as it is.
-    fn draw_theme(&mut self, part: Part, theme: Arc<Theme>) {
-        match part {
-            Part::Desktop => {
-                self.desktop_theme = theme;
-                self.style_generation += 1;
-            }
-            Part::Controller => self.controller_theme = theme,
-        }
-    }
-
-    /// The key of the theme `part`'s mode shows, as the theme list knows it (the pickers mark
-    /// it chosen): the saved choice, also when it was saved under a theme's older name or in
-    /// other case ("Playnite Classic", "meridian"). While that names no installed theme, or
-    /// one that fails to load, Lodestar's own theme, which is drawn in its place. Never the
-    /// theme a live preview shows.
-    pub fn theme_key(&self, part: Part) -> &str {
-        match self.set_to(part) {
-            Some(key) if !self.themes.failed_to_load(key) => key,
-            _ => crate::theme::builtin::SOURCES[0].0,
-        }
-    }
-
-    /// The identity of the controller theme drawn, which the player's choices for it are kept
-    /// by (`ControllerConfig::theme_choices`). None for a theme the list doesn't hold (the
-    /// creator's test run).
-    pub fn controller_identity(&self) -> Option<&str> {
-        let key = &self.controller_theme.key;
-        self.themes.list().iter().find(|i| i.key == *key).map(|i| i.identity.as_str())
-    }
-
-    /// The player's "Game background" for the controller theme drawn.
-    pub fn game_background(&self) -> crate::config::GameBackground {
-        self.controller_identity().map(|id| self.config.controller.game_background(id)).unwrap_or_default()
-    }
-
-    /// The listed theme `part`'s mode is set to, also when it fails to load (None: the saved
-    /// choice names no installed theme). Removing, deleting and reloading a theme go by this.
-    fn set_to(&self, part: Part) -> Option<&str> {
-        let saved = match part {
-            Part::Desktop => &self.config.desktop_theme,
-            Part::Controller => &self.config.controller.theme,
-        };
-        self.themes.find(saved).map(|i| i.key.as_str())
-    }
-
-    /// Whether either mode is set to theme `key`.
-    pub fn uses_theme(&self, key: &str) -> bool {
-        [Part::Desktop, Part::Controller].into_iter().any(|p| self.set_to(p) == Some(key))
-    }
-
-    /// Before theme `key` goes: each mode set to it switches to Lodestar's own theme, so
-    /// nothing is left pointing at a folder that is gone.
-    pub fn leave_theme(&mut self, key: &str) {
-        for part in [Part::Desktop, Part::Controller] {
-            if self.set_to(part) == Some(key) {
-                self.use_theme(part, "Lodestar");
-            }
-        }
-    }
-
-    /// Theme `key`'s files changed (installed again, options rebuilt): each mode set to it
-    /// loads it again, so the change shows at once. When it no longer loads, the mode stays
-    /// set to it (`reshow_theme`).
-    pub fn reload_theme(&mut self, key: &str) {
-        for part in [Part::Desktop, Part::Controller] {
-            if self.set_to(part) == Some(key) {
-                self.reshow_theme(part);
-            }
-        }
     }
 
     pub fn notify(&mut self, text: impl Into<String>) {
@@ -1052,6 +932,7 @@ impl AppState {
         if crate::theme::identities::take_away_notice(self.themes.themes_dir()) {
             self.notify_long(crate::theme::identities::AWAY_NOTICE);
         }
+        self.poll_theme_loads();
         self.achievements.poll();
         self.sync_achievement_counts();
         self.poll_art();
@@ -1480,18 +1361,37 @@ pub(crate) fn time_to_beat_settled(only: Option<crate::metadata::OnlySource>, ha
 impl AppState {
     /// A full state on a temporary root (no window, no scan). Spawns the usual worker threads.
     pub(crate) fn for_test(root: &std::path::Path) -> AppState {
-        let paths = Paths {
+        let mut config = Config::default();
+        config.metadata.steam_store = false;
+        config.metadata.steamgriddb_key = None;
+        AppState::for_test_with(root, config)
+    }
+
+    /// `for_test` starting from the settings saved in `root`, as the app starts.
+    pub(crate) fn for_test_from_saved(root: &std::path::Path) -> AppState {
+        let config = Config::load(&AppState::test_paths(root));
+        AppState::for_test_with(root, config)
+    }
+
+    fn test_paths(root: &std::path::Path) -> Paths {
+        Paths {
             home: root.join("home"),
             config_dir: root.join("config"),
             data_dir: root.join("data"),
             cache_dir: root.join("cache"),
-        };
-        let mut config = Config::default();
-        config.metadata.steam_store = false;
-        config.metadata.steamgriddb_key = None;
+        }
+    }
+
+    fn for_test_with(root: &std::path::Path, config: Config) -> AppState {
+        let paths = AppState::test_paths(root);
         let db = Db::open(&paths.db_file()).unwrap();
         let autostart = crate::autostart_app::AutostartState::new(root.join("autostart"), false);
         let (mut st, _) = AppState::new(&egui::Context::default(), paths, config, db, Mode::Desktop, autostart);
+        // Theme loads finish before the call that asks for them returns.
+        st.theme_loads = themes::ThemeLoads::new(crate::theme::worker::Worker::inline(
+            Box::new(crate::theme::load_info),
+            Box::new(|| {}),
+        ));
         st.force_windowed = true;
         st.no_minimize = true;
         let games = st.db.load_all().unwrap();
@@ -1518,6 +1418,8 @@ impl AppState {
 }
 
 mod probe;
+mod themes;
+pub use themes::{ThemeTicket, Then};
 
 /// [`ScanSummary::elsewhere`] of a scan.
 fn elsewhere(report: &ScanReport) -> Vec<(Source, Vec<Source>)> {

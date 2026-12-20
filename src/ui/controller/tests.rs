@@ -1970,3 +1970,258 @@ fn an_unknown_game_points_to_desktop_mode() {
     assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
     assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));
 }
+
+/// Picking a theme in the theme menu ends the preview at once; the theme is saved once it is
+/// read, and one that can't be read puts back the theme shown before the preview.
+#[test]
+fn the_theme_menu_saves_a_theme_once_it_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let themes = st.themes.themes_dir().to_path_buf();
+    crate::test_support::write_file(&themes.join("good/theme.toml"), "[theme]\nname = \"Good\"\n");
+    crate::test_support::write_file(&themes.join("bad/theme.toml"), "[theme]\nname = \"Bad\"\n");
+    st.themes.refresh();
+    std::fs::write(themes.join("bad/theme.toml"), "this is = = not toml").unwrap();
+    let held = st.hold_theme_loads();
+    let mut ui = ControllerUi::new();
+    let before = st.controller_theme.clone();
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    st.controller_theme = Arc::new(crate::theme::Theme::new("bad", Default::default(), None));
+    ui.menu_act(&mut st, Act::SetTheme("bad".into()), 0.0);
+    assert!(ui.theme_preview.is_none() && ui.menus.is_empty());
+    assert_eq!(held.started(), "bad");
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &before), "the theme shown before the preview");
+    assert_eq!(st.config.controller.theme, "Lodestar");
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetTheme("good".into()), 0.0);
+    assert_eq!(held.started(), "good");
+    assert_eq!(st.config.controller.theme, "Lodestar", "saved once read");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("good", "good"));
+}
+
+/// Reopening the theme menu while the theme chosen in it is read puts the cursor on that theme;
+/// once it lands, backing out shows it as it was chosen, with the colour scheme picked.
+#[test]
+fn a_theme_menu_reopened_while_its_choice_is_read_backs_out_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::test_support::write_file(
+        &st.themes.themes_dir().join("good/theme.toml"),
+        "[theme]\nname = \"Good\"\n[palette]\naccent = \"#111111\"\n\
+         [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+    );
+    st.themes.refresh();
+    st.config.controller.color_scheme = Some("dark".into());
+    let held = st.hold_theme_loads();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    cursor_to(&mut ui, &mut st, "good");
+    assert_eq!(held.started(), "good");
+    held.release();
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#111111", "the preview has no scheme");
+    ui.menu_nav(&mut st, Nav::Accept, 1.0);
+    assert_eq!(held.started(), "good");
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme("good".into())));
+    held.release();
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    ui.menu_nav(&mut st, Nav::Back, 2.0);
+    assert!(ui.theme_preview.is_none());
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#222222");
+    assert_eq!(st.config.controller.theme, "good");
+}
+
+/// Reopening the theme menu while the theme chosen in it is read, and that theme can't be
+/// read: backing out, or choosing another theme that can't be read either, leaves the theme
+/// from before the first preview, which is still the saved choice.
+#[test]
+fn a_theme_menu_reopened_during_a_failing_switch_keeps_the_theme_from_before() {
+    for choose_again in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        for key in ["bad", "worse"] {
+            crate::test_support::write_file(&themes.join(key).join("theme.toml"), "[theme]\nname = \"Bad\"\n");
+        }
+        st.themes.refresh();
+        for key in ["bad", "worse"] {
+            std::fs::write(themes.join(key).join("theme.toml"), "this is = = not toml").unwrap();
+        }
+        let held = st.hold_theme_loads();
+        let mut ui = ControllerUi::new();
+        let before = st.controller_theme.clone();
+        ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+        cursor_to(&mut ui, &mut st, "bad");
+        assert_eq!(held.started(), "bad");
+        held.release();
+        st.settle_theme_loads();
+        ui.preview_theme(&mut st);
+        assert!(!Arc::ptr_eq(&st.controller_theme, &before), "the preview of a theme that can't be read");
+        ui.menu_nav(&mut st, Nav::Accept, 1.0);
+        assert_eq!(held.started(), "bad");
+
+        ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+        if choose_again {
+            ui.menu_act(&mut st, Act::SetTheme("worse".into()), 1.0);
+            held.release();
+            assert_eq!(held.started(), "worse");
+            held.release();
+            st.settle_theme_loads();
+        } else {
+            held.release();
+            st.settle_theme_loads();
+            ui.preview_theme(&mut st);
+            ui.menu_nav(&mut st, Nav::Back, 2.0);
+        }
+        assert!(ui.theme_preview.is_none());
+        assert!(Arc::ptr_eq(&st.controller_theme, &before), "drawn {}", st.controller_theme.key);
+        assert_eq!(st.config.controller.theme, "Lodestar");
+    }
+}
+
+/// A switch chosen in the theme menu lands in the frame the reopened menu is backed out of, or
+/// a theme that can't be read is chosen in it, before the menu previews anything: what shows
+/// is the theme that landed, with the colour scheme picked.
+#[test]
+fn a_theme_menu_used_in_the_frame_its_switch_lands_goes_back_to_that_theme() {
+    for choose_bad in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        crate::test_support::write_file(
+            &themes.join("good/theme.toml"),
+            "[theme]\nname = \"Good\"\n[palette]\naccent = \"#111111\"\n\
+             [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+        );
+        crate::test_support::write_file(&themes.join("bad/theme.toml"), "[theme]\nname = \"Bad\"\n");
+        st.themes.refresh();
+        std::fs::write(themes.join("bad/theme.toml"), "this is = = not toml").unwrap();
+        st.config.controller.color_scheme = Some("dark".into());
+        let held = st.hold_theme_loads();
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+        ui.menu_act(&mut st, Act::SetTheme("good".into()), 0.0);
+        assert_eq!(held.started(), "good");
+        ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+        held.release();
+        st.settle_theme_loads();
+        if choose_bad {
+            ui.menu_act(&mut st, Act::SetTheme("bad".into()), 2.0);
+            assert_eq!(held.started(), "bad");
+            held.release();
+            st.settle_theme_loads();
+        } else {
+            ui.menu_nav(&mut st, Nav::Back, 2.0);
+        }
+        assert!(ui.theme_preview.is_none());
+        assert_eq!((st.controller_theme.key.as_str(), st.config.controller.theme.as_str()), ("good", "good"));
+        assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#222222");
+    }
+}
+
+/// A look read for the theme creator's start page and never taken there is not what the theme
+/// menu previews: the theme's files changed since, and the menu reads them again.
+#[test]
+fn the_theme_menu_reads_its_own_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let file = st.themes.themes_dir().join("u1/theme.toml");
+    std::fs::write(&file, "[theme]\nname = \"U1\"\n[palette]\naccent = \"#111111\"\n").unwrap();
+    st.request_look("u1");
+    std::fs::write(&file, "[theme]\nname = \"U1\"\n[palette]\naccent = \"#abcdef\"\n").unwrap();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#abcdef");
+}
+
+/// Five user themes, "u1" to "u5", for the theme menu.
+fn five_user_themes(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    for i in 1..=5 {
+        let theme = st.themes.themes_dir().join(format!("u{i}/theme.toml"));
+        crate::test_support::write_file(&theme, format!("[theme]\nname = \"U{i}\"\n"));
+    }
+    st.themes.refresh();
+    st
+}
+
+/// Moves the theme menu's cursor down to theme `key`.
+fn cursor_to(ui: &mut ControllerUi, st: &mut AppState, key: &str) {
+    for _ in 0..40 {
+        if ui.menus.last().and_then(|m| m.selected_act()) == Some(&Act::SetTheme(key.into())) {
+            return;
+        }
+        ui.menu_nav(st, Nav::Down, 1.0);
+    }
+    panic!("{key} isn't in the theme menu");
+}
+
+/// Moving through user themes in the theme menu reads each one on the theme worker: the theme
+/// shown stays while the cursor's theme is read, and is drawn as soon as it is.
+#[test]
+fn the_theme_menu_previews_user_themes_as_they_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let read_here = crate::theme::full_loads_here();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    let shown = st.controller_theme.clone();
+    assert_eq!(held.started(), "u1");
+    for _ in 0..4 {
+        ui.menu_nav(&mut st, Nav::Down, 1.0);
+        assert!(Arc::ptr_eq(&st.controller_theme, &shown), "the shown theme stays while one is read");
+    }
+    assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme("u5".into())));
+    held.release();
+    assert_eq!(held.started(), "u5", "the cursor's theme next");
+    st.poll_theme_loads();
+    ui.preview_theme(&mut st);
+    assert!(Arc::ptr_eq(&st.controller_theme, &shown), "u1 landed, but the cursor is on u5");
+    held.release();
+    assert_eq!(held.started(), "u4");
+    st.poll_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.key, "u5");
+    for _ in 0..3 {
+        held.release();
+    }
+    st.settle_theme_loads();
+    assert_eq!(crate::theme::full_loads_here(), read_here, "nothing was read on the UI thread");
+    assert_eq!(st.config.controller.theme, "Lodestar", "a preview saves nothing");
+}
+
+/// A preview read after the theme menu closed changes nothing: the theme shown before it
+/// stays.
+#[test]
+fn a_preview_read_after_the_theme_menu_closed_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let original = st.controller_theme.clone();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    assert_eq!(held.started(), "u1");
+    ui.menu_nav(&mut st, Nav::Back, 1.0);
+    assert!(ui.theme_preview.is_none());
+    assert!(Arc::ptr_eq(&st.controller_theme, &original));
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &original));
+    assert!(st.take_look("u1").is_none() && !st.looking("u1"));
+}
