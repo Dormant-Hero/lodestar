@@ -151,3 +151,69 @@ fn an_action_the_desktop_cant_run_leaves_the_element_unclickable() {
     let out = h.click(SIZE, pos2(20.0, 20.0));
     assert!(out.acted.is_empty() && out.action_rects.is_empty());
 }
+
+/// Rest the pointer on `at` for a few frames, tips showing at once, and return the texts the
+/// last frame drew.
+fn rest(h: &mut Harness, at: Pos2) -> Vec<String> {
+    h.ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
+    h.draw(SIZE);
+    h.events.push(egui::Event::PointerMoved(at));
+    h.draw(SIZE);
+    h.draw(SIZE);
+    texts_drawn(&h.draw(SIZE))
+}
+
+#[test]
+fn resting_on_an_element_shows_its_tip_with_its_bindings() {
+    let src = format!(
+        "{PAGE}type = \"rect\"\nwidth = 50\nheight = 20\nhalign = \"left\"\nvalign = \"top\"\ntooltip = \"Play {{game.name}}\"\n"
+    );
+    let mut h = Harness::new(&src);
+    assert_eq!(rest(&mut h, pos2(10.0, 10.0)), ["Play Celeste"]);
+    assert!(h.last_output.action_rects.is_empty(), "a tip alone isn't clickable");
+    assert!(rest(&mut h, pos2(100.0, 100.0)).is_empty(), "off the element");
+}
+
+/// A row per link of the game, each opening its link, with `keys` on the row.
+fn links(keys: &str, urls: &[&str]) -> Harness {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\nhalign = \"left\"\nvalign = \"top\"\nrepeat = \"{{game.links}}\"\n{}",
+        child("link", &format!("width = 50\nheight = 20\naction = \"link:{{each.url}}\"\n{keys}"))
+    );
+    let mut h = Harness::new(&src);
+    h.game.meta.links = urls
+        .iter()
+        .enumerate()
+        .map(|(i, url)| crate::model::GameLink { name: format!("Link {i}"), url: url.to_string() })
+        .collect();
+    h
+}
+
+#[test]
+fn a_link_shows_where_it_goes_beside_the_themes_tip() {
+    let mut h = links("", &["https://wiki.example/celeste"]);
+    assert_eq!(rest(&mut h, pos2(10.0, 10.0)), ["https://wiki.example/celeste"]);
+    let mut h = links("tooltip = \"Open {each.name}\"", &["https://wiki.example/celeste"]);
+    assert_eq!(rest(&mut h, pos2(10.0, 10.0)), ["Open Link 0\nhttps://wiki.example/celeste"]);
+    let out = h.click(SIZE, pos2(10.0, 10.0));
+    assert_eq!(out.acted[0].acts, [Act::Link("https://wiki.example/celeste".into())]);
+}
+
+#[test]
+fn a_stored_address_that_isnt_a_web_one_opens_nothing_and_shows_nothing() {
+    let long = format!("https://example.org/{}", "a".repeat(2_048));
+    let mut h = links("tooltip = \"Open\"", &["javascript:alert(1)", "file:///etc/passwd", &long]);
+    for y in [10.0, 30.0, 50.0] {
+        assert_eq!(rest(&mut h, pos2(10.0, y)), ["Open"], "only the theme's tip at {y}");
+    }
+    for y in [10.0, 30.0, 50.0] {
+        assert!(h.click(SIZE, pos2(10.0, y)).acted.is_empty(), "{y}");
+    }
+}
+
+#[test]
+fn a_tip_over_a_control_leaves_it_the_click() {
+    let (mut h, played) = over_play("tooltip = \"Starts the game\"");
+    assert!(h.click(SIZE, pos2(200.0, 150.0)).acted.is_empty());
+    assert_eq!(played.get(), 1);
+}

@@ -2,7 +2,7 @@
 //! one of its own controls (a `slot`), so whatever the theme paints above a control is painted
 //! after it.
 
-use super::actions::{Act, Acted};
+use super::actions::{self, Act, Acted};
 use super::bind::EachItem;
 use super::boxes::{Piece, What, in_frame};
 use super::*;
@@ -36,24 +36,53 @@ impl<'u> Hits<'u> {
         Hits { ui, above: None, over_slots: false, on, id, item, rects: vec![], acted: vec![] }
     }
 
-    /// Register a piece that does something when clicked (`acts`), with its state key and its
-    /// rect cut to what shows; a click this frame writes its actions for it with `b`.
-    fn click(&mut self, b: &Binder, acts: Option<&[Act]>, each: Option<&EachItem>, key: usize, rect: Rect, id: &str) {
-        let Some(acts) = acts.filter(|_| self.on && rect.is_positive()) else {
+    /// Register a piece that does something when clicked (`acts`) or shows a tip, with its
+    /// state key and its rect cut to what shows. A click this frame writes its actions for it
+    /// with `b`; resting the pointer on it shows its tip.
+    fn interact(
+        &mut self,
+        b: &Binder,
+        acts: Option<&[Act]>,
+        each: Option<&EachItem>,
+        key: usize,
+        rect: Rect,
+        common: &Common,
+    ) {
+        let tip = match common.tooltip.as_deref() {
+            Some(Tooltip::Text(t)) => Some(t.as_str()),
+            _ => None,
+        };
+        if !self.on || !rect.is_positive() || (acts.is_none() && tip.is_none()) {
+            return;
+        }
+        let widget = self.id.with(key);
+        let mut response = match acts {
+            Some(_) => {
+                self.ui().interact(rect, widget, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
+            }
+            // A tip alone never takes a click: one on it goes to whatever is under it.
+            None => self.ui.interact(rect, widget, egui::Sense::hover()),
+        };
+        if response.hovered()
+            && let Some(text) = tip_text(b, tip, acts)
+        {
+            response = response.on_hover_text(text);
+        }
+        let Some(acts) = acts else {
             return;
         };
-        let widget = self.id.with(key);
-        let response =
-            self.ui().interact(rect, widget, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         self.rects.push(rect);
         if !response.clicked() {
             return;
         }
         let mut write = |text: &str| b.resolve(text, false).into_owned();
-        // An action that can't be written for this element (a link whose address isn't a web
-        // one) runs none of the element's actions.
-        if let Some(acts) = acts.iter().map(|a| a.bound(&mut write)).collect() {
-            self.acted.push(Acted { acts, item: self.item, id: id.to_string(), copy: each.map(|e| e.index) });
+        // An action that can't be written for this element runs none of the element's actions.
+        match acts.iter().map(|a| a.bound(&mut write)).collect() {
+            Some(acts) => {
+                let id = common.id.clone();
+                self.acted.push(Acted { acts, item: self.item, id, copy: each.map(|e| e.index) });
+            }
+            None => log::info!("theme element {:?}: a link whose address isn't a web one was not opened", common.id),
         }
     }
 
@@ -146,12 +175,12 @@ impl Renderer {
             match &mut p.what {
                 What::Box { common, look, .. } => {
                     self.paint_box(&painter, rect, common, look);
-                    hits.click(&b, acts, each, mine(p.key), hit_rect, &common.id);
+                    hits.interact(&b, acts, each, mine(p.key), hit_rect, common);
                 }
                 What::Leaf { el } => {
                     if b.visible(el.common()) {
                         let key = mine(p.key);
-                        hits.click(&b, acts, each, key, hit_rect, &el.common().id);
+                        hits.interact(&b, acts, each, key, hit_rect, el.common());
                         let (frame, pos) = points::frame(pos2(p.rect.x, p.rect.y) + at, points::unit(p.rect.h));
                         el.common_mut().pos = pos;
                         let screen = std::mem::replace(&mut f.screen, frame);
@@ -164,6 +193,20 @@ impl Renderer {
         }
         f.painter = base;
     }
+}
+
+/// The tip of an element: the theme's text, and where a link goes, each on its own line.
+fn tip_text(b: &Binder, tip: Option<&str>, acts: Option<&[Act]>) -> Option<String> {
+    let mut text = tip.map(|t| b.resolve(t, false).trim().to_string()).unwrap_or_default();
+    if let Some([Act::Link(url)]) = acts
+        && let Some(url) = actions::web(&b.resolve(url, false))
+    {
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(url);
+    }
+    (!text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]
