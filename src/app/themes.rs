@@ -49,6 +49,15 @@ struct Pending {
     /// The theme as it was asked for, which messages name.
     asked: String,
     after: After,
+    /// The theme the mode keeps when this switch fails changed while it was read: show the
+    /// mode's theme again then.
+    reshow_on_fail: bool,
+}
+
+impl Pending {
+    fn new(key: &str, asked: &str, after: After) -> Pending {
+        Pending { key: key.to_string(), asked: asked.to_string(), after, reshow_on_fail: false }
+    }
 }
 
 /// What a mode does with its theme once it is loaded.
@@ -131,7 +140,7 @@ impl AppState {
                 } else {
                     format!("Theme “{asked}” not found")
                 };
-                self.land(part, Pending { key: asked.clone(), asked, after }, Err(problem));
+                self.land(part, Pending::new(&asked, &asked, after), Err(problem));
             }
         }
         ticket
@@ -188,8 +197,7 @@ impl AppState {
             Some(info) => self.load_theme(part, info, &asked, After::Show),
             None => {
                 self.cancel_theme_load(part);
-                let pending = Pending { key: asked.clone(), after: After::Show, asked: asked.clone() };
-                self.land(part, pending, Err(format!("Theme “{asked}” not found")));
+                self.land(part, Pending::new(&asked, &asked, After::Show), Err(format!("Theme “{asked}” not found")));
             }
         }
     }
@@ -199,7 +207,7 @@ impl AppState {
     fn ask_again(&mut self, part: Part) {
         let Some(pending) = self.theme_loads.slot(part).take() else { return };
         match self.themes.find(&pending.key).cloned() {
-            Some(info) => self.load_theme(part, info, &pending.asked, pending.after),
+            Some(info) => self.load(part, info, pending),
             None => {
                 self.cancel_theme_load(part);
                 let problem = format!("Theme “{}” not found", pending.asked);
@@ -220,7 +228,12 @@ impl AppState {
     /// asked for it before, and then do `after` with it: a built-in at once, a user theme
     /// when the worker has read it.
     fn load_theme(&mut self, part: Part, info: ThemeInfo, asked: &str, after: After) {
-        let pending = Pending { key: info.key.clone(), asked: asked.to_string(), after };
+        let pending = Pending::new(&info.key, asked, after);
+        self.load(part, info, pending);
+    }
+
+    /// Load listed theme `info` for `part`'s mode and do what `pending` asks with it.
+    fn load(&mut self, part: Part, info: ThemeInfo, pending: Pending) {
         if info.dir.is_none() {
             self.cancel_theme_load(part);
             let theme = load_info(&info, self.scheme(part));
@@ -302,7 +315,8 @@ impl AppState {
 
     /// Do what `pending` asked with `part`'s loaded theme, or with why it couldn't be loaded.
     fn land(&mut self, part: Part, pending: Pending, theme: Result<Arc<Theme>, String>) {
-        match (pending.after, theme) {
+        let Pending { after, reshow_on_fail, .. } = pending;
+        match (after, theme) {
             (After::Show, Ok(theme)) => self.show_theme(part, theme),
             (After::Show, Err(problem)) => {
                 let theme = crate::theme::default_theme(self.scheme(part));
@@ -329,6 +343,9 @@ impl AppState {
                 if let Then::RestoreOnFail(before) = then {
                     self.draw_theme(part, before);
                 }
+                if reshow_on_fail {
+                    self.reshow_theme(part);
+                }
             }
             (After::Draw, Ok(theme)) => self.draw_theme(part, theme),
             (After::Draw, Err(_)) => self.draw_theme(part, crate::theme::default_theme(self.scheme(part))),
@@ -353,6 +370,30 @@ impl AppState {
         match part {
             Part::Desktop => (&self.config.desktop_theme, &self.config.desktop_theme_id),
             Part::Controller => (&self.config.controller.theme, &self.config.controller.theme_id),
+        }
+    }
+
+    /// The theme `part`'s mode draws.
+    fn drawn(&self, part: Part) -> &Arc<Theme> {
+        match part {
+            Part::Desktop => &self.desktop_theme,
+            Part::Controller => &self.controller_theme,
+        }
+    }
+
+    /// The key of the theme `part`'s mode keeps drawing when the switch it waits for fails.
+    fn kept_on_fail(&self, part: Part) -> Option<&str> {
+        match &self.theme_loads.waiting(part)?.after {
+            After::Switch(_, Then::RestoreOnFail(before)) => Some(&before.key),
+            After::Switch(..) => Some(&self.drawn(part).key),
+            After::Show | After::Draw => None,
+        }
+    }
+
+    /// When the switch `part`'s mode waits for fails, load the theme the mode is set to again.
+    fn reshow_if_switch_fails(&mut self, part: Part) {
+        if let Some(pending) = self.theme_loads.slot(part) {
+            pending.reshow_on_fail = true;
         }
     }
 
@@ -428,22 +469,20 @@ impl AppState {
 
     /// Theme `key`'s files were saved (the theme creator): each mode drawing it draws them, with
     /// its colour scheme, and the saved choices stay as they are. While a load of a mode waits,
-    /// only a save of the theme it loads is read again, also before that theme is drawn.
+    /// a save of the theme it loads is read again, also before that theme is drawn, and a save
+    /// of the theme a failing switch would leave drawn is read when the switch fails.
     pub fn reload_drawn(&mut self, key: &str) {
         for part in [Part::Desktop, Part::Controller] {
-            let drawn = match part {
-                Part::Desktop => &self.desktop_theme,
-                Part::Controller => &self.controller_theme,
-            };
             match self.theme_loads.waiting(part).map(|p| p.key == key) {
                 Some(true) => self.ask_again(part),
+                Some(false) if self.kept_on_fail(part) == Some(key) => self.reshow_if_switch_fails(part),
                 Some(false) => {}
-                None if drawn.key != key => {}
+                None if self.drawn(part).key != key => {}
                 None => match self.themes.find(key).cloned() {
                     Some(info) => self.load_theme(part, info, key, After::Draw),
                     None => {
                         self.cancel_theme_load(part);
-                        let pending = Pending { key: key.to_string(), asked: key.to_string(), after: After::Draw };
+                        let pending = Pending::new(key, key, After::Draw);
                         self.land(part, pending, Err(format!("Theme “{key}” not found")));
                     }
                 },
@@ -453,12 +492,14 @@ impl AppState {
 
     /// Theme `key`'s files changed (installed again, options rebuilt): each mode set to it
     /// loads it again, so the change shows at once. When it no longer loads, the mode stays
-    /// set to it (`reshow_theme`). While a switch of a mode waits, only a change to the theme
-    /// it switches to is read again.
+    /// set to it (`reshow_theme`). While a switch of a mode waits, a change to the theme it
+    /// switches to is read again, and a change to the theme the mode is set to is read if the
+    /// switch fails.
     pub fn reload_theme(&mut self, key: &str) {
         for part in [Part::Desktop, Part::Controller] {
             match self.theme_loads.switching_to(part) {
                 Some(to) if to == key => self.ask_again(part),
+                Some(_) if self.set_to(part) == Some(key) => self.reshow_if_switch_fails(part),
                 Some(_) => {}
                 None if self.set_to(part) == Some(key) => self.reshow_theme(part),
                 None => {}

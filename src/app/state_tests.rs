@@ -777,6 +777,57 @@ fn a_save_of_the_theme_a_switch_reads_is_read_again() {
     }
 }
 
+/// The theme a mode shows is saved in the creator, or installed again, while a switch of that
+/// mode to another theme is read, and the switch fails: the mode shows the changed theme, also
+/// when the switch was chosen from a live preview of another theme, or its theme was saved too.
+#[test]
+fn a_change_to_the_theme_kept_by_a_failing_switch_shows_when_it_fails() {
+    let cases = [
+        (Part::Desktop, "save"),
+        (Part::Controller, "save"),
+        (Part::Desktop, "install"),
+        (Part::Controller, "install"),
+        (Part::Controller, "save during a preview"),
+        (Part::Desktop, "save of both"),
+    ];
+    for (part, change) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        st.use_theme(part, "a");
+        let held = st.hold_theme_loads();
+        let themes = st.themes.themes_dir().to_path_buf();
+        std::fs::write(themes.join("b/theme.toml"), "not = = toml").unwrap();
+        let then = if change == "save during a preview" {
+            let before = st.controller_theme.clone();
+            st.controller_theme = crate::theme::default_theme(None);
+            crate::app::Then::RestoreOnFail(before)
+        } else {
+            crate::app::Then::Quiet
+        };
+        st.use_theme_then(part, "b", then);
+        assert_eq!(held.started(), "b");
+        std::fs::write(themes.join("a/theme.toml"), "[theme]\nname = \"A2\"\n").unwrap();
+        if change == "install" {
+            st.reload_theme("a");
+        } else {
+            st.reload_drawn("a");
+        }
+        if change == "save of both" {
+            st.reload_drawn("b");
+            held.release();
+            assert_eq!(held.started(), "b", "read again");
+        }
+        held.release();
+        held.release();
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.theme.name.as_str(), saved.as_str()), ("A2", "a"), "{part:?} {change}");
+    }
+}
+
 /// A screenshot run waits while a theme is read, so its shot shows the theme once it is in use.
 #[test]
 fn a_screenshot_waits_for_a_theme_being_read() {
