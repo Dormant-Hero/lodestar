@@ -126,6 +126,58 @@ fn star(p: &Painter, c: Pos2, n: usize, ro: f32, ri: f32, fill: Color32) {
     p.add(Shape::mesh(fan(c, &star_points(c, n, ro, ri, 0.0), fill, feather)));
 }
 
+/// A star cut like the gems: its right side in shade.
+fn cut_star(p: &Painter, c: Pos2, n: usize, ro: f32, ri: f32, fill: Color32) {
+    let feather = 1.0 / p.pixels_per_point();
+    let pts = star_points(c, n, ro, ri, 0.0);
+    p.add(Shape::mesh(fan(c, &pts, fill, feather)));
+    // From the top point round to the corner straight below: the right half.
+    let shade = Color32::from_black_alpha((fill.a() as f32 * 0.3) as u8);
+    p.add(Shape::mesh(fan(c, &pts[..=n], shade, feather)));
+}
+
+/// A disc shaded from `top` to `bottom`, with a soft edge.
+fn shaded_disc(p: &Painter, c: Pos2, r: f32, top: Color32, bottom: Color32) {
+    let feather = 1.0 / p.pixels_per_point();
+    let at = |y: f32| top.lerp_to_gamma(bottom, ((y - (c.y - r)) / (2.0 * r)).clamp(0.0, 1.0));
+    let n = ((r * p.pixels_per_point()).sqrt() * 8.0).clamp(24.0, 128.0) as u32;
+    let mut m = Mesh::default();
+    m.colored_vertex(c, at(c.y));
+    for k in 0..n {
+        let a = k as f32 / n as f32 * TAU;
+        let d = vec2(a.cos(), a.sin());
+        let inner = c + d * (r - feather / 2.0);
+        m.colored_vertex(inner, at(inner.y));
+        m.colored_vertex(c + d * (r + feather / 2.0), Color32::TRANSPARENT);
+    }
+    for k in 0..n {
+        let (i, o, ni, no) = (1 + 2 * k, 2 + 2 * k, 1 + 2 * ((k + 1) % n), 2 + 2 * ((k + 1) % n));
+        m.add_triangle(0, i, ni);
+        m.add_triangle(i, o, no);
+        m.add_triangle(i, no, ni);
+    }
+    p.add(Shape::mesh(m));
+}
+
+/// The stars' level badge: a cut star in the level's colour behind a gold-rimmed enamel face
+/// lit in that colour, with a glowing ring (like the illustrated sets' badges).
+fn star_medallion(p: &Painter, c: Pos2, r: f32, col: Color32) {
+    star(p, c, 8, r * 1.02, r * 0.66, fade(col, 0.3));
+    cut_star(p, c, 5, r, r * 0.55, col);
+    let face = r * 0.5;
+    let dark = Color32::from_rgb(0x14, 0x0f, 0x0b);
+    shaded_disc(p, c, face * 1.2 + 1.0, dark, dark);
+    let (gold_l, gold, gold_d) =
+        (Color32::from_rgb(0xff, 0xe9, 0xa8), Color32::from_rgb(0xe0, 0xb4, 0x4a), Color32::from_rgb(0x9b, 0x6a, 0x1d));
+    shaded_disc(p, c, face * 1.2, gold_l, gold.lerp_to_gamma(gold_d, 0.6));
+    shaded_disc(p, c, face, col.lerp_to_gamma(Color32::BLACK, 0.5), Color32::from_rgb(0x08, 0x07, 0x0c));
+    let ring = face * 0.86;
+    p.circle_stroke(c, ring, Stroke::new(face * 0.2, fade(col, 0.18)));
+    p.circle_stroke(c, ring, Stroke::new(face * 0.1, fade(col, 0.45)));
+    p.circle_stroke(c, ring, Stroke::new((face * 0.045).max(1.0), col.lerp_to_gamma(Color32::WHITE, 0.45)));
+    arc(p, c, face * 0.66, -PI * 0.8, -PI * 0.2, Stroke::new(face * 0.07, Color32::from_white_alpha(34)));
+}
+
 /// A diamond gem, cut: its right side in shade, a lighter facet at the top.
 pub fn gem(p: &Painter, c: Pos2, h: f32, fill: Color32) {
     let feather = 1.0 / p.pixels_per_point();
@@ -191,17 +243,17 @@ pub fn tier_badge(p: &Painter, set: &IconSet, c: Pos2, r: f32, t: Tier, ink: Col
             p.circle_stroke(c, r * 0.72, Stroke::new(r * 0.13, col));
             p.circle_filled(c, r * 0.3, col);
         }
-        Tier::Apprentice => star(p, c, 4, r, r * 0.4, col),
-        Tier::Journeyman => star(p, c, 5, r, r * 0.45, col),
-        Tier::Expert => star(p, c, 6, r, r * 0.5, col),
+        Tier::Apprentice => cut_star(p, c, 4, r, r * 0.4, col),
+        Tier::Journeyman => cut_star(p, c, 5, r, r * 0.45, col),
+        Tier::Expert => cut_star(p, c, 6, r, r * 0.5, col),
         Tier::Master => {
-            star(p, c, 8, r, r * 0.42, col);
+            cut_star(p, c, 8, r, r * 0.42, col);
             p.circle_filled(c, r * 0.16, fade(ink, alpha));
         }
         Tier::Grandmaster => {
             p.circle_filled(c, r * 1.18, fade(col, 0.16));
             p.circle_stroke(c, r * 1.06, Stroke::new(r * 0.09, col));
-            star(p, c, 8, r * 0.9, r * 0.36, col);
+            cut_star(p, c, 8, r * 0.9, r * 0.36, col);
             p.circle_filled(c, r * 0.16, fade(ink, alpha));
         }
     }
@@ -235,8 +287,7 @@ pub fn emblem(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, fraction:
     }
     let drawn = picture(p, set, Mark::Level, c, r * 2.25, col, 1.0);
     if !drawn {
-        star(p, c, 8, r * 1.02, r * 0.66, fade(col, 0.3));
-        star(p, c, 5, r, r * 0.55, col);
+        star_medallion(p, c, r, col);
     }
     let text = level.to_string();
     let size = match text.len() {
@@ -246,22 +297,19 @@ pub fn emblem(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, fraction:
     };
     let font = FontId::new(size, font);
     let ink = Color32::from_rgb(0x1a, 0x14, 0x08);
-    if drawn {
-        // On a drawn badge's dark enamel, a light tint of the level's colour; on a player's
-        // picture (any colours), white. Both with a dark edge, readable on light or dark.
-        let light = match set {
-            IconSet::Own(_) => Color32::WHITE,
-            _ => col.lerp_to_gamma(Color32::WHITE, 0.8),
-        };
-        let at = c + vec2(0.0, r * set.number_drop());
-        let e = (size * 0.06).max(1.0);
-        for d in [vec2(-e, 0.0), vec2(e, 0.0), vec2(0.0, -e), vec2(0.0, e)] {
-            number(p, at + d, &text, font.clone(), ink);
-        }
-        number(p, at, &text, font, light);
-    } else {
-        number(p, c + vec2(0.0, r * IconSet::Stars.number_drop()), &text, font, ink);
+    // On a badge's dark enamel, a light tint of the level's colour; on a player's picture (any
+    // colours), white. Both with a dark edge, readable on light or dark.
+    let light = match set {
+        IconSet::Own(_) if drawn => Color32::WHITE,
+        _ => col.lerp_to_gamma(Color32::WHITE, 0.8),
+    };
+    let drop = if drawn { set.number_drop() } else { IconSet::Stars.number_drop() };
+    let at = c + vec2(0.0, r * drop);
+    let e = (size * 0.06).max(1.0);
+    for d in [vec2(-e, 0.0), vec2(e, 0.0), vec2(0.0, -e), vec2(0.0, e)] {
+        number(p, at + d, &text, font.clone(), ink);
     }
+    number(p, at, &text, font, light);
 }
 
 /// `text` with its digits' own outline centred on `at` (a line of text has room above and below
@@ -286,8 +334,7 @@ fn number(p: &Painter, at: Pos2, text: &str, font: FontId, colour: Color32) {
 pub fn level_mark(p: &Painter, set: &IconSet, c: Pos2, size: f32, level: u32) {
     let col = level_colour(level);
     if !picture(p, set, Mark::Chip, c, size * 1.1, col, 1.0) {
-        let pts = star_points(c, 5, size / 2.0, size / 4.2, 0.0);
-        p.add(Shape::mesh(fan(c, &pts, col, 1.0 / p.pixels_per_point())));
+        cut_star(p, c, 5, size / 2.0, size / 4.2, col);
     }
 }
 

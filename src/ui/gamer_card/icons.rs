@@ -381,7 +381,7 @@ impl IconSet {
     /// Where the level's number sits in the emblem, below its centre (a share of its radius).
     pub fn number_drop(&self) -> f32 {
         match self {
-            IconSet::Stars => 0.04,
+            IconSet::Stars => 0.0,
             IconSet::Drawn(b) => b.number_drop(),
             IconSet::Own(_) => 0.0,
         }
