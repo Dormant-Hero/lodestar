@@ -68,7 +68,8 @@ fn play_state_now(
     }
 }
 
-/// Under the Play row while `id` is starting: spinner + what the launch waits for.
+/// Under the Play row while `id` is starting: spinner + what the launch waits for, and Steam's
+/// progress when its logs say.
 fn launch_status_line(ui: &mut Ui, st: &AppState, id: crate::model::GameId, pal: &Pal) {
     let Some(text) = crate::ui::launching::status(st, id) else {
         return;
@@ -79,6 +80,11 @@ fn launch_status_line(ui: &mut Ui, st: &AppState, id: crate::model::GameId, pal:
         crate::ui::widgets::lazy_spinner(ui, 14.0, pal.accent);
         ui.add(egui::Label::new(RichText::new(text).size(13.0).color(pal.text)).wrap());
     });
+    if let Some(f) = crate::ui::launching::progress(st, id) {
+        ui.add_space(4.0);
+        let w = ui.available_width().clamp(120.0, 320.0);
+        ui.add(egui::ProgressBar::new(f).desired_width(w).desired_height(8.0).fill(pal.accent));
+    }
 }
 
 /// Human file size: "12.4 GB".

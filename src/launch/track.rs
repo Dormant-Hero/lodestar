@@ -136,6 +136,9 @@ struct Entry {
     helper: bool,
     /// `Mode::Steam` before the game started: what Steam was last seen doing for it.
     step: Option<SteamStep>,
+    /// `Mode::Steam`: Steam's logs, followed from the launch on, and what they said so far.
+    steam_logs: Option<super::steam::logs::Tail>,
+    steam_said: super::steam::logs::Launch,
     /// When Steam was last seen preparing the game (the wait for it counts from then); once the
     /// game started, when Steam was last seen starting it again (its setup step, then shaders).
     busy_at: Option<Instant>,
@@ -176,6 +179,9 @@ pub const TAG_VAR: &str = "LODESTAR_GAME_TAG";
 const STEAM_GRACE: Duration = Duration::from_secs(30);
 #[cfg(test)]
 const STEAM_GRACE: Duration = Duration::from_secs(2);
+
+/// How long the Starting line says Steam couldn't start the game before the launch ends.
+const STEAM_FAILED_SHOWN: Duration = Duration::from_secs(8);
 
 /// `Mode::Folder`: the game only counts as exited once nothing of it (session or folder) has
 /// been seen for this long, so a launcher that hands off to the game through some other process
@@ -291,6 +297,10 @@ impl Monitor {
                     helper,
                     step: None,
                     busy_at: None,
+                    // Unit tests never read the user's real Steam logs.
+                    steam_logs: matches!(mode, Mode::Steam { .. })
+                        .then(|| super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() })),
+                    steam_said: Default::default(),
                 });
                 if announced && let Some(e) = self.entries.last_mut() {
                     e.started = Some(e.created);
@@ -652,14 +662,23 @@ fn update_steam(
         .map(|p| p.pid)
         .collect();
     if e.started.is_none() && e.reapers.is_empty() {
-        // Not started yet: what Steam does for the game meanwhile (said when it changes), and
-        // the wait goes on while it does something.
-        let step = steam_step(procs, appid);
+        // Not started yet: what Steam does for the game meanwhile (said when it changes), from
+        // its logs when it wrote about the game, else from its processes. The wait goes on while
+        // Steam does something: a new line about the game, its setup step or shaders running, an
+        // update, or a question waiting for the player.
+        let said = e.steam_logs.as_mut().map(|t| t.read(appid)).unwrap_or_default();
+        let heard = !said.is_empty();
+        for s in said {
+            e.steam_said.take(s);
+        }
+        let seen = steam_step(procs, appid);
+        let step = e.steam_said.shown().or(seen);
         if step != e.step {
             e.step = step;
             events.push(LaunchEvent::Preparing { id: e.id, step });
         }
-        if step.is_some() {
+        let working = matches!(step, Some(SteamStep::Updating(_) | SteamStep::Verifying | SteamStep::Asks(_)));
+        if heard || seen.is_some() || working {
             e.busy_at = Some(now);
         }
     }
@@ -709,8 +728,14 @@ fn update_steam(
             // Counted from when Steam last did something for the game: processing its shaders
             // can take many minutes, waiting on the player in Steam's window.
             let since = e.busy_at.map_or(e.created, |b| b.max(e.created));
-            if now.saturating_duration_since(since) > timeout {
-                log::info!("game {} never showed up in Steam; no longer tracking it", e.id);
+            // Steam gave up: said for a few seconds, then the launch ends.
+            let failed = e.steam_said.failed;
+            let limit = if failed.is_some() { STEAM_FAILED_SHOWN } else { timeout };
+            if now.saturating_duration_since(since) > limit {
+                match failed {
+                    Some(n) => log::info!("Steam couldn't start game {} (AppError_{n})", e.id),
+                    None => log::info!("game {} never showed up in Steam; no longer tracking it", e.id),
+                }
                 events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
                 true
             } else {
@@ -734,7 +759,7 @@ fn is_reaper_for(cmdline: &[String], needle: &str) -> bool {
 fn steam_step(procs: &[ProcInfo], appid: u32) -> Option<SteamStep> {
     let live = || procs.iter().filter(|p| !p.zombie).filter_map(|p| p.cmdline.as_deref());
     if live().any(|c| shader_appid(c) == Some(appid)) {
-        Some(SteamStep::Shaders)
+        Some(SteamStep::Shaders(None))
     } else if live().any(|c| setup_reaper_appid(c) == Some(appid)) {
         Some(SteamStep::Setup)
     } else {
@@ -1079,6 +1104,8 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         helper: false,
         step: None,
         busy_at: None,
+        steam_logs: None,
+        steam_said: Default::default(),
     }
 }
 
@@ -2381,6 +2408,8 @@ mod tests {
             helper: false,
             step: None,
             busy_at: None,
+            steam_logs: None,
+            steam_said: Default::default(),
         }
     }
 
@@ -2454,7 +2483,7 @@ mod tests {
         assert_eq!(ev[1..], [prep(None)]);
         let shaders = [foz(71, 570), foz(72, 4259190)];
         assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(62), to));
-        assert_eq!(ev[2..], [prep(Some(SteamStep::Shaders))]);
+        assert_eq!(ev[2..], [prep(Some(SteamStep::Shaders(None)))]);
         // Shaders for minutes (Steam's window waits on the player): no timeout meanwhile, and
         // the wait counts from the last time Steam was seen at it.
         assert!(!update_steam(&mut e, 570, &shaders, &mut ev, at(400), to));
@@ -2475,6 +2504,60 @@ mod tests {
         assert_eq!(ev.last(), Some(&LaunchEvent::Exited { id: 9, secs: 0 }));
         assert!(shader_appid(&["fossilize_replay".to_string(), "/x/shadercache/abc/y.foz".into()]).is_none());
         assert!(shader_appid(&["/bin/cp".to_string(), "/x/shadercache/570/y.foz".into()]).is_none());
+    }
+
+    /// With Steam's logs: each step as Steam writes it, its shader progress, a question that
+    /// keeps the wait going however long, and Steam giving up ending the launch soon after.
+    #[test]
+    fn steams_logs_say_each_step_as_it_happens() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Steam");
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        let console = root.join("logs/console_log.txt");
+        let shader = root.join("logs/shader_log.txt");
+        std::fs::write(&console, "[old] GameAction [AppID 570, ActionID 1] : LaunchApp changed task to Completed\n")
+            .unwrap();
+        std::fs::write(&shader, "").unwrap();
+        let log = |path: &std::path::Path, text: &str| {
+            let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+            writeln!(f, "[2026-12-19 21:02:18] {text}").unwrap();
+        };
+        let ga = |rest: &str| format!("GameAction [AppID 570, ActionID 1] : LaunchApp {rest}");
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let to = Duration::from_secs(180);
+        let prep = |step| LaunchEvent::Preparing { id: 9, step };
+        let mut e = steam_entry(t0);
+        e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
+        let mut ev = vec![];
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1), to));
+        assert!(ev.is_empty(), "the line from before the launch isn't read: {ev:?}");
+        log(&console, &ga("changed task to CheckShaderDepotManifest with \"\""));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(2), to));
+        log(&console, &ga("changed task to ProcessingShaderCache with \"\""));
+        log(&console, &ga("waiting for user response to ProcessingShaderCache \"\""));
+        log(&shader, "Still replaying 570 (15%, 9641/31843).");
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(3), to));
+        assert_eq!(ev, vec![prep(Some(SteamStep::Setup)), prep(Some(SteamStep::Shaders(Some(15))))]);
+        // Silence for longer than the wait: given up as before.
+        let mut quiet = steam_entry(t0);
+        quiet.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
+        let mut qev = vec![];
+        assert!(update_steam(&mut quiet, 570, &[], &mut qev, at(181), to));
+        // A question in Steam's window: the wait goes on however long the player takes.
+        log(&console, &ga("waiting for user response to ShowEula \"\""));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(4), to));
+        assert_eq!(ev[2..], [prep(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)))]);
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1000), to));
+        log(&console, &ga("continues with user response \"0\""));
+        log(&console, &ga("failed with AppError_18 with \"\""));
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1001), to));
+        assert_eq!(ev[3..], [prep(Some(SteamStep::Failed(18)))]);
+        // Steam gave up: said for a few seconds, then the launch ends.
+        assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1001) + STEAM_FAILED_SHOWN, to));
+        assert!(update_steam(&mut e, 570, &[], &mut ev, at(1002) + STEAM_FAILED_SHOWN, to));
+        assert_eq!(ev.last(), Some(&LaunchEvent::Exited { id: 9, secs: 0 }));
     }
 
     /// A started game that Steam starts again (its launcher hands over through Steam) isn't
@@ -2612,6 +2695,8 @@ mod tests {
             helper: true,
             step: None,
             busy_at: None,
+            steam_logs: None,
+            steam_said: Default::default(),
         }
     }
 

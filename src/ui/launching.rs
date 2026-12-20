@@ -167,6 +167,15 @@ pub(crate) fn status(st: &AppState, id: GameId) -> Option<String> {
     st.launch_status(id)
 }
 
+/// How far what the launch of `id` waits for is (0–1), when known: Steam's shader processing or
+/// its update of the game, from Steam's logs.
+pub(crate) fn progress(st: &AppState, id: GameId) -> Option<f32> {
+    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
+        return f.step.and_then(|s| s.progress());
+    }
+    st.launch_progress(id)
+}
+
 /// Stop / cancel `id`: a launch waiting for another game to close is dropped, a launching or
 /// running game is asked to quit (asking again later forces it).
 pub(crate) fn stop(st: &mut AppState, id: GameId) {
@@ -202,7 +211,7 @@ pub(crate) enum FakeKind {
 struct Fake {
     id: GameId,
     kind: FakeKind,
-    /// `starting-setup` / `starting-shaders`: what Steam does for the game meanwhile.
+    /// `starting-setup` / `starting-shaders` …: what Steam does for the game meanwhile.
     step: Option<crate::launch::SteamStep>,
 }
 
@@ -226,14 +235,19 @@ fn set_fake(f: Option<Fake>) {
 }
 
 /// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
-/// `starting-setup` / `starting-shaders`: Steam getting the game ready, processing its shaders).
-/// Returns false for another `what` or a run that could launch.
+/// `starting-setup` / `starting-update` / `starting-shaders` / `starting-asks` /
+/// `starting-launching`: Steam getting the game ready, updating it, processing its shaders,
+/// asking the player, starting it; the update and shaders with Steam's progress). Returns false
+/// for another `what` or a run that could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     use crate::launch::SteamStep;
     let (kind, step) = match what {
         "starting" => (FakeKind::Starting, None),
         "starting-setup" => (FakeKind::Starting, Some(SteamStep::Setup)),
-        "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders)),
+        "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders(Some(34)))),
+        "starting-update" => (FakeKind::Starting, Some(SteamStep::Updating(Some(62)))),
+        "starting-asks" => (FakeKind::Starting, Some(SteamStep::Asks(crate::launch::SteamAsk::Licence))),
+        "starting-launching" => (FakeKind::Starting, Some(SteamStep::Launching)),
         "switch" => (FakeKind::Switch, None),
         "close" => (FakeKind::Close, None),
         _ => return false,

@@ -180,6 +180,23 @@ impl AppState {
         }
         Some(starting_line(&self.game_name(id), self.launcher.launched_via(id), source))
     }
+
+    /// `id` is on its way through Steam and not running yet: the Starting screen offers to show
+    /// Steam's windows (they stay under Lodestar meanwhile).
+    pub fn starting_via_steam(&self, id: GameId) -> bool {
+        self.launcher.active_games().contains(&id)
+            && !self.launcher.is_started(id)
+            && (self.launcher.launched_via(id) == Some(crate::launch::Via::Steam)
+                || self.launcher.steam_step(id).is_some())
+    }
+
+    /// How far Steam is with what it does for `id` before it starts (0–1), when its logs say.
+    pub fn launch_progress(&self, id: GameId) -> Option<f32> {
+        if self.switch.pending.as_ref().is_some_and(|p| p.next == id) || !self.starting_via_steam(id) {
+            return None;
+        }
+        self.launcher.steam_step(id).and_then(|s| s.progress())
+    }
 }
 
 /// "Starting X via Y…" for a game started through `via`, of library `source`.
@@ -313,18 +330,30 @@ mod tests {
         };
         step(&mut st, Some(SteamStep::Setup));
         assert_eq!(st.launch_status(id).as_deref(), Some("Steam is getting Metaphor ready…"));
-        step(&mut st, Some(SteamStep::Shaders));
+        step(&mut st, Some(SteamStep::Shaders(None)));
         assert_eq!(
             st.launch_status(id).as_deref(),
             Some("Steam is processing shaders for Metaphor… this can take a few minutes")
         );
+        assert_eq!(st.launch_progress(id), None, "Steam hasn't said how far");
+        step(&mut st, Some(SteamStep::Shaders(Some(40))));
+        assert_eq!(st.launch_status(id).as_deref(), Some("Steam is processing shaders for Metaphor… 40%"));
+        assert_eq!(st.launch_progress(id), Some(0.4));
+        assert!(st.starting_via_steam(id), "Steam said what it does: a launch through Steam");
+        step(&mut st, Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)));
+        assert_eq!(
+            st.launch_status(id).as_deref(),
+            Some("Steam asks you to accept Metaphor's licence agreement in its window")
+        );
+        assert_eq!(st.launch_progress(id), None);
         step(&mut st, None);
         assert_eq!(st.launch_status(id).as_deref(), Some("Starting Metaphor…"));
-        step(&mut st, Some(SteamStep::Shaders));
+        step(&mut st, Some(SteamStep::Shaders(None)));
         st.launcher.pretend_event(LaunchEvent::Started { id });
         st.poll_until(Duration::from_secs(1), |_| true);
         assert_eq!(st.launch_status(id), None);
         assert_eq!(st.launcher.steam_step(id), None);
+        assert!(!st.starting_via_steam(id) && st.launch_progress(id).is_none());
     }
 
     #[test]

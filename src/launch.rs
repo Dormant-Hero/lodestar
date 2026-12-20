@@ -106,15 +106,45 @@ pub enum LaunchEvent {
     },
 }
 
-/// What Steam does for a game it was asked to start, before the game itself runs (seen in
-/// `/proc`, `launch::track`).
+/// What Steam does for a game it was asked to start, before the game itself runs: read from
+/// Steam's own logs as it writes them (`launch::steam::logs`), else seen in `/proc`
+/// (`launch::track`: its setup step, its shader work).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SteamStep {
-    /// Its setup step for the game: the install scripts (first-run installers, redistributables).
+    /// Getting the game ready: its install scripts (first-run installers, redistributables),
+    /// checking its shader depot, stats, controller layout and the like.
     Setup,
+    /// Updating the game first (how far, when Steam logs it).
+    Updating(Option<u8>),
+    /// Checking the game's files.
+    Verifying,
+    /// Syncing the game's cloud saves.
+    Cloud,
     /// Processing the game's shaders (Vulkan shader pre-caching, `fossilize_replay`): Steam's
-    /// "Processing Vulkan shaders" window, which can take minutes and offers to skip.
-    Shaders,
+    /// "Processing Vulkan shaders" window, which can take minutes and offers to skip. How far,
+    /// when Steam logs it.
+    Shaders(Option<u8>),
+    /// Waiting for the game's last run to end.
+    WaitingPrevious,
+    /// Starting the game's process.
+    Launching,
+    /// Waiting for the player to answer a question in Steam's window.
+    Asks(SteamAsk),
+    /// Steam gave up starting the game (its error number, `AppError_<n>`).
+    Failed(u32),
+}
+
+/// A question Steam asks in its window before it starts a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SteamAsk {
+    /// Accept the game's licence agreement.
+    Licence,
+    /// Which way to start the game (its launch options).
+    LaunchOption,
+    /// The game's cloud saves couldn't be synced: what to do.
+    CloudConflict,
+    /// Something else.
+    Other,
 }
 
 impl SteamStep {
@@ -122,7 +152,31 @@ impl SteamStep {
     pub fn line(self, name: &str) -> String {
         match self {
             SteamStep::Setup => format!("Steam is getting {name} ready…"),
-            SteamStep::Shaders => format!("Steam is processing shaders for {name}… this can take a few minutes"),
+            SteamStep::Updating(Some(p)) => format!("Steam is updating {name} first… {p}%"),
+            SteamStep::Updating(None) => format!("Steam is updating {name} first…"),
+            SteamStep::Verifying => format!("Steam is checking {name}'s files…"),
+            SteamStep::Cloud => format!("Steam is syncing {name}'s cloud saves…"),
+            SteamStep::Shaders(Some(p)) => format!("Steam is processing shaders for {name}… {p}%"),
+            SteamStep::Shaders(None) => format!("Steam is processing shaders for {name}… this can take a few minutes"),
+            SteamStep::WaitingPrevious => format!("Steam is waiting for {name}'s last run to close…"),
+            SteamStep::Launching => format!("Steam is starting {name}…"),
+            SteamStep::Asks(SteamAsk::Licence) => {
+                format!("Steam asks you to accept {name}'s licence agreement in its window")
+            }
+            SteamStep::Asks(SteamAsk::LaunchOption) => format!("Steam asks how to start {name}: choose in its window"),
+            SteamStep::Asks(SteamAsk::CloudConflict) => {
+                format!("Steam couldn't sync {name}'s cloud saves and asks what to do in its window")
+            }
+            SteamStep::Asks(SteamAsk::Other) => format!("Steam is waiting for you in its window to start {name}"),
+            SteamStep::Failed(n) => format!("Steam couldn't start {name} (Steam error {n})"),
+        }
+    }
+
+    /// How far along (0–1), when Steam logs it.
+    pub fn progress(self) -> Option<f32> {
+        match self {
+            SteamStep::Shaders(Some(p)) | SteamStep::Updating(Some(p)) => Some(f32::from(p.min(100)) / 100.0),
+            _ => None,
         }
     }
 }

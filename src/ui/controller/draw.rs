@@ -418,8 +418,18 @@ impl ControllerUi {
         // Launched but not seen running yet: a store client may be starting, updating or waiting
         // for a sign-in.
         let status = crate::ui::launching::status(st, id);
-        let y = playing_text(ui, &game, status.as_deref(), screen, look, y, since);
+        let mut y = playing_text(ui, &game, status.as_deref(), screen, look, y, since);
         let starting = status.is_some();
+        // Steam's own progress (its shaders, its update of the game), when its logs say.
+        if let Some(f) = crate::ui::launching::progress(st, id).filter(|_| starting) {
+            let w = look.sw * 0.32;
+            let h = look.h(0.008);
+            let r = Rect::from_min_size(pos2(screen.center().x - w / 2.0, y - look.h(0.022)), vec2(w, h));
+            p.rect_filled(r, rd::cr(h / 2.0), fade(look.dim, 0.35));
+            let done = Rect::from_min_size(r.min, vec2(w * f.clamp(0.0, 1.0), h));
+            p.rect_filled(done, rd::cr(h / 2.0), look.accent);
+            y += look.h(0.012);
+        }
         let armed = self.stop_armed.is_some_and(|t| now - t < STOP_CONFIRM_SECS);
         let a = look.prompts.name(Button::A);
         let label = match (armed, starting) {

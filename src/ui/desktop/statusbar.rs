@@ -84,8 +84,11 @@ impl DesktopUi {
                         self.push(Action::Stop(id));
                     }
                     if let Some(text) = status {
-                        // Right to left: the text, then its spinner on the left.
+                        // Right to left: the text, its progress, then its spinner on the left.
                         capped_label(ui, &text, pal.text, cap);
+                        if let Some(f) = crate::ui::launching::progress(st, id) {
+                            ui.add(egui::ProgressBar::new(f).desired_width(64.0).desired_height(6.0).fill(pal.accent));
+                        }
                         lazy_spinner(ui, 12.0, pal.accent);
                     } else {
                         let name = st.library.get(id).map(|g| g.display_name()).unwrap_or("game");
