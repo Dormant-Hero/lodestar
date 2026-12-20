@@ -23,8 +23,8 @@ pub(crate) struct ThemeLoads {
     looking: HashMap<String, u64>,
     /// Looks read and not taken yet.
     looks: HashMap<String, Arc<Theme>>,
-    /// How many times a switch or a load drew controller mode's theme.
-    controller_draws: u64,
+    /// A switch or a load drew controller mode's theme since `take_controller_drawn` asked.
+    controller_drawn: bool,
 }
 
 /// A switch of theme asked for with `AppState::use_theme`, to ask how it ended.
@@ -77,7 +77,7 @@ impl ThemeLoads {
             outcomes: Default::default(),
             looking: HashMap::new(),
             looks: HashMap::new(),
-            controller_draws: 0,
+            controller_drawn: false,
         }
     }
 
@@ -151,10 +151,10 @@ impl AppState {
         }
     }
 
-    /// Changes each time a switch or a load draws controller mode's theme, so a live preview,
-    /// which draws its looks itself, can tell when a theme was drawn in their place.
-    pub fn controller_draws(&self) -> u64 {
-        self.theme_loads.controller_draws
+    /// Whether a switch or a load drew controller mode's theme since the last call, so a live
+    /// preview, which draws its looks itself, can tell when a theme was drawn in their place.
+    pub fn take_controller_drawn(&mut self) -> bool {
+        std::mem::take(&mut self.theme_loads.controller_drawn)
     }
 
     /// How switch `ticket` ended: None while it waits (or after a newer switch of its mode
@@ -365,7 +365,7 @@ impl AppState {
             }
             Part::Controller => {
                 self.controller_theme = theme;
-                self.theme_loads.controller_draws += 1;
+                self.theme_loads.controller_drawn = true;
             }
         }
     }

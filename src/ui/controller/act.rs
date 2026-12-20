@@ -27,19 +27,18 @@ fn random_below(n: usize) -> usize {
 impl ThemePreview {
     /// A preview from the theme drawn now, or while a switch from an earlier preview is read,
     /// from the theme that showed before that one.
-    pub(super) fn new(st: &AppState) -> ThemePreview {
+    fn new(st: &mut AppState) -> ThemePreview {
+        st.take_controller_drawn();
         ThemePreview {
             original: st.theme_before_switch(Part::Controller).unwrap_or_else(|| st.controller_theme.clone()),
             cache: HashMap::new(),
-            draws: st.controller_draws(),
         }
     }
 
     /// A theme a switch or a load drew since the menu opened (one that was still being read)
     /// is the one backing out shows.
-    fn follow(&mut self, st: &AppState) {
-        if self.draws != st.controller_draws() {
-            self.draws = st.controller_draws();
+    fn follow(&mut self, st: &mut AppState) {
+        if st.take_controller_drawn() {
             self.original = st.controller_theme.clone();
         }
     }

@@ -796,7 +796,7 @@ mod tests {
         ui.home_sync(&st, 0.0);
         assert_eq!(ui.screen, Screen::Collections);
         // Previewing other themes in the theme menu and cancelling back doesn't reopen it.
-        ui.theme_preview = Some(ThemePreview::new(&st));
+        ui.theme_preview = Some(ThemePreview { original: games_first.clone(), cache: HashMap::new() });
         st.controller_theme = st.themes.load("Lodestar");
         ui.home_sync(&st, 0.0);
         st.controller_theme = games_first;
