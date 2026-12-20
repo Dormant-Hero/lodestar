@@ -837,6 +837,12 @@ impl AppState {
         self.push_toast(t, true);
     }
 
+    /// An error notice that isn't written to the log: its text may name a file in a folder from
+    /// the player's settings (a save backup's error). Log what happened without it.
+    pub(crate) fn notify_error_unlogged(&mut self, text: impl Into<String>) {
+        self.push_toast(text.into(), true);
+    }
+
     /// A notice that stays up longer (10 s), for one the user may only see a little later.
     pub(crate) fn notify_long(&mut self, text: impl Into<String>) {
         self.push_toast_for(text.into(), false, Duration::from_secs(10));

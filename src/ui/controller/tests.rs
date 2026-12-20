@@ -1866,6 +1866,28 @@ fn save_backups_show_nothing_until_switched_on() {
     ui.open_settings(&st, 0.0);
     ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);
     assert!(!crate::config::Config::load(&st.paths).save_backups.after_play);
+    // So is each cloud source the library has games of, under its heading (off at first), with
+    // its count; until counted it says so.
+    let heading = |ui: &ControllerUi| {
+        ui.menus.last().unwrap().items.iter().find(|i| i.label == crate::saves::CLOUD_HEADING).cloned().unwrap()
+    };
+    assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_COUNTING));
+    st.saves.cloud_counts = Some(vec![]);
+    ui.refresh_saves(&st);
+    assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_NONE));
+    st.saves.cloud_counts = Some(vec![(crate::saves::CloudSource::Steam, 2)]);
+    ui.refresh_saves(&st);
+    let items = ui.menus.last().unwrap().items.clone();
+    assert!(items.iter().any(|i| i.label == "Steam (2 games)"));
+    assert!(!items.iter().any(|i| i.label.starts_with("EA app")), "no EA app game");
+    let heading = items.iter().position(|i| i.label == crate::saves::CLOUD_HEADING).expect("the heading");
+    let steam = crate::saves::CloudSource::Steam;
+    let row = items[heading..].iter().find(|i| i.act == Some(Act::Setting(menu::Setting::SavesCloud(steam)))).cloned();
+    assert_eq!(row.and_then(|r| r.value).as_deref(), Some(settings::on(false)));
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesCloud(steam)), 0.0);
+    assert_eq!(crate::config::Config::load(&st.paths).save_backups.cloud_backed(), [steam]);
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesCloud(steam)), 0.0);
+    assert!(crate::config::Config::load(&st.paths).save_backups.cloud_sources.is_empty());
 }
 
 impl ControllerUi {
@@ -1905,7 +1927,7 @@ fn restoring_a_backup_asks_first() {
     let view = View {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false), a_backup("/b/newer-format.zip", 1, true)],
         known: true,
-        steam_cloud: true,
+        cloud: Some("steam"),
         ..Default::default()
     };
     st.saves.view = Some((1, Some(view)));
@@ -1917,7 +1939,9 @@ fn restoring_a_backup_asks_first() {
     assert_eq!(row.act, Some(Act::AskRestoreSaves(1, "/b/new.zip".into())));
     let newer = m.items.iter().find(|i| i.value.as_deref() == Some("Made by a newer Lodestar")).unwrap();
     assert_eq!(newer.act, None, "shown, not restorable");
-    assert!(m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::STEAM_CLOUD_NOTE)));
+    assert!(
+        m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam", false).as_str()))
+    );
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/new.zip".into()), 0.0);
     let c = ui.menus.last().unwrap();
     assert_eq!(c.kind, MenuKind::RestoreSaves(1));

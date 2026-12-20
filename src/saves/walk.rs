@@ -72,6 +72,11 @@ pub struct Found {
     pub skipped: Vec<PathBuf>,
     /// The walk stopped at [`MAX_FILES`].
     pub too_many: bool,
+    /// Never walked, nor counted: the folders the player left out, Lodestar's own.
+    pub skip: Vec<PathBuf>,
+    /// The files counted against [`MAX_FILES`]: each once, also when two roots overlap (a list's
+    /// folder and a folder inside it), before [`Found::merge_nested`] folds them together.
+    pub counted: usize,
 }
 
 impl Found {
@@ -79,11 +84,21 @@ impl Found {
         self.roots.values().map(BTreeSet::len).sum()
     }
 
-    /// Fold roots that sit inside another root into it (their files keep their place).
-    pub fn merge_nested(&mut self) {
+    /// Fold roots that sit inside another root into it (their files keep their place). A root
+    /// `apart` says is a shared folder (the home folder's `.config` holding one game's file) takes
+    /// no other root in: it only gives up the files the inner root has too.
+    pub fn merge_nested(&mut self, apart: impl Fn(&Path) -> bool) {
         let keys: Vec<PathBuf> = self.roots.keys().cloned().collect();
         for k in &keys {
-            let outer = keys.iter().filter(|o| *o != k && k.starts_with(o)).min_by_key(|o| o.components().count());
+            let outer =
+                keys.iter().filter(|o| *o != k && k.starts_with(o) && !apart(o)).min_by_key(|o| o.components().count());
+            let inner = self.roots.get(k).cloned().unwrap_or_default();
+            for o in keys.iter().filter(|o| *o != k && k.starts_with(o) && apart(o)) {
+                let sub = k.strip_prefix(o).unwrap_or(Path::new("")).to_path_buf();
+                if let Some(files) = self.roots.get_mut(o) {
+                    files.retain(|f| f.strip_prefix(&sub).map_or(true, |rest| !inner.contains(rest)));
+                }
+            }
             if let Some(outer) = outer {
                 let inner = self.roots.remove(k).unwrap_or_default();
                 let sub = k.strip_prefix(outer).unwrap_or(Path::new("")).to_path_buf();
@@ -95,10 +110,23 @@ impl Found {
         }
     }
 
+    fn skips(&self, p: &Path) -> bool {
+        self.skip.iter().any(|s| p.starts_with(s))
+    }
+
     fn add(&mut self, root: &Path, rel: PathBuf) -> bool {
-        if self.file_count() >= MAX_FILES {
-            self.too_many = true;
-            return false;
+        if self.skips(&root.join(&rel)) {
+            return true;
+        }
+        // Found already, under this root or one it overlaps: not counted again.
+        let file = root.join(&rel);
+        let again = self.roots.iter().any(|(r, fs)| file.strip_prefix(r).is_ok_and(|x| fs.contains(x)));
+        if !again {
+            if self.counted >= MAX_FILES {
+                self.too_many = true;
+                return false;
+            }
+            self.counted += 1;
         }
         self.roots.entry(root.to_path_buf()).or_default().insert(rel);
         true
@@ -131,6 +159,9 @@ pub fn walk(pat: &Pattern, broad: &[PathBuf], out: &mut Found) {
     let Some(first_glob) = pat.rest.iter().position(|p| has_glob(p)) else {
         // Only names: the path itself, a file or a folder.
         let Some(p) = resolve_literal(&pat.base, &pat.rest, pat.ci, out) else { return };
+        if out.skips(&p) {
+            return;
+        }
         match kind_of(&p) {
             Kind::File => {
                 if let (Some(dir), Some(name)) = (p.parent(), p.file_name()) {
@@ -145,7 +176,7 @@ pub fn walk(pat: &Pattern, broad: &[PathBuf], out: &mut Found) {
         return;
     };
     let Some(root) = resolve_literal(&pat.base, &pat.rest[..first_glob], pat.ci, out) else { return };
-    if kind_of(&root) != Kind::Dir {
+    if kind_of(&root) != Kind::Dir || out.skips(&root) {
         return;
     }
     let rest = &pat.rest[first_glob..];
@@ -182,7 +213,7 @@ fn resolve_literal(base: &Path, parts: &[String], ci: bool, out: &mut Found) -> 
 }
 
 /// The entry of `dir` named `name` in any case.
-fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn find_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     let want = name.to_lowercase();
     let rd = std::fs::read_dir(dir).ok()?;
     let mut hits: Vec<PathBuf> =
@@ -258,6 +289,9 @@ fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
     let mut v = vec![];
     for e in rd.flatten() {
         let path = e.path();
+        if out.skips(&path) {
+            continue;
+        }
         match kind_of(&path) {
             Kind::File | Kind::Dir => v.push((e.file_name(), path)),
             Kind::Other => out.skipped.push(path),
@@ -496,7 +530,20 @@ mod tests {
         f.add(Path::new("/a"), "1".into());
         f.add(Path::new("/a/b/c"), "2".into());
         f.add(Path::new("/z"), "3".into());
-        f.merge_nested();
+        f.merge_nested(|_| false);
+        // A shared root takes nothing in and gives up only what the inner root holds too.
+        let mut s = Found::default();
+        s.roots.insert(
+            "/h/.config".into(),
+            ["Game/settings.ini", "Game/a.sav", "x.cfg"].iter().map(PathBuf::from).collect(),
+        );
+        s.roots.insert("/h/.config/Game".into(), [PathBuf::from("a.sav")].into());
+        s.merge_nested(|r| r == Path::new("/h/.config"));
+        assert_eq!(
+            s.roots[Path::new("/h/.config")],
+            ["Game/settings.ini", "x.cfg"].iter().map(PathBuf::from).collect()
+        );
+        assert_eq!(s.roots[Path::new("/h/.config/Game")], [PathBuf::from("a.sav")].into());
         assert_eq!(f.roots.len(), 2);
         assert!(f.roots[Path::new("/a")].contains(Path::new("b/c/2")));
     }
@@ -509,5 +556,29 @@ mod tests {
         }
         assert!(f.too_many);
         assert_eq!(f.file_count(), MAX_FILES);
+    }
+
+    /// A list's folder and a folder inside it: their files are counted once against the limit.
+    #[test]
+    fn files_two_roots_share_count_once() {
+        let mut f = Found::default();
+        let n = MAX_FILES * 3 / 5;
+        for i in 0..n {
+            assert!(f.add(Path::new("/r"), PathBuf::from(format!("saves/{i}"))));
+        }
+        for i in 0..n {
+            assert!(f.add(Path::new("/r/saves"), PathBuf::from(i.to_string())));
+        }
+        assert!(f.add(Path::new("/r"), PathBuf::from("saves/0")), "the same file again");
+        assert!(!f.too_many);
+        assert_eq!(f.counted, n);
+        f.merge_nested(|_| false);
+        assert_eq!(f.file_count(), n);
+        // New files still stop at the limit.
+        for i in 0..MAX_FILES {
+            f.add(Path::new("/r"), PathBuf::from(format!("more/{i}")));
+        }
+        assert!(f.too_many);
+        assert_eq!(f.counted, MAX_FILES);
     }
 }

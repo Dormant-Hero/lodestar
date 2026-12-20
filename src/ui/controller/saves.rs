@@ -4,7 +4,7 @@
 //! category". Nothing shows while save backups are off, except the switch in Settings.
 
 use super::*;
-use crate::saves::{RESTORE_NOTE, STEAM_CLOUD_NOTE, UNKNOWN_GAME, size_label, store};
+use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
 use std::path::PathBuf;
 
 /// The game menu's value: how many backups the game has and the newest one's day ("3 · 17 Dec";
@@ -64,7 +64,10 @@ impl ControllerUi {
         if !view.known && view.folders.is_empty() {
             v.push(Item::info(
                 "Where are its saves?",
-                format!("{UNKNOWN_GAME} In desktop mode: right-click the game → Save backups… → Add folder…"),
+                format!(
+                    "{UNKNOWN_GAME}{} In desktop mode: right-click the game → Save backups… → Add folder…",
+                    if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() }
+                ),
             ));
             v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         }
@@ -85,8 +88,8 @@ impl ControllerUi {
                 v.push(Item::value(label, value, Act::AskRestoreSaves(id, b.path.clone())));
             }
         }
-        if view.steam_cloud {
-            v.push(Item::info("Steam Cloud", STEAM_CLOUD_NOTE));
+        if let Some(c) = view.cloud.or(view.cloud_partly) {
+            v.push(Item::info(cloud_name(c), cloud_note(c, view.cloud_heroic)));
         }
         if !view.folders.is_empty() {
             let lines: Vec<String> = view
@@ -113,8 +116,10 @@ impl ControllerUi {
         let view = st.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)) else { return };
         let mut text = RESTORE_NOTE.to_string();
-        if view.is_some_and(|v| v.steam_cloud) {
-            text = format!("{text}\n\n{STEAM_CLOUD_NOTE}");
+        if let Some(v) = view
+            && let Some(c) = v.cloud.or(v.cloud_partly)
+        {
+            text = format!("{text}\n\n{}", cloud_note(c, v.cloud_heroic));
         }
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),
@@ -188,6 +193,28 @@ impl ControllerUi {
              backups.",
         );
         v.push(Item::info("Backups", text));
+        Self::cloud_source_items(st, v);
+    }
+
+    /// "Also back up games whose saves are kept in the cloud": a switch per source.
+    fn cloud_source_items(st: &AppState, v: &mut Vec<Item>) {
+        let backed = st.config.save_backups.cloud_backed();
+        let counts = st.saves.cloud_counts.as_deref();
+        let choices = crate::saves::cloud_choices(&st.config.save_backups, counts);
+        // Not counted yet, or no game's saves in a cloud: said under the heading.
+        if counts.is_none() {
+            v.push(Item::info(crate::saves::CLOUD_HEADING, crate::saves::CLOUD_COUNTING));
+        } else if choices.is_empty() {
+            v.push(Item::info(crate::saves::CLOUD_HEADING, crate::saves::CLOUD_NONE));
+        } else {
+            v.push(Item::heading(crate::saves::CLOUD_HEADING));
+        }
+        for (s, n) in choices.iter().copied() {
+            v.push(
+                Item::value(s.label(n), settings::on(backed.contains(&s)), Act::Setting(menu::Setting::SavesCloud(s)))
+                    .with_help(crate::saves::CLOUD_HELP),
+            );
+        }
     }
 
     /// The category the player is in or on (as the Library menu's "Song for …" finds it), its
@@ -236,7 +263,8 @@ impl ControllerUi {
             &s.restored,
             s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games)),
             &s.notice,
-            (st.config.save_backups.enabled, st.config.save_backups.after_play),
+            (st.config.save_backups.enabled, st.config.save_backups.after_play, &st.config.save_backups.cloud_sources),
+            &s.cloud_counts,
             st.launcher.active_games(),
             crate::ui::launching::running(st),
         ));
