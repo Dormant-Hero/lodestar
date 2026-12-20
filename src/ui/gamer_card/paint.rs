@@ -1,8 +1,9 @@
 //! Drawing the gamer card: one fixed layout in a 1200 × 640 design space scaled to the rect,
-//! over the style's art. The emblem, tier badges and rarity gems are Lodestar's own shapes
-//! (stars and compass roses: a lodestar is the star you steer by), drawn as meshes with a
-//! one-pixel soft edge.
+//! over the style's art. The emblem, tier badges and rarity gems are Lodestar's own shapes:
+//! stars and compass roses (a lodestar is the star you steer by), drawn as meshes with a
+//! one-pixel soft edge, or one of the illustrated icon sets (`icons`).
 
+use super::icons::{self, Icons, Mark};
 use super::{Model, Palette};
 use crate::achievements::card::{Grade, Tier};
 use crate::theme::render::draw::layout_line;
@@ -142,8 +143,14 @@ fn arc(p: &Painter, c: Pos2, r: f32, from: f32, to: f32, stroke: Stroke) {
     p.add(Shape::line(pts, stroke));
 }
 
-/// A tier's badge: a compass-rose family, more points the higher the tier.
+/// A tier's badge, about `r` in radius: a compass-rose family, more points the higher the tier
+/// (or the icon set's drawing).
 pub fn tier_badge(p: &Painter, c: Pos2, r: f32, t: Tier, ink: Color32, alpha: f32) {
+    let set = icons::current();
+    if set != Icons::Stars {
+        icons::draw(p, set, Mark::Tier(t), c, r * 2.3, tier_colour(t), alpha);
+        return;
+    }
     let col = fade(tier_colour(t), alpha);
     match t {
         Tier::Rookie => {
@@ -166,8 +173,8 @@ pub fn tier_badge(p: &Painter, c: Pos2, r: f32, t: Tier, ink: Color32, alpha: f3
     }
 }
 
-/// The level emblem: a star in the level's colour with a glow, and a ring showing the way to
-/// the next level.
+/// The level emblem: a star (or the icon set's emblem) in the level's colour, and a ring
+/// showing the way to the next level.
 pub fn emblem(p: &Painter, c: Pos2, r: f32, level: u32, fraction: f32, pal: &Palette, font: FontFamily) {
     let col = level_colour(level);
     let ring = r * 1.22;
@@ -191,8 +198,13 @@ pub fn emblem(p: &Painter, c: Pos2, r: f32, level: u32, fraction: f32, pal: &Pal
     if fraction > 0.0 {
         arc(p, c, ring, -FRAC_PI_2, -FRAC_PI_2 + fraction.min(1.0) * TAU, Stroke::new(width, col));
     }
-    star(p, c, 8, r * 1.02, r * 0.66, fade(col, 0.3));
-    star(p, c, 5, r, r * 0.55, col);
+    let set = icons::current();
+    if set == Icons::Stars {
+        star(p, c, 8, r * 1.02, r * 0.66, fade(col, 0.3));
+        star(p, c, 5, r, r * 0.55, col);
+    } else {
+        icons::draw(p, set, Mark::Emblem, c, r * 2.25, col, 1.0);
+    }
     let text = level.to_string();
     let size = match text.len() {
         0..=2 => r * 0.5,
@@ -200,7 +212,19 @@ pub fn emblem(p: &Painter, c: Pos2, r: f32, level: u32, fraction: f32, pal: &Pal
         _ => r * 0.32,
     };
     let ink = Color32::from_rgb(0x1a, 0x14, 0x08);
-    p.text(c + vec2(0.0, r * 0.06), Align2::CENTER_CENTER, text, FontId::new(size, font), ink);
+    p.text(c + vec2(0.0, r * set.number_drop()), Align2::CENTER_CENTER, text, FontId::new(size, font), ink);
+}
+
+/// The level's small mark (the controller chip), `size` across, centred at `c`.
+pub fn level_mark(p: &Painter, c: Pos2, size: f32, level: u32) {
+    let col = level_colour(level);
+    let set = icons::current();
+    if set == Icons::Stars {
+        let pts = star_points(c, 5, size / 2.0, size / 4.2, 0.0);
+        p.add(Shape::mesh(fan(c, &pts, col, 1.0 / p.pixels_per_point())));
+    } else {
+        icons::draw(p, set, Mark::Chip, c, size * 1.1, col, 1.0);
+    }
 }
 
 /// Paint the whole card into `rect` (which should be `ASPECT` wide).

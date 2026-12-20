@@ -3,6 +3,7 @@
 //! player's picture) and the painter (`paint.rs`). The numbers come from
 //! `achievements::card`; nothing here runs before the card is opened (`Hub::card_start`).
 
+pub mod icons;
 pub mod paint;
 
 use crate::achievements::card::{self, Card, CardConfig, STYLE_GAME, STYLE_PICTURE, STYLES};

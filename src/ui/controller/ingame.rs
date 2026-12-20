@@ -684,10 +684,7 @@ impl ControllerUi {
         painter.rect_filled(r, crate::theme::render::draw::cr(size.y / 2.0), Color32::from_black_alpha(110));
         let level = crate::ui::gamer_card::card(st).map_or(1, |c| c.level.level);
         let c = egui::pos2(r.left() + pad + star / 2.0, r.center().y);
-        let pts = crate::ui::gamer_card::paint::star_points(c, 5, star / 2.0, star / 4.2, 0.0);
-        let feather = 1.0 / painter.pixels_per_point();
-        let col = crate::ui::gamer_card::paint::level_colour(level);
-        painter.add(egui::Shape::mesh(crate::ui::gamer_card::paint::fan(c, &pts, col, feather)));
+        crate::ui::gamer_card::paint::level_mark(painter, c, star, level);
         painter.galley(egui::pos2(r.left() + pad * 1.5 + star, r.top() + pad / 2.0), g, look.text);
         self.card_chip = Some(r);
     }
