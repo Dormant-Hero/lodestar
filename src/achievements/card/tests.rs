@@ -317,6 +317,32 @@ mod pass {
     }
 
     #[test]
+    fn a_save_queued_while_the_ui_goes_away_is_still_written() {
+        let tmp = tempfile::tempdir().unwrap();
+        let json = r#"[["achievements",{"version":1,"data":{"vecHighlight":[{"strID":"A","flAchieved":50.0}],"vecUnachieved":[]}}]]"#;
+        let root = steam_folder(tmp.path(), Some(json));
+        let cache = tmp.path().join("cache");
+        let mut w = Worker::new(cache.clone(), Arc::new(Steam::default()), false);
+        w.set(snapshot(), AchievementsConfig::default(), vec![root]);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        tx.send(super::super::collect::Cmd::Library(Arc::new(snapshot()))).unwrap();
+        let last = Saved { level_seen: 42, ..Default::default() };
+        // The UI stops the card while the pass sends its records: it queues its last save and is
+        // gone (that send fails).
+        let tx = parking_lot::Mutex::new(Some(tx));
+        w.run(&rx, &|o| match o {
+            Out::Loaded(_) => true,
+            _ => {
+                if let Some(tx) = tx.lock().take() {
+                    tx.send(super::super::collect::Cmd::Save(last.clone())).unwrap();
+                }
+                false
+            }
+        });
+        assert_eq!(load(&cache).level_seen, 42);
+    }
+
+    #[test]
     fn missing_steam_rarity_is_asked_once_and_kept_a_month() {
         let tmp = tempfile::tempdir().unwrap();
         let root = steam_folder(tmp.path(), None);

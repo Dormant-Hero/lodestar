@@ -197,7 +197,19 @@ impl Worker {
         }
     }
 
-    fn run(mut self, rx: &Receiver<Cmd>, send: &dyn Fn(Out) -> bool) {
+    pub(crate) fn run(mut self, rx: &Receiver<Cmd>, send: &dyn Fn(Out) -> bool) {
+        self.work(rx, send);
+        // The UI may have queued its last save while a pass or a request was under way: it is
+        // still written (in order, so the newest one wins).
+        for cmd in rx.try_iter() {
+            if let Cmd::Save(s) = cmd {
+                save(&self.cache_dir, &s);
+            }
+        }
+    }
+
+    /// Until the UI is gone.
+    fn work(&mut self, rx: &Receiver<Cmd>, send: &dyn Fn(Out) -> bool) {
         let saved = load(&self.cache_dir);
         self.sent = saved.games.clone();
         if !send(Out::Loaded(saved)) {
