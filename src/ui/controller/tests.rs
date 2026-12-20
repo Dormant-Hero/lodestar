@@ -2328,9 +2328,8 @@ fn the_save_backups_page_lists_games_and_restores_the_newest() {
     st.saves.contents.insert("/b/a-old.zip".into(), Ok(holds));
     ui.refresh_saves(&st);
     let m = ui.menus.last().unwrap();
-    let folder = m.items.iter().find(|i| i.label.starts_with("/h/.local/share/Alpha")).expect("the folder");
-    assert_eq!(folder.label, "/h/.local/share/Alpha · 2 files · 3 KB");
-    assert_eq!(folder.value.as_deref(), Some("slots/  ·  1 file · 2 KB\nprefs.ini  ·  1 KB"));
+    let folder = m.items.iter().find(|i| i.label == "/h/.local/share/Alpha").expect("the folder");
+    assert_eq!(folder.value.as_deref(), Some("2 files · 3 KB\nslots/  ·  1 file · 2 KB\nprefs.ini  ·  1 KB"));
 }
 
 /// "Restore latest for several games": tick games, one question naming them; a game running

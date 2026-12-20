@@ -153,27 +153,24 @@ impl ControllerUi {
             Some(Ok(h)) => {
                 v.push(Item::heading(format!("What it holds · {} · {}", files_label(h.files), size_label(h.bytes))));
                 for f in &h.folders {
-                    let mut lines: Vec<String> = f
-                        .entries
-                        .iter()
-                        .map(|e| {
-                            if e.dir {
-                                format!("{}/  ·  {} · {}", e.name, files_label(e.files), size_label(e.bytes))
-                            } else {
-                                format!("{}  ·  {}", e.name, size_label(e.bytes))
-                            }
-                        })
-                        .collect();
+                    // The counts on a line of their own: a long folder fills the heading.
+                    let mut lines = vec![format!("{} · {}", files_label(f.files), size_label(f.bytes))];
+                    lines.extend(
+                        f.entries
+                            .iter()
+                            .map(|e| {
+                                if e.dir {
+                                    format!("{}/  ·  {} · {}", e.name, files_label(e.files), size_label(e.bytes))
+                                } else {
+                                    format!("{}  ·  {}", e.name, size_label(e.bytes))
+                                }
+                            })
+                            .collect::<Vec<_>>(),
+                    );
                     if let Some((n, files, bytes)) = f.more {
                         lines.push(format!("and {n} more ({}, {})", files_label(files), size_label(bytes)));
                     }
-                    let head = format!(
-                        "{} · {} · {}",
-                        short_path(&f.path, &st.paths.home),
-                        files_label(f.files),
-                        size_label(f.bytes)
-                    );
-                    v.push(Item::info(head, lines.join("\n")));
+                    v.push(Item::info(short_path(&f.path, &st.paths.home), lines.join("\n")));
                 }
                 if h.skipped > 0 {
                     v.push(Item::info(
@@ -242,8 +239,8 @@ impl ControllerUi {
             return;
         }
         let text = format!(
-            "{}.\n\nEach game's newest backup goes back, and the saves it has now are backed up first. A game that \
-             is running is skipped, and so is every game while one runs.",
+            "{}.\n\nEach game's newest backup goes back, and the saves it has now are backed up first. While a game is \
+             running, nothing is restored.",
             names.join(", ")
         );
         let mut m = Menu::new(

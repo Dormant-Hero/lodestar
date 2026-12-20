@@ -777,8 +777,8 @@ fn ask(ctx: &egui::Context, a: &Ask, blocked: bool, pal: &Pal, fam: &egui::FontF
                 format!("Restore the latest saves of {}?", games_word(names.len())),
                 None,
                 format!(
-                    "{}: each game's newest backup goes back, and the saves it has now are backed up first. A game that \
-                     is running is skipped, and so is every game while one runs.",
+                    "{}: each game's newest backup goes back, and the saves it has now are backed up first. While a game is \
+                     running, nothing is restored.",
                     names.join(", ")
                 ),
             ),

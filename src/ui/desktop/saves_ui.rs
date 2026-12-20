@@ -147,7 +147,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         asked.close = f.primary;
     });
     if let Some(b) = d.confirm.clone() {
-        match confirm_restore(ctx, &b, blocked, pal, fam) {
+        match confirm_restore(ctx, &b, &d.name, blocked, pal, fam) {
             Some(true) => {
                 d.confirm = None;
                 asked.restore = Some(b);
@@ -456,10 +456,17 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
 
 /// "Restore the backup from …?": Some(true) for Restore, Some(false) for Cancel, None while
 /// it waits.
-fn confirm_restore(ctx: &egui::Context, b: &Backup, blocked: bool, pal: &Pal, fam: &egui::FontFamily) -> Option<bool> {
+fn confirm_restore(
+    ctx: &egui::Context,
+    b: &Backup,
+    name: &str,
+    blocked: bool,
+    pal: &Pal,
+    fam: &egui::FontFamily,
+) -> Option<bool> {
     let mut answer = None;
     let (_, close) = modal(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
-        title(ui, "Restore saves?", None, pal, fam);
+        title(ui, "Restore saves?", Some(name), pal, fam);
         let text = format!("Restore the backup from {}? {RESTORE_NOTE}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
         let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
