@@ -34,5 +34,17 @@ pub struct State {
     pub extra: toml::Table,
 }
 
+/// A view variable's value, written in its short form: `true` / `false`, a number or a text. Any
+/// other value (a later version's long form) is kept as it is and not used.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum VarValue {
+    Bool(bool),
+    Integer(i64),
+    Float(f64),
+    Text(String),
+    Other(toml::Value),
+}
+
 #[cfg(test)]
 mod tests;

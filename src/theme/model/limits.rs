@@ -110,6 +110,8 @@ pub const NOTES: usize = 1_000;
 pub const TRACKS: usize = 256;
 /// The states of one element.
 pub const STATES: usize = 16;
+/// The variables of one view.
+pub const VARS: usize = 64;
 /// The elements of one view, nested ones counted, and of the whole theme.
 pub const ELEMENTS_PER_VIEW: usize = 5_000;
 pub const ELEMENTS: usize = 50_000;
@@ -137,6 +139,9 @@ pub(super) fn hold(t: &mut Table) -> Vec<Note> {
     }
     let mut left_in: HashMap<String, usize> = HashMap::new();
     for (view, v) in all {
+        if let Value::Table(t) = &mut *v {
+            Clamp { place: format!("{view} "), out: &mut out }.count_entries(t, "vars", VARS);
+        }
         if let Some(els) = elements_mut(Some(v)) {
             let mut left = ELEMENTS_PER_VIEW;
             keep_elements(&format!("{view} elements"), els, &mut left, &mut theme_left, &mut out);
@@ -435,6 +440,20 @@ impl Clamp<'_> {
             let count = a.len();
             a.truncate(most);
             self.note(&format!("{at}{key}"), NoteKind::Trimmed { count, kept: most });
+        }
+    }
+
+    /// Keep the first `most` entries (by name) of the table at `key` of `t`.
+    fn count_entries(&mut self, t: &mut Table, key: &str, most: usize) {
+        if let Some(Value::Table(entries)) = t.get_mut(key)
+            && entries.len() > most
+        {
+            let count = entries.len();
+            let past: Vec<String> = entries.keys().skip(most).cloned().collect();
+            for k in past {
+                entries.remove(&k);
+            }
+            self.note(key, NoteKind::Trimmed { count, kept: most });
         }
     }
 

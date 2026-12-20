@@ -117,7 +117,7 @@ pub use look::*;
 mod motion;
 pub use motion::*;
 pub mod states;
-pub use states::State;
+pub use states::{State, VarValue};
 pub mod notes;
 pub use notes::Note;
 mod schemes;
@@ -747,6 +747,10 @@ pub struct View {
     /// spare room at the edges. None: positions and sizes stretch with the screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewbox: Option<[f32; 2]>,
+    /// The view's variables and their values as it opens (`{var.<name>}`; desktop parts set
+    /// them with actions).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, VarValue>,
     #[serde(skip)]
     pub unread: Unread,
 }

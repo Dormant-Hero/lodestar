@@ -114,3 +114,38 @@ fn an_element_keeps_its_first_sixteen_states_and_what_they_set_is_held() {
     assert_eq!(kept[3].set["blur"].as_float(), Some(f64::from(limits::BLUR.points.max)));
     assert!(notes.iter().any(|n| n.key == "[desktop.views.page] p.states[3].set.blur"), "{notes:?}");
 }
+
+#[test]
+fn view_variables_read_in_their_short_form_and_write_back_equal() {
+    let src = format!(
+        "[theme]\nformat = {FORMAT}\n\n[games]\nvars = {{ drawer = false }}\n\n[desktop.views.page]\n\
+         vars = {{ tab = 0, ratio = 0.5, exp_details = false, mode = \"about\", later = {{ type = \"choice\" }} }}\n"
+    );
+    let t = ThemeFile::parse(&src).unwrap();
+    let vars = &page(&t).vars;
+    assert_eq!(vars["tab"], VarValue::Integer(0));
+    assert_eq!(vars["ratio"], VarValue::Float(0.5));
+    assert_eq!(vars["exp_details"], VarValue::Bool(false));
+    assert_eq!(vars["mode"], VarValue::Text("about".into()));
+    assert!(matches!(&vars["later"], VarValue::Other(toml::Value::Table(t)) if t["type"].as_str() == Some("choice")));
+    assert_eq!(t.games.vars["drawer"], VarValue::Bool(false), "a controller view's variables are kept");
+    let text = round_trip(&t);
+    assert!(text.contains("vars = { exp_details = false, later = { type = \"choice\" }, mode = \"about\""), "{text}");
+    assert!(text.contains("tab = 0 }"), "a whole number stays one: {text}");
+}
+
+#[test]
+fn a_view_keeps_its_first_sixty_four_variables() {
+    let vars: Vec<String> = (0..70).map(|i| format!("v{i:02} = {i}")).collect();
+    let src = part(&format!("vars = {{ {} }}\n", vars.join(", ")));
+    let (t, notes) = ThemeFile::read(&toml::from_str(&src).unwrap()).unwrap();
+    assert_eq!(page(&t).vars.len(), limits::VARS);
+    assert!(page(&t).vars.contains_key("v63") && !page(&t).vars.contains_key("v64"));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.key == "[desktop.views.page] vars"
+                && n.kind == NoteKind::Trimmed { count: 70, kept: limits::VARS }),
+        "{notes:?}"
+    );
+}

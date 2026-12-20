@@ -637,7 +637,13 @@ fn a_kind_lists_its_name_first_then_its_own_keys_then_the_rest() {
 }
 
 fn view(elements: Vec<Element>) -> View {
-    View { background: Some(gradient()), elements, viewbox: Some([1920.0, 1080.0]), unread: Default::default() }
+    View {
+        background: Some(gradient()),
+        elements,
+        viewbox: Some([1920.0, 1080.0]),
+        vars: [("tab".to_string(), VarValue::Integer(0))].into(),
+        unread: Default::default(),
+    }
 }
 
 fn region() -> Option<Region> {
