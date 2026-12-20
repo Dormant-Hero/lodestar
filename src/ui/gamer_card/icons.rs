@@ -121,14 +121,16 @@ impl Builtin {
         }
     }
 
-    /// Where the level's number sits in the emblem, below its centre (a share of its radius).
+    /// Where the level's number sits in the emblem, below its centre (a share of its radius):
+    /// the middle of the badge's face (its drawing is 2.25 radii across).
     fn number_drop(self) -> f32 {
-        match self {
-            Builtin::Trophies => -0.12,
-            Builtin::Crests => -0.03,
-            Builtin::Blades => 0.0,
-            Builtin::Sigils => 0.09,
-        }
+        let face_y = match self {
+            Builtin::Trophies => 42.0,
+            Builtin::Crests => 44.0,
+            Builtin::Blades => 50.0,
+            Builtin::Sigils => 54.0,
+        };
+        (face_y - 50.0) / 100.0 * 2.25
     }
 }
 
@@ -371,7 +373,7 @@ impl IconSet {
     /// Where the level's number sits in the emblem, below its centre (a share of its radius).
     pub fn number_drop(&self) -> f32 {
         match self {
-            IconSet::Stars => 0.06,
+            IconSet::Stars => 0.04,
             IconSet::Drawn(b) => b.number_drop(),
             IconSet::Own(_) => 0.0,
         }

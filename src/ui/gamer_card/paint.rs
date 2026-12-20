@@ -243,13 +243,31 @@ pub fn emblem(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, fraction:
         let at = c + vec2(0.0, r * set.number_drop());
         let e = (size * 0.06).max(1.0);
         for d in [vec2(-e, 0.0), vec2(e, 0.0), vec2(0.0, -e), vec2(0.0, e)] {
-            p.text(at + d, Align2::CENTER_CENTER, &text, font.clone(), ink);
+            number(p, at + d, &text, font.clone(), ink);
         }
-        p.text(at, Align2::CENTER_CENTER, text, font, Color32::WHITE);
+        number(p, at, &text, font, Color32::WHITE);
     } else {
         let drop = if drawn { set.number_drop() } else { IconSet::Stars.number_drop() };
-        p.text(c + vec2(0.0, r * drop), Align2::CENTER_CENTER, text, font, ink);
+        number(p, c + vec2(0.0, r * drop), &text, font, ink);
     }
+}
+
+/// `text` with its digits' own outline centred on `at` (a line of text has room above and below
+/// its digits, so centring the line would leave them off the badge's middle).
+fn number(p: &Painter, at: Pos2, text: &str, font: FontId, colour: Color32) {
+    let g = p.layout_no_wrap(text.to_owned(), font, colour);
+    let ink = g
+        .rows
+        .iter()
+        .flat_map(|r| {
+            r.row
+                .glyphs
+                .iter()
+                .map(move |gl| Rect::from_min_size(r.pos + gl.pos.to_vec2() + gl.uv_rect.offset, gl.uv_rect.size))
+        })
+        .fold(Rect::NOTHING, |a, b| a.union(b));
+    let ink = if ink.is_positive() { ink } else { g.rect };
+    p.galley(at - ink.center().to_vec2(), g, colour);
 }
 
 /// The level's small mark (the controller chip), `size` across, centred at `c`.
