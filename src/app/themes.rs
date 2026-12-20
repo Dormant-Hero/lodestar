@@ -182,12 +182,13 @@ impl AppState {
     }
 
     /// Load the theme `part`'s mode is set to again, with its colour scheme (the scheme or the
-    /// theme's files changed); while a switch of that mode waits, the theme it switches to. While
-    /// that theme can't be loaded, Lodestar's own theme is drawn in its place, as at start, and
-    /// the choice stays saved: a change to something else never swaps a broken theme for
-    /// Lodestar.
+    /// theme's files changed); while a switch of that mode waits, the theme it switches to, and
+    /// this one again if the switch fails. While that theme can't be loaded, Lodestar's own
+    /// theme is drawn in its place, as at start, and the choice stays saved: a change to
+    /// something else never swaps a broken theme for Lodestar.
     pub fn reshow_theme(&mut self, part: Part) {
         if self.theme_loads.switching_to(part).is_some() {
+            self.reshow_if_switch_fails(part);
             return self.ask_again(part);
         }
         let (saved, id) = self.saved(part);

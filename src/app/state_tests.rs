@@ -828,6 +828,38 @@ fn a_change_to_the_theme_kept_by_a_failing_switch_shows_when_it_fails() {
     }
 }
 
+/// A colour scheme picked while a switch is read that then fails: the theme the mode keeps
+/// shows with that scheme, also when the switch was chosen from a live preview.
+#[test]
+fn a_scheme_picked_during_a_failing_switch_shows_on_the_theme_kept() {
+    for (part, from_preview) in [(Part::Desktop, false), (Part::Controller, false), (Part::Controller, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        st.use_theme(part, "a");
+        let held = st.hold_theme_loads();
+        std::fs::write(st.themes.themes_dir().join("b/theme.toml"), "not = = toml").unwrap();
+        let then = if from_preview {
+            let before = st.controller_theme.clone();
+            st.controller_theme = crate::theme::default_theme(None);
+            crate::app::Then::RestoreOnFail(before)
+        } else {
+            crate::app::Then::Quiet
+        };
+        st.use_theme_then(part, "b", then);
+        assert_eq!(held.started(), "b");
+        st.set_color_scheme(part, Some("dark".into()));
+        for _ in 0..3 {
+            held.release();
+        }
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.palette.accent.to_hex().as_str(), saved.as_str()), ("#222222", "a"), "{part:?}");
+    }
+}
+
 /// A screenshot run waits while a theme is read, so its shot shows the theme once it is in use.
 #[test]
 fn a_screenshot_waits_for_a_theme_being_read() {
