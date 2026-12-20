@@ -16,8 +16,9 @@
   mostly from the files Steam and your emulators already keep. Achievement rarity it doesn't have yet is fetched
   slowly and kept for a month. Reaching a new level shows a short note.
 - Choose the card's icons on its page or in Settings → Achievements (Settings → Visuals in controller mode):
-  stars, trophies, crests, blades or sigils. Every tier has its own picture, growing grander as you climb, from a
-  wooden plaque, buckler, dagger or rune stone up to a grand trophy, dragon crest, crowned blade or great crown.
+  stars, trophies, crests, blades, sigils or dragons. Every tier has its own picture, growing grander as you climb,
+  from a wooden plaque, buckler, dagger, rune stone or dragon egg up to a grand trophy, dragon crest, crowned blade,
+  great crown or great dragon.
 - Or make icons of your own: **Open icon folder** and add a folder of pictures, one per tier plus the level badge,
   the controller chip and each rarity if you like. Anything you leave out keeps the star or gem. Your level and
   points stay exactly the same whichever icons you use.

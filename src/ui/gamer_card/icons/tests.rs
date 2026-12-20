@@ -115,8 +115,8 @@ fn the_choices_list_the_built_in_sets_then_the_players() {
     std::fs::create_dir_all(own_dir(tmp.path()).join("My knights")).unwrap();
     let c = choices(tmp.path());
     let values: Vec<&str> = c.iter().map(|(v, _)| v.as_str()).collect();
-    assert_eq!(values, ["stars", "trophies", "crests", "blades", "sigils", "own:My knights"]);
-    assert_eq!(c[5].1, "My knights (yours)");
+    assert_eq!(values, ["stars", "trophies", "crests", "blades", "sigils", "dragons", "own:My knights"]);
+    assert_eq!(c[6].1, "My knights (yours)");
     assert_eq!(label("own:My knights", tmp.path()), "My knights (yours)");
     assert_eq!(label("own:Gone", tmp.path()), "Stars", "a removed set falls back to the stars");
     assert_eq!(own_name("own:My knights"), Some("My knights"));

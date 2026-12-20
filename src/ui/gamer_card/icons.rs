@@ -69,10 +69,13 @@ pub enum Builtin {
     Blades,
     /// Emblems: a rune stone up to a great crown.
     Sigils,
+    /// An egg that hatches and grows into a great dragon.
+    Dragons,
 }
 
 impl Builtin {
-    pub const ALL: [Builtin; 4] = [Builtin::Trophies, Builtin::Crests, Builtin::Blades, Builtin::Sigils];
+    pub const ALL: [Builtin; 5] =
+        [Builtin::Trophies, Builtin::Crests, Builtin::Blades, Builtin::Sigils, Builtin::Dragons];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -80,6 +83,7 @@ impl Builtin {
             Builtin::Crests => "crests",
             Builtin::Blades => "blades",
             Builtin::Sigils => "sigils",
+            Builtin::Dragons => "dragons",
         }
     }
 
@@ -89,6 +93,7 @@ impl Builtin {
             Builtin::Crests => "Crests",
             Builtin::Blades => "Blades",
             Builtin::Sigils => "Sigils",
+            Builtin::Dragons => "Dragons",
         }
     }
 
@@ -113,11 +118,13 @@ impl Builtin {
         static CRESTS: [&str; 8] = set!("crests");
         static BLADES: [&str; 8] = set!("blades");
         static SIGILS: [&str; 8] = set!("sigils");
+        static DRAGONS: [&str; 8] = set!("dragons");
         match self {
             Builtin::Trophies => &TROPHIES,
             Builtin::Crests => &CRESTS,
             Builtin::Blades => &BLADES,
             Builtin::Sigils => &SIGILS,
+            Builtin::Dragons => &DRAGONS,
         }
     }
 
@@ -129,6 +136,7 @@ impl Builtin {
             Builtin::Crests => 44.0,
             Builtin::Blades => 50.0,
             Builtin::Sigils => 54.0,
+            Builtin::Dragons => 55.0,
         };
         (face_y - 50.0) / 100.0 * 2.25
     }
