@@ -125,14 +125,14 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     let _ = writeln!(out, "Games looked at: {}", rows.len());
     for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere, Why::Shipped] {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
-    }
-    if count(&Why::Cloud) > 0 {
-        let _ = writeln!(
-            out,
-            "        (backed up when you back the game up by hand, or with Settings → Save backups → Advanced → \
-             \"{}\")",
-            crate::saves::CLOUD_HEADING
-        );
+        if w == Why::Cloud && count(&w) > 0 {
+            let _ = writeln!(
+                out,
+                "        (backed up when you back the game up by hand, or with Settings → Save backups → Advanced → \
+                 \"{}\")",
+                crate::saves::CLOUD_HEADING
+            );
+        }
     }
     for w in [Why::Found, Why::Cloud, Why::Shipped, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
         let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
