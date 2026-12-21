@@ -135,7 +135,8 @@ mouse wheel scrolls the innermost scroll box under the pointer, as far as its co
 content fits leaves the wheel to the box around it, and one that scrolls sideways takes the wheel's turns that
 way too. Only the content moves: a bar beside the box (another dock edge, another grid row) stays where it is,
 and so do Lodestar's controls outside it, while slots inside move with the content and are cut at the box's
-edge. Each game starts at the top. In a tile, list row or group header a scroll box shows its content from the
+edge. Each game starts at the top. Pages of tabs inside one scroll box share how far it is scrolled, and a page
+shorter than that shows its end. In a tile, list row or group header a scroll box shows its content from the
 start.
 
 ## Slots

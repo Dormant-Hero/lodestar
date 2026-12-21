@@ -1,5 +1,6 @@
 use crate::model::Game;
 use crate::theme::render::boxes::tests::{Harness, filled};
+use crate::theme::{DeskPart, VarValue};
 use egui::{Color32, Pos2, Rect, pos2, vec2};
 
 const SIZE: egui::Vec2 = vec2(400.0, 300.0);
@@ -172,4 +173,83 @@ fn a_box_whose_content_fits_leaves_the_wheel_to_the_box_around_it() {
     assert_eq!(top_of(&h.draw(SIZE), 1), Some(80.0));
     wheel(&mut h, pos2(50.0, 25.0), -60.0);
     assert_eq!(top_of(&settle(&mut h), 1), Some(20.0));
+}
+
+#[test]
+fn content_that_gets_shorter_shows_from_its_end_and_the_wheel_goes_on_from_there() {
+    // Ten 50-point rows, the last six shown while "more" is on, in a 300-point box.
+    let rows: String = (1..11)
+        .map(|i| {
+            let keys = if i > 4 { "visible_if = \"{var.more}\"\n" } else { "" };
+            format!(
+                "[[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#0000{i:02x}\"\nheight = 50\n{keys}"
+            )
+        })
+        .collect();
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ more = true }}\n[[desktop.views.page.elements]]\ntype = \"scroll\"\n{rows}"
+    );
+    let mut h = Harness::new(&src);
+    let more =
+        |h: &mut Harness, on| h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("more".into(), VarValue::Bool(on));
+    h.draw(SIZE);
+    wheel(&mut h, pos2(50.0, 100.0), -1000.0);
+    assert_eq!(top_of(&settle(&mut h), 1), Some(-200.0));
+    more(&mut h, false);
+    assert_eq!(top_of(&h.draw(SIZE), 1), Some(0.0), "four rows fit");
+    // In a lower window they don't: the box shows their end, and the wheel turns back from it.
+    let low = vec2(400.0, 120.0);
+    assert_eq!(top_of(&h.draw(low), 4), Some(70.0));
+    h.events.push(egui::Event::PointerMoved(pos2(50.0, 60.0)));
+    h.events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, 30.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::NONE,
+    });
+    for _ in 0..60 {
+        h.draw(low);
+    }
+    assert_eq!(top_of(&h.draw(low), 4), Some(100.0));
+}
+
+#[test]
+fn a_popup_over_a_scroll_box_keeps_the_wheel_from_it() {
+    let mut h = Harness::new(&page());
+    h.host = Some(Box::new(|ui, _| {
+        egui::Area::new(egui::Id::unique("popup")).order(egui::Order::Foreground).fixed_pos(pos2(0.0, 0.0)).show(
+            ui.ctx(),
+            |ui| {
+                ui.allocate_exact_size(vec2(200.0, 150.0), egui::Sense::click());
+            },
+        );
+    }));
+    h.draw(SIZE);
+    h.draw(SIZE);
+    wheel(&mut h, pos2(100.0, 100.0), -60.0);
+    assert_eq!(top_of(&settle(&mut h), 1), Some(50.0));
+    wheel(&mut h, pos2(300.0, 100.0), -60.0);
+    assert_eq!(top_of(&settle(&mut h), 1), Some(-10.0), "beside it, the box scrolls");
+}
+
+#[test]
+fn a_padded_box_that_scrolls_along_takes_the_wheels_turns() {
+    let columns: String = (1..9)
+        .map(|i| {
+            format!(
+                "[[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#0000{i:02x}\"\nwidth = 100.3\n"
+            )
+        })
+        .collect();
+    let src = format!(
+        "[[desktop.views.page.elements]]\ntype = \"scroll\"\ndirection = \"horizontal\"\npadding = [3.3, 7.7, 1.1, 0.3]\n\
+         border_width = 0.7\n{columns}"
+    );
+    let mut h = Harness::new(&src);
+    h.corner = vec2(0.3, 0.7);
+    let left = |out: &egui::FullOutput| filled(out).iter().find(|(_, c)| c.b() == 1).map(|(r, _)| r.left());
+    let before = left(&h.draw(SIZE)).unwrap();
+    wheel(&mut h, pos2(100.0, 100.0), -60.0);
+    assert!((left(&settle(&mut h)).unwrap() - before + 60.0).abs() < 0.01);
 }

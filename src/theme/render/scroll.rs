@@ -28,7 +28,8 @@ fn offset_id(ui: &egui::Ui, key: usize, game: Option<i64>) -> egui::Id {
 /// Where each of `pieces` is with its scroll boxes scrolled as `offset` says, None for a part
 /// without one (each piece is where it was laid out). A piece in a scroll box keeps only what
 /// boxes inside the box's content cut it to (boxes.rs), so the box's own cut is laid on here,
-/// unmoved.
+/// unmoved. None is scrolled past the end of its content, which may have got shorter since the
+/// wheel last turned (another tab, a section closed, a taller window).
 pub(super) fn place(pieces: &[Piece], offset: impl Fn(usize) -> Vec2) -> Option<Vec<Placed>> {
     if !pieces.iter().any(|p| matches!(p.what, What::Box { room: Some(_), .. })) {
         return None;
@@ -49,9 +50,9 @@ pub(super) fn place(pieces: &[Piece], offset: impl Fn(usize) -> Vec2) -> Option<
             }
             None => (Vec2::ZERO, Placed { rect: p.rect, clip: p.clip }),
         };
-        if let What::Box { room: Some(_), end, .. } = p.what {
+        if let What::Box { room: Some(room), end, .. } = p.what {
             let view = placed.clip.map_or(placed.rect, |c| c.intersect(&placed.rect));
-            open.push((end, moved - offset(p.key), view));
+            open.push((end, moved - offset(p.key).min(room.into()), view));
         }
         out.push(placed);
     }
@@ -85,11 +86,12 @@ impl Hits<'_> {
         let ctx = self.ctx().clone();
         let mut wheel = ctx.input(|i| i.smooth_scroll_delta);
         // A box that scrolls only along takes the wheel's turns that way too.
-        if room[1] <= 0.0 && wheel.x == 0.0 {
+        if room[1] < 0.5 && wheel.x == 0.0 {
             wheel = vec2(wheel.y, 0.0);
         }
         let id = offset_id(self.ui_ref(), key, game);
-        let was: Vec2 = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+        // From where it shows, which isn't past the content's end (`place`).
+        let was = self.offset(key, game).min(room.into());
         let now = vec2((was.x - wheel.x).clamp(0.0, room[0]), (was.y - wheel.y).clamp(0.0, room[1]));
         if now == was {
             return false;
