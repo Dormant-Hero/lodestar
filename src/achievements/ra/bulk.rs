@@ -49,7 +49,7 @@ pub fn parse_page(v: &serde_json::Value) -> Option<(u64, Vec<PageGame>)> {
     Some((total, games))
 }
 
-fn completion_file(dir: &Path, user: &str) -> std::path::PathBuf {
+pub(crate) fn completion_file(dir: &Path, user: &str) -> std::path::PathBuf {
     dir.join("completion").join(format!("{}.json", super::progress::user_key(user)))
 }
 
@@ -112,14 +112,20 @@ pub fn count_of(id: u32, done: &Completion, lists: &[Arc<GameList>]) -> Option<(
 
 /// The console lists a game is matched against (asked once per console and pass).
 pub struct Lists<'a> {
-    c: &'a Client<'a>,
+    /// None: only the lists saved on disk, whatever their age (the gamer card never asks).
+    c: Option<&'a Client<'a>>,
     dir: &'a Path,
     by_console: HashMap<u32, Option<Arc<GameList>>>,
 }
 
 impl<'a> Lists<'a> {
     pub fn new(c: &'a Client<'a>, dir: &'a Path) -> Lists<'a> {
-        Lists { c, dir, by_console: HashMap::new() }
+        Lists { c: Some(c), dir, by_console: HashMap::new() }
+    }
+
+    /// The lists already saved, never asked for.
+    pub fn saved(dir: &'a Path) -> Lists<'a> {
+        Lists { c: None, dir, by_console: HashMap::new() }
     }
 
     pub fn of(&mut self, console: &hash::Console) -> Vec<Arc<GameList>> {
@@ -127,7 +133,14 @@ impl<'a> Lists<'a> {
             .ids
             .iter()
             .filter_map(|id| {
-                self.by_console.entry(*id).or_insert_with(|| matching::game_list(self.c, self.dir, *id).ok()).clone()
+                let (c, dir) = (self.c, self.dir);
+                self.by_console
+                    .entry(*id)
+                    .or_insert_with(|| match c {
+                        Some(c) => matching::game_list(c, dir, *id).ok(),
+                        None => matching::saved_game_list(dir, *id),
+                    })
+                    .clone()
             })
             .collect()
     }
@@ -150,26 +163,49 @@ pub fn library_counts(
         if !keep_going() {
             break;
         }
-        let Some(emu) = &g.emu else { continue };
-        let console = hash::console(&emu.platform);
-        let ls = console.as_ref().map(|c| lists.of(c)).unwrap_or_default();
-        let h = match (console, hash_new) {
-            (None, _) => None,
-            (Some(_), false) => hashes.cached(&emu.platform, &emu.rom).flatten(),
-            (Some(_), true) => hashes.get(&emu.platform, &emu.rom),
-        };
+        let m = match_one(g, dir, lists, hashes, hash_new);
         if hash_new && hashes.unsaved() >= 100 {
             hashes.save();
         }
-        // A console RetroAchievements doesn't cover: only the id the user set counts.
-        if console.is_none() && g.meta.ra_game_id.is_none_or(|i| i == 0) {
-            continue;
-        }
-        let Some(id) = matching::find_for_library(dir, g, &ls, h.as_deref()) else { continue };
+        let Some((id, ls)) = m else { continue };
         if let Some(c) = count_of(id, done, &ls) {
             out.insert(g.id, c);
         }
     }
     hashes.save();
     out
+}
+
+/// A library game's RetroAchievements id, matched the cheap ways, with its console's lists.
+fn match_one(
+    g: &Game,
+    dir: &Path,
+    lists: &mut Lists,
+    hashes: &mut HashCache,
+    hash_new: bool,
+) -> Option<(u32, Vec<Arc<GameList>>)> {
+    let emu = g.emu.as_ref()?;
+    let console = hash::console(&emu.platform);
+    let ls = console.as_ref().map(|c| lists.of(c)).unwrap_or_default();
+    let h = match (console, hash_new) {
+        (None, _) => None,
+        (Some(_), false) => hashes.cached(&emu.platform, &emu.rom).flatten(),
+        (Some(_), true) => hashes.get(&emu.platform, &emu.rom),
+    };
+    // A console RetroAchievements doesn't cover: only the id the user set counts.
+    if console.is_none() && g.meta.ra_game_id.is_none_or(|i| i == 0) {
+        return None;
+    }
+    Some((matching::find_for_library(dir, g, &ls, h.as_deref())?, ls))
+}
+
+/// The RetroAchievements ids of the emulated games, matched with the ROM hashes already known
+/// (the library pass hashes the rest), for the gamer card.
+pub fn library_ids(games: &[Game], dir: &Path, lists: &mut Lists, hashes: &mut HashCache) -> HashMap<GameId, u32> {
+    games.iter().filter_map(|g| Some((g.id, match_one(g, dir, lists, hashes, false)?.0))).collect()
+}
+
+/// The player's completion list as the library pass last saved it, whatever its age.
+pub fn saved_completion(dir: &Path, user: &str) -> Option<Completion> {
+    std::fs::read(completion_file(dir, user)).ok().and_then(|b| serde_json::from_slice(&b).ok())
 }

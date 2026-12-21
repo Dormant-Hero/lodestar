@@ -110,6 +110,8 @@ pub enum Act {
     Achievements(GameId),
     /// The game's play sessions (history.rs).
     PlayHistory(GameId),
+    /// The gamer card (card.rs).
+    GamerCard,
     /// Run `edits.actions[index]` of the game ("Play: Settings" …).
     LaunchAction(GameId, usize),
     CompletionMenu(GameId),
@@ -249,6 +251,12 @@ pub enum Setting {
     Achievements,
     /// Settings → Visuals: achievement counts in the library (game lists, covers).
     AchievementCounts,
+    /// The gamer card in the menus.
+    GamerCard,
+    /// The gamer card's level chip next to the clock.
+    GamerCardChip,
+    /// The gamer card's icon set (the next one).
+    GamerCardIcons,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
     /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).

@@ -228,6 +228,7 @@ impl ControllerUi {
         self.viewer = None;
         self.achievements = None;
         self.history = None;
+        self.card = None;
         if self.sys.mixer.is_none() {
             self.sys.mixer = Some(if st.no_launch { None } else { sys::mixer(super::power::has_tool) });
         }
@@ -497,6 +498,7 @@ impl ControllerUi {
                 && self.viewer.is_none()
                 && self.achievements.is_none()
                 && self.history.is_none()
+                && self.card.is_none()
                 && let Some(id) = crate::ui::launching::running(st)
             {
                 self.open_ingame(st, id, now);
@@ -634,7 +636,9 @@ impl ControllerUi {
     /// Controller mode: clock and battery in the top-right corner (settings → General).
     pub(super) fn draw_status(&mut self, painter: &egui::Painter, st: &AppState, screen: Rect, look: &Look, now: f64) {
         let c = &st.config.controller;
+        self.card_chip = None;
         if !c.show_clock && !c.show_battery {
+            self.draw_card_chip(painter, st, screen.right() - look.h(0.03), screen.top() + look.h(0.025), look);
             return;
         }
         // The battery is read every 30 s.
@@ -649,7 +653,11 @@ impl ControllerUi {
             self.sys.battery = Some((now, b));
         }
         let view = self.status_view(st);
-        let Some(text) = settings::status_text(st, self.sys.battery.and_then(|b| b.1), view) else { return };
+        let Some(text) = settings::status_text(st, self.sys.battery.and_then(|b| b.1), view) else {
+            // The theme draws its own clock up there: the chip goes just under it.
+            self.draw_card_chip(painter, st, screen.right() - look.h(0.03), screen.top() + look.h(0.1), look);
+            return;
+        };
         let g = painter.layout_no_wrap(text, look.medium(0.022), look.text);
         let pad = look.h(0.012);
         let size = g.size() + egui::vec2(pad * 2.0, pad);
@@ -657,8 +665,28 @@ impl ControllerUi {
             Rect::from_min_size(egui::pos2(screen.right() - size.x - look.h(0.03), screen.top() + look.h(0.025)), size);
         painter.rect_filled(r, crate::theme::render::draw::cr(size.y / 2.0), Color32::from_black_alpha(110));
         painter.galley(r.min + egui::vec2(pad, pad / 2.0), g, look.text);
+        self.draw_card_chip(painter, st, r.left() - look.h(0.012), r.top(), look);
         let secs_left = 60 - now_unix().rem_euclid(60);
         st.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left.max(1) as u64));
+    }
+}
+
+impl ControllerUi {
+    /// The gamer card's level chip (an option, off by default), its top-right corner at
+    /// (`right`, `top`); a click opens the card.
+    fn draw_card_chip(&mut self, painter: &egui::Painter, st: &AppState, right: f32, top: f32, look: &Look) {
+        let Some(text) = super::card::chip_text(st) else { return };
+        let g = painter.layout_no_wrap(text, look.medium(0.022), look.text);
+        let pad = look.h(0.012);
+        let star = g.size().y * 0.9;
+        let size = egui::vec2(g.size().x + star + pad * 2.5, g.size().y + pad);
+        let r = Rect::from_min_size(egui::pos2(right - size.x, top), size);
+        painter.rect_filled(r, crate::theme::render::draw::cr(size.y / 2.0), Color32::from_black_alpha(110));
+        let level = crate::ui::gamer_card::card(st).map_or(1, |c| c.level.level);
+        let c = egui::pos2(r.left() + pad + star / 2.0, r.center().y);
+        crate::ui::gamer_card::paint::level_mark(painter, &self.card_icons, c, star, level);
+        painter.galley(egui::pos2(r.left() + pad * 1.5 + star, r.top() + pad / 2.0), g, look.text);
+        self.card_chip = Some(r);
     }
 }
 

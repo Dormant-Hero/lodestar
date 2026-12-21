@@ -13,6 +13,7 @@ mod add_videos;
 mod addons;
 mod ambient;
 mod artwork;
+mod card_page;
 mod cleanup;
 mod credits;
 mod debug_input;
@@ -164,6 +165,8 @@ pub struct DesktopUi {
     pub(crate) match_all: bool,
     /// The Statistics page, shown instead of the games while open (stats.rs).
     pub(crate) stats: Option<stats::StatsPage>,
+    /// The gamer card page, shown instead of the games while open (card_page.rs).
+    pub(crate) card: Option<card_page::CardPage>,
     /// Collapsed explorer sections (by key: "library", "sources", "tags", "genre", …).
     pub(crate) collapsed: Vec<String>,
     /// The user's collection shown instead of a Library entry (by id).
@@ -302,6 +305,7 @@ impl Default for DesktopUi {
             facet_sel: Default::default(),
             match_all: false,
             stats: None,
+            card: None,
             collapsed: vec!["developer".into(), "publisher".into()],
             coll_sel: None,
             coll_dlg: None,
@@ -568,6 +572,11 @@ impl DesktopUi {
         self.draw_explorer_panel(ui, st);
         let view_mode = st.config.desktop.view;
         match view_mode {
+            _ if self.card.is_some() => {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(self.fills.center))
+                    .show(ui, |ui| self.card_page(ui, st));
+            }
             _ if self.stats.is_some() => {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(self.fills.center))

@@ -286,7 +286,7 @@ impl DesktopUi {
     /// settings[-library|-appearance|-controller|-metadata], edit[-<tab>] (Edit Game Details),
     /// edit-video (its Media tab's Video tab), add-videos[:<folder or file>] (Add videos),
     /// playmenu (Play's drop-down), appmenu-add (Add game submenu), add-program:<file>,
-    /// add-scan[:<folder>], merge-banner, settings-libraries, settings-hidden[:<search>],
+    /// add-scan[:<folder>], gamer-card[:<style>] (the gamer card page), merge-banner, settings-libraries, settings-hidden[:<search>],
     /// notagame-like (the "…and everything named like this" dialog), bulk-options,
     /// addons[-libraries|-metadata|-generic|-builtin|-themes|-controller-themes|-browse|-updates][:<id>[:enable]],
     /// playnite-import:<path> (Add-ons theme import + report),
@@ -310,6 +310,12 @@ impl DesktopUi {
         if let Some(rest) = what.strip_prefix("theme-creator") {
             // theme-creator[:<theme>[:<option>…]] (theme_creator.rs `CreatorDlg::debug`).
             self.dlg.creator = Some(theme_creator::CreatorDlg::debug(st, rest.trim_start_matches(':')));
+        } else if let Some(rest) = what.strip_prefix("gamer-card") {
+            // gamer-card[:<style>]: the gamer card page in that style.
+            if let Some(style) = rest.strip_prefix(':').filter(|s| !s.is_empty()) {
+                st.config.gamer_card.style = style.to_string();
+            }
+            self.open_card_page(st);
         } else if let Some(rest) = what.strip_prefix("stats") {
             // stats[-filter][-hidden][-time]: the Statistics page (on the current filter,
             // with hidden games, bars by play time).
