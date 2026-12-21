@@ -531,6 +531,7 @@ fn cloud_counts(games: &[GameInfo], env: &Env, m: Option<&Manifest>) -> Vec<(Clo
     for g in games.iter().filter(|g| g.own.is_empty()) {
         let l = find::locate(g, env, m);
         if l.found.file_count() > 0
+            && !l.shipped
             && let Some(s) = find::cloud_source(&l, g)
         {
             *counts.entry(s).or_default() += 1;
@@ -559,7 +560,7 @@ fn survey(
 /// Why a backup of many games leaves a game out (none: it is backed up): no saves found, or its
 /// store's cloud keeps them and the player doesn't back that source up.
 fn left_out(l: &find::Located, g: &GameInfo, backed: &[CloudSource], why: super::report::Why) -> Option<Outcome> {
-    if l.found.file_count() == 0 {
+    if l.found.file_count() == 0 || l.shipped {
         return Some(Outcome::NoSaves { known: l.known, why });
     }
     find::left_out(l, g, backed).zip(find::cloud_source(l, g)).map(|(store, source)| Outcome::Cloud(store, source))
@@ -965,6 +966,75 @@ mod tests {
         );
         // The game's files are as they were.
         assert_eq!(fs::read(saves.join("a.sav")).unwrap(), b"two");
+    }
+
+    /// What a game came with isn't a save: Rayman 2 (GOG, through Heroic, never played) ships an
+    /// empty `dummy.txt` in its save and options folders and its default `ubi.ini`, which the list
+    /// calls settings. No backup is kept until it has a save; then it is backed up as before.
+    #[test]
+    fn a_game_with_only_the_files_it_came_with_has_no_saves_yet() {
+        use super::super::manifest::{Data, Entry, FileEntry, When};
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let base = home.join("Games/Heroic/Rayman 2");
+        fs::create_dir_all(base.join("Data/Options")).unwrap();
+        fs::create_dir_all(base.join("Data/SaveGame")).unwrap();
+        fs::write(base.join("Data/Options/dummy.txt"), b"").unwrap();
+        fs::write(base.join("Data/SaveGame/dummy.txt"), b"").unwrap();
+        fs::write(base.join("ubi.ini"), vec![b'x'; 141]).unwrap();
+        fs::write(base.join("Rayman2.exe"), b"MZ").unwrap();
+        let win = vec![When { os: Some("windows".into()), store: None }];
+        let file = |path: &str, tag: &str| FileEntry { path: path.into(), tags: vec![tag.into()], when: win.clone() };
+        let m = Manifest::new(Data {
+            games: vec![Entry {
+                name: "Rayman 2: The Great Escape".into(),
+                files: vec![
+                    file("<base>/Data/Options", "config"),
+                    file("<base>/Data/SaveGame", "save"),
+                    file("<base>/ubi.ini", "config"),
+                    file("<winDir>/Ubisoft/ubi.ini", "config"),
+                ],
+                install_dirs: vec!["Rayman 2 - The Great Escape".into()],
+                steam: vec![15060],
+                gog: vec![1207658940],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            game: archive::GameRef {
+                source: "heroic".into(),
+                source_id: "gog-1207658940".into(),
+                name: "Rayman 2: The Great Escape".into(),
+            },
+            names: vec!["Rayman 2: The Great Escape".into()],
+            gog_id: Some(1207658940),
+            install_dir: Some(base.clone()),
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let l = find::locate(&g, &env, Some(&m));
+        assert_eq!((l.found.file_count(), l.shipped), (3, true), "{:?}", l.found.roots);
+        let shipped = Outcome::NoSaves { known: true, why: super::super::report::Why::Shipped };
+        assert_eq!(back_up(&g, &env, Some(&m), &folder, Kind::Manual, 100, true), shipped);
+        assert_eq!(back_up(&g, &env, Some(&m), &folder, Kind::AfterPlay, 100, true), shipped);
+        assert!(store::list_game(&folder, &g.game).is_empty(), "no backup kept");
+        assert_eq!(survey(std::slice::from_ref(&g), &env, Some(&m), &[]), [(0, g.game.name.clone(), shipped)]);
+        // Only the settings it came with, no placeholder: backed up as before (a game may keep
+        // nothing else).
+        fs::remove_file(base.join("Data/Options/dummy.txt")).unwrap();
+        fs::remove_file(base.join("Data/SaveGame/dummy.txt")).unwrap();
+        assert!(!find::locate(&g, &env, Some(&m)).shipped);
+        fs::write(base.join("Data/SaveGame/dummy.txt"), b"").unwrap();
+        // The first save: backed up, placeholder and settings with it.
+        fs::write(base.join("Data/SaveGame/Slot1.sav"), b"level 3").unwrap();
+        assert!(!find::locate(&g, &env, Some(&m)).shipped);
+        assert!(matches!(back_up(&g, &env, Some(&m), &folder, Kind::AfterPlay, 200, true), Outcome::Made(_)));
+        // A folder of the player's is theirs: what is in it is backed up, empty or not.
+        fs::remove_file(base.join("Data/SaveGame/Slot1.sav")).unwrap();
+        let mine = GameInfo { own: vec![base.join("Data/SaveGame")], ..g.clone() };
+        assert!(!find::locate(&mine, &env, Some(&m)).shipped);
     }
 
     /// A game whose store keeps its saves in its cloud is left out of backups of many games and

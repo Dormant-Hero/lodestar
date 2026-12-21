@@ -730,6 +730,13 @@ impl AppState {
                              here too.",
                             crate::saves::cloud_name(c)
                         )),
+                        Outcome::NoSaves { why: crate::saves::report::Why::Shipped, .. }
+                            if one && kind == Kind::Manual =>
+                        {
+                            self.notify(format!(
+                                "{name}: nothing to back up yet: no saves found, only files the game came with."
+                            ))
+                        }
                         Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
                             format!("No saves of {name} were found on this computer.")
                         } else {
