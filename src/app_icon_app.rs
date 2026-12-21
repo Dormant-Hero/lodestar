@@ -7,7 +7,7 @@ use crate::icon::{self, Art, custom, menu};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// `Config::app_icon` for the user's own image (kept in the data folder, `icon::custom`).
 pub const CUSTOM: &str = "custom";
@@ -39,6 +39,9 @@ pub enum MenuIcon {
     Foreign,
     /// Lodestar's own icon is there, showing this choice (its id).
     Shows(String),
+    /// Lodestar's own icon is there, but none of the choices: a picture the user had before, or
+    /// a change that was cut off.
+    Earlier,
     /// Changing it failed (why, in words).
     Failed(String),
 }
@@ -50,6 +53,10 @@ pub struct AppIconState {
     /// That folder is in a test home (`LODESTAR_HOME`).
     pub(crate) test_home: bool,
     menu: Arc<Mutex<MenuIcon>>,
+    /// Held by the look that runs, so two quick choices never write at the same time.
+    change: Arc<Mutex<()>>,
+    /// A change is asked for that no look has made yet.
+    wanted: Arc<AtomicBool>,
     /// Bumped per look; only the newest one's answer is kept.
     job: Arc<AtomicU64>,
     /// Bumped each time a look's answer is kept (controller Settings shows it again).
@@ -64,6 +71,8 @@ impl AppIconState {
             hicolor,
             test_home,
             menu: Arc::new(Mutex::new(MenuIcon::Checking)),
+            change: Arc::default(),
+            wanted: Arc::default(),
             job: Arc::default(),
             answers: Arc::default(),
             own: Default::default(),
@@ -141,6 +150,11 @@ impl AppState {
         let choices = self.app_icon_choices();
         let want = self.app_icon_choice().id;
         let hicolor = self.app_icon.hicolor.clone();
+        let record = menu::Record::new(&self.paths.data_dir);
+        if change {
+            self.app_icon.wanted.store(true, Ordering::SeqCst);
+        }
+        let (one_at_a_time, wanted) = (self.app_icon.change.clone(), self.app_icon.wanted.clone());
         let menu = self.app_icon.menu.clone();
         let job = self.app_icon.job.fetch_add(1, Ordering::SeqCst) + 1;
         let jobs = self.app_icon.job.clone();
@@ -148,7 +162,12 @@ impl AppState {
         let ctx = self.ctx().clone();
         *menu.lock() = MenuIcon::Checking;
         let run = move || {
-            let found = look(&hicolor, &choices, &want, change);
+            let _one = one_at_a_time.lock();
+            // A newer look knows the newest choice, and makes the change this one was for.
+            if jobs.load(Ordering::SeqCst) != job {
+                return;
+            }
+            let found = look(&hicolor, &record, &choices, &want, wanted.swap(false, Ordering::SeqCst));
             if jobs.load(Ordering::SeqCst) == job {
                 *menu.lock() = found;
                 answers.fetch_add(1, Ordering::SeqCst);
@@ -204,23 +223,27 @@ fn builtin_choice(id: &str) -> Choice {
 
 /// The menu icon in `hicolor` among `choices`, changed to `want` first when `change` and it is
 /// Lodestar's own.
-fn look(hicolor: &std::path::Path, choices: &[Choice], want: &str, change: bool) -> MenuIcon {
+fn look(hicolor: &Path, record: &menu::Record, choices: &[Choice], want: &str, change: bool) -> MenuIcon {
     let arts: Vec<Art> = choices.iter().map(|c| c.art.clone()).collect();
-    let shows = match menu::check(hicolor, &arts) {
+    let shows = match menu::check(hicolor, record, &arts) {
         menu::Found::Missing => return MenuIcon::Missing,
         menu::Found::Foreign(why) => {
             log::info!("menu icon left as it is: {why}");
             return MenuIcon::Foreign;
         }
-        menu::Found::Ours(i) => choices[i].id.clone(),
+        // The user's picture can look like a built-in icon: the one in use counts first.
+        menu::Found::Ours(all) => {
+            let ids = || all.iter().map(|&i| choices[i].id.as_str());
+            ids().find(|id| *id == want).or_else(|| ids().next()).map(str::to_string)
+        }
     };
-    if !change || shows == want {
-        return MenuIcon::Shows(shows);
-    }
-    let Some(art) = choices.iter().find(|c| c.id == want).map(|c| c.art.clone()) else {
-        return MenuIcon::Shows(shows);
+    let now = shows.map_or(MenuIcon::Earlier, MenuIcon::Shows);
+    // A new picture may differ too little from the one before to tell: it is always written.
+    let there = now == MenuIcon::Shows(want.into()) && want != CUSTOM;
+    let Some(art) = choices.iter().find(|c| c.id == want).map(|c| &c.art).filter(|_| change && !there) else {
+        return now;
     };
-    if let Err(e) = menu::apply(hicolor, &art) {
+    if let Err(e) = menu::apply(hicolor, record, art) {
         log::warn!("menu icon: changing {}: {e:#}", hicolor.display());
         return MenuIcon::Failed(e.to_string());
     }
@@ -306,6 +329,43 @@ mod tests {
         assert_eq!(st.menu_icon(), MenuIcon::Shows("star-chart-bold".into()));
         let svg = std::fs::read(hicolor(&st).join("scalable/apps/lodestar.svg")).unwrap();
         assert_eq!(svg, icon::builtin("star-chart-bold").unwrap().svg());
+    }
+
+    /// The user's picture replaced by another one, however like it, replaces the one in the menu.
+    #[test]
+    fn a_new_picture_replaces_the_old_one_in_the_menu() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        icon::export(&hicolor(&st)).unwrap();
+        for shade in [10, 200, 201] {
+            let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([shade, 0, 0, 255]));
+            st.use_own_app_icon(Arc::new(img)).unwrap();
+            assert_eq!(st.menu_icon(), MenuIcon::Shows(CUSTOM.into()), "{shade}");
+            let shown = image::open(hicolor(&st).join("64x64/apps/lodestar.png")).unwrap().into_rgba8();
+            assert_eq!(shown.get_pixel(5, 5).0, [shade, 0, 0, 255]);
+        }
+    }
+
+    /// A picture that looks like a built-in icon shows as the user's own while it is chosen.
+    #[test]
+    fn a_picture_like_a_builtin_icon_is_still_the_users() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        icon::export(&hicolor(&st)).unwrap();
+        let same = Art::Builtin(icon::default_builtin()).render(512).unwrap();
+        st.use_own_app_icon(Arc::new(image::RgbaImage::from_raw(512, 512, same).unwrap())).unwrap();
+        assert_eq!(st.menu_icon(), MenuIcon::Shows(CUSTOM.into()));
+    }
+
+    /// A picture that can't be kept is said so, and the icon stays.
+    #[test]
+    fn a_picture_that_cant_be_kept_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        std::fs::create_dir_all(custom::path(&st.paths.data_dir)).unwrap();
+        let img = Arc::new(image::RgbaImage::from_pixel(64, 64, image::Rgba([1, 2, 3, 255])));
+        assert_eq!(st.use_own_app_icon(img), Err(custom::Problem::NotSaved));
+        assert_eq!((st.config.app_icon.as_str(), st.app_icon_choice().id.as_str()), ("", icon::DEFAULT));
     }
 
     /// Someone else's icon under Lodestar's name stays as it was.

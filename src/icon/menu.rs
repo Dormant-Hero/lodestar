@@ -3,13 +3,16 @@
 //! which install.sh puts there for its menu entries (`Icon=lodestar`). On Wayland the taskbar
 //! shows it too: the window's app id "lodestar" leads to that entry.
 //!
-//! Lodestar changes these files only when every one of them is Lodestar's own: one of its
-//! built-in icons or the user's own image, as Lodestar draws them ([`check`]). An AppImage tool
-//! (Gear Lever, AppImageLauncher) keeps its own copy of the icon under another name, and a menu
-//! entry Lodestar didn't write is never touched; then Settings says the menu icon can't be
+//! Lodestar changes these files only when every one of them is Lodestar's own ([`check`]): one of
+//! its icons as Lodestar draws them, or a file it wrote before, by the list of hashes it keeps
+//! ([`Record`]: the user's earlier picture, or a change that was cut off halfway). An AppImage
+//! tool (Gear Lever, AppImageLauncher) keeps its own copy of the icon under another name, and a
+//! menu entry Lodestar didn't write is never touched; then Settings says the menu icon can't be
 //! changed from Lodestar.
 
-use super::Art;
+use super::{Art, custom};
+use crate::fsutil::write_atomic;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The icon's name in the theme (`Icon=lodestar`).
@@ -20,8 +23,9 @@ pub const NAME: &str = "lodestar";
 pub enum Found {
     /// No `lodestar` icon: Lodestar wasn't installed with install.sh (or was uninstalled).
     Missing,
-    /// Lodestar's own icons, all of one icon: the index into the candidates given to [`check`].
-    Ours(usize),
+    /// Lodestar's own icons. The candidates given to [`check`] that every file shows, by index:
+    /// none for the user's earlier picture or a mix of icons.
+    Ours(Vec<usize>),
     /// Something else is there under Lodestar's name (the reason, for the log).
     Foreign(String),
 }
@@ -38,12 +42,44 @@ pub fn user_hicolor(home: &Path) -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| home.join(".local/share")).join("icons/hicolor")
 }
 
-/// The files under Lodestar's name: `(size folder, file)`, the folder `None` for `scalable`.
+/// The files Lodestar wrote as the menu icon: their SHA-256, one per line, in its data folder.
+#[derive(Clone, Debug)]
+pub struct Record(PathBuf);
+
+impl Record {
+    pub fn new(data_dir: &Path) -> Record {
+        Record(data_dir.join("menu-icon.sha256"))
+    }
+
+    fn read(&self) -> BTreeSet<String> {
+        let bytes = custom::read_limited(&self.0).unwrap_or_default();
+        String::from_utf8_lossy(&bytes).lines().map(str::to_string).collect()
+    }
+
+    fn write(&self, hashes: &BTreeSet<String>) -> std::io::Result<()> {
+        let mut text = hashes.iter().cloned().collect::<Vec<_>>().join("\n");
+        text.push('\n');
+        write_atomic(&self.0, text.as_bytes())
+    }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The files under Lodestar's name: `(size folder, file)`, the folder `None` for `scalable`. An
+/// error says what is there that Lodestar never writes (so it writes nothing at all).
 fn files(hicolor: &Path) -> Result<Vec<(Option<u32>, PathBuf)>, String> {
     let mut out = vec![];
     let Ok(dirs) = std::fs::read_dir(hicolor) else { return Ok(out) };
     for d in dirs.flatten() {
         let apps = d.path().join("apps");
+        // A linked folder leads elsewhere (another theme, a dotfiles folder).
+        let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+        if let Some(p) = [d.path(), apps.clone()].into_iter().find(|p| linked(p)) {
+            return Err(format!("{} is a link", p.display()));
+        }
         let Ok(entries) = std::fs::read_dir(&apps) else { continue };
         for e in entries.flatten() {
             let p = e.path();
@@ -86,11 +122,20 @@ fn distance(a: &[u8], b: &[u8]) -> f64 {
 
 /// Drawn by an older Lodestar (another version of the SVG library) still counts as the same
 /// icon below this mean difference.
-const SAME: f64 = 4.0;
+const SAME: f64 = 1.0;
+
+/// Whether `bytes`, the file of `size`, show `art` as Lodestar draws it.
+fn shows(bytes: &[u8], img: Option<&image::RgbaImage>, size: Option<u32>, art: &Art) -> bool {
+    match (size, art) {
+        (None, Art::Builtin(b)) => bytes == b.svg(),
+        (None, Art::Image(_)) => false,
+        (Some(n), art) => img.is_some_and(|i| art.render(n).is_some_and(|want| distance(i.as_raw(), &want) < SAME)),
+    }
+}
 
 /// Whether the `lodestar` icons in `hicolor` are Lodestar's own, and which of `candidates`
-/// (Lodestar's built-in icons and the user's own image) they all are.
-pub fn check(hicolor: &Path, candidates: &[Art]) -> Found {
+/// (Lodestar's built-in icons and the user's own image) they show.
+pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
     let files = match files(hicolor) {
         Ok(f) => f,
         Err(why) => return Found::Foreign(why),
@@ -98,69 +143,55 @@ pub fn check(hicolor: &Path, candidates: &[Art]) -> Found {
     if files.is_empty() {
         return Found::Missing;
     }
-    let mut left: Vec<usize> = (0..candidates.len()).collect();
+    let written = record.read();
+    let mut all: Vec<usize> = (0..candidates.len()).collect();
     for (size, p) in &files {
-        let Ok(bytes) = std::fs::read(p) else { return Found::Foreign(format!("{} can't be read", p.display())) };
-        left.retain(|&i| match (size, &candidates[i]) {
-            (None, Art::Builtin(b)) => bytes == b.svg(),
-            (None, Art::Image(_)) => false,
-            (Some(n), art) => {
-                let Ok(img) = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png) else {
-                    return false;
-                };
-                let img = img.into_rgba8();
-                img.width() == *n
-                    && img.height() == *n
-                    && art.render(*n).is_some_and(|want| distance(img.as_raw(), &want) < SAME)
-            }
+        let Ok(bytes) = custom::read_limited(p) else {
+            return Found::Foreign(format!("{} can't be read", p.display()));
+        };
+        // The picture, when it has its folder's size.
+        let img = size.filter(|n| custom::dimensions(&bytes) == Some((*n, *n))).and_then(|_| {
+            Some(image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.into_rgba8())
         });
-        if left.is_empty() {
+        let these: Vec<usize> =
+            (0..candidates.len()).filter(|&i| shows(&bytes, img.as_ref(), *size, &candidates[i])).collect();
+        if these.is_empty() && !written.contains(&sha256(&bytes)) {
             return Found::Foreign(format!("{} isn't one of Lodestar's icons", p.display()));
         }
+        all.retain(|i| these.contains(i));
     }
-    Found::Ours(left[0])
+    Found::Ours(all)
 }
 
 /// Write `art` over Lodestar's own icons in `hicolor` (only after [`check`] found them ours):
-/// every usual size and any other size that was there, each file written whole and then put in
-/// place. A built-in icon also gets the scalable SVG; the user's own image has none, so an old
-/// one is removed.
-pub fn apply(hicolor: &Path, art: &Art) -> anyhow::Result<()> {
-    let mut sizes: Vec<u32> = super::EXPORT_SIZES.to_vec();
-    for (size, _) in files(hicolor).map_err(anyhow::Error::msg)? {
-        if let Some(n) = size.filter(|n| !sizes.contains(n)) {
-            sizes.push(n);
-        }
-    }
+/// every usual size and any other size that was there, each file whole. A built-in icon also
+/// gets the scalable SVG; the user's own image has none, so an old one is removed. `record` names
+/// the new files before the first is written, so a change cut off halfway is still known as
+/// Lodestar's.
+pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
+    let mut sizes = BTreeSet::from(super::EXPORT_SIZES);
+    sizes.extend(files(hicolor).map_err(anyhow::Error::msg)?.into_iter().filter_map(|(size, _)| size));
+    let mut new = vec![];
     for n in sizes {
-        let dir = hicolor.join(format!("{n}x{n}/apps"));
-        std::fs::create_dir_all(&dir)?;
-        put(&dir.join(format!("{NAME}.png")), &super::png(art, n)?)?;
+        new.push((hicolor.join(format!("{n}x{n}/apps/{NAME}.png")), super::png(art, n)?));
     }
     let scalable = hicolor.join(format!("scalable/apps/{NAME}.svg"));
-    match art {
-        Art::Builtin(b) => {
-            std::fs::create_dir_all(scalable.parent().unwrap_or(hicolor))?;
-            put(&scalable, b.svg())?;
-        }
-        Art::Image(_) => match std::fs::remove_file(&scalable) {
+    if let Art::Builtin(b) = art {
+        new.push((scalable.clone(), b.svg().to_vec()));
+    }
+    let hashes: BTreeSet<String> = new.iter().map(|(_, bytes)| sha256(bytes)).collect();
+    record.write(&record.read().union(&hashes).cloned().collect())?;
+    for (p, bytes) in &new {
+        write_atomic(p, bytes)?;
+    }
+    if let Art::Image(_) = art {
+        match std::fs::remove_file(&scalable) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
-        },
+        }
     }
-    Ok(())
-}
-
-/// Write `bytes` to `dest` whole: into a file beside it, then put in its place.
-fn put(dest: &Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let mut tmp = dest.as_os_str().to_owned();
-    tmp.push(".lodestar-new");
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, bytes)?;
-    if let Err(e) = std::fs::rename(&tmp, dest) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e.into());
-    }
+    // Nothing of an earlier icon is left: only these are Lodestar's now.
+    record.write(&hashes)?;
     Ok(())
 }
 
@@ -197,116 +228,154 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    fn candidates(own: Option<&image::RgbaImage>) -> Vec<Art> {
-        let mut v: Vec<Art> = BUILTINS.iter().map(Art::Builtin).collect();
-        v.extend(own.map(|i| Art::Image(Arc::new(i.clone()))));
-        v
+    fn own(shade: u8) -> Art {
+        Art::Image(Arc::new(image::RgbaImage::from_fn(64, 64, |x, y| {
+            image::Rgba([x as u8 * 4, y as u8 * 4, shade, 255])
+        })))
+    }
+
+    fn candidates() -> Vec<Art> {
+        BUILTINS.iter().map(Art::Builtin).collect()
     }
 
     fn index(id: &str) -> usize {
         BUILTINS.iter().position(|b| b.id == id).unwrap()
     }
 
+    fn star() -> Art {
+        Art::Builtin(builtin("star-chart").unwrap())
+    }
+
+    /// A theme folder with the icons install.sh puts there, and where the record goes.
+    fn installed() -> (tempfile::TempDir, PathBuf, Record) {
+        let dir = tempfile::tempdir().unwrap();
+        let hicolor = dir.path().join("hicolor");
+        export(&hicolor).unwrap();
+        let record = Record::new(&dir.path().join("data"));
+        (dir, hicolor, record)
+    }
+
     /// No icon under Lodestar's name: missing (nothing is written then).
     #[test]
     fn an_empty_theme_folder_has_no_menu_icon() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(check(&dir.path().join("hicolor"), &candidates(None)), Found::Missing);
-        std::fs::create_dir_all(dir.path().join("hicolor/48x48/apps")).unwrap();
-        std::fs::write(dir.path().join("hicolor/48x48/apps/other.png"), b"x").unwrap();
-        assert_eq!(check(&dir.path().join("hicolor"), &candidates(None)), Found::Missing);
+        let (hicolor, record) = (dir.path().join("hicolor"), Record::new(dir.path()));
+        assert_eq!(check(&hicolor, &record, &candidates()), Found::Missing);
+        std::fs::create_dir_all(hicolor.join("48x48/apps")).unwrap();
+        std::fs::write(hicolor.join("48x48/apps/other.png"), b"x").unwrap();
+        assert_eq!(check(&hicolor, &record, &candidates()), Found::Missing);
     }
 
     /// What install.sh and `--export-icons` put there is Lodestar's own default icon.
     #[test]
     fn the_exported_icons_are_ours() {
-        let dir = tempfile::tempdir().unwrap();
-        export(dir.path()).unwrap();
-        assert_eq!(check(dir.path(), &candidates(None)), Found::Ours(index(default_builtin().id)));
+        let (_dir, hicolor, record) = installed();
+        assert_eq!(check(&hicolor, &record, &candidates()), Found::Ours(vec![index(default_builtin().id)]));
     }
 
     /// Changing to another built-in icon, to the user's own image and back: each time all files
-    /// are that icon, and still ours.
+    /// are that icon, still ours, and nothing else is written.
     #[test]
     fn each_choice_written_is_found_again() {
-        let dir = tempfile::tempdir().unwrap();
-        export(dir.path()).unwrap();
-        let own = image::RgbaImage::from_fn(64, 64, |x, y| image::Rgba([x as u8 * 4, y as u8 * 4, 90, 255]));
-        let all = candidates(Some(&own));
-        apply(dir.path(), &Art::Builtin(builtin("star-chart").unwrap())).unwrap();
-        assert_eq!(check(dir.path(), &all), Found::Ours(index("star-chart")));
-        apply(dir.path(), &all[BUILTINS.len()]).unwrap();
-        assert_eq!(check(dir.path(), &all), Found::Ours(BUILTINS.len()));
-        assert!(!dir.path().join("scalable/apps/lodestar.svg").exists(), "no scalable icon for a picture");
-        apply(dir.path(), &Art::Builtin(default_builtin())).unwrap();
-        assert_eq!(check(dir.path(), &all), Found::Ours(index(default_builtin().id)));
-        // Nothing left over beside the icons.
-        let stray: Vec<_> =
-            walk(dir.path()).into_iter().filter(|p| p.to_string_lossy().contains(".lodestar-new")).collect();
-        assert!(stray.is_empty(), "{stray:?}");
+        let (_dir, hicolor, record) = installed();
+        let mut all = candidates();
+        all.push(own(90));
+        std::fs::write(hicolor.join("48x48/apps/other.png"), b"x").unwrap();
+        let before = walk(&hicolor);
+        apply(&hicolor, &record, &star()).unwrap();
+        assert_eq!(check(&hicolor, &record, &all), Found::Ours(vec![index("star-chart")]));
+        apply(&hicolor, &record, &own(90)).unwrap();
+        assert_eq!(check(&hicolor, &record, &all), Found::Ours(vec![BUILTINS.len()]));
+        assert!(!hicolor.join("scalable/apps/lodestar.svg").exists(), "no scalable icon for a picture");
+        apply(&hicolor, &record, &Art::Builtin(default_builtin())).unwrap();
+        assert_eq!(check(&hicolor, &record, &all), Found::Ours(vec![index(default_builtin().id)]));
+        assert_eq!(walk(&hicolor), before, "the same files as at first");
+        assert_eq!(std::fs::read(hicolor.join("48x48/apps/other.png")).unwrap(), b"x");
+    }
+
+    /// The user's picture replaced by another one: the old one in the menu is still ours.
+    #[test]
+    fn an_earlier_picture_of_the_users_is_ours() {
+        let (_dir, hicolor, record) = installed();
+        apply(&hicolor, &record, &own(0)).unwrap();
+        let mut all = candidates();
+        all.push(own(255));
+        assert_eq!(check(&hicolor, &record, &all), Found::Ours(vec![]));
+        let lost = Record::new(Path::new("/nonexistent"));
+        assert!(matches!(check(&hicolor, &lost, &all), Found::Foreign(_)), "without the record it could be anyone's");
+    }
+
+    /// A change that stopped halfway (a full disk) leaves files that are all ours, so it can be
+    /// tried again.
+    #[test]
+    fn a_change_cut_off_halfway_can_be_tried_again() {
+        let (_dir, hicolor, record) = installed();
+        // Nothing can be put where 96x96's folder should be.
+        std::fs::remove_dir_all(hicolor.join("96x96")).unwrap();
+        std::fs::write(hicolor.join("96x96"), b"in the way").unwrap();
+        assert!(apply(&hicolor, &record, &own(90)).is_err());
+        assert_eq!(check(&hicolor, &record, &candidates()), Found::Ours(vec![]), "two icons mixed");
+        std::fs::remove_file(hicolor.join("96x96")).unwrap();
+        apply(&hicolor, &record, &own(90)).unwrap();
+        let mut all = candidates();
+        all.push(own(90));
+        assert_eq!(check(&hicolor, &record, &all), Found::Ours(vec![BUILTINS.len()]));
     }
 
     /// Another program's icon under Lodestar's name is never Lodestar's: a picture of its own,
-    /// another SVG, a link, a file in a folder Lodestar never writes.
+    /// another SVG, a link, a linked folder, a file in a folder Lodestar never writes.
     #[test]
     fn someone_elses_icon_is_not_ours() {
         type Spoil<'a> = &'a dyn Fn(&Path);
-        let others: [(&str, Spoil); 4] = [
+        let link = |from: PathBuf, to: PathBuf| {
+            std::fs::rename(&from, &to).unwrap();
+            std::os::unix::fs::symlink(&to, &from).unwrap();
+        };
+        let others: [(&str, Spoil); 7] = [
             ("another picture", &|h: &Path| {
                 let img = image::RgbaImage::from_pixel(48, 48, image::Rgba([255, 0, 0, 255]));
                 img.save(h.join("48x48/apps/lodestar.png")).unwrap();
             }),
             ("another svg", &|h: &Path| std::fs::write(h.join("scalable/apps/lodestar.svg"), b"<svg/>").unwrap()),
-            ("a link", &|h: &Path| {
-                let p = h.join("48x48/apps/lodestar.png");
-                std::fs::rename(&p, h.join("real.png")).unwrap();
-                std::os::unix::fs::symlink(h.join("real.png"), &p).unwrap();
-            }),
+            ("another format", &|h: &Path| std::fs::write(h.join("48x48/apps/lodestar.xpm"), b"x").unwrap()),
+            ("a link", &|h: &Path| link(h.join("48x48/apps/lodestar.png"), h.join("real.png"))),
+            ("a linked folder", &|h: &Path| link(h.join("48x48"), h.with_file_name("elsewhere"))),
+            ("a linked apps folder", &|h: &Path| link(h.join("48x48/apps"), h.with_file_name("elsewhere"))),
             ("an odd folder", &|h: &Path| {
                 std::fs::create_dir_all(h.join("48x48@2/apps")).unwrap();
                 std::fs::copy(h.join("96x96/apps/lodestar.png"), h.join("48x48@2/apps/lodestar.png")).unwrap();
             }),
         ];
         for (what, spoil) in others {
-            let dir = tempfile::tempdir().unwrap();
-            export(dir.path()).unwrap();
-            spoil(dir.path());
-            assert!(matches!(check(dir.path(), &candidates(None)), Found::Foreign(_)), "{what}");
+            let (_dir, hicolor, record) = installed();
+            spoil(&hicolor);
+            assert!(matches!(check(&hicolor, &record, &candidates()), Found::Foreign(_)), "{what}");
         }
     }
 
-    /// Files of two different icons together are not one of Lodestar's icons.
-    #[test]
-    fn a_mix_of_icons_is_not_ours() {
-        let dir = tempfile::tempdir().unwrap();
-        export(dir.path()).unwrap();
-        let other = Art::Builtin(builtin("star-chart").unwrap());
-        std::fs::write(dir.path().join("64x64/apps/lodestar.png"), crate::icon::png(&other, 64).unwrap()).unwrap();
-        assert!(matches!(check(dir.path(), &candidates(None)), Found::Foreign(_)));
-    }
-
-    /// The same icon drawn slightly differently (an older SVG library) is still the same icon.
+    /// The same icon drawn slightly differently (an older SVG library) is still the same icon;
+    /// another icon, or this one with a mark in a corner, isn't.
     #[test]
     fn small_drawing_differences_are_the_same_icon() {
-        let a = Art::Builtin(default_builtin()).render(32).unwrap();
+        let a = Art::Builtin(default_builtin()).render(48).unwrap();
         let mut b = a.clone();
-        for (i, v) in b.iter_mut().enumerate() {
-            if i % 7 == 0 {
-                *v = v.saturating_add(3);
-            }
-        }
+        b.iter_mut().step_by(7).for_each(|v| *v = v.saturating_add(3));
         assert!(distance(&a, &b) < SAME);
-        let other = Art::Builtin(builtin("star-chart").unwrap()).render(32).unwrap();
-        assert!(distance(&a, &other) > SAME * 4.0);
+        assert!(distance(&a, &star().render(48).unwrap()) > SAME * 4.0);
+        let mut badge = image::RgbaImage::from_raw(48, 48, a.clone()).unwrap();
+        for (x, y) in (32..44).flat_map(|x| (32..44).map(move |y| (x, y))) {
+            badge.put_pixel(x, y, image::Rgba([220, 40, 40, 255]));
+        }
+        assert!(distance(&a, badge.as_raw()) > SAME, "{}", distance(&a, badge.as_raw()));
     }
 
-    fn walk(p: &Path) -> Vec<PathBuf> {
-        let mut v = vec![];
+    fn walk(p: &Path) -> BTreeSet<PathBuf> {
+        let mut v = BTreeSet::new();
         for e in std::fs::read_dir(p).unwrap().flatten() {
             if e.file_type().unwrap().is_dir() {
                 v.extend(walk(&e.path()));
             } else {
-                v.push(e.path());
+                v.insert(e.path());
             }
         }
         v

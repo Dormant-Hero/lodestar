@@ -181,12 +181,17 @@ fn menu_line(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, chosen: &Choic
             format!("Your app menu still shows “{}”.", name_of(id).unwrap_or_else(|| id.clone())),
             Some("Use it there too"),
         ),
-        MenuIcon::Missing => (
-            "Lodestar can't change the icon in your app menu: its entry there was made by another program, such as \
-             your AppImage tool, which keeps its own copy of the icon. On Wayland the taskbar shows that icon too."
-                .to_string(),
-            Some("Save the icon as a picture"),
-        ),
+        MenuIcon::Earlier => ("Your app menu still shows an earlier icon.".to_string(), Some("Use it there too")),
+        MenuIcon::Missing => {
+            let taskbar = if crate::app::is_wayland(|k| std::env::var_os(k)) {
+                " Your taskbar shows the app menu's icon too."
+            } else {
+                ""
+            };
+            let text = "The icon in your app menu stays as it is: Lodestar didn't put one there. An AppImage tool \
+                        that added Lodestar to the menu keeps its own copy.";
+            (format!("{text}{taskbar}"), Some("Save the icon as a picture"))
+        }
         MenuIcon::Foreign => (
             "The Lodestar icon in your app menu wasn't put there by Lodestar, so Lodestar leaves it as it is."
                 .to_string(),
