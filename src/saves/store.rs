@@ -50,7 +50,7 @@ impl Backup {
 /// ("on 20 Dec").
 pub fn ago_label(ts: i64, now: i64) -> String {
     match now - ts {
-        s if s < 90 => "just now".into(),
+        s if s < 120 => "just now".into(),
         s if s < 3600 => format!("{} minutes ago", s / 60),
         s if s < 2 * 3600 => "an hour ago".into(),
         s if s < 86_400 => format!("{} hours ago", s / 3600),
@@ -504,6 +504,23 @@ mod tests {
         assert!(!t.over_game.is_empty() && t.over_total.is_some());
         let s = t.summary().unwrap();
         assert!(s.contains("bigger than your limit per game") && s.contains("over your total limit"), "{s}");
+    }
+
+    #[test]
+    fn how_long_ago_reads_plainly() {
+        let now = 1_800_000_000;
+        for (s, want) in [
+            (0, "just now"),
+            (119, "just now"),
+            (120, "2 minutes ago"),
+            (3_600, "an hour ago"),
+            (7_200, "2 hours ago"),
+            (90_000, "yesterday"),
+            (3 * 86_400, "3 days ago"),
+        ] {
+            assert_eq!(ago_label(now - s, now), want);
+        }
+        assert_eq!(ago_label(now + 50, now), "just now", "a clock set back");
     }
 
     /// With the clock set back, a backup just made has an earlier time than the ones before it:
