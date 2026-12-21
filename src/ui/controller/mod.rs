@@ -8,6 +8,7 @@
 
 mod achievements;
 mod act;
+mod backups;
 mod card;
 pub(crate) mod categories;
 pub(crate) mod combo;
@@ -166,6 +167,8 @@ pub struct ControllerUi {
     music_place: music_place::Settle,
     /// The save backups' state the menus were last built for (saves.rs).
     saves_sig: u64,
+    /// "Restore latest for several games": the games ticked (backups.rs).
+    restore_ticked: std::collections::BTreeSet<GameId>,
     /// What the OptiScaler menus last showed (optiscaler.rs).
     opti_sig: u64,
 }
@@ -302,6 +305,7 @@ impl ControllerUi {
             hearing: Default::default(),
             music_place: Default::default(),
             saves_sig: 0,
+            restore_ticked: Default::default(),
             opti_sig: 0,
         }
     }
@@ -1286,6 +1290,7 @@ impl ControllerUi {
         self.track_running(st, now);
         self.sys_tick(st, now);
         self.poll_music_folder(st);
+        self.follow_menu_icon(st);
         self.sys.cursor.frame(ui.ctx(), st.config.controller.hide_cursor, has_input, now);
         // Another pad picked up (Automatic): the quick menu names the style it shows now.
         let style = st.pad_prompts().style;

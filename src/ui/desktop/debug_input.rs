@@ -320,6 +320,10 @@ impl DesktopUi {
             // stats[-filter][-hidden][-time]: the Statistics page (on the current filter,
             // with hidden games, bars by play time).
             self.stats = Some(stats::StatsPage::debug(rest));
+        } else if let Some(rest) = what.strip_prefix("save-backups-page") {
+            // save-backups-page[-second][-ticked][-ask][-many]: the Save backups page (backups.rs
+            // `debug_hook`).
+            self.open_backups_page(st, backups::BackupsPage::debug(rest));
         } else if let Some(rest) = what.strip_prefix("save-backups") {
             self.debug_open_saves(st, rest, id);
         } else if let Some(rest) = what.strip_prefix("optiscaler") {
@@ -566,7 +570,7 @@ impl DesktopUi {
         let named = st.library.games.iter().find(|g| g.display_name().eq_ignore_ascii_case(name)).map(|g| g.id);
         self.dlg.saves = saves_ui::SavesDlg::open(st, named.unwrap_or(id));
         if let Some(d) = &mut self.dlg.saves {
-            d.debug_confirm = flags == "-confirm";
+            d.ask_latest = flags == "-confirm";
         }
     }
 

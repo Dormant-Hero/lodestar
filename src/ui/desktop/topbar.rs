@@ -198,6 +198,15 @@ impl DesktopUi {
             if ui.button("Statistics").on_hover_text("Play time, completion, sources and more").clicked() {
                 self.push(Action::Statistics);
             }
+            // Once switched on (Settings → Save backups), as in controller mode.
+            if st.config.save_backups.enabled
+                && ui
+                    .button("Save backups")
+                    .on_hover_text("Every game's backups: see what each holds, restore")
+                    .clicked()
+            {
+                self.push(Action::BackupsPage);
+            }
             if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements)
                 && ui
                     .button("Gamer card")

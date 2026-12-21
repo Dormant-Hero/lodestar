@@ -33,7 +33,7 @@
 //!   LINEAR + mipmapped and evicted LRU by estimated GPU bytes.
 
 mod child;
-mod decode;
+pub(crate) mod decode;
 
 pub use child::serve_if_asked;
 pub use decode::{DecodeError, check_svg, image_dimensions, load_image, load_original, prune_disk_cache};

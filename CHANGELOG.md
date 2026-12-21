@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+### Fixes
+- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, game icon or
+  theme picture that would take all the memory or never finish now simply doesn't show, like any other broken
+  picture, and one you pick or download as artwork is refused with a message.
+
+## 0.18.22 — 21 December 2026
+
+### Save backups
+- **A Save backups page** (menu → Save backups, or Show backups in Settings → Save backups): every game with
+  backups, newest first, with search. Pick a game to see its backups and what each one holds, its folders and
+  files with their sizes, without unpacking anything.
+- **Restore saves in one step**: right-click a game → Restore saves… (in controller mode, the game menu's Restore
+  saves) puts its newest backup back after one question naming the backup's date, and says "Saves restored" when
+  it's done. Any older backup can still be restored from the page or the game's Save backups.
+- **Restore the latest saves of several games at once**, after a reinstall or on a new computer: tick the games
+  on the page, answer one question, and the page reports how each game went. Nothing is restored while a game
+  is running.
+- **"Back up all" now says what it did**: which games got a new backup, which were unchanged and which were left
+  out and why, with a Show button that opens the page.
+- **Choose when saves are backed up** (Settings → Save backups → When to back up): after every play, as before, after
+  every 3, 5 or 10 plays, once a day or a week, or only when you press Back up. Once a day or a week Lodestar quietly
+  backs up the games whose saves changed, while it is open and no game runs.
+- **Choose how long backups are kept**: the last few of each game, as before, those from the last week, month, three
+  months or year, or fewer as they get older (every one from the last day, then one a day, one a week and one a
+  month). The newest backup and those made before a restore always stay.
+- **A Saves section on every game's page** (and in controller mode's Save backups menu) says whether its saves are
+  backed up, changed since, not found or kept in the cloud, with Back up now, Restore and all its backups. A game
+  can have its own answer to when it's backed up and how long its backups are kept.
+- **A small mark** in the lists shows the games whose saves are backed up. Turn it off in Settings → Save backups.
+- Settings → Save backups lists every game's backups, newest first.
+- A game you removed and added again finds its earlier backups by its name. Backups of games no longer in your library
+  are listed too.
+- A game that has only the files it came with, such as empty placeholder saves or default settings, now reads "No saves
+  yet" instead of being backed up.
+- Each backup now carries a short README.txt for anyone who opens the zip, explaining what's inside and to restore
+  through Lodestar. A backup that would hold no save files is never kept.
+
 ### Gamer card
 - A **gamer card**, off until you turn it on in Settings → Achievements (Settings → Visuals in controller mode).
   Its page (menu → **Gamer card**; in controller mode Menu → Library → Gamer card) shows your level, worked out
@@ -26,6 +63,20 @@
 - In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
 - The card is new: the points needed for each level may still be adjusted.
 
+### App icon
+- **Choose Lodestar's icon**: Settings → Appearance → App icon shows the icons to choose from as pictures. Besides
+  the classic icon (still the default) there are seven new ones, all with a controller and a guiding star:
+  **Star chart** and **Star chart bold** on a starry blue sky, **Aurora** under northern lights, **Dusk** at
+  sunset, **Close-up**, **Papercut** and **Gold leaf**. Each is drawn again for small sizes so it stays sharp in
+  the taskbar and the tray.
+- **Or use a picture of your own**: pick a PNG or SVG image and Lodestar keeps a square copy of it.
+- The tray icon changes at once. If Lodestar was installed with install.sh, its icon in your app menu changes
+  too. On Wayland the window and the taskbar show the app menu's icon, some desktops only once Lodestar starts
+  again; on X11 they change at once. An icon that something else put in your app menu, such as an AppImage tool,
+  stays as it is: Settings says so and can save the icon as a picture for your menu editor.
+- Controller mode: Settings → Visuals → App icon switches between the icons, and the picture you chose in
+  desktop mode.
+
 ### Starting Steam games
 - **Lodestar now shows what Steam is doing while it gets a game ready**, instead of Steam's own windows sitting
   on top: downloading what the game needs, syncing cloud saves, processing shaders, starting it. Shader
@@ -47,9 +98,6 @@
   ready. Lodestar now waits for the game itself, and if you cancel and try again, Steam stays open in between.
 - **A launch that ends before the game has started no longer counts as a play** (you cancelled it, or Steam
   never started the game): the play count and "last played" stay as they were, and no save backup is made.
-- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, game icon or
-  theme picture that would take all the memory or never finish now simply doesn't show, like any other broken
-  picture, and one you pick or download as artwork is refused with a message.
 
 ## 0.18.21 — 20 December 2026
 

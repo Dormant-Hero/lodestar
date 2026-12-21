@@ -17,6 +17,7 @@ use egui::{Align, Color32, FontId, Rect, RichText, Sense, Ui, UiBuilder, pos2, v
 
 mod achievements;
 mod arrange;
+mod saves;
 mod sessions;
 pub(crate) use achievements::show_all_id;
 pub(crate) use arrange::{Arrange, Layout, save_layout};
@@ -178,6 +179,7 @@ impl DesktopUi {
             }
         }
 
+        let saves_now = saves::Saves::of(st, ui.ctx(), id);
         egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 4, bottom: 8 }).show(ui, |ui| {
             let g = &st.library.games[gi];
             let caps = self.caps_now(st, g.id);
@@ -192,7 +194,8 @@ impl DesktopUi {
             super::missing_ui::epic_launcher_hint(ui, Some(&caps), &pal);
             ui.add_space(10.0);
             let mut acts = vec![];
-            if feature_chips(ui, g, &pal, pal.surface, &mut acts) {
+            let saved = saves_chip(st, g.id);
+            if feature_chips(ui, g, saved.as_ref(), &pal, pal.surface, &mut acts) {
                 ui.add_space(10.0);
             }
             let ach = crate::ui::achievements::for_game(st, id);
@@ -251,6 +254,9 @@ impl DesktopUi {
                     }
                 }
                 let space = 18.0;
+                if let Some(s) = &saves_now {
+                    acts.extend(saves::section(ui, s, &pal, &ach_look, space));
+                }
                 acts.extend(achievements::section(ui, &mut st.images, id, ach.as_ref(), &pal, &ach_look, space));
                 sessions::section(ui, id, sessions::shown(&st.config.desktop, &st.history, id), &pal, &ach_look, space);
             });
@@ -505,7 +511,8 @@ impl DesktopUi {
         }
         ui.add_space(12.0);
         let mut acts = vec![];
-        if feature_chips(ui, g, &pal, pal.bg, &mut acts) {
+        let saved = saves_chip(st, g.id);
+        if feature_chips(ui, g, saved.as_ref(), &pal, pal.bg, &mut acts) {
             ui.add_space(12.0);
         }
         self.actions.extend(acts);
@@ -529,6 +536,7 @@ impl DesktopUi {
     fn page_body(&mut self, ui: &mut Ui, st: &mut AppState, gi: usize) {
         let pal = self.pal;
         let (card, card_border, card_radius) = (self.fills.card, self.fills.card_border, self.fills.card_radius);
+        let saves_now = saves::Saves::of(st, ui.ctx(), st.library.games[gi].id);
         let ach = crate::ui::achievements::for_game(st, st.library.games[gi].id);
         let rich = self.rich_doc(st, st.library.games[gi].id);
         let g = &st.library.games[gi];
@@ -550,9 +558,13 @@ impl DesktopUi {
         let images = std::cell::RefCell::new(&mut st.images);
         let videos = &mut self.desc_videos;
         let ach_open = std::cell::RefCell::new(None);
+        let saves_acts = std::cell::RefCell::new(vec![]);
         let played = sessions::shown(&st.config.desktop, &st.history, g.id);
         let achievements = |ui: &mut Ui| {
             let mut images = images.borrow_mut();
+            if let Some(s) = &saves_now {
+                saves_acts.borrow_mut().extend(saves::section(ui, s, &pal, &ach_look, 26.0));
+            }
             *ach_open.borrow_mut() = achievements::section(ui, &mut images, g.id, ach.as_ref(), &pal, &ach_look, 26.0);
             sessions::section(ui, g.id, played, &pal, &ach_look, 26.0);
         };
@@ -623,6 +635,7 @@ impl DesktopUi {
             acts.push(Action::OpenUrl(url));
         }
         acts.extend(ach_open.take());
+        acts.extend(saves_acts.take());
         self.actions.extend(acts);
     }
 
@@ -1064,18 +1077,60 @@ fn deck_tint(r: DeckRating, pal: &Pal) -> Color32 {
     }
 }
 
+/// The game's save backups chip (`show_mark`): its label, what its newest backup is (on hover),
+/// and whether the saves are as in it (the floppy's tick).
+struct SavesChip {
+    label: &'static str,
+    tip: String,
+    ok: bool,
+}
+
+fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
+    use crate::saves_app::SaveStatus;
+    if !st.config.save_backups.show_mark {
+        return None;
+    }
+    let tip = |when: i64| {
+        format!("Newest backup: {}. Its Saves section has them all.", crate::saves::store::when_in_text(when))
+    };
+    match st.save_status(id)? {
+        SaveStatus::Last { when, .. } => Some(SavesChip { label: "Has backups", tip: tip(when), ok: true }),
+        SaveStatus::BackedUp { when, .. } => Some(SavesChip { label: "Backed up", tip: tip(when), ok: true }),
+        SaveStatus::Changed { when, .. } => {
+            Some(SavesChip { label: "Saves changed since backup", tip: tip(when), ok: false })
+        }
+        SaveStatus::InBackups { when } => Some(SavesChip { label: "Saves in your backups", tip: tip(when), ok: true }),
+        _ => None,
+    }
+}
+
 /// The row of small feature chips under the Play row: controller support and the Steam Deck
 /// rating. Draws nothing (returns false) when the game has neither. `base` is the (opaque)
 /// colour behind the chips. Clicking a chip filters the library to it.
-fn feature_chips(ui: &mut Ui, g: &Game, pal: &Pal, base: Color32, acts: &mut Vec<Action>) -> bool {
+fn feature_chips(
+    ui: &mut Ui,
+    g: &Game,
+    saved: Option<&SavesChip>,
+    pal: &Pal,
+    base: Color32,
+    acts: &mut Vec<Action>,
+) -> bool {
     let ctl = g.controller();
     let deck = g.meta.deck;
     let proton = g.meta.protondb.as_deref().and_then(ProtonTier::parse);
-    if ctl.is_none() && deck.is_none() && proton.is_none() {
+    if ctl.is_none() && deck.is_none() && proton.is_none() && saved.is_none() {
         return false;
     }
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        if let Some(s) = saved {
+            let (icon, tint) = if s.ok {
+                (Icon::SavedCheck, mix(pal.text, pal.dim, 0.25))
+            } else {
+                (Icon::Save, super::emulation_ui::tone(super::emulation_ui::catalog::ChipTone::Warn, pal))
+            };
+            chip(ui, ChipIcon::Icon(icon), s.label, tint).on_hover_text(&s.tip);
+        }
         if let Some(c) = ctl {
             let tint = if c == ControllerSupport::None { pal.dim } else { mix(pal.text, pal.dim, 0.25) };
             let icon = ChipIcon::Gamepad(c == ControllerSupport::None, base);
