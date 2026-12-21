@@ -121,7 +121,7 @@ impl ControllerUi {
         );
         v.push(
             Item::value("How long to keep backups", or_same(own.keep().map(Keep::label)), Act::SavesKeepMenu(Some(id)))
-                .with_help(own.keep().unwrap_or(all.keep_rule()).says()),
+                .with_help(own.keep().unwrap_or(all.keep_rule()).says_of_one()),
         );
         if let Some(c) = view.cloud.or(view.cloud_partly) {
             v.push(Item::info(cloud_name(c), cloud_note(c, view.cloud_heroic)));
@@ -272,7 +272,8 @@ impl ControllerUi {
         let all = st.config.save_backups.keep_rule();
         let cur = if id.is_some() { game_rules(st, id).keep() } else { Some(all) };
         let row = |k: Option<Keep>| {
-            let says = k.unwrap_or(all).says();
+            let k_used = k.unwrap_or(all);
+            let says = if id.is_some() { k_used.says_of_one() } else { k_used.says() };
             (k.map_or_else(|| same(&all.label()), Keep::label), Act::SavesKeep(id, k), says)
         };
         let title = "How long to keep backups";

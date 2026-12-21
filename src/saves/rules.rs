@@ -183,6 +183,11 @@ impl Keep {
         format!("{what} The newest backup, and those made before a restore, always stay.")
     }
 
+    /// The same, said of one game on its own page.
+    pub fn says_of_one(self) -> String {
+        self.says().replacen("Each game", "It", 1)
+    }
+
     /// Which of a game's backups, made at `times` (newest first), stay at `now`.
     pub fn stays(self, times: &[i64], now: i64) -> Vec<bool> {
         // The last day, week and month kept so far: the newest of each stands for it, so a backup

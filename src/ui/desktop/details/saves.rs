@@ -270,7 +270,7 @@ fn this_game(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, acts: &mut Vec<Acti
     if let Some(k) = pick_combo(ui, "ls_saves_own_keep", s.own.1, &keeps, label) {
         acts.push(Action::SavesKeep(id, k));
     }
-    let says = s.own.1.unwrap_or(s.all.1).says().replacen("Each game", "It", 1);
+    let says = s.own.1.unwrap_or(s.all.1).says_of_one();
     ui.add_space(2.0);
     ui.add(egui::Label::new(RichText::new(says).size(small).color(pal.dim)).wrap());
 }

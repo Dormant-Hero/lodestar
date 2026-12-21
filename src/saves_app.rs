@@ -390,6 +390,11 @@ impl AppState {
         info
     }
 
+    /// The backup folder was listed, or the library changed: which backups are found by name.
+    pub(crate) fn name_backups(&mut self) {
+        self.saves.orphans = self.orphan_names();
+    }
+
     /// The newest backup of each name whose backups no game of the library owns by store and id
     /// (`SavesState::orphans`), by `name_key`.
     fn orphan_names(&self) -> std::collections::HashMap<String, i64> {
@@ -923,7 +928,7 @@ impl AppState {
             }
             Done::Totals(t) => {
                 self.saves.totals = Some(t);
-                self.saves.orphans = self.orphan_names();
+                self.name_backups();
             }
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey(v) => self.saves.left_out = Some(v),

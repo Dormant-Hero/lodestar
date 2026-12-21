@@ -97,10 +97,15 @@ pub fn when_in_text(ts: i64) -> String {
     format!("{} {d} {} {y} at {h:02}:{mi:02}", DAYS[wd as usize], MONTHS[(mo - 1) as usize])
 }
 
-/// "17 Dec".
+/// "17 Dec", with the year when it isn't this one: "17 Dec 2024".
 pub fn day_label(ts: i64) -> String {
-    let (_, mo, d, ..) = local(ts);
-    format!("{d} {}", MONTHS[(mo - 1) as usize])
+    day_label_in(ts, local(crate::model::now_unix()).0)
+}
+
+fn day_label_in(ts: i64, this_year: i64) -> String {
+    let (y, mo, d, ..) = local(ts);
+    let year = if y == this_year { String::new() } else { format!(" {y}") };
+    format!("{d} {}{year}", MONTHS[(mo - 1) as usize])
 }
 
 /// A name for files: no `/`, no control characters, no leading dot, not too long.
@@ -600,6 +605,8 @@ mod tests {
             assert_eq!(ago_label(now - s, now), want);
         }
         assert_eq!(ago_label(now + 50, now), "just now", "a clock set back");
+        let y = local(now).0;
+        assert_eq!(day_label_in(now, y + 1), format!("{} {y}", day_label_in(now, y)));
     }
 
     /// With the clock set back, a backup just made has an earlier time than the ones before it:
