@@ -602,34 +602,70 @@ fn game_panel(
     }
     group_title(ui, "BACKUPS", pal);
     ui.add_space(4.0);
+    // The newest shows what it holds at first.
+    let open = |i: usize, b: &Backup| page.open.contains(&b.path) || (i == 0 && !page.closed.contains(&b.path));
     for (i, b) in e.backups.iter().enumerate() {
-        let shown = page.open.contains(&b.path) || (i == 0 && !page.closed.contains(&b.path));
-        if shown {
+        if open(i, b) {
             st.backup_contents(&b.path);
         }
+    }
+    match backup_list(ui, &st.saves.contents, &st.paths.home, &e.backups, open, e.id.is_some(), blocked || busy, pal) {
+        Some(BackupClick::Contents(p, show)) => *click = Some(Click::Contents(p, show)),
+        Some(BackupClick::Restore(backup)) => {
+            if let Some(id) = e.id {
+                *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup }));
+            }
+        }
+        None => {}
+    }
+}
+
+/// A click on one of a game's backups.
+pub(super) enum BackupClick {
+    /// Show (true) or hide what it holds.
+    Contents(PathBuf, bool),
+    /// Restore… (asked about first, by the caller).
+    Restore(Backup),
+}
+
+/// A game's backups, newest first, one card each: when, how it was made, its files and size,
+/// "What it holds" (the folders and files, when `open` says so: ask for them first with
+/// `AppState::backup_contents`; `read`: what was read, `home` to shorten folders) and, with
+/// `restore`, Restore… (`blocked`: shown disabled). The Save backups page, a game's Saves section
+/// and Settings draw it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn backup_list(
+    ui: &mut Ui,
+    read: &Read,
+    home: &std::path::Path,
+    backups: &[Backup],
+    open: impl Fn(usize, &Backup) -> bool,
+    restore: bool,
+    blocked: bool,
+    pal: &Pal,
+) -> Option<BackupClick> {
+    let mut click = None;
+    for (i, b) in backups.iter().enumerate() {
+        let shown = open(i, b);
         card(ui, pal, |ui| {
-            backup_row(ui, st, e, b, shown, blocked || busy, pal, click);
+            if let Some(c) = backup_row(ui, b, shown, restore, blocked, pal) {
+                click = Some(c);
+            }
             if shown {
                 row_separator(ui, pal);
-                contents(ui, st, &b.path, pal);
+                contents(ui, read, home, &b.path, pal);
             }
         });
         ui.add_space(6.0);
     }
+    click
 }
 
-#[allow(clippy::too_many_arguments)]
-fn backup_row(
-    ui: &mut Ui,
-    st: &AppState,
-    e: &BackedUp,
-    b: &Backup,
-    shown: bool,
-    blocked: bool,
-    pal: &Pal,
-    click: &mut Option<Click>,
-) {
-    let _ = st;
+/// What backups hold, as read so far (`SavesState::contents`: an empty error while reading).
+pub(super) type Read = std::collections::HashMap<PathBuf, Result<Holds, String>>;
+
+fn backup_row(ui: &mut Ui, b: &Backup, shown: bool, restore: bool, blocked: bool, pal: &Pal) -> Option<BackupClick> {
+    let mut click = None;
     egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -643,27 +679,34 @@ fn backup_row(
                 ui.label(RichText::new(sub).size(12.0).color(pal.dim));
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(id) = e.id.filter(|_| !b.newer)
-                    && ui.add_enabled(!blocked, egui::Button::new("Restore…")).clicked()
+                if restore
+                    && !b.newer
+                    && ui
+                        .add_enabled(!blocked, egui::Button::new("Restore…"))
+                        .on_disabled_hover_text(
+                            "Saves are never restored while a game runs, or during another backup or restore",
+                        )
+                        .clicked()
                 {
-                    *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: b.clone() }));
+                    click = Some(BackupClick::Restore(b.clone()));
                 }
                 let label = if shown { "Hide what it holds" } else { "What it holds" };
                 if ui.button(label).clicked() {
-                    *click = Some(Click::Contents(b.path.clone(), !shown));
+                    click = Some(BackupClick::Contents(b.path.clone(), !shown));
                 }
             });
         });
     });
+    click
 }
 
 /// What a backup holds: each save folder with its folders and files (names and sizes only).
-fn contents(ui: &mut Ui, st: &AppState, backup: &std::path::Path, pal: &Pal) {
+fn contents(ui: &mut Ui, read: &Read, home: &std::path::Path, backup: &std::path::Path, pal: &Pal) {
     egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 6, bottom: 10 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 3.0;
-        match st.saves.contents.get(backup) {
-            Some(Ok(h)) => holds(ui, st, h, pal),
+        match read.get(backup) {
+            Some(Ok(h)) => holds(ui, home, h, pal),
             // Asked and not answered yet: an empty reason.
             Some(Err(why)) if !why.is_empty() => {
                 let text = format!("Its list of files couldn't be read: {why}");
@@ -679,14 +722,14 @@ fn contents(ui: &mut Ui, st: &AppState, backup: &std::path::Path, pal: &Pal) {
     });
 }
 
-fn holds(ui: &mut Ui, st: &AppState, h: &Holds, pal: &Pal) {
+fn holds(ui: &mut Ui, home: &std::path::Path, h: &Holds, pal: &Pal) {
     let text = |t: String, c: Color32| RichText::new(t).size(12.5).color(c);
     for (i, f) in h.folders.iter().enumerate() {
         if i > 0 {
             ui.add_space(6.0);
         }
         ui.horizontal_wrapped(|ui| {
-            ui.label(text(format!("🗀\u{a0}{}", short_path(&f.path, &st.paths.home)), pal.text).strong());
+            ui.label(text(format!("🗀\u{a0}{}", short_path(&f.path, home)), pal.text).strong());
             ui.label(text(format!("{} · {}", files_label(f.files), size_label(f.bytes)), pal.dim));
         });
         for e in &f.entries {
