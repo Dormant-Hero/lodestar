@@ -2,7 +2,7 @@
 //! what Lodestar could do with the app menu's icon (app_icon_app.rs).
 
 use super::*;
-use crate::app_icon_app::{CUSTOM, Choice, MenuIcon, TEST_HOME_NOTE};
+use crate::app_icon_app::{CUSTOM, Choice, MenuIcon, TEST_HOME_NOTE, shown_where};
 use crate::icon::custom;
 use crate::ui::desktop::add::{Pick, PickKind, background};
 use crossbeam_channel::{Receiver, TryRecvError};
@@ -81,11 +81,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, pal: &P
     if let Some(p) = &page.problem {
         ui.label(RichText::new(p).size(12.0).color(pal.danger));
     }
-    hint_text(
-        ui,
-        "Lodestar's window, taskbar button and tray icon. Your picture is copied into Lodestar's data folder.",
-        pal,
-    );
+    hint_text(ui, &format!("{} Your picture is copied into Lodestar's data folder.", shown_where()), pal);
     menu_line(ui, st, page, &chosen, pal);
 }
 
@@ -182,16 +178,12 @@ fn menu_line(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, chosen: &Choic
             Some("Use it there too"),
         ),
         MenuIcon::Earlier => ("Your app menu still shows an earlier icon.".to_string(), Some("Use it there too")),
-        MenuIcon::Missing => {
-            let taskbar = if crate::app::is_wayland(|k| std::env::var_os(k)) {
-                " Your taskbar shows the app menu's icon too."
-            } else {
-                ""
-            };
-            let text = "The icon in your app menu stays as it is: Lodestar didn't put one there. An AppImage tool \
-                        that added Lodestar to the menu keeps its own copy.";
-            (format!("{text}{taskbar}"), Some("Save the icon as a picture"))
-        }
+        MenuIcon::Missing => (
+            "Lodestar found no icon of its own in your app menu, so that one stays as it is. An AppImage tool that \
+             added Lodestar to the menu keeps its own copy."
+                .to_string(),
+            Some("Save the icon as a picture"),
+        ),
         MenuIcon::Foreign => (
             "The Lodestar icon in your app menu wasn't put there by Lodestar, so Lodestar leaves it as it is."
                 .to_string(),

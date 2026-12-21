@@ -32,10 +32,10 @@
   controller on a starry blue sky, each drawn again by hand for small sizes so they stay sharp in the taskbar
   and the tray.
 - **Or use a picture of your own**: pick a PNG or SVG image and Lodestar keeps a square copy of it.
-- The window and the tray icon change at once. If Lodestar was installed with install.sh, its icon in your app
-  menu changes too; the taskbar may show it once Lodestar starts again. An icon that something else put in your
-  app menu, such as an AppImage tool, stays as it is: Settings says so and can save the icon as a picture for
-  your menu editor.
+- The tray icon changes at once. If Lodestar was installed with install.sh, its icon in your app menu changes
+  too. On Wayland the window and the taskbar show the app menu's icon, some desktops only once Lodestar starts
+  again; on X11 they change at once. An icon that something else put in your app menu, such as an AppImage tool,
+  stays as it is: Settings says so and can save the icon as a picture for your menu editor.
 - Controller mode: Settings → Visuals → App icon switches between the icons, and the picture you chose in
   desktop mode.
 

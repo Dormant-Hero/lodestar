@@ -812,16 +812,16 @@ pub(crate) fn app_icon_help(st: &AppState) -> String {
     let menu = match st.menu_icon() {
         MenuIcon::Shows(id) if id == st.app_icon_choice().id => " Your app menu shows it too.",
         MenuIcon::Missing => {
-            " The icon in your app menu stays as it is: Lodestar didn't put one there. An AppImage tool keeps \
-             its own copy."
+            " Lodestar found no icon of its own in your app menu, so that one stays as it is. An AppImage tool \
+             keeps its own copy."
         }
         MenuIcon::Foreign => " The icon in your app menu wasn't put there by Lodestar, so it stays as it is.",
         MenuIcon::Failed(_) => " Lodestar couldn't change the app menu's icon.",
         MenuIcon::Checking | MenuIcon::Shows(_) | MenuIcon::Earlier => "",
     };
     format!(
-        "Lodestar's window, taskbar button and tray icon.{menu} To use a picture of your own, choose it in desktop \
-         mode: Settings → Appearance → App icon."
+        "{}{menu} To use a picture of your own, choose it in desktop mode: Settings → Appearance → App icon.",
+        crate::app_icon_app::shown_where()
     )
 }
 
