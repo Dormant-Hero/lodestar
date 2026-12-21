@@ -39,18 +39,31 @@ fn write_value(v: &VarValue, out: &mut String) {
 /// `set:var.<name>=<value>`: the value read as the variable's kind (a value that isn't one
 /// changes nothing); a variable the view doesn't declare takes whatever kind the value reads as.
 pub(crate) fn set(vars: &mut Vars, name: &str, value: &str) {
-    let value = value.trim();
     let new = match vars.get(name) {
-        Some(VarValue::Bool(_)) => value.parse().ok().map(VarValue::Bool),
-        Some(VarValue::Integer(_)) => value.parse().ok().map(VarValue::Integer),
-        Some(VarValue::Float(_)) => value.parse().ok().filter(|x: &f64| x.is_finite()).map(VarValue::Float),
-        Some(VarValue::Text(_)) => Some(VarValue::Text(value.to_string())),
-        Some(VarValue::Other(_)) => None,
-        None => Some(read(value)),
+        Some(was) => read_as(was, value),
+        None => Some(read(value.trim())),
     };
     if let Some(v) = new {
         vars.insert(name.to_string(), v);
     }
+}
+
+/// `value` as a value of the kind `was` is: true or false (false reads empty, so an empty one
+/// is false), a number or a text. None when it isn't one.
+pub(crate) fn read_as(was: &VarValue, value: &str) -> Option<VarValue> {
+    let value = value.trim();
+    match was {
+        VarValue::Bool(_) if value.is_empty() => Some(VarValue::Bool(false)),
+        VarValue::Bool(_) => value.parse().ok().map(VarValue::Bool),
+        VarValue::Integer(_) | VarValue::Float(_) => number(value),
+        VarValue::Text(_) => Some(VarValue::Text(value.to_string())),
+        VarValue::Other(_) => None,
+    }
+}
+
+fn number(value: &str) -> Option<VarValue> {
+    let whole = value.parse().ok().map(VarValue::Integer);
+    whole.or_else(|| value.parse().ok().filter(|x: &f64| x.is_finite()).map(VarValue::Float))
 }
 
 /// `toggle:var.<name>`: true becomes false and anything else true.
@@ -60,15 +73,8 @@ pub(crate) fn toggle(vars: &mut Vars, name: &str) {
 }
 
 fn read(value: &str) -> VarValue {
-    if let Ok(b) = value.parse() {
-        VarValue::Bool(b)
-    } else if let Ok(i) = value.parse() {
-        VarValue::Integer(i)
-    } else if let Some(x) = value.parse().ok().filter(|x: &f64| x.is_finite()) {
-        VarValue::Float(x)
-    } else {
-        VarValue::Text(value.to_string())
-    }
+    let bool = value.parse().ok().map(VarValue::Bool);
+    bool.or_else(|| number(value)).unwrap_or_else(|| VarValue::Text(value.to_string()))
 }
 
 impl<'a> Binder<'a> {

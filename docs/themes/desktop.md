@@ -149,6 +149,8 @@ states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }]
 ```
 
 A variable holds `true` or `false`, a number or a text; `{var.<name>}` reads it, `set:` and `toggle:` change it.
+It keeps its kind: `set:` with a value of another kind changes nothing, and an empty value sets a true or false
+variable to false. In a list of actions each reads the variables as the ones before it left them.
 A box with `visible_if = "{var.tab} == 1"` is the first tab's page: while another tab is shown it takes no room
 and nothing in it can be clicked. Variables keep their values from game to game and start again when another
 theme is shown. A name uses letters, digits, `_` and `-`, and a part has at most 64 variables.

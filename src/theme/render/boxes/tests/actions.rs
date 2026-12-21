@@ -199,6 +199,21 @@ fn a_list_of_actions_reads_the_variables_the_ones_before_it_set() {
     assert_eq!(h.r.vars[&DeskPart::Page]["last"], VarValue::Integer(2));
 }
 
+#[test]
+fn a_variable_takes_any_number_and_copies_a_false_value() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ zoom = 1, on = true, name = \"a\", copy = 0.5 }}\n\
+         {PAGE}type = \"rect\"\naction = [\"set:var.zoom=1.5\", \"set:var.on={{ui.show_names}}\", \
+         \"set:var.name={{game.series}}\", \"set:var.copy={{var.zoom}}\", \"set:var.copy=wide\"]\n"
+    );
+    let mut h = Harness::new(&src);
+    h.ui.show_names = false;
+    h.click(SIZE, pos2(20.0, 20.0));
+    let vars = &h.r.vars[&DeskPart::Page];
+    assert_eq!((&vars["zoom"], &vars["copy"]), (&VarValue::Float(1.5), &VarValue::Float(1.5)));
+    assert_eq!((&vars["on"], &vars["name"]), (&VarValue::Bool(false), &VarValue::Text(String::new())));
+}
+
 fn key(h: &mut Harness, key: egui::Key) -> egui::FullOutput {
     let modifiers = egui::Modifiers::NONE;
     h.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
