@@ -125,6 +125,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let all = ui.data(|d| d.get_temp::<bool>(all_id(id))).unwrap_or(false);
     let can_restore = !s.blocked && !s.busy;
     ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.y = 8.0;
         match &s.status {
             SaveStatus::Emulated | SaveStatus::Streamed => {}
             SaveStatus::Off => {

@@ -53,7 +53,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         if c.enabled {
             row_separator(ui, pal);
             let when = c.when();
-            row(ui, pal, "When to back up", &[(when.says(), pal.dim)], |ui| {
+            choice_row(ui, pal, "When to back up", &when.says(), |ui| {
                 if let Some(w) = pick_combo(ui, "ls_saves_when", when, &When::CHOICES, When::label) {
                     c.set_when(w);
                     ch = true;
@@ -134,7 +134,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         });
         row_separator(ui, pal);
         let keep = st.config.save_backups.keep_rule();
-        row(ui, pal, "How long to keep backups", &[(keep.says(), pal.dim)], |ui| {
+        choice_row(ui, pal, "How long to keep backups", &keep.says(), |ui| {
             if let Some(k) = pick_combo(ui, "ls_saves_keep", keep, &Keep::CHOICES, Keep::label) {
                 st.config.save_backups.set_keep_rule(k);
                 ch = true;
@@ -381,6 +381,16 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         st.check_save_list();
     }
     ch
+}
+
+/// A [`row`] with a drop-down, and under both what the choice in use does, in full (a row's own
+/// sub-line is cut to the room beside the drop-down).
+fn choice_row(ui: &mut Ui, pal: &Pal, title: &str, says: &str, right: impl FnOnce(&mut Ui)) {
+    row(ui, pal, title, &[], right);
+    egui::Frame::new().inner_margin(egui::Margin { left: 14, right: 14, top: 0, bottom: 8 }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(RichText::new(says).size(11.5).color(pal.dim)).wrap());
+    });
 }
 
 /// A drop-down of `choices` (one set by hand that isn't among them is listed first). Returns the
