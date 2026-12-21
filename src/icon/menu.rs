@@ -200,16 +200,23 @@ pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
 
 /// Tell the desktop the icons changed, the standard way: the theme folder's time is moved on
 /// (icon caches older than it are no longer trusted), and GTK's cache of the folder is rebuilt
-/// when there is one.
+/// when there is one. On KDE its running programs are told too ([`super::kde`]).
 pub fn refresh(hicolor: &Path) {
     if let Ok(dir) = std::fs::File::open(hicolor)
         && let Err(e) = dir.set_modified(std::time::SystemTime::now())
     {
         log::debug!("menu icon: touching {}: {e}", hicolor.display());
     }
-    if cfg!(test) || !hicolor.join("icon-theme.cache").is_file() {
+    if cfg!(test) {
         return;
     }
+    if hicolor.join("icon-theme.cache").is_file() {
+        rebuild_gtk_cache(hicolor);
+    }
+    super::kde::icons_changed();
+}
+
+fn rebuild_gtk_cache(hicolor: &Path) {
     let mut cmd = std::process::Command::new("gtk-update-icon-cache");
     cmd.args(["-q", "-t"]).arg(hicolor).stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());

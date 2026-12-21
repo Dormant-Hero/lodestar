@@ -8,6 +8,7 @@
 
 pub mod child;
 pub mod custom;
+mod kde;
 pub mod menu;
 
 use parking_lot::RwLock;

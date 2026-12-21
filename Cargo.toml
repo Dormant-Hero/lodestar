@@ -49,13 +49,13 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Keys and passwords in the desktop's keyring (the Secret Service API over the session bus). The
 # tray's ksni already brings zbus in; "blocking-api" only adds its blocking wrappers.
 zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"] }
+# What zbus runs on: a time limit for telling KDE about a new icon (`icon::kde`).
+tokio = { version = "1", features = ["rt", "time"] }
 
 [dev-dependencies]
 # Writing small .7z archives for the OptiScaler unpacking tests.
 sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["compress"] }
 tempfile = "3.27.0"
-# The tray's D-Bus check (tray_tests.rs): a fake StatusNotifierWatcher on a private bus.
-tokio = { version = "1", features = ["rt", "time"] }
 
 [profile.release]
 opt-level = 3
