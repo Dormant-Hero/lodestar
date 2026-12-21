@@ -1,9 +1,11 @@
 //! The Check page's lines about what the desktop window can't use in a desktop part: actions,
 //! slots, states and the part's variables.
 
-use super::{Finding, Level, Listed, note_place, texts};
+use super::{Finding, Level, Listed, bindings, condition_said, note_place, plain_reason, texts};
 use crate::theme::model::notes::element_place;
+use crate::theme::model::states::{NOT_CHANGED_YET, NOT_OVERRIDABLE};
 use crate::theme::render::actions::{self, Act, Context, Problem};
+use crate::theme::render::bind::read_var_as;
 use crate::theme::render::expr::bindings_in;
 use crate::theme::*;
 
@@ -52,8 +54,18 @@ impl Walk<'_, '_> {
                 }
                 Ok(acts) => {
                     for act in acts {
-                        if let Act::Set(name, _) | Act::Toggle(name) = act {
-                            self.undeclared(at, &name);
+                        if let Act::Set(name, _) | Act::Toggle(name) = &act {
+                            self.undeclared(at, name);
+                        }
+                        // A value with bindings is known only when the element is clicked.
+                        if let Act::Set(name, value) = &act
+                            && !value.contains('{')
+                            && self.view.vars.get(name).is_some_and(|v| read_var_as(v, value).is_none())
+                        {
+                            let text = format!(
+                                "set:var.{name}={value} changes nothing: the part gives “{name}” another kind of value."
+                            );
+                            self.add(Level::Problem, at, text);
                         }
                     }
                 }
@@ -64,17 +76,37 @@ impl Walk<'_, '_> {
         {
             self.add(Level::Problem, at, format!("Lodestar has no control called “{slot}” to draw in a slot."));
         }
-        for (i, s) in c.states.iter().flat_map(|s| s.iter()).enumerate() {
-            if s.when.is_none() {
-                self.add(Level::Warning, at, format!("State {} has no condition (when), so it never applies.", i + 1));
-            }
-            for k in s.fixed_keys() {
-                self.add(Level::Warning, at, format!("A state can't change “{k}”; it stays as the element has it."));
+        if matches!(e, Element::Slot { .. }) {
+            for (key, set) in [("action", c.action.is_some()), ("tooltip", c.tooltip.is_some())] {
+                if set {
+                    self.add(
+                        Level::Warning,
+                        at,
+                        format!("“{key}” does nothing on a slot: Lodestar's control has its own."),
+                    );
+                }
             }
         }
+        for (key, cond, never) in [
+            ("visible_if", c.visible_if.as_deref(), "shows"),
+            ("hidden_if", c.hidden_if.as_deref(), "hides"),
+            ("active_if", c.active_if.as_deref(), "counts as active"),
+        ] {
+            for said in condition_said(cond, never, None) {
+                self.add(Level::Warning, at, format!("{key}: {said}"));
+            }
+            if cond.is_some_and(|c| c.contains("{self.")) {
+                let text = "{self.…} is always empty here; set “visible” in a state instead.";
+                self.add(Level::Warning, at, format!("{key}: {text}"));
+            }
+        }
+        let own = e.without_children();
+        let states: Vec<Element> =
+            c.states.iter().flatten().enumerate().map(|(i, s)| self.state(at, &own, i + 1, s)).collect();
         let mut read: Vec<&str> = texts(e);
+        read.extend(states.iter().flat_map(texts));
         read.extend(c.active_if.as_deref());
-        read.extend(c.states.iter().flat_map(|s| s.iter()).filter_map(|s| s.when.as_deref()));
+        read.extend(c.states.iter().flatten().filter_map(|s| s.when.as_deref()));
         if let Some(Tooltip::Text(tip)) = c.tooltip.as_deref() {
             read.push(tip);
         }
@@ -83,13 +115,58 @@ impl Walk<'_, '_> {
             Some(model::Action::Many(list)) => read.extend(list.iter().map(String::as_str)),
             None => {}
         }
-        let keys = read.into_iter().flat_map(bindings_in).map(|b| b.split('|').next().unwrap_or(b).trim());
-        let mut named: Vec<&str> = keys.filter_map(|k| k.strip_prefix("var.")).collect();
-        named.sort_unstable();
-        named.dedup();
-        for name in named {
-            self.undeclared(at, name);
+        let mut keys: Vec<&str> =
+            read.into_iter().flat_map(bindings_in).map(|b| b.split('|').next().unwrap_or(b).trim()).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        for key in keys {
+            match key.strip_prefix("var.") {
+                Some(name) => self.undeclared(at, name),
+                None => {
+                    for k in bindings::unknown_in(&format!("{{{key}}}")) {
+                        self.add(Level::Warning, at, format!("{{{k}}} is a value Lodestar doesn't know. A typo?"));
+                    }
+                }
+            }
         }
+    }
+
+    /// The lines about state `n` of `own` (an element without its children); the element as it
+    /// is with what the state sets.
+    fn state(&mut self, at: &str, own: &Element, n: usize, s: &State) -> Element {
+        if s.when.is_none() {
+            self.add(Level::Warning, at, format!("State {n} has no condition (when), so it never applies."));
+        }
+        for said in condition_said(s.when.as_deref(), "applies", None) {
+            self.add(Level::Warning, at, format!("State {n}: {said}"));
+        }
+        for k in s.fixed_keys() {
+            self.add(Level::Warning, at, format!("A state can't change “{k}”; it stays as the element has it."));
+        }
+        for k in s.extra.keys() {
+            self.add(Level::Warning, at, format!("State {n}: “{k}” is outside set, so it changes nothing."));
+        }
+        let mut set = s.set.clone();
+        set.retain(|k, _| !NOT_OVERRIDABLE.contains(&k));
+        for k in set.keys().filter(|k| NOT_CHANGED_YET.contains(&k.as_str())) {
+            self.add(Level::Note, at, format!("A state doesn't change “{k}” yet; it stays as the element has it."));
+        }
+        let with = own.to_table().map(|mut t| {
+            model::merge_table(&mut t, &set);
+            Element::from_table(t)
+        });
+        let Ok(with) = with else { return own.clone() };
+        let unread = |e: &Element| -> Vec<(String, String)> {
+            e.unread_values().map(|(k, u)| (k.to_string(), plain_reason(&u.reason))).collect()
+        };
+        let already = unread(own);
+        for (k, reason) in unread(&with).into_iter().filter(|u| !already.contains(u)) {
+            self.add(Level::Warning, at, format!("State {n}: “{k}” can't be read ({reason}), so it changes nothing."));
+        }
+        for k in with.common().extra.keys().filter(|k| set.contains_key(*k)) {
+            self.add(Level::Warning, at, format!("State {n}: this element has no “{k}”, so it changes nothing."));
+        }
+        with
     }
 
     /// A line for a variable the part doesn't list under `vars`: it still works, starting empty.

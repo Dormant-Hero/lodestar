@@ -126,6 +126,81 @@ fn a_state_that_sets_a_key_it_cant_change_or_has_no_condition_is_named() {
     assert_eq!(found, want);
 }
 
+/// The lines about one element, a rect or what `kind` says, with `keys`.
+fn about(kind: &str, keys: &str) -> Vec<(Level, String)> {
+    let mut found =
+        lines("on = false, tab = 0", &format!("elements = [{{ type = \"{kind}\", id = \"b\", {keys} }}]\n"));
+    found.sort();
+    found
+}
+
+#[test]
+fn what_a_state_sets_that_changes_nothing_is_named() {
+    let set = |set: &str| about("rect", &format!("states = [{{ when = \"{{self.hovered}}\", {set} }}]"));
+    assert_eq!(set("set = { color = \"#ffffff\", opacity = 0.5 }"), vec![]);
+    let nothing = |text: &str| line(Level::Warning, &format!("State 1: {text}, so it changes nothing."));
+    assert_eq!(set("set = { colour = \"#ffffff\" }"), nothing("this element has no “colour”"));
+    assert_eq!(set("set = {}, color = \"#ffffff\""), nothing("“color” is outside set"));
+    let unread = set("set = { color = 5 }");
+    assert_eq!(unread.len(), 1, "{unread:?}");
+    assert!(unread[0].1.contains("State 1: “color” can't be read ("), "{unread:?}");
+    let yet = about("box", "states = [{ when = \"{self.hovered}\", set = { gap = 5 } }]");
+    assert_eq!(yet, line(Level::Note, "A state doesn't change “gap” yet; it stays as the element has it."));
+}
+
+#[test]
+fn a_condition_that_never_holds_is_named_wherever_it_is() {
+    for (keys, starts) in [
+        ("visible_if = \"({var.on}\"", "visible_if: Lodestar can't read this condition, so it never shows: "),
+        ("hidden_if = \"({var.on}\"", "hidden_if: Lodestar can't read this condition, so it never hides: "),
+        ("active_if = \"({var.on}\"", "active_if: Lodestar can't read this condition, so it never counts as active: "),
+        ("states = [{ when = \"({var.on}\" }]", "State 1: Lodestar can't read this condition, so it never applies: "),
+    ] {
+        let found = about("rect", keys);
+        assert_eq!(found.len(), 1, "{keys} {found:?}");
+        assert!(found[0].1.starts_with(&format!("[desktop.views.page] b: {starts}")), "{found:?}");
+    }
+    assert_eq!(
+        about("rect", "visible_if = \"{self.hovered}\""),
+        line(Level::Warning, "visible_if: {self.…} is always empty here; set “visible” in a state instead.")
+    );
+}
+
+#[test]
+fn a_value_lodestar_doesnt_know_is_named_in_states_too() {
+    let typo = |k: &str| line(Level::Warning, &format!("{{{k}}} is a value Lodestar doesn't know. A typo?"));
+    assert_eq!(about("text", "text = \"{game.nmae}\""), typo("game.nmae"));
+    assert_eq!(about("rect", "states = [{ when = \"{self.hoverd}\", set = { opacity = 1 } }]"), typo("self.hoverd"));
+    assert_eq!(
+        about("text", "text = \"\", states = [{ when = \"{var.on}\", set = { text = \"{game.nmae}\" } }]"),
+        typo("game.nmae")
+    );
+    assert_eq!(
+        about("text", "text = \"\", states = [{ when = \"{var.on}\", set = { text = \"{var.nope}\" } }]"),
+        line(Level::Warning, "“nope” isn't one of the part's variables (vars), so it starts empty.")
+    );
+}
+
+#[test]
+fn a_slot_with_an_action_or_a_tip_is_a_warning() {
+    let mut want = vec![];
+    for key in ["action", "tooltip"] {
+        want.extend(line(Level::Warning, &format!("“{key}” does nothing on a slot: Lodestar's control has its own.")));
+    }
+    assert_eq!(about("slot", "slot = \"play\", action = \"play\", tooltip = \"Play\""), want);
+}
+
+#[test]
+fn a_fixed_value_of_another_kind_than_the_variables_is_a_problem() {
+    assert_eq!(
+        one("\"set:var.more=yes\""),
+        line(Level::Problem, "set:var.more=yes changes nothing: the part gives “more” another kind of value.")
+    );
+    for fits in ["set:var.more=true", "set:var.more=", "set:var.tab=1.5", "set:var.tab={game.players}"] {
+        assert_eq!(one(&format!("\"{fits}\"")), vec![], "{fits}");
+    }
+}
+
 #[test]
 fn a_variable_the_part_doesnt_list_is_a_warning_and_still_works() {
     let found = lines(

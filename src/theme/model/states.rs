@@ -21,6 +21,11 @@ pub const NOT_OVERRIDABLE: &[&str] = &[
     "active_if",
 ];
 
+/// The keys a state doesn't change yet: a box's own arrangement, the paint order and the tip.
+/// The element keeps its own.
+pub const NOT_CHANGED_YET: &[&str] =
+    &["layout", "direction", "gap", "row_sizes", "column_sizes", "order", "clip", "modal", "z", "tooltip"];
+
 /// One state: while `when` holds, the keys of `set` are laid over the element.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct State {

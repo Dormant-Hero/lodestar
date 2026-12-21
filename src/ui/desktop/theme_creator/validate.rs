@@ -601,48 +601,47 @@ pub fn check_doc(doc: &super::doc::Doc) -> Vec<Finding> {
 /// problem, the key it is at and what to say about it. On the Check page it follows `who`, the
 /// element and its screen; with no `who` it is said under the setting itself.
 pub(super) fn condition_lines(c: &Common, who: Option<&str>) -> Vec<(&'static str, String)> {
-    use crate::theme::render::expr::{ConditionCheck, condition_problems};
-    let in_ = if who.is_some() { "in" } else { "In" };
     let mut out = vec![];
     for (key, cond, never) in [("visible_if", &c.visible_if, "shows"), ("hidden_if", &c.hidden_if, "hides")] {
-        for check in cond.as_deref().map(condition_problems).unwrap_or_default() {
-            let said = match check {
-                ConditionCheck::Unreadable(why) => {
-                    out.push((
-                        key,
-                        match who {
-                            Some(who) => {
-                                format!("{who} has a condition Lodestar can't read, so it never {never}: {why}.")
-                            }
-                            None => format!("Lodestar can't read this condition, so it never {never}: {why}."),
-                        },
-                    ));
-                    continue;
-                }
-                ConditionCheck::TextBang { term, fix, marks } => format!(
-                    "{in_} “{term}”, {} read as text, not as “not”. {}, write “{fix}”.",
-                    if marks > 1 { "the “!” marks are" } else { "the “!” is" },
-                    if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn the test around" }
-                ),
-                ConditionCheck::BangList { term, word, fix, marks } => format!(
-                    "{in_} “{term}”, “{word}” is read as plain text because of {} in front, so the test never holds. {}, write “{fix}”.",
-                    if marks > 1 { "the “!” marks" } else { "the “!”" },
-                    if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
-                ),
-                ConditionCheck::NeverHolds { term, fix, marks } => format!(
-                    "{in_} “{term}”, {} read as “not”, and what follows it as plain text, so the test never holds. {}, write “{fix}”.",
-                    if marks > 1 { "only the first “!” is" } else { "the “!” is" },
-                    if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
-                ),
-            };
-            let line = match who {
-                Some(who) => format!("{who}: {said}"),
-                None => said,
-            };
-            out.push((key, line));
-        }
+        out.extend(condition_said(cond.as_deref(), never, who).into_iter().map(|line| (key, line)));
     }
     out
+}
+
+/// What is wrong with one condition; one that can't be read `never` does what it is for.
+fn condition_said(cond: Option<&str>, never: &str, who: Option<&str>) -> Vec<String> {
+    use crate::theme::render::expr::{ConditionCheck, condition_problems};
+    let in_ = if who.is_some() { "in" } else { "In" };
+    let said = |check| {
+        let said = match check {
+            ConditionCheck::Unreadable(why) => {
+                return match who {
+                    Some(who) => format!("{who} has a condition Lodestar can't read, so it never {never}: {why}."),
+                    None => format!("Lodestar can't read this condition, so it never {never}: {why}."),
+                };
+            }
+            ConditionCheck::TextBang { term, fix, marks } => format!(
+                "{in_} “{term}”, {} read as text, not as “not”. {}, write “{fix}”.",
+                if marks > 1 { "the “!” marks are" } else { "the “!” is" },
+                if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn the test around" }
+            ),
+            ConditionCheck::BangList { term, word, fix, marks } => format!(
+                "{in_} “{term}”, “{word}” is read as plain text because of {} in front, so the test never holds. {}, write “{fix}”.",
+                if marks > 1 { "the “!” marks" } else { "the “!”" },
+                if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
+            ),
+            ConditionCheck::NeverHolds { term, fix, marks } => format!(
+                "{in_} “{term}”, {} read as “not”, and what follows it as plain text, so the test never holds. {}, write “{fix}”.",
+                if marks > 1 { "only the first “!” is" } else { "the “!” is" },
+                if marks % 2 == 0 { "As the “!” marks cancel out" } else { "To turn it around" }
+            ),
+        };
+        match who {
+            Some(who) => format!("{who}: {said}"),
+            None => said,
+        }
+    };
+    cond.map(condition_problems).unwrap_or_default().into_iter().map(said).collect()
 }
 
 /// The lines of the page that come from notes and from the values and conditions of elements

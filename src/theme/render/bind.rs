@@ -19,7 +19,7 @@ pub(crate) use each::EachItem;
 pub(crate) use element::SelfState;
 pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
-pub(crate) use var::{Vars, set as set_var, toggle as toggle_var};
+pub(crate) use var::{Vars, read_as as read_var_as, set as set_var, toggle as toggle_var};
 
 use super::expr;
 use crate::library::Collection;

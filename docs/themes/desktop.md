@@ -103,6 +103,8 @@ version runs, or a `link:` that breaks these rules leaves the element unclickabl
 
 `tooltip = "…"` shows its text while the pointer rests on the element, its values in braces filled in.
 
+A `slot` takes neither: Lodestar's control has its own action and tip.
+
 ## States
 
 `states` changes how an element looks while a condition holds:
@@ -125,7 +127,9 @@ own, later states over earlier ones. A state without `when` never applies. An el
 
 A hover or press look never takes a click: whatever is under the element still gets it. A state can't change
 `type`, `id`, `children`, `item_elements`, `repeat`, `rows`, `action`, `visible_if`, `hidden_if`,
-`transitions`, `states` or `active_if`; the Check page names a state that tries. A state that changes where an
+`transitions`, `states` or `active_if`, nor yet a box's own arrangement (`layout`, `direction`, `gap`,
+`row_sizes`, `column_sizes`, `order`, `clip`, `modal`), `z` or `tooltip`; the Check page names a state that
+tries, and one that sets a key the element hasn't got. A state that changes where an
 element goes or how big it is (`pos`, `size`, `width`, `height`, `min`, `max`, `margin`, `padding`, `dock`,
 `cell`, `halign`, `valign`, `visible`) lays the part out again while it holds. Elements are clicked where they are
 drawn, except that the pointer finds everything where it is without the states that read `{self.hovered}` or
