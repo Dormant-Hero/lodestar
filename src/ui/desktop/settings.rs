@@ -237,7 +237,7 @@ impl DesktopUi {
         if changed {
             self.mark_config_dirty();
         }
-        if d.open_addons.is_some() || std::mem::take(&mut d.saves.show) {
+        if d.open_addons.is_some() || std::mem::take(&mut d.saves.show) || d.saves.restore.is_some() {
             d.open_backups = d.open_addons.is_none();
             keep = false;
         }

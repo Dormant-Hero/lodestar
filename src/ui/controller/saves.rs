@@ -227,6 +227,20 @@ impl ControllerUi {
              backups.",
         );
         v.push(Item::info("Backups", text));
+        // Every game's backups: the newest ten here, all on the Save backups page.
+        let games = st.backed_up_games();
+        if !games.is_empty() {
+            v.push(Item::heading("Your backups"));
+            for g in games.iter().take(10) {
+                let n =
+                    if g.backups.len() == 1 { "1 backup".to_string() } else { format!("{} backups", g.backups.len()) };
+                let value = format!("{} · {n} · {}", store::day_label(g.newest), size_label(g.bytes));
+                v.push(Item::value(&g.name, value, Act::BackupsGame(g.key.clone())));
+            }
+            if games.len() > 10 {
+                v.push(Item::action(format!("Show all {}", games.len()), Act::BackupsPageMenu));
+            }
+        }
         Self::cloud_source_items(st, v);
     }
 

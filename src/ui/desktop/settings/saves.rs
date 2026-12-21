@@ -1,7 +1,8 @@
 //! Settings → Save backups: the switch (off until the player turns it on), backing up after
 //! playing, the backup folder, how much space they may use, what they use and "Back up all games
-//! now"; games with cloud saves, keep-N, the limit per game, the save-location list and its credit
-//! under Advanced.
+//! now"; every game's backups (the newest ten, then "Show all"), each with what it holds and
+//! Restore…; games with cloud saves, keep-N, the limit per game, the save-location list and its
+//! credit under Advanced.
 
 use super::*;
 use crate::saves::{short_path, size_label};
@@ -25,7 +26,17 @@ pub(crate) struct SavesPage {
     pub(crate) open_advanced: bool,
     /// "Show backups" was clicked: Settings closes and the Save backups page opens.
     pub(crate) show: bool,
+    /// The list of backups: its search, "Show all", the games and backups open in it.
+    search: String,
+    all: bool,
+    open_games: std::collections::HashSet<String>,
+    open_backups: std::collections::HashSet<std::path::PathBuf>,
+    /// Restore… or Restore latest was clicked: Settings closes and the game's Save backups asks.
+    pub(crate) restore: Option<(crate::model::GameId, Option<std::path::PathBuf>)>,
 }
+
+/// Games listed before "Show all".
+const LISTED: usize = 10;
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     let p = &mut d.saves;
@@ -76,6 +87,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch |= poll_pick(st, p);
     ui.add_space(14.0);
     ch |= folder_and_totals(ui, st, p, pal);
+    backups_list(ui, st, p, pal);
     ui.add_space(10.0);
     let mut fold = egui::CollapsingHeader::new(RichText::new("Advanced").strong().color(pal.text))
         .id_salt("ls_saves_advanced")
@@ -164,6 +176,109 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         p.pick = Some(Pick::start(ui.ctx(), PickKind::Folder, "Choose where save backups go", Some(folder)));
     }
     ch
+}
+
+/// Every game's backups, newest first, with search: the newest ten, then "Show all". A game opens
+/// to its backups (what each holds, Restore…), and has Restore latest. The Save backups page's list.
+fn backups_list(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pal) {
+    use crate::saves::store::day_label;
+    use crate::ui::desktop::backups::{BackupClick, backup_list};
+    let games = st.backed_up_games();
+    if games.is_empty() {
+        return;
+    }
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Your backups").strong().color(pal.text));
+        ui.add_space(8.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut p.search)
+                .hint_text("Search")
+                .desired_width(200.0)
+                .id_salt("ls_saves_settings_search"),
+        );
+    });
+    ui.add_space(4.0);
+    let q = p.search.trim().to_lowercase();
+    let shown: Vec<&crate::saves_app::BackedUp> =
+        games.iter().filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q)).collect();
+    if shown.is_empty() {
+        card(ui, pal, |ui| empty_row(ui, "No game with backups matches.", false, pal));
+        return;
+    }
+    let busy = st.saves.progress.is_some()
+        || st.saves.restoring.is_some()
+        || st.saves.batch.as_ref().is_some_and(|b| !b.queue.is_empty());
+    let blocked = busy || !st.launcher.active_games().is_empty();
+    let limit = if p.all || !q.is_empty() { usize::MAX } else { LISTED };
+    for e in shown.iter().take(limit) {
+        let open = p.open_games.contains(&e.key);
+        for b in e.backups.iter().filter(|b| open && p.open_backups.contains(&b.path)) {
+            st.backup_contents(&b.path);
+        }
+        let mut sub = format!(
+            "{} · {} · {}",
+            day_label(e.newest),
+            plural(e.backups.len(), "backup", "backups"),
+            size_label(e.bytes)
+        );
+        if e.id.is_none() {
+            sub.push_str(" · not in your library");
+        }
+        let (mut toggle, mut latest) = (false, false);
+        card(ui, pal, |ui| {
+            row(ui, pal, &e.name, &[(sub, pal.dim)], |ui| {
+                toggle = ui.button(if open { "Hide" } else { "Backups" }).clicked();
+                if e.id.is_some() && e.latest().is_some() {
+                    latest = ui
+                        .add_enabled(!blocked, egui::Button::new("Restore latest"))
+                        .on_hover_text("Restore its newest backup (asks first)")
+                        .on_disabled_hover_text("Not while a game runs, or another backup or restore")
+                        .clicked();
+                }
+            });
+        });
+        if toggle && !p.open_games.remove(&e.key) {
+            p.open_games.insert(e.key.clone());
+        }
+        if latest && let Some(id) = e.id {
+            p.restore = Some((id, None));
+        }
+        if open {
+            ui.indent(("ls_saves_settings_game", &e.key), |ui| {
+                ui.add_space(4.0);
+                let shown = |_: usize, b: &crate::saves::store::Backup| p.open_backups.contains(&b.path);
+                match backup_list(
+                    ui,
+                    &st.saves.contents,
+                    &st.paths.home,
+                    &e.backups,
+                    shown,
+                    e.id.is_some(),
+                    blocked,
+                    pal,
+                ) {
+                    Some(BackupClick::Contents(path, show)) => {
+                        if show {
+                            p.open_backups.insert(path);
+                        } else {
+                            p.open_backups.remove(&path);
+                        }
+                    }
+                    Some(BackupClick::Restore(b)) => {
+                        if let Some(id) = e.id {
+                            p.restore = Some((id, Some(b.path)));
+                        }
+                    }
+                    None => {}
+                }
+            });
+        }
+        ui.add_space(4.0);
+    }
+    if shown.len() > limit && ui.button(format!("Show all {}", shown.len())).clicked() {
+        p.all = true;
+    }
 }
 
 /// "Also back up games whose saves are kept in the cloud": a box per source.

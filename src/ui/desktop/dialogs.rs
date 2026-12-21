@@ -600,6 +600,12 @@ impl DesktopUi {
                     self.push(super::Action::AddonPrompt(id));
                 } else if let Some(section) = d.open_addons {
                     self.push(super::Action::Addons(section));
+                } else if let Some((id, backup)) = d.saves.restore {
+                    // Restore… in Settings → Save backups: the game's Save backups asks.
+                    self.push(match backup {
+                        Some(path) => super::Action::RestoreBackup(id, path),
+                        None => super::Action::RestoreSaves(id),
+                    });
                 } else if d.open_backups {
                     self.push(super::Action::BackupsPage);
                 }
