@@ -7,7 +7,7 @@ mod tests;
 
 use crate::theme::model::ident::is_element_id;
 use crate::theme::model::{Action, VarValue};
-use std::collections::BTreeMap;
+use crate::theme::render::bind::Vars;
 
 /// The longest address a `link:` opens.
 pub(crate) const LINK_CHARS: usize = 2_048;
@@ -142,7 +142,7 @@ pub(crate) struct Acted {
 #[derive(Clone, Copy)]
 pub(crate) struct Context<'a> {
     /// The view's variables and their first values.
-    pub vars: &'a BTreeMap<String, VarValue>,
+    pub vars: &'a Vars,
     /// The element is inside a box repeated over `{game.links}` (the innermost repeat).
     pub in_links: bool,
 }
@@ -249,6 +249,16 @@ pub(crate) fn web(url: &str) -> Option<&str> {
 }
 
 impl Act {
+    /// Change the part's variables if the action does; whether it does.
+    pub(crate) fn set_vars(&self, vars: &mut Vars) -> bool {
+        match self {
+            Act::Set(name, value) => super::bind::set_var(vars, name, value),
+            Act::Toggle(name) => super::bind::toggle_var(vars, name),
+            _ => return false,
+        }
+        true
+    }
+
     /// The action with its texts written for the element clicked (`write` writes a template
     /// with the element's bindings). A link's address is checked again: it may have come from
     /// a store.

@@ -7,7 +7,7 @@
 //! box).
 
 use super::actions::{self, Act};
-use super::bind::{EachItem, Vars};
+use super::bind::{EachItem, SelfState, Vars};
 use super::states::{Looks, States};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
@@ -18,8 +18,11 @@ pub(super) struct Piece {
     pub rect: engine::Rect,
     /// What a box above it cuts it to, when one clips (part coordinates).
     pub clip: Option<engine::Rect>,
-    /// The opacity of the boxes it is in.
+    /// What it looks like this frame (`Hits::settle`, `Renderer::plan`): the opacity of the
+    /// boxes it is in (a box's own too), where the pointer is on it and which of its states hold.
     pub alpha: f32,
+    pub this: SelfState,
+    pub holding: u16,
     /// The item of the innermost repeated box it is in (`{each}`).
     pub each: Option<Arc<EachItem>>,
     /// What clicking it does: its `action`, read when the part is laid out. None when it has
@@ -30,6 +33,50 @@ pub(super) struct Piece {
     /// For an element with states, what it draws while they hold.
     pub looks: Option<Box<Looks>>,
     pub what: What,
+}
+
+impl Piece {
+    fn new(
+        n: &BoxNode,
+        walk: &mut Walk,
+        clip: Option<engine::Rect>,
+        each: Option<&Arc<EachItem>>,
+        what: What,
+    ) -> Piece {
+        let states = n.data.el.and_then(|el| walk.states.get(&(el as *const Element))).cloned().flatten();
+        let placing = n.data.placed.as_ref().map_or(0, |(mask, _)| *mask);
+        Piece {
+            rect: n.rect,
+            clip,
+            alpha: 1.0,
+            this: SelfState::default(),
+            holding: 0,
+            each: each.cloned(),
+            acts: n.data.common().and_then(|c| walk.acts(c, each)),
+            key: n.data.key,
+            looks: states.map(|s| Box::new(Looks::new(s, placing, [n.rect.w, n.rect.h], n.scale))),
+            what,
+        }
+    }
+
+    pub(super) fn common(&self) -> &Common {
+        match &self.what {
+            What::Leaf { el } => el.common(),
+            What::Box { common, .. } => common,
+        }
+    }
+
+    pub(super) fn is_slot(&self) -> bool {
+        matches!(&self.what, What::Leaf { el } if matches!(**el, Element::Slot { .. }))
+    }
+
+    /// The first piece after this one, at `i`, and what is in it.
+    pub(super) fn end(&self, i: usize) -> usize {
+        match self.what {
+            What::Box { end, .. } => end,
+            What::Leaf { .. } => i + 1,
+        }
+    }
 }
 
 pub(super) enum What {
@@ -232,13 +279,9 @@ impl Renderer {
         let mut set = false;
         for acted in &mut f.out.acted[from..] {
             acted.acts.retain(|act| {
-                match act {
-                    Act::Set(name, value) => super::bind::set_var(&mut vars, name, value),
-                    Act::Toggle(name) => super::bind::toggle_var(&mut vars, name),
-                    _ => return true,
-                }
-                set = true;
-                false
+                let sets = act.set_vars(&mut vars);
+                set |= sets;
+                !sets
             });
         }
         if set {
@@ -279,14 +322,17 @@ impl Renderer {
         }
         if placing {
             let key = self.arrangement_key(f, view, part, size, false);
-            let free = self.arrangement(f, view, part, size, key, false);
+            let mut free = self.arrangement(f, view, part, size, key, false);
             let moved = scroll::place(&free, |key| offset(&hits, key));
-            let at = |i: usize, p: &Piece| moved.as_ref().map_or((p.rect, p.clip), |m| (m[i].rect, m[i].clip));
-            hits.free = Some(free.iter().enumerate().map(|(i, p)| (p.key, at(i, p))).collect());
+            hits.free = Some(HashMap::new());
+            self.register(f, &mut hits, &mut free, moved.as_deref(), at);
+            hits.note_hidden(f, &mut free, &pieces);
             self.arranged.push((key, self.frame_nr, free));
+        } else {
+            self.register(f, &mut hits, &mut pieces, placed.as_deref(), at);
         }
         let mut steps = std::mem::take(&mut self.steps);
-        self.plan(f, &pieces, placed.as_deref(), at, &mut steps);
+        self.plan(f, &mut hits, &mut pieces, placed.as_deref(), at, &mut steps);
         for step in &steps {
             match step {
                 Step::Paint(range) => {
@@ -299,20 +345,12 @@ impl Renderer {
                     {
                         f.out.slots.push((slot.clone(), *rect, *clip));
                     }
-                    hits.over_slots = true;
                 }
             }
         }
         self.steps = steps;
-        if !repeats(part) {
-            for (&key, &(p, bits)) in &self.pointed {
-                if p == part && pieces.iter().all(|p| p.key != key) {
-                    hits.keep_hidden(key, bits, at, f.painter.clip_rect());
-                }
-            }
-            if self.note_pointed(part, &mut hits.pointed) {
-                hits.ctx().request_repaint();
-            }
+        if !repeats(part) && self.note_pointed(part, &mut hits.pointed) {
+            hits.ctx().request_repaint();
         }
         hits.outline_focused(f.painter.clip_rect());
         f.out.action_rects.append(&mut hits.rects);
@@ -483,7 +521,7 @@ impl Renderer {
         tests::record(&root);
         let mut out = vec![];
         let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, states: &self.compiled };
-        pieces(&root, None, 1.0, None, &mut walk, &mut out);
+        pieces(&root, None, None, &mut walk, &mut out);
         out
     }
 
@@ -803,8 +841,11 @@ impl<'a, 'b> Frame<'a, 'b> {
     }
 
     /// The binder a piece is drawn with: the frame's, for the item of its repeated box.
-    pub(super) fn binder_for<'p>(&'p self, piece: &'p Piece) -> Binder<'p> {
-        match &piece.each {
+    pub(super) fn binder_with<'c>(&self, each: Option<&'c EachItem>) -> Binder<'c>
+    where
+        'b: 'c,
+    {
+        match each {
             Some(item) => self.base.with_each(item),
             None => self.base,
         }
@@ -817,13 +858,12 @@ pub(super) fn in_frame(r: engine::Rect, at: Vec2) -> Rect {
 }
 
 /// What a laid-out tree paints, in order: a box, then what is in it; within a box by `z`, file
-/// order among equals (as a view's own elements, `Prepared::order`). `clip` and `alpha` are what
-/// the boxes above cut to and fade by. A leaf under `least` points either way (half a pixel) is
+/// order among equals (as a view's own elements, `Prepared::order`). `clip` is what the boxes
+/// above cut to. A leaf under `least` points either way (half a pixel) is
 /// left out: there is nothing to see.
 fn pieces(
     n: &BoxNode,
     clip: Option<engine::Rect>,
-    alpha: f32,
     each: Option<&Arc<EachItem>>,
     walk: &mut Walk,
     out: &mut Vec<Piece>,
@@ -832,25 +872,20 @@ fn pieces(
         return;
     }
     let each = n.data.each.as_ref().or(each);
-    let children = |clip, alpha, walk: &mut Walk, out: &mut Vec<Piece>| {
+    let children = |clip, walk: &mut Walk, out: &mut Vec<Piece>| {
         let z = |k: &&BoxNode| k.data.el.map_or(0.0, |e| e.common().z);
         let mut kids: Vec<&BoxNode> = n.children.iter().collect();
         kids.sort_by_key(|k| k.data.index);
         kids.sort_by(|a, b| z(a).partial_cmp(&z(b)).unwrap_or(std::cmp::Ordering::Equal));
         for k in kids {
-            pieces(k, clip, alpha, each, walk, out);
+            pieces(k, clip, each, walk, out);
         }
     };
-    let (Some(el), Some(source)) = (n.data.el, n.data.laid_out()) else {
-        return children(clip, alpha, walk, out);
+    let Some(source) = n.data.laid_out() else {
+        return children(clip, walk, out);
     };
-    let acts = walk.acts(source.common(), each);
-    let states = walk.states.get(&(el as *const Element)).cloned().flatten();
-    let placing = n.data.placed.as_ref().map_or(0, |(mask, _)| *mask);
-    let looks = |size: [f32; 2]| Some(Box::new(Looks::new(states?, placing, size, n.scale)));
     match source {
         Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. } => {
-            let alpha = alpha * common.opacity.get().clamp(0.0, 1.0);
             let at = out.len();
             // Its rect comes scaled from the layout; its corners, border and shadow are scaled
             // here, by the same viewboxes.
@@ -865,8 +900,7 @@ fn pieces(
                 [(content.rect.w - inside(0)).max(0.0), (content.rect.h - inside(1)).max(0.0)]
             });
             let what = What::Box { common: Box::new(common), look: Box::new(look(keys, n.scale)), end: 0, room };
-            let looks = looks([n.rect.w, n.rect.h]);
-            out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });
+            out.push(Piece::new(n, walk, clip, each, what));
             // A scroll box always cuts its content to its rect, where it is drawn (scroll.rs):
             // what its content's pieces keep is only what boxes in the content cut them to.
             let inner = match room {
@@ -874,7 +908,7 @@ fn pieces(
                 None if keys.clip => Some(clip.map_or(n.rect, |c| c.intersect(&n.rect))),
                 None => clip,
             };
-            children(inner, alpha, walk, out);
+            children(inner, walk, out);
             let end = out.len();
             if let What::Box { end: e, .. } = &mut out[at].what {
                 *e = end;
@@ -885,9 +919,8 @@ fn pieces(
             // A slot sized by its control is reported however small, so its control can say
             // how big it comes out.
             if r.w >= walk.least && r.h >= walk.least || sized_by_control(el) {
-                let looks = looks([r.w, r.h]);
                 let what = What::Leaf { el: Box::new(points::place(el, [r.w, r.h], n.scale)) };
-                out.push(Piece { rect: r, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });
+                out.push(Piece::new(n, walk, clip, each, what));
             }
         }
     }
@@ -1096,7 +1129,7 @@ fn repeats(part: DeskPart) -> bool {
 /// The layout half of `Binder::visible`: an element takes space unless `visible = false` or its
 /// `visible_if` / `hidden_if` say no. Opacity never takes an element out (it is paint only, so
 /// fading one in never moves the others).
-fn takes_space(b: &Binder, c: &Common) -> bool {
+pub(super) fn takes_space(b: &Binder, c: &Common) -> bool {
     c.visible
         && c.visible_if.as_deref().is_none_or(|v| b.condition(v))
         && !c.hidden_if.as_deref().is_some_and(|h| b.condition(h))

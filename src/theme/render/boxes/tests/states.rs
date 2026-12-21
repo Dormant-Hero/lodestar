@@ -194,6 +194,107 @@ fn a_hover_state_can_show_another_picture() {
     h.draw_until(SIZE, 100_000, &|h| shown(h) == "a.png");
 }
 
+/// A 100 by 20 rect at the top left with `keys`.
+fn one(keys: &str) -> Harness {
+    let mut h = Harness::new(&format!(
+        "[desktop.views.page]\nvars = {{ on = false }}\n\
+         {PAGE}type = \"rect\"\nwidth = 100\nheight = 20\nhalign = \"left\"\nvalign = \"top\"\n{keys}\n"
+    ));
+    h.settle_fonts();
+    h
+}
+
+/// Draw with the pointer at `at`, a button going down or up there (`press`), and give how many
+/// rects the frame draws.
+fn drawn_at(h: &mut Harness, at: Pos2, press: Option<(egui::PointerButton, bool)>) -> usize {
+    if let Some((button, pressed)) = press {
+        h.events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::NONE });
+    }
+    filled(&hover(h, at)).len()
+}
+
+#[test]
+fn an_element_hidden_while_the_pointer_is_off_it_stays_hidden_and_shows_on_it() {
+    let mut h = one("states = [{ when = \"!{self.hovered}\", set = { visible = false } }]");
+    let off: Vec<usize> = (0..10).map(|_| drawn_at(&mut h, pos2(300.0, 200.0), None)).collect();
+    assert!(off[1..].iter().all(|n| *n == 0), "{off:?}");
+    let out = (0..5).map(|_| h.draw(SIZE)).last().unwrap();
+    assert!(!out.viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero(), "it rests");
+    let on: Vec<usize> = (0..10).map(|_| drawn_at(&mut h, pos2(50.0, 10.0), None)).collect();
+    assert!(on[1..].iter().all(|n| *n == 1), "{on:?}");
+    let off: Vec<usize> = (0..10).map(|_| drawn_at(&mut h, pos2(300.0, 200.0), None)).collect();
+    assert!(off[1..].iter().all(|n| *n == 0), "{off:?}");
+}
+
+#[test]
+fn an_element_hidden_while_held_down_is_clicked_and_comes_back() {
+    let mut h = one("action = \"play\"\nstates = [{ when = \"{self.pressed}\", set = { visible = false } }]");
+    let at = pos2(50.0, 10.0);
+    let main = egui::PointerButton::Primary;
+    assert_eq!((drawn_at(&mut h, at, None), drawn_at(&mut h, at, None)), (1, 1));
+    drawn_at(&mut h, at, Some((main, true)));
+    assert_eq!((drawn_at(&mut h, at, None), drawn_at(&mut h, at, None)), (0, 0), "hidden while held");
+    drawn_at(&mut h, at, Some((main, false)));
+    assert_eq!(h.last_output.acted.len(), 1, "letting go clicks it");
+    assert_eq!((drawn_at(&mut h, at, None), drawn_at(&mut h, at, None)), (1, 1));
+}
+
+#[test]
+fn only_the_main_button_holds_an_element_down() {
+    let mut h = one(
+        "action = \"play\"\ncolor = \"#010000\"\nstates = [{ when = \"{self.pressed}\", set = { color = \"#020000\" } }]",
+    );
+    let at = pos2(50.0, 10.0);
+    let button =
+        |button, pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: egui::Modifiers::NONE };
+    hover(&mut h, at);
+    hover(&mut h, at);
+    for (which, red) in [(egui::PointerButton::Secondary, 1), (egui::PointerButton::Primary, 2)] {
+        h.events.push(button(which, true));
+        assert_eq!(colours(&h.draw(SIZE)), [Color32::from_rgb(red, 0, 0)], "{which:?}");
+        h.events.push(button(which, false));
+        assert_eq!(colours(&h.draw(SIZE)), [Color32::from_rgb(1, 0, 0)]);
+    }
+}
+
+#[test]
+fn a_states_opacity_fades_a_box_with_what_is_in_it_and_shows_what_starts_at_none() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ faded = true, shown = false }}\n\
+         {PAGE}type = \"box\"\nlayout = \"stack\"\nbackground = \"#ffffff\"\n\
+         states = [{{ when = \"{{var.faded}}\", set = {{ opacity = 0.5 }} }}]\n{}\
+         [[desktop.views.page.elements.children]]\ntype = \"slot\"\nslot = \"play\"\nheight = 20\n\
+         {PAGE}type = \"box\"\nid = \"over\"\nlayout = \"stack\"\nopacity = 0\n\
+         states = [{{ when = \"{{var.shown}}\", set = {{ opacity = 1 }} }}]\n{}\
+         [[desktop.views.page.elements.children]]\ntype = \"slot\"\nslot = \"more\"\nheight = 20\n",
+        child("in", "height = 20\ncolor = \"#ffffff\""),
+        child("button", "height = 20\ncolor = \"#ffffff\"\naction = \"play\""),
+    );
+    let mut h = Harness::new(&src);
+    let alphas = |out: &egui::FullOutput| -> Vec<u8> { filled(out).iter().map(|(_, c)| c.a()).collect() };
+    let slots = |h: &Harness| h.last_output.slots.len();
+    assert_eq!(alphas(&h.draw(SIZE)), [128, 128], "the box and the rect in it");
+    assert_eq!((slots(&h), h.last_output.action_rects.len()), (1, 0), "nothing of a box at no opacity");
+    let set = |h: &mut Harness, name: &str, on| {
+        h.r.vars.get_mut(&DeskPart::Page).unwrap().insert(name.into(), VarValue::Bool(on))
+    };
+    set(&mut h, "faded", false);
+    set(&mut h, "shown", true);
+    assert_eq!(alphas(&h.draw(SIZE)), [255, 255, 255]);
+    assert_eq!((slots(&h), h.last_output.action_rects.len()), (2, 1));
+}
+
+#[test]
+fn a_tiles_overlay_shows_on_the_hovered_tile_alone() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"rect\"\ncolor = \"#ffffff\"\nopacity = 0\n\
+        states = [{ when = \"{item.hovered}\", set = { opacity = 1 } }]\n";
+    let mut h = Harness::new(src);
+    h.part = DeskPart::Tile;
+    let games: Vec<Game> = (0..5).map(|i| Game { id: i + 1, ..Game::blank("G") }).collect();
+    let out = h.draw_items(vec2(100.0, 100.0), &games);
+    assert_eq!(filled(&out).iter().map(|(r, _)| r.left()).collect::<Vec<_>>(), [100.0]);
+}
+
 /// The top of each clickable element of the last frame.
 fn clickable(h: &Harness) -> Vec<f32> {
     h.last_output.action_rects.iter().map(|r| r.top()).collect()

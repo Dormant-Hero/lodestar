@@ -144,6 +144,18 @@ fn set_and_toggle_change_the_parts_variables_themselves() {
     assert_eq!(texts_drawn(&h.draw(SIZE)), ["2|"]);
 }
 
+#[test]
+fn a_list_of_actions_reads_the_variables_the_ones_before_it_set() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ tab = 1, last = 0 }}\n\
+         {PAGE}type = \"rect\"\naction = [\"set:var.tab=2\", \"set:var.last={{var.tab}}\", \"filter:tag:{{var.last}}\"]\n"
+    );
+    let mut h = Harness::new(&src);
+    let out = h.click(SIZE, pos2(20.0, 20.0));
+    assert_eq!(out.acted[0].acts, [Act::Filter(FilterField::Tag, Some("2".into()))]);
+    assert_eq!(h.r.vars[&DeskPart::Page]["last"], VarValue::Integer(2));
+}
+
 fn key(h: &mut Harness, key: egui::Key) -> egui::FullOutput {
     let modifiers = egui::Modifiers::NONE;
     h.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });

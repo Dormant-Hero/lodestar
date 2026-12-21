@@ -1,7 +1,7 @@
 use super::*;
 
-fn vars() -> BTreeMap<String, VarValue> {
-    BTreeMap::from([("more".to_string(), VarValue::Bool(false)), ("tab".to_string(), VarValue::Integer(0))])
+fn vars() -> Vars {
+    Vars::from([("more".to_string(), VarValue::Bool(false)), ("tab".to_string(), VarValue::Integer(0))])
 }
 
 fn read(text: &str, in_links: bool) -> Result<Vec<Act>, Problem> {

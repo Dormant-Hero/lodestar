@@ -3,12 +3,11 @@
 //! after it.
 
 use super::actions::{self, Act, Acted};
-use super::bind::{EachItem, SelfState};
-use super::boxes::{Piece, What, in_frame};
+use super::bind::SelfState;
+use super::boxes::{Piece, What, in_frame, takes_space};
 use super::scroll::Placed;
-use super::states::{Drawn, Looks};
+use super::states::Drawn;
 use super::*;
-use crate::theme::layout as engine;
 use std::ops::Range;
 
 /// Where a part's clickable elements take the pointer. They are egui widgets, so egui decides
@@ -21,8 +20,8 @@ pub(super) struct Hits<'u> {
     ui: &'u mut egui::Ui,
     /// The layer above the part's controls, once an element there needs it.
     above: Option<egui::Ui>,
-    /// The pieces painted from here on are over a control.
-    pub over_slots: bool,
+    /// The pieces registered from here on are over a control.
+    over_slots: bool,
     /// Clicks are taken (`Scene::interactive`).
     on: bool,
     /// Where the pointer is, unless something over the part (a popup) has it. Hover is told from
@@ -35,26 +34,18 @@ pub(super) struct Hits<'u> {
     /// What the part reports (`Output::action_rects`, `Output::acted`).
     pub rects: Vec<Rect>,
     pub acted: Vec<Acted>,
-    /// While the pointer's states place elements: where each piece is without them, by its state
-    /// key (part coordinates, and what it is cut to).
-    pub free: Option<HashMap<usize, (engine::Rect, Option<engine::Rect>)>>,
-    /// The clickable element that has the keyboard's focus: where it shows and the layer it is
-    /// on.
-    focused: Option<(Rect, egui::LayerId)>,
+    /// While the pointer's states place elements: where the pointer finds each piece, which is
+    /// where it is without them, by its state key.
+    pub free: Option<HashMap<usize, Rect>>,
+    /// The state key of the element held down.
+    pressed: Option<usize>,
+    /// The clickable element that has the keyboard's focus and the layer it is on.
+    focused: Option<(usize, egui::LayerId)>,
+    /// Where that element shows.
+    outline: Option<Rect>,
     /// The pointer's states that place an element and hold this frame, by the element's state
     /// key: what the next layout of a part drawn once places it by.
     pub pointed: Vec<(usize, u16)>,
-}
-
-/// A piece as the pointer sees it.
-struct Target<'p> {
-    acts: Option<&'p [Act]>,
-    each: Option<&'p EachItem>,
-    /// Its state key, and the rect the pointer finds it in, cut to what shows.
-    key: usize,
-    rect: Rect,
-    /// Where it is drawn, cut to what shows.
-    drawn: Rect,
 }
 
 impl<'u> Hits<'u> {
@@ -73,26 +64,27 @@ impl<'u> Hits<'u> {
             rects: vec![],
             acted: vec![],
             free: None,
+            pressed: None,
             focused: None,
+            outline: None,
             pointed: vec![],
         }
     }
 
-    /// Register a piece that does something when clicked (`acts`) or shows a tip, with its state
-    /// key and its rect cut to what shows. A click this frame writes its actions for it with `b`;
-    /// resting the pointer on it shows its tip. Says whether the pointer is on it and, for one
-    /// with actions, whether it is held down.
-    fn interact(&mut self, b: &Binder, t: Target, common: &Common) -> SelfState {
-        let Target { acts, each, key, rect, drawn } = t;
+    /// Register a piece that does something when clicked or shows a tip, where the pointer finds
+    /// it (`rect`). A click this frame writes its actions for it with `b`; resting the pointer on
+    /// it shows its tip.
+    fn interact(&mut self, b: &Binder, p: &Piece, rect: Rect) {
+        let common = p.common();
+        let acts = p.acts.as_deref();
         let tip = match common.tooltip.as_deref() {
             Some(Tooltip::Text(t)) => Some(t.as_str()),
             _ => None,
         };
-        let mut state = SelfState { hovered: self.pointer_on(rect), ..SelfState::default() };
-        if !self.on || !rect.is_positive() || (acts.is_none() && tip.is_none()) {
-            return state;
+        if !rect.is_positive() || (acts.is_none() && tip.is_none()) {
+            return;
         }
-        let widget = self.id.with(key);
+        let widget = self.id.with(self.item.map_or(p.key, |id| child_key(p.key, id as usize)));
         let mut response = match acts {
             Some(_) => {
                 self.ui().interact(rect, widget, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -100,32 +92,32 @@ impl<'u> Hits<'u> {
             // A tip alone never takes a click: one on it goes to whatever is under it.
             None => self.ui.interact(rect, widget, egui::Sense::hover()),
         };
-        state.pressed = acts.is_some() && response.is_pointer_button_down_on();
         if response.hovered()
             && let Some(text) = tip_text(b, tip, acts)
         {
             response = response.on_hover_text(text);
         }
         let Some(acts) = acts else {
-            return state;
+            return;
         };
         self.rects.push(rect);
+        // Held with the main button, for as long as letting go would click it.
+        if response.is_pointer_button_down_on() && self.ctx().input(|i| i.pointer.primary_down()) {
+            self.pressed = Some(p.key);
+        }
         if response.has_focus() {
-            self.focused = Some((drawn, response.layer_id));
+            self.focused = Some((p.key, response.layer_id));
         }
         if !response.clicked() {
-            return state;
+            return;
         }
-        let mut write = |text: &str| b.resolve(text, false).into_owned();
-        // An action that can't be written for this element runs none of the element's actions.
-        match acts.iter().map(|a| a.bound(&mut write)).collect() {
+        match written(b, acts) {
             Some(acts) => {
                 let id = common.id.clone();
-                self.acted.push(Acted { acts, item: self.item, id, copy: each.map(|e| e.index) });
+                self.acted.push(Acted { acts, item: self.item, id, copy: p.each.as_ref().map(|e| e.index) });
             }
             None => log::info!("theme element {:?}: a link whose address isn't a web one was not opened", common.id),
         }
-        state
     }
 
     /// Whether the pointer is on `rect`, or on anything over it but a popup over the part.
@@ -133,27 +125,70 @@ impl<'u> Hits<'u> {
         self.pointer.is_some_and(|p| rect.is_positive() && rect.contains(p))
     }
 
-    /// Where the piece with state key `key` is without the pointer's states, cut to what shows in
-    /// `clip`, the part's corner at `at`; None while none places anything or without such a piece.
-    fn free_rect(&self, key: usize, at: Vec2, clip: Rect) -> Option<Rect> {
-        let (rect, cut) = self.free.as_ref()?.get(&key)?;
-        Some(cut.map_or(clip, |c| clip.intersect(in_frame(c, at))).intersect(in_frame(*rect, at)))
+    /// Where the pointer finds a piece drawn in `drawn`.
+    fn found_at(&self, p: &Piece, drawn: Rect) -> Rect {
+        self.free.as_ref().map_or(drawn, |free| free.get(&p.key).copied().unwrap_or(Rect::NOTHING))
     }
 
-    /// Keep the states of `was` that hide the element with state key `key` (it isn't drawn)
-    /// while the pointer is where it would be: let go, it would come and go under the pointer.
-    pub(super) fn keep_hidden(&mut self, key: usize, was: u16, at: Vec2, clip: Rect) {
-        if let Some(rect) = self.free_rect(key, at, clip)
-            && self.pointer_on(rect)
-        {
-            self.pointed.push((key, was));
+    /// Work out what `p`, which the pointer finds in `rect`, looks like this frame: whether the
+    /// pointer is on it and holds it down, and which of its states hold. The opacity it is drawn
+    /// at, or None when its conditions take it out.
+    fn settle(&self, b: &Binder, p: &mut Piece, rect: Rect, palette: &Palette) -> Option<f32> {
+        p.holding = 0;
+        let common = match &p.what {
+            What::Box { common, .. } => &**common,
+            What::Leaf { el } => el.common(),
+        };
+        if !takes_space(b, common) {
+            return None;
+        }
+        p.this = SelfState {
+            hovered: self.pointer_on(rect),
+            pressed: self.pressed == Some(p.key),
+            active: common.active_if.as_deref().is_some_and(|a| b.condition(a)),
+        };
+        let mut opacity = common.opacity.get();
+        if let Some(looks) = &mut p.looks {
+            p.holding = looks.states.holding(&b.with_this(p.this));
+            match looks.pick(p.holding, palette) {
+                Some(Drawn::Box(common, _)) => opacity = common.opacity.get(),
+                Some(Drawn::Leaf(el)) => opacity = el.common().opacity.get(),
+                None => {}
+            }
+        }
+        Some(opacity.clamp(0.0, 1.0))
+    }
+
+    /// Note the pointer's states that place `p` and hold.
+    fn note_pointed(&mut self, p: &Piece) {
+        let places = p.looks.as_ref().map_or(0, |l| p.holding & l.states.pointer & l.states.places);
+        if places != 0 {
+            self.pointed.push((p.key, places));
+        }
+    }
+
+    /// Work out the pointer's states of the pieces of `free` (the part laid out without them)
+    /// that `pieces`, laid out with them, leaves out: a state that hides an element under the
+    /// pointer holds while the pointer is where it would be, and one that hides it otherwise
+    /// lets go there.
+    pub(super) fn note_hidden(&mut self, f: &Frame, free: &mut [Piece], pieces: &[Piece]) {
+        for p in free {
+            if p.looks.as_ref().is_none_or(|l| l.states.pointer & l.states.places == 0)
+                || pieces.iter().any(|q| q.key == p.key)
+            {
+                continue;
+            }
+            let each = p.each.clone();
+            let rect = self.found_at(p, Rect::NOTHING);
+            self.settle(&f.binder_with(each.as_deref()), p, rect, &f.theme.file.palette);
+            self.note_pointed(p);
         }
     }
 
     /// Lodestar's focus outline around the element Tab reached, over everything the part drew:
     /// themes have no focus look of their own yet.
     pub(super) fn outline_focused(&self, clip: Rect) {
-        if let Some((rect, layer)) = self.focused {
+        if let (Some((_, layer)), Some(rect)) = (self.focused, self.outline) {
             let painter = self.ctx().layer_painter(layer).with_clip_rect(clip);
             painter.rect_stroke(rect, 2.0, self.ui.visuals().selection.stroke, StrokeKind::Inside);
         }
@@ -165,24 +200,6 @@ impl<'u> Hits<'u> {
 
     pub(super) fn ui_ref(&self) -> &egui::Ui {
         self.ui
-    }
-
-    /// What a piece with states draws for those that hold, read with `b` (its own `{self.*}`
-    /// in it): None for what it is as laid out. Notes the pointer's states that place it.
-    fn look<'l>(
-        &mut self,
-        looks: &'l mut Option<Box<Looks>>,
-        b: &Binder,
-        key: usize,
-        palette: &Palette,
-    ) -> Option<&'l mut Drawn> {
-        let looks = looks.as_deref_mut()?;
-        let holding = looks.states.holding(b);
-        let places = holding & looks.states.pointer & looks.states.places;
-        if places != 0 {
-            self.pointed.push((key, places));
-        }
-        looks.pick(holding, palette)
     }
 
     fn ui(&mut self) -> &mut egui::Ui {
@@ -207,10 +224,55 @@ pub(super) enum Step {
 }
 
 impl Renderer {
+    /// Register what can be clicked or shows a tip in `pieces`, where the pointer finds them:
+    /// before the part is painted, as an element looks held down in the frame it is pressed.
+    pub(super) fn register(
+        &self,
+        f: &Frame,
+        hits: &mut Hits,
+        pieces: &mut [Piece],
+        placed: Option<&[Placed]>,
+        at: Vec2,
+    ) {
+        let acts = |p: &Piece| p.acts.is_some() || p.common().tooltip.is_some();
+        if !hits.on || (hits.free.is_none() && !pieces.iter().any(acts)) {
+            return;
+        }
+        let shows = f.painter.clip_rect();
+        let mut i = 0;
+        while i < pieces.len() {
+            let (_, rect) = spot(shows, pieces, placed, i, at);
+            let p = &mut pieces[i];
+            let each = p.each.clone();
+            let b = f.binder_with(each.as_deref());
+            if hits.settle(&b, p, rect, &f.theme.file.palette).is_none_or(|opacity| opacity == 0.0) {
+                i = p.end(i);
+                continue;
+            }
+            if p.is_slot() {
+                hits.over_slots = true;
+            } else {
+                hits.interact(&b, p, rect);
+            }
+            if let Some(free) = &mut hits.free {
+                free.insert(p.key, rect);
+            }
+            i += 1;
+        }
+    }
+
     /// The steps that paint `pieces` with the part's corner at `at`, into `steps` (cleared
-    /// first). A box that doesn't show (`visible`, its conditions, opacity 0) leaves out
-    /// everything in it, slots too.
-    pub(super) fn plan(&self, f: &Frame, pieces: &[Piece], placed: Option<&[Placed]>, at: Vec2, steps: &mut Vec<Step>) {
+    /// first), each piece as it looks this frame. A box that doesn't show (`visible`, its
+    /// conditions, opacity 0) leaves out everything in it, slots too.
+    pub(super) fn plan(
+        &self,
+        f: &Frame,
+        hits: &mut Hits,
+        pieces: &mut [Piece],
+        placed: Option<&[Placed]>,
+        at: Vec2,
+        steps: &mut Vec<Step>,
+    ) {
         steps.clear();
         let mut start = 0;
         let mut i = 0;
@@ -219,33 +281,44 @@ impl Renderer {
                 steps.push(Step::Paint(start..end));
             }
         };
+        // The boxes the piece is in, innermost last: where their pieces end, and the opacity
+        // those are drawn at.
+        let mut open: Vec<(usize, f32)> = vec![];
+        let shows = f.painter.clip_rect();
         while i < pieces.len() {
-            let p = &pieces[i];
-            match &p.what {
-                What::Box { common, end, .. } if !f.binder_for(p).visible(common) => {
-                    close(steps, start, i);
-                    i = *end;
-                    start = i;
-                    continue;
-                }
-                What::Leaf { el, .. } if matches!(**el, Element::Slot { .. }) => {
-                    close(steps, start, i);
-                    if f.binder_for(p).visible(el.common()) {
-                        let (rect, clip) = placed.map_or((p.rect, p.clip), |m| (m[i].rect, m[i].clip));
-                        let clip =
-                            clip.map_or(f.painter.clip_rect(), |c| f.painter.clip_rect().intersect(in_frame(c, at)));
-                        steps.push(Step::Slot { piece: i, rect: in_frame(rect, at), clip });
-                    }
-                    start = i + 1;
-                }
-                _ => {}
+            while open.last().is_some_and(|(end, _)| *end <= i) {
+                open.pop();
+            }
+            let (whole, drawn) = spot(shows, pieces, placed, i, at);
+            let clip = placed.map_or(pieces[i].clip, |m| m[i].clip);
+            let p = &mut pieces[i];
+            let each = p.each.clone();
+            let b = f.binder_with(each.as_deref());
+            let found_at = hits.found_at(p, drawn);
+            let opacity = hits.settle(&b, p, found_at, &f.theme.file.palette);
+            hits.note_pointed(p);
+            p.alpha = open.last().map_or(1.0, |(_, alpha)| *alpha);
+            let Some(opacity) = opacity.filter(|o| *o > 0.0) else {
+                close(steps, start, i);
+                i = p.end(i);
+                start = i;
+                continue;
+            };
+            if let What::Box { end, .. } = p.what {
+                p.alpha *= opacity;
+                open.push((end, p.alpha));
+            } else if p.is_slot() {
+                close(steps, start, i);
+                let clip = clip.map_or(shows, |c| shows.intersect(in_frame(c, at)));
+                steps.push(Step::Slot { piece: i, rect: whole, clip });
+                start = i + 1;
             }
             i += 1;
         }
         close(steps, start, pieces.len());
     }
 
-    /// Paint `pieces` (a `Step::Paint` range, whose boxes show) with the part's corner at `at`,
+    /// Paint `pieces` (a `Step::Paint` range, all of which show) with the part's corner at `at`,
     /// for `item` when a repeated part is drawn for one: its leaves keep their state under the
     /// item, so a fade on one tile never restarts another's.
     pub(super) fn paint_range(
@@ -258,48 +331,39 @@ impl Renderer {
         item: Option<u64>,
     ) {
         let base = f.painter.clone();
-        for (i, p) in pieces.iter_mut().enumerate() {
+        let shows = base.clip_rect();
+        for i in 0..pieces.len() {
+            let (rect, drawn) = spot(shows, pieces, placed, i, at);
             // Where its scroll boxes put it.
-            let (spot, cut) = placed.map_or((p.rect, p.clip), |m| (m[i].rect, m[i].clip));
+            let (corner, cut) = placed.map_or((pieces[i].rect, pieces[i].clip), |m| (m[i].rect, m[i].clip));
+            let p = &mut pieces[i];
             let mut painter = match cut {
                 Some(c) => base.with_clip_rect(in_frame(c, at)),
                 None => base.clone(),
             };
             painter.multiply_opacity(p.alpha);
-            let key = item.map_or(p.key, |id| child_key(p.key, id as usize));
-            let rect = in_frame(spot, at);
-            let drawn = painter.clip_rect().intersect(rect);
-            let hit_rect = hits.free_rect(p.key, at, base.clip_rect()).unwrap_or(drawn);
-            let each = p.each.as_deref();
-            let b = match each {
-                Some(each) => f.base.with_each(each),
-                None => f.base,
-            };
-            let target = Target { acts: p.acts.as_deref(), each, key, rect: hit_rect, drawn };
+            if hits.focused.is_some_and(|(key, _)| key == p.key) {
+                hits.outline = Some(drawn);
+            }
+            let b = f.binder_with(p.each.as_deref()).with_this(p.this);
+            let copy = p.looks.as_mut().and_then(|l| l.pick(p.holding, &f.theme.file.palette));
             match &mut p.what {
-                What::Box { common, look, .. } => {
-                    let this = hits.interact(&b, target, common);
-                    let b = b.with_this(SelfState { active: active(&b, common), ..this });
-                    match hits.look(&mut p.looks, &b, key, &f.theme.file.palette) {
-                        Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),
-                        _ => self.paint_box(&painter, rect, common, look),
-                    }
-                }
+                What::Box { common, look, .. } => match copy {
+                    Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),
+                    _ => self.paint_box(&painter, rect, common, look),
+                },
                 What::Leaf { el } => {
-                    if b.visible(el.common()) {
-                        let this = hits.interact(&b, target, el.common());
-                        let (frame, pos) = points::frame(pos2(spot.x, spot.y) + at, points::unit(spot.h));
-                        let screen = std::mem::replace(&mut f.screen, frame);
-                        f.painter = painter;
-                        let b = b.with_this(SelfState { active: active(&b, el.common()), ..this });
-                        let el = match hits.look(&mut p.looks, &b, key, &f.theme.file.palette) {
-                            Some(Drawn::Leaf(copy)) => copy,
-                            _ => el,
-                        };
-                        el.common_mut().pos = pos;
-                        f.with_base(b, |f| self.draw_element(f, key, el, false));
-                        f.screen = screen;
-                    }
+                    let key = item.map_or(p.key, |id| child_key(p.key, id as usize));
+                    let (frame, pos) = points::frame(pos2(corner.x, corner.y) + at, points::unit(corner.h));
+                    let screen = std::mem::replace(&mut f.screen, frame);
+                    f.painter = painter;
+                    let el = match copy {
+                        Some(Drawn::Leaf(copy)) => copy,
+                        _ => el,
+                    };
+                    el.common_mut().pos = pos;
+                    f.with_base(b, |f| self.draw_element(f, key, el, false));
+                    f.screen = screen;
                 }
             }
         }
@@ -307,9 +371,25 @@ impl Renderer {
     }
 }
 
-/// Whether an element is active (`active_if`, `{self.active}`).
-fn active(b: &Binder, c: &Common) -> bool {
-    c.active_if.as_deref().is_some_and(|a| b.condition(a))
+/// Where piece `i` is with the part's corner at `at`, whole and cut to what shows of it in
+/// `shows`.
+fn spot(shows: Rect, pieces: &[Piece], placed: Option<&[Placed]>, i: usize, at: Vec2) -> (Rect, Rect) {
+    let (rect, clip) = placed.map_or((pieces[i].rect, pieces[i].clip), |m| (m[i].rect, m[i].clip));
+    let rect = in_frame(rect, at);
+    (rect, clip.map_or(shows, |c| shows.intersect(in_frame(c, at))).intersect(rect))
+}
+
+/// `acts` written for the element clicked, in turn, each reading the variables as the ones
+/// before it leave them. None when one can't be written: then the element does none of them.
+fn written(b: &Binder, acts: &[Act]) -> Option<Vec<Act>> {
+    let mut vars = b.desk.and_then(|d| d.vars).cloned().unwrap_or_default();
+    acts.iter()
+        .map(|act| {
+            let act = act.bound(&mut |text| b.with_vars(&vars).resolve(text, false).into_owned())?;
+            act.set_vars(&mut vars);
+            Some(act)
+        })
+        .collect()
 }
 
 /// The tip of an element: the theme's text, and where a link goes, each on its own line.
