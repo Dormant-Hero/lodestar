@@ -138,6 +138,7 @@ impl Launcher {
             hygiene: None,
             hygiene_ids: Default::default(),
             via: HashMap::new(),
+            modes: HashMap::new(),
             foreign: Default::default(),
             adopted_tags: HashMap::new(),
             ended_tags: Default::default(),
@@ -146,6 +147,9 @@ impl Launcher {
             running_scan: None,
             others_look: None,
             epic_notes: HashMap::new(),
+            steam_steps: HashMap::new(),
+            steam_shown: Default::default(),
+            unstarted_ends: Default::default(),
             epic_seen: Default::default(),
         }
     }
@@ -317,6 +321,7 @@ impl Launcher {
         };
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));
+        self.modes.insert(id, mode);
         self.register_hygiene(id, r, plan, mode, &tag);
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);
@@ -410,6 +415,7 @@ impl Launcher {
     }
 
     pub(super) fn mark_active(&mut self, id: GameId) {
+        self.unstarted_ends.remove(&id);
         self.active.retain(|a| *a != id);
         self.active.push(id);
         self.started.retain(|a| *a != id);
@@ -438,12 +444,22 @@ impl Launcher {
                     LaunchEvent::Exited { id, .. } if self.hygiene_ids.remove(id) => {
                         let _ = tx.send(hygiene::Msg::Exited(*id));
                     }
+                    LaunchEvent::Preparing { id, step } if self.hygiene_ids.contains(id) => {
+                        let _ = tx.send(hygiene::Msg::SteamStep(*id, *step));
+                    }
                     _ => {}
                 }
             }
             match ev {
                 LaunchEvent::Exited { id, .. } => {
                     self.forget_epic_note(*id);
+                    self.steam_steps.remove(id);
+                    self.steam_shown.remove(id);
+                    if self.active.contains(id) && !self.started.contains(id) {
+                        self.unstarted_ends.insert(*id);
+                    } else {
+                        self.unstarted_ends.remove(id);
+                    }
                     if let Some(tag) = self.adopted_tags.remove(id) {
                         self.ended_tags.insert(tag);
                     }
@@ -458,6 +474,8 @@ impl Launcher {
                     }
                 }
                 LaunchEvent::Started { id } => {
+                    self.steam_steps.remove(id);
+                    self.steam_shown.remove(id);
                     if !self.started.contains(id) {
                         self.started.push(*id);
                     }
@@ -468,6 +486,18 @@ impl Launcher {
                     }
                 }
                 LaunchEvent::Failed { .. } => {}
+                LaunchEvent::Preparing { id, step } => match step {
+                    Some(s) => {
+                        // Once per step, not for each of its progress lines.
+                        if !self.steam_steps.get(id).is_some_and(|o| o.same_step(*s)) {
+                            log::info!("game {id}: Steam is preparing it ({s:?})");
+                        }
+                        self.steam_steps.insert(*id, *s);
+                    }
+                    None => {
+                        self.steam_steps.remove(id);
+                    }
+                },
             }
         }
         out
@@ -533,6 +563,13 @@ impl Launcher {
         self.stop_asked.contains(&id)
     }
 
+    /// The last launch of `id` ended before its game was ever seen running: the player stopped
+    /// the wait, or Steam / a store client never started it (the wait gave up). Still answers
+    /// after its `Exited` event, until `id` is launched again.
+    pub fn ended_unstarted(&self, id: GameId) -> bool {
+        self.unstarted_ends.contains(&id)
+    }
+
     /// Games being launched or running, oldest first.
     pub fn active_games(&self) -> &[GameId] {
         &self.active
@@ -565,6 +602,30 @@ impl Launcher {
         n
     }
 
+    /// What Steam does for `id`, a Steam game it hasn't started yet (None: nothing seen, or not
+    /// such a launch).
+    pub fn steam_step(&self, id: GameId) -> Option<super::SteamStep> {
+        self.steam_steps.get(&id).copied()
+    }
+
+    /// The player asked to see Steam's windows while `id` starts through Steam: brought to the
+    /// front, and (launcher hygiene) none minimised until the game runs.
+    pub fn show_steam(&mut self, id: GameId) {
+        self.steam_shown.insert(id);
+        if self.hygiene_ids.contains(&id)
+            && let Some(tx) = &self.hygiene
+        {
+            let _ = tx.send(hygiene::Msg::ShowSteam(id));
+        } else if !cfg!(test) {
+            let _ = std::thread::Builder::new().name("show-steam".into()).spawn(hygiene::show_steam_now);
+        }
+    }
+
+    /// The player asked to see Steam's windows while `id` starts ([`Launcher::show_steam`]).
+    pub fn steam_shown(&self, id: GameId) -> bool {
+        self.steam_shown.contains(&id)
+    }
+
     /// An Epic launcher helper of `id` hasn't yet said the link is out or that it gave up
     /// (false: no such launch). `--play` waits for that on a launch it doesn't follow: the
     /// helper stops when the Lodestar that started it is gone.
@@ -591,6 +652,37 @@ impl Launcher {
     #[cfg(test)]
     pub fn pretend_running(&mut self, id: GameId) {
         self.active.push(id);
+    }
+
+    /// Tests: `id` counts as launched as `kind`.
+    #[cfg(test)]
+    pub fn pretend_kind(&mut self, id: GameId, kind: ResolvedKind) {
+        self.kinds.insert(id, kind);
+    }
+
+    /// Lodestar knows the processes of game `id` for sure: it follows them (the launch's tag and
+    /// its session, the started process, or Steam's reaper), not only its install folder (a game
+    /// handed to another launcher or a store client, one picked up running by its folder).
+    pub fn follows_processes(&self, id: GameId) -> bool {
+        matches!(self.modes.get(&id), Some(track::Mode::Session | track::Mode::Process | track::Mode::Steam { .. }))
+    }
+
+    /// Tests: `id` counts as followed as `mode`.
+    #[cfg(test)]
+    pub fn pretend_mode(&mut self, id: GameId, mode: track::Mode) {
+        self.modes.insert(id, mode);
+    }
+
+    /// Tests: `id` counts as launched through `via`.
+    #[cfg(test)]
+    pub fn pretend_via(&mut self, id: GameId, via: Via) {
+        self.via.insert(id, via);
+    }
+
+    /// Tests: `ev` comes with the next `poll()`, as if the monitor had sent it.
+    #[cfg(test)]
+    pub fn pretend_event(&mut self, ev: LaunchEvent) {
+        self.pending.push(ev);
     }
 
     /// Log file (stdout/stderr) of the last launch of `id` this session.

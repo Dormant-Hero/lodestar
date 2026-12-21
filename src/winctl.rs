@@ -20,8 +20,9 @@
 //! Hyprland / Sway are asked to focus our pid; other Wayland compositors only get a request
 //! for attention.
 //!
-//! `activate_pids(ctx, p, pids, on_fail)` brings another program's window (the running game,
-//! the in-game menu's Resume) to the front the same ways; `on_fail` runs when no route worked.
+//! `activate_pids(p, pids, store_too, on_fail)` brings another program's window (the running
+//! game, the in-game menu's Resume) to the front the same ways; `on_fail` runs when no route
+//! worked. `show_all_pids(p, pids)` brings every window of `pids` (the player asked for them all).
 //!
 //! `--tray` starts hidden: `start_out_of_sight(p)` runs before the window first shows (else it
 //! would show until Lodestar hides it in that first frame).
@@ -186,7 +187,7 @@ pub fn show(ctx: &egui::Context, p: Platform) {
             let me = std::process::id();
             spawn("x11-activate", move || {
                 std::thread::sleep(std::time::Duration::from_millis(120));
-                let _ = crate::launch::winhide::activate_window_of(None, &[me]);
+                let _ = crate::launch::winhide::activate_window_of(None, &[me], false);
             });
         }
         Platform::Kwin => kwin_async(true, ctx.clone()),
@@ -195,7 +196,7 @@ pub fn show(ctx: &egui::Context, p: Platform) {
             let me = std::process::id();
             let c = ctx.clone();
             spawn("wl-activate", move || {
-                if winhide_wayland::activate(&[me]).is_none() {
+                if winhide_wayland::activate(&[me], false).is_none() {
                     attention(&c);
                 }
             });
@@ -254,20 +255,39 @@ pub fn watch_shown(ctx: &egui::Context, p: Platform) -> Shown {
     shown
 }
 
-/// Bring the first normal window of `pids` to the front (X11 / XWayland first, then the
-/// compositor); `on_fail` runs (on that thread) when neither found one.
-pub fn activate_pids(p: Platform, pids: Vec<u32>, on_fail: impl FnOnce() + Send + 'static) {
+/// Bring the largest normal window of `pids` to the front (X11 / XWayland first, then the
+/// compositor): never a store client's own unless `store_too` (a launch on its way: a store
+/// client's sign-in or update is what it shows). `on_fail` runs (on that thread) when neither
+/// found one.
+pub fn activate_pids(p: Platform, pids: Vec<u32>, store_too: bool, on_fail: impl FnOnce() + Send + 'static) {
     spawn("activate-game", move || {
-        let x11 = std::panic::catch_unwind(|| crate::launch::winhide::activate_window_of(None, &pids))
+        let x11 = std::panic::catch_unwind(|| crate::launch::winhide::activate_window_of(None, &pids, store_too))
             .ok()
             .and_then(Result::ok)
             .unwrap_or(false);
-        let ok = x11 || (p != Platform::X11 && winhide_wayland::activate(&pids).is_some());
+        let ok = x11 || (p != Platform::X11 && winhide_wayland::activate(&pids, store_too).is_some());
         log::info!("activating the windows of {pids:?}: {}", if ok { "done" } else { "none found" });
         if !ok {
             on_fail();
         }
     });
+}
+
+/// Every normal window of `pids` to the front, the store client's too (the player asked for
+/// them all): X11 / XWayland first, then the compositor. Blocks: call it off the UI thread.
+pub fn show_all_pids(p: Platform, pids: Vec<u32>) {
+    let x11 = std::panic::catch_unwind(|| crate::launch::winhide::show_windows_of(None, &pids))
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or(0);
+    let route = if x11 > 0 {
+        Some("x11")
+    } else if p != Platform::X11 {
+        winhide_wayland::show_all(&pids)
+    } else {
+        None
+    };
+    log::info!("showing every window of {} processes: {}", pids.len(), route.unwrap_or("none found"));
 }
 
 fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
