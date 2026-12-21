@@ -295,9 +295,7 @@ impl DesktopUi {
                     let cell = Rect::from_x_y_ranges(rect.left() + x0..=rect.left() + x1, rect.y_range());
                     let ach = if c == Col::Achievements { counts.get(&g.id).copied() } else { None };
                     let value = if c == Col::Value { value_text(&st.library, g, sort) } else { String::new() };
-                    let saved =
-                        c == Col::Name && crate::saves_app::mark_of(&st.saves, &st.config.save_backups, g).is_some();
-                    paint_cell(p, &mut st.images, g, (c, &value, saved), cell, &pal, ach);
+                    paint_cell(p, &mut st.images, g, (c, &value), cell, &pal, ach);
                 }
                 if running == Some(g.id) {
                     p.rect_filled(Rect::from_min_size(rect.min, vec2(3.0, row_h)), 0.0, pal.accent);
@@ -465,27 +463,17 @@ impl DesktopUi {
                         mix(pal.dim, pal.bg, 0.1),
                     );
                 }
-                let saved = crate::saves_app::mark_of(&st.saves, &st.config.save_backups, g).is_some();
                 let gal = truncated(
                     p,
                     g.display_name(),
                     egui::FontId::proportional(13.5),
                     fg,
-                    inner.right()
-                        - ir.right()
-                        - 10.0
-                        - right_pad
-                        - if g.favorite { 18.0 } else { 0.0 }
-                        - if saved { 18.0 } else { 0.0 },
+                    inner.right() - ir.right() - 10.0 - right_pad - if g.favorite { 18.0 } else { 0.0 },
                 );
-                let mut star_x = ir.right() + 9.0 + gal.size().x + 9.0;
+                let star_x = ir.right() + 9.0 + gal.size().x + 9.0;
                 p.galley(pos2(ir.right() + 9.0, inner.center().y - gal.size().y / 2.0), gal, fg);
                 if g.favorite {
                     star(p, pos2(star_x, inner.center().y), 5.5, pal.fav);
-                    star_x += 16.0;
-                }
-                if saved {
-                    saved_mark(p, pos2(star_x, inner.center().y), &pal);
                 }
                 if running == Some(g.id) {
                     p.rect_filled(
@@ -529,12 +517,6 @@ impl DesktopUi {
     }
 }
 
-/// The quiet mark after a game's name: its saves are backed up (centred at `c`).
-fn saved_mark(p: &egui::Painter, c: egui::Pos2, pal: &Pal) {
-    let r = Rect::from_center_size(c + vec2(1.0, 0.0), vec2(13.0, 13.0));
-    crate::ui::widgets::paint_icon(p, r, crate::ui::widgets::Icon::SavedCheck, mix(pal.dim, pal.bg, 0.15));
-}
-
 /// Small square icon: the game's icon, else a cropped cover, else a tinted initial.
 pub(crate) fn paint_small_icon(p: &egui::Painter, images: &mut ImageCache, g: &Game, rect: Rect, pal: &Pal, dim: bool) {
     let tint = if dim { Color32::from_gray(130) } else { Color32::WHITE };
@@ -563,7 +545,7 @@ fn paint_cell(
     p: &egui::Painter,
     images: &mut ImageCache,
     g: &Game,
-    (c, value, saved): (Col, &str, bool),
+    (c, value): (Col, &str),
     cell: Rect,
     pal: &Pal,
     achievements: Option<(u32, u32)>,
@@ -577,17 +559,13 @@ fn paint_cell(
         }
         Col::Name => {
             let mut x = cell.left() + 6.0;
-            let maxw = cell.width() - 12.0 - if g.favorite { 18.0 } else { 0.0 } - if saved { 18.0 } else { 0.0 };
+            let maxw = cell.width() - 12.0 - if g.favorite { 18.0 } else { 0.0 };
             let gal = truncated(p, g.display_name(), egui::FontId::proportional(14.0), fg, maxw);
             let gw = gal.size().x;
             p.galley(pos2(x, cell.center().y - gal.size().y / 2.0), gal, fg);
             x += gw + 10.0;
             if g.favorite {
                 star(p, pos2(x, cell.center().y), 6.0, pal.fav);
-                x += 17.0;
-            }
-            if saved {
-                saved_mark(p, pos2(x, cell.center().y), pal);
             }
         }
         Col::Platform => {

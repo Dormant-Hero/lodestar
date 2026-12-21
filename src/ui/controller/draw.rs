@@ -228,24 +228,10 @@ impl ControllerUi {
             return false;
         };
         let ach = crate::ui::achievements::for_game(st, id);
-        let saves = saves_mark(st, id);
         let Some(ds) = self.details.as_mut() else {
             return false;
         };
-        let out = details::draw(
-            ui,
-            screen,
-            look,
-            &mut st.images,
-            &game,
-            primary,
-            ds,
-            hints,
-            dt,
-            opacity,
-            ach.as_ref(),
-            saves.as_ref(),
-        );
+        let out = details::draw(ui, screen, look, &mut st.images, &game, primary, ds, hints, dt, opacity, ach.as_ref());
         if let (Some(b), true) = (out.clicked, interactive) {
             if let Some(d) = &mut self.details {
                 d.focus = b;
@@ -586,19 +572,6 @@ fn playing_text(
     let secs_left = 60 - played % 60;
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left));
     y
-}
-
-/// The game page's "Saves" stat: what is known of its saves, short, and whether they are backed
-/// up (the mark's tick). Only while save backups are on and the mark is (Settings).
-fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
-    let c = &st.config.save_backups;
-    if !c.enabled || !c.show_mark {
-        return None;
-    }
-    st.look_for_page(id);
-    let status = st.save_status(id)?;
-    let text = status.short(crate::model::now_unix());
-    (!text.is_empty()).then(|| (text, status.backed_up()))
 }
 
 #[cfg(test)]

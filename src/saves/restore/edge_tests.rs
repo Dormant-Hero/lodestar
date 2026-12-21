@@ -86,7 +86,6 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
         game: game(),
-        also: vec![],
         fits: &|_| true,
         shared: &|_| false,
         fits_file: &|_| false,

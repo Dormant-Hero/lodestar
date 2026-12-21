@@ -2,7 +2,8 @@
 //! downscaling. Everything here runs on decode threads, never on the UI thread.
 //!
 //! Cache format: `<thumbs_dir>/<key:016x>.qoi`, key = fnv1a(path, mtime, file size, target px,
-//! format version). Pixels are stored RGB (opaque images) or RGBA with PREMULTIPLIED alpha —
+//! format version). [`REFUSED`] in one's place stands for an SVG that is too complicated
+//! to draw. Pixels are stored RGB (opaque images) or RGBA with PREMULTIPLIED alpha —
 //! egui's native format, so a cache hit is a QOI decode plus a straight copy.
 
 use egui::{Color32, ColorImage};
@@ -32,6 +33,8 @@ pub enum DecodeError {
     TooLarge,
     /// Not an image format we know.
     Unsupported,
+    /// An SVG that takes too long, too much memory or too deep a stack to draw.
+    TooComplex,
     Decode(String),
 }
 
@@ -41,6 +44,7 @@ impl std::fmt::Display for DecodeError {
             DecodeError::Missing(e) => write!(f, "can't read file: {e}"),
             DecodeError::TooLarge => write!(f, "file too large"),
             DecodeError::Unsupported => write!(f, "unsupported image format"),
+            DecodeError::TooComplex => write!(f, "too complicated to draw"),
             DecodeError::Decode(e) => write!(f, "decode failed: {e}"),
         }
     }
@@ -125,7 +129,7 @@ pub fn load_original(path: &Path, max_px: u32) -> Result<ColorImage, DecodeError
     let bytes = std::fs::read(path).map_err(|e| DecodeError::Missing(e.to_string()))?;
     let max_px = max_px.max(1);
     let pixels = if is_svg(path, &bytes) {
-        render_svg(path, &bytes, SVG_ORIGINAL_PX.min(max_px))?
+        draw_svg(path, &bytes, SVG_ORIGINAL_PX.min(max_px))?
     } else {
         decode_raster(path, &bytes, max_px)?.0
     };
@@ -152,6 +156,9 @@ pub(crate) fn load_pixels(cache_dir: &Path, path: &Path, target_px: u32) -> Resu
     let target_px = target_px.max(1);
     let cached = cache_file(cache_dir, path, &meta, target_px);
     if let Ok(bytes) = std::fs::read(&cached) {
+        if bytes == REFUSED && !older_than(&cached, REFUSED_FOR) {
+            return Err(DecodeError::TooComplex);
+        }
         match decode_qoi(&bytes) {
             Some(p) => {
                 touch_if_old(&cached);
@@ -165,7 +172,12 @@ pub(crate) fn load_pixels(cache_dir: &Path, path: &Path, target_px: u32) -> Resu
 
     let bytes = std::fs::read(path).map_err(|e| DecodeError::Missing(e.to_string()))?;
     let (pixels, cache_it) = if is_svg(path, &bytes) {
-        (render_svg(path, &bytes, target_px)?, true)
+        let drawn = draw_svg(path, &bytes, target_px);
+        if matches!(drawn, Err(DecodeError::TooComplex)) {
+            // Up to 10 s of work: remembered in the thumbnail's place.
+            let _ = std::fs::write(&cached, REFUSED);
+        }
+        (drawn?, true)
     } else {
         decode_raster(path, &bytes, target_px)?
     };
@@ -359,30 +371,27 @@ fn take_budget(left: &AtomicU64, n: u64) -> bool {
     left.try_update(Ordering::Relaxed, Ordering::Relaxed, |l| l.checked_sub(n)).is_ok()
 }
 
-/// A raster picture from outside, at most `target_px` on its longer side.
-pub(crate) fn raster_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
-    decode_raster(Path::new(""), bytes, target_px).map(|(px, _)| px)
+/// The SVG file `path` holding `bytes`. Only Lodestar's own console artwork is drawn here; any
+/// other could end or stall the whole app, so it is drawn in a process with limits.
+fn draw_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
+    if crate::theme::console_art::is_own_file(path) {
+        render_svg(bytes, path.parent(), target_px)
+    } else {
+        super::child::draw(bytes, path.parent(), target_px)
+    }
 }
 
-/// An SVG from outside, its longer side `target_px`, drawn from what it holds itself: no file it
-/// links to is read and an SVG inside it is left out. It may still take any time and memory, or
-/// all the stack: only for a process with limits (`icon::child`).
-pub(crate) fn svg_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
-    use resvg::usvg;
-    let mut opt = usvg::Options::default();
-    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    let left = AtomicU64::new(MAX_LINKED_BYTES);
-    let held = usvg::ImageHrefResolver::default_data_resolver();
-    opt.image_href_resolver.resolve_data = Box::new(move |mime, data, opts| {
-        let raster = image::guess_format(&data).is_ok() && mime != "image/svg+xml";
-        (raster && take_budget(&left, data.len() as u64)).then(|| held(mime, data, opts)).flatten().filter(linked_ok)
-    });
-    draw_svg(bytes, &opt, target_px)
+/// Whether the SVG in `bytes`, from anywhere, can be shown; no file it links to is read.
+pub fn check_svg(bytes: &[u8]) -> Result<(), DecodeError> {
+    super::child::draw(bytes, None, super::ImgSize::Thumb.max_px()).map(drop)
 }
 
-fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
-    use resvg::usvg;
-    let mut opt = usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
+/// Draw an SVG in this process, its longer side `target_px`. Pictures it links to are read from
+/// `dir` (None: none are). One from outside may take any time and memory, or all the stack: only
+/// `child` calls this for those.
+pub(super) fn render_svg(bytes: &[u8], dir: Option<&Path>, target_px: u32) -> Result<Pixels, DecodeError> {
+    use resvg::{tiny_skia, usvg};
+    let mut opt = usvg::Options { resources_dir: dir.map(Path::to_path_buf), ..Default::default() };
     // usvg reads whatever a link names: a device (/dev/zero) or a pipe would never end, so only
     // plain files are passed on to its own reader, and all the pictures together within a
     // budget, each small enough to decode.
@@ -390,6 +399,7 @@ fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, Decod
     let read = usvg::ImageHrefResolver::default_string_resolver();
     let budget = left.clone();
     opt.image_href_resolver.resolve_string = Box::new(move |href, opts| {
+        opts.resources_dir.as_ref()?;
         let meta = std::fs::metadata(opts.get_abs_path(Path::new(href))).ok()?;
         (meta.is_file() && take_budget(&budget, meta.len())).then(|| read(href, opts)).flatten().filter(linked_ok)
     });
@@ -397,12 +407,7 @@ fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, Decod
     opt.image_href_resolver.resolve_data = Box::new(move |mime, data, opts| {
         take_budget(&left, data.len() as u64).then(|| held(mime, data, opts)).flatten().filter(linked_ok)
     });
-    draw_svg(bytes, &opt, target_px)
-}
-
-fn draw_svg(bytes: &[u8], opt: &resvg::usvg::Options, target_px: u32) -> Result<Pixels, DecodeError> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(bytes, opt).map_err(|e| DecodeError::Decode(e.to_string()))?;
+    let tree = usvg::Tree::from_data(bytes, &opt).map_err(|e| DecodeError::Decode(e.to_string()))?;
     let size = tree.size();
     let (sw, sh) = (size.width(), size.height());
     if !(sw.is_finite() && sh.is_finite()) || sw <= 0.0 || sh <= 0.0 {
@@ -450,14 +455,22 @@ pub(crate) fn write_qoi_atomic(dest: &Path, px: &Pixels) {
     }
 }
 
+const DAY: Duration = Duration::from_secs(86_400);
+/// What is kept in place of the thumbnail of an SVG that was too complicated to draw, which is
+/// tried again after `REFUSED_FOR`. (Not an empty file: a power cut can leave one of those.)
+const REFUSED: &[u8] = b"too complicated to draw\n";
+const REFUSED_FOR: Duration = Duration::from_secs(30 * 86_400);
+
+/// `p` was last written more than `age` ago (false when that can't be told).
+fn older_than(p: &Path, age: Duration) -> bool {
+    let written = std::fs::metadata(p).and_then(|m| m.modified());
+    written.is_ok_and(|m| SystemTime::now().duration_since(m).unwrap_or_default() > age)
+}
+
 /// Refresh the mtime of a cache file used again (approximate LRU for pruning). Only touches
 /// files older than a day so hits normally cost no write.
 fn touch_if_old(p: &Path) {
-    const DAY: Duration = Duration::from_secs(86_400);
-    let Ok(m) = std::fs::metadata(p).and_then(|m| m.modified()) else {
-        return;
-    };
-    if SystemTime::now().duration_since(m).unwrap_or_default() > DAY
+    if older_than(p, DAY)
         && let Ok(f) = std::fs::File::options().write(true).open(p)
     {
         let _ = f.set_modified(SystemTime::now());

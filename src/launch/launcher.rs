@@ -654,12 +654,6 @@ impl Launcher {
         self.active.push(id);
     }
 
-    /// Tests: `id` no longer counts as running.
-    #[cfg(test)]
-    pub fn pretend_stopped(&mut self, id: GameId) {
-        self.active.retain(|&a| a != id);
-    }
-
     /// Tests: `id` counts as launched as `kind`.
     #[cfg(test)]
     pub fn pretend_kind(&mut self, id: GameId, kind: ResolvedKind) {

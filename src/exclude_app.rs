@@ -47,8 +47,6 @@ impl AppState {
         self.library.replace(shown);
         // The user's collections as stored (a delete / merge may have changed them).
         self.library.user = crate::library::user::load(&self.db);
-        // A game added again (another id) has its mark at once.
-        self.name_backups();
         // Folds move sessions with the rows they fold.
         match self.db.sessions() {
             Ok(all) => self.history.replace(all),

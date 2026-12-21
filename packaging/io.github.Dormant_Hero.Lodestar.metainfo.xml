@@ -80,14 +80,6 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.18.22" date="2026-12-21" type="stable">
-      <description>
-        <p>A Save backups page shows every backup and what it holds, and restores saves in one step; you can choose
-          when saves are backed up and how long backups are kept. Lodestar shows what Steam is doing while it gets a
-          game ready, and Resume always goes back to the game. New: a gamer card with a level from your
-          achievements, and a choice of icons for Lodestar.</p>
-      </description>
-    </release>
     <release version="0.18.21" date="2026-12-20" type="stable">
       <description>
         <p>Save backups now find many more saves (Lutris, Wine and Bottles prefixes, Steam's cloud folders,

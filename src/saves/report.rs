@@ -12,7 +12,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 /// Why a game has saves to back up, or hasn't.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
     /// Saves were found.
     Found,
@@ -28,16 +28,11 @@ pub enum Why {
     NoPrefix,
     /// The list knows it, and nothing is at any of its save paths here.
     NothingThere,
-    /// Only files the game came with are at its save paths (empty placeholders, its default
-    /// settings): no saves yet.
-    Shipped,
 }
 
 impl Why {
     pub fn of(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Why {
-        if l.found.file_count() > 0 && l.shipped {
-            Why::Shipped
-        } else if l.found.file_count() > 0 {
+        if l.found.file_count() > 0 {
             if find::left_out(l, g, backed).is_some() { Why::Cloud } else { Why::Found }
         } else if !l.known && l.prefix.is_some() && !l.prefix_own {
             Why::SharedPrefix
@@ -62,7 +57,6 @@ impl Why {
             }
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
             Why::NothingThere => "in the list, but nothing is at its save paths",
-            Why::Shipped => "no saves yet: only files the game came with (empty placeholders, default settings)",
         }
     }
 }
@@ -123,18 +117,18 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     }
     let count = |w: &Why| rows.iter().filter(|r| r.why == *w).count();
     let _ = writeln!(out, "Games looked at: {}", rows.len());
-    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere, Why::Shipped] {
+    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere] {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
-        if w == Why::Cloud && count(&w) > 0 {
-            let _ = writeln!(
-                out,
-                "        (backed up when you back the game up by hand, or with Settings → Save backups → Advanced → \
-                 \"{}\")",
-                crate::saves::CLOUD_HEADING
-            );
-        }
     }
-    for w in [Why::Found, Why::Cloud, Why::Shipped, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
+    if count(&Why::Cloud) > 0 {
+        let _ = writeln!(
+            out,
+            "        (backed up when you back the game up by hand, or with Settings → Save backups → Advanced → \
+             \"{}\")",
+            crate::saves::CLOUD_HEADING
+        );
+    }
+    for w in [Why::Found, Why::Cloud, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
         let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
         if group.is_empty() {
             continue;
@@ -207,7 +201,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
     let c = &config.save_backups;
     let ctx = super::worker::Ctx {
         folder: c.folder(paths),
-        limits: Default::default(),
+        limits: super::store::Limits::of(c),
         paths: paths.clone(),
         scan: config.scan.clone(),
         online: false,

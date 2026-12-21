@@ -196,13 +196,6 @@ pub enum Act {
     OptiOff(GameId),
     /// The answer to "OptiScaler changed" before a launch.
     OptiAnswer(crate::optiscaler_app::Answer),
-    /// Settings: "When to back up", and one picked.
-    /// (for all games, or a game's own in its Saves menu; None picked: the same as all games).
-    SavesWhenMenu(Option<GameId>),
-    SavesWhen(Option<GameId>, Option<crate::saves::rules::When>),
-    /// Settings: "How long to keep backups", and one picked.
-    SavesKeepMenu(Option<GameId>),
-    SavesKeep(Option<GameId>, Option<crate::saves::rules::Keep>),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
     /// A on one of its backups: ask first (a centred confirm).
@@ -213,18 +206,6 @@ pub enum Act {
     BackUpAllSaves,
     /// Menu → Library: back up the saves of the category the player is in.
     BackUpCategorySaves,
-    /// Menu → Library → Save backups: the page of every game's backups (backups.rs).
-    BackupsPageMenu,
-    /// A game on that page (`GameRef::key`): its Restore saves and backups.
-    BackupsGame(String),
-    /// A backup on it: what it holds, and Restore this backup.
-    BackupContents(std::path::PathBuf),
-    /// "Restore latest for several games": tick games, then the question.
-    RestorePickMenu,
-    RestoreTick(GameId),
-    AskRestoreLatest,
-    /// The question's Restore.
-    RestoreLatest,
 }
 
 /// The controller settings' switches and choices.
@@ -255,8 +236,6 @@ pub enum Setting {
     VideoVolume(i8),
     /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
     GameBackground,
-    /// Settings → Visuals: the app icon (the next one, app_icon_app.rs).
-    AppIcon,
     /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).
     StoreClips,
     /// Settings → Visuals: the store clip tried first (short loop ↔ trailer).
@@ -298,10 +277,9 @@ pub enum Setting {
     BlackoutScreen(u8),
     /// Show each screen's number on it.
     IdentifyScreens,
-    /// Settings → General: save backups on / off.
+    /// Settings → General: save backups on / off, and backing up after playing.
     SaveBackups,
-    /// Mark the games that are backed up.
-    SavesMark,
+    SavesAfterPlay,
     /// Back up this cloud source's games with the others too, or not.
     SavesCloud(crate::saves::CloudSource),
 }
@@ -392,16 +370,6 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
-    /// Settings: "When to back up", "How long to keep backups".
-    SavesWhen,
-    SavesKeep,
-    /// Menu → Library → Save backups (backups.rs), a game on it, a backup's contents.
-    BackupsPage,
-    BackupsGame(String),
-    BackupContents(std::path::PathBuf),
-    /// "Restore latest for several games" and its question.
-    RestorePick,
-    RestoreLatestAsk,
     /// A game's OptiScaler (optiscaler.rs).
     OptiScaler(GameId),
     /// "Turn OptiScaler off?" over it.
