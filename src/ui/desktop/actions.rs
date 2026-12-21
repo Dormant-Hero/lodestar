@@ -68,6 +68,10 @@ pub(crate) enum Action {
     SaveBackups(GameId),
     /// Right-click → Restore saves…: its newest backup, after one question.
     RestoreSaves(GameId),
+    /// A game's Saves section: Restore… on one of its backups (asked first).
+    RestoreBackup(GameId, std::path::PathBuf),
+    /// A game's Saves section: Back up now (also when its store's cloud keeps its saves).
+    BackUpGame(GameId),
     /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
     BackupsPage,
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
@@ -316,6 +320,13 @@ impl DesktopUi {
                     d.ask_latest = true;
                 }
             }
+            Action::RestoreBackup(id, path) => {
+                self.dlg.saves = saves_ui::SavesDlg::open(st, id);
+                if let Some(d) = &mut self.dlg.saves {
+                    d.ask_backup = Some(path);
+                }
+            }
+            Action::BackUpGame(id) => st.back_up_game_saves(id),
             Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),

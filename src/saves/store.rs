@@ -46,6 +46,20 @@ impl Backup {
     }
 }
 
+/// How long ago `ts` was, in plain words ("2 hours ago", "yesterday"); past a month, the day
+/// ("on 20 Dec").
+pub fn ago_label(ts: i64, now: i64) -> String {
+    match now - ts {
+        s if s < 90 => "just now".into(),
+        s if s < 3600 => format!("{} minutes ago", s / 60),
+        s if s < 2 * 3600 => "an hour ago".into(),
+        s if s < 86_400 => format!("{} hours ago", s / 3600),
+        s if s < 2 * 86_400 => "yesterday".into(),
+        s if s < 31 * 86_400 => format!("{} days ago", s / 86_400),
+        _ => format!("on {}", day_label(ts)),
+    }
+}
+
 /// Local time (year, month, day, hour, minute, second, weekday 0 = Sunday).
 pub fn local(ts: i64) -> (i64, u32, u32, u32, u32, u32, u32) {
     // SAFETY: localtime_r only writes into the struct it is given.

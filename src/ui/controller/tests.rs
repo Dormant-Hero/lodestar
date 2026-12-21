@@ -1837,7 +1837,7 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
 fn save_backups_show_nothing_until_switched_on() {
     let (_d, mut st, mut ui) = saves_setup();
     let has = |items: Vec<Item>, label: &str| items.iter().any(|i| i.label == label);
-    assert!(!has(ui.game_option_items(&st, 1), "Save backups"));
+    assert!(!has(ui.game_option_items(&st, 1), "Saves"));
     ui.open(&st.library);
     assert!(!ui.library_items(&st).iter().any(|i| i.act == Some(Act::BackUpCategorySaves)));
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
@@ -1850,17 +1850,21 @@ fn save_backups_show_nothing_until_switched_on() {
     for l in ["Back up game saves", "Back up saves after playing", "Back up all saves now"] {
         assert!(general.iter().any(|g| g == l), "{l}: {general:?}");
     }
-    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").expect("the line");
+    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Saves").expect("the line");
     assert_eq!((line.value.as_deref(), line.act), (Some(""), Some(Act::SaveBackupsMenu(1))), "none yet");
     // The count comes from the backup thread's last count, never from the folder on the spot.
     let key = st.library.get(1).map(|g| format!("{}-{}", g.source.key(), g.source_id)).unwrap();
     let mut totals = crate::saves::worker::Totals::default();
     totals.per_game.insert(key, (3, 1_800_000_000));
     st.saves.totals = Some(totals);
-    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").unwrap();
+    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Saves").unwrap();
     let want = format!("3 · {}", crate::saves::store::day_label(1_800_000_000));
     assert_eq!(line.value.as_deref(), Some(want.as_str()));
-    assert!(!has(ui.game_option_items(&st, 3), "Save backups"), "an emulated game: not yet");
+    let emulated = ui.game_option_items(&st, 3).into_iter().find(|i| i.label == "Saves").expect("said");
+    assert_eq!(emulated.value.as_deref(), Some("Not backed up yet"), "an emulated game: not yet");
+    let menu = ControllerUi::save_backup_items(&st, 3);
+    assert_eq!(labels_of(&menu), ["Saves"], "nothing to do yet");
+    assert_eq!(menu[0].value.as_deref(), Some("Emulator saves aren't backed up yet."));
     let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
     assert_eq!(cat.label, "Back up saves");
     // After playing is a switch, saved.
@@ -1923,8 +1927,8 @@ fn restoring_a_backup_asks_first() {
     st.saves.view = Some((1, None));
     ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", ControllerUi::save_backup_items(&st, 1), 0.0));
     let items = ControllerUi::save_backup_items(&st, 1);
-    assert_eq!(labels_of(&items), ["Back up saves now", "Backups"]);
-    assert_eq!(items[1].value.as_deref(), Some("Looking…"));
+    assert_eq!(labels_of(&items), ["Saves", "Back up saves now", "Backups"]);
+    assert_eq!(items[2].value.as_deref(), Some("Looking…"));
     let view = View {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false), a_backup("/b/newer-format.zip", 1, true)],
         known: true,
@@ -1937,7 +1941,7 @@ fn restoring_a_backup_asks_first() {
     let when = crate::saves::store::when_label(1_800_000_000);
     let row = m.items.iter().find(|i| i.label == when).expect("the backup");
     assert_eq!(row.value.as_deref(), Some("12 MB · After playing"));
-    assert_eq!(row.act, Some(Act::AskRestoreSaves(1, "/b/new.zip".into())));
+    assert_eq!(row.act, Some(Act::BackupContents("/b/new.zip".into())), "what it holds, and Restore this backup");
     let newer = m.items.iter().find(|i| i.value.as_deref() == Some("Made by a newer Lodestar")).unwrap();
     assert_eq!(newer.act, None, "shown, not restorable");
     assert!(
@@ -1967,8 +1971,8 @@ fn restoring_is_refused_while_a_game_runs() {
     st.saves.view = Some((1, Some(View { backups: vec![a_backup("/b/x.zip", 5, false)], ..Default::default() })));
     st.launcher.pretend_running(2);
     let items = ControllerUi::save_backup_items(&st, 1);
-    assert_eq!(items[0].label, "Close the game first");
-    assert!(items[0].value.as_deref().unwrap().contains("Bravo"), "{:?}", items[0].value);
+    let close = items.iter().find(|i| i.label == "Close the game first").expect("why first");
+    assert!(close.value.as_deref().unwrap().contains("Bravo"), "{:?}", close.value);
     ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", items, 0.0));
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/x.zip".into()), 0.0);
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::SaveBackups(1)), "no question");

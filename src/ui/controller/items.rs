@@ -235,10 +235,18 @@ impl ControllerUi {
             _ => "",
         };
         items.push(Item::value("Launch options", lo, Act::LaunchOptions(id)));
-        // Only once save backups are switched on (Settings), and for games whose saves can be
-        // found (not emulated, streamed or cloud games yet).
+        // Only once save backups are switched on (Settings). Every game but a streamed one has the
+        // line (an emulated game's says its saves aren't backed up yet).
+        if st.config.save_backups.enabled
+            && let Some(status) = st.save_status(id).filter(|s| *s != crate::saves_app::SaveStatus::Streamed)
+        {
+            let value = match status.short(crate::model::now_unix()) {
+                v if v.is_empty() => super::saves::menu_value(st, g),
+                v => v,
+            };
+            items.push(Item::value("Saves", value, Act::SaveBackupsMenu(id)));
+        }
         if st.config.save_backups.enabled && crate::saves_app::can_back_up(g) {
-            items.push(Item::value("Save backups", super::saves::menu_value(st, g), Act::SaveBackupsMenu(id)));
             // The quick way back after losing a save: its newest backup, one question.
             if let Some(b) = st.latest_backup(id) {
                 let value = format!("from {}", crate::saves::store::day_label(b.created));

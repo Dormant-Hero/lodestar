@@ -17,6 +17,7 @@ use egui::{Align, Color32, FontId, Rect, RichText, Sense, Ui, UiBuilder, pos2, v
 
 mod achievements;
 mod arrange;
+mod saves;
 mod sessions;
 pub(crate) use achievements::show_all_id;
 pub(crate) use arrange::{Arrange, Layout, save_layout};
@@ -158,6 +159,7 @@ impl DesktopUi {
             }
         }
 
+        let saves_now = saves::Saves::of(st, ui.ctx(), id);
         egui::Frame::new().inner_margin(egui::Margin { left: 16, right: 16, top: 4, bottom: 8 }).show(ui, |ui| {
             let g = &st.library.games[gi];
             let caps = self.caps_now(st, g.id);
@@ -229,6 +231,9 @@ impl DesktopUi {
                     }
                 }
                 let space = 18.0;
+                if let Some(s) = &saves_now {
+                    acts.extend(saves::section(ui, s, &pal, &ach_look, space));
+                }
                 acts.extend(achievements::section(ui, &mut st.images, id, ach.as_ref(), &pal, &ach_look, space));
                 sessions::section(ui, id, sessions::shown(&st.config.desktop, &st.history, id), &pal, &ach_look, space);
             });
@@ -505,6 +510,7 @@ impl DesktopUi {
     fn page_body(&mut self, ui: &mut Ui, st: &mut AppState, gi: usize) {
         let pal = self.pal;
         let (card, card_border, card_radius) = (self.fills.card, self.fills.card_border, self.fills.card_radius);
+        let saves_now = saves::Saves::of(st, ui.ctx(), st.library.games[gi].id);
         let ach = crate::ui::achievements::for_game(st, st.library.games[gi].id);
         let rich = self.rich_doc(st, st.library.games[gi].id);
         let g = &st.library.games[gi];
@@ -526,9 +532,13 @@ impl DesktopUi {
         let images = std::cell::RefCell::new(&mut st.images);
         let videos = &mut self.desc_videos;
         let ach_open = std::cell::RefCell::new(None);
+        let saves_acts = std::cell::RefCell::new(vec![]);
         let played = sessions::shown(&st.config.desktop, &st.history, g.id);
         let achievements = |ui: &mut Ui| {
             let mut images = images.borrow_mut();
+            if let Some(s) = &saves_now {
+                saves_acts.borrow_mut().extend(saves::section(ui, s, &pal, &ach_look, 26.0));
+            }
             *ach_open.borrow_mut() = achievements::section(ui, &mut images, g.id, ach.as_ref(), &pal, &ach_look, 26.0);
             sessions::section(ui, g.id, played, &pal, &ach_look, 26.0);
         };
@@ -599,6 +609,7 @@ impl DesktopUi {
             acts.push(Action::OpenUrl(url));
         }
         acts.extend(ach_open.take());
+        acts.extend(saves_acts.take());
         self.actions.extend(acts);
     }
 

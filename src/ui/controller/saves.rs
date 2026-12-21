@@ -21,17 +21,38 @@ pub(super) fn menu_value(st: &AppState, g: &Game) -> String {
 impl ControllerUi {
     /// The game menu → Save backups: its side menu, filled once the backup thread has looked.
     pub(super) fn open_save_backups(&mut self, st: &mut AppState, id: GameId, now: f64) {
-        st.look_at_saves(id);
-        let m = Menu::new(MenuKind::SaveBackups(id), "Save backups", Self::save_backup_items(st, id), now)
+        if st.library.get(id).is_some_and(crate::saves_app::can_back_up) {
+            st.look_at_saves(id);
+        }
+        let m = Menu::new(MenuKind::SaveBackups(id), "Saves", Self::save_backup_items(st, id), now)
             .with_subtitle(crate::ui::game_name(st, id))
             .wide();
         self.menus.push(m);
     }
 
-    /// The Save backups menu's lines: Back up saves now, then the backups newest first, then notes.
+    /// The game's Saves menu (the desktop game page's Saves section): what is known of its saves,
+    /// Back up saves now (Restore saves first when it has no saves here but backups), then the
+    /// backups newest first, each opening what it holds and Restore this backup; then notes.
     pub(super) fn save_backup_items(st: &AppState, id: GameId) -> Vec<Item> {
         let s = &st.saves;
         let mut v = vec![];
+        let status = st.save_status(id);
+        if let Some(status) = &status {
+            v.push(Item::info("Saves", status.line(crate::model::now_unix())));
+            if matches!(status, crate::saves_app::SaveStatus::Emulated) {
+                return v;
+            }
+            if let (crate::saves_app::SaveStatus::InBackups { .. }, Some(b)) = (status, st.latest_backup(id)) {
+                v.push(
+                    Item::value(
+                        "Restore saves",
+                        format!("from {}", store::day_label(b.created)),
+                        Act::AskRestoreSaves(id, b.path),
+                    )
+                    .with_help("Puts its newest backup back. It asks first."),
+                );
+            }
+        }
         let blocked = st.restore_waits(id);
         if blocked {
             let name = crate::ui::launching::running(st).map(|r| crate::ui::game_name(st, r));
@@ -83,9 +104,8 @@ impl ControllerUi {
                     continue;
                 }
                 let value = format!("{} · {}", size_label(b.size), b.kind.label());
-                // Each row keeps its act while a restore runs (one at a time: A then says so),
-                // so the selection stays on the same backup.
-                v.push(Item::value(label, value, Act::AskRestoreSaves(id, b.path.clone())));
+                // What it holds, and Restore this backup (asked first).
+                v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }
         }
         if let Some(c) = view.cloud.or(view.cloud_partly) {

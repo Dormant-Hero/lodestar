@@ -2108,6 +2108,11 @@ fn drawn_at(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) ->
     shown.iter().find(|(_, g)| g.text() == text).map(|(r, _)| *r)
 }
 
+/// Where `text` was drawn last (on top).
+fn drawn_last_at(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> Option<egui::Rect> {
+    shown.iter().rev().find(|(_, g)| g.text() == text).map(|(r, _)| *r)
+}
+
 /// Click the middle of `at`, then draw a few frames; the texts of the last one.
 fn click_at(ui: &mut DesktopUi, st: &mut AppState, at: egui::Rect) -> Vec<(egui::Rect, std::sync::Arc<egui::Galley>)> {
     let press = |pressed| egui::Event::PointerButton {
@@ -2230,7 +2235,8 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     }
     let shown = frame_with(&mut ui, &mut st, vec![]);
     assert!(drawn_at(&shown, "~/.local/share/madeup").is_some(), "its own folder is listed");
-    let restore = drawn_at(&shown, "Restore…").expect("a backup to restore");
+    // The dialog's (drawn last, over the game page's Saves section and its own Restore…).
+    let restore = drawn_last_at(&shown, "Restore…").expect("a backup to restore");
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_some(), "it asks first");
     assert_eq!(st.saves.restoring, None);
@@ -2250,7 +2256,7 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let shown = frame_with(&mut ui, &mut st, vec![]);
     let note = "Close the game first: saves are never restored while a game runs.";
     assert!(drawn_at(&shown, note).is_some(), "{:?}", shown.iter().map(|(_, g)| g.text()).collect::<Vec<_>>());
-    let restore = drawn_at(&shown, "Restore…").unwrap();
+    let restore = drawn_last_at(&shown, "Restore…").unwrap();
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
 }

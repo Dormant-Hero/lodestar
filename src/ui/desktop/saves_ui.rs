@@ -35,6 +35,8 @@ pub(crate) struct SavesDlg {
     /// Right-click → Restore saves… (and the testing hook `save-backups-confirm`): ask about its
     /// newest backup once it is listed.
     pub ask_latest: bool,
+    /// A game's Saves section: ask about this backup once it is listed.
+    pub ask_backup: Option<PathBuf>,
 }
 
 impl SavesDlg {
@@ -51,6 +53,7 @@ impl SavesDlg {
             pick: None,
             backing_up: false,
             ask_latest: false,
+            ask_backup: None,
         })
     }
 }
@@ -115,6 +118,14 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         d.ask_latest = false;
         d.confirm = Some(b.clone());
     }
+    if let Some(p) = d.ask_backup.clone()
+        && let Some(b) = view.as_ref().and_then(|v| v.backups.iter().find(|b| b.path == p))
+    {
+        d.ask_backup = None;
+        d.confirm = Some(b.clone());
+    }
+    // Nothing of it here now: nothing to keep first (the question says so).
+    let none_here = view.as_ref().is_some_and(|v| v.folders.is_empty() || v.shipped);
     let blocked = st.restore_waits(d.id);
     let mut asked = Asked::default();
     let (_, close) = modal(ctx, "ls_save_backups", pal, 600.0, |ui| {
@@ -147,7 +158,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         asked.close = f.primary;
     });
     if let Some(b) = d.confirm.clone() {
-        match confirm_restore(ctx, &b, &d.name, blocked, pal, fam) {
+        match confirm_restore(ctx, &b, &d.name, none_here, blocked, pal, fam) {
             Some(true) => {
                 d.confirm = None;
                 asked.restore = Some(b);
@@ -460,6 +471,7 @@ fn confirm_restore(
     ctx: &egui::Context,
     b: &Backup,
     name: &str,
+    none_here: bool,
     blocked: bool,
     pal: &Pal,
     fam: &egui::FontFamily,
@@ -467,7 +479,12 @@ fn confirm_restore(
     let mut answer = None;
     let (_, close) = modal(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
         title(ui, "Restore saves?", Some(name), pal, fam);
-        let text = format!("Restore the backup from {}? {RESTORE_NOTE}", when_in_text(b.created));
+        let note = if none_here {
+            "There are no saves of it on this computer now, so there is nothing to keep first."
+        } else {
+            RESTORE_NOTE
+        };
+        let text = format!("Restore the backup from {}? {note}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
         let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});

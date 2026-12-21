@@ -170,6 +170,10 @@ pub struct View {
     pub have_list: bool,
     /// Another Lodestar was busy with save backups: nothing was looked at.
     pub locked: bool,
+    /// What was found is only what the game came with: no saves yet (`Located::shipped`).
+    pub shipped: bool,
+    /// Whether the saves found differ from its newest backup's (None: no backup, or no saves).
+    pub changed: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -608,7 +612,11 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         backups.extend(store::list_game(folder, other));
     }
     backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
+    let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    let changed = newest.filter(|_| l.found.file_count() > 0 && !l.shipped).map(|n| changed_since(&l.found, &n.path));
     View {
+        changed,
+        shipped: l.shipped,
         folders,
         backups,
         known: l.known,
@@ -623,6 +631,28 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         have_list,
         locked: false,
     }
+}
+
+/// Whether the saves found differ from those in `backup`: other files, or a file of another
+/// size or time (no save file is read).
+fn changed_since(found: &super::walk::Found, backup: &Path) -> bool {
+    let Ok(idx) = archive::read_index(backup) else { return true };
+    let mut now: Vec<(PathBuf, u64, i64)> = vec![];
+    for (root, files) in &found.roots {
+        for f in files {
+            let p = root.join(f);
+            let Ok(m) = std::fs::symlink_metadata(&p) else { return true };
+            now.push((p, m.len(), std::os::unix::fs::MetadataExt::mtime(&m)));
+        }
+    }
+    let mut then: Vec<(PathBuf, u64, i64)> = vec![];
+    for f in &idx.files {
+        let Some(r) = idx.roots.get(f.root) else { return true };
+        then.push((Path::new(&r.path).join(&f.rel), f.size, f.mtime));
+    }
+    now.sort();
+    then.sort();
+    now != then
 }
 
 /// [`back_up_into`], for tests.

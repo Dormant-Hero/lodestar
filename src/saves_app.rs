@@ -47,6 +47,8 @@ pub struct SavesState {
     pub batch: Option<Batch>,
     /// The "Back up all" toast's Show was pressed: the Save backups page opens (desktop).
     pub show_page: bool,
+    /// The game a game page's Saves section shows, and what was found (None while it looks).
+    pub page_view: Option<(GameId, Option<View>)>,
 }
 
 /// A game with backups, as the Save backups page lists it.
@@ -77,6 +79,86 @@ impl BackedUp {
 pub fn latest_of(backups: &[crate::saves::store::Backup]) -> Option<&crate::saves::store::Backup> {
     let usable = || backups.iter().filter(|b| !b.newer);
     usable().find(|b| b.kind != Kind::BeforeRestore).or_else(|| usable().next())
+}
+
+/// What a game page's Saves section says about a game, first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveStatus {
+    /// Save backups are switched off.
+    Off,
+    /// An emulated game: its emulator's saves aren't backed up (yet).
+    Emulated,
+    /// Streamed: its saves stay where it runs.
+    Streamed,
+    /// Looking for its saves.
+    Looking,
+    /// Another Lodestar is busy with save backups.
+    Locked,
+    /// Backed up (its newest backup, how many), and the saves are as then.
+    BackedUp { when: i64, count: usize },
+    /// Backed up, and the saves changed since.
+    Changed { when: i64, count: usize },
+    /// Saves found here, never backed up.
+    NotYet,
+    /// Its store's cloud keeps them, and they aren't backed up here (left out of "Back up all").
+    Cloud(&'static str),
+    /// No saves here, and backups of them (from this game, or from when it had another id).
+    InBackups { when: i64 },
+    /// No saves here yet: `shipped`, only the files the game came with.
+    NoSaves { shipped: bool },
+    /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
+    /// games too.
+    Unknown { shared: bool },
+}
+
+impl SaveStatus {
+    /// The line, in plain words.
+    pub fn line(&self, now: i64) -> String {
+        use crate::saves::store::{ago_label, when_in_text};
+        let backups = |n: usize| if n == 1 { "1 backup".to_string() } else { format!("{n} backups") };
+        match self {
+            SaveStatus::Off => "Save backups are off (Settings → Save backups).".into(),
+            SaveStatus::Emulated => "Emulator saves aren't backed up yet.".into(),
+            SaveStatus::Streamed => "A streamed game's saves stay where it runs.".into(),
+            SaveStatus::Looking => "Looking for its saves…".into(),
+            SaveStatus::Locked => crate::saves::LOCKED_NOTE.into(),
+            SaveStatus::BackedUp { when, count } => {
+                format!("Backed up {} · {}", ago_label(*when, now), backups(*count))
+            }
+            SaveStatus::Changed { when, .. } => {
+                format!("Saves changed since the last backup ({})", ago_label(*when, now))
+            }
+            SaveStatus::NotYet => "Not backed up yet".into(),
+            SaveStatus::Cloud(c) => format!("Kept in {} (not backed up here)", crate::saves::cloud_name(c)),
+            SaveStatus::InBackups { when } => {
+                format!("No saves on this computer. Saves from {} are in your backups.", when_in_text(*when))
+            }
+            SaveStatus::NoSaves { shipped: true } => "No saves yet: only the files the game came with".into(),
+            SaveStatus::NoSaves { shipped: false } => "No saves found yet".into(),
+            SaveStatus::Unknown { shared: false } => "Lodestar doesn't know where this game saves.".into(),
+            SaveStatus::Unknown { shared: true } => "Lodestar doesn't know where this game saves. It runs in a Wine \
+                                                      prefix other games share, so Lodestar doesn't guess which \
+                                                      files there are its: add its save folder."
+                .into(),
+        }
+    }
+
+    /// The same, short (a menu's value, the controller game page's stats).
+    pub fn short(&self, now: i64) -> String {
+        use crate::saves::store::ago_label;
+        match self {
+            SaveStatus::Off => "Off".into(),
+            SaveStatus::Emulated | SaveStatus::NotYet => "Not backed up yet".into(),
+            SaveStatus::Streamed | SaveStatus::Looking | SaveStatus::Locked => String::new(),
+            SaveStatus::BackedUp { when, .. } => format!("Backed up {}", ago_label(*when, now)),
+            SaveStatus::Changed { .. } => "Changed since the last backup".into(),
+            SaveStatus::Cloud(c) => format!("In {}", crate::saves::cloud_name(c)),
+            SaveStatus::InBackups { .. } => "In your backups".into(),
+            SaveStatus::NoSaves { .. } => "No saves yet".into(),
+            SaveStatus::Unknown { .. } => "Folder not known".into(),
+        }
+    }
+
 }
 
 /// A name as backups are matched by once a game's id has changed (it was removed from the
@@ -618,6 +700,79 @@ impl AppState {
         self.saves_send(Job::Look { game });
     }
 
+    /// A game page shows this game's Saves section: what is found, once (again after a backup or
+    /// a restore of it, or a folder added).
+    pub fn look_for_page(&mut self, id: GameId) {
+        if !self.config.save_backups.enabled || self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
+            return;
+        }
+        let Some(g) = self.library.get(id).filter(|g| can_back_up(g)) else { return };
+        let game = self.game_info_adopting(g);
+        self.saves.page_view = Some((id, None));
+        self.saves_send(Job::Look { game });
+    }
+
+    /// What a game page's Saves section says first about this game (`page_view`, else what the
+    /// backup folder's list knows while it looks).
+    pub fn save_status(&self, id: GameId) -> Option<SaveStatus> {
+        let g = self.library.get(id)?;
+        if matches!(g.source, Source::Emulator | Source::Romm) {
+            return Some(SaveStatus::Emulated);
+        }
+        if !can_back_up(g) {
+            return Some(SaveStatus::Streamed);
+        }
+        if !self.config.save_backups.enabled {
+            return Some(SaveStatus::Off);
+        }
+        let dialog = self.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
+        let Some(v) = self.page_saves(id).or(dialog) else {
+            // While it looks: what the backup folder says.
+            return Some(match latest_of(&self.backups_of(id)) {
+                Some(b) => SaveStatus::BackedUp { when: b.created, count: self.backups_of(id).len() },
+                None => SaveStatus::Looking,
+            });
+        };
+        if v.locked {
+            return Some(SaveStatus::Locked);
+        }
+        let latest = latest_of(&v.backups);
+        let found = !v.folders.is_empty() && !v.shipped;
+        let own = !self.own_save_folders(id).is_empty();
+        Some(match (found, latest) {
+            (true, Some(b)) if v.changed == Some(true) => {
+                SaveStatus::Changed { when: b.created, count: v.backups.len() }
+            }
+            (true, Some(b)) => SaveStatus::BackedUp { when: b.created, count: v.backups.len() },
+            (true, None) => match v.left_out(&self.config.save_backups.cloud_backed(), own) {
+                Some(c) => SaveStatus::Cloud(c),
+                None => SaveStatus::NotYet,
+            },
+            (false, Some(b)) => SaveStatus::InBackups { when: b.created },
+            (false, None) if v.shipped => SaveStatus::NoSaves { shipped: true },
+            (false, None) if !v.known && !own => SaveStatus::Unknown { shared: v.prefix_shared },
+            (false, None) => SaveStatus::NoSaves { shipped: false },
+        })
+    }
+
+    /// What a game page's Saves section knows of this game (None: not looked at yet, or looking).
+    pub fn page_saves(&self, id: GameId) -> Option<&View> {
+        self.saves.page_view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref())
+    }
+
+    /// Something changed for this game (backed up, restored, a folder added): what is shown of it
+    /// is looked at again, keeping what is there until the answer.
+    fn look_again(&mut self, id: GameId) {
+        let shown = |s: &Option<(GameId, Option<View>)>| s.as_ref().is_some_and(|(v, _)| *v == id);
+        if !shown(&self.saves.view) && !shown(&self.saves.page_view) {
+            return;
+        }
+        if let Some(g) = self.library.get(id) {
+            let game = self.game_info_adopting(g);
+            self.saves_send(Job::Look { game });
+        }
+    }
+
     /// The dialog / menu closed.
     pub fn close_saves_view(&mut self) {
         self.saves.view = None;
@@ -705,6 +860,9 @@ impl AppState {
             }
             Done::Progress { done, total, name } => self.saves.progress = Some((done, total, name)),
             Done::Looked { id, view } => {
+                if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
+                    self.saves.page_view = Some((id, Some(view.clone())));
+                }
                 if self.saves.view.as_ref().is_some_and(|(v, _)| *v == id) {
                     self.saves.view = Some((id, Some(view)));
                 }
@@ -822,9 +980,7 @@ impl AppState {
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
                         _ => {}
                     }
-                    if self.saves.view.as_ref().is_some_and(|(v, _)| v == id) {
-                        self.look_at_saves(*id);
-                    }
+                    self.look_again(*id);
                 }
                 if !one {
                     let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();
@@ -1457,6 +1613,9 @@ mod tests {
         let listed = st.backed_up_games();
         assert_eq!(listed.len(), 1);
         assert_eq!((listed[0].id, listed[0].key.as_str()), (Some(new.id), "lutris-34"));
+        st.look_for_page(new.id);
+        settle(&mut st);
+        assert!(matches!(st.save_status(new.id), Some(SaveStatus::InBackups { .. })), "{:?}", st.save_status(new.id));
 
         // Restore puts its saves back where they were.
         st.add_own_save_folder(new.id, saves.clone());
