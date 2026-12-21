@@ -344,7 +344,7 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     hint_text(
         ui,
         "Over a limit, the oldest backups go first. Each game's newest backup, and the backups made before a \
-         restore, are always kept, and you're told whenever one is removed.",
+         restore, are always kept. This page notes the latest removal until Lodestar closes.",
         pal,
     );
     ui.add_space(8.0);
