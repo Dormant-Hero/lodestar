@@ -7,6 +7,7 @@
 //! (`Config::app_icon`, app_icon_app.rs).
 
 pub mod custom;
+pub mod menu;
 
 use parking_lot::RwLock;
 use std::path::Path;
