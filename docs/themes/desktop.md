@@ -121,9 +121,15 @@ own, later states over earlier ones. A state without `when` never applies. An el
 
 - `{self.hovered}` holds while the pointer is on the element; on a box, while it is on anything inside it. A
   popup over the element takes it away.
-- `{self.pressed}` holds while the mouse button is held down on an element with an action.
+- `{self.pressed}` holds while the main mouse button is down on an element with an action, for as long as
+  letting go would still click it: not after a long press, or once the pointer has moved away.
 - `{self.active}` holds while the element's `active_if` condition does: a tab that is the shown one.
 - `{item.hovered}` and `{item.selected}` say the same of a tile, list row or group header.
+
+`{self.…}` also works in what the element itself shows, such as its text; in its `visible_if` and `hidden_if`
+it is always empty. To show an element only while a condition holds, have a state set `visible`, or an `opacity`
+other than the element's own: with `opacity = 0` it is not drawn, can't be clicked, and leaves its place empty.
+On a box, `opacity` fades everything in it.
 
 A hover or press look never takes a click: whatever is under the element still gets it. A state can't change
 `type`, `id`, `children`, `item_elements`, `repeat`, `rows`, `action`, `visible_if`, `hidden_if`,
@@ -131,7 +137,8 @@ A hover or press look never takes a click: whatever is under the element still g
 `row_sizes`, `column_sizes`, `order`, `clip`, `modal`), `z` or `tooltip`; the Check page names a state that
 tries, and one that sets a key the element hasn't got. A state that changes where an
 element goes or how big it is (`pos`, `size`, `width`, `height`, `min`, `max`, `margin`, `padding`, `dock`,
-`cell`, `halign`, `valign`, `visible`) lays the part out again while it holds. Elements are clicked where they are
+`cell`, `halign`, `valign`, `visible`) lays the part out again while it holds, and so does one that changes a text's words or font, or a picture's file,
+unless the element has both a `width` and a `height`. Elements are clicked where they are
 drawn, except that the pointer finds everything where it is without the states that read `{self.hovered}` or
 `{self.pressed}`: growing under the pointer doesn't make an element flicker. In a tile, list row or group header
 those keys stay as they are.
@@ -157,4 +164,5 @@ It keeps its kind: `set:` with a value of another kind changes nothing, and an e
 variable to false. In a list of actions each reads the variables as the ones before it left them.
 A box with `visible_if = "{var.tab} == 1"` is the first tab's page: while another tab is shown it takes no room
 and nothing in it can be clicked. Variables keep their values from game to game and start again when another
-theme is shown. A name uses letters, digits, `_` and `-`, and a part has at most 64 variables.
+theme is shown. The tiles share one set of variables, and so do the list rows and the group headers: `toggle:` in
+one tile changes them all. A name uses letters, digits, `_` and `-`, and a part has at most 64 variables.

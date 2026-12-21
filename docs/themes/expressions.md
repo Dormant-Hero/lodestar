@@ -32,7 +32,7 @@ The parts of the desktop window ([desktop.md](desktop.md)) read a few values mor
 | Group | Values |
 |---|---|
 | Game | `game.notes`, `game.series`, `game.version`, `game.region`, `game.agerating`, `game.installdir`, `game.releasedate`, `game.modified`, and the lists `game.features` and `game.links` (the links by name) |
-| Game art | `art.sourceicon`: the icon of the add-on the game comes from (empty for the stores Lodestar reads itself, which have none in its list); `art.platformicon`: the outline of the game's console (empty for a PC game) |
+| Game art | `art.sourceicon`: the icon of the add-on the game comes from (empty for the stores Lodestar reads itself, which have none in its list); `art.platformicon`: the outline of the game's console, in white, so give the picture a `tint` where the background is light (empty for a PC game) |
 | Settings | `ui.show_names` and `ui.background_image` (true while the window shows names under covers and the game's background), `ui.cover_width` and `ui.cover_height` (the cover size, in points: `width = "{ui.cover_width}"`) |
 | Item | in a tile, list row or group header: `item.hovered`, `item.selected`, `item.index` (from 0), `item.first`, `item.last`, `item.alt` (every other one) |
 | Element | `self.hovered`, `self.pressed`, `self.active` (desktop.md, "States") |

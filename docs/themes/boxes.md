@@ -143,12 +143,14 @@ start.
 
 A `slot` is a place for one of Lodestar's own controls (`slot = "play"`, `"search"` …). It takes the size its
 `width`, `height` and place give it. Whatever the part draws above it (a later element, a higher `z`) is drawn
-over the control; whatever comes before it, under. A click on something drawn over a control that does nothing
-when clicked still reaches the control.
+over the control; whatever comes before it, under. A click goes to the topmost of them that does something when
+clicked, so one on decoration drawn over a control still reaches the control.
 
 A `width` or `height` of `"auto"` is as long as Lodestar's control comes out, and the part is laid out again
 when that changes. A control whose size changes with the room it gets (a text that wraps) is held at the largest
-size it came out at after two changes, until the part's size, the game or the part's variables change.
+size it came out at after two changes, and grows a few times at most, until the part's size, the game or the
+part's variables change. Tiles share one size for each slot, the largest any of them needed, and so do list rows
+and group headers.
 
 ## Text
 
