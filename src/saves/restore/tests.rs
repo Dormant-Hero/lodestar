@@ -103,6 +103,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
         game: game(),
+        also: vec![],
         fits: &|_| true,
         shared: &|_| false,
         fits_file: &|_| false,
@@ -402,6 +403,15 @@ fn only_this_games_backup_and_folders() {
     let mut other = req(&f, &idle);
     other.game = GameRef { source_id: "8".into(), name: "Another".into(), ..game() };
     assert_eq!(restore(&other, Faults::default()), Err(Error::OtherGame("Made-up Quest".into())));
+    assert_eq!(snapshot(&f.home), before);
+    // The same game added to the library again (another id): its earlier backup is its own, and
+    // the saves it replaces are kept with its backups now.
+    other.also = vec![game().key()];
+    restore(&other, Faults::default()).unwrap();
+    let kept = super::super::store::list_game(&f.folder, &other.game);
+    assert_eq!(kept.iter().map(|b| b.kind).collect::<Vec<_>>(), [archive::Kind::BeforeRestore]);
+    let f = fx();
+    let before = snapshot(&f.home);
     let not_its = |_: &Path| false;
     let mut r = req(&f, &idle);
     r.fits = &not_its;

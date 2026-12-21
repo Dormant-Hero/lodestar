@@ -125,6 +125,11 @@ pub struct Index {
     /// Links, special files and unreadable names that were left out.
     #[serde(default)]
     pub skipped: Vec<String>,
+    /// The save-location list's name for the game, when it knew the game: a game added to the
+    /// library again (another id) still finds its backups by it. Older backups have none (an
+    /// older Lodestar reading this one passes it by).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub list: String,
 }
 
 impl Index {
@@ -249,13 +254,28 @@ pub fn part_path(dest: &Path) -> PathBuf {
 /// Write `plan` as the zip `dest` (see the module notes). `dest` must not exist. On any
 /// failure nothing is left behind.
 pub fn write(dest: &Path, plan: &Plan) -> Result<Index, Error> {
-    write_with(dest, plan, |f| f)
+    write_listed(dest, plan, "")
+}
+
+/// [`write`], naming the game as the save-location list does (`list`, empty: unknown).
+pub fn write_listed(dest: &Path, plan: &Plan, list: &str) -> Result<Index, Error> {
+    write_in(dest, plan, list, |f| f)
 }
 
 /// [`write`] with the file wrapped (tests put a writer that fails part-way, like a full drive).
+#[cfg(test)]
 pub fn write_with<W: Write + Seek>(
     dest: &Path,
     plan: &Plan,
+    wrap: impl FnOnce(std::fs::File) -> W,
+) -> Result<Index, Error> {
+    write_in(dest, plan, "", wrap)
+}
+
+fn write_in<W: Write + Seek>(
+    dest: &Path,
+    plan: &Plan,
+    list: &str,
     wrap: impl FnOnce(std::fs::File) -> W,
 ) -> Result<Index, Error> {
     let part = part_path(dest);
@@ -267,7 +287,7 @@ pub fn write_with<W: Write + Seek>(
     }
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(Error::Write)?;
     let done = (|| {
-        let index = write_zip(wrap(file), plan)?;
+        let index = write_zip(wrap(file), plan, list)?;
         // On disk (fsync through any descriptor flushes the file), then read back before it
         // gets its name.
         std::fs::File::open(&part).and_then(|f| f.sync_all()).map_err(Error::Write)?;
@@ -285,7 +305,7 @@ pub fn write_with<W: Write + Seek>(
     done
 }
 
-fn write_zip<W: Write + Seek>(w: W, plan: &Plan) -> Result<Index, Error> {
+fn write_zip<W: Write + Seek>(w: W, plan: &Plan, list: &str) -> Result<Index, Error> {
     let mut zip = zip::ZipWriter::new(w);
     let mut index = Index {
         format: FORMAT,
@@ -296,6 +316,7 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan) -> Result<Index, Error> {
         roots: vec![],
         files: vec![],
         skipped: plan.skipped.clone(),
+        list: list.to_string(),
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;
@@ -693,6 +714,30 @@ pub(crate) mod tests {
         assert_eq!(plain_rel("a/b.sav"), Some(PathBuf::from("a/b.sav")));
         for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a/.", "a\0b"] {
             assert_eq!(plain_rel(bad), None, "{bad:?}");
+        }
+    }
+
+    /// The save-location list's name is kept in the index when known; an index without it (made
+    /// by 0.18.21) still reads, and one with it has nothing else changed (0.18.21 passes it by).
+    #[test]
+    fn the_lists_name_is_kept_and_older_indexes_read() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.sav"), b"slot one").unwrap();
+        let dest = t.path().join("out/2026.zip");
+        let idx = write_listed(&dest, &plan_of(&root, &["a.sav"]), "Made-up Quest").unwrap();
+        assert_eq!(read_index(&dest).unwrap().list, "Made-up Quest");
+        let mut json = serde_json::to_value(&idx).unwrap();
+        json.as_object_mut().unwrap().remove("list");
+        let old: Index = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(old, Index { list: String::new(), ..idx.clone() });
+        // Without a name, none is written.
+        assert!(!serde_json::to_string(&old).unwrap().contains("\"list\""));
+        // The fields 0.18.21 reads are the same.
+        let new = serde_json::to_value(&idx).unwrap();
+        for (k, v) in json.as_object().unwrap() {
+            assert_eq!(new.get(k), Some(v), "{k}");
         }
     }
 

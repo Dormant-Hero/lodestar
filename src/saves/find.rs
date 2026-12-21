@@ -52,6 +52,9 @@ pub struct GameInfo {
     pub prefix_games: usize,
     /// Whether what runs the game keeps its saves in the store's cloud.
     pub syncs: Syncs,
+    /// Backups made for this game while it had another id (removed from the library and added
+    /// again), found by its name: listed and restored as its own.
+    pub adopted: Vec<super::archive::GameRef>,
 }
 
 /// Whether what runs a game keeps its saves in its store's cloud: only then is it left out of
@@ -316,6 +319,7 @@ impl GameInfo {
             steam_users: vec![],
             prefix_games: 0,
             syncs,
+            adopted: vec![],
         }
     }
 }

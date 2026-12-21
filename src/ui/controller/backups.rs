@@ -60,7 +60,12 @@ impl ControllerUi {
                     games_word(games.len()),
                     size_label(t.bytes)
                 )));
-                for g in &games {
+                // Games no longer in the library last, under their own heading.
+                let (mine, gone): (Vec<&BackedUp>, Vec<&BackedUp>) = games.iter().partition(|g| g.id.is_some());
+                for (i, g) in mine.iter().chain(&gone).enumerate() {
+                    if i == mine.len() {
+                        v.push(Item::heading("Backups for games not in your library"));
+                    }
                     let value = format!(
                         "{} · {} · {}",
                         store::day_label(g.newest),

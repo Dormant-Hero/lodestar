@@ -52,7 +52,8 @@ pub struct SavesState {
 /// A game with backups, as the Save backups page lists it.
 #[derive(Clone, Debug)]
 pub struct BackedUp {
-    /// `GameRef::key`.
+    /// The library game's `<source>-<source id>`, or (not in the library) the backups' own key
+    /// (`GameRef::key`).
     pub key: String,
     /// In the library (else it can't be restored from Lodestar).
     pub id: Option<GameId>,
@@ -76,6 +77,23 @@ impl BackedUp {
 pub fn latest_of(backups: &[crate::saves::store::Backup]) -> Option<&crate::saves::store::Backup> {
     let usable = || backups.iter().filter(|b| !b.newer);
     usable().find(|b| b.kind != Kind::BeforeRestore).or_else(|| usable().next())
+}
+
+/// A name as backups are matched by once a game's id has changed (it was removed from the
+/// library and added again): its letters and digits, in lower case ("Rayman 2: The Great
+/// Escape" and "Rayman 2 - The Great Escape" are one).
+pub fn name_key(s: &str) -> String {
+    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// Whether a game of these names (`name_key`s) is the one a folder of backups is of: by the
+/// game's name in them, or the save-location list's (newer backups).
+fn backups_named(bs: &[crate::saves::store::Backup], names: &[String]) -> bool {
+    let has = |n: &str| {
+        let k = name_key(n);
+        !k.is_empty() && names.contains(&k)
+    };
+    bs.iter().any(|b| has(&b.game.name) || has(&b.list))
 }
 
 /// Why "Back up all" leaves games out, as the Save backups page groups them.
@@ -237,6 +255,51 @@ impl AppState {
         GameInfo::of(g, &self.config.save_backups)
     }
 
+    /// [`game_info`](Self::game_info), with the backups it made while it had another id
+    /// ([`adopted_backups`](Self::adopted_backups)): for looking at one game, and restoring.
+    fn game_info_adopting(&self, g: &Game) -> GameInfo {
+        let mut info = self.game_info(g);
+        info.adopted = self.adopted_backups(g).iter().filter_map(|bs| bs.first()).map(|b| b.game.clone()).collect();
+        info
+    }
+
+    /// The keys (`<source>-<source id>`) of the library's games.
+    fn library_keys(&self) -> std::collections::HashSet<String> {
+        self.library.games.iter().map(|g| format!("{}-{}", g.source.key(), g.source_id)).collect()
+    }
+
+    /// The folders of backups that are this game's though made under another id: no game of the
+    /// library has their store and id, and they are of a game of its name (removed from the
+    /// library and added again: Lutris gives such a game a new id).
+    pub fn adopted_backups(&self, g: &Game) -> Vec<&[crate::saves::store::Backup]> {
+        let Some(t) = self.saves.totals.as_ref() else { return vec![] };
+        let owned = self.library_keys();
+        let names: Vec<String> =
+            [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()).collect();
+        t.all
+            .iter()
+            .filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key())) && backups_named(bs, &names))
+            .map(Vec::as_slice)
+            .collect()
+    }
+
+    /// A game's backups, its own and those from when it had another id, newest first.
+    pub fn backups_of(&self, id: GameId) -> Vec<crate::saves::store::Backup> {
+        let Some(g) = self.library.get(id) else { return vec![] };
+        let Some(t) = self.saves.totals.as_ref() else { return vec![] };
+        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let mut v: Vec<crate::saves::store::Backup> = t
+            .all
+            .iter()
+            .filter(|bs| bs.first().is_some_and(|b| b.game.key() == key))
+            .flatten()
+            .chain(self.adopted_backups(g).into_iter().flatten())
+            .cloned()
+            .collect();
+        v.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
+        v
+    }
+
     /// Whether a folder can be kept in the settings: one whose name isn't text (not UTF-8) can't,
     /// and keeping it would make every later save of the settings fail.
     pub(crate) fn keepable(&mut self, path: &Path) -> bool {
@@ -388,7 +451,7 @@ impl AppState {
             self.notify_error(why);
             return;
         }
-        let game = self.game_info(g);
+        let game = self.game_info_adopting(g);
         self.saves.restoring = Some(id);
         self.saves.restored = None;
         self.saves_send(Job::Restore { game, backup });
@@ -427,29 +490,49 @@ impl AppState {
     /// Every game with backups, newest backup first (then by name).
     pub fn backed_up_games(&self) -> Vec<BackedUp> {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
-        // Each frame the page is open: the library by store and id, once.
+        // Each frame the page is open: the library by store and id, and by name, once.
         let by_ref: std::collections::HashMap<(&str, &str), GameId> =
             self.library.games.iter().map(|g| ((g.source.key(), g.source_id.as_str()), g.id)).collect();
-        let mut v: Vec<BackedUp> = t
-            .all
-            .iter()
-            .filter_map(|bs| {
-                let first = bs.first()?;
-                let id = by_ref.get(&(first.game.source.as_str(), first.game.source_id.as_str())).copied();
-                let name = id
-                    .and_then(|id| self.library.get(id))
-                    .map(|g| g.display_name().to_string())
-                    .unwrap_or_else(|| first.game.name.clone());
-                Some(BackedUp {
-                    key: first.game.key(),
-                    id,
-                    name,
-                    newest: bs.iter().map(|b| b.created).max().unwrap_or(0),
-                    bytes: bs.iter().map(|b| b.size).sum(),
-                    backups: bs.clone(),
-                })
-            })
-            .collect();
+        let mut by_name: std::collections::HashMap<String, GameId> = Default::default();
+        // The installed one first (the same game from two stores), then the oldest in the library.
+        let mut games: Vec<&Game> = self.library.games.iter().collect();
+        games.sort_by_key(|g| (!g.installed, g.id));
+        for g in games {
+            for n in [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()) {
+                by_name.entry(n).or_insert(g.id);
+            }
+        }
+        let mut v: Vec<BackedUp> = vec![];
+        let mut at: std::collections::HashMap<GameId, usize> = Default::default();
+        for bs in &t.all {
+            let Some(first) = bs.first() else { continue };
+            // Its game by store and id, else (made under another id) by name.
+            let id = by_ref.get(&(first.game.source.as_str(), first.game.source_id.as_str())).copied().or_else(|| {
+                bs.iter()
+                    .flat_map(|b| [name_key(&b.game.name), name_key(&b.list)])
+                    .find_map(|k| by_name.get(&k).copied().filter(|_| !k.is_empty()))
+            });
+            if let Some(i) = id.and_then(|id| at.get(&id).copied()) {
+                let e = &mut v[i];
+                e.backups.extend(bs.iter().cloned());
+                e.backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
+                e.newest = e.newest.max(bs.iter().map(|b| b.created).max().unwrap_or(0));
+                e.bytes += bs.iter().map(|b| b.size).sum::<u64>();
+                continue;
+            }
+            let g = id.and_then(|id| self.library.get(id));
+            if let Some(id) = id {
+                at.insert(id, v.len());
+            }
+            v.push(BackedUp {
+                key: g.map_or_else(|| first.game.key(), |g| format!("{}-{}", g.source.key(), g.source_id)),
+                id,
+                name: g.map_or_else(|| first.game.name.clone(), |g| g.display_name().to_string()),
+                newest: bs.iter().map(|b| b.created).max().unwrap_or(0),
+                bytes: bs.iter().map(|b| b.size).sum(),
+                backups: bs.clone(),
+            });
+        }
         v.sort_by(|a, b| b.newest.cmp(&a.newest).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         v
     }
@@ -470,16 +553,7 @@ impl AppState {
 
     /// A game's newest backup this Lodestar can restore.
     pub fn latest_backup(&self, id: GameId) -> Option<crate::saves::store::Backup> {
-        let g = self.library.get(id)?;
-        let key = format!("{}-{}", g.source.key(), g.source_id);
-        self.saves
-            .totals
-            .as_ref()?
-            .all
-            .iter()
-            .find(|v| v.first().is_some_and(|b| b.game.key() == key))
-            .and_then(|v| latest_of(v))
-            .cloned()
+        latest_of(&self.backups_of(id)).cloned()
     }
 
     /// "Restore latest" for these games, one after the other: each game's newest backup goes back
@@ -517,7 +591,7 @@ impl AppState {
             let Some((id, _, path)) = b.queue.first().cloned() else { break };
             match self.library.get(id) {
                 Some(g) => {
-                    let game = self.game_info(g);
+                    let game = self.game_info_adopting(g);
                     self.saves.restoring = Some(id);
                     self.saves_send(Job::Restore { game, backup: path });
                     return;
@@ -538,7 +612,7 @@ impl AppState {
     /// Look up a game's save folders and backups (`saves.view`).
     pub fn look_at_saves(&mut self, id: GameId) {
         let Some(g) = self.library.get(id) else { return };
-        let game = self.game_info(g);
+        let game = self.game_info_adopting(g);
         let keep = self.saves.view.take().filter(|(v, _)| *v == id).and_then(|(_, v)| v);
         self.saves.view = Some((id, keep));
         self.saves_send(Job::Look { game });
@@ -1020,6 +1094,7 @@ mod tests {
             files: 0,
             saves_bytes: 0,
             newer,
+            list: String::new(),
         };
         let v = [
             b("newer.zip", Kind::Manual, true),
@@ -1338,6 +1413,66 @@ mod tests {
         st.back_up_saves(&[id, id]);
         assert!(st.saves.worker.is_none(), "nothing queued");
         assert_eq!(st.saves.progress, Some((3, 50, "Made-up Quest".into())));
+    }
+
+    /// A game added to the library again under a new id (Lutris gives a reinstalled game one)
+    /// still finds the backups made under its old id, by its name: the page lists them as its
+    /// own, its Saves section says they are there when it has no saves here, and they restore.
+    #[test]
+    fn a_game_added_again_under_a_new_id_finds_its_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let scan = |st: &mut AppState, id: &str| {
+            let g = ScannedGame::new(Source::Lutris, id, "Made-up Quest");
+            let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+            db.merge_scan(&[g], &[Source::Lutris]).unwrap();
+            st.reload_library();
+            st.library.games.iter().find(|g| g.name == "Made-up Quest").unwrap().clone()
+        };
+        let old = scan(&mut st, "12");
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let saves = st.paths.home.join("Games/made-up-quest/save");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+        st.add_own_save_folder(old.id, saves.clone());
+        settle(&mut st);
+        st.back_up_game_saves(old.id);
+        settle(&mut st);
+        // A second backup. Neither has a list name (no save-location list knows the game), as
+        // none made by 0.18.21 has: they are found by the game's name in their index.
+        std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+        st.back_up_game_saves(old.id);
+        settle(&mut st);
+
+        // Reinstalled: Lutris lists it under another id; its saves are gone, and the folder
+        // Lodestar was told about belongs to the old id.
+        let new = scan(&mut st, "34");
+        assert_eq!(new.source_id, "34");
+        std::fs::remove_dir_all(&saves).unwrap();
+        st.count_saves();
+        settle(&mut st);
+        assert_eq!(st.backups_of(new.id).len(), 2, "both backups are the game's");
+        assert!(st.latest_backup(new.id).is_some());
+        let listed = st.backed_up_games();
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].id, listed[0].key.as_str()), (Some(new.id), "lutris-34"));
+
+        // Restore puts its saves back where they were.
+        st.add_own_save_folder(new.id, saves.clone());
+        settle(&mut st);
+        st.restore_saves(new.id, st.latest_backup(new.id).unwrap().path);
+        settle(&mut st);
+        assert!(matches!(&st.saves.restored, Some((_, Ok(_)))), "{:?}", st.saves.restored);
+        assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"second");
+
+        // A game of another name doesn't take them.
+        let other = ScannedGame::new(Source::Lutris, "35", "Another Quest");
+        let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+        db.merge_scan(&[ScannedGame::new(Source::Lutris, "34", "Made-up Quest"), other], &[Source::Lutris]).unwrap();
+        st.reload_library();
+        let other = st.library.games.iter().find(|g| g.name == "Another Quest").unwrap().id;
+        assert!(st.backups_of(other).is_empty());
     }
 
     #[test]

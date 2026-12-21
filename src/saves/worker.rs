@@ -483,6 +483,7 @@ fn do_job(
             let req = restore::Request {
                 backup: &backup,
                 game: game.game.clone(),
+                also: game.adopted.iter().map(archive::GameRef::key).collect(),
                 fits: &fits,
                 shared: &shared,
                 fits_file: &fits_file,
@@ -601,9 +602,15 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
             });
         }
     }
+    // Its own backups, and those from when it had another id, newest first.
+    let mut backups = store::list_game(folder, &g.game);
+    for other in &g.adopted {
+        backups.extend(store::list_game(folder, other));
+    }
+    backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     View {
         folders,
-        backups: store::list_game(folder, &g.game),
+        backups,
         known: l.known,
         cloud: l.cloud,
         cloud_partly: l.cloud_partly,
@@ -721,7 +728,7 @@ fn back_up_into(
         return Outcome::Same;
     }
     let path = store::new_path(&dir, created);
-    match archive::write(&path, &plan) {
+    match archive::write_listed(&path, &plan, l.entry.as_ref().map_or("", |e| e.0.as_str())) {
         Ok(idx) => {
             if let Some(n) = newest
                 && archive::read_index(&n.path).is_ok_and(|old| old.same_saves(&idx))

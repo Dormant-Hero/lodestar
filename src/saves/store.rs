@@ -26,6 +26,8 @@ pub struct Backup {
     pub saves_bytes: u64,
     /// Made by a newer Lodestar (listed, not restored).
     pub newer: bool,
+    /// The save-location list's name for the game (`Index::list`; empty in older backups).
+    pub list: String,
 }
 
 impl Backup {
@@ -39,6 +41,7 @@ impl Backup {
             files: idx.files.len(),
             saves_bytes: idx.bytes(),
             newer: idx.format > archive::FORMAT,
+            list: idx.list.clone(),
         }
     }
 }

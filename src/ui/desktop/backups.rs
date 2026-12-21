@@ -447,14 +447,30 @@ fn list(
         card(ui, pal, |ui| empty_row(ui, "No game with backups matches.", false, pal));
         return;
     }
-    card(ui, pal, |ui| {
-        for (i, e) in shown.iter().enumerate() {
-            if i > 0 {
-                row_separator(ui, pal);
+    // Games no longer in the library apart, so their backups aren't lost among the others.
+    let (mine, gone): (Vec<&BackedUp>, Vec<&BackedUp>) = shown.iter().partition(|e| e.id.is_some());
+    let rows = |ui: &mut Ui, st: &mut AppState, v: &[&BackedUp], click: &mut Option<Click>| {
+        card(ui, pal, |ui| {
+            for (i, e) in v.iter().enumerate() {
+                if i > 0 {
+                    row_separator(ui, pal);
+                }
+                game_row(ui, st, page, e, busy, pal, click);
             }
-            game_row(ui, st, page, e, busy, pal, click);
-        }
-    });
+        });
+    };
+    if !mine.is_empty() {
+        rows(ui, st, &mine, click);
+    }
+    if !gone.is_empty() {
+        ui.add_space(14.0);
+        group_title(ui, "BACKUPS FOR GAMES NOT IN YOUR LIBRARY", pal);
+        ui.add_space(2.0);
+        let text = "Kept for you. Add the game to your library again and its backups are found by its name.";
+        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal.dim)).wrap());
+        ui.add_space(4.0);
+        rows(ui, st, &gone, click);
+    }
 }
 
 fn game_row(
@@ -503,7 +519,6 @@ fn game_row(
     let ng = truncated(p, &e.name, egui::FontId::proportional(14.0), fg, text_w);
     p.galley(pos2(x, rect.top() + 9.0), ng, fg);
     let sub = format!("{} · {} · {}", when_label(e.newest), backups_word(e.backups.len()), size_label(e.bytes));
-    let sub = if e.id.is_none() { format!("{sub} · not in your library") } else { sub };
     let sg = truncated(p, &sub, egui::FontId::proportional(12.0), pal.dim, text_w);
     p.galley(pos2(x, rect.top() + 31.0), sg, pal.dim);
     // Restore latest.
