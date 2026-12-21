@@ -483,7 +483,8 @@ fn a_changed_theme_saved_in_other_case_loads_again() {
 
 /// A launch whose game never started is no play: the player stopped the wait while the store
 /// client (or Steam, processing the game's shaders) got it ready. Its play count and last played
-/// are taken back, and it keeps no session. A game that ran still counts.
+/// are taken back, it keeps no session, and it is none of the plays its saves are backed up after.
+/// A game that ran still counts.
 #[test]
 fn a_launch_that_never_started_is_no_play() {
     let dir = tempfile::tempdir().unwrap();
@@ -497,6 +498,10 @@ fn a_launch_that_never_started_is_no_play() {
     g.installed = true;
     scanned(&mut st, &[g], &[Source::BattleNet]);
     let id = id_of(&st, "Overwatch");
+    st.saves.started = true;
+    st.config.save_backups.enabled = true;
+    st.config.save_backups.folder = Some(dir.path().join("backups"));
+    st.config.save_backups.set_when(crate::saves::rules::When::EveryPlays(3));
     st.launch(id);
     assert_eq!(st.library.get(id).unwrap().play_count, 1, "counted at launch");
     assert!(crate::ui::launching::starting(&st, id));
@@ -506,11 +511,20 @@ fn a_launch_that_never_started_is_no_play() {
     let g = st.library.get(id).unwrap();
     assert_eq!((g.play_count, g.last_played), (0, None), "taken back");
     assert!(st.db.sessions().unwrap().is_empty());
+    assert_eq!(st.plays_since_backup(id), 0);
+    // Nor is it backed up when that is after every play.
+    st.config.save_backups.set_when(crate::saves::rules::When::AfterPlay);
+    st.game_exited(id, 0);
+    assert!(!st.saves.busy);
+    st.config.save_backups.set_when(crate::saves::rules::When::EveryPlays(3));
     // Launched again: no longer a launch that ended unstarted.
     st.launch(id);
     assert!(!st.launcher.ended_unstarted(id));
+    st.game_exited(id, 60);
+    assert_eq!(st.plays_since_backup(id), 1, "one that ran is a play");
     st.launcher.stop_game(id);
     assert!(st.poll_until(Duration::from_secs(15), |s| s.launcher.active_games().is_empty()));
+    assert_eq!(st.plays_since_backup(id), 1);
 }
 
 /// A user theme "mine" with a "dark" colour scheme, saved as both modes' choice and drawn.

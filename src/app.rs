@@ -57,6 +57,8 @@ pub struct Toast {
 pub enum ToastAction {
     /// Lodestar's own update: "What's new" / Restart now (update_app.rs).
     Update,
+    /// "Back up all" finished: Show opens the Save backups page (saves_app.rs).
+    SaveBackups,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -809,6 +811,7 @@ impl AppState {
     }
 
     pub fn save_config(&mut self) {
+        self.saves_limits_changed();
         self.apply_launcher_settings();
         self.apply_tray_setting();
         self.publish_game_option_defaults();

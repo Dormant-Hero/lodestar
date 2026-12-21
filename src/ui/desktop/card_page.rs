@@ -41,6 +41,7 @@ enum Click {
 impl DesktopUi {
     pub(super) fn open_card_page(&mut self, st: &mut AppState) {
         self.stats = None;
+        self.backups = None;
         self.card = Some(CardPage::default());
         gc::open(st);
     }

@@ -18,7 +18,7 @@ mod display;
 mod games;
 mod general;
 mod metadata;
-mod saves;
+pub(super) mod saves;
 mod sidebar;
 mod theme_options;
 mod topbar;
@@ -97,6 +97,9 @@ pub(crate) struct SettingsDlg {
     /// "Manage add-ons…" / "Get more themes" was clicked: close Settings and open
     /// the Add-ons window on that page.
     pub(super) open_addons: Option<super::addons::Section>,
+    /// Save backups → the "Backups use …" row was clicked: close Settings and open the Save
+    /// backups page.
+    pub(super) open_backups: bool,
     /// Libraries: an add-on to switch on, which the Add-ons window asks about first.
     pub(super) prompt_addon: Option<String>,
     show_key: bool,
@@ -132,6 +135,7 @@ impl SettingsDlg {
             hidden_page: None,
             missing_page: None,
             open_addons: None,
+            open_backups: false,
             prompt_addon: None,
             show_key: false,
             key_edit: None,
@@ -233,7 +237,8 @@ impl DesktopUi {
         if changed {
             self.mark_config_dirty();
         }
-        if d.open_addons.is_some() {
+        if d.open_addons.is_some() || std::mem::take(&mut d.saves.show) || d.saves.restore.is_some() {
+            d.open_backups = d.open_addons.is_none();
             keep = false;
         }
         let open = keep && !close;

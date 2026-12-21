@@ -46,6 +46,8 @@ enum StatIcon {
     Deck(DeckRating),
     /// The value is drawn as a chip in this ProtonDB tier colour.
     Chip(Color32),
+    /// Save backups: a floppy disk, with a tick when they are in order.
+    Saves(bool),
 }
 
 /// What the big primary button does.
@@ -177,6 +179,7 @@ pub fn draw(
     dt: f32,
     opacity: f32,
     achievements: Option<&crate::achievements::State>,
+    saves: Option<&(String, bool)>,
 ) -> DetailsOut {
     let mut out = DetailsOut::default();
     let mut p = ui.painter_at(screen);
@@ -203,7 +206,12 @@ pub fn draw(
         out.clicked = rects.iter().position(|r| r.contains(pos));
     }
 
-    paint_stats(&page, &stats(game));
+    let mut rows = stats(game);
+    // Its saves, after the play time and last played (the row is cut where the screen ends).
+    if let Some((value, ok)) = saves {
+        rows.insert(rows.len().min(2), ("Saves", value.clone(), Some(StatIcon::Saves(*ok))));
+    }
+    paint_stats(&page, &rows);
     // Achievements (a column between the description and the cover) once there is something.
     let ach = achievements.filter(|a| matches!(a, State::Ready(_) | State::Hint(_)));
     let desc_right = match ach {
@@ -525,10 +533,14 @@ fn paint_stats(page: &Page, stats: &[(&str, String, Option<StatIcon>)]) {
         let glyph_w = match icon {
             Some(StatIcon::Gamepad(_)) => vh * 0.95,
             Some(StatIcon::Deck(_)) => vh * 0.72,
+            Some(StatIcon::Saves(_)) => vh * 0.8,
             Some(StatIcon::Chip(_)) | None => 0.0,
         };
-        let icon_w =
-            if matches!(icon, Some(StatIcon::Gamepad(_) | StatIcon::Deck(_))) { glyph_w + look.h(0.01) } else { 0.0 };
+        let icon_w = if matches!(icon, Some(StatIcon::Gamepad(_) | StatIcon::Deck(_) | StatIcon::Saves(_))) {
+            glyph_w + look.h(0.01)
+        } else {
+            0.0
+        };
         let chip_pad = vec2(look.h(0.012), look.h(0.004));
         let value_w = match chip {
             Some(_) => vg.size().x + chip_pad.x * 2.0,
@@ -552,6 +564,12 @@ fn paint_stats(page: &Page, stats: &[(&str, String, Option<StatIcon>)]) {
                     look.bg,
                 ),
                 StatIcon::Deck(d) => deck_glyph(p, c, glyph_w / 2.0, d, look.bg),
+                StatIcon::Saves(ok) => crate::ui::widgets::paint_icon(
+                    p,
+                    Rect::from_center_size(c, vec2(glyph_w, glyph_w)),
+                    if ok { crate::ui::widgets::Icon::SavedCheck } else { crate::ui::widgets::Icon::Save },
+                    if ok { look.text } else { look.dim },
+                ),
                 StatIcon::Chip(_) => {}
             }
         }

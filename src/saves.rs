@@ -7,6 +7,7 @@
 //! * `manifest`: Ludusavi's save-location list, fetched rarely and conditionally, cached.
 //! * `find`: a game's save folders (the list's paths in its prefix / home, the player's own).
 //! * `report`: `lodestar --save-backups-report`, every game's saves or why none were found.
+//! * `contents`: what a backup holds, from its index (the Save backups page).
 //! * `store`: the backup folder's layout, listing, and the limits.
 //! * `restore`: putting a backup back without ever damaging the current saves (stage, verify,
 //!   journal, atomic swap, rollback, recovery after a crash).
@@ -18,11 +19,13 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub mod archive;
+pub mod contents;
 pub mod find;
 pub mod lutris;
 pub mod manifest;
 pub mod report;
 pub mod restore;
+pub mod rules;
 pub mod store;
 pub mod walk;
 pub mod worker;
@@ -56,6 +59,11 @@ pub fn cloud_note(store: &str, heroic: bool) -> String {
         cloud_name(store)
     )
 }
+
+/// The same before restoring, for a game (or several) not looked at yet: said when the store or
+/// Heroic may keep its saves.
+pub const CLOUD_MAYBE: &str = "If a store or Heroic keeps saves in its cloud too, it may put its own copy back when \
+                               the game starts. If it asks which saves to keep, choose the ones on this computer.";
 
 /// The heading over the cloud sources the player may back up anyway, in both modes.
 pub const CLOUD_HEADING: &str = "Also back up games whose saves are kept in the cloud";
@@ -158,20 +166,35 @@ pub const RESTORE_NOTE: &str = "Your current saves are backed up first: restorin
 pub struct SavesConfig {
     /// Save backups are on (off for everyone until switched on).
     pub enabled: bool,
-    /// Back up a game's saves when it closes.
+    /// Back up a game's saves when it closes. On with `when` too: an older Lodestar, which
+    /// knows only this, then backs up after playing.
     pub after_play: bool,
+    /// When saves are backed up, when it isn't each time a game closes ([`rules::When::code`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub when: String,
+    /// Mark the games whose saves are backed up (a floppy disk with a tick in the list, on the
+    /// game page).
+    pub show_mark: bool,
     /// The cloud sources ([`CloudSource::key`]) whose games are backed up with the others and
     /// after playing too. Not named: those games are backed up only one by one, by hand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub cloud_sources: Vec<String>,
     /// The backup folder (None: [`default_folder`]).
     pub folder: Option<PathBuf>,
-    /// Backups kept per game (0 = no limit).
+    /// Backups kept per game (0 = no limit). With `keep_for`, 0: an older Lodestar, which knows
+    /// only this, then removes none.
     pub keep: u32,
+    /// How long backups are kept when it isn't a number of them ([`rules::Keep::code`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keep_for: String,
     /// MB per game (None = no limit).
     pub game_limit_mb: Option<u64>,
     /// MB in total (None = no limit).
     pub total_limit_mb: Option<u64>,
+    /// Games with a choice of their own for when they're backed up and how long backups are kept,
+    /// by game key as `own`.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub games: std::collections::BTreeMap<String, GameRules>,
     /// The player's own save folders, by game key (`<source>-<source id>`, as the backup
     /// folders are named), so they stay with the game as its backups do.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -182,16 +205,55 @@ pub struct SavesConfig {
     pub off: std::collections::BTreeMap<String, Vec<PathBuf>>,
 }
 
+/// One game's own choices (empty: the same as all games).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameRules {
+    /// The game's name when they were chosen: a game added to the library again has another id,
+    /// and still finds them by it (as it finds its backups).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// [`rules::When::code`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub when: String,
+    /// [`rules::Keep::code`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keep: String,
+}
+
+impl GameRules {
+    /// Nothing chosen.
+    pub fn is_empty(&self) -> bool {
+        self.when.is_empty() && self.keep.is_empty()
+    }
+
+    pub fn when(&self) -> Option<rules::When> {
+        rules::When::parse(&self.when)
+    }
+
+    /// One this Lodestar doesn't know (a newer one's) keeps every backup.
+    pub fn keep(&self) -> Option<rules::Keep> {
+        if self.keep.is_empty() {
+            return None;
+        }
+        Some(rules::Keep::parse(&self.keep).unwrap_or(rules::Keep::Last(0)))
+    }
+}
+
 impl Default for SavesConfig {
     fn default() -> Self {
         SavesConfig {
             enabled: false,
             after_play: true,
+            when: String::new(),
+            show_mark: true,
             cloud_sources: vec![],
             folder: None,
             keep: 5,
+            keep_for: String::new(),
             game_limit_mb: Some(2048),
             total_limit_mb: Some(20 * 1024),
+            games: Default::default(),
             own: Default::default(),
             off: Default::default(),
         }
@@ -212,6 +274,48 @@ impl SavesConfig {
             let order = |k: &String| CloudSource::ALL.iter().position(|s| s.key() == k);
             self.cloud_sources.sort_by_key(order);
         }
+    }
+
+    /// When games' saves are backed up on their own.
+    pub fn when(&self) -> rules::When {
+        if self.after_play { rules::When::parse(&self.when).unwrap_or_default() } else { rules::When::ByHand }
+    }
+
+    pub fn set_when(&mut self, w: rules::When) {
+        self.after_play = w != rules::When::ByHand;
+        let usual = matches!(w, rules::When::AfterPlay | rules::When::ByHand);
+        self.when = if usual { String::new() } else { w.code() };
+    }
+
+    /// Some games are backed up once a day or a week.
+    pub fn timed(&self) -> bool {
+        self.when().every().is_some() || self.games.values().any(|g| g.when().is_some_and(|w| w.every().is_some()))
+    }
+
+    /// Keep a game's own choices (`key`: [`SavesConfig::key`]); empty ones: the same as all games.
+    pub fn set_game_rules(&mut self, key: &str, r: GameRules) {
+        if r.is_empty() {
+            self.games.remove(key);
+        } else {
+            self.games.insert(key.to_string(), r);
+        }
+        // How the rule for all games is written depends on whether a game has its own.
+        self.set_keep_rule(self.keep_rule());
+    }
+
+    /// How long each game's backups are kept.
+    pub fn keep_rule(&self) -> rules::Keep {
+        rules::Keep::parse(&self.keep_for).unwrap_or(rules::Keep::Last(self.keep))
+    }
+
+    /// An older Lodestar knows only `keep`, for every game: it holds a number only while that is
+    /// all there is to know, else 0 (no limit), so that one removes nothing this one would keep.
+    pub fn set_keep_rule(&mut self, k: rules::Keep) {
+        let own = self.games.values().any(|g| g.keep().is_some());
+        (self.keep, self.keep_for) = match k {
+            rules::Keep::Last(n) if !own || n == 0 => (n, String::new()),
+            k => (0, k.code()),
+        };
     }
 
     pub fn is_default(&self) -> bool {
@@ -291,8 +395,80 @@ mod tests {
         assert_eq!((c.keep, c.game_limit_mb, c.total_limit_mb), (5, Some(2048), Some(20480)));
         let read: SavesConfig = toml::from_str("enabled = true").unwrap();
         assert!(read.enabled && read.after_play && read.keep == 5);
-        // Nothing written for no cloud source.
+        assert_eq!(c.keep_rule(), rules::Keep::Last(5));
+        assert_eq!(c.when(), rules::When::AfterPlay);
+        // Nothing written for no cloud source, nor for the usual time and way to keep backups.
+        let text = toml::to_string(&c).unwrap();
+        assert!(!text.contains("keep_for") && !text.contains("when"), "{text}");
         assert!(!toml::to_string(&c).unwrap().contains("cloud"));
+    }
+
+    /// Any other time than after playing is written so that an older Lodestar, which reads only
+    /// `after_play`, still backs up; one this Lodestar doesn't know is after playing here too.
+    #[test]
+    fn when_saves_are_backed_up_is_safe_in_other_versions() {
+        use rules::When;
+        let mut c = SavesConfig::default();
+        for w in When::CHOICES {
+            c.set_when(w);
+            assert_eq!(c.after_play, w != When::ByHand);
+            let read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+            assert_eq!((read.when(), &read), (w, &c));
+        }
+        c.set_when(When::Daily);
+        assert!(c.timed());
+        // Turned off there: off here too.
+        c.after_play = false;
+        assert_eq!(c.when(), When::ByHand);
+        c = toml::from_str("after_play = true\nwhen = \"before-play\"").unwrap();
+        assert_eq!(c.when(), When::AfterPlay);
+    }
+
+    /// A game's own choices stand over the ones for all games; without any it isn't written.
+    #[test]
+    fn a_game_can_have_its_own_choices() {
+        use rules::{Keep, When};
+        let mut c = SavesConfig::default();
+        let own = |w: Option<When>, k: Option<Keep>| GameRules {
+            name: "Made-up Quest".into(),
+            when: w.map(When::code).unwrap_or_default(),
+            keep: k.map(Keep::code).unwrap_or_default(),
+        };
+        c.set_game_rules("steam-1", own(Some(When::Weekly), None));
+        c.set_game_rules("steam-2", own(None, Some(Keep::Last(0))));
+        let read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(read, c);
+        assert!(c.timed(), "one game is enough");
+        assert_eq!((c.games["steam-1"].when(), c.games["steam-2"].when()), (Some(When::Weekly), None));
+        assert_eq!((c.games["steam-1"].keep(), c.games["steam-2"].keep()), (None, Some(Keep::Last(0))));
+        // An older Lodestar, which would hold steam-2 to the number for all games, has none.
+        assert_eq!((c.keep, c.keep_rule()), (0, Keep::Last(5)));
+        c.set_keep_rule(Keep::Last(10));
+        assert_eq!((c.keep, c.keep_rule()), (0, Keep::Last(10)));
+        c.set_keep_rule(Keep::Last(5));
+        // How long, as only a newer Lodestar knows: all of them, and it stays in the settings.
+        let newer = GameRules { keep: "size:5".into(), ..Default::default() };
+        assert_eq!(newer.keep(), Some(Keep::Last(0)));
+        assert!(toml::to_string(&newer).unwrap().contains("size:5"));
+        c.set_game_rules("steam-1", own(None, None));
+        c.set_game_rules("steam-2", own(None, None));
+        assert!(c.games.is_empty() && !toml::to_string(&c).unwrap().contains("games"));
+        assert_eq!((c.keep, c.keep_for.as_str()), (5, ""), "as it was");
+    }
+
+    /// Keeping by age is written so that an older Lodestar, which reads only `keep`, removes no
+    /// backup by number; a way to keep them this one doesn't know keeps them all too.
+    #[test]
+    fn how_long_backups_are_kept_is_safe_in_other_versions() {
+        let mut c = SavesConfig::default();
+        c.set_keep_rule(rules::Keep::Thinned);
+        assert_eq!((c.keep, c.keep_for.as_str(), c.keep_rule()), (0, "thinned", rules::Keep::Thinned));
+        let mut read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(read, c);
+        read.keep_for = "by-moon-phase".into();
+        assert_eq!(read.keep_rule(), rules::Keep::Last(0));
+        read.set_keep_rule(rules::Keep::Last(10));
+        assert_eq!((read.keep, read.keep_for.as_str()), (10, ""));
     }
 
     /// The cloud sources chosen are kept by their names, in their order; a name Lodestar doesn't
