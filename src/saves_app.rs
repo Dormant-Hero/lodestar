@@ -145,7 +145,9 @@ impl SaveStatus {
             SaveStatus::InBackups { when } => {
                 format!("No saves on this computer. Saves from {} are in your backups.", when_in_text(*when))
             }
-            SaveStatus::NoSaves { shipped: true } => "No saves yet: only the files the game came with".into(),
+            SaveStatus::NoSaves { shipped: true } => "No saves yet: only the files the game came with. If you \
+                                                      have saved in it, add its save folder."
+                .into(),
             SaveStatus::NoSaves { shipped: false } => "No saves found yet".into(),
             SaveStatus::Unknown { shared: false } => "Lodestar doesn't know where this game saves.".into(),
             SaveStatus::Unknown { shared: true } => "Lodestar doesn't know where this game saves. It runs in a Wine \
@@ -1050,7 +1052,8 @@ impl AppState {
                             if one && kind == Kind::Manual =>
                         {
                             self.notify(format!(
-                                "{name}: nothing to back up yet: no saves found, only files the game came with."
+                                "{name}: nothing to back up yet, only the files the game came with. If you have saved in it, \
+                                 add its save folder (Save backups… in desktop mode)."
                             ))
                         }
                         Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
