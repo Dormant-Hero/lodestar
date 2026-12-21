@@ -23,6 +23,8 @@ const EVERY: Duration = Duration::from_secs(10 * 60);
 const WAIT: Duration = Duration::from_secs(60);
 /// While only other save-backup work does (it is soon done).
 const SOON: Duration = Duration::from_secs(5);
+/// After a game closes: it and its launcher may still be writing.
+const CLOSED: Duration = Duration::from_secs(30);
 /// Games in one go (the backup thread also stops between two when the player asks for something).
 const AT_ONCE: usize = 20;
 /// Until a game is tried again, in seconds: its backup failed, or it had no saves here (its drive
@@ -118,6 +120,9 @@ impl AppState {
 
     /// A game closed (`game_exited`): its saves are backed up when the player asked for that.
     pub(crate) fn saves_after_play(&mut self, id: GameId) {
+        if let Some(at) = &mut self.saves.timer.at {
+            *at = (*at).max(Instant::now() + CLOSED);
+        }
         let c = &self.config.save_backups;
         let Some(g) = self.library.get(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
         let key = SavesConfig::key(g);
@@ -445,6 +450,13 @@ mod tests {
         due_now(&mut st);
         settle(&mut st);
         assert_eq!(kinds(&mut st, id).len(), 2, "the saves are as they were");
+        // Not right after a game closed.
+        a_day_ago(&mut st);
+        st.saves.timer.at = Some(Instant::now());
+        st.saves_after_play(id);
+        settle(&mut st);
+        st.saves_timer();
+        assert!(!st.saves.busy, "it may still be writing");
         // The game's own choice: only by hand, though the others are backed up every day.
         st.set_game_when(id, Some(When::ByHand));
         a_day_ago(&mut st);

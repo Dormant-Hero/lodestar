@@ -452,6 +452,9 @@ fn do_job(
                 if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
                     std::thread::sleep(std::time::Duration::from_secs(3));
+                    if quiet && !running.lock().is_empty() {
+                        break;
+                    }
                     r = back_up_into(g, &env, the_list(ctx, list), &ctx.folder, kind, now(), backed, &mut made);
                 }
                 if let Outcome::Changing(why) = r {
