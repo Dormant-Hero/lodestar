@@ -23,6 +23,9 @@ pub struct SavesState {
     pub view: Option<(GameId, Option<View>)>,
     /// What the backups use in all (Settings), once asked.
     pub totals: Option<Totals>,
+    /// The newest backup of each game name whose backups no library game owns by store and id
+    /// (made under an id it no longer has), for the lists' mark; with `totals`.
+    pub orphans: std::collections::HashMap<String, i64>,
     /// By cloud source, the games whose saves it keeps (Settings), once asked.
     pub cloud_counts: Option<Vec<(crate::saves::CloudSource, usize)>>,
     /// The last time the limits removed backups, or a game was over them (Settings shows it).
@@ -159,6 +162,22 @@ impl SaveStatus {
         }
     }
 
+    /// Its backups are in order: backed up, and nothing changed since.
+    pub fn backed_up(&self) -> bool {
+        matches!(self, SaveStatus::BackedUp { .. })
+    }
+}
+
+/// The game's mark in the lists (`show_mark`): its newest backup's time, when it has one and save
+/// backups are on. From the backup folder's counts (`Totals::per_game`), never a disk read.
+pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Option<i64> {
+    if !c.enabled || !c.show_mark {
+        return None;
+    }
+    let key = format!("{}-{}", g.source.key(), g.source_id);
+    let own = s.totals.as_ref()?.per_game.get(&key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
+    // Else its backups from when it had another id (found by its name).
+    own.or_else(|| [g.display_name(), g.name.as_str()].map(name_key).iter().find_map(|k| s.orphans.get(k).copied()))
 }
 
 /// A name as backups are matched by once a game's id has changed (it was removed from the
@@ -343,6 +362,23 @@ impl AppState {
         let mut info = self.game_info(g);
         info.adopted = self.adopted_backups(g).iter().filter_map(|bs| bs.first()).map(|b| b.game.clone()).collect();
         info
+    }
+
+    /// The newest backup of each name whose backups no game of the library owns by store and id
+    /// (`SavesState::orphans`), by `name_key`.
+    fn orphan_names(&self) -> std::collections::HashMap<String, i64> {
+        let mut v = std::collections::HashMap::new();
+        let Some(t) = self.saves.totals.as_ref() else { return v };
+        let owned = self.library_keys();
+        for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key()))) {
+            for b in bs {
+                for k in [name_key(&b.game.name), name_key(&b.list)].into_iter().filter(|k| !k.is_empty()) {
+                    let e = v.entry(k).or_insert(b.created);
+                    *e = (*e).max(b.created);
+                }
+            }
+        }
+        v
     }
 
     /// The keys (`<source>-<source id>`) of the library's games.
@@ -867,7 +903,10 @@ impl AppState {
                     self.saves.view = Some((id, Some(view)));
                 }
             }
-            Done::Totals(t) => self.saves.totals = Some(t),
+            Done::Totals(t) => {
+                self.saves.totals = Some(t);
+                self.saves.orphans = self.orphan_names();
+            }
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey(v) => self.saves.left_out = Some(v),
             Done::Contents { backup, holds } => {
@@ -1613,6 +1652,7 @@ mod tests {
         let listed = st.backed_up_games();
         assert_eq!(listed.len(), 1);
         assert_eq!((listed[0].id, listed[0].key.as_str()), (Some(new.id), "lutris-34"));
+        assert!(mark_of(&st.saves, &st.config.save_backups, &new).is_some(), "its mark in the lists");
         st.look_for_page(new.id);
         settle(&mut st);
         assert!(matches!(st.save_status(new.id), Some(SaveStatus::InBackups { .. })), "{:?}", st.save_status(new.id));

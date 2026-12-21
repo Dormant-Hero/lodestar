@@ -162,6 +162,9 @@ pub struct SavesConfig {
     pub enabled: bool,
     /// Back up a game's saves when it closes.
     pub after_play: bool,
+    /// Mark the games whose saves are backed up (a floppy disk with a tick in the list, on the
+    /// game page).
+    pub show_mark: bool,
     /// The cloud sources ([`CloudSource::key`]) whose games are backed up with the others and
     /// after playing too. Not named: those games are backed up only one by one, by hand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -189,6 +192,7 @@ impl Default for SavesConfig {
         SavesConfig {
             enabled: false,
             after_play: true,
+            show_mark: true,
             cloud_sources: vec![],
             folder: None,
             keep: 5,

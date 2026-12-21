@@ -277,6 +277,8 @@ pub enum Setting {
     /// Settings → General: save backups on / off, and backing up after playing.
     SaveBackups,
     SavesAfterPlay,
+    /// Mark the games that are backed up.
+    SavesMark,
     /// Back up this cloud source's games with the others too, or not.
     SavesCloud(crate::saves::CloudSource),
 }

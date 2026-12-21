@@ -50,6 +50,14 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
                 &mut c.after_play,
                 pal,
             );
+            row_separator(ui, pal);
+            ch |= switch_row(
+                ui,
+                "Mark games that are backed up",
+                "A floppy disk with a tick beside the game's name, and on its page.",
+                &mut c.show_mark,
+                pal,
+            );
         }
     });
     if switched {

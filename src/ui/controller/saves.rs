@@ -199,6 +199,14 @@ impl ControllerUi {
             )
             .with_help("A game's saves are backed up when it closes."),
         );
+        v.push(
+            Item::value(
+                "Mark games that are backed up",
+                settings::on(c.show_mark),
+                Act::Setting(menu::Setting::SavesMark),
+            )
+            .with_help("A floppy disk with a tick on the game page."),
+        );
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
