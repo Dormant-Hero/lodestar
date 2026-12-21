@@ -7,10 +7,13 @@
 use super::super::backups::{BackupClick, Read, backup_list};
 use super::super::emulation_ui::{ChipTone, tone};
 use super::super::settings::Tab;
+use super::super::settings::saves::pick_combo;
 use super::super::{Action, Pal};
 use super::achievements::Look;
 use crate::app::AppState;
 use crate::model::GameId;
+use crate::saves::SavesConfig;
+use crate::saves::rules::{Keep, When};
 use crate::saves::store::Backup;
 use crate::saves_app::{SaveStatus, latest_of};
 use crate::ui::widgets::{Icon, paint_icon};
@@ -34,11 +37,19 @@ pub(crate) struct Saves {
     blocked: bool,
     restoring: bool,
     restored: Option<Result<String, String>>,
+    /// The game's own choices, and what all games have.
+    own: (Option<When>, Option<Keep>),
+    all: (When, Keep),
 }
 
 /// "See all backups" is open for this game.
 pub(crate) fn all_id(id: GameId) -> egui::Id {
     egui::Id::NULL.with(("ls_saves_all", id))
+}
+
+/// "This game"'s choices are open for this game.
+pub(crate) fn own_id(id: GameId) -> egui::Id {
+    egui::Id::NULL.with(("ls_saves_own", id))
 }
 
 /// The backups whose contents are open (egui memory).
@@ -70,6 +81,8 @@ impl Saves {
         let busy = st.saves.progress.is_some()
             || st.saves.restoring.is_some()
             || st.saves.batch.as_ref().is_some_and(|b| !b.queue.is_empty());
+        let c = &st.config.save_backups;
+        let own = st.library.get(id).map(|g| c.game_rules(&SavesConfig::key(g))).unwrap_or_default();
         Some(Saves {
             id,
             status,
@@ -81,6 +94,8 @@ impl Saves {
             blocked: st.restore_waits(id),
             restoring: st.saves.restoring == Some(id),
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
+            own: (own.when(), own.keep()),
+            all: (c.when(), c.keep_rule()),
         })
     }
 }
@@ -185,6 +200,9 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         };
         ui.add(egui::Label::new(RichText::new(text).size(look.text_pt - 1.0).color(colour)).wrap());
     }
+    if !matches!(s.status, SaveStatus::Emulated | SaveStatus::Streamed | SaveStatus::Off) {
+        this_game(ui, s, pal, look, &mut acts);
+    }
     if all && !s.backups.is_empty() {
         ui.add_space(8.0);
         let open: HashSet<PathBuf> = ui.data(|d| d.get_temp(open_id(id))).unwrap_or_default();
@@ -204,6 +222,63 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         }
     }
     acts
+}
+
+/// "This game: the same as all games. Change…", and once changed or opened, when it is backed up
+/// and how long its backups are kept.
+fn this_game(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, acts: &mut Vec<Action>) {
+    let id = s.id;
+    let open = ui.data(|d| d.get_temp::<bool>(own_id(id))).unwrap_or(false);
+    let small = look.text_pt - 1.0;
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        let text = match s.own {
+            (None, None) => "This game: same as all games".to_string(),
+            (w, k) => {
+                let (w, k) = (w.unwrap_or(s.all.0), k.unwrap_or(s.all.1));
+                format!("This game: {} · {}", lower(&w.label()), lower(&k.label()))
+            }
+        };
+        ui.add(egui::Label::new(RichText::new(text).size(small).color(pal.dim)).wrap());
+        let link = RichText::new(if open { "Done" } else { "Change…" }).size(small).color(pal.accent);
+        if ui
+            .add(egui::Label::new(link).sense(Sense::click()))
+            .on_hover_text("When this game's saves are backed up, and how long its backups are kept")
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            ui.data_mut(|d| d.insert_temp(own_id(id), !open));
+        }
+    });
+    if !open {
+        return;
+    }
+    let same = |all: String| format!("Same as all games ({})", lower(&all));
+    let title = |ui: &mut Ui, t: &str| {
+        ui.add_space(4.0);
+        ui.label(RichText::new(t).size(small).color(pal.text));
+    };
+    title(ui, "When to back up");
+    let whens: Vec<Option<When>> = std::iter::once(None).chain(When::CHOICES.map(Some)).collect();
+    let label = |w: Option<When>| w.map_or_else(|| same(s.all.0.label()), When::label);
+    if let Some(w) = pick_combo(ui, "ls_saves_own_when", s.own.0, &whens, label) {
+        acts.push(Action::SavesWhen(id, w));
+    }
+    title(ui, "How long to keep backups");
+    let keeps: Vec<Option<Keep>> = std::iter::once(None).chain(Keep::CHOICES.map(Some)).collect();
+    let label = |k: Option<Keep>| k.map_or_else(|| same(s.all.1.label()), Keep::label);
+    if let Some(k) = pick_combo(ui, "ls_saves_own_keep", s.own.1, &keeps, label) {
+        acts.push(Action::SavesKeep(id, k));
+    }
+    let says = s.own.1.unwrap_or(s.all.1).says().replacen("Each game", "It", 1);
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(RichText::new(says).size(small).color(pal.dim)).wrap());
+}
+
+/// A choice's name inside a sentence.
+fn lower(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_lowercase().chain(c).collect())
 }
 
 fn wait_text(s: &Saves) -> &'static str {

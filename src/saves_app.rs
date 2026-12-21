@@ -319,9 +319,17 @@ pub fn can_back_up(g: &Game) -> bool {
 impl AppState {
     fn saves_ctx(&self) -> Ctx {
         let c = &self.config.save_backups;
+        let mut limits = crate::saves::store::Limits::of(c);
+        // A game's own choice is for the backups from when it had another id too.
+        for g in self.library.games.iter().filter(|_| !c.games.is_empty()) {
+            if let Some(keep) = c.game_rules(&crate::saves::SavesConfig::key(g)).keep() {
+                let old = self.adopted_backups(g).into_iter().filter_map(|bs| bs.first()).map(|b| b.game.key());
+                limits.games.extend(old.map(|key| (key, keep)));
+            }
+        }
         Ctx {
             folder: c.folder(&self.paths),
-            limits: crate::saves::store::Limits::of(c),
+            limits,
             paths: self.paths.clone(),
             scan: self.config.scan.clone(),
             online: c.enabled,
@@ -1664,6 +1672,13 @@ mod tests {
         st.look_for_page(new.id);
         settle(&mut st);
         assert!(matches!(st.save_status(new.id), Some(SaveStatus::InBackups { .. })), "{:?}", st.save_status(new.id));
+
+        // How long it keeps its backups is for those too.
+        use crate::saves::rules::Keep;
+        assert!(st.saves_ctx().limits.games.is_empty());
+        st.set_game_keep(new.id, Some(Keep::Last(0)));
+        let games = st.saves_ctx().limits.games;
+        assert_eq!((games.get("lutris-12"), games.get("lutris-34")), (Some(&Keep::Last(0)), Some(&Keep::Last(0))));
 
         // Restore puts its saves back where they were.
         st.add_own_save_folder(new.id, saves.clone());

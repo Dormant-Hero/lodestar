@@ -72,6 +72,10 @@ pub(crate) enum Action {
     RestoreBackup(GameId, std::path::PathBuf),
     /// A game's Saves section: Back up now (also when its store's cloud keeps its saves).
     BackUpGame(GameId),
+    /// A game's Saves section: when it is backed up, how long its backups are kept (None: the
+    /// same as all games).
+    SavesWhen(GameId, Option<crate::saves::rules::When>),
+    SavesKeep(GameId, Option<crate::saves::rules::Keep>),
     /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
     BackupsPage,
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
@@ -327,6 +331,8 @@ impl DesktopUi {
                 }
             }
             Action::BackUpGame(id) => st.back_up_game_saves(id),
+            Action::SavesWhen(id, w) => st.set_game_when(id, w),
+            Action::SavesKeep(id, k) => st.set_game_keep(id, k),
             Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),

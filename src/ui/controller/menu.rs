@@ -188,11 +188,12 @@ pub enum Act {
     /// The answer to "OptiScaler changed" before a launch.
     OptiAnswer(crate::optiscaler_app::Answer),
     /// Settings: "When to back up", and one picked.
-    SavesWhenMenu,
-    SavesWhen(crate::saves::rules::When),
+    /// (for all games, or a game's own in its Saves menu; None picked: the same as all games).
+    SavesWhenMenu(Option<GameId>),
+    SavesWhen(Option<GameId>, Option<crate::saves::rules::When>),
     /// Settings: "How long to keep backups", and one picked.
-    SavesKeepMenu,
-    SavesKeep(crate::saves::rules::Keep),
+    SavesKeepMenu(Option<GameId>),
+    SavesKeep(Option<GameId>, Option<crate::saves::rules::Keep>),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
     /// A on one of its backups: ask first (a centred confirm).

@@ -186,6 +186,10 @@ pub struct SavesConfig {
     pub game_limit_mb: Option<u64>,
     /// MB in total (None = no limit).
     pub total_limit_mb: Option<u64>,
+    /// Games with a choice of their own for when they're backed up and how long backups are kept,
+    /// by game key as `own`.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub games: std::collections::BTreeMap<String, GameRules>,
     /// The player's own save folders, by game key (`<source>-<source id>`, as the backup
     /// folders are named), so they stay with the game as its backups do.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -194,6 +198,28 @@ pub struct SavesConfig {
     /// game key as `own`.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub off: std::collections::BTreeMap<String, Vec<PathBuf>>,
+}
+
+/// One game's own choices (empty: the same as all games).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GameRules {
+    /// [`rules::When::code`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub when: String,
+    /// [`rules::Keep::code`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keep: String,
+}
+
+impl GameRules {
+    pub fn when(&self) -> Option<rules::When> {
+        rules::When::parse(&self.when)
+    }
+
+    pub fn keep(&self) -> Option<rules::Keep> {
+        rules::Keep::parse(&self.keep)
+    }
 }
 
 impl Default for SavesConfig {
@@ -209,6 +235,7 @@ impl Default for SavesConfig {
             keep_for: String::new(),
             game_limit_mb: Some(2048),
             total_limit_mb: Some(20 * 1024),
+            games: Default::default(),
             own: Default::default(),
             off: Default::default(),
         }
@@ -244,7 +271,28 @@ impl SavesConfig {
 
     /// Some games are backed up once a day or a week.
     pub fn timed(&self) -> bool {
-        self.when().every().is_some()
+        self.when().every().is_some() || self.games.values().any(|g| g.when().is_some_and(|w| w.every().is_some()))
+    }
+
+    /// The game's own choices (`key`: [`SavesConfig::key`]).
+    pub fn game_rules(&self, key: &str) -> GameRules {
+        self.games.get(key).cloned().unwrap_or_default()
+    }
+
+    /// When this game's saves are backed up: its own choice, else as all games.
+    pub fn game_when(&self, key: &str) -> rules::When {
+        self.games.get(key).and_then(GameRules::when).unwrap_or_else(|| self.when())
+    }
+
+    /// None: the same as all games.
+    pub fn set_game_when(&mut self, key: &str, w: Option<rules::When>) {
+        self.games.entry(key.to_string()).or_default().when = w.map(rules::When::code).unwrap_or_default();
+        self.games.retain(|_, g| *g != GameRules::default());
+    }
+
+    pub fn set_game_keep(&mut self, key: &str, k: Option<rules::Keep>) {
+        self.games.entry(key.to_string()).or_default().keep = k.map(rules::Keep::code).unwrap_or_default();
+        self.games.retain(|_, g| *g != GameRules::default());
     }
 
     /// How long each game's backups are kept.
@@ -363,6 +411,25 @@ mod tests {
         assert_eq!(c.when(), When::ByHand);
         c = toml::from_str("after_play = true\nwhen = \"before-play\"").unwrap();
         assert_eq!(c.when(), When::AfterPlay);
+    }
+
+    /// A game's own choices stand over the ones for all games; without any it isn't written.
+    #[test]
+    fn a_game_can_have_its_own_choices() {
+        use rules::{Keep, When};
+        let mut c = SavesConfig::default();
+        c.set_game_when("steam-1", Some(When::Weekly));
+        c.set_game_keep("steam-2", Some(Keep::Last(0)));
+        let read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(read, c);
+        assert!(c.timed(), "one game is enough");
+        assert_eq!((c.game_when("steam-1"), c.game_when("steam-2")), (When::Weekly, When::AfterPlay));
+        assert_eq!((c.game_rules("steam-1").keep(), c.game_rules("steam-2").keep()), (None, Some(Keep::Last(0))));
+        c.set_when(When::ByHand);
+        assert_eq!((c.game_when("steam-1"), c.game_when("steam-2")), (When::Weekly, When::ByHand));
+        c.set_game_when("steam-1", None);
+        c.set_game_keep("steam-2", None);
+        assert!(c.games.is_empty() && !toml::to_string(&c).unwrap().contains("games"));
     }
 
     /// Keeping by age is written so that an older Lodestar, which reads only `keep`, removes no

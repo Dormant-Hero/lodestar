@@ -7,7 +7,7 @@ use crate::model::GameId;
 use crate::saves::SavesConfig;
 use crate::saves::archive::Kind;
 use crate::saves::find::GameInfo;
-use crate::saves::rules::When;
+use crate::saves::rules::{Keep, When};
 use crate::saves::worker::{Job, Outcome};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -93,7 +93,7 @@ impl AppState {
         let c = &self.config.save_backups;
         let Some(g) = self.library.get(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
         let key = SavesConfig::key(g);
-        let now = match c.when() {
+        let now = match c.game_when(&key) {
             When::AfterPlay => true,
             When::EveryPlays(n) => {
                 let plays = self.schedule().plays.entry(key).or_default();
@@ -138,7 +138,11 @@ impl AppState {
             .library
             .games
             .iter()
-            .filter(|g| super::can_back_up(g) && s.due(&SavesConfig::key(g), c.when(), now))
+            .filter(|g| super::can_back_up(g))
+            .filter(|g| {
+                let key = SavesConfig::key(g);
+                s.due(&key, c.game_when(&key), now)
+            })
             .take(AT_ONCE)
             .map(|g| self.game_info(g))
             .collect();
@@ -171,6 +175,20 @@ impl AppState {
         let next = if results.is_empty() { WAIT } else { Duration::ZERO };
         self.saves.timer.at = Some(Instant::now() + next);
         self.ctx().request_repaint_after(next);
+    }
+
+    /// The game's own choice of when it is backed up (None: the same as all games).
+    pub fn set_game_when(&mut self, id: GameId, w: Option<When>) {
+        let Some(key) = self.library.get(id).map(SavesConfig::key) else { return };
+        self.config.save_backups.set_game_when(&key, w);
+        self.save_config();
+    }
+
+    /// The game's own choice of how long its backups are kept (None: the same as all games).
+    pub fn set_game_keep(&mut self, id: GameId, k: Option<Keep>) {
+        let Some(key) = self.library.get(id).map(SavesConfig::key) else { return };
+        self.config.save_backups.set_game_keep(&key, k);
+        self.save_config();
     }
 
     /// A game's saves are backed up (or are as in its newest backup): its times played start over.
@@ -287,5 +305,11 @@ mod tests {
         due_now(&mut st);
         settle(&mut st);
         assert_eq!(kinds(&mut st, id).len(), 2, "the saves are as they were");
+        // The game's own choice: only by hand, though the others are backed up every day.
+        st.set_game_when(id, Some(When::ByHand));
+        a_day_ago(&mut st);
+        due_now(&mut st);
+        assert!(!st.saves.busy);
+        assert_eq!(crate::config::Config::load(&st.paths).save_backups, st.config.save_backups);
     }
 }

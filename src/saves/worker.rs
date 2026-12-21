@@ -464,7 +464,7 @@ fn do_job(
                 results.push((g.id, g.game.name.clone(), r));
             }
             // This job's backups are kept whatever their time says (a clock set back).
-            let tidy = store::enforce(&ctx.folder, ctx.limits, &made, now());
+            let tidy = store::enforce(&ctx.folder, &ctx.limits, &made, now());
             send(Done::BackedUp { kind, results, tidy });
         }
         Job::Restore { game, backup } => {
@@ -530,7 +530,7 @@ fn do_job(
             };
             let result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
             let undo = result.as_ref().ok().map(|r| r.undo.as_slice()).unwrap_or_default();
-            let tidy = store::enforce(&ctx.folder, ctx.limits, undo, now());
+            let tidy = store::enforce(&ctx.folder, &ctx.limits, undo, now());
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view });
@@ -979,7 +979,7 @@ mod tests {
     fn test_ctx(root: &Path) -> Ctx {
         Ctx {
             folder: root.join("backups"),
-            limits: Limits { keep: super::super::rules::Keep::Last(10), per_game: None, total: None },
+            limits: Limits { keep: super::super::rules::Keep::Last(10), ..Default::default() },
             paths: crate::config::Paths {
                 home: root.join("home"),
                 config_dir: root.join("config"),
@@ -1325,7 +1325,7 @@ mod tests {
         assert_eq!(list.iter().map(|b| b.created).collect::<Vec<_>>(), [5_001, 5_000]);
         store::enforce(
             &folder,
-            store::Limits { keep: super::super::rules::Keep::Last(1), per_game: None, total: None },
+            &store::Limits { keep: super::super::rules::Keep::Last(1), ..Default::default() },
             &[],
             now(),
         );

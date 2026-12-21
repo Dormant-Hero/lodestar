@@ -359,8 +359,12 @@ fn a_save_written_during_the_restore_stops_it() {
 fn the_saves_you_had_stay_after_many_restores() {
     let f = fx();
     let had = snapshot(&f.saves);
-    let limits =
-        super::super::store::Limits { keep: super::super::rules::Keep::Last(1), per_game: Some(1), total: Some(1) };
+    let limits = super::super::store::Limits {
+        keep: super::super::rules::Keep::Last(1),
+        per_game: Some(1),
+        total: Some(1),
+        ..Default::default()
+    };
     for now in [2_000, 3_000, 4_000, 5_000] {
         let mut r = req(&f, &idle);
         r.now = now;
@@ -369,7 +373,7 @@ fn the_saves_you_had_stay_after_many_restores() {
         if done.same {
             assert_eq!(done.undo, None, "a restore that changes nothing keeps no undo");
         }
-        super::super::store::enforce(&f.folder, limits, done.undo.as_slice(), 9_000);
+        super::super::store::enforce(&f.folder, &limits, done.undo.as_slice(), 9_000);
     }
     let undo = undo_backups(&f);
     assert_eq!(undo.len(), 1);

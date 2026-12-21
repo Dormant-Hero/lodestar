@@ -18,7 +18,7 @@ mod display;
 mod games;
 mod general;
 mod metadata;
-mod saves;
+pub(super) mod saves;
 mod sidebar;
 mod theme_options;
 mod topbar;

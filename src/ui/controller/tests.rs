@@ -1871,12 +1871,12 @@ fn save_backups_show_nothing_until_switched_on() {
     // and goes back to Settings, which shows it.
     use crate::saves::rules::{Keep, When};
     ui.open_settings(&st, 0.0);
-    ui.menu_act(&mut st, Act::SavesWhenMenu, 0.0);
-    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesWhen(When::AfterPlay)));
-    ui.menu_act(&mut st, Act::SavesWhen(When::ByHand), 0.0);
-    ui.menu_act(&mut st, Act::SavesKeepMenu, 0.0);
-    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesKeep(Keep::Last(5))));
-    ui.menu_act(&mut st, Act::SavesKeep(Keep::Thinned), 0.0);
+    ui.menu_act(&mut st, Act::SavesWhenMenu(None), 0.0);
+    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesWhen(None, Some(When::AfterPlay))));
+    ui.menu_act(&mut st, Act::SavesWhen(None, Some(When::ByHand)), 0.0);
+    ui.menu_act(&mut st, Act::SavesKeepMenu(None), 0.0);
+    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesKeep(None, Some(Keep::Last(5)))));
+    ui.menu_act(&mut st, Act::SavesKeep(None, Some(Keep::Thinned)), 0.0);
     let kept = crate::config::Config::load(&st.paths).save_backups;
     assert_eq!((kept.when(), kept.keep_rule()), (When::ByHand, Keep::Thinned));
     let settings = ui.menus.last().unwrap();
@@ -1960,6 +1960,20 @@ fn restoring_a_backup_asks_first() {
     assert!(
         m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam", false).as_str()))
     );
+    // Its own choices: the same as all games until one is picked, and again once that is.
+    use crate::saves::rules::When;
+    let value = |ui: &ControllerUi| {
+        let m = ui.menus.last().unwrap();
+        m.items.iter().find(|i| i.label == "When to back up").and_then(|i| i.value.clone()).unwrap()
+    };
+    assert_eq!(value(&ui), "Same as all games");
+    for (pick, says) in [(Some(When::Weekly), "Every week"), (None, "Same as all games")] {
+        ui.menu_act(&mut st, Act::SavesWhenMenu(Some(1)), 0.0);
+        assert_eq!(ui.menus.last().unwrap().items[0].label, "Same as all games (After every play)");
+        ui.menu_act(&mut st, Act::SavesWhen(Some(1), pick), 0.0);
+        assert_eq!((ui.menus.last().unwrap().kind.clone(), value(&ui).as_str()), (MenuKind::SaveBackups(1), says));
+    }
+    assert_eq!(st.config.save_backups.when(), When::AfterPlay, "all games' choice stays");
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/new.zip".into()), 0.0);
     let c = ui.menus.last().unwrap();
     assert_eq!(c.kind, MenuKind::RestoreSaves(1));

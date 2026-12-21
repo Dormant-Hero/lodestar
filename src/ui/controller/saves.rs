@@ -109,6 +109,17 @@ impl ControllerUi {
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }
         }
+        let (all, own) = (&st.config.save_backups, game_rules(st, Some(id)));
+        let or_same = |own: Option<String>| own.unwrap_or_else(|| "Same as all games".into());
+        v.push(Item::heading("This game"));
+        v.push(
+            Item::value("When to back up", or_same(own.when().map(When::label)), Act::SavesWhenMenu(Some(id)))
+                .with_help(own.when().unwrap_or(all.when()).says()),
+        );
+        v.push(
+            Item::value("How long to keep backups", or_same(own.keep().map(Keep::label)), Act::SavesKeepMenu(Some(id)))
+                .with_help(own.keep().unwrap_or(all.keep_rule()).says()),
+        );
         if let Some(c) = view.cloud.or(view.cloud_partly) {
             v.push(Item::info(cloud_name(c), cloud_note(c, view.cloud_heroic)));
         }
@@ -193,7 +204,7 @@ impl ControllerUi {
             return;
         }
         let when = c.when();
-        v.push(Item::value("When to back up", when.label(), Act::SavesWhenMenu).with_help(when.says()));
+        v.push(Item::value("When to back up", when.label(), Act::SavesWhenMenu(None)).with_help(when.says()));
         v.push(
             Item::value(
                 "Mark games that are backed up",
@@ -203,7 +214,7 @@ impl ControllerUi {
             .with_help("A floppy disk with a tick on the game page."),
         );
         let keep = c.keep_rule();
-        v.push(Item::value("How long to keep backups", keep.label(), Act::SavesKeepMenu).with_help(keep.says()));
+        v.push(Item::value("How long to keep backups", keep.label(), Act::SavesKeepMenu(None)).with_help(keep.says()));
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
@@ -241,28 +252,45 @@ impl ControllerUi {
         Self::cloud_source_items(st, v);
     }
 
-    /// "When to back up": the choices, the one in use selected.
-    pub(super) fn open_saves_when(&mut self, st: &AppState, now: f64) {
-        let cur = st.config.save_backups.when();
-        let row = |w: When| (w.label(), Act::SavesWhen(w), w.says());
-        self.menus.push(choice_menu(MenuKind::SavesWhen, "When to back up", cur, &When::CHOICES, row, now));
+    /// "When to back up", for all games or one: the choices, the one in use selected.
+    pub(super) fn open_saves_when(&mut self, st: &AppState, id: Option<GameId>, now: f64) {
+        let all = st.config.save_backups.when();
+        let cur = if id.is_some() { game_rules(st, id).when() } else { Some(all) };
+        let row = |w: Option<When>| {
+            let says = w.unwrap_or(all).says();
+            (w.map_or_else(|| same(&all.label()), When::label), Act::SavesWhen(id, w), says)
+        };
+        let m = choice_menu(MenuKind::SavesWhen, "When to back up", cur, &When::CHOICES, id.is_some(), row, now);
+        self.menus.push(m);
     }
 
     /// "How long to keep backups", likewise.
-    pub(super) fn open_saves_keep(&mut self, st: &AppState, now: f64) {
-        let cur = st.config.save_backups.keep_rule();
-        let row = |k: Keep| (k.label(), Act::SavesKeep(k), k.says());
-        self.menus.push(choice_menu(MenuKind::SavesKeep, "How long to keep backups", cur, &Keep::CHOICES, row, now));
+    pub(super) fn open_saves_keep(&mut self, st: &AppState, id: Option<GameId>, now: f64) {
+        let all = st.config.save_backups.keep_rule();
+        let cur = if id.is_some() { game_rules(st, id).keep() } else { Some(all) };
+        let row = |k: Option<Keep>| {
+            let says = k.unwrap_or(all).says();
+            (k.map_or_else(|| same(&all.label()), Keep::label), Act::SavesKeep(id, k), says)
+        };
+        let title = "How long to keep backups";
+        self.menus.push(choice_menu(MenuKind::SavesKeep, title, cur, &Keep::CHOICES, id.is_some(), row, now));
     }
 
-    /// One picked: kept, and back to Settings.
-    pub(super) fn pick_saves_when(&mut self, st: &mut AppState, w: When) {
-        st.config.save_backups.set_when(w);
+    /// One picked: kept, and back to where it was asked.
+    pub(super) fn pick_saves_when(&mut self, st: &mut AppState, id: Option<GameId>, w: Option<When>) {
+        match (id, w) {
+            (Some(id), w) => st.set_game_when(id, w),
+            (None, w) => st.config.save_backups.set_when(w.unwrap_or_default()),
+        }
         self.saves_choice_made(st);
     }
 
-    pub(super) fn pick_saves_keep(&mut self, st: &mut AppState, k: Keep) {
-        st.config.save_backups.set_keep_rule(k);
+    pub(super) fn pick_saves_keep(&mut self, st: &mut AppState, id: Option<GameId>, k: Option<Keep>) {
+        match (id, k) {
+            (Some(id), k) => st.set_game_keep(id, k),
+            (None, Some(k)) => st.config.save_backups.set_keep_rule(k),
+            (None, None) => {}
+        }
         self.saves_choice_made(st);
     }
 
@@ -270,6 +298,7 @@ impl ControllerUi {
         st.save_config();
         self.menus.retain(|m| !matches!(m.kind, MenuKind::SavesWhen | MenuKind::SavesKeep));
         self.refresh_settings(st);
+        self.refresh_save_backups(st);
     }
 
     /// "Also back up games whose saves are kept in the cloud": a switch per source.
@@ -377,20 +406,33 @@ impl ControllerUi {
     }
 }
 
-/// A menu of `choices` with the one in use (first, when it isn't among them) selected. `row`: a
-/// choice's label, act and help.
+/// The game's own choices (`SavesConfig::games`).
+fn game_rules(st: &AppState, id: Option<GameId>) -> crate::saves::GameRules {
+    let g = id.and_then(|id| st.library.get(id));
+    g.map(|g| st.config.save_backups.game_rules(&crate::saves::SavesConfig::key(g))).unwrap_or_default()
+}
+
+fn same(all: &str) -> String {
+    format!("Same as all games ({all})")
+}
+
+/// A menu of `choices` with the one in use (first, when it isn't among them) selected; `game`:
+/// with "Same as all games" (None) above them. `row`: a choice's label, act and help.
 fn choice_menu<T: Copy + PartialEq>(
     kind: MenuKind,
     title: &str,
-    cur: T,
+    cur: Option<T>,
     choices: &[T],
-    row: impl Fn(T) -> (String, Act, String),
+    game: bool,
+    row: impl Fn(Option<T>) -> (String, Act, String),
     now: f64,
 ) -> Menu {
-    let other = (!choices.contains(&cur)).then_some(cur);
-    let items = other
+    let same = game.then_some(None);
+    let other = cur.filter(|c| !choices.contains(c)).map(Some);
+    let items = same
         .into_iter()
-        .chain(choices.iter().copied())
+        .chain(other)
+        .chain(choices.iter().copied().map(Some))
         .map(|c| {
             let (label, act, help) = row(c);
             Item::value(label, if c == cur { "In use" } else { "" }, act).with_help(help)

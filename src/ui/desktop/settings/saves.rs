@@ -385,7 +385,7 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
 
 /// A drop-down of `choices` (one set by hand that isn't among them is listed first). Returns the
 /// new one when it was picked.
-fn pick_combo<T: Copy + PartialEq>(
+pub(crate) fn pick_combo<T: Copy + PartialEq>(
     ui: &mut Ui,
     id: &str,
     cur: T,
@@ -393,7 +393,7 @@ fn pick_combo<T: Copy + PartialEq>(
     label: impl Fn(T) -> String,
 ) -> Option<T> {
     let mut picked = None;
-    egui::ComboBox::from_id_salt(id).width(230.0).height(320.0).selected_text(label(cur)).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(id).width(230.0).height(340.0).selected_text(label(cur)).show_ui(ui, |ui| {
         let other = (!choices.contains(&cur)).then_some(cur);
         for v in other.into_iter().chain(choices.iter().copied()) {
             if ui.selectable_label(v == cur, label(v)).clicked() && v != cur {
