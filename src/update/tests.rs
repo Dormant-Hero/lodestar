@@ -325,7 +325,8 @@ fn the_clean_after_a_start_leaves_a_download_still_being_written() {
     let (dir, target, _) = installed();
     let ours = dir.path().join(temp_name("Lodestar.AppImage"));
     std::fs::write(&ours, b"half of 0.18.17").unwrap();
-    let another = dir.path().join(".Lodestar.AppImage.update-31.tmp");
+    // Process 1 always runs, so its download counts as another running copy's.
+    let another = dir.path().join(".Lodestar.AppImage.update-1.tmp");
     std::fs::write(&another, b"another copy's").unwrap();
     // A Lodestar that no longer runs (no pid is this big) left this one.
     let stray = dir.path().join(format!(".Lodestar.AppImage.update-{}.tmp", u32::MAX));
@@ -333,7 +334,7 @@ fn the_clean_after_a_start_leaves_a_download_still_being_written() {
     assert_eq!(clean_downloads(&target), 1, "this Lodestar's own download is never taken away");
     assert!(ours.exists() && !stray.exists());
     // Another copy of Lodestar that still runs keeps its download too.
-    assert_eq!(clean_downloads_unless(&target, |pid| pid == 31 || pid == std::process::id()), 0);
+    assert_eq!(clean_downloads_unless(&target, |pid| pid == 1 || pid == std::process::id()), 0);
     assert!(another.exists());
     assert_eq!(clean_downloads_unless(&target, |_| false), 2);
 }
