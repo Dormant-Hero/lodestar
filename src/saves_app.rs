@@ -191,6 +191,11 @@ pub fn name_key(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
+/// A library game's names, as [`name_key`]s.
+fn game_names(g: &Game) -> Vec<String> {
+    [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()).collect()
+}
+
 /// Whether a game of these names (`name_key`s) is the one a folder of backups is of: by the
 /// game's name in them, or the save-location list's (newer backups).
 fn backups_named(bs: &[crate::saves::store::Backup], names: &[String]) -> bool {
@@ -320,11 +325,14 @@ impl AppState {
     fn saves_ctx(&self) -> Ctx {
         let c = &self.config.save_backups;
         let mut limits = crate::saves::store::Limits::of(c);
-        // A game's own choice is for the backups from when it had another id too.
-        for g in self.library.games.iter().filter(|_| !c.games.is_empty()) {
-            if let Some(keep) = c.game_rules(&crate::saves::SavesConfig::key(g)).keep() {
-                let old = self.adopted_backups(g).into_iter().filter_map(|bs| bs.first()).map(|b| b.game.key());
-                limits.games.extend(old.map(|key| (key, keep)));
+        // A game's own choice is for the backups from when it had another id too (by its names, so
+        // it holds before the backup folder was listed here).
+        if !c.games.is_empty() {
+            limits.owned = self.library_keys();
+            for g in &self.library.games {
+                let Some(keep) = self.game_rules(g).keep() else { continue };
+                limits.games.insert(crate::saves::SavesConfig::key(g), keep);
+                limits.named.extend(game_names(g).into_iter().map(|n| (n, keep)));
             }
         }
         Ctx {
@@ -404,8 +412,7 @@ impl AppState {
     pub fn adopted_backups(&self, g: &Game) -> Vec<&[crate::saves::store::Backup]> {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         let owned = self.library_keys();
-        let names: Vec<String> =
-            [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()).collect();
+        let names = game_names(g);
         t.all
             .iter()
             .filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key())) && backups_named(bs, &names))
@@ -1673,12 +1680,26 @@ mod tests {
         settle(&mut st);
         assert!(matches!(st.save_status(new.id), Some(SaveStatus::InBackups { .. })), "{:?}", st.save_status(new.id));
 
-        // How long it keeps its backups is for those too.
-        use crate::saves::rules::Keep;
-        assert!(st.saves_ctx().limits.games.is_empty());
+        // How long it keeps its backups is for those too, also before the folder was listed.
+        use crate::saves::rules::{Keep, When};
+        assert!(st.saves_ctx().limits.named.is_empty());
         st.set_game_keep(new.id, Some(Keep::Last(0)));
-        let games = st.saves_ctx().limits.games;
-        assert_eq!((games.get("lutris-12"), games.get("lutris-34")), (Some(&Keep::Last(0)), Some(&Keep::Last(0))));
+        let totals = st.saves.totals.take();
+        let limits = st.saves_ctx().limits;
+        assert_eq!(limits.games.get("lutris-34"), Some(&Keep::Last(0)));
+        assert_eq!(limits.named.get("madeupquest"), Some(&Keep::Last(0)));
+        assert!(limits.owned.contains("lutris-34") && !limits.owned.contains("lutris-12"));
+        st.saves.totals = totals;
+        // Its own choices follow it to a new id as well; a new one then replaces the old entry.
+        let rules = st.config.save_backups.games.remove("lutris-34").unwrap();
+        st.config.save_backups.games.insert("lutris-12".into(), rules);
+        assert_eq!(st.game_rules(&new).keep(), Some(Keep::Last(0)));
+        st.set_game_when(new.id, Some(When::ByHand));
+        assert_eq!(st.config.save_backups.games.keys().collect::<Vec<_>>(), ["lutris-34"]);
+        assert_eq!((st.game_rules(&new).when(), st.game_rules(&new).keep()), (Some(When::ByHand), Some(Keep::Last(0))));
+        st.set_game_when(new.id, None);
+        st.set_game_keep(new.id, None);
+        assert!(st.config.save_backups.games.is_empty());
 
         // Restore puts its saves back where they were.
         st.add_own_save_folder(new.id, saves.clone());

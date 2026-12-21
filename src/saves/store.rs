@@ -261,6 +261,10 @@ pub struct Limits {
     pub keep: Keep,
     /// The games with a choice of their own for that, by `GameRef::key`.
     pub games: std::collections::HashMap<String, Keep>,
+    /// The same by the game's names (`saves_app::name_key`), for backups made while it had
+    /// another id: those of no game in `owned`, the library's keys.
+    pub named: std::collections::HashMap<String, Keep>,
+    pub owned: std::collections::HashSet<String>,
     pub per_game: Option<u64>,
     pub total: Option<u64>,
 }
@@ -269,7 +273,25 @@ impl Limits {
     pub fn of(c: &super::SavesConfig) -> Limits {
         let mb = |v: Option<u64>| v.map(|m| m.saturating_mul(1024 * 1024));
         let games = c.games.iter().filter_map(|(k, g)| Some((k.clone(), g.keep()?))).collect();
-        Limits { keep: c.keep_rule(), games, per_game: mb(c.game_limit_mb), total: mb(c.total_limit_mb) }
+        Limits {
+            keep: c.keep_rule(),
+            games,
+            per_game: mb(c.game_limit_mb),
+            total: mb(c.total_limit_mb),
+            ..Default::default()
+        }
+    }
+
+    /// How long one game's backups (`list`) are kept.
+    fn keep_of(&self, list: &[Backup]) -> Keep {
+        use crate::saves_app::name_key;
+        let Some(key) = list.first().map(|b| b.game.key()) else { return self.keep };
+        let named = || {
+            let mut names = list.iter().flat_map(|b| [name_key(&b.game.name), name_key(&b.list)]);
+            names.find_map(|n| self.named.get(&n).copied())
+        };
+        let earlier = if self.owned.contains(&key) { None } else { named() };
+        earlier.or_else(|| self.games.get(&key).copied()).unwrap_or(self.keep)
     }
 }
 
@@ -344,8 +366,7 @@ pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) 
         // How long they are kept (regular ones; "before a restore" ones always stay).
         let regular: Vec<&Backup> = list.iter().filter(|b| b.kind != Kind::BeforeRestore).collect();
         let times: Vec<i64> = regular.iter().map(|b| b.created).collect();
-        let own = list.first().and_then(|b| limits.games.get(&b.game.key()));
-        let stays = own.unwrap_or(&limits.keep).stays(&times, now);
+        let stays = limits.keep_of(list).stays(&times, now);
         let gone: Vec<Backup> = regular
             .into_iter()
             .zip(stays)
@@ -550,6 +571,18 @@ mod tests {
         let t = enforce(&f.folder, &limits, &[], 10_000);
         assert!(a.iter().all(|p| p.exists()), "{t:?}");
         assert_eq!(b.iter().map(|p| p.exists()).collect::<Vec<_>>(), [false, false, true]);
+        // By its name, for backups of no game in the library (its id changed).
+        let names: Vec<String> =
+            list_all(&f.folder).iter().map(|l| crate::saves_app::name_key(&l[0].game.name)).collect();
+        let key = list_all(&f.folder).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
+        let named = Limits {
+            keep: Keep::Last(1),
+            named: names.into_iter().map(|n| (n, Keep::Last(0))).collect(),
+            ..Default::default()
+        };
+        assert!(enforce(&f.folder, &named, &[], 10_000).removed.is_empty());
+        let owned = Limits { owned: [key].into(), ..named };
+        assert_eq!(enforce(&f.folder, &owned, &[], 10_000).removed.len(), 2, "another game of that name");
     }
 
     #[test]

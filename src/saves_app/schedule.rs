@@ -3,12 +3,12 @@
 //! ones run quietly, at low priority, a few games at a time, and never while a game runs.
 
 use crate::app::AppState;
-use crate::model::GameId;
-use crate::saves::SavesConfig;
+use crate::model::{Game, GameId};
 use crate::saves::archive::Kind;
 use crate::saves::find::GameInfo;
 use crate::saves::rules::{Keep, When};
 use crate::saves::worker::{Job, Outcome};
+use crate::saves::{GameRules, SavesConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -93,7 +93,7 @@ impl AppState {
         let c = &self.config.save_backups;
         let Some(g) = self.library.get(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
         let key = SavesConfig::key(g);
-        let now = match c.game_when(&key) {
+        let now = match self.game_when(g) {
             When::AfterPlay => true,
             When::EveryPlays(n) => {
                 let plays = self.schedule().plays.entry(key).or_default();
@@ -132,17 +132,13 @@ impl AppState {
     /// Send the next few games whose time is up. False: none is.
     fn back_up_due(&mut self, now: i64) -> bool {
         self.schedule();
-        let c = &self.config.save_backups;
         let Some(s) = &self.saves.timer.schedule else { return false };
         let games: Vec<GameInfo> = self
             .library
             .games
             .iter()
             .filter(|g| super::can_back_up(g))
-            .filter(|g| {
-                let key = SavesConfig::key(g);
-                s.due(&key, c.game_when(&key), now)
-            })
+            .filter(|g| s.due(&SavesConfig::key(g), self.game_when(g), now))
             .take(AT_ONCE)
             .map(|g| self.game_info(g))
             .collect();
@@ -179,16 +175,48 @@ impl AppState {
 
     /// The game's own choice of when it is backed up (None: the same as all games).
     pub fn set_game_when(&mut self, id: GameId, w: Option<When>) {
-        let Some(key) = self.library.get(id).map(SavesConfig::key) else { return };
-        self.config.save_backups.set_game_when(&key, w);
-        self.save_config();
+        self.set_game_rules(id, |r| r.when = w.map(When::code).unwrap_or_default());
     }
 
     /// The game's own choice of how long its backups are kept (None: the same as all games).
     pub fn set_game_keep(&mut self, id: GameId, k: Option<Keep>) {
-        let Some(key) = self.library.get(id).map(SavesConfig::key) else { return };
-        self.config.save_backups.set_game_keep(&key, k);
+        self.set_game_rules(id, |r| r.keep = k.map(Keep::code).unwrap_or_default());
+    }
+
+    fn set_game_rules(&mut self, id: GameId, change: impl FnOnce(&mut GameRules)) {
+        let Some(g) = self.library.get(id) else { return };
+        let (key, mut rules) = (SavesConfig::key(g), self.game_rules(g));
+        change(&mut rules);
+        rules.name = g.name.clone();
+        // From when it had another id: they are kept under this one from now on.
+        if let Some(old) = self.earlier_rules(g).cloned() {
+            self.config.save_backups.games.remove(&old);
+        }
+        self.config.save_backups.set_game_rules(&key, rules);
         self.save_config();
+    }
+
+    /// The game's own choices, those made while it had another id included.
+    pub fn game_rules(&self, g: &Game) -> GameRules {
+        let games = &self.config.save_backups.games;
+        let own = games.get(&SavesConfig::key(g));
+        own.or_else(|| self.earlier_rules(g).and_then(|k| games.get(k))).cloned().unwrap_or_default()
+    }
+
+    /// The key of the choices a game of this name made under an id no game of the library has.
+    fn earlier_rules(&self, g: &Game) -> Option<&String> {
+        let games = &self.config.save_backups.games;
+        if games.is_empty() {
+            return None;
+        }
+        let names = super::game_names(g);
+        let mut named = games.iter().filter(|(_, r)| names.contains(&super::name_key(&r.name))).map(|(k, _)| k);
+        named.find(|k| !self.library.games.iter().any(|g| SavesConfig::key(g) == **k))
+    }
+
+    /// When this game's saves are backed up: its own choice, else as all games.
+    fn game_when(&self, g: &Game) -> When {
+        self.game_rules(g).when().unwrap_or_else(|| self.config.save_backups.when())
     }
 
     /// A game's saves are backed up (or are as in its newest backup): its times played start over.

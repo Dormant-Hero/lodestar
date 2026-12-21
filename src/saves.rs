@@ -204,6 +204,10 @@ pub struct SavesConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GameRules {
+    /// The game's name when they were chosen: a game added to the library again has another id,
+    /// and still finds them by it (as it finds its backups).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// [`rules::When::code`].
     #[serde(skip_serializing_if = "String::is_empty")]
     pub when: String,
@@ -213,6 +217,11 @@ pub struct GameRules {
 }
 
 impl GameRules {
+    /// Nothing chosen.
+    pub fn is_empty(&self) -> bool {
+        self.when.is_empty() && self.keep.is_empty()
+    }
+
     pub fn when(&self) -> Option<rules::When> {
         rules::When::parse(&self.when)
     }
@@ -274,25 +283,13 @@ impl SavesConfig {
         self.when().every().is_some() || self.games.values().any(|g| g.when().is_some_and(|w| w.every().is_some()))
     }
 
-    /// The game's own choices (`key`: [`SavesConfig::key`]).
-    pub fn game_rules(&self, key: &str) -> GameRules {
-        self.games.get(key).cloned().unwrap_or_default()
-    }
-
-    /// When this game's saves are backed up: its own choice, else as all games.
-    pub fn game_when(&self, key: &str) -> rules::When {
-        self.games.get(key).and_then(GameRules::when).unwrap_or_else(|| self.when())
-    }
-
-    /// None: the same as all games.
-    pub fn set_game_when(&mut self, key: &str, w: Option<rules::When>) {
-        self.games.entry(key.to_string()).or_default().when = w.map(rules::When::code).unwrap_or_default();
-        self.games.retain(|_, g| *g != GameRules::default());
-    }
-
-    pub fn set_game_keep(&mut self, key: &str, k: Option<rules::Keep>) {
-        self.games.entry(key.to_string()).or_default().keep = k.map(rules::Keep::code).unwrap_or_default();
-        self.games.retain(|_, g| *g != GameRules::default());
+    /// Keep a game's own choices (`key`: [`SavesConfig::key`]); empty ones: the same as all games.
+    pub fn set_game_rules(&mut self, key: &str, r: GameRules) {
+        if r.is_empty() {
+            self.games.remove(key);
+        } else {
+            self.games.insert(key.to_string(), r);
+        }
         // How the rule for all games is written depends on whether a game has its own.
         self.set_keep_rule(self.keep_rule());
     }
@@ -423,22 +420,25 @@ mod tests {
     fn a_game_can_have_its_own_choices() {
         use rules::{Keep, When};
         let mut c = SavesConfig::default();
-        c.set_game_when("steam-1", Some(When::Weekly));
-        c.set_game_keep("steam-2", Some(Keep::Last(0)));
+        let own = |w: Option<When>, k: Option<Keep>| GameRules {
+            name: "Made-up Quest".into(),
+            when: w.map(When::code).unwrap_or_default(),
+            keep: k.map(Keep::code).unwrap_or_default(),
+        };
+        c.set_game_rules("steam-1", own(Some(When::Weekly), None));
+        c.set_game_rules("steam-2", own(None, Some(Keep::Last(0))));
         let read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
         assert_eq!(read, c);
         assert!(c.timed(), "one game is enough");
-        assert_eq!((c.game_when("steam-1"), c.game_when("steam-2")), (When::Weekly, When::AfterPlay));
-        assert_eq!((c.game_rules("steam-1").keep(), c.game_rules("steam-2").keep()), (None, Some(Keep::Last(0))));
+        assert_eq!((c.games["steam-1"].when(), c.games["steam-2"].when()), (Some(When::Weekly), None));
+        assert_eq!((c.games["steam-1"].keep(), c.games["steam-2"].keep()), (None, Some(Keep::Last(0))));
         // An older Lodestar, which would hold steam-2 to the number for all games, has none.
         assert_eq!((c.keep, c.keep_rule()), (0, Keep::Last(5)));
         c.set_keep_rule(Keep::Last(10));
         assert_eq!((c.keep, c.keep_rule()), (0, Keep::Last(10)));
         c.set_keep_rule(Keep::Last(5));
-        c.set_when(When::ByHand);
-        assert_eq!((c.game_when("steam-1"), c.game_when("steam-2")), (When::Weekly, When::ByHand));
-        c.set_game_when("steam-1", None);
-        c.set_game_keep("steam-2", None);
+        c.set_game_rules("steam-1", own(None, None));
+        c.set_game_rules("steam-2", own(None, None));
         assert!(c.games.is_empty() && !toml::to_string(&c).unwrap().contains("games"));
         assert_eq!((c.keep, c.keep_for.as_str()), (5, ""), "as it was");
     }

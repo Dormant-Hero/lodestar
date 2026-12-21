@@ -12,7 +12,6 @@ use super::super::{Action, Pal};
 use super::achievements::Look;
 use crate::app::AppState;
 use crate::model::GameId;
-use crate::saves::SavesConfig;
 use crate::saves::rules::{Keep, When};
 use crate::saves::store::Backup;
 use crate::saves_app::{SaveStatus, latest_of};
@@ -82,7 +81,7 @@ impl Saves {
             || st.saves.restoring.is_some()
             || st.saves.batch.as_ref().is_some_and(|b| !b.queue.is_empty());
         let c = &st.config.save_backups;
-        let own = st.library.get(id).map(|g| c.game_rules(&SavesConfig::key(g))).unwrap_or_default();
+        let own = st.library.get(id).map(|g| st.game_rules(g)).unwrap_or_default();
         Some(Saves {
             id,
             status,

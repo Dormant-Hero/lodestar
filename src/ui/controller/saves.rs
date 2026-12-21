@@ -409,10 +409,10 @@ impl ControllerUi {
     }
 }
 
-/// The game's own choices (`SavesConfig::games`).
+/// The game's own choices.
 fn game_rules(st: &AppState, id: Option<GameId>) -> crate::saves::GameRules {
     let g = id.and_then(|id| st.library.get(id));
-    g.map(|g| st.config.save_backups.game_rules(&crate::saves::SavesConfig::key(g))).unwrap_or_default()
+    g.map(|g| st.game_rules(g)).unwrap_or_default()
 }
 
 fn same(all: &str) -> String {
