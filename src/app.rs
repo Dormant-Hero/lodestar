@@ -811,6 +811,7 @@ impl AppState {
     }
 
     pub fn save_config(&mut self) {
+        self.saves_limits_changed();
         self.apply_launcher_settings();
         self.apply_tray_setting();
         self.publish_game_option_defaults();

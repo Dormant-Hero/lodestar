@@ -42,6 +42,8 @@ pub struct SavesState {
     told_over: bool,
     /// Backups once a day or week, or every few plays (schedule.rs).
     timer: schedule::Timer,
+    /// How long backups are kept and their space, as the thread reads them when a job is done.
+    limits: std::sync::Arc<parking_lot::Mutex<crate::saves::store::Limits>>,
     pub(crate) started: bool,
     /// The games a backup of many games leaves out, with why: from the last "Back up all", or
     /// asked when the Save backups page opens (None while it looks).
@@ -333,7 +335,14 @@ pub fn can_back_up(g: &Game) -> bool {
 }
 
 impl AppState {
-    fn saves_ctx(&self) -> Ctx {
+    /// The settings or the library changed: a job under way goes by them too.
+    pub(crate) fn saves_limits_changed(&self) {
+        if self.saves.busy {
+            *self.saves.limits.lock() = self.saves_limits();
+        }
+    }
+
+    fn saves_limits(&self) -> crate::saves::store::Limits {
         let c = &self.config.save_backups;
         let mut limits = crate::saves::store::Limits::of(c);
         // A game's own choice may be for the backups from when it had another id too, and one made
@@ -362,9 +371,15 @@ impl AppState {
                 }
             }
         }
+        limits
+    }
+
+    fn saves_ctx(&self) -> Ctx {
+        let c = &self.config.save_backups;
+        *self.saves.limits.lock() = self.saves_limits();
         Ctx {
             folder: c.folder(&self.paths),
-            limits,
+            limits: self.saves.limits.clone(),
             paths: self.paths.clone(),
             scan: self.config.scan.clone(),
             online: c.enabled,
@@ -413,6 +428,7 @@ impl AppState {
 
     /// The backup folder was listed, or the library changed: which backups are found by name.
     pub(crate) fn name_backups(&mut self) {
+        self.saves_limits_changed();
         self.saves.orphans = self.orphan_names();
     }
 
@@ -1684,6 +1700,27 @@ mod tests {
         assert_eq!(st.saves.progress, Some((3, 50, "Made-up Quest".into())));
     }
 
+    /// How long backups are kept, chosen while a backup is under way, is what it goes by.
+    #[test]
+    fn a_choice_made_during_a_backup_counts_for_it() {
+        use crate::saves::rules::Keep;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        st.saves.started = true;
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.set_keep_rule(Keep::Last(1));
+        let job = st.saves_ctx();
+        st.set_game_keep(id, Some(Keep::Last(0)));
+        assert!(job.limits.lock().games.is_empty(), "nothing under way");
+        st.saves.busy = true;
+        st.set_game_keep(id, Some(Keep::Last(0)));
+        assert_eq!(job.limits.lock().games.values().collect::<Vec<_>>(), [&Keep::Last(0)]);
+        st.config.save_backups.set_keep_rule(Keep::Last(20));
+        st.save_config();
+        assert_eq!(job.limits.lock().keep, Keep::Last(20));
+    }
+
     /// Two games of one name, and one leaves the library: the other isn't trimmed by its choice,
     /// nor are its backups trimmed by the other's.
     #[test]
@@ -1795,10 +1832,10 @@ mod tests {
 
         // How long it keeps its backups is for those too, also before the folder was listed.
         use crate::saves::rules::{Keep, When};
-        assert!(st.saves_ctx().limits.named.is_empty());
+        assert!(st.saves_limits().named.is_empty());
         st.set_game_keep(new.id, Some(Keep::Last(0)));
         let totals = st.saves.totals.take();
-        let limits = st.saves_ctx().limits;
+        let limits = st.saves_limits();
         assert_eq!(limits.games.get("lutris-34"), Some(&Keep::Last(0)));
         assert_eq!(limits.named.get("madeupquest"), Some(&vec![Keep::Last(0)]));
         assert!(limits.owned.contains("lutris-34") && !limits.owned.contains("lutris-12"));

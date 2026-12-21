@@ -207,7 +207,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
     let c = &config.save_backups;
     let ctx = super::worker::Ctx {
         folder: c.folder(paths),
-        limits: super::store::Limits::of(c),
+        limits: Default::default(),
         paths: paths.clone(),
         scan: config.scan.clone(),
         online: false,

@@ -26,7 +26,8 @@ pub const KEEP_FREE: u64 = 1024 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct Ctx {
     pub folder: PathBuf,
-    pub limits: Limits,
+    /// As they are when the job is done: the player may change them while it waits or runs.
+    pub limits: Arc<Mutex<Limits>>,
     pub paths: crate::config::Paths,
     pub scan: crate::config::ScanConfig,
     /// Save backups are on: the save-location list may be checked (when due).
@@ -466,7 +467,8 @@ fn do_job(
                 results.push((g.id, g.game.name.clone(), r));
             }
             // This job's backups are kept whatever their time says (a clock set back).
-            let tidy = store::enforce(&ctx.folder, &ctx.limits, &made, now());
+            let limits = ctx.limits.lock().clone();
+            let tidy = store::enforce(&ctx.folder, &limits, &made, now());
             send(Done::BackedUp { kind, results, tidy });
         }
         Job::Restore { game, backup } => {
@@ -532,7 +534,8 @@ fn do_job(
             };
             let result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
             let undo = result.as_ref().ok().map(|r| r.undo.as_slice()).unwrap_or_default();
-            let tidy = store::enforce(&ctx.folder, &ctx.limits, undo, now());
+            let limits = ctx.limits.lock().clone();
+            let tidy = store::enforce(&ctx.folder, &limits, undo, now());
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view });
@@ -992,7 +995,7 @@ mod tests {
     fn test_ctx(root: &Path) -> Ctx {
         Ctx {
             folder: root.join("backups"),
-            limits: Limits { keep: super::super::rules::Keep::Last(10), ..Default::default() },
+            limits: Arc::new(Mutex::new(Limits { keep: super::super::rules::Keep::Last(10), ..Default::default() })),
             paths: crate::config::Paths {
                 home: root.join("home"),
                 config_dir: root.join("config"),
