@@ -14,6 +14,21 @@
   is running.
 - **"Back up all" now says what it did**: which games got a new backup, which were unchanged and which were left
   out and why, with a Show button that opens the page.
+- **Choose when saves are backed up** (Settings → Save backups → When to back up): after every play, as before, after
+  every 3, 5 or 10 plays, once a day or a week, or only when you press Back up. Once a day or a week Lodestar quietly
+  backs up the games whose saves changed, while it is open and no game runs.
+- **Choose how long backups are kept**: the last few of each game, as before, those from the last week, month, three
+  months or year, or fewer as they get older (every one from the last day, then one a day, one a week and one a
+  month). The newest backup and those made before a restore always stay.
+- **A Saves section on every game's page** (and in controller mode's Save backups menu) says whether its saves are
+  backed up, changed since, not found or kept in the cloud, with Back up now, Restore and all its backups. A game
+  can have its own answer to when it's backed up and how long its backups are kept.
+- **A small mark** in the lists shows the games whose saves are backed up. Turn it off in Settings → Save backups.
+- Settings → Save backups lists every game's backups, newest first.
+- A game you removed and added again finds its earlier backups by its name. Backups of games no longer in your library
+  are listed too.
+- A game that has only the files it came with, such as empty placeholder saves or default settings, now reads "No saves
+  yet" instead of being backed up.
 - Each backup now carries a short README.txt for anyone who opens the zip, explaining what's inside and to restore
   through Lodestar. A backup that would hold no save files is never kept.
 
