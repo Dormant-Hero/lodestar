@@ -247,9 +247,11 @@ impl ControllerUi {
             st.notify("Close the running game first: nothing is restored while a game runs.");
             return;
         }
+        let ids: Vec<GameId> = self.restore_ticked.iter().copied().collect();
+        let cloud = st.restore_cloud_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let text = format!(
             "{}.\n\nEach game's newest backup goes back, and the saves it has now are backed up first. While a game is \
-             running, nothing is restored.",
+             running, nothing is restored.{cloud}",
             names.join(", ")
         );
         let mut m = Menu::new(

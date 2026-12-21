@@ -60,6 +60,11 @@ pub fn cloud_note(store: &str, heroic: bool) -> String {
     )
 }
 
+/// The same before restoring, for a game (or several) not looked at yet: said when the store or
+/// Heroic may keep its saves.
+pub const CLOUD_MAYBE: &str = "If a store or Heroic keeps saves in its cloud too, it may put its own copy back when \
+                               the game starts. If it asks which saves to keep, choose the ones on this computer.";
+
 /// The heading over the cloud sources the player may back up anyway, in both modes.
 pub const CLOUD_HEADING: &str = "Also back up games whose saves are kept in the cloud";
 pub const CLOUD_HELP: &str = "These games' saves are already kept in the cloud, so they are left out of \"Back up \

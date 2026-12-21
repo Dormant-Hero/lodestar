@@ -813,6 +813,20 @@ impl AppState {
         })
     }
 
+    /// What to say about cloud saves before restoring these games: the one game's own note when it
+    /// was looked at, else that a cloud may put its copy back (None: none of them has one).
+    pub fn restore_cloud_note(&self, ids: &[GameId]) -> Option<String> {
+        if let [id] = ids {
+            let dialog = self.saves.view.as_ref().filter(|(v, _)| v == id).and_then(|(_, v)| v.as_ref());
+            if let Some(v) = dialog.or(self.page_saves(*id)) {
+                return v.cloud.or(v.cloud_partly).map(|c| crate::saves::cloud_note(c, v.cloud_heroic));
+            }
+        }
+        let games = ids.iter().filter_map(|id| self.library.get(*id));
+        let maybe = games.map(|g| self.game_info(g)).any(|g| g.syncs != crate::saves::find::Syncs::Never);
+        maybe.then(|| crate::saves::CLOUD_MAYBE.to_string())
+    }
+
     /// What a game page's Saves section knows of this game (None: not looked at yet, or looking).
     pub fn page_saves(&self, id: GameId) -> Option<&View> {
         self.saves.page_view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref())

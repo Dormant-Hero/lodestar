@@ -155,10 +155,8 @@ impl ControllerUi {
             return;
         };
         let mut text = RESTORE_NOTE.to_string();
-        if let Some(v) = view
-            && let Some(c) = v.cloud.or(v.cloud_partly)
-        {
-            text = format!("{text}\n\n{}", cloud_note(c, v.cloud_heroic));
+        if let Some(note) = st.restore_cloud_note(&[id]) {
+            text = format!("{text}\n\n{note}");
         }
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),

@@ -1966,6 +1966,9 @@ fn restoring_a_backup_asks_first() {
     assert!(
         m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam", false).as_str()))
     );
+    // Before a restore: what was seen of its cloud saves, else (Steam runs it) that it may have some.
+    assert!(st.restore_cloud_note(&[1]).is_some_and(|n| n.contains("Steam Cloud")));
+    assert_eq!(st.restore_cloud_note(&[2]).as_deref(), Some(crate::saves::CLOUD_MAYBE));
     // Its own choices: the same as all games until one is picked, and again once that is.
     use crate::saves::rules::When;
     let value = |ui: &ControllerUi| {

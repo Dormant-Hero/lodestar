@@ -146,7 +146,12 @@ impl DesktopUi {
                 Ask::One { id, .. } => st.restore_waits(*id),
                 Ask::Many { .. } => false,
             };
-            match ask(ui.ctx(), &a, blocked, &pal, &bold) {
+            let ids = match &a {
+                Ask::One { id, .. } => vec![*id],
+                Ask::Many { ids, .. } => ids.clone(),
+            };
+            let cloud = st.restore_cloud_note(&ids);
+            match ask(ui.ctx(), &a, cloud.as_deref(), blocked, &pal, &bold) {
                 Some(true) => {
                     page.ask = None;
                     click = Some(Click::Restore(a));
@@ -827,7 +832,14 @@ fn note(k: LeftOut) -> String {
 }
 
 /// The question before a restore: Some(true) for Restore, Some(false) for Cancel.
-fn ask(ctx: &egui::Context, a: &Ask, blocked: bool, pal: &Pal, fam: &egui::FontFamily) -> Option<bool> {
+fn ask(
+    ctx: &egui::Context,
+    a: &Ask,
+    cloud: Option<&str>,
+    blocked: bool,
+    pal: &Pal,
+    fam: &egui::FontFamily,
+) -> Option<bool> {
     let mut answer = None;
     let (_, close) = modal(ctx, "ls_backups_ask", pal, 460.0, |ui| {
         let (head, sub, text) = match a {
@@ -852,6 +864,10 @@ fn ask(ctx: &egui::Context, a: &Ask, blocked: bool, pal: &Pal, fam: &egui::FontF
         };
         title(ui, &head, sub.as_deref(), pal, fam);
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        if let Some(note) = cloud {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());
+        }
         let buttons =
             Buttons::primary("Restore", !blocked).danger().disabled_hint("Close the game first").cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
