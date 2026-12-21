@@ -5,7 +5,6 @@
 //! format version). Pixels are stored RGB (opaque images) or RGBA with PREMULTIPLIED alpha —
 //! egui's native format, so a cache hit is a QOI decode plus a straight copy.
 
-use super::svg_cost;
 use egui::{Color32, ColorImage};
 use image::imageops::FilterType;
 use image::{ImageBuffer, ImageEncoder, ImageFormat, Pixel};
@@ -366,18 +365,15 @@ pub(crate) fn raster_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, Decod
 }
 
 /// An SVG from outside, its longer side `target_px`, drawn from what it holds itself: no file it
-/// links to is read and an SVG inside it is left out. One that would take very long to draw is
-/// refused ([`DecodeError::TooLarge`], svg_cost.rs).
+/// links to is read and an SVG inside it is left out. It may still take any time and memory, or
+/// all the stack: only for a process with limits (`icon::child`).
 pub(crate) fn svg_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
     use resvg::usvg;
-    let text = std::str::from_utf8(bytes).map_err(|_| DecodeError::Unsupported)?;
-    svg_cost::check(text)?;
-    let mut opt = usvg::Options { max_depth: svg_cost::MAX_DEPTH, ..Default::default() };
+    let mut opt = usvg::Options::default();
     opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
     let left = AtomicU64::new(MAX_LINKED_BYTES);
     let held = usvg::ImageHrefResolver::default_data_resolver();
     opt.image_href_resolver.resolve_data = Box::new(move |mime, data, opts| {
-        // An SVG in it can be packed small and unpack to anything.
         let raster = image::guess_format(&data).is_ok() && mime != "image/svg+xml";
         (raster && take_budget(&left, data.len() as u64)).then(|| held(mime, data, opts)).flatten().filter(linked_ok)
     });

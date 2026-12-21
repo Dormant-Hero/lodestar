@@ -78,6 +78,7 @@ use app::{LaunchOptions, Mode};
 use config::{Config, Paths};
 
 fn main() {
+    icon::child::serve_if_asked();
     images::tune_allocator();
     logs::init();
 
@@ -192,7 +193,7 @@ fn run_window(paths: Paths, mut config: Config, opts: LaunchOptions, size: Optio
         main_window::set_monitors(monitors);
     }
     icon::set_current(app_icon_app::choice_for(&config.app_icon, &paths.data_dir).art);
-    if let Some(ic) = icon::window_icon() {
+    if let Some(ic) = icon::window_icon(&icon::current()) {
         viewport = viewport.with_icon(std::sync::Arc::new(ic));
     }
     if controller_start && config.controller.fullscreen && !opts.windowed {

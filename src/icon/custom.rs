@@ -4,7 +4,7 @@
 //! kept; an SVG is drawn from what it holds itself, never from files it names.
 
 use super::Art;
-use crate::images::decode::{self, DecodeError};
+use crate::images::decode;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,7 +20,7 @@ pub const MAX_SIDE: u32 = 8192;
 pub const STORED_MAX: u32 = 512;
 
 /// Why a picked file can't be the icon, in words Settings shows.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Problem {
     /// The file couldn't be read.
     Unreadable,
@@ -32,7 +32,7 @@ pub enum Problem {
     TooSmall { width: u32, height: u32 },
     /// Bigger than [`MAX_SIDE`].
     TooLarge { width: u32, height: u32 },
-    /// An SVG that would take very long to draw.
+    /// It takes too long or too much memory to draw (`child.rs`).
     TooComplex,
     /// Nothing visible in it.
     Empty,
@@ -53,9 +53,14 @@ impl std::fmt::Display for Problem {
                 write!(f, "That picture is too large ({width} × {height}). Pick one up to {MAX_SIDE} × {MAX_SIDE}.")
             }
             Problem::TooComplex => {
-                write!(f, "That drawing is too complicated for Lodestar to use. Save it as a PNG and pick that.")
+                write!(f, "That picture is too complicated for Lodestar to use. Save it as a plain PNG and pick that.")
             }
-            Problem::Empty => write!(f, "That picture is see-through all over, so there's nothing to show."),
+            Problem::Empty => {
+                write!(
+                    f,
+                    "Nothing shows in that picture. If it's an SVG with text in it, save it as a PNG and pick that."
+                )
+            }
             Problem::NotSaved => write!(f, "Lodestar couldn't keep a copy of that picture in its data folder."),
         }
     }
@@ -69,26 +74,34 @@ pub fn path(data_dir: &Path) -> PathBuf {
 /// Read and check the picture at `src`, as the square icon it becomes. Slow for a big picture:
 /// off the UI thread.
 pub fn read(src: &Path) -> Result<Arc<image::RgbaImage>, Problem> {
-    decode(&read_limited(src)?).map(Arc::new)
+    super::child::read(&read_limited(src)?)
 }
 
 /// Keep `img` as the data folder's copy.
 pub fn save(img: &Arc<image::RgbaImage>, data_dir: &Path) -> Result<(), Problem> {
-    let png = super::png(&Art::Image(img.clone()), img.width()).map_err(|_| Problem::NotSaved)?;
-    crate::fsutil::write_atomic(&path(data_dir), &png).map_err(|e| {
+    crate::fsutil::write_atomic(&path(data_dir), &to_png(img)?).map_err(|e| {
         log::warn!("app icon: {}: {e}", path(data_dir).display());
         Problem::NotSaved
     })
 }
 
+/// `img` as the copy is kept.
+pub(super) fn to_png(img: &Arc<image::RgbaImage>) -> Result<Vec<u8>, Problem> {
+    super::png(&Art::Image(img.clone()), img.width()).map_err(|_| Problem::NotSaved)
+}
+
 /// The kept copy, if there is one that reads as an icon.
 pub fn load(data_dir: &Path) -> Option<Arc<image::RgbaImage>> {
-    let bytes = read_limited(&path(data_dir)).ok()?;
-    let (w, h) = dimensions(&bytes)?;
+    kept(&read_limited(&path(data_dir)).ok()?)
+}
+
+/// The picture [`to_png`] made; None for anything else.
+pub(super) fn kept(png: &[u8]) -> Option<Arc<image::RgbaImage>> {
+    let (w, h) = dimensions(png)?;
     if w != h || !(1..=STORED_MAX).contains(&w) {
         return None;
     }
-    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
+    let img = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
     Some(Arc::new(img.into_rgba8()))
 }
 
@@ -119,8 +132,8 @@ pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
 }
 
-/// The icon the picture in `bytes` becomes.
-fn decode(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
+/// The icon the picture in `bytes` becomes. Only `child.rs` calls it, in a process with limits.
+pub(super) fn decode(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
     let px = if looks_like_svg(bytes) {
         decode::svg_alone(bytes, STORED_MAX)
     } else {
@@ -135,7 +148,7 @@ fn decode(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
     };
     let img = square(px.map_err(|e| {
         log::info!("app icon: {e}");
-        if e == DecodeError::TooLarge { Problem::TooComplex } else { Problem::NotAnImage }
+        Problem::NotAnImage
     })?);
     if img.pixels().all(|p| p[3] == 0) {
         return Err(Problem::Empty);
@@ -144,8 +157,9 @@ fn decode(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
 }
 
 fn looks_like_svg(bytes: &[u8]) -> bool {
-    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
-    text.trim_start_matches('\u{feff}').trim_start().starts_with('<') && text.contains("<svg")
+    // The tag can come late, after a licence in a comment.
+    let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes).trim_ascii_start();
+    text.starts_with(b"<") && text.windows(4).any(|w| w == b"<svg")
 }
 
 /// `px` centred on a see-through square as wide as its longer side.
@@ -261,13 +275,22 @@ mod tests {
         assert_eq!(decode(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0]).err(), Some(Problem::NotAnImage));
     }
 
-    /// A small SVG that draws itself millions of times is refused at once.
+    /// Ordinary drawings are drawn: colours by class and media rule, a shadow, Illustrator's
+    /// entities, a long licence before the drawing.
     #[test]
-    fn an_svg_that_never_ends_is_refused() {
-        let steps: String =
-            (1..40).map(|i| format!(r##"<g id="a{i}"><use href="#a{0}"/><use href="#a{0}"/></g>"##, i - 1)).collect();
-        let svg = format!(r#"{HEAD}<g id="a0"><rect width="9" height="9"/></g>{steps}</svg>"#);
-        assert_eq!(decode(svg.as_bytes()).err(), Some(Problem::TooComplex));
+    fn ordinary_svgs_are_drawn() {
+        let styled = format!(
+            r##"{HEAD}<style>@media (prefers-color-scheme:dark){{.a{{fill:url(#g)}}}} .a:hover{{fill:url(#g)}}</style>
+            <linearGradient id="g"><stop offset="0" stop-color="red"/></linearGradient>
+            <filter id="f"><feMorphology radius="1" operator="dilate"/><feGaussianBlur stdDeviation="1"/></filter>
+            <g filter="url(#f)"><rect class="a" width="64" height="64"/></g></svg>"##
+        );
+        let entities = r#"<!DOCTYPE svg [<!ENTITY ns_svg "http://www.w3.org/2000/svg">]>
+            <svg xmlns="&ns_svg;" viewBox="0 0 64 64"><rect width="64" height="64"/></svg>"#;
+        let licence = format!("<!--{}-->{HEAD}<rect width='64' height='64'/></svg>", "words ".repeat(2000));
+        for svg in [styled.as_str(), entities, &licence] {
+            assert_eq!(decode(svg.as_bytes()).unwrap().get_pixel(256, 256)[3], 255, "{}", &svg[..40]);
+        }
     }
 
     /// What isn't a usable picture is refused, saying why.

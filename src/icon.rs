@@ -6,6 +6,7 @@
 //! they are Lodestar's own. Which one is used: Settings → Appearance → App icon
 //! (`Config::app_icon`, app_icon_app.rs).
 
+pub mod child;
 pub mod custom;
 pub mod menu;
 
@@ -182,10 +183,10 @@ pub fn render(size: u32) -> Option<Vec<u8>> {
     current().render(size)
 }
 
-/// The window icon: the icon in use, as big as window managers ask for.
-pub fn window_icon() -> Option<egui::IconData> {
+/// `art` as a window icon, as big as window managers ask for.
+pub fn window_icon(art: &Art) -> Option<egui::IconData> {
     let size = 128;
-    render(size).map(|rgba| egui::IconData { rgba, width: size, height: size })
+    art.render(size).map(|rgba| egui::IconData { rgba, width: size, height: size })
 }
 
 /// The sizes of the icon theme's PNGs.

@@ -245,7 +245,7 @@ fn icon() -> Option<std::sync::Arc<egui::IconData>> {
     match &*cached {
         Some((g, icon)) if *g == generation => icon.clone(),
         _ => {
-            let icon = crate::icon::window_icon().map(std::sync::Arc::new);
+            let icon = crate::icon::window_icon(&crate::icon::current()).map(std::sync::Arc::new);
             *cached = Some((generation, icon.clone()));
             icon
         }

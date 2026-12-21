@@ -32,7 +32,6 @@
 //!   LINEAR + mipmapped and evicted LRU by estimated GPU bytes.
 
 pub(crate) mod decode;
-mod svg_cost;
 
 pub use decode::{DecodeError, image_dimensions, load_image, load_original, prune_disk_cache};
 
