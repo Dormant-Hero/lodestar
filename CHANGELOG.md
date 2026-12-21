@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.22 — 21 December 2026
 
 ### Save backups
 - **A Save backups page** (menu → Save backups, or Show backups in Settings → Save backups): every game with
