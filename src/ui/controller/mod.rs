@@ -8,6 +8,8 @@
 
 mod achievements;
 mod act;
+mod backups;
+mod card;
 pub(crate) mod categories;
 pub(crate) mod combo;
 mod credits;
@@ -146,6 +148,12 @@ pub struct ControllerUi {
     achievements: Option<achievements::AchievementList>,
     /// A game's play sessions (the game menu's "Play history").
     history: Option<history::HistoryList>,
+    /// The gamer card (Library → Gamer card, or the level chip).
+    card: Option<card::CardView>,
+    /// Where the level chip was drawn (a click opens the card).
+    card_chip: Option<Rect>,
+    /// The gamer card's icons for the chip, this frame.
+    card_icons: crate::ui::gamer_card::icons::IconSet,
     /// Home page, navigation rail and section pages of rail themes (home.rs).
     home: home::HomeState,
     /// The menu button's in-game menu and screens, clock / battery, the mouse pointer
@@ -159,6 +167,8 @@ pub struct ControllerUi {
     music_place: music_place::Settle,
     /// The save backups' state the menus were last built for (saves.rs).
     saves_sig: u64,
+    /// "Restore latest for several games": the games ticked (backups.rs).
+    restore_ticked: std::collections::BTreeSet<GameId>,
     /// What the OptiScaler menus last showed (optiscaler.rs).
     opti_sig: u64,
 }
@@ -286,12 +296,16 @@ impl ControllerUi {
             viewer: None,
             achievements: None,
             history: None,
+            card: None,
+            card_chip: None,
+            card_icons: Default::default(),
             home: Default::default(),
             sys: Default::default(),
             welcome: Default::default(),
             hearing: Default::default(),
             music_place: Default::default(),
             saves_sig: 0,
+            restore_ticked: Default::default(),
             opti_sig: 0,
         }
     }
@@ -329,6 +343,8 @@ impl ControllerUi {
             Some("Achievements".to_string())
         } else if self.history.is_some() {
             Some("Play history".to_string())
+        } else if self.card.is_some() {
+            Some("Gamer card".to_string())
         } else {
             self.sys.menus.last().or(self.menus.last()).map(|m| match &m.kind {
                 MenuKind::Settings => format!("Settings:{}", m.title),
@@ -474,6 +490,12 @@ impl ControllerUi {
         if let Some(l) = &mut self.history {
             if !l.nav(nav) {
                 self.history = None;
+            }
+            return true;
+        }
+        if let Some(c) = &mut self.card {
+            if !c.nav(nav) {
+                self.card = None;
             }
             return true;
         }
@@ -688,6 +710,12 @@ impl ControllerUi {
         }
     }
 
+    /// The gamer card (starting it the first time).
+    fn open_card(&mut self, st: &mut AppState) {
+        crate::ui::gamer_card::open(st);
+        self.card = Some(card::CardView::default());
+    }
+
     /// The full list of `id`'s achievements, over the page it was opened from.
     fn open_achievements(&mut self, id: GameId) {
         self.achievements = Some(achievements::AchievementList::new(id));
@@ -874,6 +902,7 @@ impl ControllerUi {
         self.viewer = None;
         self.achievements = None;
         self.history = None;
+        self.card = None;
         self.stop_armed = None;
         st.switch_mode(Mode::Desktop);
     }
@@ -1062,6 +1091,14 @@ impl ControllerUi {
         let screen = ui.max_rect();
         let (now, dt) = ui.input(|i| (i.time, i.stable_dt.clamp(1.0 / 240.0, 1.0 / 20.0)));
         let kb = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        // The gamer card's icons, for its chip by the clock.
+        self.card_icons = if st.config.gamer_card.home_chip
+            && crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements)
+        {
+            crate::ui::gamer_card::icons::resolve_chip(st)
+        } else {
+            Default::default()
+        };
         if let Some(l) = &mut self.achievements {
             l.hold_ends(ui.input(|i| (i.keys_down.contains(&egui::Key::Home), i.keys_down.contains(&egui::Key::End))));
         }
@@ -1086,6 +1123,13 @@ impl ControllerUi {
         {
             crate::ui::launching::debug_fake(st, id, &what);
             self.track_running(st, now);
+            if let Some(alive) = match what.as_str() {
+                "resume-missed" => Some(true),
+                "resume-gone" => Some(false),
+                _ => None,
+            } {
+                self.debug_resume_missed(st, id, alive, now);
+            }
         }
         self.refresh_osk_preview(st);
 
@@ -1096,6 +1140,7 @@ impl ControllerUi {
             || self.viewer.is_some()
             || self.achievements.is_some()
             || self.history.is_some()
+            || self.card.is_some()
             || !self.menus.is_empty()
             || self.overlay_shown()
             || switch_ask.is_some()
@@ -1113,7 +1158,17 @@ impl ControllerUi {
             self.hints(st)
         };
         let look = Look::new(st, screen);
-        let pass = ScreenPass { screen, hints: &hints, opacity: menu::ease(t_in), interactive: !overlay_open, now, dt };
+        let pointer = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked())));
+        // A click on the level chip opens the card only: nothing drawn under it takes it too.
+        let chip_click = chip_clicked(self.card_chip, pointer, overlay_open);
+        let pass = ScreenPass {
+            screen,
+            hints: &hints,
+            opacity: menu::ease(t_in),
+            interactive: !overlay_open && !chip_click,
+            now,
+            dt,
+        };
         if self.colls.is_empty() {
             animating |= self.draw_empty(ui, st, screen, &look, now, &hints);
         } else {
@@ -1141,6 +1196,13 @@ impl ControllerUi {
         }
         animating |= self.draw_achievements(ui, st, &look, screen, dt);
         animating |= self.draw_history(ui, st, &look, screen, dt);
+        // Switched off meanwhile: the card closes.
+        if self.card.is_some() && !crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
+            self.card = None;
+        }
+        if let Some(c) = &mut self.card {
+            animating |= c.draw(ui, st, screen, &look, dt);
+        }
         // An armed "Hide game" expires: clear its prompt then (and repaint at that moment).
         if let Some((_, t)) = self.hide_armed {
             let left = HIDE_CONFIRM_SECS - (now - t);
@@ -1150,13 +1212,16 @@ impl ControllerUi {
                 ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left));
             }
         }
-        let pointer = ui.input(|i| i.pointer.hover_pos().map(|p| (p, i.pointer.primary_clicked())));
-        let menu_pointer =
-            if self.osk.is_some() || switch_ask.is_some() || !self.sys.menus.is_empty() || st.welcome.open {
-                None
-            } else {
-                pointer
-            };
+        let menu_pointer = if self.osk.is_some()
+            || switch_ask.is_some()
+            || !self.sys.menus.is_empty()
+            || st.welcome.open
+            || chip_click
+        {
+            None
+        } else {
+            pointer
+        };
         animating |= self.draw_top_menu(ui, st, &look, menu_pointer, now, dt);
         if st.welcome.open {
             let card_pointer = if self.osk.is_some() { None } else { pointer };
@@ -1179,10 +1244,17 @@ impl ControllerUi {
             && self.viewer.is_none()
             && self.achievements.is_none()
             && self.history.is_none()
+            && self.card.is_none()
             && self.menus.is_empty()
             && self.sys.menus.is_empty()
         {
             self.draw_status(ui.painter(), st, screen, &look, now);
+            // The level chip takes a click while nothing is open over the screen.
+            if chip_click {
+                self.open_card(st);
+            }
+        } else {
+            self.card_chip = None;
         }
         animating |= self.draw_sys(ui.painter(), st, screen, &look, now, pointer);
 
@@ -1218,6 +1290,7 @@ impl ControllerUi {
         self.track_running(st, now);
         self.sys_tick(st, now);
         self.poll_music_folder(st);
+        self.follow_menu_icon(st);
         self.sys.cursor.frame(ui.ctx(), st.config.controller.hide_cursor, has_input, now);
         // Another pad picked up (Automatic): the quick menu names the style it shows now.
         let style = st.pad_prompts().style;
@@ -1388,6 +1461,12 @@ impl ControllerUi {
 }
 
 /// The Random button's hint: last on a bar, and left out before the others get smaller.
+/// Whether this frame's click is on the level chip (drawn at `chip` last frame) while nothing
+/// is open over the screen.
+fn chip_clicked(chip: Option<Rect>, pointer: Option<(egui::Pos2, bool)>, overlay_open: bool) -> bool {
+    matches!((chip, pointer), (Some(r), Some((pos, true))) if !overlay_open && r.contains(pos))
+}
+
 fn random_hint() -> Hint {
     Hint::new(Button::R3, "Random").extra()
 }

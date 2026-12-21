@@ -31,7 +31,7 @@
 //! - Uploads to egui happen in `begin_frame` under a per-frame budget; textures are
 //!   LINEAR + mipmapped and evicted LRU by estimated GPU bytes.
 
-mod decode;
+pub(crate) mod decode;
 
 pub use decode::{DecodeError, image_dimensions, load_image, load_original, prune_disk_cache};
 

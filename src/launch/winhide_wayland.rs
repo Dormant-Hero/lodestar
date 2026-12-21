@@ -70,12 +70,12 @@ pub fn minimise(pids: &[u32]) -> Option<&'static str> {
 }
 
 /// Bring the first normal window of `pids` to the front and focus it (see the module docs).
-pub fn activate(pids: &[u32]) -> Option<&'static str> {
+pub fn activate(pids: &[u32], store_too: bool) -> Option<&'static str> {
     if pids.is_empty() || !env_has("WAYLAND_DISPLAY") {
         return None;
     }
     match detect() {
-        Compositor::Kwin => run_kwin_script("activate", &kwin_activate_script(pids)).then_some("kwin"),
+        Compositor::Kwin => run_kwin_script("activate", &kwin_activate_script(pids, store_too)).then_some("kwin"),
         Compositor::Hyprland => has("hyprctl")
             .then(|| {
                 pids.iter().any(|p| {
@@ -104,8 +104,50 @@ pub fn sway_focus_arg(pid: u32) -> String {
     format!("[pid={pid}] focus")
 }
 
-/// KWin script: un-minimise the first normal window of `pids` and make it the active one.
-pub fn kwin_activate_script(pids: &[u32]) -> String {
+/// The largest normal window of `pids` un-minimised and given the focus, never a store client's
+/// own ([`STORE_CLIENT_CLASSES`](crate::launch::winhide::STORE_CLIENT_CLASSES)) unless
+/// `store_too`. With none, the
+/// script throws: KWin unloads a script that threw as it started, which is how
+/// [`run_kwin_script`] tells that none was found.
+pub fn kwin_activate_script(pids: &[u32], store_too: bool) -> String {
+    let list: Vec<String> = pids.iter().map(u32::to_string).collect();
+    let classes: &[&str] = if store_too { &[] } else { crate::launch::winhide::STORE_CLIENT_CLASSES };
+    let store: Vec<String> = classes.iter().map(|c| format!("\"{c}\"")).collect();
+    format!(
+        "const pids = [{}];\n\
+         const store = [{}];\n\
+         const all = workspace.windowList ? workspace.windowList() : workspace.clientList();\n\
+         let best = null;\n\
+         let most = -1;\n\
+         for (const w of all) {{\n\
+         \x20   if (pids.includes(w.pid) && w.normalWindow && !w.transient\n\
+         \x20       && !store.includes(String(w.resourceClass).toLowerCase())) {{\n\
+         \x20       const g = w.frameGeometry || w.geometry;\n\
+         \x20       const area = g ? g.width * g.height : 0;\n\
+         \x20       if (area > most) {{\n\
+         \x20           most = area;\n\
+         \x20           best = w;\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         }}\n\
+         if (best) {{\n\
+         \x20   best.minimized = false;\n\
+         \x20   if (workspace.windowList) {{\n\
+         \x20       workspace.activeWindow = best;\n\
+         \x20   }} else {{\n\
+         \x20       workspace.activeClient = best;\n\
+         \x20   }}\n\
+         }} else {{\n\
+         \x20   throw new Error(\"none of the game's windows\");\n\
+         }}\n",
+        list.join(", "),
+        store.join(", ")
+    )
+}
+
+/// Every normal window of `pids` un-minimised and raised in KWin's order, the newest last (it
+/// ends on top with the focus).
+fn kwin_raise_script(pids: &[u32]) -> String {
     let list: Vec<String> = pids.iter().map(u32::to_string).collect();
     format!(
         "const pids = [{}];\n\
@@ -118,11 +160,22 @@ pub fn kwin_activate_script(pids: &[u32]) -> String {
          \x20       }} else {{\n\
          \x20           workspace.activeClient = w;\n\
          \x20       }}\n\
-         \x20       break;\n\
          \x20   }}\n\
          }}\n",
         list.join(", ")
     )
+}
+
+/// Bring every normal window of `pids` to the front through the compositor, the newest last
+/// (KWin); Hyprland and Sway focus the first, as [`activate`].
+pub fn show_all(pids: &[u32]) -> Option<&'static str> {
+    if pids.is_empty() || !env_has("WAYLAND_DISPLAY") {
+        return None;
+    }
+    match detect() {
+        Compositor::Kwin => run_kwin_script("show", &kwin_raise_script(pids)).then_some("kwin"),
+        _ => activate(pids, true),
+    }
 }
 
 /// The KWin script: KWin 6 (`windowList`) and 5 (`clientList`); only normal, non-transient
@@ -386,17 +439,24 @@ mod tests {
 
     #[test]
     fn activate_scripts_and_commands() {
-        let s = kwin_activate_script(&[42, 7]);
+        assert!(kwin_activate_script(&[42], true).contains("const store = [];"), "a launch on its way: Steam's too");
+        let s = kwin_activate_script(&[42, 7], false);
         assert!(s.contains("const pids = [42, 7];"), "{s}");
         assert!(
-            s.contains("w.minimized = false")
-                && s.contains("workspace.activeWindow = w")
-                && s.contains("workspace.activeClient = w")
+            s.contains("best.minimized = false")
+                && s.contains("workspace.activeWindow = best")
+                && s.contains("workspace.activeClient = best")
         );
-        assert!(s.contains("break;"), "only the first window");
+        assert!(s.contains("const store = [\"steam\", \"steamwebhelper\"];"), "never Steam's own: {s}");
+        assert!(s.contains("area > most") && s.contains("best.minimized = false"), "only the largest: {s}");
+        assert!(s.contains("throw new Error("), "none found is told: {s}");
+        let all = kwin_raise_script(&[42, 7]);
+        assert!(all.contains("w.minimized = false") && !all.contains("best"), "{all}");
+        assert_eq!(all.matches('{').count(), all.matches('}').count(), "{all}");
+        assert_eq!(show_all(&[]), None);
         assert_eq!(s.matches('{').count(), s.matches('}').count(), "{s}");
         assert_eq!(hyprland_focus_args(42), ["dispatch", "focuswindow", "pid:42"]);
         assert_eq!(sway_focus_arg(42), "[pid=42] focus");
-        assert_eq!(activate(&[]), None);
+        assert_eq!(activate(&[], false), None);
     }
 }

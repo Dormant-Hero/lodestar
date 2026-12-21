@@ -52,6 +52,9 @@ pub struct GameInfo {
     pub prefix_games: usize,
     /// Whether what runs the game keeps its saves in the store's cloud.
     pub syncs: Syncs,
+    /// Backups made for this game while it had another id (removed from the library and added
+    /// again), found by its name: listed and restored as its own.
+    pub adopted: Vec<super::archive::GameRef>,
 }
 
 /// Whether what runs a game keeps its saves in its store's cloud: only then is it left out of
@@ -316,6 +319,7 @@ impl GameInfo {
             steam_users: vec![],
             prefix_games: 0,
             syncs,
+            adopted: vec![],
         }
     }
 }
@@ -507,6 +511,10 @@ pub struct Located {
     pub prefix_own: bool,
     /// The game's folders (its install folder, a Lutris game's working folder and .exe's).
     pub folders: Vec<PathBuf>,
+    /// What was found is only what the game came with, no saves yet: empty placeholder files
+    /// (a `dummy.txt` in its save folder), with or without files the list calls settings (its
+    /// default `.ini`). Never with a folder of the player's.
+    pub shipped: bool,
 }
 
 /// Find the game's saves.
@@ -539,7 +547,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             walk::walk(p, &broad, &mut out.found);
         }
         let only = |f: &super::manifest::FileEntry| !f.tags.is_empty() && !f.tags.iter().any(|t| t == "save");
-        if (g.steam_appid.is_some() || g.syncs == Syncs::Heroic) && entry.files.iter().any(only) {
+        if entry.files.iter().any(only) {
             for f in &entry.files {
                 let one = super::manifest::Entry { files: vec![f.clone()], ..entry.clone() };
                 let mut found = walk::Found { skip: out.found.skip.clone(), ..Default::default() };
@@ -685,6 +693,22 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             }
             out.cloud_unsynced = out.cloud.take();
         }
+    }
+    // Only empty placeholders, with or without settings: the files a game comes with (Rayman 2
+    // ships `Data/SaveGame/dummy.txt` and its `ubi.ini`), not saves.
+    if g.own.is_empty() && out.found.file_count() > 0 {
+        let setting = |r: &Path, f: &Path| settings.get(&r.join(f)).is_some_and(|(_, s)| *s);
+        let (mut empty, mut other) = (0, 0);
+        for (r, fs) in &out.found.roots {
+            for f in fs {
+                match std::fs::symlink_metadata(r.join(f)).map(|m| m.len()) {
+                    Ok(0) => empty += 1,
+                    _ if setting(r, f) => {}
+                    _ => other += 1,
+                }
+            }
+        }
+        out.shipped = empty > 0 && other == 0;
     }
     // 5. The player's own folders and files (never left out).
     // They are walked on their own, so the list's folders never leave them out by filling the

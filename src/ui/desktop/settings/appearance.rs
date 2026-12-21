@@ -121,6 +121,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
          The \"Lodestar Ambient\" theme turns it on by default.",
         pal,
     );
+    super::app_icon::block(ui, st, &mut d.icon, pal);
 
     ui.add_space(8.0);
     heading(ui, "Game page", pal);

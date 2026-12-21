@@ -1,5 +1,97 @@
 # Lodestar changelog
 
+## 0.18.22 — 21 December 2026
+
+### Save backups
+- **A Save backups page** (menu → Save backups, or Show backups in Settings → Save backups): every game with
+  backups, newest first, with search. Pick a game to see its backups and what each one holds, its folders and
+  files with their sizes, without unpacking anything.
+- **Restore saves in one step**: right-click a game → Restore saves… (in controller mode, the game menu's Restore
+  saves) puts its newest backup back after one question naming the backup's date, and says "Saves restored" when
+  it's done. Any older backup can still be restored from the page or the game's Save backups.
+- **Restore the latest saves of several games at once**, after a reinstall or on a new computer: tick the games
+  on the page, answer one question, and the page reports how each game went. Nothing is restored while a game
+  is running.
+- **"Back up all" now says what it did**: which games got a new backup, which were unchanged and which were left
+  out and why, with a Show button that opens the page.
+- **Choose when saves are backed up** (Settings → Save backups → When to back up): after every play, as before, after
+  every 3, 5 or 10 plays, once a day or a week, or only when you press Back up. Once a day or a week Lodestar quietly
+  backs up the games whose saves changed, while it is open and no game runs.
+- **Choose how long backups are kept**: the last few of each game, as before, those from the last week, month, three
+  months or year, or fewer as they get older (every one from the last day, then one a day, one a week and one a
+  month). The newest backup and those made before a restore always stay.
+- **A Saves section on every game's page** (and in controller mode's Save backups menu) says whether its saves are
+  backed up, changed since, not found or kept in the cloud, with Back up now, Restore and all its backups. A game
+  can have its own answer to when it's backed up and how long its backups are kept.
+- **A small mark** in the lists shows the games whose saves are backed up. Turn it off in Settings → Save backups.
+- Settings → Save backups lists every game's backups, newest first.
+- A game you removed and added again finds its earlier backups by its name. Backups of games no longer in your library
+  are listed too.
+- A game that has only the files it came with, such as empty placeholder saves or default settings, now reads "No saves
+  yet" instead of being backed up.
+- Each backup now carries a short README.txt for anyone who opens the zip, explaining what's inside and to restore
+  through Lodestar. A backup that would hold no save files is never kept.
+
+### Gamer card
+- A **gamer card**, off until you turn it on in Settings → Achievements (Settings → Visuals in controller mode).
+  Its page (menu → **Gamer card**; in controller mode Menu → Library → Gamer card) shows your level, worked out
+  from the Steam and RetroAchievements achievements you have earned. Rarer achievements count for more: one that
+  fewer than 1 % of players have is worth 16 times a common one. Levels never run out.
+- Each game gets a tier from **Rookie** to **Master** by how much of it you have earned, with the rarer
+  achievements weighing more. **Grandmaster** is kept for earning every single one. The card shows how many games
+  reached each tier and your rarest achievements.
+- Pick a look for your card from six original illustrated styles, the artwork of a game you choose or a picture
+  of your own, and change the name shown on it. **Save picture** saves the card as an image to your Pictures folder
+  and **Copy picture** copies it.
+- Nothing is gathered until you first open the card. After that Lodestar keeps it up to date in the background,
+  mostly from the files Steam and your emulators already keep. Achievement rarity it doesn't have yet is fetched
+  slowly and kept for a month. Reaching a new level shows a short note.
+- Choose the card's icons on its page or in Settings → Achievements (Settings → Visuals in controller mode):
+  stars, trophies, crests, blades, sigils or dragons. Every tier has its own picture, growing grander as you climb,
+  from a wooden plaque, buckler, dagger, rune stone or dragon egg up to a grand trophy, dragon crest, crowned blade,
+  great crown or great dragon.
+- Or make icons of your own: **Open icon folder** (Settings → Achievements) and add a folder of pictures, one per
+  tier plus the level badge, the controller chip and each rarity if you like. Anything you leave out keeps the star
+  or gem. Your level and points stay exactly the same whichever icons you use.
+- In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
+- The card is new: the points needed for each level may still be adjusted.
+
+### App icon
+- **Choose Lodestar's icon**: Settings → Appearance → App icon shows the icons to choose from as pictures. Besides
+  the classic icon (still the default) there are seven new ones, all with a controller and a guiding star:
+  **Star chart** and **Star chart bold** on a starry blue sky, **Aurora** under northern lights, **Dusk** at
+  sunset, **Close-up**, **Papercut** and **Gold leaf**. Each is drawn again for small sizes so it stays sharp in
+  the taskbar and the tray.
+- **Or use a picture of your own**: pick a PNG or SVG image and Lodestar keeps a square copy of it.
+- The tray icon changes at once. If Lodestar was installed with install.sh, its icon in your app menu changes
+  too. On Wayland the window and the taskbar show the app menu's icon, some desktops only once Lodestar starts
+  again; on X11 they change at once. An icon that something else put in your app menu, such as an AppImage tool,
+  stays as it is: Settings says so and can save the icon as a picture for your menu editor.
+- Controller mode: Settings → Visuals → App icon switches between the icons, and the picture you chose in
+  desktop mode.
+
+### Starting Steam games
+- **Lodestar now shows what Steam is doing while it gets a game ready**, instead of Steam's own windows sitting
+  on top: downloading what the game needs, syncing cloud saves, processing shaders, starting it. Shader
+  processing shows a progress bar with Steam's own percentage. Steam's windows stay minimised under Lodestar
+  meanwhile; **Show Steam's window** on the Starting screen (in controller mode: in the menu) brings them back,
+  for example to skip the shader processing.
+- **When Steam needs you, Lodestar says so and shows Steam's window**: a game's licence agreement, which way to
+  start it, or cloud saves that couldn't be synced. If Steam can't start the game, Lodestar tells you instead of
+  waiting.
+
+### Fixes
+- **Resume game goes back to the game, never to Steam.** When Lodestar had started Steam for a game, Resume in
+  the in-game menu could bring Steam's store window to the front instead. It now brings back only the game's own
+  window. If Lodestar can't find it, it says so and lets you try again, show all of the game's windows, hide
+  Lodestar or quit the game.
+- **Steam games that process shaders before they start now start properly.** When Steam had to get a game
+  ready or process its shaders first, Lodestar could take that for the game itself, count it as ended a minute
+  later and close Steam in the middle of it, or think another game was running while Steam was only getting it
+  ready. Lodestar now waits for the game itself, and if you cancel and try again, Steam stays open in between.
+- **A launch that ends before the game has started no longer counts as a play** (you cancelled it, or Steam
+  never started the game): the play count and "last played" stay as they were, and no save backup is made.
+
 ## 0.18.21 — 20 December 2026
 
 ### Time to beat

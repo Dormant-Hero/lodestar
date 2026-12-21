@@ -10,6 +10,7 @@ use image::imageops::FilterType;
 use image::{ImageBuffer, ImageEncoder, ImageFormat, Pixel};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -331,10 +332,77 @@ pub(super) fn raster_size(sw: f32, sh: f32, target_px: u32) -> (u32, u32, f32) {
     (fit(sw), fit(sh), scale)
 }
 
+/// The pictures an SVG links to or holds (`<image>`) are read up to this many bytes in all (each
+/// `<use>` of one counts again), a linked file only when it is a plain file.
+const MAX_LINKED_BYTES: u64 = 32 * 1024 * 1024;
+/// A picture in an SVG is drawn only up to this many pixels (it is decoded whole to be drawn).
+const MAX_LINKED_PIXELS: u64 = 4096 * 4096;
+
+/// Whether a picture an SVG links to or holds may be drawn: a raster no bigger than
+/// `MAX_LINKED_PIXELS` by its header (a nested SVG has its own limits).
+fn linked_ok(kind: &resvg::usvg::ImageKind) -> bool {
+    use resvg::usvg::ImageKind;
+    match kind {
+        ImageKind::JPEG(d) | ImageKind::PNG(d) | ImageKind::GIF(d) | ImageKind::WEBP(d) => {
+            image::ImageReader::new(std::io::Cursor::new(&d[..]))
+                .with_guessed_format()
+                .ok()
+                .and_then(|r| r.into_dimensions().ok())
+                .is_some_and(|(w, h)| u64::from(w) * u64::from(h) <= MAX_LINKED_PIXELS)
+        }
+        ImageKind::SVG(_) => true,
+    }
+}
+
+/// Takes `n` bytes from what is left of an SVG's budget for its pictures; false: over it.
+fn take_budget(left: &AtomicU64, n: u64) -> bool {
+    left.try_update(Ordering::Relaxed, Ordering::Relaxed, |l| l.checked_sub(n)).is_ok()
+}
+
+/// A raster picture from outside, at most `target_px` on its longer side.
+pub(crate) fn raster_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
+    decode_raster(Path::new(""), bytes, target_px).map(|(px, _)| px)
+}
+
+/// An SVG from outside, its longer side `target_px`, drawn from what it holds itself: no file it
+/// links to is read and an SVG inside it is left out. It may still take any time and memory, or
+/// all the stack: only for a process with limits (`icon::child`).
+pub(crate) fn svg_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
+    use resvg::usvg;
+    let mut opt = usvg::Options::default();
+    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let left = AtomicU64::new(MAX_LINKED_BYTES);
+    let held = usvg::ImageHrefResolver::default_data_resolver();
+    opt.image_href_resolver.resolve_data = Box::new(move |mime, data, opts| {
+        let raster = image::guess_format(&data).is_ok() && mime != "image/svg+xml";
+        (raster && take_budget(&left, data.len() as u64)).then(|| held(mime, data, opts)).flatten().filter(linked_ok)
+    });
+    draw_svg(bytes, &opt, target_px)
+}
+
 fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
+    use resvg::usvg;
+    let mut opt = usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
+    // usvg reads whatever a link names: a device (/dev/zero) or a pipe would never end, so only
+    // plain files are passed on to its own reader, and all the pictures together within a
+    // budget, each small enough to decode.
+    let left = Arc::new(AtomicU64::new(MAX_LINKED_BYTES));
+    let read = usvg::ImageHrefResolver::default_string_resolver();
+    let budget = left.clone();
+    opt.image_href_resolver.resolve_string = Box::new(move |href, opts| {
+        let meta = std::fs::metadata(opts.get_abs_path(Path::new(href))).ok()?;
+        (meta.is_file() && take_budget(&budget, meta.len())).then(|| read(href, opts)).flatten().filter(linked_ok)
+    });
+    let held = usvg::ImageHrefResolver::default_data_resolver();
+    opt.image_href_resolver.resolve_data = Box::new(move |mime, data, opts| {
+        take_budget(&left, data.len() as u64).then(|| held(mime, data, opts)).flatten().filter(linked_ok)
+    });
+    draw_svg(bytes, &opt, target_px)
+}
+
+fn draw_svg(bytes: &[u8], opt: &resvg::usvg::Options, target_px: u32) -> Result<Pixels, DecodeError> {
     use resvg::{tiny_skia, usvg};
-    let opt = usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
-    let tree = usvg::Tree::from_data(bytes, &opt).map_err(|e| DecodeError::Decode(e.to_string()))?;
+    let tree = usvg::Tree::from_data(bytes, opt).map_err(|e| DecodeError::Decode(e.to_string()))?;
     let size = tree.size();
     let (sw, sh) = (size.width(), size.height());
     if !(sw.is_finite() && sh.is_finite()) || sw <= 0.0 || sh <= 0.0 {

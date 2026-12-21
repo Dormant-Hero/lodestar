@@ -228,10 +228,24 @@ impl ControllerUi {
             return false;
         };
         let ach = crate::ui::achievements::for_game(st, id);
+        let saves = saves_mark(st, id);
         let Some(ds) = self.details.as_mut() else {
             return false;
         };
-        let out = details::draw(ui, screen, look, &mut st.images, &game, primary, ds, hints, dt, opacity, ach.as_ref());
+        let out = details::draw(
+            ui,
+            screen,
+            look,
+            &mut st.images,
+            &game,
+            primary,
+            ds,
+            hints,
+            dt,
+            opacity,
+            ach.as_ref(),
+            saves.as_ref(),
+        );
         if let (Some(b), true) = (out.clicked, interactive) {
             if let Some(d) = &mut self.details {
                 d.focus = b;
@@ -418,8 +432,19 @@ impl ControllerUi {
         // Launched but not seen running yet: a store client may be starting, updating or waiting
         // for a sign-in.
         let status = crate::ui::launching::status(st, id);
-        let y = playing_text(ui, &game, status.as_deref(), screen, look, y, since);
+        let mut y = playing_text(ui, &game, status.as_deref(), screen, look, y, since);
         let starting = status.is_some();
+        // Steam's own progress (its shaders, its update of the game), when its logs say.
+        if let Some(f) = crate::ui::launching::progress(st, id).filter(|_| starting) {
+            let w = look.sw * 0.32;
+            let h = look.h(0.008);
+            let r = Rect::from_min_size(pos2(screen.center().x - w / 2.0, y - look.h(0.022)), vec2(w, h));
+            p.rect_filled(r, rd::cr(h / 2.0), fade(look.dim, 0.35));
+            let done = Rect::from_min_size(r.min, vec2(w * f.clamp(0.0, 1.0), h));
+            p.rect_filled(done, rd::cr(h / 2.0), look.accent);
+            y += look.h(0.012);
+        }
+        let steam = starting && crate::ui::launching::offers_steam(st, id);
         let armed = self.stop_armed.is_some_and(|t| now - t < STOP_CONFIRM_SECS);
         let a = look.prompts.name(Button::A);
         let label = match (armed, starting) {
@@ -443,7 +468,13 @@ impl ControllerUi {
         // and library are reachable meanwhile.
         let menu_button = settings::menu_button_name(st);
         let hint = p.layout_no_wrap(
-            if starting {
+            if steam && crate::ui::launching::steam_asks(st, id) {
+                format!("Steam needs you in its window. {menu_button}: Steam's window, menu and library.")
+            } else if steam && st.config.launchers.hide_steam && crate::ui::launching::steam_working(st, id) {
+                format!("Steam's window stays out of the way. {menu_button}: Steam's window, menu and library.")
+            } else if steam {
+                format!("The game starts as soon as Steam is ready. {menu_button}: Steam's window, menu and library.")
+            } else if starting {
                 format!("The game starts as soon as its launcher is ready. {menu_button}: menu and library.")
             } else {
                 format!("The game runs outside Lodestar; this screen returns when it exits. {menu_button}: menu and library.")
@@ -555,6 +586,19 @@ fn playing_text(
     let secs_left = 60 - played % 60;
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left));
     y
+}
+
+/// The game page's "Saves" stat: what is known of its saves, short, and whether they are backed
+/// up (the mark's tick). Only while save backups are on and the mark is (Settings).
+fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
+    let c = &st.config.save_backups;
+    if !c.enabled || !c.show_mark {
+        return None;
+    }
+    st.look_for_page(id);
+    let status = st.save_status(id)?;
+    let text = status.short(crate::model::now_unix());
+    (!text.is_empty()).then(|| (text, status.backed_up()))
 }
 
 #[cfg(test)]

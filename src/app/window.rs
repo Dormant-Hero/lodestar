@@ -485,7 +485,11 @@ impl App {
         let buttons = !controller && self.st.toasts.iter().any(|t| t.action.is_some());
         // Room for the button next to the text.
         let width = toast_width(widest + if buttons { TOAST_BUTTON_ROOM } else { 0.0 }, screen_w);
-        let label = self.st.update.button_label();
+        let update_label = self.st.update.button_label();
+        let label = |a: crate::app::ToastAction| match a {
+            crate::app::ToastAction::Update => update_label,
+            crate::app::ToastAction::SaveBackups => "Show",
+        };
         let (accent, accent_text) = (pal.accent.to_egui(), pal.accent_text.to_egui());
         let mut clicked = None;
         egui::Area::new(egui::Id::unique("lodestar_toasts"))
@@ -505,9 +509,10 @@ impl App {
                                 Some(a) => {
                                     // The text on the left, the button at the right edge.
                                     ui.horizontal(|ui| {
-                                        let b =
-                                            egui::Button::new(egui::RichText::new(label).color(accent_text).strong())
-                                                .fill(accent);
+                                        let b = egui::Button::new(
+                                            egui::RichText::new(label(a)).color(accent_text).strong(),
+                                        )
+                                        .fill(accent);
                                         ui.allocate_ui(
                                             egui::vec2((ui.available_width() - TOAST_BUTTON_ROOM).max(80.0), 0.0),
                                             |ui| ui.add(egui::Label::new(text).wrap()),

@@ -374,6 +374,10 @@ pub enum Icon {
     Warning,
     /// A die showing five (random game).
     Dice,
+    /// A floppy disk with a tick: the game's saves are backed up.
+    SavedCheck,
+    /// A floppy disk: save backups (its saves changed since the last backup, or none yet).
+    Save,
 }
 
 /// Paint an icon centred in `rect` (drawn in a ~16px box scaled to the rect).
@@ -581,6 +585,17 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             let k = if icon == Icon::ArrowUp { 1.0 } else { -1.0 };
             painter.line_segment([p(0.0, -5.5 * k), p(0.0, 5.5 * k)], st);
             painter.add(Shape::line(vec![p(-4.0, -1.5 * k), p(0.0, -5.5 * k), p(4.0, -1.5 * k)], st));
+        }
+        Icon::SavedCheck | Icon::Save => {
+            // The disk, its top right corner cut; the shutter at the top.
+            let disk = vec![p(-6.0, -6.5), p(3.5, -6.5), p(6.5, -3.5), p(6.5, 6.5), p(-6.0, 6.5)];
+            painter.add(Shape::closed_line(disk, st));
+            painter.add(Shape::line(vec![p(-3.0, -6.5), p(-3.0, -3.0), p(2.5, -3.0), p(2.5, -6.5)], st));
+            if icon == Icon::SavedCheck {
+                painter.add(Shape::line(vec![p(-3.2, 2.0), p(-0.8, 4.3), p(3.6, -0.2)], st));
+            } else {
+                painter.rect_stroke(Rect::from_min_max(p(-3.5, 1.0), p(4.0, 6.5)), 0.5 * u, st, StrokeKind::Inside);
+            }
         }
         Icon::Trash => {
             painter.line_segment([p(-6.0, -4.0), p(6.0, -4.0)], st);

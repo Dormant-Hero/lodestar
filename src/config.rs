@@ -513,6 +513,10 @@ pub struct Config {
     pub tray_icon: bool,
     /// "Lodestar is in the system tray" was shown once already.
     pub tray_hint_shown: bool,
+    /// The app icon (Settings → Appearance → App icon): a built-in icon's id (`icon::BUILTINS`),
+    /// "custom" for the user's own image (kept in the data folder), empty for the default.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub app_icon: String,
     /// Set a game's completion status to Playing when it is launched and was unset / not played /
     /// plan to play (Playnite does the same).
     pub auto_playing: bool,
@@ -549,6 +553,9 @@ pub struct Config {
     pub romm: RommConfig,
     /// Achievements on game pages (Settings → Achievements).
     pub achievements: AchievementsConfig,
+    /// The gamer card (Settings → Achievements → Gamer card).
+    #[serde(skip_serializing_if = "crate::achievements::card::CardConfig::is_default")]
+    pub gamer_card: crate::achievements::card::CardConfig,
     /// Save backups (Settings → Save backups; off until switched on).
     #[serde(skip_serializing_if = "crate::saves::SavesConfig::is_default")]
     pub save_backups: crate::saves::SavesConfig,
@@ -890,7 +897,8 @@ pub struct LaunchersConfig {
     /// Close store clients Lodestar itself started for a game when that game exits (never one
     /// that was already open).
     pub close_launchers_after: bool,
-    /// Minimise the Steam client's windows while a Steam game runs.
+    /// Minimise the Steam client's windows while a Steam game starts (unless Steam asks the
+    /// player something) and while it runs.
     pub hide_steam: bool,
     /// Close Steam when its game ends, only a Steam Lodestar started (cold start, `steam -silent`)
     /// and only once it is idle (cloud sync done), through `steam -shutdown`. Off by default:
@@ -962,6 +970,7 @@ impl Default for Config {
             close_while_playing: None,
             tray_icon: true,
             tray_hint_shown: false,
+            app_icon: String::new(),
             auto_playing: true,
             scripts: Default::default(),
             scan: ScanConfig::default(),
@@ -978,6 +987,7 @@ impl Default for Config {
             emulation: EmulationConfig::default(),
             romm: RommConfig::default(),
             achievements: AchievementsConfig::default(),
+            gamer_card: Default::default(),
             save_backups: Default::default(),
             check_updates: true,
             skipped_update: None,
@@ -1898,6 +1908,26 @@ gs_sharpness = 5
         assert_eq!(Config::parse_lenient(&s).0.when_closing, Some(WhenClosing::MinimiseWhilePlaying));
         let s = toml::to_string_pretty(&Config::default()).unwrap();
         assert!(!s.contains("when_closing") && s.contains("tray_icon = true"), "{s}");
+    }
+
+    /// The app icon: unset (the default) is left out of config.toml; a choice is kept; a key a
+    /// Lodestar doesn't know is passed over, as an older one passes over this one.
+    #[test]
+    fn app_icon_default_and_round_trip() {
+        let d = Config::default();
+        assert_eq!(d.app_icon, "");
+        let s = toml::to_string_pretty(&d).unwrap();
+        assert!(!s.contains("app_icon"), "{s}");
+        let (c, p) = Config::parse_lenient("ui_scale = 1.25\n");
+        assert_eq!((c.app_icon.as_str(), p.len()), ("", 0), "configs from before it");
+        for id in ["star-chart", "custom"] {
+            let s = toml::to_string_pretty(&Config { app_icon: id.into(), ..Config::default() }).unwrap();
+            assert!(s.contains(&format!("app_icon = \"{id}\"")), "{s}");
+            let (back, p) = Config::parse_lenient(&s);
+            assert_eq!((back.app_icon.as_str(), p.len()), (id, 0));
+        }
+        let (c, p) = Config::parse_lenient("app_icon = \"star-chart\"\nsome_later_setting = 3\n");
+        assert_eq!((c.app_icon.as_str(), p.len()), ("star-chart", 0));
     }
 
     #[test]

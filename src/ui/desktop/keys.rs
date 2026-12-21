@@ -38,6 +38,20 @@ impl DesktopUi {
         if self.sidebar_keys(ctx, st) {
             return;
         }
+        // The Save backups page: Esc closes its question, else goes back to the games.
+        if let Some(p) = self.backups.as_mut() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) && !p.close_question() {
+                self.backups = None;
+            }
+            return;
+        }
+        // The gamer card page: the same.
+        if self.card.is_some() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.card = None;
+            }
+            return;
+        }
         // The Statistics page: Esc goes back to the games; the games' keys wait until then.
         if self.stats.is_some() {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {

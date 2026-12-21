@@ -57,6 +57,8 @@ pub struct Toast {
 pub enum ToastAction {
     /// Lodestar's own update: "What's new" / Restart now (update_app.rs).
     Update,
+    /// "Back up all" finished: Show opens the Save backups page (saves_app.rs).
+    SaveBackups,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -161,6 +163,10 @@ pub struct AppState {
     pub achievements: crate::achievements::Hub,
     /// Screenshot runs: the library generation the made-up counts were made for.
     achievements_fake_for: Option<u64>,
+    /// The gamer card's numbers, worked out when its records change (ui/gamer_card.rs).
+    pub card_cache: crate::ui::gamer_card::CardCache,
+    /// The gamer card generation the level-up toast last looked at.
+    card_level_checked: u64,
     /// The library's counts were handed to the theme bindings at least once.
     achievements_published: bool,
     /// Artwork search / download service (see art.rs) and the UI-facing state it feeds.
@@ -295,6 +301,8 @@ pub struct AppState {
     pub secrets: crate::secrets_app::SecretsState,
     /// Detailed logging and Save logs (logs_app.rs).
     pub logs: crate::logs_app::LogsState,
+    /// The app icon and the menu icon (app_icon_app.rs).
+    pub app_icon: crate::app_icon_app::AppIconState,
 }
 
 /// After a game ends, only the Home button reaches Lodestar for this long.
@@ -345,6 +353,8 @@ impl AppState {
             metadata: MetadataFetcher::new(ctx, paths.art_dir(), &config.metadata),
             achievements: crate::achievements::Hub::new(ctx, paths.cache_dir.join("achievements")),
             achievements_fake_for: None,
+            card_cache: Default::default(),
+            card_level_checked: 0,
             achievements_published: false,
             art: crate::art::ArtService::new(
                 ctx,
@@ -422,6 +432,10 @@ impl AppState {
             autostart,
             secrets: Default::default(),
             logs: Default::default(),
+            app_icon: crate::app_icon_app::AppIconState::new(
+                crate::icon::menu::user_hicolor(&paths.home),
+                !cfg!(test) && std::env::var_os("LODESTAR_HOME").is_some(),
+            ),
             paths,
             config,
             db,
@@ -803,6 +817,7 @@ impl AppState {
     }
 
     pub fn save_config(&mut self) {
+        self.saves_limits_changed();
         self.apply_launcher_settings();
         self.apply_tray_setting();
         self.publish_game_option_defaults();
@@ -981,6 +996,8 @@ impl AppState {
                 LaunchEvent::Started { id } => self.game_started(id),
                 LaunchEvent::Exited { id, secs } => self.game_exited(id, secs),
                 LaunchEvent::Failed { id, error } => self.launch_failed(id, &error),
+                // Read through `Launcher::steam_step` for the Starting line.
+                LaunchEvent::Preparing { .. } => self.ctx.request_repaint(),
             }
         }
         self.advance_switch();
@@ -1000,6 +1017,30 @@ impl AppState {
         self.run_auto_art();
     }
 
+    /// The gamer card's level went up (a game was played): say so once. Nothing is said until
+    /// the card has gathered everything it had to, and only soon after a game exits: opening
+    /// the card, switching a service on or rarity filled in later raise the level quietly. The
+    /// level seen is only ever raised.
+    fn card_level_up(&mut self) {
+        let generation = self.achievements.card_generation();
+        if generation == self.card_level_checked || !self.achievements.card_settled() {
+            return;
+        }
+        self.card_level_checked = generation;
+        let Some(card) = crate::ui::gamer_card::card(self) else { return };
+        let (level, seen) = (card.level.level, self.achievements.card_level_seen());
+        if level <= seen {
+            return;
+        }
+        if seen > 0
+            && self.achievements.card_played_lately()
+            && crate::ui::gamer_card::shown(&self.config.gamer_card, &self.config.achievements)
+        {
+            self.notify(format!("Gamer card: you reached level {level}"));
+        }
+        self.achievements.set_card_level_seen(level);
+    }
+
     /// The library's achievement counts follow the library and the settings; controller themes
     /// get them through the `{game.achievements…}` bindings.
     fn sync_achievement_counts(&mut self) {
@@ -1009,9 +1050,22 @@ impl AppState {
             self.achievements_fake_for = Some(self.library.generation);
             let fake = crate::ui::achievements::fake_counts(&self.library.games, &kind);
             self.achievements.set_fake_counts(fake);
+            if kind.split(',').any(|k| k.trim() == "card") {
+                let level_seen =
+                    std::env::var("LODESTAR_FAKE_CARD_SEEN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                self.achievements.set_fake_card(crate::ui::gamer_card::fake_records(&self.library.games), level_seen);
+            }
+        }
+        // The gamer card keeps up from the start once it was opened, and stops when switched off.
+        let running = self.config.gamer_card.running(&self.config.achievements);
+        if running && !self.achievements.card_started() {
+            self.achievements.card_start();
+        } else if !running && self.achievements.card_started() && !self.achievements.card_fake() {
+            self.achievements.card_stop();
         }
         let before = self.achievements.counts_generation();
         self.achievements.sync(&self.library.games, self.library.generation, &self.config.achievements);
+        self.card_level_up();
         if self.achievements.counts_generation() != before || !self.achievements_published {
             self.achievements_published = true;
             crate::theme::render::bind::set_library_achievements(self.achievements.counts().clone());
@@ -1101,6 +1155,14 @@ impl AppState {
 
     /// A game ended: count its playtime (when Lodestar is the one counting) and bring the window back.
     fn game_exited(&mut self, id: GameId, secs: u64) {
+        // Launched but never seen running (the wait stopped while Steam got the game ready or
+        // processed its shaders, or a store client never started it): no play. It isn't
+        // counted, keeps no session and makes no backup.
+        if self.launcher.ended_unstarted(id) {
+            log::info!("game {id}: its launch ended before the game started");
+            self.launch_never_started(id);
+            return;
+        }
         log::info!("game {id} exited after {secs}s");
         // New unlocks show when the player comes back to the game's page.
         if let Some(g) = self.library.get(id) {
@@ -1163,9 +1225,21 @@ impl AppState {
         }
     }
 
-    fn launch_failed(&mut self, id: GameId, error: &str) {
-        self.failed_launches.insert(id);
-        // Failed at once (bad command, crash on start): not a play.
+    /// A launch whose game never started ended: the play count and last played it took back,
+    /// Lodestar's window back as after a game, nothing else.
+    fn launch_never_started(&mut self, id: GameId) {
+        self.undo_launch_count(id);
+        self.failed_launches.remove(&id);
+        self.non_play_sessions.remove(&id);
+        self.session_starts.remove(&id);
+        if std::mem::take(&mut self.minimized_for_game) && !self.shell.hidden {
+            self.ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        }
+        self.game_ended_at = Some(Instant::now());
+    }
+
+    /// Take back what launching `id` counted (its play count and last played).
+    fn undo_launch_count(&mut self, id: GameId) {
         if let Some((prev_db, prev_mem)) = self.launch_undo.remove(&id)
             && self.db.undo_launch(id, prev_db).is_ok()
         {
@@ -1174,6 +1248,12 @@ impl AppState {
                 g.last_played = prev_mem;
             });
         }
+    }
+
+    fn launch_failed(&mut self, id: GameId, error: &str) {
+        self.failed_launches.insert(id);
+        // Failed at once (bad command, crash on start): not a play.
+        self.undo_launch_count(id);
         let name = self.library.get(id).map(|g| g.display_name().to_string()).unwrap_or_default();
         self.notify_error(format!("{name}: {error}"));
     }

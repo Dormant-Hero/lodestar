@@ -49,8 +49,11 @@ const STAGE_MARGIN: u64 = 1024 * 1024 * 1024;
 pub struct Request<'a> {
     /// The backup to restore.
     pub backup: &'a Path,
-    /// The game it is restored for: the backup must be this game's.
+    /// The game it is restored for: the backup must be this game's, or one of [`also`](Self::also).
     pub game: archive::GameRef,
+    /// Keys (`GameRef::key`) of backups that are this game's too: made while it had another id
+    /// (removed from the library and added again), found by its name.
+    pub also: Vec<String>,
     /// Whether a save folder is one of this game's (its list paths, its own folders, its prefix
     /// or install folder).
     pub fits: &'a dyn Fn(&Path) -> bool,
@@ -937,7 +940,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if index.format > archive::FORMAT {
         return Err(Error::Newer);
     }
-    if index.game.key() != req.game.key() {
+    if index.game.key() != req.game.key() && !req.also.contains(&index.game.key()) {
         return Err(Error::OtherGame(index.game.name.clone()));
     }
     let index = without_link_twins(index);
@@ -1004,8 +1007,9 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             now_there.entry(t.root).or_default().push(rel.to_path_buf());
         }
     }
+    // Kept with the game's own backups (a backup from when it had another id included).
     let plan = archive::Plan {
-        game: index.game.clone(),
+        game: req.game.clone(),
         kind: Kind::BeforeRestore,
         created: req.now,
         roots: now_there
@@ -1028,7 +1032,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         if free < current_bytes + STAGE_MARGIN {
             return Err(Error::Space(req.folder.to_path_buf(), current_bytes + STAGE_MARGIN, free));
         }
-        let dir = super::store::game_dir(req.folder, &index.game);
+        let dir = super::store::game_dir(req.folder, &req.game);
         let path = super::store::new_path(&dir, req.now);
         let made = archive::write(&path, &plan).map_err(|e| Error::Undo(e.to_string()))?;
         for f in &made.files {
@@ -1038,7 +1042,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         // The same saves as an earlier "Before a restore" backup: that one is the undo.
         // Only one read back whole and checked now replaces the copy just made.
-        let earlier = super::store::list_game(req.folder, &index.game).into_iter().find(|b| {
+        let earlier = super::store::list_game(req.folder, &req.game).into_iter().find(|b| {
             b.kind == Kind::BeforeRestore
                 && b.path != path
                 && archive::read_index(&b.path).is_ok_and(|i| i.same_saves(&made))
@@ -1075,7 +1079,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if changes.is_empty() {
         // Nothing to undo: an undo backup made just now isn't kept.
         if let Some(u) = undo.take()
-            && u.starts_with(super::store::game_dir(req.folder, &index.game))
+            && u.starts_with(super::store::game_dir(req.folder, &req.game))
             && archive::read_index(&u).is_ok_and(|i| i.created == req.now && i.kind == Kind::BeforeRestore)
         {
             let _ = std::fs::remove_file(&u);

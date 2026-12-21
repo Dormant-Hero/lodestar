@@ -85,9 +85,11 @@ fn fx() -> Fx {
     Fx { _t: t, home, saves, folder, journal, backup }
 }
 
-/// Where the first zip entry's data starts.
+/// Where the first save file's bytes start in a backup (after the note for people, README.txt).
 fn data_start(bytes: &[u8]) -> usize {
-    let at = bytes.windows(4).position(|w| w == b"PK\x03\x04").unwrap();
+    let at = (0..bytes.len() - 36)
+        .find(|&i| bytes[i..i + 4] == *b"PK\x03\x04" && bytes[i + 30..].starts_with(b"files/"))
+        .unwrap();
     let n = u16::from_le_bytes([bytes[at + 26], bytes[at + 27]]) as usize;
     let m = u16::from_le_bytes([bytes[at + 28], bytes[at + 29]]) as usize;
     at + 30 + n + m
@@ -101,6 +103,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
         game: game(),
+        also: vec![],
         fits: &|_| true,
         shared: &|_| false,
         fits_file: &|_| false,
@@ -356,7 +359,12 @@ fn a_save_written_during_the_restore_stops_it() {
 fn the_saves_you_had_stay_after_many_restores() {
     let f = fx();
     let had = snapshot(&f.saves);
-    let limits = super::super::store::Limits { keep: 1, per_game: Some(1), total: Some(1) };
+    let limits = super::super::store::Limits {
+        keep: super::super::rules::Keep::Last(1),
+        per_game: Some(1),
+        total: Some(1),
+        ..Default::default()
+    };
     for now in [2_000, 3_000, 4_000, 5_000] {
         let mut r = req(&f, &idle);
         r.now = now;
@@ -365,7 +373,7 @@ fn the_saves_you_had_stay_after_many_restores() {
         if done.same {
             assert_eq!(done.undo, None, "a restore that changes nothing keeps no undo");
         }
-        super::super::store::enforce(&f.folder, limits, done.undo.as_slice());
+        super::super::store::enforce(&f.folder, &limits, done.undo.as_slice(), 9_000);
     }
     let undo = undo_backups(&f);
     assert_eq!(undo.len(), 1);
@@ -400,6 +408,15 @@ fn only_this_games_backup_and_folders() {
     let mut other = req(&f, &idle);
     other.game = GameRef { source_id: "8".into(), name: "Another".into(), ..game() };
     assert_eq!(restore(&other, Faults::default()), Err(Error::OtherGame("Made-up Quest".into())));
+    assert_eq!(snapshot(&f.home), before);
+    // The same game added to the library again (another id): its earlier backup is its own, and
+    // the saves it replaces are kept with its backups now.
+    other.also = vec![game().key()];
+    restore(&other, Faults::default()).unwrap();
+    let kept = super::super::store::list_game(&f.folder, &other.game);
+    assert_eq!(kept.iter().map(|b| b.kind).collect::<Vec<_>>(), [archive::Kind::BeforeRestore]);
+    let f = fx();
+    let before = snapshot(&f.home);
     let not_its = |_: &Path| false;
     let mut r = req(&f, &idle);
     r.fits = &not_its;
