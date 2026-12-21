@@ -231,8 +231,12 @@ impl GameRules {
         rules::When::parse(&self.when)
     }
 
+    /// One this Lodestar doesn't know (a newer one's) keeps every backup.
     pub fn keep(&self) -> Option<rules::Keep> {
-        rules::Keep::parse(&self.keep)
+        if self.keep.is_empty() {
+            return None;
+        }
+        Some(rules::Keep::parse(&self.keep).unwrap_or(rules::Keep::Last(0)))
     }
 }
 
@@ -442,6 +446,10 @@ mod tests {
         c.set_keep_rule(Keep::Last(10));
         assert_eq!((c.keep, c.keep_rule()), (0, Keep::Last(10)));
         c.set_keep_rule(Keep::Last(5));
+        // How long, as only a newer Lodestar knows: all of them, and it stays in the settings.
+        let newer = GameRules { keep: "size:5".into(), ..Default::default() };
+        assert_eq!(newer.keep(), Some(Keep::Last(0)));
+        assert!(toml::to_string(&newer).unwrap().contains("size:5"));
         c.set_game_rules("steam-1", own(None, None));
         c.set_game_rules("steam-2", own(None, None));
         assert!(c.games.is_empty() && !toml::to_string(&c).unwrap().contains("games"));
