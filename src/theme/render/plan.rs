@@ -34,8 +34,9 @@ pub(super) struct Hits<'u> {
     /// While states place elements: where each piece is with none doing so, by its state key
     /// (part coordinates, and what it is cut to).
     pub free: Option<HashMap<usize, (engine::Rect, Option<engine::Rect>)>>,
-    /// The part, when its states may place its elements (a part drawn once).
-    pub part: Option<DeskPart>,
+    /// The pointer's states that place an element and hold this frame, by the element's state
+    /// key: what the next layout of a part drawn once places it by.
+    pub pointed: Vec<(usize, u16)>,
 }
 
 /// A piece as the pointer sees it.
@@ -52,7 +53,18 @@ struct Target<'p> {
 impl<'u> Hits<'u> {
     pub(super) fn new(ui: &'u mut egui::Ui, on: bool, item: Option<u64>) -> Hits<'u> {
         let id = ui.scope_id().with("theme-actions");
-        Hits { ui, above: None, over_slots: false, on, id, item, rects: vec![], acted: vec![], free: None, part: None }
+        Hits {
+            ui,
+            above: None,
+            over_slots: false,
+            on,
+            id,
+            item,
+            rects: vec![],
+            acted: vec![],
+            free: None,
+            pointed: vec![],
+        }
     }
 
     /// Register a piece that does something when clicked (`acts`), shows a tip or has a look
@@ -108,12 +120,29 @@ impl<'u> Hits<'u> {
         state
     }
 
-    /// Register a scroll box's view, with its state key: whether the pointer is on it (or in
-    /// it, over its content), and not on a popup over the part.
-    pub(super) fn pointer_on(&mut self, rect: Rect, key: usize) -> bool {
+    /// Register `rect` as `id` (under the part's own id) and say whether the pointer is on it,
+    /// or on anything of the part over it, and not on a popup over the part.
+    pub(super) fn pointer_on(&mut self, rect: Rect, id: impl Hash + std::fmt::Debug) -> bool {
         self.on
             && rect.is_positive()
-            && self.ui.interact(rect, self.id.with("scroll").with(key), egui::Sense::hover()).contains_pointer()
+            && self.ui.interact(rect, self.id.with(id), egui::Sense::hover()).contains_pointer()
+    }
+
+    /// Where the piece with state key `key` is with no state placing elements, cut to what
+    /// shows in `clip`, the part's corner at `at`; None while none does or without such a piece.
+    fn free_rect(&self, key: usize, at: Vec2, clip: Rect) -> Option<Rect> {
+        let (rect, cut) = self.free.as_ref()?.get(&key)?;
+        Some(cut.map_or(clip, |c| clip.intersect(in_frame(c, at))).intersect(in_frame(*rect, at)))
+    }
+
+    /// Keep the states of `was` that hide the element with state key `key` (it isn't drawn)
+    /// while the pointer is where it would be: let go, it would come and go under the pointer.
+    pub(super) fn keep_hidden(&mut self, key: usize, was: u16, at: Vec2, clip: Rect) {
+        if let Some(rect) = self.free_rect(key, at, clip)
+            && self.pointer_on(rect, key)
+        {
+            self.pointed.push((key, was));
+        }
     }
 
     pub(super) fn ctx(&self) -> &egui::Context {
@@ -122,6 +151,18 @@ impl<'u> Hits<'u> {
 
     pub(super) fn ui_ref(&self) -> &egui::Ui {
         self.ui
+    }
+
+    /// What a piece with states draws for those that hold, read with `b` (its own `{self.*}`
+    /// in it): None for what it is as laid out. Notes the pointer's states that place it.
+    fn look<'l>(&mut self, looks: &'l mut Option<Box<Looks>>, b: &Binder, key: usize) -> Option<&'l mut Drawn> {
+        let looks = looks.as_deref_mut()?;
+        let holding = looks.states.holding(b);
+        let places = holding & looks.states.pointer & looks.states.places;
+        if places != 0 {
+            self.pointed.push((key, places));
+        }
+        looks.pick(holding)
     }
 
     fn ui(&mut self) -> &mut egui::Ui {
@@ -207,13 +248,8 @@ impl Renderer {
             painter.multiply_opacity(p.alpha);
             let key = item.map_or(p.key, |id| child_key(p.key, id as usize));
             let rect = in_frame(spot, at);
-            let hit_rect = match hits.free.as_ref().and_then(|free| free.get(&p.key)) {
-                Some((r, clip)) => {
-                    let cut = clip.map_or(base.clip_rect(), |c| base.clip_rect().intersect(in_frame(c, at)));
-                    cut.intersect(in_frame(*r, at))
-                }
-                None => painter.clip_rect().intersect(rect),
-            };
+            let hit_rect =
+                hits.free_rect(p.key, at, base.clip_rect()).unwrap_or_else(|| painter.clip_rect().intersect(rect));
             let each = p.each.as_deref();
             let b = match each {
                 Some(each) => f.base.with_each(each),
@@ -230,7 +266,7 @@ impl Renderer {
                 What::Box { common, look, .. } => {
                     let this = hits.interact(&b, target, common);
                     let b = b.with_this(SelfState { active: active(&b, common), ..this });
-                    match self.state_look(hits, &mut p.looks, &b, key) {
+                    match hits.look(&mut p.looks, &b, key) {
                         Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),
                         _ => self.paint_box(&painter, rect, common, look),
                     }
@@ -242,7 +278,7 @@ impl Renderer {
                         let screen = std::mem::replace(&mut f.screen, frame);
                         f.painter = painter;
                         let b = b.with_this(SelfState { active: active(&b, el.common()), ..this });
-                        let el = match self.state_look(hits, &mut p.looks, &b, key) {
+                        let el = match hits.look(&mut p.looks, &b, key) {
                             Some(Drawn::Leaf(copy)) => copy,
                             _ => el,
                         };
@@ -254,34 +290,6 @@ impl Renderer {
             }
         }
         f.painter = base;
-    }
-}
-
-impl Renderer {
-    /// What a piece with states draws for those that hold, read with `b` (its own `{self.*}`
-    /// in it): None for what it is as laid out. Notes the pointer's states that place it, for
-    /// its part's next layout (a new mix asks for that frame).
-    fn state_look<'l>(
-        &mut self,
-        hits: &Hits,
-        looks: &'l mut Option<Box<Looks>>,
-        b: &Binder,
-        key: usize,
-    ) -> Option<&'l mut Drawn> {
-        let looks = looks.as_deref_mut()?;
-        let holding = looks.states.holding(b);
-        if let Some(part) = hits.part {
-            let now = holding & looks.states.pointer & looks.states.places;
-            if now != self.pointed.get(&key).map_or(0, |(_, bits)| *bits) {
-                if now == 0 {
-                    self.pointed.remove(&key);
-                } else {
-                    self.pointed.insert(key, (part, now));
-                }
-                hits.ui.ctx().request_repaint();
-            }
-        }
-        looks.pick(holding)
     }
 }
 

@@ -280,7 +280,6 @@ impl Renderer {
         }
         let mut steps = std::mem::take(&mut self.steps);
         self.plan(f, &pieces, placed.as_deref(), at, &mut steps);
-        hits.part = (!repeats(part)).then_some(part);
         for step in &steps {
             match step {
                 Step::Paint(range) => {
@@ -298,10 +297,33 @@ impl Renderer {
             }
         }
         self.steps = steps;
+        if !repeats(part) {
+            for (&key, &(p, bits)) in &self.pointed {
+                if p == part && pieces.iter().all(|p| p.key != key) {
+                    hits.keep_hidden(key, bits, at, f.painter.clip_rect());
+                }
+            }
+            if self.note_pointed(part, &mut hits.pointed) {
+                hits.ctx().request_repaint();
+            }
+        }
         f.out.action_rects.append(&mut hits.rects);
         f.out.acted.append(&mut hits.acted);
         // Most recently used last.
         self.arranged.push((key, self.frame_nr, pieces));
+    }
+
+    /// Keep the pointer's states that place the elements of `part` as this frame drew them
+    /// (`Hits::pointed`), for its next layout. Whether they changed.
+    fn note_pointed(&mut self, part: DeskPart, now: &mut [(usize, u16)]) -> bool {
+        now.sort_unstable();
+        let was = self.pointed.iter().filter(|(_, (p, _))| *p == part).map(|(key, (_, bits))| (*key, *bits));
+        if was.eq(now.iter().copied()) {
+            return false;
+        }
+        self.pointed.retain(|_, (p, _)| *p != part);
+        self.pointed.extend(now.iter().map(|(key, bits)| (*key, (part, *bits))));
+        true
     }
 
     /// The pieces of `part` laid out at `size`, kept from an earlier frame under `key` or laid

@@ -123,6 +123,40 @@ fn a_state_that_moves_an_element_lays_out_once_and_keeps_its_hit_area() {
 }
 
 #[test]
+fn an_element_hidden_under_the_pointer_comes_back_without_its_hover_size() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ on = true }}\n{PAGE}type = \"rect\"\nwidth = 100\nheight = 20\n\
+         halign = \"left\"\nvalign = \"top\"\nvisible_if = \"{{var.on}}\"\n\
+         states = [{{ when = \"{{self.hovered}}\", set = {{ width = 200 }} }}]\n"
+    );
+    let mut h = Harness::new(&src);
+    let width = |out: &egui::FullOutput| filled(out).first().map(|(r, _)| r.width());
+    hover(&mut h, pos2(50.0, 10.0));
+    hover(&mut h, pos2(50.0, 10.0));
+    assert_eq!(width(&hover(&mut h, pos2(50.0, 10.0))), Some(200.0));
+    let show = |h: &mut Harness, on| h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("on".into(), VarValue::Bool(on));
+    show(&mut h, false);
+    assert_eq!(width(&hover(&mut h, pos2(300.0, 200.0))), None);
+    show(&mut h, true);
+    assert_eq!(width(&h.draw(SIZE)), Some(100.0));
+}
+
+#[test]
+fn an_element_its_hover_state_hides_stays_hidden_while_the_pointer_is_on_it() {
+    let src = format!(
+        "{PAGE}type = \"rect\"\nwidth = 100\nheight = 20\nhalign = \"left\"\nvalign = \"top\"\n\
+         states = [{{ when = \"{{self.hovered}}\", set = {{ visible = false }} }}]\n"
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    assert_eq!(filled(&hover(&mut h, pos2(300.0, 200.0))).len(), 1);
+    let shown: Vec<usize> = (0..10).map(|_| filled(&hover(&mut h, pos2(50.0, 10.0))).len()).collect();
+    assert!(shown[1..].iter().all(|n| *n == 0), "{shown:?}");
+    let shown: Vec<usize> = (0..10).map(|_| filled(&hover(&mut h, pos2(300.0, 200.0))).len()).collect();
+    assert!(shown[1..].iter().all(|n| *n == 1), "{shown:?}");
+}
+
+#[test]
 fn a_thousand_tiles_share_one_set_of_copies() {
     let src = "[[desktop.views.tile.elements]]\ntype = \"rect\"\ncolor = \"#010000\"\n\
         states = [{ when = \"{item.hovered}\", set = { color = \"#020000\" } }, \
