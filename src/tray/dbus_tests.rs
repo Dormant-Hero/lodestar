@@ -97,7 +97,7 @@ fn tray_on_a_private_bus_child() {
     gone_from_the_bus(&rt, &addr, &late_service);
 
     let (tx, rx) = crossbeam_channel::unbounded();
-    let handle = start(&ctx, tx, TrayState { shown: true, game: None, can_stop: true });
+    let handle = start(&ctx, tx, TrayState { shown: true, game: None, can_stop: true, icon: 0 });
     assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), TrayEvent::Host(true));
     let service = items.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(service.starts_with("org.kde.StatusNotifierItem-"), "{service}");
@@ -148,7 +148,7 @@ fn tray_on_a_private_bus_child() {
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), TrayEvent::Quit);
 
         // A game runs and the window is hidden: the menu and tooltip follow.
-        handle.set_state(TrayState { shown: false, game: Some("Hades_II".into()), can_stop: true });
+        handle.set_state(TrayState { shown: false, game: Some("Hades_II".into()), can_stop: true, icon: 0 });
         let mut m = vec![];
         for _ in 0..50 {
             m = get().await;

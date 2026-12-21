@@ -1,0 +1,339 @@
+//! The app side of the app icon (icon.rs): the icon chosen in Settings (`Config::app_icon`) is
+//! used for the window and the tray at once, and for the app menu when the icon there is
+//! Lodestar's own (icon/menu.rs), looked at and changed off the UI thread.
+
+use crate::app::AppState;
+use crate::icon::{self, Art, custom, menu};
+use parking_lot::Mutex;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// `Config::app_icon` for the user's own image (kept in the data folder, `icon::custom`).
+pub const CUSTOM: &str = "custom";
+
+/// The user's own image's name in Settings.
+pub(crate) const OWN_NAME: &str = "Your image";
+
+/// Under the menu icon's line when the icon folder is in a test home.
+pub(crate) const TEST_HOME_NOTE: &str = "Test home in use (LODESTAR_HOME): the app menu icon here is the test home's.";
+
+/// A choice Settings shows.
+#[derive(Clone, Debug)]
+pub struct Choice {
+    /// What config.toml keeps.
+    pub id: String,
+    pub name: String,
+    pub art: Art,
+}
+
+/// What Lodestar knows about the menu icon.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuIcon {
+    /// Not looked at yet, or being looked at or changed.
+    Checking,
+    /// No icon under Lodestar's name in the user's icon theme: the menu entry, if there is one,
+    /// was made by another program.
+    Missing,
+    /// Another program's icon is there under Lodestar's name.
+    Foreign,
+    /// Lodestar's own icon is there, showing this choice (its id).
+    Shows(String),
+    /// Changing it failed (why, in words).
+    Failed(String),
+}
+
+/// Per-session state (`AppState::app_icon`).
+pub struct AppIconState {
+    /// The user's icon theme folder (`menu::user_hicolor`; a temporary one in tests).
+    hicolor: PathBuf,
+    /// That folder is in a test home (`LODESTAR_HOME`).
+    pub(crate) test_home: bool,
+    menu: Arc<Mutex<MenuIcon>>,
+    /// Bumped per look; only the newest one's answer is kept.
+    job: Arc<AtomicU64>,
+    /// Bumped each time a look's answer is kept (controller Settings shows it again).
+    answers: Arc<AtomicU64>,
+    /// The user's own image as last read from the data folder (None: not read yet).
+    own: std::cell::RefCell<Option<Option<Art>>>,
+}
+
+impl AppIconState {
+    pub fn new(hicolor: PathBuf, test_home: bool) -> AppIconState {
+        AppIconState {
+            hicolor,
+            test_home,
+            menu: Arc::new(Mutex::new(MenuIcon::Checking)),
+            job: Arc::default(),
+            answers: Arc::default(),
+            own: Default::default(),
+        }
+    }
+}
+
+impl AppState {
+    /// The choices Settings shows: the built-in icons, then the user's own image when one is
+    /// kept.
+    pub(crate) fn app_icon_choices(&self) -> Vec<Choice> {
+        let mut v: Vec<Choice> = icon::BUILTINS
+            .iter()
+            .map(|b| Choice { id: b.id.to_string(), name: b.name.to_string(), art: Art::Builtin(b) })
+            .collect();
+        v.extend(self.own_icon());
+        v
+    }
+
+    /// The user's own image as a choice, when one is kept (read once, and again after a new one
+    /// is taken).
+    fn own_icon(&self) -> Option<Choice> {
+        let mut own = self.app_icon.own.borrow_mut();
+        let art = own.get_or_insert_with(|| custom::art(&self.paths.data_dir)).clone()?;
+        Some(Choice { id: CUSTOM.into(), name: OWN_NAME.into(), art })
+    }
+
+    /// The choice in use: the saved one, or the default when that can't be used (an image that
+    /// is gone, an icon of a newer Lodestar).
+    pub(crate) fn app_icon_choice(&self) -> Choice {
+        if self.config.app_icon == CUSTOM
+            && let Some(own) = self.own_icon()
+        {
+            return own;
+        }
+        builtin_choice(&self.config.app_icon)
+    }
+
+    /// Use the chosen icon for the window and the tray (at start, and after a change).
+    pub(crate) fn apply_app_icon(&self) {
+        // Tests run side by side in one process: the icon in use stays the default there.
+        if cfg!(test) {
+            return;
+        }
+        icon::set_current(self.app_icon_choice().art);
+        if let Some(ic) = icon::window_icon() {
+            self.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Icon(Some(Arc::new(ic))));
+        }
+    }
+
+    /// Choose `id` (a built-in icon's, or [`CUSTOM`]): saved, used at once, and put in the app
+    /// menu too when the icon there is Lodestar's own.
+    pub(crate) fn set_app_icon(&mut self, id: &str) {
+        let id = if id == icon::DEFAULT { String::new() } else { id.to_string() };
+        if self.config.app_icon == id {
+            return;
+        }
+        self.config.app_icon = id;
+        self.save_config();
+        self.apply_app_icon();
+        self.check_menu_icon(true);
+    }
+
+    /// The user's own picture was taken (`custom::import`): use it.
+    pub(crate) fn app_icon_imported(&mut self) {
+        *self.app_icon.own.borrow_mut() = None;
+        self.config.app_icon.clear();
+        self.set_app_icon(CUSTOM);
+    }
+
+    /// Look at the menu icon off the UI thread; with `change`, also change it to the icon in use
+    /// when it is Lodestar's own and shows another one.
+    pub(crate) fn check_menu_icon(&self, change: bool) {
+        let choices = self.app_icon_choices();
+        let want = self.app_icon_choice().id;
+        let hicolor = self.app_icon.hicolor.clone();
+        let menu = self.app_icon.menu.clone();
+        let job = self.app_icon.job.fetch_add(1, Ordering::SeqCst) + 1;
+        let jobs = self.app_icon.job.clone();
+        let answers = self.app_icon.answers.clone();
+        let ctx = self.ctx().clone();
+        *menu.lock() = MenuIcon::Checking;
+        let run = move || {
+            let found = look(&hicolor, &choices, &want, change);
+            if jobs.load(Ordering::SeqCst) == job {
+                *menu.lock() = found;
+                answers.fetch_add(1, Ordering::SeqCst);
+                ctx.request_repaint();
+            }
+        };
+        if cfg!(test) {
+            run();
+            return;
+        }
+        if let Err(e) = std::thread::Builder::new().name("menu-icon".into()).spawn(run) {
+            log::warn!("menu icon: no thread ({e})");
+        }
+    }
+
+    /// Changes each time a look at the menu icon has an answer.
+    pub(crate) fn menu_icon_answers(&self) -> u64 {
+        self.app_icon.answers.load(Ordering::SeqCst)
+    }
+
+    /// What Lodestar knows about the menu icon now.
+    pub(crate) fn menu_icon(&self) -> MenuIcon {
+        self.app_icon.menu.lock().clone()
+    }
+
+    /// Write the icon in use as a picture in the data folder, for the user to give their menu
+    /// editor; returns where it is.
+    pub(crate) fn save_app_icon_file(&self) -> Result<PathBuf, String> {
+        let dest = self.paths.data_dir.join("lodestar-icon.png");
+        let write = || -> anyhow::Result<()> {
+            std::fs::create_dir_all(&self.paths.data_dir)?;
+            std::fs::write(&dest, icon::png(&self.app_icon_choice().art, 512)?)?;
+            Ok(())
+        };
+        write().map_err(|e| format!("Couldn't save the icon: {e}"))?;
+        Ok(dest)
+    }
+}
+
+/// The choice `id` (`Config::app_icon`) names, or the default when it can't be used (an image
+/// that is gone, an icon of a newer Lodestar). `data_dir` keeps the user's own image.
+pub fn choice_for(id: &str, data_dir: &std::path::Path) -> Choice {
+    if id == CUSTOM
+        && let Some(art) = custom::art(data_dir)
+    {
+        return Choice { id: CUSTOM.into(), name: OWN_NAME.into(), art };
+    }
+    builtin_choice(id)
+}
+
+/// The built-in icon `id` names, or the default one.
+fn builtin_choice(id: &str) -> Choice {
+    let b = icon::builtin(id).unwrap_or_else(icon::default_builtin);
+    Choice { id: b.id.into(), name: b.name.into(), art: Art::Builtin(b) }
+}
+
+/// The menu icon in `hicolor` among `choices`, changed to `want` first when `change` and it is
+/// Lodestar's own.
+fn look(hicolor: &std::path::Path, choices: &[Choice], want: &str, change: bool) -> MenuIcon {
+    let arts: Vec<Art> = choices.iter().map(|c| c.art.clone()).collect();
+    let shows = match menu::check(hicolor, &arts) {
+        menu::Found::Missing => return MenuIcon::Missing,
+        menu::Found::Foreign(why) => {
+            log::info!("menu icon left as it is: {why}");
+            return MenuIcon::Foreign;
+        }
+        menu::Found::Ours(i) => choices[i].id.clone(),
+    };
+    if !change || shows == want {
+        return MenuIcon::Shows(shows);
+    }
+    let Some(art) = choices.iter().find(|c| c.id == want).map(|c| c.art.clone()) else {
+        return MenuIcon::Shows(shows);
+    };
+    if let Err(e) = menu::apply(hicolor, &art) {
+        log::warn!("menu icon: changing {}: {e:#}", hicolor.display());
+        return MenuIcon::Failed(e.to_string());
+    }
+    menu::refresh(hicolor);
+    log::info!("menu icon changed to {want}");
+    MenuIcon::Shows(want.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hicolor(st: &AppState) -> PathBuf {
+        st.app_icon.hicolor.clone()
+    }
+
+    /// A new user has the default icon, and config.toml says nothing about it.
+    #[test]
+    fn the_default_icon_is_in_use_until_another_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::for_test(dir.path());
+        assert_eq!(st.config.app_icon, "");
+        assert_eq!(st.app_icon_choice().id, icon::DEFAULT);
+        let ids: Vec<_> = st.app_icon_choices().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["classic", "star-chart", "star-chart-bold"], "no own image yet");
+    }
+
+    /// Choosing an icon keeps it; choosing the default again leaves config.toml without it.
+    #[test]
+    fn a_chosen_icon_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.set_app_icon("star-chart");
+        assert_eq!(st.config.app_icon, "star-chart");
+        assert_eq!(st.app_icon_choice().id, "star-chart");
+        st.set_app_icon(icon::DEFAULT);
+        assert_eq!(st.config.app_icon, "");
+    }
+
+    /// An icon this Lodestar doesn't have (chosen in a newer one), or an own image that is gone,
+    /// falls back to the default without changing the saved choice.
+    #[test]
+    fn an_unusable_choice_uses_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        for id in ["from-a-newer-lodestar", CUSTOM] {
+            st.config.app_icon = id.into();
+            assert_eq!(st.app_icon_choice().id, icon::DEFAULT, "{id}");
+            assert_eq!(st.config.app_icon, id);
+        }
+    }
+
+    /// The user's own image is a choice once taken, and the one in use.
+    #[test]
+    fn an_imported_image_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let src = dir.path().join("pic.png");
+        image::RgbaImage::from_pixel(40, 40, image::Rgba([0, 200, 0, 255])).save(&src).unwrap();
+        custom::import(&src, &st.paths.data_dir).unwrap();
+        st.app_icon_imported();
+        assert_eq!(st.config.app_icon, CUSTOM);
+        let c = st.app_icon_choice();
+        assert_eq!((c.id.as_str(), c.name.as_str()), (CUSTOM, "Your image"));
+        assert!(matches!(c.art, Art::Image(ref i) if i.width() == 40));
+    }
+
+    /// Without Lodestar's icon in the icon theme nothing is written there; with it, a new choice
+    /// changes it.
+    #[test]
+    fn the_menu_icon_changes_only_when_it_is_lodestars() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.set_app_icon("star-chart");
+        assert_eq!(st.menu_icon(), MenuIcon::Missing);
+        assert!(!hicolor(&st).exists(), "nothing written");
+
+        icon::export(&hicolor(&st)).unwrap();
+        st.check_menu_icon(false);
+        assert_eq!(st.menu_icon(), MenuIcon::Shows(icon::DEFAULT.into()), "looking changes nothing");
+        st.check_menu_icon(true);
+        assert_eq!(st.menu_icon(), MenuIcon::Shows("star-chart".into()));
+        st.set_app_icon("star-chart-bold");
+        assert_eq!(st.menu_icon(), MenuIcon::Shows("star-chart-bold".into()));
+        let svg = std::fs::read(hicolor(&st).join("scalable/apps/lodestar.svg")).unwrap();
+        assert_eq!(svg, icon::builtin("star-chart-bold").unwrap().svg());
+    }
+
+    /// Someone else's icon under Lodestar's name stays as it was.
+    #[test]
+    fn someone_elses_menu_icon_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let apps = hicolor(&st).join("48x48/apps");
+        std::fs::create_dir_all(&apps).unwrap();
+        image::RgbaImage::from_pixel(48, 48, image::Rgba([1, 2, 3, 255])).save(apps.join("lodestar.png")).unwrap();
+        let before = std::fs::read(apps.join("lodestar.png")).unwrap();
+        st.set_app_icon("star-chart");
+        assert_eq!(st.menu_icon(), MenuIcon::Foreign);
+        assert_eq!(std::fs::read(apps.join("lodestar.png")).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&apps).unwrap().count(), 1);
+    }
+
+    /// The icon in use can be saved as a picture for a menu editor, in the data folder.
+    #[test]
+    fn the_icon_can_be_saved_for_a_menu_editor() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::for_test(dir.path());
+        let p = st.save_app_icon_file().unwrap();
+        assert!(p.starts_with(&st.paths.data_dir));
+        let img = image::open(&p).unwrap();
+        assert_eq!((img.width(), img.height()), (512, 512));
+    }
+}

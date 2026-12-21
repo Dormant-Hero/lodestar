@@ -4,6 +4,7 @@ mod achievements;
 mod addgame;
 mod addons;
 mod app;
+mod app_icon_app;
 mod app_locate;
 mod art;
 mod art_app;
@@ -190,6 +191,7 @@ fn run_window(paths: Paths, mut config: Config, opts: LaunchOptions, size: Optio
         viewport = main_window::restore(viewport, saved, wayland || placed, &monitors);
         main_window::set_monitors(monitors);
     }
+    icon::set_current(app_icon_app::choice_for(&config.app_icon, &paths.data_dir).art);
     if let Some(ic) = icon::window_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(ic));
     }
