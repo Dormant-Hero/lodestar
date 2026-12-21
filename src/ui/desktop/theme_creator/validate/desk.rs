@@ -32,7 +32,9 @@ impl Walk<'_, '_> {
             let at = element_place(place, i, &e.common().id);
             self.element(&at, e, in_links);
             let inner = match e {
-                Element::Box { keys, .. } => keys.repeat.as_deref().map_or(in_links, |r| r.trim() == LINKS),
+                Element::Box { keys, .. } | Element::Scroll { keys, .. } => {
+                    keys.repeat.as_deref().map_or(in_links, |r| r == LINKS)
+                }
                 _ => in_links,
             };
             self.elements(&at, e.children(), inner);

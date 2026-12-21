@@ -86,6 +86,11 @@ fn each_link_rule_has_its_line() {
         one("\"link:{each.url}\""),
         line(Level::Problem, "link:{each.url} works only inside a box repeated over {game.links}.")
     );
+    let scroll = r##"elements = [{ type = "scroll", repeat = "{game.links}", children = [
+    { type = "text", text = "{each.name}", action = "link:{each.url}" },
+] }]
+"##;
+    assert_eq!(lines("", scroll), vec![], "a scroll box repeats too");
     // The innermost repeat is the one {each} reads.
     let nested = r##"elements = [{ type = "box", repeat = "{game.links}", children = [
     { type = "box", repeat = "{game.genres}", children = [{ type = "text", id = "b", text = "x", action = "link:{each.url}" }] },
