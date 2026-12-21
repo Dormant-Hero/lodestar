@@ -2025,10 +2025,12 @@ fn restoring_is_refused_while_a_game_runs() {
 fn an_unknown_game_points_to_desktop_mode() {
     use crate::saves::worker::View;
     let (_d, mut st, _ui) = saves_setup();
+    st.config.save_backups.enabled = true;
     st.saves.view = Some((1, Some(View::default())));
     let items = ControllerUi::save_backup_items(&st, 1);
-    let note = items.iter().find(|i| i.label == "Where are its saves?").unwrap();
-    assert!(note.value.as_deref().unwrap().starts_with("Lodestar doesn't know where this game keeps its saves."));
+    let says = |l: &str| items.iter().find(|i| i.label == l).and_then(|i| i.value.clone()).unwrap_or_default();
+    assert!(says("Saves").starts_with("Lodestar doesn't know where this game saves."), "{}", says("Saves"));
+    assert!(says("Add its save folder").starts_with("In desktop mode:"), "why is said once");
     assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
     assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));
 }

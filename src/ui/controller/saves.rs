@@ -84,13 +84,16 @@ impl ControllerUi {
             return v;
         }
         if !view.known && view.folders.is_empty() {
-            v.push(Item::info(
-                "Where are its saves?",
-                format!(
-                    "{UNKNOWN_GAME}{} In desktop mode: right-click the game → Save backups… → Add folder…",
-                    if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() }
-                ),
-            ));
+            let how = "In desktop mode: right-click the game → Save backups… → Add folder…";
+            // Why it isn't known is in the status line above, unless that has something else to say
+            // (its backups).
+            v.push(if matches!(status, Some(crate::saves_app::SaveStatus::Unknown { .. })) {
+                Item::info("Add its save folder", how)
+            } else {
+                let shared =
+                    if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() };
+                Item::info("Where are its saves?", format!("{UNKNOWN_GAME}{shared} {how}"))
+            });
             v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         }
         if view.backups.is_empty() {
@@ -205,6 +208,8 @@ impl ControllerUi {
         }
         let when = c.when();
         v.push(Item::value("When to back up", when.label(), Act::SavesWhenMenu(None)).with_help(when.says()));
+        let keep = c.keep_rule();
+        v.push(Item::value("How long to keep backups", keep.label(), Act::SavesKeepMenu(None)).with_help(keep.says()));
         v.push(
             Item::value(
                 "Mark games that are backed up",
@@ -213,8 +218,6 @@ impl ControllerUi {
             )
             .with_help("A floppy disk with a tick on the game page."),
         );
-        let keep = c.keep_rule();
-        v.push(Item::value("How long to keep backups", keep.label(), Act::SavesKeepMenu(None)).with_help(keep.says()));
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
