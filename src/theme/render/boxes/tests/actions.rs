@@ -297,3 +297,22 @@ fn a_popup_takes_the_pointer_from_an_element() {
     h.events.push(egui::Event::PointerMoved(pos2(10.0, 30.0)));
     assert_eq!(texts_drawn(&h.draw(SIZE)), ["button ||true", "label ||"]);
 }
+
+#[test]
+fn a_box_stays_hovered_over_a_button_painted_after_a_slot_in_it() {
+    // A card with a control, then a button of its own, with a look for the pointer.
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\nhalign = \"left\"\nvalign = \"top\"\nbackground = \"#000001\"\n\
+         states = [{{ when = \"{{self.hovered}}\", set = {{ background = \"#000002\" }} }}]\n\
+         [[desktop.views.page.elements.children]]\ntype = \"slot\"\nslot = \"play\"\nwidth = 100\nheight = 40\n{}",
+        child("button", "width = 100\nheight = 40\ncolor = \"#010000\"\naction = \"more\"")
+    );
+    let mut h = Harness::new(&src);
+    h.draw(SIZE);
+    for (y, on) in [(20.0, true), (60.0, true), (120.0, false)] {
+        h.events.push(egui::Event::PointerMoved(pos2(50.0, y)));
+        h.draw(SIZE);
+        let card = filled(&h.draw(SIZE))[0].1;
+        assert_eq!(card, Color32::from_rgb(0, 0, if on { 2 } else { 1 }), "{y}");
+    }
+}

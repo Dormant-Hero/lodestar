@@ -253,3 +253,14 @@ fn a_padded_box_that_scrolls_along_takes_the_wheels_turns() {
     wheel(&mut h, pos2(100.0, 100.0), -60.0);
     assert!((left(&settle(&mut h)).unwrap() - before + 60.0).abs() < 0.01);
 }
+
+#[test]
+fn the_wheel_scrolls_over_a_button_painted_after_a_slot_in_the_box() {
+    // The box's third row is a slot; the fifth takes clicks.
+    let src = page().replacen("color = \"#000004\"", "color = \"#000004\"\naction = \"more\"", 1);
+    let mut h = Harness::new(&src);
+    h.draw(SIZE);
+    assert_eq!(h.last_output.action_rects.len(), 1);
+    wheel(&mut h, pos2(200.0, 225.0), -60.0);
+    assert_eq!(top_of(&settle(&mut h), 4), Some(140.0));
+}

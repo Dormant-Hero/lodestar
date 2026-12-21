@@ -25,6 +25,10 @@ pub(super) struct Hits<'u> {
     pub over_slots: bool,
     /// Clicks are taken (`Scene::interactive`).
     on: bool,
+    /// Where the pointer is, unless something over the part (a popup) has it. Hover is told from
+    /// this and an element's rect, not from egui's widgets: egui leaves out a box under a widget
+    /// of a layer above it, and the box is under the pointer all the same.
+    pointer: Option<Pos2>,
     id: egui::Id,
     /// The tile's, list row's or group header's item the part is drawn for.
     item: Option<u64>,
@@ -51,18 +55,19 @@ struct Target<'p> {
     rect: Rect,
     /// Where it is drawn, cut to what shows.
     drawn: Rect,
-    /// It has a look for the pointer on it.
-    looks: bool,
 }
 
 impl<'u> Hits<'u> {
     pub(super) fn new(ui: &'u mut egui::Ui, on: bool, item: Option<u64>) -> Hits<'u> {
         let id = ui.scope_id().with("theme-actions");
+        let (ctx, layer) = (ui.ctx(), ui.layer_id());
+        let pointer = ctx.input(|i| i.pointer.interact_pos()).filter(|p| on && ctx.layer_id_at(*p) == Some(layer));
         Hits {
             ui,
             above: None,
             over_slots: false,
             on,
+            pointer,
             id,
             item,
             rects: vec![],
@@ -73,35 +78,29 @@ impl<'u> Hits<'u> {
         }
     }
 
-    /// Register a piece that does something when clicked (`acts`), shows a tip or has a look
-    /// for the pointer on it, with its state key and its rect cut to what shows. A click this
-    /// frame writes its actions for it with `b`; resting the pointer on it shows its tip. Says
-    /// whether the pointer is on it and, for one with actions, whether it is held down.
+    /// Register a piece that does something when clicked (`acts`) or shows a tip, with its state
+    /// key and its rect cut to what shows. A click this frame writes its actions for it with `b`;
+    /// resting the pointer on it shows its tip. Says whether the pointer is on it and, for one
+    /// with actions, whether it is held down.
     fn interact(&mut self, b: &Binder, t: Target, common: &Common) -> SelfState {
-        let Target { acts, each, key, rect, drawn, looks } = t;
+        let Target { acts, each, key, rect, drawn } = t;
         let tip = match common.tooltip.as_deref() {
             Some(Tooltip::Text(t)) => Some(t.as_str()),
             _ => None,
         };
-        if !self.on || !rect.is_positive() || (acts.is_none() && tip.is_none() && !looks) {
-            return SelfState::default();
+        let mut state = SelfState { hovered: self.pointer_on(rect), ..SelfState::default() };
+        if !self.on || !rect.is_positive() || (acts.is_none() && tip.is_none()) {
+            return state;
         }
         let widget = self.id.with(key);
         let mut response = match acts {
             Some(_) => {
                 self.ui().interact(rect, widget, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
             }
-            // A tip or a look alone never takes a click: one on it goes to whatever is under
-            // it.
+            // A tip alone never takes a click: one on it goes to whatever is under it.
             None => self.ui.interact(rect, widget, egui::Sense::hover()),
         };
-        // Pointer on it, even where another widget of the part's layer is over it (a box's
-        // child): only a layer above the part (a popup) takes the pointer from it.
-        let state = SelfState {
-            hovered: response.contains_pointer(),
-            pressed: acts.is_some() && response.is_pointer_button_down_on(),
-            active: false,
-        };
+        state.pressed = acts.is_some() && response.is_pointer_button_down_on();
         if response.hovered()
             && let Some(text) = tip_text(b, tip, acts)
         {
@@ -129,12 +128,9 @@ impl<'u> Hits<'u> {
         state
     }
 
-    /// Register `rect` as `id` (under the part's own id) and say whether the pointer is on it,
-    /// or on anything of the part over it, and not on a popup over the part.
-    pub(super) fn pointer_on(&mut self, rect: Rect, id: impl Hash + std::fmt::Debug) -> bool {
-        self.on
-            && rect.is_positive()
-            && self.ui.interact(rect, self.id.with(id), egui::Sense::hover()).contains_pointer()
+    /// Whether the pointer is on `rect`, or on anything over it but a popup over the part.
+    pub(super) fn pointer_on(&self, rect: Rect) -> bool {
+        self.pointer.is_some_and(|p| rect.is_positive() && rect.contains(p))
     }
 
     /// Where the piece with state key `key` is without the pointer's states, cut to what shows in
@@ -148,7 +144,7 @@ impl<'u> Hits<'u> {
     /// while the pointer is where it would be: let go, it would come and go under the pointer.
     pub(super) fn keep_hidden(&mut self, key: usize, was: u16, at: Vec2, clip: Rect) {
         if let Some(rect) = self.free_rect(key, at, clip)
-            && self.pointer_on(rect, key)
+            && self.pointer_on(rect)
         {
             self.pointed.push((key, was));
         }
@@ -273,14 +269,7 @@ impl Renderer {
                 Some(each) => f.base.with_each(each),
                 None => f.base,
             };
-            let target = Target {
-                acts: p.acts.as_deref(),
-                each,
-                key,
-                rect: hit_rect,
-                drawn,
-                looks: p.looks.as_ref().is_some_and(|l| l.states.pointer != 0),
-            };
+            let target = Target { acts: p.acts.as_deref(), each, key, rect: hit_rect, drawn };
             match &mut p.what {
                 What::Box { common, look, .. } => {
                     let this = hits.interact(&b, target, common);

@@ -76,7 +76,7 @@ impl Hits<'_> {
                 continue;
             }
             let view = placed.clip.map_or(placed.rect, |c| c.intersect(&placed.rect));
-            if self.pointer_on(in_frame(view, at), ("scroll", p.key)) {
+            if self.pointer_on(in_frame(view, at)) {
                 under = Some((p.key, room));
             }
         }
