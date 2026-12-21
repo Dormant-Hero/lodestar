@@ -169,14 +169,20 @@ impl<'u> Hits<'u> {
 
     /// What a piece with states draws for those that hold, read with `b` (its own `{self.*}`
     /// in it): None for what it is as laid out. Notes the pointer's states that place it.
-    fn look<'l>(&mut self, looks: &'l mut Option<Box<Looks>>, b: &Binder, key: usize) -> Option<&'l mut Drawn> {
+    fn look<'l>(
+        &mut self,
+        looks: &'l mut Option<Box<Looks>>,
+        b: &Binder,
+        key: usize,
+        palette: &Palette,
+    ) -> Option<&'l mut Drawn> {
         let looks = looks.as_deref_mut()?;
         let holding = looks.states.holding(b);
         let places = holding & looks.states.pointer & looks.states.places;
         if places != 0 {
             self.pointed.push((key, places));
         }
-        looks.pick(holding)
+        looks.pick(holding, palette)
     }
 
     fn ui(&mut self) -> &mut egui::Ui {
@@ -274,7 +280,7 @@ impl Renderer {
                 What::Box { common, look, .. } => {
                     let this = hits.interact(&b, target, common);
                     let b = b.with_this(SelfState { active: active(&b, common), ..this });
-                    match hits.look(&mut p.looks, &b, key) {
+                    match hits.look(&mut p.looks, &b, key, &f.theme.file.palette) {
                         Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),
                         _ => self.paint_box(&painter, rect, common, look),
                     }
@@ -286,7 +292,7 @@ impl Renderer {
                         let screen = std::mem::replace(&mut f.screen, frame);
                         f.painter = painter;
                         let b = b.with_this(SelfState { active: active(&b, el.common()), ..this });
-                        let el = match hits.look(&mut p.looks, &b, key) {
+                        let el = match hits.look(&mut p.looks, &b, key, &f.theme.file.palette) {
                             Some(Drawn::Leaf(copy)) => copy,
                             _ => el,
                         };

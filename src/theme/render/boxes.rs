@@ -8,7 +8,7 @@
 
 use super::actions::{self, Act};
 use super::bind::{EachItem, Vars};
-use super::states::{self, Looks, States};
+use super::states::{Looks, States};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -62,14 +62,20 @@ struct Info<'v> {
     /// A repeated box's copy: the item it is laid out for, set on the copy's own nodes and
     /// read by everything under them.
     each: Option<Arc<EachItem>>,
-    /// The element's own keys as the states that place it set them, while some do.
-    placed: Option<Box<Common>>,
+    /// The states that place the element, and the element with them laid over it (without its
+    /// children), while some do.
+    placed: Option<(u16, Rc<Element>)>,
 }
 
 impl Info<'_> {
+    /// The element as it is laid out: with the states that place it.
+    fn laid_out(&self) -> Option<&Element> {
+        self.placed.as_ref().map(|(_, el)| &**el).or(self.el)
+    }
+
     /// The keys that place the element in its box.
     fn common(&self) -> Option<&Common> {
-        self.placed.as_deref().or(self.el.map(Element::common))
+        self.laid_out().map(Element::common)
     }
 }
 
@@ -376,26 +382,30 @@ impl Renderer {
                 (key, bits).hash(&mut h);
             }
         }
-        self.hash_layout_data(f, repeats(part), &view.elements, &mut h);
+        let at = Build { part, pointer, left: NODES };
+        self.hash_layout_data(f, &at, &view.elements, part_key(part), &mut h);
         h.finish()
     }
 
     /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn
     /// once, the conditions, texts, list values and picture sizes of the data shown. (A
     /// repeated part's layout reads no item data.)
-    fn hash_layout_data(&mut self, f: &mut Frame, repeated: bool, els: &[Element], h: &mut impl Hasher) {
+    /// The state keys of `els` are under `key`.
+    fn hash_layout_data(&mut self, f: &mut Frame, at: &Build, els: &[Element], key: usize, h: &mut impl Hasher) {
         let b = f.base;
+        let repeated = repeats(at.part);
         let setting = |l: &Length, h: &mut dyn Hasher| {
             if let Some(Size::Setting(tpl)) = l.size() {
                 h.write(b.resolve(tpl, true).as_bytes());
             }
         };
-        for el in els {
+        for (i, el) in els.iter().enumerate() {
+            let key = child_key(key, i);
+            let placed = self.placed(f, at, el, key);
+            placed.as_ref().map(|(mask, _)| mask).hash(h);
+            let (children, el) = (el.children(), placed.as_ref().map_or(el, |(_, el)| el));
             let c = el.common();
             if !repeated {
-                if c.states.is_some() {
-                    states::placing(&b, c, 0).hash(h);
-                }
                 let shows = takes_space(&b, c);
                 shows.hash(h);
                 if !shows {
@@ -406,7 +416,7 @@ impl Renderer {
                 setting(l, h);
             }
             match el {
-                Element::Box { keys, children, .. } | Element::Scroll { keys, children, .. } => {
+                Element::Box { keys, .. } | Element::Scroll { keys, .. } => {
                     for t in keys.row_sizes.iter().chain(&keys.column_sizes) {
                         let (Track::Size(l) | Track::Limited(LimitedTrack { size: l, .. })) = t;
                         setting(l, h);
@@ -419,11 +429,11 @@ impl Renderer {
                         Some(r) => {
                             for item in repeat_items(&b, r) {
                                 item.hash(h);
-                                let base = b.with_each(&item);
-                                f.with_base(base, |f| self.hash_layout_data(f, repeated, children, h));
+                                let (base, key) = (b.with_each(&item), child_key(key, item.index));
+                                f.with_base(base, |f| self.hash_layout_data(f, at, children, key, h));
                             }
                         }
-                        None => self.hash_layout_data(f, repeated, children, h),
+                        None => self.hash_layout_data(f, at, children, key, h),
                     }
                 }
                 _ if repeated => {}
@@ -472,7 +482,7 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, states: HashMap::new() };
+        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, states: &self.compiled };
         pieces(&root, None, 1.0, None, &mut walk, &mut out);
         out
     }
@@ -505,13 +515,9 @@ impl Renderer {
         // Item data never changes a repeated part's layout: there only `visible = false` takes
         // an element out, and its conditions are checked when it is painted.
         let repeated = repeats(part);
-        let mut placed = None;
-        if !repeated {
-            let pointed = self.pointed.get(&key).filter(|_| b.pointer).map_or(0, |(_, bits)| *bits);
-            let mask = states::placing(&f.base, el.common(), pointed);
-            placed = (mask != 0).then(|| states::placed(el, mask)).flatten();
-        }
-        let c = placed.as_deref().unwrap_or(el.common());
+        let placed = self.placed(f, b, el, key);
+        let laid_out = placed.as_ref().map_or(el, |(_, el)| el);
+        let c = laid_out.common();
         let shows = if repeated { c.visible } else { takes_space(&f.base, c) };
         if !shows || !allow::allowed(ViewRef::Desktop(part), el.kind()) {
             n.vis = Vis::Collapsed;
@@ -548,7 +554,7 @@ impl Renderer {
                 n.panel = Panel::Scroll { horizontal, vertical: !horizontal };
                 n.children = vec![content];
             }
-            _ => self.leaf(f, &mut n, el, part),
+            _ => self.leaf(f, &mut n, laid_out, part),
         }
         n.data.placed = placed;
         n
@@ -596,6 +602,19 @@ impl Renderer {
             out.append(&mut nodes);
         }
         out
+    }
+
+    /// The states of `el` (state key `key`) that place it, and the element with them, while some
+    /// do. None in a repeated part, whose items share one layout.
+    fn placed(&mut self, f: &Frame, at: &Build, el: &Element, key: usize) -> Option<(u16, Rc<Element>)> {
+        el.common().states.as_ref()?;
+        let states = self.compiled.entry(el).or_insert_with(|| States::compile(el).map(Rc::new)).as_ref()?;
+        if repeats(at.part) {
+            return None;
+        }
+        let pointed = self.pointed.get(&key).filter(|_| at.pointer).map_or(0, |(_, bits)| *bits);
+        let mask = states.placing(&f.base, pointed);
+        (mask != 0).then(|| (mask, states.with(mask, 0, &f.theme.file.palette)))
     }
 
     /// What a leaf measures as. In a single-instance part a text that resolves empty or a picture
@@ -822,14 +841,13 @@ fn pieces(
             pieces(k, clip, alpha, each, walk, out);
         }
     };
-    let Some(source) = n.data.el else {
+    let (Some(el), Some(source)) = (n.data.el, n.data.laid_out()) else {
         return children(clip, alpha, walk, out);
     };
     let acts = walk.acts(source.common(), each);
-    let looks = |walk: &mut Walk, size: [f32; 2]| {
-        let states = walk.states(source)?;
-        Some(Box::new(Looks::new(states, source, size, n.scale)))
-    };
+    let states = walk.states.get(&(el as *const Element)).cloned().flatten();
+    let placing = n.data.placed.as_ref().map_or(0, |(mask, _)| *mask);
+    let looks = |size: [f32; 2]| Some(Box::new(Looks::new(states?, placing, size, n.scale)));
     match source {
         Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. } => {
             let alpha = alpha * common.opacity.get().clamp(0.0, 1.0);
@@ -847,7 +865,7 @@ fn pieces(
                 [(content.rect.w - inside(0)).max(0.0), (content.rect.h - inside(1)).max(0.0)]
             });
             let what = What::Box { common: Box::new(common), look: Box::new(look(keys, n.scale)), end: 0, room };
-            let looks = looks(walk, [n.rect.w, n.rect.h]);
+            let looks = looks([n.rect.w, n.rect.h]);
             out.push(Piece { rect: n.rect, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });
             // A scroll box always cuts its content to its rect, where it is drawn (scroll.rs):
             // what its content's pieces keep is only what boxes in the content cut them to.
@@ -867,7 +885,7 @@ fn pieces(
             // A slot sized by its control is reported however small, so its control can say
             // how big it comes out.
             if r.w >= walk.least && r.h >= walk.least || sized_by_control(el) {
-                let looks = looks(walk, [r.w, r.h]);
+                let looks = looks([r.w, r.h]);
                 let what = What::Leaf { el: Box::new(points::place(el, [r.w, r.h], n.scale)) };
                 out.push(Piece { rect: r, clip, alpha, each: each.cloned(), acts, key: n.data.key, looks, what });
             }
@@ -881,8 +899,8 @@ struct Walk<'a> {
     vars: &'a Vars,
     /// Leaves under this many points either way are left out.
     least: f32,
-    /// Each element's states, read once for all its copies.
-    states: HashMap<*const Element, Option<Arc<States>>>,
+    /// Each element's states (`Renderer::compiled`).
+    states: &'a HashMap<*const Element, Option<Rc<States>>>,
 }
 
 impl Walk<'_> {
@@ -893,10 +911,6 @@ impl Walk<'_> {
         let in_links = each.is_some_and(|e| e.fields.iter().any(|(k, _)| *k == "url"));
         let acts = actions::parse(c.action.as_deref()?, actions::Context { vars: self.vars, in_links }).ok()?;
         (!acts.is_empty()).then(|| acts.into_boxed_slice())
-    }
-
-    fn states(&mut self, el: &Element) -> Option<Arc<States>> {
-        self.states.entry(el as *const Element).or_insert_with(|| States::compile(el.common()).map(Arc::new)).clone()
     }
 }
 

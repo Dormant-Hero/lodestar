@@ -763,6 +763,19 @@ impl Element {
         }
     }
 
+    /// A copy without its children: a box's own keys.
+    pub fn without_children(&self) -> Element {
+        match self {
+            Element::Box { keys, common, .. } => {
+                Element::Box { keys: keys.clone(), common: common.clone(), children: vec![] }
+            }
+            Element::Scroll { keys, common, .. } => {
+                Element::Scroll { keys: keys.clone(), common: common.clone(), children: vec![] }
+            }
+            e => e.clone(),
+        }
+    }
+
     /// A box or scroll whose children are laid out once per item of a list (`repeat`). Its
     /// children are a scope of their own (ident.rs), like an item template.
     pub fn repeats(&self) -> bool {

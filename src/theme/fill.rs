@@ -46,6 +46,14 @@ pub fn fill_element(e: &mut Element, palette: &Palette) {
     elements(&mut w, "", std::slice::from_mut(e));
 }
 
+/// `fill_element` for an element of a desktop part, whose lengths are points: the renderer's
+/// copy of one with a state laid over it.
+pub fn fill_desktop_element(e: &mut Element, palette: &Palette) {
+    let mut f = Fill::new(palette);
+    let mut w = Walk { at: String::new(), unit: Unit::Points, v: &mut f };
+    elements(&mut w, "", std::slice::from_mut(e));
+}
+
 /// The load's fill: the theme's own `[palette]`, no choices (spec §1.10, step 1). It is also
 /// the creator's fill after every change, which is where the edit finding earns its keep: a
 /// value that differs from what the last fill set has been typed in, and its key stops

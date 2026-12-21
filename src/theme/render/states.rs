@@ -2,11 +2,12 @@
 //! A view's states are checked when it is prepared; their conditions are compiled with the
 //! view's other texts (`expr::prepare_view`).
 //!
-//! A state that sets a placement key (`LAYOUT_KEYS`) lays the part out again while it holds
-//! (boxes.rs). The rest of what it sets is drawn from copies of the element made when a part
-//! is laid out or a new mix of states is first seen: for each mix of the data's states, every
-//! mix of the pointer's (up to four of them) is made at once, so hovering in and out merges
-//! nothing. A part's tiles share the copies, as they share their arrangement.
+//! A state that places its element or changes how big its content is (`sets_layout`) lays the
+//! part out again while it holds (boxes.rs). The rest of what it sets is drawn from copies of the
+//! element made when a part is laid out or a new mix of states is first seen: for each mix of the
+//! data's states, every mix of the pointer's (up to four of them) is made at once, so hovering in
+//! and out merges nothing. Laying a state over an element is done once per element and mix
+//! (`States::with`): repeated copies, tiles and layouts at another size share it.
 
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ use super::boxes::{Look, look};
 use super::prepare::lay_over;
 use super::*;
 use crate::theme::model::states::NOT_OVERRIDABLE;
+use std::cell::RefCell;
 
 /// The keys that place or size an element: a state that sets one lays its part out again. (In
 /// a tile, list row or group header, whose items share one arrangement, they change nothing.)
@@ -23,7 +25,10 @@ pub(super) const LAYOUT_KEYS: &[&str] = &[
     "pos", "size", "width", "height", "min", "max", "margin", "padding", "dock", "cell", "halign", "valign", "visible",
 ];
 
-/// The most copies kept for one element: the oldest goes first.
+/// The keys that change how big an element's content comes out, beside a text's `style`.
+const CONTENT_KEYS: &[&str] = &["text", "max_lines", "overflow", "chips", "value", "format", "clock", "path"];
+
+/// The most copies kept for one element, and for one piece of a layout: the oldest goes first.
 pub(super) const STATE_COPIES: usize = 64;
 
 /// How many of an element's pointer states have all their mixes made at once.
@@ -35,68 +40,53 @@ pub(super) fn reads_pointer(when: &str) -> bool {
     when.contains("self.hovered") || when.contains("self.pressed") || when.contains("item.hovered")
 }
 
-/// Whether a state sets a key that places or sizes the element.
-pub(super) fn sets_layout(s: &State) -> bool {
-    s.set.keys().any(|k| LAYOUT_KEYS.contains(&k.as_str()))
+/// Whether a state sets a key that places or sizes `el`, or changes the size of its content (a
+/// text's words and font, a picture's file) where the element takes its size from that.
+fn sets_layout(el: &Element, s: &State) -> bool {
+    let c = el.common();
+    let from_content = !(c.width.is_some() && c.height.is_some());
+    s.set.iter().any(|(k, v)| LAYOUT_KEYS.contains(&k.as_str()) || from_content && sizes_content(k, v))
 }
 
-/// The states of `c` that place it and hold: the data's read with `b`, the pointer's as
-/// `pointed` (what the last frame drew) says.
-pub(super) fn placing(b: &Binder, c: &Common, pointed: u16) -> u16 {
-    let Some(states) = c.states.as_deref() else {
-        return 0;
-    };
-    // `{self.active}` is the element's data too.
-    let mut with_active = None;
-    let mut mask = 0;
-    for (i, s) in states.iter().enumerate() {
-        let Some(when) = s.when.as_deref().filter(|_| sets_layout(s)) else {
-            continue;
-        };
-        let holds = if reads_pointer(when) {
-            pointed & (1 << i) != 0
-        } else {
-            let b = with_active.get_or_insert_with(|| {
-                let active = c.active_if.as_deref().is_some_and(|a| b.condition(a));
-                b.with_this(SelfState { active, ..SelfState::default() })
-            });
-            b.condition(when)
-        };
-        if holds {
-            mask |= 1 << i;
-        }
+/// Whether a key changes how big an element's content comes out.
+fn sizes_content(key: &str, value: &toml::Value) -> bool {
+    match key {
+        "style" => value.as_table().is_none_or(|t| t.keys().any(|k| k != "color" && k != "shadow")),
+        _ => CONTENT_KEYS.contains(&key),
     }
-    mask
 }
 
-/// The keys `el` takes from its states of `mask` that place it (`placing`), later states over
-/// earlier ones.
-pub(super) fn placed(el: &Element, mask: u16) -> Option<Box<Common>> {
-    let mut set = toml::Table::new();
-    for (i, s) in el.common().states.iter().flatten().enumerate() {
-        if mask & (1 << i) != 0 {
-            let keys = s.set.iter().filter(|(k, _)| LAYOUT_KEYS.contains(&k.as_str()));
-            merge_table(&mut set, &keys.map(|(k, v)| (k.clone(), v.clone())).collect());
-        }
-    }
-    let (el, _) = lay_over(el, &set, false).ok()?;
-    Some(Box::new(el.common().clone()))
-}
+/// The states that place an element and those that paint it, by their bits.
+type Mix = (u16, u16);
 
-/// An element's states as drawing reads them: each one's condition and what it sets that
-/// doesn't place the element, by its place in `states` (its bit).
+/// An element's states as the renderer reads them, each by its place in `states` (its bit), and
+/// the copies of the element with states laid over it.
 pub(super) struct States {
-    list: Vec<(String, toml::Table)>,
+    list: Vec<Read>,
     /// The states whose condition reads the pointer.
     pub pointer: u16,
-    /// The states that set what is drawn, and those that place the element.
+    /// The states that set what is drawn, and those that lay the part out again.
     paints: u16,
     pub places: u16,
+    active_if: Option<String>,
+    /// The element, without its children.
+    own: Element,
+    /// The oldest first.
+    merged: RefCell<Vec<(Mix, Rc<Element>)>>,
+}
+
+/// A state: its condition, the keys that lay the part out again and those drawn from a copy (a
+/// text's words are both).
+struct Read {
+    when: String,
+    layout: toml::Table,
+    paint: toml::Table,
 }
 
 impl States {
     /// None for an element without states.
-    pub(super) fn compile(c: &Common) -> Option<States> {
+    pub(super) fn compile(el: &Element) -> Option<States> {
+        let c = el.common();
         let states = c.states.as_deref().filter(|s| !s.is_empty())?;
         let (mut pointer, mut paints, mut places) = (0, 0, 0);
         let list = states
@@ -104,61 +94,100 @@ impl States {
             .enumerate()
             .map(|(i, s)| {
                 let when = s.when.clone().unwrap_or_default();
-                let paint: toml::Table = s
-                    .set
-                    .iter()
-                    .filter(|(k, _)| !LAYOUT_KEYS.contains(&k.as_str()) && !NOT_OVERRIDABLE.contains(&k.as_str()))
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect();
+                let keys = |pick: &dyn Fn(&str, &toml::Value) -> bool| -> toml::Table {
+                    let set = s.set.iter().filter(|(k, v)| !NOT_OVERRIDABLE.contains(&k.as_str()) && pick(k, v));
+                    set.map(|(k, v)| (k.clone(), v.clone())).collect()
+                };
+                let paint = keys(&|k, _| !LAYOUT_KEYS.contains(&k));
+                let layout = if sets_layout(el, s) {
+                    places |= 1 << i;
+                    keys(&|k, v| LAYOUT_KEYS.contains(&k) || sizes_content(k, v))
+                } else {
+                    toml::Table::new()
+                };
                 if reads_pointer(&when) {
                     pointer |= 1 << i;
                 }
                 if !paint.is_empty() {
                     paints |= 1 << i;
                 }
-                if sets_layout(s) {
-                    places |= 1 << i;
-                }
-                (when, paint)
+                Read { when, layout, paint }
             })
             .collect();
-        Some(States { list, pointer, paints, places })
+        let (active_if, own) = (c.active_if.as_deref().map(str::to_string), el.without_children());
+        Some(States { list, pointer, paints, places, active_if, own, merged: RefCell::default() })
     }
 
     /// The states that hold, read with `b` (the element's own `{self.*}` in it); a state
     /// without a condition never does.
     pub(super) fn holding(&self, b: &Binder) -> u16 {
+        self.holding_of(b, u16::MAX)
+    }
+
+    fn holding_of(&self, b: &Binder, of: u16) -> u16 {
         let mut mask = 0;
-        for (i, (when, _)) in self.list.iter().enumerate() {
-            if !when.is_empty() && b.condition(when) {
+        for (i, s) in self.list.iter().enumerate() {
+            if of & (1 << i) != 0 && !s.when.is_empty() && b.condition(&s.when) {
                 mask |= 1 << i;
             }
         }
         mask
     }
 
-    /// What the states of `mask` set, later states over earlier ones.
-    fn paint(&self, mask: u16) -> toml::Table {
-        let mut out = toml::Table::new();
-        for (i, (_, paint)) in self.list.iter().enumerate() {
-            if mask & (1 << i) != 0 {
-                merge_table(&mut out, paint);
+    /// The states that lay the part out again and hold: the data's read with `b`, the pointer's
+    /// as `pointed` (what the last frame drew) says.
+    pub(super) fn placing(&self, b: &Binder, pointed: u16) -> u16 {
+        let data = self.places & !self.pointer;
+        if data == 0 {
+            return pointed;
+        }
+        // `{self.active}` is the element's data too.
+        let active = self.active_if.as_deref().is_some_and(|a| b.condition(a));
+        self.holding_of(&b.with_this(SelfState { active, ..SelfState::default() }), data) | pointed
+    }
+
+    /// The element, without its children, with the states of `placing` placing it and those of
+    /// `painting` painting it, later states over earlier ones.
+    pub(super) fn with(&self, placing: u16, painting: u16, palette: &Palette) -> Rc<Element> {
+        let mut merged = self.merged.borrow_mut();
+        if let Some((_, el)) = merged.iter().find(|(m, _)| *m == (placing, painting)) {
+            return el.clone();
+        }
+        let mut set = toml::Table::new();
+        for (i, s) in self.list.iter().enumerate() {
+            if placing & (1 << i) != 0 {
+                merge_table(&mut set, &s.layout);
+            }
+            if painting & (1 << i) != 0 {
+                merge_table(&mut set, &s.paint);
             }
         }
-        out
+        let el = match lay_over(&self.own, &set, false) {
+            Ok((mut el, _)) => {
+                // Laid over as a table, it comes back with its palette names and no values.
+                crate::theme::fill::fill_desktop_element(&mut el, palette);
+                el
+            }
+            Err(_) => self.own.clone(),
+        };
+        let el = Rc::new(el);
+        if merged.len() == STATE_COPIES {
+            merged.remove(0);
+        }
+        merged.push(((placing, painting), el.clone()));
+        el
     }
 }
 
-/// What a piece draws for each mix of its states: the element as laid out, and the copies made
-/// of it.
+/// What a piece draws for each mix of its states.
 pub(super) struct Looks {
-    pub states: Arc<States>,
-    /// The element before it is placed in its rect (a box: before its lengths are scaled), with
-    /// that rect's size and the scale it is placed at.
-    source: Box<Element>,
+    pub states: Rc<States>,
+    /// The states that placed it in this layout.
+    placing: u16,
+    /// Its rect's size and the scale it is placed at.
     size: [f32; 2],
     scale: f32,
-    copies: Vec<(u16, Option<Drawn>)>,
+    copies: Vec<(u16, Drawn)>,
     /// The mixes of the data's states its copies have been made for.
     seen: Vec<u16>,
 }
@@ -171,19 +200,19 @@ pub(super) enum Drawn {
 }
 
 impl Looks {
-    pub(super) fn new(states: Arc<States>, source: &Element, size: [f32; 2], scale: f32) -> Looks {
-        Looks { states, source: Box::new(source.clone()), size, scale, copies: vec![], seen: vec![] }
+    pub(super) fn new(states: Rc<States>, placing: u16, size: [f32; 2], scale: f32) -> Looks {
+        Looks { states, placing, size, scale, copies: vec![], seen: vec![] }
     }
 
     /// The copy for the states of `holding`, None when none of them changes what is drawn.
     /// The first time the data's states come to a mix, the copies for every mix of the
     /// pointer's states with it are made.
-    pub(super) fn pick(&mut self, holding: u16) -> Option<&mut Drawn> {
+    pub(super) fn pick(&mut self, holding: u16, palette: &Palette) -> Option<&mut Drawn> {
         let mask = holding & self.states.paints;
         let pointer = self.states.pointer & self.states.paints;
         let data = mask & !pointer;
         if !self.seen.contains(&data) {
-            self.make_mixes(data, pointer);
+            self.make_mixes(data, pointer, palette);
             self.seen.push(data);
             let over = self.seen.len().saturating_sub(STATE_COPIES);
             self.seen.drain(..over);
@@ -194,43 +223,37 @@ impl Looks {
         let i = match self.copies.iter().position(|(m, _)| *m == mask) {
             Some(i) => i,
             // A fifth pointer state, or a copy let go.
-            None => {
-                let copy = self.copy(mask);
-                self.keep(mask, copy)
-            }
+            None => self.keep(mask, palette),
         };
-        self.copies[i].1.as_mut()
+        Some(&mut self.copies[i].1)
     }
 
-    fn make_mixes(&mut self, data: u16, pointer: u16) {
+    fn make_mixes(&mut self, data: u16, pointer: u16, palette: &Palette) {
         let first: Vec<u16> = (0..16).map(|i| 1 << i).filter(|b| pointer & b != 0).take(POINTER_STATES).collect();
         for n in 0..1u16 << first.len() {
             let m = first.iter().enumerate().filter(|(j, _)| n & (1 << j) != 0).fold(data, |m, (_, b)| m | b);
             if m != 0 && !self.copies.iter().any(|(c, _)| *c == m) {
-                let copy = self.copy(m);
-                self.keep(m, copy);
+                self.keep(m, palette);
             }
         }
     }
 
-    /// Keep `copy` for `mask`, letting the oldest go past `STATE_COPIES`; where it is kept.
-    fn keep(&mut self, mask: u16, copy: Option<Drawn>) -> usize {
+    /// Make the copy for `mask`, letting the oldest go past `STATE_COPIES`; where it is kept.
+    fn keep(&mut self, mask: u16, palette: &Palette) -> usize {
+        let el = self.states.with(self.placing, mask, palette);
+        let copy = match &*el {
+            Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. } => {
+                let mut common = Box::new(common.clone());
+                points::common_lengths(&mut common, self.scale);
+                Drawn::Box(common, Box::new(look(keys, self.scale)))
+            }
+            el => Drawn::Leaf(Box::new(points::place(el, self.size, self.scale))),
+        };
         if self.copies.len() == STATE_COPIES {
             self.copies.remove(0);
         }
         self.copies.push((mask, copy));
         self.copies.len() - 1
-    }
-
-    fn copy(&self, mask: u16) -> Option<Drawn> {
-        let (el, _) = lay_over(&self.source, &self.states.paint(mask), false).ok()?;
-        Some(match el {
-            Element::Box { keys, mut common, .. } | Element::Scroll { keys, mut common, .. } => {
-                points::common_lengths(&mut common, self.scale);
-                Drawn::Box(Box::new(common), Box::new(look(&keys, self.scale)))
-            }
-            el => Drawn::Leaf(Box::new(points::place(&el, self.size, self.scale))),
-        })
     }
 }
 

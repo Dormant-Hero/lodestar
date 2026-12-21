@@ -237,3 +237,104 @@ fn a_pointer_state_is_left_out_of_hit_areas_that_the_datas_states_move() {
     assert_eq!(filled(&h.draw(SIZE))[0].0.width(), 200.0);
     assert_eq!(h.last_output.action_rects, [r(0.0, 0.0, 100.0, 20.0)]);
 }
+
+#[test]
+fn a_state_that_shows_an_element_draws_it_and_what_is_in_it() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ more = false }}\n\
+         {PAGE}type = \"box\"\nlayout = \"stack\"\nvisible = false\nbackground = \"#000001\"\n\
+         states = [{{ when = \"{{var.more}}\", set = {{ visible = true }} }}]\n\
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\ntext = \"{{game.name}}\"\n"
+    );
+    let mut h = Harness::new(&src);
+    let out = h.draw(SIZE);
+    assert!(filled(&out).is_empty() && texts_drawn(&out).is_empty());
+    h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("more".into(), VarValue::Bool(true));
+    let out = h.draw(SIZE);
+    assert_eq!((filled(&out).len(), texts_drawn(&out)), (1, vec!["Celeste".to_string()]));
+    // What is in it counts for the layout while it shows.
+    h.settle_fonts();
+    h.game = Game { id: 7, ..Game::blank("Celeste, the mountain") };
+    assert_eq!(layouts_in(|| drop(h.draw(SIZE))), 1);
+}
+
+#[test]
+fn a_state_keeps_the_colours_and_sizes_named_in_the_palette() {
+    let src = "[palette]\nink = \"#010203\"\nwide = 80\n\n[desktop.views.page]\nvars = { on = false }\n\
+        [[desktop.views.page.elements]]\ntype = \"box\"\nlayout = \"stack\"\nhalign = \"left\"\nvalign = \"top\"\n\
+        background = \"@ink\"\npadding = \"@wide\"\n\
+        states = [{ when = \"{var.on}\", set = { margin = \"@wide\", corner_radius = 3 } }]\n\
+        [[desktop.views.page.elements.children]]\ntype = \"rect\"\nwidth = 10\nheight = 10\ncolor = \"@ink\"\n\
+        states = [{ when = \"{var.on}\", set = { opacity = 0.5 } }, { when = \"!{var.on}\", set = { color = \"@ink/80\" } }]\n";
+    let mut h = Harness::new(src);
+    let ink = Color32::from_rgb(1, 2, 3);
+    let faded = Color32::from_rgba_unmultiplied(1, 2, 3, 0x80);
+    let out = filled(&h.draw(SIZE));
+    assert_eq!(out, [(r(0.0, 0.0, 170.0, 170.0), ink), (r(80.0, 80.0, 10.0, 10.0), faded)]);
+    h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("on".into(), VarValue::Bool(true));
+    let out = filled(&h.draw(SIZE));
+    assert_eq!(out[0], (r(80.0, 80.0, 170.0, 170.0), ink), "both lengths and the colour");
+    assert_eq!(out[1].0, r(160.0, 160.0, 10.0, 10.0));
+    assert_eq!(out[1].1.a(), 0x80, "the colour, at half its opacity");
+}
+
+#[test]
+fn a_state_that_changes_a_texts_words_or_font_makes_room_for_them() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ long = false, big = false }}\n\
+         {PAGE}type = \"text\"\nid = \"t\"\ntext = \"Short\"\nhalign = \"left\"\nvalign = \"top\"\n\
+         padding = [4, 2]\nstyle = {{ font_size = 14.0 }}\n\
+         states = [{{ when = \"{{var.long}}\", set = {{ text = \"Much longer than that, {{game.name}}\" }} }}, \
+         {{ when = \"{{var.big}}\", set = {{ padding = [30, 20, 30, 20], style = {{ font_size = 30.0 }} }} }}, \
+         {{ when = \"{{self.hovered}}\", set = {{ style = {{ color = \"#ff0000\" }} }} }}]\n"
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    let galley = |out: &egui::FullOutput| {
+        let text = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some((t.pos, t.galley.clone())),
+            _ => None,
+        });
+        text.unwrap()
+    };
+    let set = |h: &mut Harness, name: &str| {
+        h.r.vars.get_mut(&DeskPart::Page).unwrap().insert(name.into(), VarValue::Bool(true))
+    };
+    h.draw(SIZE);
+    let short = rect_of("t");
+    set(&mut h, "long");
+    let (_, g) = galley(&h.draw(SIZE));
+    assert_eq!(g.text(), "Much longer than that, Celeste");
+    assert!(rect_of("t").width() > short.width() * 2.0 && g.rows.len() == 1);
+    let long = rect_of("t");
+    set(&mut h, "big");
+    let (at, g) = galley(&h.draw(SIZE));
+    assert!(rect_of("t").height() > long.height() + 36.0, "{:?} {long:?}", rect_of("t"));
+    assert_eq!((g.text(), g.rows.len()), ("Much longer than that, Celeste", 1));
+    assert!(at.x >= 30.0 && at.y >= 20.0, "drawn inside its new padding: {at:?}");
+    // Another colour takes no other room.
+    assert_eq!(layouts_in(|| drop(hover(&mut h, pos2(50.0, 30.0)))), 0);
+    assert_eq!(layouts_in(|| drop(h.draw(SIZE))), 0);
+}
+
+#[test]
+fn a_state_is_laid_over_an_element_once_for_all_its_copies_and_sizes() {
+    // A box of 60 rects with a look for the pointer, and a chip per tag with one too.
+    let rects: String = (0..60).map(|_| child("in", "width = 5\nheight = 5\ncolor = \"#010000\"")).collect();
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"wrap\"\nbackground = \"#000001\"\n\
+         states = [{{ when = \"{{self.hovered}}\", set = {{ background = \"#000002\" }} }}]\n{rects}\
+         {PAGE}type = \"box\"\nlayout = \"wrap\"\nrepeat = \"{{game.tags}}\"\n{}",
+        child("chip", "width = 5\nheight = 5\nstates = [{ when = \"{self.hovered}\", set = { color = \"#020000\" } }]")
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    h.game.tags = (0..200).map(|i| format!("t{i}")).collect();
+    let before = merges();
+    h.draw(SIZE);
+    assert_eq!(merges() - before, 2, "the box's look and the chips'");
+    for w in 0..10 {
+        h.draw(vec2(300.0 + w as f32, 300.0));
+    }
+    assert_eq!(merges() - before, 2, "at any size");
+}
