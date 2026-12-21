@@ -130,10 +130,10 @@ fn a_state_that_sets_a_key_it_cant_change_or_has_no_condition_is_named() {
 fn a_variable_the_part_doesnt_list_is_a_warning_and_still_works() {
     let found = lines(
         "tab = 0",
-        "elements = [{ type = \"text\", id = \"b\", text = \"{var.page}\", visible_if = \"{var.open}\", \
-         action = [\"set:var.tab=2\", \"toggle:var.open\"] }]\n",
+        "elements = [{ type = \"text\", id = \"b\", text = \"{var.page|default:none} {var.tab|default:0}\", visible_if = \"{var.open}\", \
+         tooltip = \"{var.tip}\", action = [\"set:var.tab={var.next}\", \"toggle:var.open\"] }]\n",
     );
-    let want: Vec<_> = ["open", "page"]
+    let want: Vec<_> = ["next", "open", "page", "tip"]
         .iter()
         .flat_map(|n| {
             line(Level::Warning, &format!("“{n}” isn't one of the part's variables (vars), so it starts empty."))

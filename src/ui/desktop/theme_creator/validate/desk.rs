@@ -75,8 +75,16 @@ impl Walk<'_, '_> {
         let mut read: Vec<&str> = texts(e);
         read.extend(c.active_if.as_deref());
         read.extend(c.states.iter().flat_map(|s| s.iter()).filter_map(|s| s.when.as_deref()));
-        let mut named: Vec<&str> =
-            read.into_iter().flat_map(bindings_in).filter_map(|b| b.strip_prefix("var.")).collect();
+        if let Some(Tooltip::Text(tip)) = c.tooltip.as_deref() {
+            read.push(tip);
+        }
+        match c.action.as_deref() {
+            Some(model::Action::One(a)) => read.push(a),
+            Some(model::Action::Many(list)) => read.extend(list.iter().map(String::as_str)),
+            None => {}
+        }
+        let keys = read.into_iter().flat_map(bindings_in).map(|b| b.split('|').next().unwrap_or(b).trim());
+        let mut named: Vec<&str> = keys.filter_map(|k| k.strip_prefix("var.")).collect();
         named.sort_unstable();
         named.dedup();
         for name in named {
