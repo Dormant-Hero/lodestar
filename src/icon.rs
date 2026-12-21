@@ -6,6 +6,8 @@
 //! they are Lodestar's own. Which one is used: Settings → Appearance → App icon
 //! (`Config::app_icon`, app_icon_app.rs).
 
+pub mod custom;
+
 use parking_lot::RwLock;
 use std::path::Path;
 use std::sync::Arc;
