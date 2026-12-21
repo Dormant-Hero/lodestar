@@ -126,6 +126,18 @@ fn every_state_sets_keys_its_element_has() {
 }
 
 #[test]
+fn the_pages_facts_show_the_year_a_game_came_out() {
+    for (date, year) in [(Some("2011-04-19"), None), (None, Some(2011))] {
+        let mut h = Harness::new(&source());
+        h.game = game();
+        (h.game.meta.release_date, h.game.meta.release_year) = (date.map(String::from), year);
+        h.settle_fonts();
+        let shown = texts_drawn(&h.draw(vec2(800.0, 1600.0)));
+        assert!(shown.iter().any(|t| t == "2011"), "{date:?} {year:?} {shown:?}");
+    }
+}
+
+#[test]
 fn every_part_lays_out_at_three_sizes_with_each_of_its_slots_once() {
     let mut h = Harness::new(&source());
     h.game = game();

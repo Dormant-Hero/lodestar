@@ -14,7 +14,7 @@ mod theme;
 mod ui;
 mod var;
 
-pub use dates::{format_date, local_time};
+pub use dates::{format_date, format_day, local_time};
 pub(crate) use each::EachItem;
 pub(crate) use element::SelfState;
 pub use game::{format_size, set_achievements, set_library_achievements};

@@ -276,16 +276,7 @@ impl Renderer {
                 if *clock && !self.opts.show_clock {
                     return None;
                 }
-                let text = if *clock {
-                    let fmt = if format == "%d %b %Y" { "%H:%M" } else { format.as_str() };
-                    bind::format_date(crate::model::now_unix(), fmt)
-                } else {
-                    let raw = f.base.resolve(value, true);
-                    match raw.trim().parse::<i64>() {
-                        Ok(ts) if ts > 0 => bind::format_date(ts, format),
-                        _ => f.base.resolve(value, false).trim().to_string(),
-                    }
-                };
+                let text = datetime_text(&f.base, value, *clock, format, crate::model::now_unix());
                 if text.is_empty() {
                     return None;
                 }

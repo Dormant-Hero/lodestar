@@ -345,6 +345,18 @@ fn dates() {
     let s = format_date(1_700_000_000, "%Y-%m-%d");
     assert!(s.starts_with("2023-11-1"), "{s}");
     assert_eq!(format_date(0, "100%%"), "100%");
+    let day = |date, fmt| format_day(date, fmt);
+    assert_eq!(day("2011-04-19", "%a %e %B %Y").as_deref(), Some("Tue 19 April 2011"));
+    assert_eq!(day("2011-04-19", "relative").as_deref(), Some("19 Apr 2011"));
+    // A year alone has no day or month to show.
+    assert_eq!(day("2011", "%Y").as_deref(), Some("2011"));
+    assert_eq!(day("2011", "(%y) 100%%").as_deref(), Some("(11) 100%"));
+    for fmt in ["%d %b %Y", "relative", "%b"] {
+        assert_eq!(day("2011", fmt).as_deref(), Some("2011"), "{fmt}");
+    }
+    for not_one in ["", "1700000000", "2011-13-01", "2011-02-30", "2011-04", "2011-04-19-1", "19-04-2011", "Never"] {
+        assert_eq!(day(not_one, "%Y"), None, "{not_one}");
+    }
     assert_eq!(format_size(500), "500 B");
 }
 

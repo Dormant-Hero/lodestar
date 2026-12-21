@@ -1040,14 +1040,19 @@ impl Renderer {
     }
 }
 
-/// What a date element shows at `now`: the clock, its value as a date, or the value's own
-/// words when it isn't a timestamp ("Never", "Today" …).
+/// What a date element shows at `now`: the clock, its value (a timestamp, a date or a year) in
+/// `format`, or the value's own words when it is none of them ("Never", "Today" …).
 fn datetime_text(b: &Binder, value: &str, clock: bool, format: &str, now: i64) -> String {
     if clock {
         let fmt = if format == "%d %b %Y" { "%H:%M" } else { format };
         return bind::format_date(now, fmt);
     }
-    match b.resolve(value, true).trim().parse::<i64>() {
+    let raw = b.resolve(value, true);
+    let raw = raw.trim();
+    if let Some(day) = bind::format_day(raw, format) {
+        return day;
+    }
+    match raw.parse::<i64>() {
         Ok(ts) if ts > 0 => bind::format_date(ts, format),
         _ => b.resolve(value, false).trim().to_string(),
     }
