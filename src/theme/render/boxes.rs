@@ -98,9 +98,9 @@ const LONGEST: f32 = 1e6;
 /// What building a part's layout tree goes by.
 struct Build {
     part: DeskPart,
-    /// Elements' states place them (`states::placing`); not when finding where they are with
-    /// none doing so.
-    states: bool,
+    /// The pointer's states place elements too (`states::placing`); not when finding where they
+    /// take the pointer.
+    pointer: bool,
     /// Elements it may still lay out (`NODES`).
     left: usize,
 }
@@ -254,10 +254,11 @@ impl Renderer {
             let game = f.base.game.filter(|_| !repeats(part)).map(|g| g.id);
             sizes.thaw(drawn_for(size, game, f.base.desk.and_then(|d| d.vars)));
         }
-        let (key, placing) = self.arrangement_key(f, view, part, size, true);
+        let key = self.arrangement_key(f, view, part, size, true);
         let mut pieces = self.arrangement(f, view, part, size, key, true);
-        // While states place elements, the pointer finds each where it is with none doing so,
-        // so a state that moves an element can't move it from under the pointer and back.
+        // While the pointer's states place elements, the pointer finds each where it is without
+        // them, so a state that moves an element can't move it from under the pointer and back.
+        let placing = self.pointed.values().any(|(p, _)| *p == part);
         let at = rect.min.to_vec2();
         let mut hits = plan::Hits::new(ui, f.scene.interactive, desk.item);
         // A repeated part's scroll boxes stay at their start.
@@ -271,7 +272,7 @@ impl Renderer {
             placed = scroll::place(&pieces, |key| offset(&hits, key));
         }
         if placing {
-            let (key, _) = self.arrangement_key(f, view, part, size, false);
+            let key = self.arrangement_key(f, view, part, size, false);
             let free = self.arrangement(f, view, part, size, key, false);
             let moved = scroll::place(&free, |key| offset(&hits, key));
             let at = |i: usize, p: &Piece| moved.as_ref().map_or((p.rect, p.clip), |m| (m[i].rect, m[i].clip));
@@ -328,7 +329,7 @@ impl Renderer {
     }
 
     /// The pieces of `part` laid out at `size`, kept from an earlier frame under `key` or laid
-    /// out now (`states`: as `arrangement_key`). The caller keeps them again.
+    /// out now (`pointer`: as `arrangement_key`). The caller keeps them again.
     fn arrangement(
         &mut self,
         f: &mut Frame,
@@ -336,11 +337,11 @@ impl Renderer {
         part: DeskPart,
         size: Vec2,
         key: u64,
-        states: bool,
+        pointer: bool,
     ) -> Vec<Piece> {
         match self.arranged.iter().position(|(k, ..)| *k == key) {
             Some(i) => self.arranged.remove(i).2,
-            None => self.arrange_part(f, view, part, size, states),
+            None => self.arrange_part(f, view, part, size, pointer),
         }
     }
 
@@ -359,9 +360,9 @@ impl Renderer {
     /// What an arrangement of `part` depends on: the view, the size, the UI scale, the fonts, and
     /// for a part drawn once, the data its layout reads (`hash_layout_data`). There is no signal
     /// for "the data changed", so this is worked out every frame: resolves and hashing, never a
-    /// layout. With `states`, the states that place elements count too, and the key says
-    /// whether any holds (else it is the key of the part with none placing anything).
-    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, states: bool) -> (u64, bool) {
+    /// layout. With `pointer`, the pointer's states that place elements count too (else it is the
+    /// key of the part without them).
+    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, pointer: bool) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let view_at = view as *const View as usize;
         (view_at, part, size.x.to_bits(), size.y.to_bits(), f.ppp.to_bits(), f.fonts.generation()).hash(&mut h);
@@ -370,30 +371,20 @@ impl Renderer {
                 (slot, s.size.x.to_bits(), s.size.y.to_bits()).hash(&mut h);
             }
         }
-        let mut placing = false;
-        if states {
+        if pointer {
             for (key, (_, bits)) in self.pointed.iter().filter(|(_, (p, _))| *p == part) {
                 (key, bits).hash(&mut h);
-                placing = true;
             }
         }
-        placing |= self.hash_layout_data(f, repeats(part), states, &view.elements, &mut h);
-        (h.finish(), placing)
+        self.hash_layout_data(f, repeats(part), &view.elements, &mut h);
+        h.finish()
     }
 
     /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn
     /// once, the conditions, texts, list values and picture sizes of the data shown. (A
     /// repeated part's layout reads no item data.)
-    fn hash_layout_data(
-        &mut self,
-        f: &mut Frame,
-        repeated: bool,
-        states: bool,
-        els: &[Element],
-        h: &mut impl Hasher,
-    ) -> bool {
+    fn hash_layout_data(&mut self, f: &mut Frame, repeated: bool, els: &[Element], h: &mut impl Hasher) {
         let b = f.base;
-        let mut placing = false;
         let setting = |l: &Length, h: &mut dyn Hasher| {
             if let Some(Size::Setting(tpl)) = l.size() {
                 h.write(b.resolve(tpl, true).as_bytes());
@@ -402,10 +393,8 @@ impl Renderer {
         for el in els {
             let c = el.common();
             if !repeated {
-                let mask = if states { states::placing(&b, c, 0) } else { 0 };
-                if mask != 0 {
-                    mask.hash(h);
-                    placing = true;
+                if c.states.is_some() {
+                    states::placing(&b, c, 0).hash(h);
                 }
                 let shows = takes_space(&b, c);
                 shows.hash(h);
@@ -431,11 +420,10 @@ impl Renderer {
                             for item in repeat_items(&b, r) {
                                 item.hash(h);
                                 let base = b.with_each(&item);
-                                placing |=
-                                    f.with_base(base, |f| self.hash_layout_data(f, repeated, states, children, h));
+                                f.with_base(base, |f| self.hash_layout_data(f, repeated, children, h));
                             }
                         }
-                        None => placing |= self.hash_layout_data(f, repeated, states, children, h),
+                        None => self.hash_layout_data(f, repeated, children, h),
                     }
                 }
                 _ if repeated => {}
@@ -460,16 +448,15 @@ impl Renderer {
                 _ => {}
             }
         }
-        placing
     }
 
-    fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, states: bool) -> Vec<Piece> {
+    fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, pointer: bool) -> Vec<Piece> {
         #[cfg(test)]
         tests::laid_out();
         let key = part_key(part);
         let mut root =
             Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None, each: None, placed: None });
-        let mut b = Build { part, states, left: NODES };
+        let mut b = Build { part, pointer, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
@@ -519,8 +506,8 @@ impl Renderer {
         // an element out, and its conditions are checked when it is painted.
         let repeated = repeats(part);
         let mut placed = None;
-        if b.states && !repeated {
-            let pointed = self.pointed.get(&key).map_or(0, |(_, bits)| *bits);
+        if !repeated {
+            let pointed = self.pointed.get(&key).filter(|_| b.pointer).map_or(0, |(_, bits)| *bits);
             let mask = states::placing(&f.base, el.common(), pointed);
             placed = (mask != 0).then(|| states::placed(el, mask)).flatten();
         }

@@ -127,9 +127,10 @@ A hover or press look never takes a click: whatever is under the element still g
 `type`, `id`, `children`, `item_elements`, `repeat`, `rows`, `action`, `visible_if`, `hidden_if`,
 `transitions`, `states` or `active_if`; the Check page names a state that tries. A state that changes where an
 element goes or how big it is (`pos`, `size`, `width`, `height`, `min`, `max`, `margin`, `padding`, `dock`,
-`cell`, `halign`, `valign`, `visible`) lays the part out again while it holds, and the pointer still finds the
-element where it is without it, so growing under the pointer doesn't make it flicker. In a tile, list row or
-group header those keys stay as they are.
+`cell`, `halign`, `valign`, `visible`) lays the part out again while it holds. Elements are clicked where they are
+drawn, except that the pointer finds everything where it is without the states that read `{self.hovered}` or
+`{self.pressed}`: growing under the pointer doesn't make an element flicker. In a tile, list row or group header
+those keys stay as they are.
 
 ## Variables
 

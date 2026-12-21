@@ -31,8 +31,8 @@ pub(super) struct Hits<'u> {
     /// What the part reports (`Output::action_rects`, `Output::acted`).
     pub rects: Vec<Rect>,
     pub acted: Vec<Acted>,
-    /// While states place elements: where each piece is with none doing so, by its state key
-    /// (part coordinates, and what it is cut to).
+    /// While the pointer's states place elements: where each piece is without them, by its state
+    /// key (part coordinates, and what it is cut to).
     pub free: Option<HashMap<usize, (engine::Rect, Option<engine::Rect>)>>,
     /// The clickable element that has the keyboard's focus: where it shows and the layer it is
     /// on.
@@ -137,8 +137,8 @@ impl<'u> Hits<'u> {
             && self.ui.interact(rect, self.id.with(id), egui::Sense::hover()).contains_pointer()
     }
 
-    /// Where the piece with state key `key` is with no state placing elements, cut to what
-    /// shows in `clip`, the part's corner at `at`; None while none does or without such a piece.
+    /// Where the piece with state key `key` is without the pointer's states, cut to what shows in
+    /// `clip`, the part's corner at `at`; None while none places anything or without such a piece.
     fn free_rect(&self, key: usize, at: Vec2, clip: Rect) -> Option<Rect> {
         let (rect, cut) = self.free.as_ref()?.get(&key)?;
         Some(cut.map_or(clip, |c| clip.intersect(in_frame(c, at))).intersect(in_frame(*rect, at)))

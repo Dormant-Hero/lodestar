@@ -193,3 +193,47 @@ fn a_hover_state_can_show_another_picture() {
     h.events.push(egui::Event::PointerMoved(pos2(300.0, 200.0)));
     h.draw_until(SIZE, 100_000, &|h| shown(h) == "a.png");
 }
+
+/// The top of each clickable element of the last frame.
+fn clickable(h: &Harness) -> Vec<f32> {
+    h.last_output.action_rects.iter().map(|r| r.top()).collect()
+}
+
+#[test]
+fn a_button_after_an_element_a_variable_resizes_or_hides_is_clicked_where_it_is_drawn() {
+    // A body cut short until "more" is on, and a header that a variable hides, over a button.
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ more = false, header = true }}\n\
+         {PAGE}type = \"box\"\nlayout = \"stack\"\nhalign = \"left\"\nvalign = \"top\"\n{}{}{}",
+        child("header", "width = 50\nheight = 30\nstates = [{ when = \"!{var.header}\", set = { visible = false } }]"),
+        child("body", "width = 50\nheight = 200\nstates = [{ when = \"!{var.more}\", set = { max = [9999, 60] } }]"),
+        child("button", "width = 50\nheight = 20\naction = \"toggle:var.more\""),
+    );
+    let mut h = Harness::new(&src);
+    h.draw(SIZE);
+    assert_eq!(clickable(&h), [90.0]);
+    h.click(SIZE, pos2(25.0, 100.0));
+    h.draw(SIZE);
+    assert_eq!(h.r.vars[&DeskPart::Page]["more"], VarValue::Bool(true));
+    assert_eq!(clickable(&h), [230.0], "the body is its full height");
+    h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("header".into(), VarValue::Bool(false));
+    h.draw(SIZE);
+    assert_eq!(clickable(&h), [200.0], "without the header");
+}
+
+#[test]
+fn a_pointer_state_is_left_out_of_hit_areas_that_the_datas_states_move() {
+    let src = format!(
+        "[desktop.views.page]\nvars = {{ wide = true }}\n\
+         {PAGE}type = \"rect\"\nwidth = 50\nheight = 20\nhalign = \"left\"\nvalign = \"top\"\naction = \"play\"\n\
+         states = [{{ when = \"{{var.wide}}\", set = {{ width = 100 }} }}, \
+         {{ when = \"{{self.hovered}}\", set = {{ width = 200 }} }}]\n"
+    );
+    let mut h = Harness::new(&src);
+    h.draw(SIZE);
+    for _ in 0..3 {
+        hover(&mut h, pos2(80.0, 10.0));
+    }
+    assert_eq!(filled(&h.draw(SIZE))[0].0.width(), 200.0);
+    assert_eq!(h.last_output.action_rects, [r(0.0, 0.0, 100.0, 20.0)]);
+}
