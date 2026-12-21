@@ -359,8 +359,29 @@ fn take_budget(left: &AtomicU64, n: u64) -> bool {
     left.try_update(Ordering::Relaxed, Ordering::Relaxed, |l| l.checked_sub(n)).is_ok()
 }
 
+/// A raster picture from outside, at most `target_px` on its longer side.
+pub(crate) fn raster_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
+    decode_raster(Path::new(""), bytes, target_px).map(|(px, _)| px)
+}
+
+/// An SVG from outside, its longer side `target_px`, drawn from what it holds itself: no file it
+/// links to is read and an SVG inside it is left out. It may still take any time and memory, or
+/// all the stack: only for a process with limits (`icon::child`).
+pub(crate) fn svg_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
+    use resvg::usvg;
+    let mut opt = usvg::Options::default();
+    opt.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    let left = AtomicU64::new(MAX_LINKED_BYTES);
+    let held = usvg::ImageHrefResolver::default_data_resolver();
+    opt.image_href_resolver.resolve_data = Box::new(move |mime, data, opts| {
+        let raster = image::guess_format(&data).is_ok() && mime != "image/svg+xml";
+        (raster && take_budget(&left, data.len() as u64)).then(|| held(mime, data, opts)).flatten().filter(linked_ok)
+    });
+    draw_svg(bytes, &opt, target_px)
+}
+
 fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
-    use resvg::{tiny_skia, usvg};
+    use resvg::usvg;
     let mut opt = usvg::Options { resources_dir: path.parent().map(Path::to_path_buf), ..Default::default() };
     // usvg reads whatever a link names: a device (/dev/zero) or a pipe would never end, so only
     // plain files are passed on to its own reader, and all the pictures together within a
@@ -376,7 +397,12 @@ fn render_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, Decod
     opt.image_href_resolver.resolve_data = Box::new(move |mime, data, opts| {
         take_budget(&left, data.len() as u64).then(|| held(mime, data, opts)).flatten().filter(linked_ok)
     });
-    let tree = usvg::Tree::from_data(bytes, &opt).map_err(|e| DecodeError::Decode(e.to_string()))?;
+    draw_svg(bytes, &opt, target_px)
+}
+
+fn draw_svg(bytes: &[u8], opt: &resvg::usvg::Options, target_px: u32) -> Result<Pixels, DecodeError> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(bytes, opt).map_err(|e| DecodeError::Decode(e.to_string()))?;
     let size = tree.size();
     let (sw, sh) = (size.width(), size.height());
     if !(sw.is_finite() && sh.is_finite()) || sw <= 0.0 || sh <= 0.0 {

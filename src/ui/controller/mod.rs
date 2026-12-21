@@ -1290,6 +1290,7 @@ impl ControllerUi {
         self.track_running(st, now);
         self.sys_tick(st, now);
         self.poll_music_folder(st);
+        self.follow_menu_icon(st);
         self.sys.cursor.frame(ui.ctx(), st.config.controller.hide_cursor, has_input, now);
         // Another pad picked up (Automatic): the quick menu names the style it shows now.
         let style = st.pad_prompts().style;

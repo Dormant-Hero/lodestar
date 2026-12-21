@@ -56,6 +56,20 @@
 - In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
 - The card is new: the points needed for each level may still be adjusted.
 
+### App icon
+- **Choose Lodestar's icon**: Settings → Appearance → App icon shows the icons to choose from as pictures. Besides
+  the classic icon (still the default) there are seven new ones, all with a controller and a guiding star:
+  **Star chart** and **Star chart bold** on a starry blue sky, **Aurora** under northern lights, **Dusk** at
+  sunset, **Close-up**, **Papercut** and **Gold leaf**. Each is drawn again for small sizes so it stays sharp in
+  the taskbar and the tray.
+- **Or use a picture of your own**: pick a PNG or SVG image and Lodestar keeps a square copy of it.
+- The tray icon changes at once. If Lodestar was installed with install.sh, its icon in your app menu changes
+  too. On Wayland the window and the taskbar show the app menu's icon, some desktops only once Lodestar starts
+  again; on X11 they change at once. An icon that something else put in your app menu, such as an AppImage tool,
+  stays as it is: Settings says so and can save the icon as a picture for your menu editor.
+- Controller mode: Settings → Visuals → App icon switches between the icons, and the picture you chose in
+  desktop mode.
+
 ### Starting Steam games
 - **Lodestar now shows what Steam is doing while it gets a game ready**, instead of Steam's own windows sitting
   on top: downloading what the game needs, syncing cloud saves, processing shaders, starting it. Shader

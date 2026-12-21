@@ -255,6 +255,8 @@ pub enum Setting {
     VideoVolume(i8),
     /// Settings → Visuals: "Game background" for the theme drawn (the next choice).
     GameBackground,
+    /// Settings → Visuals: the app icon (the next one, app_icon_app.rs).
+    AppIcon,
     /// Settings → Visuals: Steam store clips as the games' videos (Settings → Metadata).
     StoreClips,
     /// Settings → Visuals: the store clip tried first (short loop ↔ trailer).

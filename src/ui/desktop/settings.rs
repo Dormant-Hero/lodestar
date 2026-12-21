@@ -12,6 +12,7 @@ use egui::{RichText, Ui, vec2};
 use std::path::PathBuf;
 
 mod achievements;
+mod app_icon;
 mod appearance;
 mod controller;
 mod display;
@@ -118,6 +119,8 @@ pub(crate) struct SettingsDlg {
     pub(super) to_sidebar: bool,
     /// Appearance: scroll to the Top bar block once (opened from the top bar's right-click menu).
     pub(super) to_topbar: bool,
+    /// Appearance → App icon.
+    pub(super) icon: app_icon::IconPage,
 }
 
 impl SettingsDlg {
@@ -146,6 +149,7 @@ impl SettingsDlg {
             saves: Default::default(),
             to_sidebar: false,
             to_topbar: false,
+            icon: Default::default(),
         }
     }
 }

@@ -28,6 +28,8 @@ pub struct TrayState {
     pub game: Option<String>,
     /// Stop is possible (screenshot runs never stop games).
     pub can_stop: bool,
+    /// The app icon's `icon::generation`: the tray draws the icon again when it changes.
+    pub icon: u64,
 }
 
 /// What the user did in the tray, and whether a tray host is there.
@@ -237,6 +239,7 @@ fn run(ctx: egui::Context, events: Sender<TrayEvent>, state: TrayState, states: 
     use crossbeam_channel::RecvTimeoutError;
     use ksni::blocking::TrayMethods as _;
     let mut guard = GoneGuard { events: events.clone(), ctx: ctx.clone(), dropped: false };
+    let state_icon = state.icon;
     let online = Arc::new(AtomicBool::new(true));
     let reported = HostReport::default();
     let item = |state: TrayState| Item {
@@ -290,6 +293,7 @@ fn run(ctx: egui::Context, events: Sender<TrayEvent>, state: TrayState, states: 
         }
     };
     // Until the app drops its handle (or ksni's service ends: then the guard says so).
+    let mut drawn = state_icon;
     loop {
         let mut s = match states.recv_timeout(ALIVE_CHECK) {
             Ok(s) => s,
@@ -303,7 +307,17 @@ fn run(ctx: egui::Context, events: Sender<TrayEvent>, state: TrayState, states: 
         while let Ok(newer) = states.try_recv() {
             s = newer;
         }
-        if handle.update(|t| t.state = s).is_none() {
+        let redraw = s.icon != drawn;
+        drawn = s.icon;
+        if handle
+            .update(|t| {
+                if redraw {
+                    t.icons = pixmaps();
+                }
+                t.state = s
+            })
+            .is_none()
+        {
             break;
         }
     }
@@ -323,7 +337,7 @@ mod tests {
 
     #[test]
     fn menu_without_a_game() {
-        let s = TrayState { shown: true, game: None, can_stop: true };
+        let s = TrayState { shown: true, game: None, can_stop: true, icon: 0 };
         let m = menu_model(&s);
         assert_eq!(labels(&m), [("Hide Lodestar", true), ("--", true), ("Quit Lodestar", true)]);
         assert_eq!(m[0].action, Some(TrayEvent::Hide));
@@ -335,7 +349,7 @@ mod tests {
 
     #[test]
     fn menu_while_a_game_runs() {
-        let s = TrayState { shown: false, game: Some("Hades II".into()), can_stop: true };
+        let s = TrayState { shown: false, game: Some("Hades II".into()), can_stop: true, icon: 0 };
         let m = menu_model(&s);
         assert_eq!(
             labels(&m),
