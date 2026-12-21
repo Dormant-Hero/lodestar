@@ -162,9 +162,9 @@ struct Build {
 }
 
 /// The sizes Lodestar's controls in one part's `"auto"` slots came out at (`Renderer::slot_size`).
-/// A control's size can depend on the room it is given (text that wraps), so a size that changes
-/// more than `RESIZES` times after its first is held at the largest it was, until the part's
-/// size, game or variables change (`thaw`).
+/// A control's size can depend on the room it is given (text that wraps), so a size that has
+/// changed `RESIZES` times is held at the largest it was, and only grows, at most `GROWS` times
+/// in all, until the part's size, game or variables change (`thaw`).
 #[derive(Default)]
 pub(super) struct SlotSizes {
     /// What the part was drawn for when its sizes were last let change.
@@ -174,16 +174,17 @@ pub(super) struct SlotSizes {
 
 struct SlotSize {
     size: Vec2,
-    /// Changes since the first size or the last thaw, the largest size among them, and whether
-    /// it is held.
+    /// Changes since the first size or the last thaw, and the largest size among them.
     changes: u8,
     largest: Vec2,
-    held: bool,
 }
 
-/// The changes to a slot's size a part is laid out again for before the size is held.
+/// The changes to a slot's size a part is laid out again for before the size is held, and before
+/// it no longer grows either.
 #[cfg(test)]
 const RESIZES: u8 = 2;
+#[cfg(test)]
+const GROWS: u8 = 8;
 
 impl SlotSizes {
     /// Note the size a slot's control came out at; whether the part is to be laid out again.
@@ -191,17 +192,16 @@ impl SlotSizes {
     pub(super) fn report(&mut self, slot: &str, size: Vec2) -> bool {
         let size = vec2(to_64ths(size.x), to_64ths(size.y));
         let Some((_, s)) = self.slots.iter_mut().find(|(name, _)| name == slot) else {
-            self.slots.push((slot.to_string(), SlotSize { size, changes: 0, largest: size, held: false }));
+            self.slots.push((slot.to_string(), SlotSize { size, changes: 0, largest: size }));
             return true;
         };
-        if s.held || size == s.size {
+        let largest = s.largest.max(size);
+        let now = if s.changes + 1 >= RESIZES { largest } else { size };
+        if now == s.size || s.changes >= GROWS {
             return false;
         }
-        s.changes += 1;
-        s.largest = s.largest.max(size);
-        let now = if s.changes >= RESIZES { s.largest } else { size };
-        s.held = s.changes >= RESIZES;
-        std::mem::replace(&mut s.size, now) != now
+        *s = SlotSize { size: now, changes: s.changes + 1, largest };
+        true
     }
 
     /// Let the sizes change again when the part is drawn for something else (`drawn_for`).
@@ -209,7 +209,7 @@ impl SlotSizes {
         if self.drawn_for != drawn_for {
             self.drawn_for = drawn_for;
             for (_, s) in &mut self.slots {
-                (s.changes, s.largest, s.held) = (0, s.size, false);
+                (s.changes, s.largest) = (0, s.size);
             }
         }
     }
