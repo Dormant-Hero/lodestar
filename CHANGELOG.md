@@ -1,6 +1,30 @@
 # Lodestar changelog
 
-## 0.18.22 — 20 December 2026
+## Unreleased
+
+### Gamer card
+- A **gamer card**, off until you turn it on in Settings → Achievements (Settings → Visuals in controller mode).
+  Its page (menu → **Gamer card**; in controller mode Menu → Library → Gamer card) shows your level, worked out
+  from the Steam and RetroAchievements achievements you have earned. Rarer achievements count for more: one that
+  fewer than 1 % of players have is worth 16 times a common one. Levels never run out.
+- Each game gets a tier from **Rookie** to **Master** by how much of it you have earned, with the rarer
+  achievements weighing more. **Grandmaster** is kept for earning every single one. The card shows how many games
+  reached each tier and your rarest achievements.
+- Pick a look for your card from six original illustrated styles, the artwork of a game you choose or a picture
+  of your own, and change the name shown on it. **Save picture** saves the card as an image to your Pictures folder
+  and **Copy picture** copies it.
+- Nothing is gathered until you first open the card. After that Lodestar keeps it up to date in the background,
+  mostly from the files Steam and your emulators already keep. Achievement rarity it doesn't have yet is fetched
+  slowly and kept for a month. Reaching a new level shows a short note.
+- Choose the card's icons on its page or in Settings → Achievements (Settings → Visuals in controller mode):
+  stars, trophies, crests, blades, sigils or dragons. Every tier has its own picture, growing grander as you climb,
+  from a wooden plaque, buckler, dagger, rune stone or dragon egg up to a grand trophy, dragon crest, crowned blade,
+  great crown or great dragon.
+- Or make icons of your own: **Open icon folder** (Settings → Achievements) and add a folder of pictures, one per
+  tier plus the level badge, the controller chip and each rarity if you like. Anything you leave out keeps the star
+  or gem. Your level and points stay exactly the same whichever icons you use.
+- In controller mode you can show your level next to the clock (Settings → Visuals); selecting it opens the card.
+- The card is new: the points needed for each level may still be adjusted.
 
 ### App icon
 - **Choose Lodestar's icon**: Settings → Appearance → App icon shows the icons to choose from as pictures. Besides

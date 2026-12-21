@@ -161,6 +161,10 @@ pub struct AppState {
     pub achievements: crate::achievements::Hub,
     /// Screenshot runs: the library generation the made-up counts were made for.
     achievements_fake_for: Option<u64>,
+    /// The gamer card's numbers, worked out when its records change (ui/gamer_card.rs).
+    pub card_cache: crate::ui::gamer_card::CardCache,
+    /// The gamer card generation the level-up toast last looked at.
+    card_level_checked: u64,
     /// The library's counts were handed to the theme bindings at least once.
     achievements_published: bool,
     /// Artwork search / download service (see art.rs) and the UI-facing state it feeds.
@@ -347,6 +351,8 @@ impl AppState {
             metadata: MetadataFetcher::new(ctx, paths.art_dir(), &config.metadata),
             achievements: crate::achievements::Hub::new(ctx, paths.cache_dir.join("achievements")),
             achievements_fake_for: None,
+            card_cache: Default::default(),
+            card_level_checked: 0,
             achievements_published: false,
             art: crate::art::ArtService::new(
                 ctx,
@@ -1006,6 +1012,30 @@ impl AppState {
         self.run_auto_art();
     }
 
+    /// The gamer card's level went up (a game was played): say so once. Nothing is said until
+    /// the card has gathered everything it had to, and only soon after a game exits: opening
+    /// the card, switching a service on or rarity filled in later raise the level quietly. The
+    /// level seen is only ever raised.
+    fn card_level_up(&mut self) {
+        let generation = self.achievements.card_generation();
+        if generation == self.card_level_checked || !self.achievements.card_settled() {
+            return;
+        }
+        self.card_level_checked = generation;
+        let Some(card) = crate::ui::gamer_card::card(self) else { return };
+        let (level, seen) = (card.level.level, self.achievements.card_level_seen());
+        if level <= seen {
+            return;
+        }
+        if seen > 0
+            && self.achievements.card_played_lately()
+            && crate::ui::gamer_card::shown(&self.config.gamer_card, &self.config.achievements)
+        {
+            self.notify(format!("Gamer card: you reached level {level}"));
+        }
+        self.achievements.set_card_level_seen(level);
+    }
+
     /// The library's achievement counts follow the library and the settings; controller themes
     /// get them through the `{game.achievements…}` bindings.
     fn sync_achievement_counts(&mut self) {
@@ -1015,9 +1045,22 @@ impl AppState {
             self.achievements_fake_for = Some(self.library.generation);
             let fake = crate::ui::achievements::fake_counts(&self.library.games, &kind);
             self.achievements.set_fake_counts(fake);
+            if kind.split(',').any(|k| k.trim() == "card") {
+                let level_seen =
+                    std::env::var("LODESTAR_FAKE_CARD_SEEN").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+                self.achievements.set_fake_card(crate::ui::gamer_card::fake_records(&self.library.games), level_seen);
+            }
+        }
+        // The gamer card keeps up from the start once it was opened, and stops when switched off.
+        let running = self.config.gamer_card.running(&self.config.achievements);
+        if running && !self.achievements.card_started() {
+            self.achievements.card_start();
+        } else if !running && self.achievements.card_started() && !self.achievements.card_fake() {
+            self.achievements.card_stop();
         }
         let before = self.achievements.counts_generation();
         self.achievements.sync(&self.library.games, self.library.generation, &self.config.achievements);
+        self.card_level_up();
         if self.achievements.counts_generation() != before || !self.achievements_published {
             self.achievements_published = true;
             crate::theme::render::bind::set_library_achievements(self.achievements.counts().clone());

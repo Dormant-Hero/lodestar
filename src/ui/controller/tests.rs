@@ -1510,7 +1510,13 @@ fn the_menu_is_short_and_nothing_is_lost() {
     assert_eq!(labels_of(&ui.quick_items(&st)), want);
     assert_eq!(
         labels_of(&ui.library_items(&st)),
-        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"]
+        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"],
+        "the gamer card is off until the player turns it on"
+    );
+    st.config.gamer_card.show = true;
+    assert_eq!(
+        labels_of(&ui.library_items(&st)),
+        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game", "Gamer card"]
     );
     // Every line of the menu before, in its new place.
     let mut offered: Vec<Act> = ui.quick_items(&st).into_iter().filter_map(|i| i.act).collect();
@@ -2248,4 +2254,17 @@ fn a_preview_read_after_the_theme_menu_closed_is_dropped() {
     st.settle_theme_loads();
     assert!(Arc::ptr_eq(&st.controller_theme, &original));
     assert!(st.take_look("u1").is_none() && !st.looking("u1"));
+}
+
+/// A click on the level chip is the chip's alone (the theme and the top menu don't take it), and
+/// only while nothing is open over the screen.
+#[test]
+fn a_click_on_the_level_chip_is_the_chips_alone() {
+    let chip = Some(egui::Rect::from_min_size(pos2(1100.0, 20.0), vec2(120.0, 30.0)));
+    let on = Some((pos2(1150.0, 30.0), true));
+    assert!(super::chip_clicked(chip, on, false));
+    assert!(!super::chip_clicked(chip, on, true), "a menu or page is open over the screen");
+    assert!(!super::chip_clicked(chip, Some((pos2(1150.0, 30.0), false)), false), "only hovered");
+    assert!(!super::chip_clicked(chip, Some((pos2(900.0, 30.0), true)), false), "beside the chip");
+    assert!(!super::chip_clicked(None, on, false), "no chip drawn");
 }

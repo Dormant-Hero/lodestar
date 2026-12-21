@@ -18,6 +18,8 @@ pub(super) struct Snap {
     achievements: Option<(usize, usize, usize, usize)>,
     /// The play history list's row.
     history: Option<usize>,
+    /// The gamer card's game row.
+    card: Option<usize>,
     home: (usize, Option<usize>, bool, usize, bool),
     details_focus: Option<usize>,
     library_gen: u64,
@@ -37,9 +39,11 @@ impl Snap {
                 + ui.viewer.is_some() as usize
                 + ui.achievements.is_some() as usize
                 + ui.history.is_some() as usize
+                + ui.card.is_some() as usize
                 + ui.sys.menus.len(),
             achievements: ui.achievements.as_ref().map(|l| l.position()),
             history: ui.history.as_ref().map(|l| l.position()),
+            card: ui.card.as_ref().map(|c| c.position()),
             home: (h.row, h.cols.get(h.row).copied(), h.rail_focus, h.rail_sel, h.group.is_some()),
             details_focus: ui.details.as_ref().map(|d| d.focus),
             library_gen: st.library.generation,
@@ -108,6 +112,7 @@ mod tests {
             overlays: 0,
             achievements: None,
             history: None,
+            card: None,
             home: (0, None, false, 0, false),
             details_focus: None,
             library_gen: 1,

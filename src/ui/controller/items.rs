@@ -68,6 +68,10 @@ impl ControllerUi {
         if !st.library.games.is_empty() {
             v.push(Item::action("Random game", Act::RandomGame));
         }
+        if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
+            let level = crate::ui::gamer_card::card(st).map(|c| format!("Level {}", c.level.level)).unwrap_or_default();
+            v.push(Item::value("Gamer card", level, Act::GamerCard));
+        }
         v
     }
 

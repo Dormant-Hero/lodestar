@@ -553,6 +553,9 @@ pub struct Config {
     pub romm: RommConfig,
     /// Achievements on game pages (Settings → Achievements).
     pub achievements: AchievementsConfig,
+    /// The gamer card (Settings → Achievements → Gamer card).
+    #[serde(skip_serializing_if = "crate::achievements::card::CardConfig::is_default")]
+    pub gamer_card: crate::achievements::card::CardConfig,
     /// Save backups (Settings → Save backups; off until switched on).
     #[serde(skip_serializing_if = "crate::saves::SavesConfig::is_default")]
     pub save_backups: crate::saves::SavesConfig,
@@ -983,6 +986,7 @@ impl Default for Config {
             emulation: EmulationConfig::default(),
             romm: RommConfig::default(),
             achievements: AchievementsConfig::default(),
+            gamer_card: Default::default(),
             save_backups: Default::default(),
             check_updates: true,
             skipped_update: None,

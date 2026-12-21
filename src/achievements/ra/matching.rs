@@ -93,6 +93,11 @@ fn load_list_file(p: &Path) -> Option<Arc<GameList>> {
     Some(l)
 }
 
+/// A console's saved game list, whatever its age (None: never fetched).
+pub fn saved_game_list(dir: &Path, console: u32) -> Option<Arc<GameList>> {
+    load_list_file(&dir.join("games").join(format!("{console}.json")))
+}
+
 /// A console's game list: the cached one while it is less than a week old, else asked again
 /// (the old one is kept when that fails). Err only when there is none at all.
 pub fn game_list(c: &Client, dir: &Path, console: u32) -> Result<Arc<GameList>, ApiErr> {
