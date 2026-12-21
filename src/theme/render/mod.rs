@@ -665,8 +665,9 @@ impl Renderer {
         let (now, dt, ppp) = ui.input(|i| (i.time, i.stable_dt.clamp(1.0 / 240.0, 1.0 / 20.0), i.pixels_per_point));
         let controller_opts = scene.extra.desk.map(|_| std::mem::replace(&mut self.opts, ViewOpts::desktop()));
         // A theme with layouts for other screen shapes: follow the screen (the views prepared
-        // for the old shape are dropped and the next frame uses the new layout).
-        if !theme.file.aspects.is_empty() && screen.height() > 0.0 {
+        // for the old shape are dropped and the next frame uses the new layout). A desktop part's
+        // rect is no screen, and none of its keys follow the shape.
+        if scene.extra.desk.is_none() && !theme.file.aspects.is_empty() && screen.height() > 0.0 {
             let key = theme.file.aspect_key(screen.width() / screen.height()).map(str::to_string);
             if key != self.aspect_key {
                 self.aspect_key = key;

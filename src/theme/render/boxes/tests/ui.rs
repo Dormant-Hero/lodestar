@@ -45,3 +45,17 @@ fn a_size_from_the_cover_width_lays_the_part_out_once_per_change() {
     assert_eq!(rect_of("cover").size(), vec2(200.0, 300.0));
     assert_eq!(layouts_in(|| drop(h.draw(size))), 0);
 }
+
+#[test]
+fn a_part_of_any_shape_rests_in_a_theme_with_layouts_for_screen_shapes() {
+    let src = "[[games.elements]]\ntype = \"grid\"\nid = \"g\"\n\
+        [aspects.\"16:9\".games.g]\nopacity = 0.5\n[aspects.\"4:3\".games.g]\nopacity = 0.8\n\
+        [[desktop.views.page.elements]]\ntype = \"text\"\ntext = \"{game.name}\"\n";
+    let mut h = Harness::new(src);
+    h.settle_fonts();
+    let shapes = [vec2(1600.0, 900.0), vec2(400.0, 300.0)];
+    let draw = |h: &mut Harness| shapes.map(|size| h.draw(size)).into_iter().last().unwrap();
+    let out = (0..5).map(|_| draw(&mut h)).last().unwrap();
+    assert!(!out.viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero(), "it asks for no other frame");
+    assert_eq!(layouts_in(|| drop(draw(&mut h))), 0);
+}
