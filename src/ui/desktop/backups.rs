@@ -80,6 +80,7 @@ enum Click {
 impl DesktopUi {
     pub(super) fn open_backups_page(&mut self, st: &mut AppState, page: BackupsPage) {
         self.stats = None;
+        self.card = None;
         st.open_backups_page();
         self.backups = Some(page);
     }

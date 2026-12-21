@@ -226,6 +226,10 @@ impl ControllerUi {
                 self.close_menus(st);
                 self.history = Some(history::HistoryList::new(id));
             }
+            Act::GamerCard => {
+                self.close_menus(st);
+                self.open_card(st);
+            }
             Act::ShowDetails(id) => self.show_details_of(st, id, now),
             Act::ToggleFavorite(id) => {
                 st.toggle_favorite(id);

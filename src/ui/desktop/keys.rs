@@ -45,6 +45,13 @@ impl DesktopUi {
             }
             return;
         }
+        // The gamer card page: the same.
+        if self.card.is_some() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.card = None;
+            }
+            return;
+        }
         // The Statistics page: Esc goes back to the games; the games' keys wait until then.
         if self.stats.is_some() {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {

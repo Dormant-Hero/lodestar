@@ -207,6 +207,14 @@ impl DesktopUi {
             {
                 self.push(Action::BackupsPage);
             }
+            if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements)
+                && ui
+                    .button("Gamer card")
+                    .on_hover_text("Your level and tiers from the achievements you earned")
+                    .clicked()
+            {
+                self.push(Action::GamerCard);
+            }
             ui.separator();
             if ui.button("Settings…").clicked() {
                 self.push(Action::Settings(Tab::General));

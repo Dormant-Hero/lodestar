@@ -14,6 +14,7 @@ mod addons;
 mod ambient;
 mod artwork;
 mod backups;
+mod card_page;
 mod cleanup;
 mod credits;
 mod debug_input;
@@ -170,6 +171,8 @@ pub struct DesktopUi {
     pub(crate) stats: Option<stats::StatsPage>,
     /// The Save backups page, shown instead of the games while open (backups.rs).
     pub(crate) backups: Option<backups::BackupsPage>,
+    /// The gamer card page, shown instead of the games while open (card_page.rs).
+    pub(crate) card: Option<card_page::CardPage>,
     /// Collapsed explorer sections (by key: "library", "sources", "tags", "genre", …).
     pub(crate) collapsed: Vec<String>,
     /// The user's collection shown instead of a Library entry (by id).
@@ -309,6 +312,7 @@ impl Default for DesktopUi {
             match_all: false,
             stats: None,
             backups: None,
+            card: None,
             collapsed: vec!["developer".into(), "publisher".into()],
             coll_sel: None,
             coll_dlg: None,
@@ -583,6 +587,11 @@ impl DesktopUi {
                 egui::CentralPanel::default()
                     .frame(egui::Frame::new().fill(self.fills.center))
                     .show(ui, |ui| self.backups_page(ui, st));
+            }
+            _ if self.card.is_some() => {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(self.fills.center))
+                    .show(ui, |ui| self.card_page(ui, st));
             }
             _ if self.stats.is_some() => {
                 egui::CentralPanel::default()

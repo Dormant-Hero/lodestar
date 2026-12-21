@@ -2740,3 +2740,27 @@ fn the_homes_file_names_each_feature_once_and_follows_changes() {
     frame_of(&mut ui, &mut st, window(1480.0));
     assert!(!names(&read(), "features").contains(&"zoom".to_string()));
 }
+
+/// Statistics, the gamer card and Save backups take the games' place one at a time: opening one
+/// closes the others, so Esc goes back to the games at once.
+#[test]
+fn a_page_over_the_games_closes_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.save_backups.enabled = true;
+    let mut ui = DesktopUi::new();
+    let ctx = egui::Context::default();
+    let open = |ui: &DesktopUi| (ui.stats.is_some(), ui.card.is_some(), ui.backups.is_some());
+    ui.push(Action::BackupsPage);
+    ui.apply_actions(&ctx, &mut st);
+    assert_eq!(open(&ui), (false, false, true));
+    ui.push(Action::GamerCard);
+    ui.apply_actions(&ctx, &mut st);
+    assert_eq!(open(&ui), (false, true, false));
+    ui.push(Action::BackupsPage);
+    ui.apply_actions(&ctx, &mut st);
+    assert_eq!(open(&ui), (false, false, true));
+    ui.push(Action::Statistics);
+    ui.apply_actions(&ctx, &mut st);
+    assert_eq!(open(&ui), (true, false, false));
+}

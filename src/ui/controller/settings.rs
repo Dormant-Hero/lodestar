@@ -204,6 +204,19 @@ impl ControllerUi {
                         on(st.config.achievements.library_counts),
                         Act::Setting(Setting::AchievementCounts),
                     ));
+                    v.push(Item::value("Gamer card", on(st.config.gamer_card.show), Act::Setting(Setting::GamerCard)));
+                    if st.config.gamer_card.show {
+                        v.push(Item::value(
+                            "Level next to the clock",
+                            on(st.config.gamer_card.home_chip),
+                            Act::Setting(Setting::GamerCardChip),
+                        ));
+                        v.push(Item::value(
+                            "Gamer card icons",
+                            crate::ui::gamer_card::icons::label(&st.config.gamer_card.icons, &st.paths.data_dir),
+                            Act::Setting(Setting::GamerCardIcons),
+                        ));
+                    }
                 }
                 v.push(Item::value("Text size", c.text_size.label(), Act::Setting(Setting::TextSize)));
                 v.push(Item::value("Theme videos", on(c.theme_videos), Act::Setting(Setting::Videos)));
@@ -666,6 +679,15 @@ impl ControllerUi {
             }
             _ => {}
         }
+        if s == Setting::GamerCardIcons {
+            // The player's sets come from their folder: the list is the icons module's.
+            let choices = crate::ui::gamer_card::icons::choices(&st.paths.data_dir);
+            st.config.gamer_card.icons =
+                crate::ui::gamer_card::icons::next_choice(&choices, &st.config.gamer_card.icons);
+            st.save_config();
+            self.refresh_settings(st);
+            return;
+        }
         if s == Setting::GameBackground {
             // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
             crate::ui::game_background::set(st, st.game_background().next());
@@ -800,6 +822,10 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
+        Setting::GamerCard => cfg.gamer_card.show = !cfg.gamer_card.show,
+        Setting::GamerCardChip => cfg.gamer_card.home_chip = !cfg.gamer_card.home_chip,
+        // Stepped through in `apply_setting` (the player's sets are read from their folder).
+        Setting::GamerCardIcons => {}
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
         Setting::SavesMark => cfg.save_backups.show_mark = !cfg.save_backups.show_mark,
@@ -984,6 +1010,8 @@ text = "{system.battery}"
             Setting::MenuButton,
             Setting::Achievements,
             Setting::AchievementCounts,
+            Setting::GamerCard,
+            Setting::GamerCardChip,
             Setting::RandomAsks,
         ];
         for s in all {

@@ -145,6 +145,8 @@ pub(crate) enum Action {
     UpdateSmartCollection(u64),
     /// Menu → Statistics (stats.rs).
     Statistics,
+    /// Menu → Gamer card (card_page.rs).
+    GamerCard,
     /// A section header's right-click → Hide this section (by its id, `SidebarChoice`).
     HideSidebarSection(&'static str),
     /// A LIBRARY entry's right-click → Hide from the sidebar.
@@ -388,8 +390,10 @@ impl DesktopUi {
             Action::WhatsNew => self.dlg.whats_new = true,
             Action::Statistics => {
                 self.backups = None;
+                self.card = None;
                 self.stats = Some(stats::StatsPage::default());
             }
+            Action::GamerCard => self.open_card_page(st),
         }
     }
 
