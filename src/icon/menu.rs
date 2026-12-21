@@ -73,10 +73,13 @@ fn sha256(bytes: &[u8]) -> String {
 fn files(hicolor: &Path) -> Result<Vec<(Option<u32>, PathBuf)>, String> {
     let mut out = vec![];
     let Ok(dirs) = std::fs::read_dir(hicolor) else { return Ok(out) };
+    // A linked folder leads elsewhere (another theme, a dotfiles folder).
+    let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
+    if linked(hicolor) {
+        return Err(format!("{} is a link", hicolor.display()));
+    }
     for d in dirs.flatten() {
         let apps = d.path().join("apps");
-        // A linked folder leads elsewhere (another theme, a dotfiles folder).
-        let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
         if let Some(p) = [d.path(), apps.clone()].into_iter().find(|p| linked(p)) {
             return Err(format!("{} is a link", p.display()));
         }
@@ -331,7 +334,7 @@ mod tests {
             std::fs::rename(&from, &to).unwrap();
             std::os::unix::fs::symlink(&to, &from).unwrap();
         };
-        let others: [(&str, Spoil); 7] = [
+        let others: [(&str, Spoil); 8] = [
             ("another picture", &|h: &Path| {
                 let img = image::RgbaImage::from_pixel(48, 48, image::Rgba([255, 0, 0, 255]));
                 img.save(h.join("48x48/apps/lodestar.png")).unwrap();
@@ -341,6 +344,7 @@ mod tests {
             ("a link", &|h: &Path| link(h.join("48x48/apps/lodestar.png"), h.join("real.png"))),
             ("a linked folder", &|h: &Path| link(h.join("48x48"), h.with_file_name("elsewhere"))),
             ("a linked apps folder", &|h: &Path| link(h.join("48x48/apps"), h.with_file_name("elsewhere"))),
+            ("a linked theme folder", &|h: &Path| link(h.to_path_buf(), h.with_file_name("elsewhere"))),
             ("an odd folder", &|h: &Path| {
                 std::fs::create_dir_all(h.join("48x48@2/apps")).unwrap();
                 std::fs::copy(h.join("96x96/apps/lodestar.png"), h.join("48x48@2/apps/lodestar.png")).unwrap();

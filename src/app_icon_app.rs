@@ -7,7 +7,7 @@ use crate::icon::{self, Art, custom, menu};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// `Config::app_icon` for the user's own image (kept in the data folder, `icon::custom`).
 pub const CUSTOM: &str = "custom";
@@ -17,6 +17,16 @@ pub(crate) const OWN_NAME: &str = "Your image";
 
 /// Under the menu icon's line when the icon folder is in a test home.
 pub(crate) const TEST_HOME_NOTE: &str = "Test home in use (LODESTAR_HOME): the app menu icon here is the test home's.";
+
+/// Where the icon shows. On Wayland a window has none of its own: the desktop takes the one of
+/// the app menu's entry.
+pub(crate) fn shown_where() -> &'static str {
+    if crate::app::is_wayland(|k| std::env::var_os(k)) {
+        "Lodestar's tray icon. Its window and taskbar button show the icon of your app menu."
+    } else {
+        "Lodestar's window, taskbar button and tray icon."
+    }
+}
 
 /// A choice Settings shows.
 #[derive(Clone, Debug)]
@@ -55,8 +65,8 @@ pub struct AppIconState {
     menu: Arc<Mutex<MenuIcon>>,
     /// Held by the look that runs, so two quick choices never write at the same time.
     change: Arc<Mutex<()>>,
-    /// A change is asked for that no look has made yet.
-    wanted: Arc<AtomicBool>,
+    /// The job that asked for a change no look has made yet (0: none).
+    wanted: Arc<AtomicU64>,
     /// Bumped per look; only the newest one's answer is kept.
     job: Arc<AtomicU64>,
     /// Bumped each time a look's answer is kept (controller Settings shows it again).
@@ -112,13 +122,13 @@ impl AppState {
 
     /// Use the chosen icon for the window and the tray (at start, and after a change).
     pub(crate) fn apply_app_icon(&self) {
-        // Tests run side by side in one process: the icon in use stays the default there.
-        if cfg!(test) {
-            return;
-        }
-        icon::set_current(self.app_icon_choice().art);
-        if let Some(ic) = icon::window_icon() {
+        let art = self.app_icon_choice().art;
+        if let Some(ic) = icon::window_icon(&art) {
             self.ctx().send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Icon(Some(Arc::new(ic))));
+        }
+        // Tests run side by side in one process: the icon in use stays the default there.
+        if !cfg!(test) {
+            icon::set_current(art);
         }
     }
 
@@ -151,12 +161,12 @@ impl AppState {
         let want = self.app_icon_choice().id;
         let hicolor = self.app_icon.hicolor.clone();
         let record = menu::Record::new(&self.paths.data_dir);
-        if change {
-            self.app_icon.wanted.store(true, Ordering::SeqCst);
-        }
         let (one_at_a_time, wanted) = (self.app_icon.change.clone(), self.app_icon.wanted.clone());
         let menu = self.app_icon.menu.clone();
         let job = self.app_icon.job.fetch_add(1, Ordering::SeqCst) + 1;
+        if change {
+            self.app_icon.wanted.store(job, Ordering::SeqCst);
+        }
         let jobs = self.app_icon.job.clone();
         let answers = self.app_icon.answers.clone();
         let ctx = self.ctx().clone();
@@ -167,7 +177,11 @@ impl AppState {
             if jobs.load(Ordering::SeqCst) != job {
                 return;
             }
-            let found = look(&hicolor, &record, &choices, &want, wanted.swap(false, Ordering::SeqCst));
+            // A change asked for after this look began is the newer look's.
+            let asked = wanted.load(Ordering::SeqCst);
+            let change = (1..=job).contains(&asked)
+                && wanted.compare_exchange(asked, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+            let found = look(&hicolor, &record, &choices, &want, change);
             if jobs.load(Ordering::SeqCst) == job {
                 *menu.lock() = found;
                 answers.fetch_add(1, Ordering::SeqCst);
@@ -294,6 +308,21 @@ mod tests {
             assert_eq!(st.app_icon_choice().id, icon::DEFAULT, "{id}");
             assert_eq!(st.config.app_icon, id);
         }
+    }
+
+    /// The window is told its new icon at once.
+    #[test]
+    fn the_window_follows_the_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.set_app_icon("star-chart");
+        let out = st.ctx().clone().run_ui(egui::RawInput::default(), |_| {});
+        let sent = out.viewport_output[&egui::ViewportId::ROOT].commands.iter().rev().find_map(|c| match c {
+            egui::ViewportCommand::Icon(i) => i.clone(),
+            _ => None,
+        });
+        let star = Art::Builtin(icon::builtin("star-chart").unwrap()).render(128).unwrap();
+        assert!(sent.unwrap().rgba == star);
     }
 
     /// The user's own image is a choice once taken, and the one in use.
