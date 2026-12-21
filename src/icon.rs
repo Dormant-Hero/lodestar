@@ -62,6 +62,42 @@ pub const BUILTINS: &[Builtin] = &[
             (32, include_bytes!("../assets/app-icons/aurora-32.svg")),
         ],
     },
+    Builtin {
+        id: "dusk",
+        name: "Dusk",
+        full: include_bytes!("../assets/app-icons/dusk.svg"),
+        small: &[
+            (16, include_bytes!("../assets/app-icons/dusk-16.svg")),
+            (32, include_bytes!("../assets/app-icons/dusk-32.svg")),
+        ],
+    },
+    Builtin {
+        id: "close-up",
+        name: "Close-up",
+        full: include_bytes!("../assets/app-icons/close-up.svg"),
+        small: &[
+            (16, include_bytes!("../assets/app-icons/close-up-16.svg")),
+            (32, include_bytes!("../assets/app-icons/close-up-32.svg")),
+        ],
+    },
+    Builtin {
+        id: "papercut",
+        name: "Papercut",
+        full: include_bytes!("../assets/app-icons/papercut.svg"),
+        small: &[
+            (16, include_bytes!("../assets/app-icons/papercut-16.svg")),
+            (32, include_bytes!("../assets/app-icons/papercut-32.svg")),
+        ],
+    },
+    Builtin {
+        id: "gold-leaf",
+        name: "Gold leaf",
+        full: include_bytes!("../assets/app-icons/gold-leaf.svg"),
+        small: &[
+            (16, include_bytes!("../assets/app-icons/gold-leaf-16.svg")),
+            (32, include_bytes!("../assets/app-icons/gold-leaf-32.svg")),
+        ],
+    },
 ];
 
 /// The built-in icon `id` names.
