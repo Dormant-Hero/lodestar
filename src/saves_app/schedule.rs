@@ -6,7 +6,7 @@ use crate::app::AppState;
 use crate::model::{Game, GameId};
 use crate::saves::archive::Kind;
 use crate::saves::find::GameInfo;
-use crate::saves::rules::{Keep, When};
+use crate::saves::rules::{Keep, When, day_of};
 use crate::saves::worker::{Job, Outcome};
 use crate::saves::{GameRules, SavesConfig};
 use serde::{Deserialize, Serialize};
@@ -21,8 +21,14 @@ const FIRST: Duration = Duration::from_secs(2 * 60);
 const EVERY: Duration = Duration::from_secs(10 * 60);
 /// While a game runs, or other save-backup work does.
 const WAIT: Duration = Duration::from_secs(60);
-/// Games in one go, so that anything the player asks for meanwhile doesn't wait for them all.
+/// While only other save-backup work does (it is soon done).
+const SOON: Duration = Duration::from_secs(5);
+/// Games in one go (the backup thread also stops between two when the player asks for something).
 const AT_ONCE: usize = 20;
+/// Until a game is tried again, in seconds: its backup failed, or it had no saves here (its drive
+/// may not be there).
+const FAILED: i64 = 3_600;
+const NO_SAVES: i64 = 86_400;
 
 /// What is remembered between runs, by game key (`<data>/save-backups/schedule.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +36,8 @@ const AT_ONCE: usize = 20;
 pub struct Schedule {
     /// When the game's day or week was last up and its saves were looked at.
     looked: BTreeMap<String, i64>,
+    /// When to try a game again that couldn't be backed up then.
+    again: BTreeMap<String, i64>,
     /// Times played since its last backup (only for games backed up every few times).
     plays: BTreeMap<String, u32>,
 }
@@ -58,10 +66,30 @@ impl Schedule {
         }
     }
 
-    /// The game's day or week is up. A time to come (the clock was set back) counts as up.
+    /// The game's day or week is up: by the calendar, so a daily backup doesn't slip to a later
+    /// hour each day. A time to come (the clock was set back) counts as up.
     fn due(&self, key: &str, when: When, now: i64) -> bool {
         let Some(every) = when.every() else { return false };
-        self.looked.get(key).is_none_or(|&t| t > now || now - t >= every)
+        if let Some(&t) = self.again.get(key) {
+            return now >= t || t - now > NO_SAVES;
+        }
+        self.looked.get(key).is_none_or(|&t| t > now || day_of(now) - day_of(t) >= every)
+    }
+
+    /// The game was looked at `now`, with this outcome.
+    fn done(&mut self, key: String, r: &Outcome, now: i64) {
+        let wait = match r {
+            Outcome::Failed(_) | Outcome::Changing(_) => Some(FAILED),
+            Outcome::NoSaves { .. } => Some(NO_SAVES),
+            Outcome::Made(_) | Outcome::Same | Outcome::Cloud(..) => None,
+        };
+        match wait {
+            Some(s) => self.again.insert(key, now + s),
+            None => {
+                self.again.remove(&key);
+                self.looked.insert(key, now)
+            }
+        };
     }
 }
 
@@ -123,8 +151,15 @@ impl AppState {
             self.ctx().request_repaint_after(left);
             return;
         }
-        let waits = self.saves.busy || !self.launcher.active_games().is_empty();
-        let next = if waits || self.back_up_due(crate::model::now_unix()) { WAIT } else { EVERY };
+        let next = if !self.launcher.active_games().is_empty() {
+            WAIT
+        } else if self.saves.busy {
+            SOON
+        } else if self.back_up_due(crate::model::now_unix()) {
+            WAIT
+        } else {
+            EVERY
+        };
         self.saves.timer.at = Some(Instant::now() + next);
         self.ctx().request_repaint_after(next);
     }
@@ -155,7 +190,7 @@ impl AppState {
         let now = crate::model::now_unix();
         for (id, name, r) in results {
             if let Some(key) = self.library.get(*id).map(SavesConfig::key) {
-                self.schedule().looked.insert(key, now);
+                self.schedule().done(key, r, now);
             }
             match r {
                 Outcome::Made(_) => self.look_again(*id),
@@ -261,15 +296,27 @@ mod tests {
 
     #[test]
     fn a_day_or_a_week_is_up() {
+        const DAY: i64 = 86_400;
         let mut s = Schedule::default();
-        assert!(s.due("a", When::Daily, 1_000_000), "never looked at");
-        s.looked.insert("a".into(), 1_000_000);
-        assert!(!s.due("a", When::Daily, 1_000_000 + 86_399));
-        assert!(s.due("a", When::Daily, 1_000_000 + 86_400));
-        assert!(!s.due("a", When::Weekly, 1_000_000 + 6 * 86_400));
-        assert!(s.due("a", When::Weekly, 1_000_000 + 7 * 86_400));
-        assert!(s.due("a", When::Weekly, 999_999), "the clock was set back");
-        assert!(!s.due("a", When::AfterPlay, i64::MAX) && !s.due("b", When::ByHand, i64::MAX));
+        // The last second of a day here.
+        let mut t = 1_000_000_000;
+        while day_of(t + 1) == day_of(t) {
+            t += if day_of(t + 600) == day_of(t) { 600 } else { 1 };
+        }
+        assert!(s.due("a", When::Daily, t), "never looked at");
+        s.done("a".into(), &Outcome::Same, t - 7_200);
+        assert!(!s.due("a", When::Daily, t));
+        assert!(s.due("a", When::Daily, t + 1), "the next day, though not 24 hours later");
+        assert!(!s.due("a", When::Weekly, t + 1 + 5 * DAY + 7_200));
+        assert!(s.due("a", When::Weekly, t + 1 + 6 * DAY + 7_200));
+        assert!(s.due("a", When::Weekly, t - 7_201), "the clock was set back");
+        assert!(!s.due("a", When::AfterPlay, t + 99 * DAY) && !s.due("b", When::ByHand, t));
+        // One that failed is tried again in an hour, not next week.
+        s.done("a".into(), &Outcome::Failed("full".into()), t);
+        assert!(!s.due("a", When::Weekly, t + 60) && s.due("a", When::Weekly, t + 3_600));
+        assert!(s.due("a", When::Weekly, t - 9 * DAY), "the clock was set back");
+        s.done("a".into(), &Outcome::Made(1), t + 3_600);
+        assert!(!s.due("a", When::Weekly, t + 7_200));
     }
 
     /// Every third time: not after the first two, then once, then it counts anew; a backup by
@@ -315,7 +362,11 @@ mod tests {
         due_now(&mut st);
         assert!(!st.saves.busy, "not while a game runs");
         st.launcher.pretend_stopped(id);
+        // (Nor when the limits remove a backup: only Settings says that.)
         let said = st.toasts.len();
+        let gone = crate::saves::store::Tidy { removed: vec![("Quest".into(), 1, 1)], ..Default::default() };
+        st.saves_tidied(gone, true);
+        assert!(st.saves.notice.is_some());
         due_now(&mut st);
         assert!(st.saves.busy && st.saves.progress.is_none());
         settle(&mut st);

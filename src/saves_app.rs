@@ -954,7 +954,7 @@ impl AppState {
                     let (id, name, _) = b.queue.remove(0);
                     b.done.push((id, name, went));
                 }
-                self.saves_tidied(tidy);
+                self.saves_tidied(tidy, false);
                 self.count_saves();
                 self.restore_next();
             }
@@ -988,13 +988,13 @@ impl AppState {
                     }
                 }
                 self.saves.restored = Some((id, line));
-                self.saves_tidied(tidy);
+                self.saves_tidied(tidy, false);
                 self.count_saves();
             }
             Done::BackedUp { kind: Kind::Timed, results, tidy } => {
                 self.timed_done(&results);
                 let changed = !tidy.removed.is_empty() || results.iter().any(|r| matches!(r.2, Outcome::Made(_)));
-                self.saves_tidied(tidy);
+                self.saves_tidied(tidy, true);
                 if changed {
                     self.count_saves();
                 }
@@ -1065,7 +1065,7 @@ impl AppState {
                     // The worker logged each without the file it names.
                     self.notify_error_unlogged(format!("Save backup failed: {f}"));
                 }
-                self.saves_tidied(tidy);
+                self.saves_tidied(tidy, false);
                 self.count_saves();
             }
         }
@@ -1083,17 +1083,20 @@ impl AppState {
         }
     }
 
-    fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy) {
+    /// The limits removed something, or a game is over them: said (`quiet`: only in Settings).
+    fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy, quiet: bool) {
         // Still over the total after removing all it may: said once a session (the backups left
         // are the newest of each game and those made before a restore).
         if tidy.over_total.is_some() && tidy.removed.is_empty() && tidy.over_game.is_empty() {
             if self.saves.told_over {
                 tidy.over_total = None;
             }
-            self.saves.told_over = true;
+            self.saves.told_over |= !quiet;
         }
         if let Some(s) = tidy.summary() {
-            self.notify_long(s.clone());
+            if !quiet {
+                self.notify_long(s.clone());
+            }
             let day = crate::saves::store::day_label(
                 std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

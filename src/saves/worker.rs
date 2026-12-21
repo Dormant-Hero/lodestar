@@ -254,11 +254,11 @@ impl Worker {
                     std::thread::scope(|s| {
                         s.spawn(|| {
                             give_way();
-                            do_job(&ctx, job, &mut list, &run, &send);
+                            do_job(&ctx, job, &mut list, &run, &send, &|| !jobs.is_empty());
                         });
                     });
                 } else {
-                    do_job(&ctx, job, &mut list, &run, &send);
+                    do_job(&ctx, job, &mut list, &run, &send, &|| false);
                 }
                 done += 1;
                 if jobs.is_empty() {
@@ -346,12 +346,14 @@ fn busy_check(running: &Mutex<HashSet<GameId>>, w: &Watch) -> Result<(), String>
     Ok(())
 }
 
+/// `asked`: another job waits (a timed backup of many games then leaves the rest for later).
 fn do_job(
     ctx: &Ctx,
     job: Job,
     list: &mut Option<(PathBuf, Manifest)>,
     running: &Mutex<HashSet<GameId>>,
     send: &dyn Fn(Done),
+    asked: &dyn Fn() -> bool,
 ) {
     let needs_lock = !matches!(
         job,
@@ -435,8 +437,8 @@ fn do_job(
             let mut made = vec![];
             let quiet = kind == Kind::Timed;
             for (i, g) in games.iter().enumerate() {
-                // A game started: the rest another time.
-                if quiet && !running.lock().is_empty() {
+                // A game started, or the player asked for something: the rest another time.
+                if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
                     break;
                 }
                 if total > 1 && !quiet {
@@ -1233,16 +1235,16 @@ mod tests {
         let got = std::cell::RefCell::new(vec![]);
         let send = |d: Done| got.borrow_mut().push(d);
         let mut list = None;
-        do_job(&ctx, Job::Contents { backup: zip.clone() }, &mut list, &Default::default(), &send);
+        do_job(&ctx, Job::Contents { backup: zip.clone() }, &mut list, &Default::default(), &send, &|| false);
         let elsewhere = t.path().join("elsewhere.zip");
         fs::copy(&zip, &elsewhere).unwrap();
-        do_job(&ctx, Job::Contents { backup: elsewhere }, &mut list, &Default::default(), &send);
+        do_job(&ctx, Job::Contents { backup: elsewhere }, &mut list, &Default::default(), &send, &|| false);
         // Climbing out through the folder's name, or not a zip: refused too.
         let climbs = folder.join("..").join("elsewhere.zip");
-        do_job(&ctx, Job::Contents { backup: climbs }, &mut list, &Default::default(), &send);
+        do_job(&ctx, Job::Contents { backup: climbs }, &mut list, &Default::default(), &send, &|| false);
         let not_zip = folder.join("notes.txt");
         fs::write(&not_zip, b"x").unwrap();
-        do_job(&ctx, Job::Contents { backup: not_zip }, &mut list, &Default::default(), &send);
+        do_job(&ctx, Job::Contents { backup: not_zip }, &mut list, &Default::default(), &send, &|| false);
         let got = got.into_inner();
         let Done::Contents { holds: Ok(h), .. } = &got[0] else { panic!("{got:?}") };
         assert_eq!((h.files, h.bytes, h.folders.len()), (2, 6, 1));

@@ -82,11 +82,11 @@ impl When {
         }
     }
 
-    /// Seconds between timed backups.
+    /// Days between timed backups.
     pub fn every(self) -> Option<i64> {
         match self {
-            When::Daily => Some(DAY),
-            When::Weekly => Some(7 * DAY),
+            When::Daily => Some(1),
+            When::Weekly => Some(7),
             _ => None,
         }
     }
@@ -219,10 +219,16 @@ struct Place {
     month: (i64, u32),
 }
 
+/// The day `t` is in here, counted from 1 January 1970.
+pub fn day_of(t: i64) -> i64 {
+    let (y, m, d, ..) = super::store::local(t);
+    crate::model::days_from_civil(y, m, d)
+}
+
 impl Place {
     fn of(t: i64) -> Place {
-        let (y, m, d, ..) = super::store::local(t);
-        let day = crate::model::days_from_civil(y, m, d);
+        let (y, m, ..) = super::store::local(t);
+        let day = day_of(t);
         // 1 January 1970 was a Thursday.
         Place { day, week: (day + 3).div_euclid(7), month: (y, m) }
     }
