@@ -140,6 +140,13 @@ impl AppState {
         }
     }
 
+    /// Tests: the plays counted for "every few plays" since its last backup.
+    #[cfg(test)]
+    pub(crate) fn plays_since_backup(&mut self, id: GameId) -> u32 {
+        let key = self.library.get(id).map(SavesConfig::key).unwrap_or_default();
+        self.schedule().plays.get(&key).copied().unwrap_or(0)
+    }
+
     /// Per tick: once a game's day or week is up, its saves are backed up if they changed.
     pub(super) fn saves_timer(&mut self) {
         let c = &self.config.save_backups;

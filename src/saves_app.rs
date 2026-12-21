@@ -42,7 +42,7 @@ pub struct SavesState {
     told_over: bool,
     /// Backups once a day or week, or every few plays (schedule.rs).
     timer: schedule::Timer,
-    started: bool,
+    pub(crate) started: bool,
     /// The games a backup of many games leaves out, with why: from the last "Back up all", or
     /// asked when the Save backups page opens (None while it looks).
     pub left_out: Option<Vec<(GameId, String, Outcome)>>,
