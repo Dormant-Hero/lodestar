@@ -1317,8 +1317,7 @@ text = "{system.battery}"
         assert_eq!(st.config.app_icon, "", "the default again");
         let src = dir.path().join("mine.png");
         image::RgbaImage::from_pixel(64, 64, image::Rgba([9, 9, 200, 255])).save(&src).unwrap();
-        crate::icon::custom::import(&src, &st.paths.data_dir).unwrap();
-        st.app_icon_imported();
+        st.use_own_app_icon(crate::icon::custom::read(&src).unwrap()).unwrap();
         assert_eq!(row(&st).0, "Your image");
         ui.apply_setting(&mut st, Setting::AppIcon);
         assert_eq!(row(&st).0, "Classic", "after the picture, the first again");

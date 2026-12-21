@@ -5,7 +5,7 @@
 use crate::app::AppState;
 use crate::icon::{self, Art, custom, menu};
 use parking_lot::Mutex;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -83,11 +83,10 @@ impl AppState {
         v
     }
 
-    /// The user's own image as a choice, when one is kept (read once, and again after a new one
-    /// is taken).
+    /// The user's own image as a choice, when one is kept (read once).
     fn own_icon(&self) -> Option<Choice> {
         let mut own = self.app_icon.own.borrow_mut();
-        let art = own.get_or_insert_with(|| custom::art(&self.paths.data_dir)).clone()?;
+        let art = own.get_or_insert_with(|| custom::load(&self.paths.data_dir).map(Art::Image)).clone()?;
         Some(Choice { id: CUSTOM.into(), name: OWN_NAME.into(), art })
     }
 
@@ -127,11 +126,13 @@ impl AppState {
         self.check_menu_icon(true);
     }
 
-    /// The user's own picture was taken (`custom::import`): use it.
-    pub(crate) fn app_icon_imported(&mut self) {
-        *self.app_icon.own.borrow_mut() = None;
+    /// Keep the picture `img` (`custom::read`) as the user's own icon and use it.
+    pub(crate) fn use_own_app_icon(&mut self, img: Arc<image::RgbaImage>) -> Result<(), custom::Problem> {
+        custom::save(&img, &self.paths.data_dir)?;
+        *self.app_icon.own.borrow_mut() = Some(Some(Art::Image(img)));
         self.config.app_icon.clear();
         self.set_app_icon(CUSTOM);
+        Ok(())
     }
 
     /// Look at the menu icon off the UI thread; with `change`, also change it to the icon in use
@@ -177,23 +178,20 @@ impl AppState {
     /// editor; returns where it is.
     pub(crate) fn save_app_icon_file(&self) -> Result<PathBuf, String> {
         let dest = self.paths.data_dir.join("lodestar-icon.png");
-        let write = || -> anyhow::Result<()> {
-            std::fs::create_dir_all(&self.paths.data_dir)?;
-            std::fs::write(&dest, icon::png(&self.app_icon_choice().art, 512)?)?;
-            Ok(())
-        };
-        write().map_err(|e| format!("Couldn't save the icon: {e}"))?;
+        icon::png(&self.app_icon_choice().art, 512)
+            .and_then(|png| Ok(crate::fsutil::write_atomic(&dest, &png)?))
+            .map_err(|e| format!("Couldn't save the icon: {e}"))?;
         Ok(dest)
     }
 }
 
 /// The choice `id` (`Config::app_icon`) names, or the default when it can't be used (an image
 /// that is gone, an icon of a newer Lodestar). `data_dir` keeps the user's own image.
-pub fn choice_for(id: &str, data_dir: &std::path::Path) -> Choice {
+pub fn choice_for(id: &str, data_dir: &Path) -> Choice {
     if id == CUSTOM
-        && let Some(art) = custom::art(data_dir)
+        && let Some(img) = custom::load(data_dir)
     {
-        return Choice { id: CUSTOM.into(), name: OWN_NAME.into(), art };
+        return Choice { id: CUSTOM.into(), name: OWN_NAME.into(), art: Art::Image(img) };
     }
     builtin_choice(id)
 }
@@ -282,8 +280,7 @@ mod tests {
         let mut st = AppState::for_test(dir.path());
         let src = dir.path().join("pic.png");
         image::RgbaImage::from_pixel(40, 40, image::Rgba([0, 200, 0, 255])).save(&src).unwrap();
-        custom::import(&src, &st.paths.data_dir).unwrap();
-        st.app_icon_imported();
+        st.use_own_app_icon(custom::read(&src).unwrap()).unwrap();
         assert_eq!(st.config.app_icon, CUSTOM);
         let c = st.app_icon_choice();
         assert_eq!((c.id.as_str(), c.name.as_str()), (CUSTOM, "Your image"));

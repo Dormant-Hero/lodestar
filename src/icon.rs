@@ -103,40 +103,30 @@ impl Art {
     }
 }
 
-/// Draw `svg` into a `size`x`size` square, scaled to fit and centred, as straight RGBA.
-pub(crate) fn render_svg(svg: &[u8], size: u32) -> Option<Vec<u8>> {
-    let tree = resvg::usvg::Tree::from_data(svg, &svg_options()).ok()?;
-    Some(unpremultiply(render_tree(&tree, size)?))
-}
-
-/// What reading an SVG may use: nothing outside it (no files it names, no fonts).
-pub(crate) fn svg_options() -> resvg::usvg::Options<'static> {
-    let mut o = resvg::usvg::Options::default();
-    o.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    o
-}
-
-/// `tree` drawn into a `size`x`size` square, scaled to fit and centred (premultiplied RGBA).
-pub(crate) fn render_tree(tree: &resvg::usvg::Tree, size: u32) -> Option<Vec<u8>> {
-    use resvg::tiny_skia;
+/// Draw a built-in icon's `svg` into a `size`x`size` square, as straight RGBA.
+fn render_svg(svg: &[u8], size: u32) -> Option<Vec<u8>> {
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
     let s = tree.size();
     let scale = size as f32 / s.width().max(s.height());
-    let (dx, dy) = ((size as f32 - s.width() * scale) / 2.0, (size as f32 - s.height() * scale) / 2.0);
     let mut pm = tiny_skia::Pixmap::new(size, size)?;
-    let t = tiny_skia::Transform::from_scale(scale, scale).post_translate(dx, dy);
-    resvg::render(tree, t, &mut pm.as_mut());
-    Some(pm.take())
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pm.as_mut());
+    Some(unpremultiply(pm.take()))
+}
+
+/// A premultiplied pixel as straight RGBA.
+fn straight([r, g, b, a]: [u8; 4]) -> [u8; 4] {
+    if a == 0 || a == 255 {
+        return [r, g, b, a];
+    }
+    let c = |c: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
+    [c(r), c(g), c(b), a]
 }
 
 /// Premultiplied RGBA → straight RGBA, in place.
-pub(crate) fn unpremultiply(mut px: Vec<u8>) -> Vec<u8> {
+fn unpremultiply(mut px: Vec<u8>) -> Vec<u8> {
     for p in px.as_chunks_mut::<4>().0 {
-        let a = p[3] as u32;
-        if a > 0 && a < 255 {
-            for c in &mut p[..3] {
-                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
+        *p = straight(*p);
     }
     px
 }

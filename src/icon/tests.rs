@@ -64,12 +64,3 @@ fn export_writes_the_default_icon() {
     }
     assert_eq!(std::fs::read(dir.path().join("scalable/apps/lodestar.svg")).unwrap(), default_builtin().svg());
 }
-
-/// A wide SVG is drawn centred in the square, not stuck to its top.
-#[test]
-fn a_wide_svg_is_centred() {
-    let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="white"/></svg>"#;
-    let px = render_svg(svg, 32).unwrap();
-    let alpha = |x: u32, y: u32| px[((y * 32 + x) * 4 + 3) as usize];
-    assert_eq!((alpha(16, 2), alpha(16, 16), alpha(16, 29)), (0, 255, 0));
-}

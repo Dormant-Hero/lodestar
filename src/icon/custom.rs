@@ -1,8 +1,10 @@
-//! The user's own app icon: a PNG or SVG they pick (other images the image crate reads work
-//! too). It is checked, padded to a square, made at most [`STORED_MAX`] px and kept as a PNG in
-//! Lodestar's data folder ([`FILE`]); the picked file is read once and its path never kept.
+//! The user's own app icon: a PNG or SVG they pick (other pictures Lodestar's decoder reads work
+//! too). It is checked, fitted into a square of at most [`STORED_MAX`] px and kept as a PNG in
+//! Lodestar's data folder ([`FILE`]). The picked file is read once ([`read`]) and its path never
+//! kept; an SVG is drawn from what it holds itself, never from files it names.
 
 use super::Art;
+use crate::images::decode::{self, DecodeError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -30,6 +32,8 @@ pub enum Problem {
     TooSmall { width: u32, height: u32 },
     /// Bigger than [`MAX_SIDE`].
     TooLarge { width: u32, height: u32 },
+    /// An SVG that would take very long to draw.
+    TooComplex,
     /// Nothing visible in it.
     Empty,
     /// The copy couldn't be kept.
@@ -41,17 +45,16 @@ impl std::fmt::Display for Problem {
         match self {
             Problem::Unreadable => write!(f, "That file couldn't be read."),
             Problem::TooBig => write!(f, "That file is too big for an icon (over 20 MB)."),
-            Problem::NotAnImage => write!(f, "That isn't a picture Lodestar can read. Pick a PNG or SVG image."),
+            Problem::NotAnImage => write!(f, "That isn't a picture Lodestar can use. Pick a PNG or SVG image."),
             Problem::TooSmall { width, height } => {
-                write!(
-                    f,
-                    "That picture is too small ({width} × {height}). Pick one at least {MIN_SIDE} × {MIN_SIDE} pixels."
-                )
+                write!(f, "That picture is too small ({width} × {height}). Pick one at least {MIN_SIDE} pixels wide.")
             }
-            Problem::TooLarge { width, height } => write!(
-                f,
-                "That picture is too large ({width} × {height}). Pick one at most {MAX_SIDE} × {MAX_SIDE} pixels."
-            ),
+            Problem::TooLarge { width, height } => {
+                write!(f, "That picture is too large ({width} × {height}). Pick one up to {MAX_SIDE} × {MAX_SIDE}.")
+            }
+            Problem::TooComplex => {
+                write!(f, "That drawing is too complicated for Lodestar to use. Save it as a PNG and pick that.")
+            }
             Problem::Empty => write!(f, "That picture is see-through all over, so there's nothing to show."),
             Problem::NotSaved => write!(f, "Lodestar couldn't keep a copy of that picture in its data folder."),
         }
@@ -63,36 +66,45 @@ pub fn path(data_dir: &Path) -> PathBuf {
     data_dir.join(FILE)
 }
 
-/// Check the picture at `src`, keep a square copy of it in `data_dir`, and return that copy.
-pub fn import(src: &Path, data_dir: &Path) -> Result<Arc<image::RgbaImage>, Problem> {
-    let bytes = read_limited(src)?;
-    let img = normalise(decode(&bytes)?);
-    save(&img, data_dir)?;
-    Ok(Arc::new(img))
+/// Read and check the picture at `src`, as the square icon it becomes. Slow for a big picture:
+/// off the UI thread.
+pub fn read(src: &Path) -> Result<Arc<image::RgbaImage>, Problem> {
+    decode(&read_limited(src)?).map(Arc::new)
+}
+
+/// Keep `img` as the data folder's copy.
+pub fn save(img: &Arc<image::RgbaImage>, data_dir: &Path) -> Result<(), Problem> {
+    let png = super::png(&Art::Image(img.clone()), img.width()).map_err(|_| Problem::NotSaved)?;
+    crate::fsutil::write_atomic(&path(data_dir), &png).map_err(|e| {
+        log::warn!("app icon: {}: {e}", path(data_dir).display());
+        Problem::NotSaved
+    })
 }
 
 /// The kept copy, if there is one that reads as an icon.
 pub fn load(data_dir: &Path) -> Option<Arc<image::RgbaImage>> {
-    let bytes = std::fs::read(path(data_dir)).ok()?;
-    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.into_rgba8();
-    let ok = img.width() == img.height() && (1..=STORED_MAX).contains(&img.width());
-    ok.then(|| Arc::new(img))
+    let bytes = read_limited(&path(data_dir)).ok()?;
+    let (w, h) = dimensions(&bytes)?;
+    if w != h || !(1..=STORED_MAX).contains(&w) {
+        return None;
+    }
+    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?;
+    Some(Arc::new(img.into_rgba8()))
 }
 
-/// The kept copy as an icon.
-pub fn art(data_dir: &Path) -> Option<Art> {
-    load(data_dir).map(Art::Image)
-}
-
-fn read_limited(src: &Path) -> Result<Vec<u8>, Problem> {
+/// The bytes of the plain file at `path`, up to [`MAX_BYTES`]. A device or a pipe is never
+/// waited for.
+pub(super) fn read_limited(path: &Path) -> Result<Vec<u8>, Problem> {
     use std::io::Read;
-    let f = std::fs::File::open(src).map_err(|_| Problem::Unreadable)?;
-    let meta = f.metadata().map_err(|_| Problem::Unreadable)?;
-    if !meta.is_file() {
+    use std::os::unix::fs::OpenOptionsExt;
+    // Checked before opening, and again in case it was swapped in between.
+    if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) {
         return Err(Problem::Unreadable);
     }
-    if meta.len() > MAX_BYTES {
-        return Err(Problem::TooBig);
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path);
+    let f = f.map_err(|_| Problem::Unreadable)?;
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(Problem::Unreadable);
     }
     let mut bytes = Vec::new();
     f.take(MAX_BYTES + 1).read_to_end(&mut bytes).map_err(|_| Problem::Unreadable)?;
@@ -102,9 +114,29 @@ fn read_limited(src: &Path) -> Result<Vec<u8>, Problem> {
     Ok(bytes)
 }
 
-/// The picture in `bytes`: an SVG drawn at [`STORED_MAX`], or a picture the image crate reads.
-pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
-    let img = if looks_like_svg(bytes) { decode_svg(bytes)? } else { decode_raster(bytes)? };
+/// A picture's size from its header.
+pub(super) fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+}
+
+/// The icon the picture in `bytes` becomes.
+fn decode(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
+    let px = if looks_like_svg(bytes) {
+        decode::svg_alone(bytes, STORED_MAX)
+    } else {
+        let (width, height) = dimensions(bytes).ok_or(Problem::NotAnImage)?;
+        if width.max(height) < MIN_SIDE {
+            return Err(Problem::TooSmall { width, height });
+        }
+        if width > MAX_SIDE || height > MAX_SIDE {
+            return Err(Problem::TooLarge { width, height });
+        }
+        decode::raster_alone(bytes, STORED_MAX)
+    };
+    let img = square(px.map_err(|e| {
+        log::info!("app icon: {e}");
+        if e == DecodeError::TooLarge { Problem::TooComplex } else { Problem::NotAnImage }
+    })?);
     if img.pixels().all(|p| p[3] == 0) {
         return Err(Problem::Empty);
     }
@@ -112,74 +144,30 @@ pub fn decode(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
 }
 
 fn looks_like_svg(bytes: &[u8]) -> bool {
-    let head = &bytes[..bytes.len().min(4096)];
-    let text = String::from_utf8_lossy(head);
-    let t = text.trim_start_matches('\u{feff}').trim_start();
-    t.starts_with('<') && text.contains("<svg")
+    let text = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+    text.trim_start_matches('\u{feff}').trim_start().starts_with('<') && text.contains("<svg")
 }
 
-fn decode_svg(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
-    let tree = resvg::usvg::Tree::from_data(bytes, &super::svg_options()).map_err(|_| Problem::NotAnImage)?;
-    let px = super::render_tree(&tree, STORED_MAX).ok_or(Problem::NotAnImage)?;
-    image::RgbaImage::from_raw(STORED_MAX, STORED_MAX, super::unpremultiply(px)).ok_or(Problem::NotAnImage)
-}
-
-fn decode_raster(bytes: &[u8]) -> Result<image::RgbaImage, Problem> {
-    let reader =
-        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| Problem::NotAnImage)?;
-    if reader.format().is_none() {
-        return Err(Problem::NotAnImage);
+/// `px` centred on a see-through square as wide as its longer side.
+fn square(px: decode::Pixels) -> image::RgbaImage {
+    let side = px.w.max(px.h);
+    let (dx, dy) = ((side - px.w) / 2, (side - px.h) / 2);
+    let ch = px.channels as usize;
+    let mut out = image::RgbaImage::new(side, side);
+    for (i, p) in px.data.chunks_exact(ch).enumerate() {
+        let (x, y) = (i as u32 % px.w, i as u32 / px.w);
+        let a = if ch == 4 { p[3] } else { 255 };
+        out.put_pixel(x + dx, y + dy, image::Rgba(super::straight([p[0], p[1], p[2], a])));
     }
-    let (width, height) = reader.into_dimensions().map_err(|_| Problem::NotAnImage)?;
-    if width.max(height) < MIN_SIDE {
-        return Err(Problem::TooSmall { width, height });
-    }
-    if width > MAX_SIDE || height > MAX_SIDE {
-        return Err(Problem::TooLarge { width, height });
-    }
-    let mut reader =
-        image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|_| Problem::NotAnImage)?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    reader.limits(limits);
-    Ok(reader.decode().map_err(|_| Problem::NotAnImage)?.into_rgba8())
-}
-
-/// Padded to a square (centred on see-through pixels) and at most [`STORED_MAX`] px.
-pub fn normalise(img: image::RgbaImage) -> image::RgbaImage {
-    let side = img.width().max(img.height());
-    let square = if img.width() == img.height() {
-        img
-    } else {
-        let mut sq = image::RgbaImage::new(side, side);
-        let (x, y) = ((side - img.width()) / 2, (side - img.height()) / 2);
-        image::imageops::replace(&mut sq, &img, x as i64, y as i64);
-        sq
-    };
-    if side <= STORED_MAX {
-        return square;
-    }
-    let px = super::resize(&square, STORED_MAX);
-    image::RgbaImage::from_raw(STORED_MAX, STORED_MAX, px).expect("a square of STORED_MAX")
-}
-
-/// Keep `img` as the data folder's copy (written whole, then put in place).
-fn save(img: &image::RgbaImage, data_dir: &Path) -> Result<(), Problem> {
-    let png = super::png(&Art::Image(Arc::new(img.clone())), img.width()).map_err(|_| Problem::NotSaved)?;
-    std::fs::create_dir_all(data_dir).map_err(|_| Problem::NotSaved)?;
-    let dest = path(data_dir);
-    let tmp = dest.with_extension("png.new");
-    std::fs::write(&tmp, png).map_err(|_| Problem::NotSaved)?;
-    std::fs::rename(&tmp, &dest).map_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-        Problem::NotSaved
-    })
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HEAD: &str =
+        r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64">"#;
 
     fn png_bytes(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
         let img = image::RgbaImage::from_pixel(w, h, image::Rgba(rgba));
@@ -200,103 +188,135 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let src = pick(dir.path(), "mine.png", &png_bytes(64, 64, [200, 10, 10, 255]));
         let data = dir.path().join("data");
-        let img = import(&src, &data).unwrap();
+        let img = read(&src).unwrap();
+        assert!(!data.exists(), "reading keeps nothing");
+        save(&img, &data).unwrap();
         assert_eq!((img.width(), img.height()), (64, 64));
-        let kept = load(&data).unwrap();
-        assert_eq!(*kept, *img);
-        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1, "only the copy, no temporary file");
         // The original can go: the copy is Lodestar's.
         std::fs::remove_file(&src).unwrap();
-        assert!(load(&data).is_some());
+        assert_eq!(*load(&data).unwrap(), *img);
+        assert_eq!(std::fs::read_dir(&data).unwrap().count(), 1, "only the copy, no temporary file");
     }
 
     /// A wide picture is padded to a square, centred on see-through pixels.
     #[test]
     fn a_wide_picture_is_padded_to_a_square() {
-        let dir = tempfile::tempdir().unwrap();
-        let src = pick(dir.path(), "wide.png", &png_bytes(100, 50, [0, 0, 255, 255]));
-        let img = import(&src, dir.path()).unwrap();
+        let img = decode(&png_bytes(100, 50, [0, 0, 255, 255])).unwrap();
         assert_eq!((img.width(), img.height()), (100, 100));
         assert_eq!(img.get_pixel(50, 10)[3], 0, "padding above");
         assert_eq!(img.get_pixel(50, 50).0, [0, 0, 255, 255]);
         assert_eq!(img.get_pixel(50, 90)[3], 0, "padding below");
     }
 
-    /// A big picture is kept at STORED_MAX.
+    /// A big picture is kept at STORED_MAX, a see-through one with its own colour.
     #[test]
     fn a_big_picture_is_made_smaller() {
-        let img = normalise(image::RgbaImage::from_pixel(1024, 1024, image::Rgba([1, 2, 3, 255])));
+        let img = decode(&png_bytes(1024, 1024, [200, 100, 50, 128])).unwrap();
         assert_eq!((img.width(), img.height()), (STORED_MAX, STORED_MAX));
-        assert_eq!(img.get_pixel(256, 256).0, [1, 2, 3, 255]);
+        let p = img.get_pixel(256, 256).0;
+        assert_eq!(p[3], 128);
+        assert!(p[0].abs_diff(200) < 3 && p[1].abs_diff(100) < 3 && p[2].abs_diff(50) < 3, "{p:?}");
     }
 
-    /// An SVG is drawn at STORED_MAX, its own proportions kept.
+    /// An SVG is drawn at STORED_MAX, its own proportions kept, whatever its file is called.
     #[test]
     fn an_svg_is_drawn_square() {
-        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>"#;
+        let svg = br#"<?xml version="1.0"?>
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 20"><rect width="10" height="20" fill="red"/></svg>"#;
         let img = decode(svg).unwrap();
         assert_eq!((img.width(), img.height()), (STORED_MAX, STORED_MAX));
         assert_eq!(img.get_pixel(10, 256)[3], 0, "padding at the side");
         assert_eq!(img.get_pixel(256, 256).0, [255, 0, 0, 255]);
     }
 
-    /// An SVG never reads other files it names.
+    /// An SVG never reads other files it names, by any kind of link.
     #[test]
     fn an_svg_does_not_read_other_files() {
         let dir = tempfile::tempdir().unwrap();
-        let other = pick(dir.path(), "other.png", &png_bytes(64, 64, [0, 255, 0, 255]));
-        let svg = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64"><image width="64" height="64" xlink:href="{}"/></svg>"#,
-            other.display()
-        );
-        assert_eq!(decode(svg.as_bytes()), Err(Problem::Empty));
+        pick(dir.path(), "other.png", &png_bytes(64, 64, [0, 255, 0, 255]));
+        let abs = dir.path().join("other.png").display().to_string();
+        for href in [abs.clone(), format!("file://{abs}"), "other.png".into(), "/dev/zero".into()] {
+            let svg = format!(r#"{HEAD}<image width="64" height="64" xlink:href="{href}"/></svg>"#);
+            let src = pick(dir.path(), "link.svg", svg.as_bytes());
+            assert_eq!(read(&src).err(), Some(Problem::Empty), "{href}");
+        }
+        let entity = format!(r#"<!DOCTYPE svg [<!ENTITY x SYSTEM "file://{abs}">]>{HEAD}<text>&x;</text></svg>"#);
+        assert!(decode(entity.as_bytes()).is_err());
     }
 
-    /// What isn't a usable picture is refused, saying why, and nothing is kept.
+    /// An SVG draws the pictures it holds itself, but no SVG within it: that one could be packed
+    /// small and unpack to anything. One packed whole (svgz) isn't taken either.
+    #[test]
+    fn an_svg_draws_only_plain_pictures_it_holds() {
+        let with = |mime: &str, data: &[u8]| {
+            let data: String = data.iter().map(|b| format!("%{b:02x}")).collect();
+            format!(r#"{HEAD}<image width="64" height="64" xlink:href="data:{mime},{data}"/></svg>"#)
+        };
+        let img = decode(with("image/png", &png_bytes(64, 64, [0, 255, 0, 255])).as_bytes()).unwrap();
+        assert_eq!(img.get_pixel(256, 256).0, [0, 255, 0, 255]);
+        let inner = format!(r#"{HEAD}<rect width="64" height="64"/></svg>"#);
+        for mime in ["image/svg+xml", "image/png", "text/plain"] {
+            assert_eq!(decode(with(mime, inner.as_bytes()).as_bytes()).err(), Some(Problem::Empty), "{mime}");
+        }
+        assert_eq!(decode(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0]).err(), Some(Problem::NotAnImage));
+    }
+
+    /// A small SVG that draws itself millions of times is refused at once.
+    #[test]
+    fn an_svg_that_never_ends_is_refused() {
+        let steps: String =
+            (1..40).map(|i| format!(r##"<g id="a{i}"><use href="#a{0}"/><use href="#a{0}"/></g>"##, i - 1)).collect();
+        let svg = format!(r#"{HEAD}<g id="a0"><rect width="9" height="9"/></g>{steps}</svg>"#);
+        assert_eq!(decode(svg.as_bytes()).err(), Some(Problem::TooComplex));
+    }
+
+    /// What isn't a usable picture is refused, saying why.
     #[test]
     fn unusable_pictures_are_refused() {
         let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
-        let cases: [(&str, Vec<u8>, Problem); 5] = [
+        let cases: [(&str, Vec<u8>, Problem); 7] = [
+            ("empty", vec![], Problem::NotAnImage),
             ("notes.txt", b"just some words".to_vec(), Problem::NotAnImage),
             ("broken.png", png_bytes(64, 64, [9, 9, 9, 255])[..40].to_vec(), Problem::NotAnImage),
             ("tiny.png", png_bytes(16, 16, [9, 9, 9, 255]), Problem::TooSmall { width: 16, height: 16 }),
+            ("huge.png", png_bytes(MAX_SIDE + 1, 1, [9; 4]), Problem::TooLarge { width: MAX_SIDE + 1, height: 1 }),
             ("clear.png", png_bytes(64, 64, [9, 9, 9, 0]), Problem::Empty),
             ("bad.svg", b"<svg xmlns='http://www.w3.org/2000/svg'".to_vec(), Problem::NotAnImage),
         ];
         for (name, bytes, want) in cases {
-            let src = pick(dir.path(), name, &bytes);
-            assert_eq!(import(&src, &data).err(), Some(want), "{name}");
+            assert!(want.to_string().ends_with('.'), "{want}");
+            assert_eq!(read(&pick(dir.path(), name, &bytes)).err(), Some(want), "{name}");
         }
-        assert_eq!(import(&dir.path().join("gone.png"), &data).err(), Some(Problem::Unreadable));
-        assert_eq!(import(dir.path(), &data).err(), Some(Problem::Unreadable), "a folder");
-        assert!(!data.exists(), "nothing kept");
-        for p in [
-            Problem::NotAnImage,
-            Problem::TooSmall { width: 16, height: 16 },
-            Problem::TooLarge { width: 9000, height: 10 },
-            Problem::Empty,
-        ] {
-            assert!(p.to_string().ends_with('.'), "{p}");
-        }
+        assert_eq!(read(&dir.path().join("gone.png")).err(), Some(Problem::Unreadable));
+        assert_eq!(read(dir.path()).err(), Some(Problem::Unreadable), "a folder");
+        assert_eq!(read(Path::new("/dev/zero")).err(), Some(Problem::Unreadable), "a device");
+        let big = std::fs::File::create(dir.path().join("big.png")).unwrap();
+        big.set_len(MAX_BYTES + 1).unwrap();
+        assert_eq!(read(&dir.path().join("big.png")).err(), Some(Problem::TooBig));
     }
 
-    /// A picture wider than MAX_SIDE is refused before it is decoded.
+    /// A pipe is refused at once, not waited for.
     #[test]
-    fn a_huge_picture_is_refused() {
+    fn a_pipe_is_not_waited_for() {
+        use std::os::unix::ffi::OsStrExt;
         let dir = tempfile::tempdir().unwrap();
-        let src = pick(dir.path(), "huge.png", &png_bytes(MAX_SIDE + 1, 1, [9, 9, 9, 255]));
-        assert_eq!(import(&src, dir.path()).err(), Some(Problem::TooLarge { width: MAX_SIDE + 1, height: 1 }));
+        let pipe = dir.path().join("pipe.png");
+        let c = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        // SAFETY: mkfifo on a NUL-terminated path we own.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        assert_eq!(read(&pipe).err(), Some(Problem::Unreadable));
     }
 
     /// A kept copy that was changed by hand into something else isn't used.
     #[test]
     fn a_damaged_copy_is_not_used() {
         let dir = tempfile::tempdir().unwrap();
+        assert!(load(dir.path()).is_none());
         std::fs::write(path(dir.path()), b"not a png").unwrap();
         assert!(load(dir.path()).is_none());
         std::fs::write(path(dir.path()), png_bytes(64, 32, [1, 1, 1, 255])).unwrap();
         assert!(load(dir.path()).is_none(), "not square");
-        assert!(load(&dir.path().join("none")).is_none());
+        std::fs::write(path(dir.path()), png_bytes(STORED_MAX + 1, STORED_MAX + 1, [1, 1, 1, 255])).unwrap();
+        assert!(load(dir.path()).is_none(), "too big");
     }
 }
