@@ -188,6 +188,16 @@ impl Keep {
         self.says().replacen("Each game", "It", 1)
     }
 
+    /// Whether it surely keeps every backup `other` does.
+    pub fn keeps_all_of(self, other: Keep) -> bool {
+        match (self, other) {
+            (Keep::Last(0), _) => true,
+            (_, Keep::Last(0)) => false,
+            (Keep::Last(a), Keep::Last(b)) | (Keep::Days(a), Keep::Days(b)) => a >= b,
+            (a, b) => a == b,
+        }
+    }
+
     /// Which of a game's backups, made at `times` (newest first), stay at `now`.
     pub fn stays(self, times: &[i64], now: i64) -> Vec<bool> {
         // The last day, week and month kept so far: the newest of each stands for it, so a backup

@@ -266,10 +266,14 @@ pub struct Limits {
     pub keep: Keep,
     /// The games with a choice of their own for that, by `GameRef::key`.
     pub games: std::collections::HashMap<String, Keep>,
-    /// The same by the game's names (`saves_app::name_key`), for backups made while it had
-    /// another id: those of no game in `owned`, the library's keys.
-    pub named: std::collections::HashMap<String, Keep>,
+    /// The library's games, by the same key.
     pub owned: std::collections::HashSet<String>,
+    /// Choices that may be meant for a game of the library without one of its own (by its key):
+    /// made for a game of its name the library no longer has.
+    pub maybe: std::collections::HashMap<String, Vec<Keep>>,
+    /// Choices that may be meant for backups of a game the library no longer has, by its names
+    /// (`saves_app::name_key`).
+    pub named: std::collections::HashMap<String, Vec<Keep>>,
     pub per_game: Option<u64>,
     pub total: Option<u64>,
 }
@@ -287,16 +291,22 @@ impl Limits {
         }
     }
 
-    /// How long one game's backups (`list`) are kept.
-    fn keep_of(&self, list: &[Backup]) -> Keep {
+    /// How long one game's backups (`list`) are kept: a backup goes only when each of these
+    /// lets it go. A choice found only by a name may be another game's, so it can keep more
+    /// backups, never fewer.
+    fn keeps(&self, list: &[Backup]) -> Vec<Keep> {
         use crate::saves_app::name_key;
-        let Some(key) = list.first().map(|b| b.game.key()) else { return self.keep };
-        let named = || {
-            let mut names = list.iter().flat_map(|b| [name_key(&b.game.name), name_key(&b.list)]);
-            names.find_map(|n| self.named.get(&n).copied())
-        };
-        let earlier = if self.owned.contains(&key) { None } else { named() };
-        earlier.or_else(|| self.games.get(&key).copied()).unwrap_or(self.keep)
+        let Some(key) = list.first().map(|b| b.game.key()) else { return vec![self.keep] };
+        let own = self.games.get(&key).copied();
+        let mut v = vec![own.unwrap_or(self.keep)];
+        if !self.owned.contains(&key) {
+            let names: std::collections::HashSet<String> =
+                list.iter().flat_map(|b| [name_key(&b.game.name), name_key(&b.list)]).collect();
+            v.extend(names.iter().filter_map(|n| self.named.get(n)).flatten());
+        } else if own.is_none() {
+            v.extend(self.maybe.get(&key).into_iter().flatten());
+        }
+        v
     }
 }
 
@@ -371,7 +381,10 @@ pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) 
         // How long they are kept (regular ones; "before a restore" ones always stay).
         let regular: Vec<&Backup> = list.iter().filter(|b| b.kind != Kind::BeforeRestore).collect();
         let times: Vec<i64> = regular.iter().map(|b| b.created).collect();
-        let stays = limits.keep_of(list).stays(&times, now);
+        let mut stays = vec![false; times.len()];
+        for keep in limits.keeps(list) {
+            stays.iter_mut().zip(keep.stays(&times, now)).for_each(|(s, k)| *s |= k);
+        }
         let gone: Vec<Backup> = regular
             .into_iter()
             .zip(stays)
@@ -582,12 +595,47 @@ mod tests {
         let key = list_all(&f.folder).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
         let named = Limits {
             keep: Keep::Last(1),
-            named: names.into_iter().map(|n| (n, Keep::Last(0))).collect(),
+            named: names.into_iter().map(|n| (n, vec![Keep::Last(0)])).collect(),
             ..Default::default()
         };
         assert!(enforce(&f.folder, &named, &[], 10_000).removed.is_empty());
         let owned = Limits { owned: [key].into(), ..named };
         assert_eq!(enforce(&f.folder, &owned, &[], 10_000).removed.len(), 2, "another game of that name");
+    }
+
+    /// A choice found only by the game's name keeps more backups than the certain one, or changes
+    /// nothing; one made for the game itself is the only one asked.
+    #[test]
+    fn a_choice_found_by_name_never_removes_more() {
+        let f = folder();
+        for i in 1..5 {
+            make(&f, "a", i * 1_000, Kind::Manual, 10);
+        }
+        let first = list_all(&f.folder)[0][0].clone();
+        let (key, name) = (first.game.key(), crate::saves_app::name_key(&first.game.name));
+        let removed = |l: &Limits| enforce(&f.folder, l, &[], 10_000).removed.len();
+        let every = Limits::default();
+        // The library has the game: a choice of a game of its name, now gone.
+        let here = Limits { owned: [key.clone()].into(), ..every.clone() };
+        let less = Limits { maybe: [(key.clone(), vec![Keep::Last(1)])].into(), ..here.clone() };
+        assert_eq!(removed(&less), 0);
+        let more = Limits {
+            keep: Keep::Last(1),
+            maybe: [(key.clone(), vec![Keep::Last(2), Keep::Last(0)])].into(),
+            ..here.clone()
+        };
+        assert_eq!(removed(&more), 0);
+        // It doesn't: its own choice stands, whatever a game of its name has.
+        let gone = Limits {
+            games: [(key.clone(), Keep::Last(0))].into(),
+            named: [(name.clone(), vec![Keep::Last(1)])].into(),
+            ..every.clone()
+        };
+        assert_eq!(removed(&gone), 0);
+        assert_eq!(removed(&Limits { named: [(name, vec![Keep::Last(1)])].into(), ..every }), 0);
+        // One made for the game itself.
+        let own = Limits { games: [(key.clone(), Keep::Last(3))].into(), ..more };
+        assert_eq!(removed(&own), 1);
     }
 
     #[test]

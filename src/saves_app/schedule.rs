@@ -190,6 +190,7 @@ impl AppState {
         if games.is_empty() {
             return false;
         }
+        self.settle_game_rules(games.iter().map(|g| g.id).collect());
         self.saves_send(Job::Backup { games, kind: Kind::Timed, by_hand: false });
         true
     }
@@ -233,30 +234,72 @@ impl AppState {
         let (key, mut rules) = (SavesConfig::key(g), self.game_rules(g));
         change(&mut rules);
         rules.name = g.name.clone();
-        // From when it had another id: they are kept under this one from now on.
-        if let Some(old) = self.earlier_rules(g).cloned() {
-            self.config.save_backups.games.remove(&old);
+        // From when it had another id: what it took over is kept under this one from now on.
+        let earlier = if self.config.save_backups.games.contains_key(&key) { None } else { self.earlier_rules(g) };
+        if let Some((old, taken)) = earlier {
+            let mut left = self.config.save_backups.games.get(&old).cloned().unwrap_or_default();
+            if !taken.when.is_empty() {
+                left.when.clear();
+            }
+            if !taken.keep.is_empty() {
+                left.keep.clear();
+            }
+            self.config.save_backups.set_game_rules(&old, left);
         }
         self.config.save_backups.set_game_rules(&key, rules);
         self.save_config();
     }
 
-    /// The game's own choices, those made while it had another id included.
-    pub fn game_rules(&self, g: &Game) -> GameRules {
-        let games = &self.config.save_backups.games;
-        let own = games.get(&SavesConfig::key(g));
-        own.or_else(|| self.earlier_rules(g).and_then(|k| games.get(k))).cloned().unwrap_or_default()
+    /// Before these games are backed up: a choice of when, taken over from an earlier id, becomes
+    /// the game's own. (Once it has backups under this id, none is taken over.)
+    pub(super) fn settle_game_rules(&mut self, ids: Vec<GameId>) {
+        if self.config.save_backups.games.is_empty() {
+            return;
+        }
+        for id in ids {
+            let Some(g) = self.library.get(id) else { continue };
+            let own = self.config.save_backups.games.contains_key(&SavesConfig::key(g));
+            if !own && self.earlier_rules(g).is_some_and(|(_, r)| !r.when.is_empty()) {
+                self.set_game_rules(id, |_| {});
+            }
+        }
     }
 
-    /// The key of the choices a game of this name made under an id no game of the library has.
-    fn earlier_rules(&self, g: &Game) -> Option<&String> {
-        let games = &self.config.save_backups.games;
-        if games.is_empty() {
+    /// The game's own choices, those made while it had another id included.
+    pub fn game_rules(&self, g: &Game) -> GameRules {
+        let own = self.config.save_backups.games.get(&SavesConfig::key(g)).cloned();
+        own.or_else(|| self.earlier_rules(g).map(|(_, r)| r)).unwrap_or_default()
+    }
+
+    /// The choices made for a game of this name under an id no game of the library has (that
+    /// key, and what this game takes over). They may be another game's: how long backups are kept
+    /// is taken over only when it keeps all that the choice for all games does, and when they are
+    /// made only by a game with no backups of its own yet.
+    fn earlier_rules(&self, g: &Game) -> Option<(String, GameRules)> {
+        let c = &self.config.save_backups;
+        if c.games.is_empty() {
             return None;
         }
         let names = super::game_names(g);
-        let mut named = games.iter().filter(|(_, r)| names.contains(&super::name_key(&r.name))).map(|(k, _)| k);
-        named.find(|k| !self.library.games.iter().any(|g| SavesConfig::key(g) == **k))
+        let (key, rules) = c
+            .games
+            .iter()
+            .filter(|(_, r)| names.contains(&super::name_key(&r.name)))
+            .find(|(k, _)| !self.library.games.iter().any(|g| SavesConfig::key(g) == **k))?;
+        let mut rules = rules.clone();
+        let own = SavesConfig::key(g);
+        let new = self
+            .saves
+            .totals
+            .as_ref()
+            .is_some_and(|t| !t.all.iter().any(|l| l.first().is_some_and(|b| b.game.key() == own)));
+        if !new {
+            rules.when.clear();
+        }
+        if rules.keep().is_some_and(|k| !k.keeps_all_of(c.keep_rule())) {
+            rules.keep.clear();
+        }
+        Some((key.clone(), rules))
     }
 
     /// When this game's saves are backed up: its own choice, else as all games.

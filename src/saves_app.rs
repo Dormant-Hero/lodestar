@@ -201,7 +201,10 @@ pub fn name_key(s: &str) -> String {
 
 /// A library game's names, as [`name_key`]s.
 fn game_names(g: &Game) -> Vec<String> {
-    [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()).collect()
+    let mut v: Vec<String> =
+        [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()).collect();
+    v.dedup();
+    v
 }
 
 /// Whether a game of these names (`name_key`s) is the one a folder of backups is of: by the
@@ -333,14 +336,30 @@ impl AppState {
     fn saves_ctx(&self) -> Ctx {
         let c = &self.config.save_backups;
         let mut limits = crate::saves::store::Limits::of(c);
-        // A game's own choice is for the backups from when it had another id too (by its names, so
-        // it holds before the backup folder was listed here).
+        // A game's own choice may be for the backups from when it had another id too, and one made
+        // then for its backups now (by its names, so it holds before the backup folder was listed
+        // here).
         if !c.games.is_empty() {
             limits.owned = self.library_keys();
+            for r in c.games.iter().filter(|(k, _)| !limits.owned.contains(*k)).map(|(_, r)| r) {
+                if let Some(keep) = r.keep() {
+                    limits.named.entry(name_key(&r.name)).or_default().push(keep);
+                }
+            }
+            let gone = limits.named.clone();
             for g in &self.library.games {
-                let Some(keep) = self.game_rules(g).keep() else { continue };
-                limits.games.insert(crate::saves::SavesConfig::key(g), keep);
-                limits.named.extend(game_names(g).into_iter().map(|n| (n, keep)));
+                let key = crate::saves::SavesConfig::key(g);
+                let own = limits.games.get(&key).copied();
+                for n in game_names(g) {
+                    match own {
+                        Some(keep) => limits.named.entry(n).or_default().push(keep),
+                        None => {
+                            if let Some(v) = gone.get(&n) {
+                                limits.maybe.entry(key.clone()).or_default().extend(v);
+                            }
+                        }
+                    }
+                }
             }
         }
         Ctx {
@@ -566,6 +585,7 @@ impl AppState {
         if games.len() > 1 {
             self.saves.progress = Some((0, games.len(), String::new()));
         }
+        self.settle_game_rules(games.iter().map(|g| g.id).collect());
         self.saves_send(Job::Backup { games, kind, by_hand });
     }
 
@@ -1664,6 +1684,68 @@ mod tests {
         assert_eq!(st.saves.progress, Some((3, 50, "Made-up Quest".into())));
     }
 
+    /// Two games of one name, and one leaves the library: the other isn't trimmed by its choice,
+    /// nor are its backups trimmed by the other's.
+    #[test]
+    fn a_removed_games_choices_never_cost_another_of_its_name_a_backup() {
+        use crate::saves::rules::{Keep, When};
+        // (All games, the one that stays, the one that goes) and the backups left of the two. (The
+        // one that goes is held to its own choice, as before.)
+        let cases =
+            [(Keep::Last(0), None, Keep::Last(3), (5, 3)), (Keep::Last(5), Some(Keep::Last(3)), Keep::Last(0), (3, 4))];
+        for (all, stays, goes, left) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let mut st = AppState::for_test(dir.path());
+            let scan = |st: &mut AppState, ids: &[&str]| {
+                let g: Vec<_> = ids.iter().map(|i| ScannedGame::new(Source::Lutris, *i, "Made-up Quest")).collect();
+                let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+                db.merge_scan(&g, &[Source::Lutris]).unwrap();
+                st.reload_library();
+            };
+            let find = |st: &AppState, i: &str| st.library.games.iter().find(|g| g.source_id == i).cloned();
+            let count = |st: &AppState, i: &str| {
+                let key = format!("lutris-{i}");
+                let all = &st.saves.totals.as_ref().unwrap().all;
+                all.iter().filter(|l| l[0].game.key() == key).map(Vec::len).sum::<usize>()
+            };
+            scan(&mut st, &["12", "34"]);
+            let (a, b) = (find(&st, "12").unwrap(), find(&st, "34").unwrap());
+            st.config.save_backups.enabled = true;
+            st.config.save_backups.folder = Some(dir.path().join("backups"));
+            // Every backup until both have theirs.
+            st.config.save_backups.set_keep_rule(Keep::Last(0));
+            for g in [&a, &b] {
+                let saves = dir.path().join(format!("saves-{}", g.source_id));
+                std::fs::create_dir_all(&saves).unwrap();
+                st.add_own_save_folder(g.id, saves.clone());
+                for n in 0..4 {
+                    std::fs::write(saves.join("slot.sav"), format!("save {n}")).unwrap();
+                    st.back_up_game_saves(g.id);
+                    settle(&mut st);
+                }
+            }
+            st.config.save_backups.set_keep_rule(all);
+            st.set_game_keep(a.id, stays);
+            st.set_game_keep(b.id, Some(goes));
+            st.set_game_when(b.id, Some(When::ByHand));
+            scan(&mut st, &["12"]);
+            assert!(find(&st, "34").is_none());
+            st.count_saves();
+            settle(&mut st);
+            assert_eq!((count(&st, "12"), count(&st, "34")), (4, 4));
+            assert_eq!((st.game_rules(&a).when(), st.game_rules(&a).keep()), (None, stays), "it shows its own");
+            std::fs::write(dir.path().join("saves-12/slot.sav"), "one more").unwrap();
+            st.back_up_game_saves(a.id);
+            settle(&mut st);
+            st.count_saves();
+            settle(&mut st);
+            assert_eq!((count(&st, "12"), count(&st, "34")), left);
+            // Changing the one that stays leaves the other's choices when it has its own.
+            st.set_game_when(a.id, Some(When::Daily));
+            assert!(st.config.save_backups.games.contains_key("lutris-34"));
+        }
+    }
+
     /// A game added to the library again under a new id (Lutris gives a reinstalled game one)
     /// still finds the backups made under its old id, by its name: the page lists them as its
     /// own, its Saves section says they are there when it has no saves here, and they restore.
@@ -1718,7 +1800,7 @@ mod tests {
         let totals = st.saves.totals.take();
         let limits = st.saves_ctx().limits;
         assert_eq!(limits.games.get("lutris-34"), Some(&Keep::Last(0)));
-        assert_eq!(limits.named.get("madeupquest"), Some(&Keep::Last(0)));
+        assert_eq!(limits.named.get("madeupquest"), Some(&vec![Keep::Last(0)]));
         assert!(limits.owned.contains("lutris-34") && !limits.owned.contains("lutris-12"));
         st.saves.totals = totals;
         // Its own choices follow it to a new id as well; a new one then replaces the old entry.
@@ -1731,6 +1813,15 @@ mod tests {
         st.set_game_when(new.id, None);
         st.set_game_keep(new.id, None);
         assert!(st.config.save_backups.games.is_empty());
+        // So does when it is backed up, until it is: from then on it is the new id's.
+        let weekly =
+            crate::saves::GameRules { name: new.name.clone(), when: When::Weekly.code(), ..Default::default() };
+        st.config.save_backups.games.insert("lutris-12".into(), weekly);
+        assert_eq!(st.game_rules(&new).when(), Some(When::Weekly));
+        st.settle_game_rules(vec![new.id]);
+        assert_eq!(st.config.save_backups.games.keys().collect::<Vec<_>>(), ["lutris-34"]);
+        assert_eq!(st.game_rules(&new).when(), Some(When::Weekly));
+        st.set_game_when(new.id, None);
 
         // Restore puts its saves back where they were.
         st.add_own_save_folder(new.id, saves.clone());
