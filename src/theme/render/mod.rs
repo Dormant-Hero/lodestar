@@ -76,14 +76,24 @@ pub struct Output {
     /// `rail` element: the section (index into `RailScene::shown`) under the pointer / clicked.
     pub rail_hovered: Option<usize>,
     pub rail_clicked: Option<usize>,
-    /// Desktop parts: where Lodestar draws its own controls, in paint order (the slot's name,
-    /// its rect and what it is cut to).
-    pub slots: Vec<(String, Rect, Rect)>,
+    /// Desktop parts: where Lodestar draws its own controls, in paint order.
+    pub slots: Vec<SlotSpot>,
     /// Desktop parts: the elements clicked this frame, their actions for the host to run (the
     /// renderer runs the ones that set the part's variables itself).
     pub acted: Vec<actions::Acted>,
     /// Desktop parts: where an element can be clicked, in paint order.
     pub action_rects: Vec<Rect>,
+}
+
+/// Where Lodestar draws its control for a slot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlotSpot {
+    pub slot: String,
+    pub rect: Rect,
+    /// What the control is cut to.
+    pub clip: Rect,
+    /// The layer to draw it in: over what the part paints before it, under what comes after.
+    pub layer: egui::LayerId,
 }
 
 /// A view ready to draw: overrides merged, elements in draw order.

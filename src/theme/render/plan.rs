@@ -12,16 +12,16 @@ use std::ops::Range;
 
 /// Where a part's clickable elements take the pointer. They are egui widgets, so egui decides
 /// what is under the pointer from the rects the last frame registered: the last one registered
-/// in the topmost layer wins, and a popup's layer above the part blocks them. The host
-/// registers Lodestar's controls in the part's layer after the part draws, so an element painted
-/// before a control is under it; one painted after a control registers on a layer just above
-/// the part's, so it takes the click over the control.
+/// in the topmost layer wins, and a popup's layer above the part blocks them. The host draws
+/// Lodestar's controls after the part, each in the layer the part gives it (`SlotSpot::layer`):
+/// the one of the pieces painted before the control. What is painted after a control is drawn
+/// and registered in the next layer up, so the last thing painted gets the click.
 pub(super) struct Hits<'u> {
     ui: &'u mut egui::Ui,
-    /// The layer above the part's controls, once an element there needs it.
-    above: Option<egui::Ui>,
-    /// The pieces registered from here on are over a control.
-    over_slots: bool,
+    /// The part's layers above the window's own, lowest first, as far as they have been needed.
+    above: Vec<egui::LayerId>,
+    /// Where the layers' ids come from: the part, so its tiles share them.
+    layers: egui::Id,
     /// Clicks are taken (`Scene::interactive`).
     on: bool,
     /// Where the pointer is, unless something over the part (a popup) has it. Hover is told from
@@ -49,14 +49,14 @@ pub(super) struct Hits<'u> {
 }
 
 impl<'u> Hits<'u> {
-    pub(super) fn new(ui: &'u mut egui::Ui, on: bool, item: Option<u64>) -> Hits<'u> {
+    pub(super) fn new(ui: &'u mut egui::Ui, part: DeskPart, on: bool, item: Option<u64>) -> Hits<'u> {
         let id = ui.scope_id().with("theme-actions");
         let (ctx, layer) = (ui.ctx(), ui.layer_id());
         let pointer = ctx.input(|i| i.pointer.interact_pos()).filter(|p| on && ctx.layer_id_at(*p) == Some(layer));
         Hits {
+            above: vec![],
+            layers: layer.id.with(("theme-over-slots", part)),
             ui,
-            above: None,
-            over_slots: false,
             on,
             pointer,
             id,
@@ -72,8 +72,8 @@ impl<'u> Hits<'u> {
     }
 
     /// Register a piece that does something when clicked or shows a tip, where the pointer finds
-    /// it (`rect`). A click this frame writes its actions for it with `b`; resting the pointer on
-    /// it shows its tip.
+    /// it (`rect`), in its layer. A click this frame writes its actions for it with `b`; resting
+    /// the pointer on it shows its tip.
     fn interact(&mut self, b: &Binder, p: &Piece, rect: Rect) {
         let common = p.common();
         let acts = p.acts.as_deref();
@@ -87,9 +87,15 @@ impl<'u> Hits<'u> {
         let widget = self.id.with(self.item.map_or(p.key, |id| child_key(p.key, id as usize)));
         let mut response = match acts {
             Some(_) => {
-                self.ui().interact(rect, widget, egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand)
+                let click = egui::Sense::click();
+                let response = match self.layer(p.level) {
+                    layer if layer == self.ui.layer_id() => self.ui.interact(rect, widget, click),
+                    layer => self.ui.new_child(egui::UiBuilder::new().layer_id(layer)).interact(rect, widget, click),
+                };
+                response.on_hover_cursor(egui::CursorIcon::PointingHand)
             }
-            // A tip alone never takes a click: one on it goes to whatever is under it.
+            // A tip alone never takes a click: one on it goes to whatever is under it, so it stays
+            // in the lowest layer.
             None => self.ui.interact(rect, widget, egui::Sense::hover()),
         };
         if response.hovered()
@@ -202,22 +208,22 @@ impl<'u> Hits<'u> {
         self.ui
     }
 
-    fn ui(&mut self) -> &mut egui::Ui {
-        if !self.over_slots {
-            return self.ui;
+    /// The part's layer `level` up from the window's own, made with those under it, so they
+    /// keep their order.
+    pub(super) fn layer(&mut self, level: usize) -> egui::LayerId {
+        let window = self.ui.layer_id();
+        while self.above.len() < level {
+            let layer = egui::LayerId::new(window.order, self.layers.with(self.above.len()));
+            self.ui.ctx().set_sublayer(window, layer);
+            self.above.push(layer);
         }
-        self.above.get_or_insert_with(|| {
-            let parent = self.ui.layer_id();
-            let layer = egui::LayerId::new(parent.order, parent.id.with("theme-over-slots"));
-            self.ui.ctx().set_sublayer(parent, layer);
-            self.ui.new_child(egui::UiBuilder::new().layer_id(layer))
-        })
+        if level == 0 { window } else { self.above[level - 1] }
     }
 }
 
 /// One step of painting a part.
 pub(super) enum Step {
-    /// Paint these pieces.
+    /// Paint these pieces, all of one layer (`Piece::level`).
     Paint(Range<usize>),
     /// Lodestar draws its control for this slot piece here, cut to `clip` (screen points).
     Slot { piece: usize, rect: Rect, clip: Rect },
@@ -249,9 +255,7 @@ impl Renderer {
                 i = p.end(i);
                 continue;
             }
-            if p.is_slot() {
-                hits.over_slots = true;
-            } else {
+            if !p.is_slot() {
                 hits.interact(&b, p, rect);
             }
             if let Some(free) = &mut hits.free {

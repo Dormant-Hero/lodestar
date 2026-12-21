@@ -18,6 +18,8 @@ pub(super) struct Piece {
     pub rect: engine::Rect,
     /// What a box above it cuts it to, when one clips (part coordinates).
     pub clip: Option<engine::Rect>,
+    /// The layer it is drawn and clicked in, counted from the window's own (`layers`).
+    pub level: usize,
     /// What it looks like this frame (`Hits::settle`, `Renderer::plan`): the opacity of the
     /// boxes it is in (a box's own too), where the pointer is on it and which of its states hold.
     pub alpha: f32,
@@ -48,6 +50,7 @@ impl Piece {
         Piece {
             rect: n.rect,
             clip,
+            level: 0,
             alpha: 1.0,
             this: SelfState::default(),
             holding: 0,
@@ -265,6 +268,21 @@ fn part_key(part: DeskPart) -> usize {
     child_key(h.finish() as usize, 0)
 }
 
+/// Give each piece its layer: one up for the first after a control (or after a few in a row),
+/// so the control is drawn, and takes clicks, between what is before it and what is after it.
+fn layers(pieces: &mut [Piece]) {
+    let (mut level, mut after_control) = (0, false);
+    for p in pieces {
+        let slot = p.is_slot();
+        // A part shows each control once, so no more layers are needed.
+        if after_control && !slot && level < SLOTS.len() {
+            level += 1;
+        }
+        after_control = slot;
+        p.level = level;
+    }
+}
+
 impl Renderer {
     /// Lay out desktop part `part` in `rect` and draw it.
     pub(super) fn draw_part(&mut self, f: &mut Frame, ui: &mut egui::Ui, view: &View, desk: DeskScene, rect: Rect) {
@@ -309,7 +327,7 @@ impl Renderer {
         // them, so a state that moves an element can't move it from under the pointer and back.
         let placing = self.pointed.values().any(|(p, _)| *p == part);
         let at = rect.min.to_vec2();
-        let mut hits = plan::Hits::new(ui, f.scene.interactive, desk.item);
+        let mut hits = plan::Hits::new(ui, part, f.scene.interactive, desk.item);
         // A repeated part's scroll boxes stay at their start.
         let game = f.base.game.map(|g| g.id);
         let offset = |hits: &plan::Hits, key| if repeats(part) { Vec2::ZERO } else { hits.offset(key, game) };
@@ -323,6 +341,11 @@ impl Renderer {
         if placing {
             let key = self.arrangement_key(f, view, part, size, false);
             let mut free = self.arrangement(f, view, part, size, key, false);
+            // Each is clicked in the layer it is painted in.
+            let levels: HashMap<usize, usize> = pieces.iter().map(|p| (p.key, p.level)).collect();
+            for p in &mut free {
+                p.level = levels.get(&p.key).copied().unwrap_or(p.level);
+            }
             let moved = scroll::place(&free, |key| offset(&hits, key));
             hits.free = Some(HashMap::new());
             self.register(f, &mut hits, &mut free, moved.as_deref(), at);
@@ -337,17 +360,20 @@ impl Renderer {
             match step {
                 Step::Paint(range) => {
                     let placed = placed.as_deref().map(|p| &p[range.clone()]);
+                    f.painter.set_layer_id(hits.layer(pieces[range.start].level));
                     self.paint_range(f, &mut hits, &mut pieces[range.clone()], placed, at, desk.item);
                 }
                 Step::Slot { piece, rect, clip } => {
                     if let What::Leaf { el, .. } = &pieces[*piece].what
                         && let Element::Slot { slot, .. } = &**el
                     {
-                        f.out.slots.push((slot.clone(), *rect, *clip));
+                        let layer = hits.layer(pieces[*piece].level);
+                        f.out.slots.push(SlotSpot { slot: slot.clone(), rect: *rect, clip: *clip, layer });
                     }
                 }
             }
         }
+        f.painter.set_layer_id(hits.layer(0));
         self.steps = steps;
         if !repeats(part) && self.note_pointed(part, &mut hits.pointed) {
             hits.ctx().request_repaint();
@@ -522,6 +548,7 @@ impl Renderer {
         let mut out = vec![];
         let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, states: &self.compiled };
         pieces(&root, None, None, &mut walk, &mut out);
+        layers(&mut out);
         out
     }
 

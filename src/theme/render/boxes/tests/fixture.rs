@@ -140,7 +140,7 @@ fn every_part_lays_out_at_three_sizes_with_each_of_its_slots_once() {
                     vars.insert("tab".into(), crate::theme::VarValue::Integer(tab));
                 }
                 h.draw(size);
-                let slots: Vec<&str> = h.last_output.slots.iter().map(|(s, ..)| s.as_str()).collect();
+                let slots: Vec<&str> = h.last_output.slots.iter().map(|s| s.slot.as_str()).collect();
                 let mut once = slots.clone();
                 once.sort();
                 once.dedup();

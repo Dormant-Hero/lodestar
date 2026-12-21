@@ -37,7 +37,7 @@ fn a_slot_splits_the_paint_so_what_is_above_it_paints_after_it() {
 /// The slots a frame reports (name, rect).
 fn out_slots(h: &mut Harness, size: Vec2) -> Vec<(String, Rect)> {
     h.draw(size);
-    h.last_output.slots.iter().map(|(n, r, _)| (n.clone(), *r)).collect()
+    h.last_output.slots.iter().map(|s| (s.slot.clone(), s.rect)).collect()
 }
 
 #[test]
@@ -53,11 +53,11 @@ fn a_part_reports_each_slot_with_its_clip() {
     let slots = &h.last_output.slots;
     assert_eq!(slots.len(), 2, "a slot that doesn't show isn't reported: {slots:?}");
     assert_eq!(
-        (slots[0].0.as_str(), slots[0].1, slots[0].2),
+        (slots[0].slot.as_str(), slots[0].rect, slots[0].clip),
         ("search", r(0.0, 0.0, 400.0, 30.0), r(0.0, 0.0, 400.0, 50.0))
     );
     assert_eq!(
-        (slots[1].0.as_str(), slots[1].1, slots[1].2),
+        (slots[1].slot.as_str(), slots[1].rect, slots[1].clip),
         ("play", r(0.0, 30.0, 400.0, 30.0), r(0.0, 0.0, 400.0, 50.0))
     );
 }

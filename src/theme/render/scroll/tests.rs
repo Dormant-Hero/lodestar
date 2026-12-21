@@ -48,8 +48,8 @@ fn settle(h: &mut Harness) -> egui::FullOutput {
 }
 
 fn slot(h: &Harness, name: &str) -> (Rect, Rect) {
-    let (_, rect, clip) = h.last_output.slots.iter().find(|(s, ..)| s == name).unwrap();
-    (*rect, *clip)
+    let spot = h.last_output.slots.iter().find(|s| s.slot == name).unwrap();
+    (spot.rect, spot.clip)
 }
 
 /// The top of the rect drawn in `colour`.

@@ -15,12 +15,12 @@ fn frame(h: &mut Harness, size: Vec2, host: &dyn Fn(Rect) -> Vec2) -> (bool, usi
     let laid = layouts_in(|| {
         h.draw(size);
     });
-    let rect = h.last_output.slots[0].1;
+    let rect = h.last_output.slots[0].rect;
     (h.r.slot_size(DeskPart::Page, "description", host(rect)), laid)
 }
 
 fn slot_rect(h: &Harness) -> Rect {
-    h.last_output.slots[0].1
+    h.last_output.slots[0].rect
 }
 
 #[test]

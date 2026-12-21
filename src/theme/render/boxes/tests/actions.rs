@@ -4,7 +4,7 @@
 use super::*;
 use crate::theme::VarValue;
 use crate::theme::render::actions::{Act, Acted, FilterField};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 const SIZE: Vec2 = vec2(400.0, 300.0);
@@ -74,6 +74,13 @@ fn a_popup_over_an_element_blocks_its_click_and_its_pointer() {
     assert!(h.click(SIZE, at).acted.is_empty());
 }
 
+/// A control as the host draws one: in the layer the part says, a grey rect that takes clicks.
+fn control(ui: &mut egui::Ui, spot: &SlotSpot) -> egui::Response {
+    let ui = ui.new_child(egui::UiBuilder::new().layer_id(spot.layer));
+    ui.painter().rect_filled(spot.rect, 0.0, Color32::from_rgb(9, 9, 9));
+    ui.interact(spot.rect, egui::Id::unique(&spot.slot), egui::Sense::click())
+}
+
 /// A part with Lodestar's Play button in it and a rect painted over the button, with `keys`.
 fn over_play(keys: &str) -> (Harness, Rc<Cell<usize>>) {
     let src = format!(
@@ -88,8 +95,8 @@ fn over_play(keys: &str) -> (Harness, Rc<Cell<usize>>) {
     let count = played.clone();
     // The host draws its button where the part says, after the part.
     h.host = Some(Box::new(move |ui, said| {
-        for (name, rect, _) in &said.slots {
-            if name == "play" && ui.interact(*rect, egui::Id::unique("play"), egui::Sense::click()).clicked() {
+        for spot in said.slots.iter().filter(|s| s.slot == "play") {
+            if control(ui, spot).clicked() {
                 count.set(count.get() + 1);
             }
         }
@@ -118,6 +125,42 @@ fn an_element_with_an_action_over_a_control_takes_its_click() {
         [("over", vec![Act::More])]
     );
     assert_eq!(played.get(), 0);
+}
+
+#[test]
+fn between_two_controls_what_is_painted_on_top_gets_the_click() {
+    // Paint order: Play over the left half, a button over the middle, More over the right half.
+    let part = |kind: &str, keys: &str| {
+        format!("[[desktop.views.page.elements.children]]\ntype = \"{kind}\"\nvalign = \"top\"\nheight = 40\n{keys}\n")
+    };
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"overlay\"\n{}{}{}",
+        part("slot", "slot = \"play\"\nhalign = \"left\"\nwidth = 200"),
+        part("rect", "action = \"menu\"\nhalign = \"center\"\nwidth = 200\ncolor = \"#010101\""),
+        part("slot", "slot = \"more\"\nhalign = \"right\"\nwidth = 200"),
+    );
+    let mut h = Harness::new(&src);
+    let clicked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let said_so = clicked.clone();
+    h.host = Some(Box::new(move |ui, said| {
+        for spot in &said.slots {
+            if control(ui, spot).clicked() {
+                said_so.borrow_mut().push(spot.slot.clone());
+            }
+        }
+    }));
+    let out = h.draw(SIZE);
+    let grey = Color32::from_rgb(9, 9, 9);
+    let order: Vec<_> = filled(&out).iter().map(|(r, c)| (r.left(), *c)).collect();
+    assert_eq!(order, [(0.0, grey), (100.0, Color32::from_rgb(1, 1, 1)), (200.0, grey)]);
+    // Only Play, Play under the button, the button under More, only More.
+    let mut acted = vec![];
+    for x in [50.0, 150.0, 250.0, 350.0] {
+        let out = h.click(SIZE, pos2(x, 20.0));
+        acted.push((out.acted.len(), clicked.take()));
+    }
+    let on = |name: &str| (0, vec![name.to_string()]);
+    assert_eq!(acted, [on("play"), (1, vec![]), on("more"), on("more")]);
 }
 
 #[test]
