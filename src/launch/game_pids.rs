@@ -13,10 +13,19 @@ pub fn game_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<
     pids(proc_root, id, steam_appid, false)
 }
 
-/// The processes whose windows are the game's (to put them on the game's screen): as
-/// [`game_pids`], but a web browser among them and its children are left out. A launcher's login
-/// or store page, or a link the game opens, can start the player's browser as the game's child
-/// (or with Lodestar's launch tag); its windows are the player's, not the game's.
+/// The processes whose windows are the game's (to bring it back with Resume, to put it on the
+/// game's screen): as [`game_pids`], but without the store client's own processes and what isn't
+/// the game.
+///
+/// * A Steam game: only the processes of Steam's reaper for it (none before it starts). A Steam that
+///   Lodestar started for the launch carries the launch's tag, so all of Steam (its library and
+///   store windows, its web helper's sandbox with its own namespace pids) would count otherwise:
+///   found on the real machine, where Resume brought Steam's store window to the front.
+/// * The Steam client (`steam`, `steamwebhelper`) and what it runs are left out, and so is a web
+///   browser with its children: a launcher's login or store page, or a link the game opens, can
+///   start the player's browser as the game's child (or with Lodestar's launch tag); its windows
+///   are the player's, not the game's.
+/// * Heroic's own processes are left out, the game it starts (its child) stays.
 pub fn window_pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>) -> Vec<u32> {
     pids(proc_root, id, steam_appid, true)
 }
@@ -55,9 +64,14 @@ fn is_browser(p: &procfs::ProcInfo) -> bool {
     BROWSERS.contains(&name)
 }
 
-fn pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>, skip_browsers: bool) -> Vec<u32> {
+fn pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>, windows: bool) -> Vec<u32> {
+    use crate::launch::hygiene::{is_heroic_process, is_steam_client_process};
     let procs = procfs::read_procs_in(proc_root, true);
-    let skip = |p: &procfs::ProcInfo| skip_browsers && is_browser(p);
+    // Not the game, nor anything they start (a Steam game's reaper is found by its app id).
+    let skip =
+        |p: &procfs::ProcInfo| windows && (is_browser(p) || p.cmdline.as_deref().is_some_and(is_steam_client_process));
+    // Not the game, but what they start may be.
+    let pass = |p: &procfs::ProcInfo| windows && p.cmdline.as_deref().is_some_and(is_heroic_process);
     let tag_key = crate::launch::track::TAG_VAR.as_bytes();
     let mut roots: Vec<i32> = vec![];
     for p in &procs {
@@ -76,6 +90,33 @@ fn pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>, skip_browsers: b
             roots.push(p.pid);
         }
     }
+    // Everything the Steam client (or a browser) runs, its sandboxes included: never the game's
+    // windows, whatever tag it inherited; a game's reaper is taken by its app id below.
+    let mut banned: std::collections::HashSet<i32> = procs.iter().filter(|p| skip(p)).map(|p| p.pid).collect();
+    let mut queue: Vec<i32> = banned.iter().copied().collect();
+    while let Some(parent) = queue.pop() {
+        for p in procs.iter().filter(|p| p.ppid == parent) {
+            if banned.insert(p.pid) {
+                queue.push(p.pid);
+            }
+        }
+    }
+    if windows && steam_appid.is_some() {
+        let reapers: Vec<i32> = roots
+            .iter()
+            .copied()
+            .filter(|r| {
+                procs.iter().any(|p| {
+                    p.pid == *r && p.cmdline.as_deref().and_then(crate::launch::track::reaper_appid) == steam_appid
+                })
+            })
+            .collect();
+        // Steam runs the game under its reaper: nothing else is the game (before the reaper
+        // starts, or after it ended, nothing is).
+        roots = reapers;
+    } else {
+        roots.retain(|r| !banned.contains(r));
+    }
     // Descendants (a launcher's child is the game; Steam's reaper runs it).
     let mut all: Vec<i32> = roots.clone();
     let mut i = 0;
@@ -90,6 +131,9 @@ fn pids(proc_root: &Path, id: GameId, steam_appid: Option<u32>, skip_browsers: b
     }
     let mut out: Vec<u32> = vec![];
     for pid in all {
+        if procs.iter().any(|p| p.pid == pid && pass(p)) {
+            continue;
+        }
         for x in std::iter::once(pid).chain(nspids(proc_root, pid)) {
             if x > 1 && !out.contains(&(x as u32)) {
                 out.push(x as u32);
@@ -170,5 +214,77 @@ mod tests {
         let mut windows = window_pids(root, 7, None);
         windows.sort();
         assert_eq!(windows, vec![(F + 1) as u32, (F + 5) as u32]);
+    }
+
+    /// Resume brings back the game's window, never Steam's: with a Steam Lodestar started for
+    /// the launch (it carries the launch's tag, so all of Steam did count) and with a Steam that
+    /// already ran; Steam's web helper sandbox and its namespace pids stay out.
+    #[test]
+    fn the_games_windows_are_never_steams() {
+        use crate::procfs::fake::{self, P};
+        for steam_was_running in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            const F: i32 = 4_500_000;
+            let tag = format!("{}={}", crate::launch::track::TAG_VAR, crate::launch::track::new_tag(63));
+            fake::boot(root, 1_700_000_000);
+            let env: Vec<&str> = if steam_was_running { vec![] } else { vec![&tag] };
+            // `steam steam://rungameid/…` (Lodestar's child: tagged), the client, its web helper
+            // in its sandbox (namespace pids), and the reaper with the game.
+            fake::add(root, P::new(F + 1, 10, &["/usr/bin/steam", "steam://rungameid/2679460"]).env(&[&tag]));
+            fake::add(
+                root,
+                P::new(F + 2, 11, &["/home/u/.local/share/Steam/ubuntu12_32/steam", "-srt-logger-opened"])
+                    .env(&env)
+                    .parent(F + 1, F + 2, F + 2),
+            );
+            fake::add(
+                root,
+                P::new(F + 3, 12, &["/home/u/.local/share/Steam/ubuntu12_64/srt-bwrap", "--args"]).env(&env).parent(
+                    F + 2,
+                    F + 2,
+                    F + 2,
+                ),
+            );
+            fake::add(
+                root,
+                P::new(F + 4, 13, &["/home/u/.local/share/Steam/steamrt64/steamwebhelper"]).env(&env).parent(
+                    F + 3,
+                    F + 2,
+                    F + 2,
+                ),
+            );
+            std::fs::write(root.join((F + 3).to_string()).join("status"), "NSpid:\t4500003\t3\n").unwrap();
+            std::fs::write(root.join((F + 4).to_string()).join("status"), "NSpid:\t4500004\t4\n").unwrap();
+            fake::add(
+                root,
+                P::new(F + 5, 14, &["/home/u/.local/share/Steam/ubuntu12_32/reaper", "SteamLaunch", "AppId=2679460"])
+                    .env(&env)
+                    .parent(F + 2, F + 2, F + 2),
+            );
+            fake::add(
+                root,
+                P::new(F + 6, 15, &["S:\\steamapps\\common\\METAPHOR\\METAPHOR.exe"]).env(&env).parent(
+                    F + 5,
+                    F + 5,
+                    F + 5,
+                ),
+            );
+            std::fs::write(root.join((F + 6).to_string()).join("status"), "NSpid:\t4500006\t32\n").unwrap();
+            let mut got = window_pids(root, 63, Some(2679460));
+            got.sort();
+            assert_eq!(got, vec![32, (F + 5) as u32, (F + 6) as u32], "Steam ran before: {steam_was_running}");
+            // Before Steam's reaper runs (or after it ended): nothing, not the tagged `steam` script.
+            assert!(window_pids(root, 63, Some(1)).is_empty());
+        }
+        // Heroic's own window isn't the game's; the game it starts is.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        const H: i32 = 4_600_000;
+        let tag = format!("{}={}", crate::launch::track::TAG_VAR, crate::launch::track::new_tag(5));
+        fake::boot(root, 1_700_000_000);
+        fake::add(root, P::new(H + 1, 10, &["/opt/Heroic/heroic"]).env(&[&tag]));
+        fake::add(root, P::new(H + 2, 11, &["/g/game.exe"]).env(&[&tag]).parent(H + 1, H + 1, H + 1));
+        assert_eq!(window_pids(root, 5, None), vec![(H + 2) as u32]);
     }
 }

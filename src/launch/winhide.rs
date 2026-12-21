@@ -12,9 +12,12 @@
 //!
 //! CONTRACT: `iconify_windows_of(display, pids) -> anyhow::Result<usize>` (windows asked to
 //! iconify). `display` None = `$DISPLAY`; no display at all → Ok(0). Never panics without a WM.
-//! `activate_window_of(display, pids) -> anyhow::Result<bool>`: ask the window manager to bring
-//! the first normal window of `pids` to the front and focus it (`_NET_ACTIVE_WINDOW`, sent as
+//! `activate_window_of(display, pids, store_too) -> anyhow::Result<bool>`: ask the window manager
+//! to bring the largest normal window of `pids` (never one of a store client's classes, Steam's,
+//! unless `store_too`) to the front and focus it (`_NET_ACTIVE_WINDOW`, sent as
 //! a pager would, which focus-stealing prevention lets through) — un-minimising it too.
+//! `show_windows_of(display, pids) -> anyhow::Result<usize>`: the same for every normal window of
+//! `pids`, the newest last (Steam's windows the player asked to see while a game starts).
 //! `keep_out_of_sight(display, pid, on) -> anyhow::Result<usize>`: Lodestar's own window, before
 //! it first maps, is taken in minimised and out of the taskbar (`--tray`); off undoes it.
 //! `wait_until_shown(display, pid, limit) -> anyhow::Result<bool>`: blocks until a main window
@@ -96,22 +99,41 @@ const SOURCE_PAGER: u32 = 2;
 
 /// Ask the window manager to activate (raise, focus, un-minimise) the first normal top-level
 /// window owned by one of `pids`. Ok(false): none found.
-pub fn activate_window_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result<bool> {
+pub fn activate_window_of(display: Option<&str>, pids: &[u32], store_too: bool) -> anyhow::Result<bool> {
+    Ok(activate_windows_of(display, pids, if store_too { Pick::Largest } else { Pick::LargestOwn })? > 0)
+}
+
+/// Which windows of the pids [`activate_windows_of`] brings forward.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    /// All of them, in the window manager's order.
+    All,
+    /// The largest.
+    Largest,
+    /// The largest that isn't a store client's ([`STORE_CLIENT_CLASSES`]).
+    LargestOwn,
+}
+
+/// Bring every normal window of `pids` to the front, in the window manager's order (the newest
+/// last, so it ends on top with the focus), un-minimising them: a store client's own windows
+/// the player asked to see. Returns how many were asked to.
+pub fn show_windows_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result<usize> {
+    activate_windows_of(display, pids, Pick::All)
+}
+
+fn activate_windows_of(display: Option<&str>, pids: &[u32], pick: Pick) -> anyhow::Result<usize> {
     if pids.is_empty() {
-        return Ok(false);
+        return Ok(0);
     }
     let env_display = std::env::var("DISPLAY").ok();
     let Some(name) = display.or(env_display.as_deref()).filter(|d| !d.trim().is_empty()) else {
-        return Ok(false);
+        return Ok(0);
     };
     let (conn, screen) = x11rb::connect(Some(name)).with_context(|| format!("X display {name}"))?;
     let root = conn.setup().roots.get(screen).map(|s| s.root).context("no X screen")?;
     let atoms = Atoms::new(&conn)?.reply()?;
     let want: HashSet<u32> = pids.iter().copied().collect();
-    for w in candidate_windows(&conn, root, &atoms)? {
-        if !is_main_window_of(&conn, w, &atoms, &want, true)? {
-            continue;
-        }
+    let activate = |w: Window| -> anyhow::Result<()> {
         let ev = ClientMessageEvent {
             response_type: CLIENT_MESSAGE_EVENT,
             format: 32,
@@ -122,9 +144,48 @@ pub fn activate_window_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result
         };
         conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)?;
         conn.get_input_focus()?.reply()?;
-        return Ok(true);
+        Ok(())
+    };
+    let mut n = 0;
+    // One window: the largest of them, never a store client's (a pid in a sandbox can be the same
+    // number as one of the game's).
+    let mut best: Option<(u64, Window)> = None;
+    for w in candidate_windows(&conn, root, &atoms)? {
+        if !is_main_window_of(&conn, w, &atoms, &want, true)? {
+            continue;
+        }
+        if pick == Pick::All {
+            activate(w)?;
+            n += 1;
+            continue;
+        }
+        if pick == Pick::LargestOwn && store_client_class(&conn, w)? {
+            continue;
+        }
+        let area = conn.get_geometry(w)?.reply().map_or(0, |g| u64::from(g.width) * u64::from(g.height));
+        if best.is_none_or(|(a, _)| area > a) {
+            best = Some((area, w));
+        }
     }
-    Ok(false)
+    if let Some((_, w)) = best {
+        activate(w)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
+/// The window classes of store clients' own windows (Steam's library, store and pop-ups).
+pub const STORE_CLIENT_CLASSES: &[&str] = &["steam", "steamwebhelper"];
+
+/// `w`'s WM_CLASS is a store client's ([`STORE_CLIENT_CLASSES`]).
+fn store_client_class(conn: &impl Connection, w: Window) -> anyhow::Result<bool> {
+    let Ok(r) = conn.get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)?.reply() else {
+        return Ok(false);
+    };
+    Ok(r.value
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .any(|p| STORE_CLIENT_CLASSES.iter().any(|c| c.as_bytes().eq_ignore_ascii_case(p))))
 }
 
 /// `_NET_WM_STATE` client message actions.
@@ -241,7 +302,7 @@ fn own_windows(conn: &impl Connection, root: Window, atoms: &Atoms) -> anyhow::R
 }
 
 /// Diagnostics (`lodestar --list-windows`): every managed window as
-/// `window pid state types title`.
+/// `window pid state transient types class title` (the class: WM_CLASS, its parts joined by `/`).
 pub fn list_windows(display: Option<&str>) -> anyhow::Result<Vec<String>> {
     let env_display = std::env::var("DISPLAY").ok();
     let name = display.or(env_display.as_deref()).filter(|d| !d.trim().is_empty()).context("no X display")?;
@@ -268,6 +329,20 @@ pub fn list_windows(display: Option<&str>) -> anyhow::Result<Vec<String>> {
                 conn.get_atom_name(a).ok()?.reply().ok().map(|r| String::from_utf8_lossy(&r.name).into_owned())
             })
             .collect();
+        let class = conn
+            .get_property(false, w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| {
+                r.value
+                    .split(|b| *b == 0)
+                    .filter(|p| !p.is_empty())
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect::<Vec<_>>()
+                    .join("/")
+            })
+            .filter(|c| !c.is_empty())
+            .unwrap_or("-".into());
         let title = conn
             .get_property(false, w, atoms._NET_WM_NAME, atoms.UTF8_STRING, 0, 64)
             .ok()
@@ -275,10 +350,11 @@ pub fn list_windows(display: Option<&str>) -> anyhow::Result<Vec<String>> {
             .map(|r| String::from_utf8_lossy(&r.value).into_owned())
             .unwrap_or_default();
         out.push(format!(
-            "0x{w:08x} pid={} state={} transient={transient} types={} {title:?}",
+            "0x{w:08x} pid={} state={} transient={transient} types={} class={} {title:?}",
             pid.map(|p| p.to_string()).unwrap_or("-".into()),
             state.map(|p| p.to_string()).unwrap_or("-".into()),
-            type_names.join(",")
+            type_names.join(","),
+            class
         ));
     }
     Ok(out)
@@ -344,7 +420,7 @@ mod tests {
     use std::io::Read;
     use std::os::fd::FromRawFd;
     use x11rb::protocol::Event;
-    use x11rb::protocol::xproto::{CreateWindowAux, WindowClass};
+    use x11rb::protocol::xproto::{ConfigureWindowAux, CreateWindowAux, WindowClass};
     use x11rb::rust_connection::RustConnection;
 
     /// A private Xvfb (no window manager) for one test; killed on drop.
@@ -525,7 +601,7 @@ mod tests {
         conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, &[other, game])
             .unwrap();
         conn.get_input_focus().unwrap().reply().unwrap();
-        assert!(activate_window_of(Some(&x.display), &[4_000_012]).unwrap());
+        assert!(activate_window_of(Some(&x.display), &[4_000_012], false).unwrap());
         let t = Instant::now();
         let mut got = vec![];
         while t.elapsed() < Duration::from_millis(400) {
@@ -538,8 +614,67 @@ mod tests {
             }
         }
         assert_eq!(got, vec![(game, SOURCE_PAGER)]);
-        assert!(!activate_window_of(Some(&x.display), &[12345]).unwrap());
-        assert!(!activate_window_of(Some(&x.display), &[]).unwrap());
+        assert!(!activate_window_of(Some(&x.display), &[12345], false).unwrap());
+        assert!(!activate_window_of(Some(&x.display), &[], false).unwrap());
+        // Every window of the pids, in the window manager's order.
+        assert_eq!(show_windows_of(Some(&x.display), &[4_000_011, 4_000_012]).unwrap(), 2);
+        let t = Instant::now();
+        let mut got = vec![];
+        while t.elapsed() < Duration::from_millis(400) {
+            match obs.poll_for_event().unwrap() {
+                Some(Event::ClientMessage(e)) if e.type_ == atoms._NET_ACTIVE_WINDOW => got.push(e.window),
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        assert_eq!(got, vec![other, game]);
+        assert_eq!(show_windows_of(Some(&x.display), &[]).unwrap(), 0);
+        // Several windows of the game's pids: its largest, never a Steam window (a pid in Steam's
+        // sandbox can be the same number as one in the game's), even a larger one.
+        let small = window_with_pid(&conn, root, 4_000_013, &atoms);
+        let big = window_with_pid(&conn, root, 4_000_013, &atoms);
+        conn.configure_window(big, &ConfigureWindowAux::new().width(640).height(360)).unwrap();
+        let steam = window_with_pid(&conn, root, 4_000_013, &atoms);
+        conn.configure_window(steam, &ConfigureWindowAux::new().width(1280).height(800)).unwrap();
+        conn.change_property8(
+            PropMode::REPLACE,
+            steam,
+            AtomEnum::WM_CLASS,
+            AtomEnum::STRING,
+            b"steamwebhelper\0steam\0",
+        )
+        .unwrap();
+        conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, &[steam, small, big])
+            .unwrap();
+        conn.get_input_focus().unwrap().reply().unwrap();
+        assert!(activate_window_of(Some(&x.display), &[4_000_013], false).unwrap());
+        let t = Instant::now();
+        let mut got = vec![];
+        while t.elapsed() < Duration::from_millis(400) {
+            match obs.poll_for_event().unwrap() {
+                Some(Event::ClientMessage(e)) if e.type_ == atoms._NET_ACTIVE_WINDOW => got.push(e.window),
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        assert_eq!(got, vec![big], "small {small}, steam {steam}");
+        // The diagnostics name each window's class.
+        let listed = list_windows(Some(&x.display)).unwrap();
+        assert!(
+            listed
+                .iter()
+                .any(|l| l.starts_with(&format!("0x{steam:08x} ")) && l.contains(" class=steamwebhelper/steam ")),
+            "{listed:?}"
+        );
+        assert!(
+            listed.iter().any(|l| l.starts_with(&format!("0x{big:08x} ")) && l.contains(" class=- ")),
+            "{listed:?}"
+        );
+        // Only Steam's window there: none of the game's; a launch on its way takes it.
+        conn.change_property32(PropMode::REPLACE, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, &[steam]).unwrap();
+        conn.get_input_focus().unwrap().reply().unwrap();
+        assert!(!activate_window_of(Some(&x.display), &[4_000_013], false).unwrap());
+        assert!(activate_window_of(Some(&x.display), &[4_000_013], true).unwrap());
     }
 
     #[test]

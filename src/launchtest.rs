@@ -127,6 +127,9 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
                     println!("{} FAILED: {error}", stamp(t0));
                     return Ok(());
                 }
+                LaunchEvent::Preparing { step, .. } => {
+                    println!("{} Steam is preparing the game: {step:?}", stamp(t0));
+                }
             }
         }
         if let (Some(s), Some(after), false) = (started_at, o.stop_after, stop_sent)

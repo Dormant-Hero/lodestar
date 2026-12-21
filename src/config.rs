@@ -893,7 +893,8 @@ pub struct LaunchersConfig {
     /// Close store clients Lodestar itself started for a game when that game exits (never one
     /// that was already open).
     pub close_launchers_after: bool,
-    /// Minimise the Steam client's windows while a Steam game runs.
+    /// Minimise the Steam client's windows while a Steam game starts (unless Steam asks the
+    /// player something) and while it runs.
     pub hide_steam: bool,
     /// Close Steam when its game ends, only a Steam Lodestar started (cold start, `steam -silent`)
     /// and only once it is idle (cloud sync done), through `steam -shutdown`. Off by default:

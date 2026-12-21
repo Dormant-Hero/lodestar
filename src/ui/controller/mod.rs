@@ -1119,6 +1119,13 @@ impl ControllerUi {
         {
             crate::ui::launching::debug_fake(st, id, &what);
             self.track_running(st, now);
+            if let Some(alive) = match what.as_str() {
+                "resume-missed" => Some(true),
+                "resume-gone" => Some(false),
+                _ => None,
+            } {
+                self.debug_resume_missed(st, id, alive, now);
+            }
         }
         self.refresh_osk_preview(st);
 
