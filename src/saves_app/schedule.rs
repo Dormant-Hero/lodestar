@@ -134,6 +134,9 @@ impl AppState {
         };
         if now {
             self.back_up_as(&[id], Kind::AfterPlay, false);
+        } else {
+            // Its page says whether they changed.
+            self.look_again(id);
         }
     }
 
@@ -328,8 +331,10 @@ mod tests {
         st.config.save_backups.set_when(When::EveryPlays(3));
         st.saves_after_play(id);
         st.saves.timer.schedule = None;
+        settle(&mut st);
         st.saves_after_play(id);
-        assert!(!st.saves.busy, "not yet");
+        settle(&mut st);
+        assert!(st.backups_of(id).is_empty(), "not yet");
         // (The backup itself waits a few seconds after a game closed.)
         st.saves_after_play(id);
         assert!(st.saves.busy, "the third time");
@@ -344,8 +349,14 @@ mod tests {
         // Only by hand, or on a timer: nothing after playing.
         for w in [When::ByHand, When::Daily] {
             st.config.save_backups.set_when(w);
+            let before = kinds(&mut st, id).len();
+            std::fs::write(saves.join("a.sav"), format!("after {w:?}")).unwrap();
+            st.look_for_page(id);
+            settle(&mut st);
             st.saves_after_play(id);
-            assert!(!st.saves.busy, "{w:?}");
+            settle(&mut st);
+            assert_eq!(kinds(&mut st, id).len(), before, "{w:?}");
+            assert!(matches!(st.save_status(id), Some(super::super::SaveStatus::Changed { .. })), "its page says so");
         }
     }
 

@@ -103,6 +103,8 @@ pub enum SaveStatus {
     Locked,
     /// Backed up (its newest backup, how many), and the saves are as then.
     BackedUp { when: i64, count: usize },
+    /// Backed up, by the backup folder's list: whether the saves changed since isn't known yet.
+    Last { when: i64, count: usize },
     /// Backed up, and the saves changed since.
     Changed { when: i64, count: usize },
     /// Saves found here, never backed up.
@@ -132,6 +134,9 @@ impl SaveStatus {
             SaveStatus::BackedUp { when, count } => {
                 format!("Backed up {} · {}", ago_label(*when, now), backups(*count))
             }
+            SaveStatus::Last { when, count } => {
+                format!("Last backup {} · {}", ago_label(*when, now), backups(*count))
+            }
             SaveStatus::Changed { when, .. } => {
                 format!("Saves changed since the last backup ({})", ago_label(*when, now))
             }
@@ -158,6 +163,7 @@ impl SaveStatus {
             SaveStatus::Emulated | SaveStatus::NotYet => "Not backed up yet".into(),
             SaveStatus::Streamed | SaveStatus::Looking | SaveStatus::Locked => String::new(),
             SaveStatus::BackedUp { when, .. } => format!("Backed up {}", ago_label(*when, now)),
+            SaveStatus::Last { when, .. } => format!("Last backup {}", ago_label(*when, now)),
             SaveStatus::Changed { .. } => "Changed since the last backup".into(),
             SaveStatus::Cloud(c) => format!("In {}", crate::saves::cloud_name(c)),
             SaveStatus::InBackups { .. } => "In your backups".into(),
@@ -776,7 +782,7 @@ impl AppState {
         let Some(v) = self.page_saves(id).or(dialog) else {
             // While it looks: what the backup folder says.
             return Some(match latest_of(&self.backups_of(id)) {
-                Some(b) => SaveStatus::BackedUp { when: b.created, count: self.backups_of(id).len() },
+                Some(b) => SaveStatus::Last { when: b.created, count: self.backups_of(id).len() },
                 None => SaveStatus::Looking,
             });
         };

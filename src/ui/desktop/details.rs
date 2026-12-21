@@ -1053,9 +1053,6 @@ fn deck_tint(r: DeckRating, pal: &Pal) -> Color32 {
     }
 }
 
-/// The row of small feature chips under the Play row: controller support and the Steam Deck
-/// rating. Draws nothing (returns false) when the game has neither. `base` is the (opaque)
-/// colour behind the chips. Clicking a chip filters the library to it.
 /// The game's save backups chip (`show_mark`): its label, what its newest backup is (on hover),
 /// and whether the saves are as in it (the floppy's tick).
 struct SavesChip {
@@ -1073,6 +1070,7 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
         format!("Newest backup: {}. Its Saves section has them all.", crate::saves::store::when_in_text(when))
     };
     match st.save_status(id)? {
+        SaveStatus::Last { when, .. } => Some(SavesChip { label: "Has backups", tip: tip(when), ok: true }),
         SaveStatus::BackedUp { when, .. } => Some(SavesChip { label: "Backed up", tip: tip(when), ok: true }),
         SaveStatus::Changed { when, .. } => {
             Some(SavesChip { label: "Saves changed since backup", tip: tip(when), ok: false })
@@ -1082,6 +1080,9 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
     }
 }
 
+/// The row of small feature chips under the Play row: controller support and the Steam Deck
+/// rating. Draws nothing (returns false) when the game has neither. `base` is the (opaque)
+/// colour behind the chips. Clicking a chip filters the library to it.
 fn feature_chips(
     ui: &mut Ui,
     g: &Game,

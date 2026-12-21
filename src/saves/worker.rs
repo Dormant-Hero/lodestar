@@ -666,26 +666,37 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     }
 }
 
-/// Whether the saves found differ from those in `backup`: other files, or a file of another
-/// size or time (no save file is read).
+/// Whether the saves found differ from those in `backup`: other files, a file of another size, or
+/// one written since that holds something else. Only the files of another time are read (many
+/// games write the same save again when they close), and none when those are too big to read just
+/// to know.
 fn changed_since(found: &super::walk::Found, backup: &Path) -> bool {
+    const READ_AT_MOST: u64 = 256 * 1024 * 1024;
     let Ok(idx) = archive::read_index(backup) else { return true };
-    let mut now: Vec<(PathBuf, u64, i64)> = vec![];
-    for (root, files) in &found.roots {
-        for f in files {
-            let p = root.join(f);
-            let Ok(m) = std::fs::symlink_metadata(&p) else { return true };
-            now.push((p, m.len(), std::os::unix::fs::MetadataExt::mtime(&m)));
-        }
-    }
-    let mut then: Vec<(PathBuf, u64, i64)> = vec![];
+    let mut then = std::collections::HashMap::new();
     for f in &idx.files {
         let Some(r) = idx.roots.get(f.root) else { return true };
-        then.push((Path::new(&r.path).join(&f.rel), f.size, f.mtime));
+        then.insert(Path::new(&r.path).join(&f.rel), f);
     }
-    now.sort();
-    then.sort();
-    now != then
+    let (mut touched, mut bytes) = (vec![], 0);
+    for (root, files) in &found.roots {
+        for f in files {
+            // A name that isn't text is in no backup.
+            if root.to_str().is_none() || f.to_str().is_none() {
+                continue;
+            }
+            let p = root.join(f);
+            let Ok(m) = std::fs::symlink_metadata(&p) else { return true };
+            let Some(old) = then.remove(&p).filter(|old| old.size == m.len()) else { return true };
+            if old.mtime != std::os::unix::fs::MetadataExt::mtime(&m) {
+                bytes += m.len();
+                touched.push((p, &old.sha256));
+            }
+        }
+    }
+    !then.is_empty()
+        || bytes > READ_AT_MOST
+        || touched.iter().any(|(p, sha)| archive::sha_file(p).as_ref() != Some(*sha))
 }
 
 /// [`back_up_into`], for tests.
@@ -1001,6 +1012,48 @@ mod tests {
             xdg_config: home.join(".config"),
             never: vec![home.join("backups")],
             ..Default::default()
+        }
+    }
+
+    /// A save written again with the same bytes isn't a change (its page would say "changed since
+    /// the last backup" for good, as no new backup is made of it); other bytes of that size are.
+    #[test]
+    fn a_save_written_again_unchanged_is_not_a_change() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join("my-saves");
+        fs::create_dir_all(&saves).unwrap();
+        let file = saves.join("a.sav");
+        let write = |text: &str, time: u64| {
+            fs::write(&file, text).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(time);
+            fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+        };
+        let g = GameInfo {
+            game: archive::GameRef { source: "manual".into(), source_id: "1".into(), name: "Made-up".into() },
+            own: vec![saves.clone()],
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let changed = || look(&g, &env, None, &folder, false).changed;
+        write("one", 1_000);
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 5_000, true), Outcome::Made(_)));
+        assert_eq!(changed(), Some(false));
+        write("one", 9_000);
+        assert_eq!(changed(), Some(false));
+        write("two", 9_500);
+        assert_eq!(changed(), Some(true));
+        write("longer", 1_000);
+        assert_eq!(changed(), Some(true));
+        write("one", 1_000);
+        fs::write(saves.join("b.sav"), b"new").unwrap();
+        assert_eq!(changed(), Some(true));
+        fs::remove_file(saves.join("b.sav")).unwrap();
+        // One with a name no backup can hold doesn't count.
+        let odd = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"bad\xff.sav");
+        if fs::write(saves.join(odd), b"x").is_ok() {
+            assert_eq!(changed(), Some(false));
         }
     }
 
