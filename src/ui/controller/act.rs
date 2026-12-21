@@ -382,6 +382,8 @@ impl ControllerUi {
             Act::AskOptiOff(id) => self.ask_opti_off(id, now),
             Act::OptiOff(id) => self.opti_off(st, id),
             Act::OptiAnswer(a) => self.opti_answer(st, a),
+            Act::SavesKeepMenu => self.open_saves_keep(st, now),
+            Act::SavesKeep(k) => self.pick_saves_keep(st, k),
             Act::BackUpSaves(id) => st.back_up_game_saves(id),
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),

@@ -187,6 +187,9 @@ pub enum Act {
     OptiOff(GameId),
     /// The answer to "OptiScaler changed" before a launch.
     OptiAnswer(crate::optiscaler_app::Answer),
+    /// Settings: "How long to keep backups", and one picked.
+    SavesKeepMenu,
+    SavesKeep(crate::saves::rules::Keep),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
     /// A on one of its backups: ask first (a centred confirm).
@@ -367,6 +370,8 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
+    /// Settings: "How long to keep backups".
+    SavesKeep,
     /// Menu → Library → Save backups (backups.rs), a game on it, a backup's contents.
     BackupsPage,
     BackupsGame(String),

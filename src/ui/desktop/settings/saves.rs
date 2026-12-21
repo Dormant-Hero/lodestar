@@ -1,16 +1,15 @@
 //! Settings → Save backups: the switch (off until the player turns it on), backing up after
-//! playing, the backup folder, how much space they may use, what they use and "Back up all games
+//! playing, the backup folder, how long backups are kept, how much space they may use, what they use and "Back up all games
 //! now"; every game's backups (the newest ten, then "Show all"), each with what it holds and
-//! Restore…; games with cloud saves, keep-N, the limit per game, the save-location list and its
+//! Restore…; games with cloud saves, the limit per game, the save-location list and its
 //! credit under Advanced.
 
 use super::*;
+use crate::saves::rules::Keep;
 use crate::saves::{short_path, size_label};
 use crate::ui::desktop::add::{Pick, PickKind};
 use crate::ui::desktop::emulation_ui::{card, empty_row, plural, row, row_separator, tone};
 
-/// Choices for "Keep the last … backups per game" (0 = no limit).
-const KEEP_CHOICES: [u64; 5] = [3, 5, 10, 20, 0];
 /// Choices for the limit per game and in total, in MB.
 const GAME_LIMITS_MB: [u64; 5] = [512, 1024, 2048, 5 * 1024, 10 * 1024];
 const TOTAL_LIMITS_MB: [u64; 5] = [5 * 1024, 10 * 1024, 20 * 1024, 50 * 1024, 100 * 1024];
@@ -133,6 +132,14 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
                 )
                 .clicked();
             open = ui.button("Open").clicked();
+        });
+        row_separator(ui, pal);
+        let keep = st.config.save_backups.keep_rule();
+        row(ui, pal, "How long to keep backups", &[(keep.says(), pal.dim)], |ui| {
+            if let Some(k) = pick_combo(ui, "ls_saves_keep", keep, &Keep::CHOICES, Keep::label) {
+                st.config.save_backups.set_keep_rule(k);
+                ch = true;
+            }
         });
         row_separator(ui, pal);
         let total = st.config.save_backups.total_limit_mb;
@@ -328,13 +335,6 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     let c = &mut st.config.save_backups;
     ui.add_space(8.0);
     egui::Grid::new("ls_saves_limits").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-        ui.label("Keep the last");
-        let keep = (c.keep > 0).then_some(u64::from(c.keep));
-        if let Some(v) = limit_combo(ui, "ls_saves_keep", keep, &KEEP_CHOICES, keep_label) {
-            c.keep = v.and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
-            ch = true;
-        }
-        ui.end_row();
         ui.label("Limit per game");
         if let Some(v) = limit_combo(ui, "ls_saves_game", c.game_limit_mb, &GAME_LIMITS_MB, mb_label) {
             c.game_limit_mb = v;
@@ -384,6 +384,27 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     ch
 }
 
+/// A drop-down of `choices` (one set by hand that isn't among them is listed first). Returns the
+/// new one when it was picked.
+fn pick_combo<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    id: &str,
+    cur: T,
+    choices: &[T],
+    label: impl Fn(T) -> String,
+) -> Option<T> {
+    let mut picked = None;
+    egui::ComboBox::from_id_salt(id).width(230.0).height(320.0).selected_text(label(cur)).show_ui(ui, |ui| {
+        let other = (!choices.contains(&cur)).then_some(cur);
+        for v in other.into_iter().chain(choices.iter().copied()) {
+            if ui.selectable_label(v == cur, label(v)).clicked() && v != cur {
+                picked = Some(v);
+            }
+        }
+    });
+    picked
+}
+
 /// A drop-down of `choices` plus "No limit" (0 in `choices`, or None). Returns the new value
 /// when one was picked. A value set by hand that isn't a choice is listed too.
 fn limit_combo(
@@ -408,10 +429,6 @@ fn limit_combo(
         }
     });
     picked
-}
-
-fn keep_label(n: u64) -> String {
-    format!("{n} backups per game")
 }
 
 /// "512 MB", "2 GB".

@@ -25,6 +25,7 @@ pub mod lutris;
 pub mod manifest;
 pub mod report;
 pub mod restore;
+pub mod rules;
 pub mod store;
 pub mod walk;
 pub mod worker;
@@ -171,8 +172,12 @@ pub struct SavesConfig {
     pub cloud_sources: Vec<String>,
     /// The backup folder (None: [`default_folder`]).
     pub folder: Option<PathBuf>,
-    /// Backups kept per game (0 = no limit).
+    /// Backups kept per game (0 = no limit). With `keep_for`, 0: an older Lodestar, which knows
+    /// only this, then removes none.
     pub keep: u32,
+    /// How long backups are kept when it isn't a number of them ([`rules::Keep::code`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keep_for: String,
     /// MB per game (None = no limit).
     pub game_limit_mb: Option<u64>,
     /// MB in total (None = no limit).
@@ -196,6 +201,7 @@ impl Default for SavesConfig {
             cloud_sources: vec![],
             folder: None,
             keep: 5,
+            keep_for: String::new(),
             game_limit_mb: Some(2048),
             total_limit_mb: Some(20 * 1024),
             own: Default::default(),
@@ -218,6 +224,18 @@ impl SavesConfig {
             let order = |k: &String| CloudSource::ALL.iter().position(|s| s.key() == k);
             self.cloud_sources.sort_by_key(order);
         }
+    }
+
+    /// How long each game's backups are kept.
+    pub fn keep_rule(&self) -> rules::Keep {
+        rules::Keep::parse(&self.keep_for).unwrap_or(rules::Keep::Last(self.keep))
+    }
+
+    pub fn set_keep_rule(&mut self, k: rules::Keep) {
+        (self.keep, self.keep_for) = match k {
+            rules::Keep::Last(n) => (n, String::new()),
+            k => (0, k.code()),
+        };
     }
 
     pub fn is_default(&self) -> bool {
@@ -297,8 +315,25 @@ mod tests {
         assert_eq!((c.keep, c.game_limit_mb, c.total_limit_mb), (5, Some(2048), Some(20480)));
         let read: SavesConfig = toml::from_str("enabled = true").unwrap();
         assert!(read.enabled && read.after_play && read.keep == 5);
-        // Nothing written for no cloud source.
+        assert_eq!(c.keep_rule(), rules::Keep::Last(5));
+        // Nothing written for no cloud source, nor for the usual way to keep backups.
+        assert!(!toml::to_string(&c).unwrap().contains("keep_for"));
         assert!(!toml::to_string(&c).unwrap().contains("cloud"));
+    }
+
+    /// Keeping by age is written so that an older Lodestar, which reads only `keep`, removes no
+    /// backup by number; a way to keep them this one doesn't know keeps them all too.
+    #[test]
+    fn how_long_backups_are_kept_is_safe_in_other_versions() {
+        let mut c = SavesConfig::default();
+        c.set_keep_rule(rules::Keep::Thinned);
+        assert_eq!((c.keep, c.keep_for.as_str(), c.keep_rule()), (0, "thinned", rules::Keep::Thinned));
+        let mut read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+        assert_eq!(read, c);
+        read.keep_for = "by-moon-phase".into();
+        assert_eq!(read.keep_rule(), rules::Keep::Last(0));
+        read.set_keep_rule(rules::Keep::Last(10));
+        assert_eq!((read.keep, read.keep_for.as_str()), (10, ""));
     }
 
     /// The cloud sources chosen are kept by their names, in their order; a name Lodestar doesn't

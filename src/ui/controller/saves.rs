@@ -4,6 +4,7 @@
 //! category". Nothing shows while save backups are off, except the switch in Settings.
 
 use super::*;
+use crate::saves::rules::Keep;
 use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
 use std::path::PathBuf;
 
@@ -207,6 +208,8 @@ impl ControllerUi {
             )
             .with_help("A floppy disk with a tick on the game page."),
         );
+        let keep = c.keep_rule();
+        v.push(Item::value("How long to keep backups", keep.label(), Act::SavesKeepMenu).with_help(keep.says()));
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
@@ -223,7 +226,7 @@ impl ControllerUi {
             text.push(' ');
         }
         text.push_str(
-            "The backup folder, the limits and a game's own save folders are in desktop mode: Settings → Save \
+            "The backup folder, the space for backups and a game's own save folders are in desktop mode: Settings → Save \
              backups.",
         );
         v.push(Item::info("Backups", text));
@@ -242,6 +245,31 @@ impl ControllerUi {
             }
         }
         Self::cloud_source_items(st, v);
+    }
+
+    /// "How long to keep backups": the choices, the one in use selected.
+    pub(super) fn open_saves_keep(&mut self, st: &AppState, now: f64) {
+        let cur = st.config.save_backups.keep_rule();
+        let other = (!Keep::CHOICES.contains(&cur)).then_some(cur);
+        let items = other
+            .into_iter()
+            .chain(Keep::CHOICES)
+            .map(|k| {
+                let in_use = if k == cur { "In use" } else { "" };
+                Item::value(k.label(), in_use, Act::SavesKeep(k)).with_help(k.says())
+            })
+            .collect();
+        let mut m = Menu::new(MenuKind::SavesKeep, "How long to keep backups", items, now).wide();
+        m.select_act(&Act::SavesKeep(cur));
+        self.menus.push(m);
+    }
+
+    /// One picked: kept, and back to Settings.
+    pub(super) fn pick_saves_keep(&mut self, st: &mut AppState, k: Keep) {
+        st.config.save_backups.set_keep_rule(k);
+        st.save_config();
+        self.menus.retain(|m| m.kind != MenuKind::SavesKeep);
+        self.refresh_settings(st);
     }
 
     /// "Also back up games whose saves are kept in the cloud": a switch per source.
