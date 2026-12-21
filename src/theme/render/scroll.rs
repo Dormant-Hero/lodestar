@@ -64,12 +64,16 @@ fn moved(r: engine::Rect, by: Vec2) -> engine::Rect {
 
 impl Hits<'_> {
     /// Scroll the innermost scroll box of `pieces` (placed as `placed` says, the part's corner
-    /// at `at`) that the pointer is on by the wheel, taking what it uses of the wheel. Says
-    /// whether one moved. A popup over the part keeps the wheel from it.
+    /// at `at`) that the pointer is on and whose content reaches past it by the wheel, taking
+    /// what it uses of the wheel. Says whether one moved. A popup over the part keeps the wheel from it.
     pub(super) fn scroll(&mut self, pieces: &[Piece], placed: &[Placed], at: Vec2, game: Option<i64>) -> bool {
         let mut under = None;
         for (p, placed) in pieces.iter().zip(placed) {
             let What::Box { room: Some(room), .. } = p.what else { continue };
+            // Content that fits (to half a point) leaves the wheel to the box around it.
+            if room.iter().all(|r| *r < 0.5) {
+                continue;
+            }
             let view = placed.clip.map_or(placed.rect, |c| c.intersect(&placed.rect));
             if self.pointer_on(in_frame(view, at), p.key) {
                 under = Some((p.key, room));

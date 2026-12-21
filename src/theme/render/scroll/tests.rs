@@ -151,3 +151,25 @@ fn the_wheel_scrolls_the_innermost_box_under_the_pointer() {
     assert_eq!(left_of(&out, 1), Some(-60.0));
     assert_eq!(filled(&out).iter().find(|(_, c)| c.g() == 1).unwrap().0.top().round(), -60.0, "the strip with it");
 }
+
+#[test]
+fn a_box_whose_content_fits_leaves_the_wheel_to_the_box_around_it() {
+    // A scroll box of one 50-point rect in a box 80 points tall, at the top of a scroll box of
+    // ten 50-point rects.
+    let rows: String = (1..11)
+        .map(|i| {
+            format!(
+                "[[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#0000{i:02x}\"\nheight = 50\n"
+            )
+        })
+        .collect();
+    let src = format!(
+        "[[desktop.views.page.elements]]\ntype = \"scroll\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"scroll\"\nheight = 80\n\
+         [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\ncolor = \"#000100\"\nheight = 50\n{rows}"
+    );
+    let mut h = Harness::new(&src);
+    assert_eq!(top_of(&h.draw(SIZE), 1), Some(80.0));
+    wheel(&mut h, pos2(50.0, 25.0), -60.0);
+    assert_eq!(top_of(&settle(&mut h), 1), Some(20.0));
+}

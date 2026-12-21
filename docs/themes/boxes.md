@@ -131,11 +131,12 @@ thick shows at a UI scale of 1 or more, and a line one point thick shows in a `v
 With less it draws nothing, though it keeps its place.
 
 A `scroll` lays its content out at its full length along its `direction` and always cuts it at its edge. The
-mouse wheel scrolls the innermost scroll box under the pointer, as far as its content reaches; one that scrolls
-sideways takes the wheel's turns that way too. Only the content moves: a bar beside the box (another dock edge,
-another grid row) stays where it is, and so do Lodestar's controls outside it, while slots inside move with the
-content and are cut at the box's edge. Each game starts at the top. In a tile, list row or group header a
-scroll box shows its content from the start.
+mouse wheel scrolls the innermost scroll box under the pointer, as far as its content reaches; one whose
+content fits leaves the wheel to the box around it, and one that scrolls sideways takes the wheel's turns that
+way too. Only the content moves: a bar beside the box (another dock edge, another grid row) stays where it is,
+and so do Lodestar's controls outside it, while slots inside move with the content and are cut at the box's
+edge. Each game starts at the top. In a tile, list row or group header a scroll box shows its content from the
+start.
 
 ## Slots
 
