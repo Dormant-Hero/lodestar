@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(st.config.app_icon, "");
         assert_eq!(st.app_icon_choice().id, icon::DEFAULT);
         let ids: Vec<_> = st.app_icon_choices().into_iter().map(|c| c.id).collect();
-        assert_eq!(ids, ["classic", "star-chart", "star-chart-bold"], "no own image yet");
+        assert_eq!(ids, ["classic", "star-chart", "star-chart-bold", "aurora"], "no own image yet");
     }
 
     /// Choosing an icon keeps it; choosing the default again leaves config.toml without it.

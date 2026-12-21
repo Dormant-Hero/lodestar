@@ -53,6 +53,15 @@ pub const BUILTINS: &[Builtin] = &[
             (32, include_bytes!("../assets/app-icons/star-chart-bold-32.svg")),
         ],
     },
+    Builtin {
+        id: "aurora",
+        name: "Aurora",
+        full: include_bytes!("../assets/app-icons/aurora.svg"),
+        small: &[
+            (16, include_bytes!("../assets/app-icons/aurora-16.svg")),
+            (32, include_bytes!("../assets/app-icons/aurora-32.svg")),
+        ],
+    },
 ];
 
 /// The built-in icon `id` names.

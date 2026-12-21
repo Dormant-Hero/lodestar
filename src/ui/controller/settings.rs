@@ -1309,11 +1309,11 @@ text = "{system.battery}"
         assert!(help.contains("desktop mode"), "{help}");
         let mut ui = ControllerUi::new();
         let mut seen = vec![];
-        for _ in 0..3 {
+        for _ in crate::icon::BUILTINS {
             ui.apply_setting(&mut st, Setting::AppIcon);
             seen.push(row(&st).0);
         }
-        assert_eq!(seen, ["Star chart", "Star chart bold", "Classic"]);
+        assert_eq!(seen, ["Star chart", "Star chart bold", "Aurora", "Classic"]);
         assert_eq!(st.config.app_icon, "", "the default again");
         let src = dir.path().join("mine.png");
         image::RgbaImage::from_pixel(64, 64, image::Rgba([9, 9, 200, 255])).save(&src).unwrap();

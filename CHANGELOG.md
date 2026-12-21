@@ -28,9 +28,9 @@
 
 ### App icon
 - **Choose Lodestar's icon**: Settings → Appearance → App icon shows the icons to choose from as pictures. Besides
-  the classic icon (still the default) there are two new ones, **Star chart** and **Star chart bold**: a
-  controller on a starry blue sky, each drawn again by hand for small sizes so they stay sharp in the taskbar
-  and the tray.
+  the classic icon (still the default) there are three new ones: **Star chart** and **Star chart bold**, a
+  controller on a starry blue sky, and **Aurora**, the same controller under northern lights. Each is drawn again
+  for small sizes so it stays sharp in the taskbar and the tray.
 - **Or use a picture of your own**: pick a PNG or SVG image and Lodestar keeps a square copy of it.
 - The tray icon changes at once. If Lodestar was installed with install.sh, its icon in your app menu changes
   too. On Wayland the window and the taskbar show the app menu's icon, some desktops only once Lodestar starts
