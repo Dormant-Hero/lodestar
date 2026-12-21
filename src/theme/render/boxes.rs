@@ -307,6 +307,7 @@ impl Renderer {
                 hits.ctx().request_repaint();
             }
         }
+        hits.outline_focused(f.painter.clip_rect());
         f.out.action_rects.append(&mut hits.rects);
         f.out.acted.append(&mut hits.acted);
         // Most recently used last.

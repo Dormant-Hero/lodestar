@@ -144,6 +144,37 @@ fn set_and_toggle_change_the_parts_variables_themselves() {
     assert_eq!(texts_drawn(&h.draw(SIZE)), ["2|"]);
 }
 
+fn key(h: &mut Harness, key: egui::Key) -> egui::FullOutput {
+    let modifiers = egui::Modifiers::NONE;
+    h.events.push(egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers });
+    h.draw(SIZE)
+}
+
+#[test]
+fn tab_outlines_each_clickable_element_in_turn_and_enter_clicks_it() {
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\nhalign = \"left\"\nvalign = \"top\"\n{}{}{}",
+        child("first", "width = 50\nheight = 20\naction = \"play\""),
+        child("tip", "width = 50\nheight = 20\ntooltip = \"Only a tip\""),
+        child("last", "width = 50\nheight = 20\naction = \"menu\""),
+    );
+    let mut h = Harness::new(&src);
+    let outlined = |out: &egui::FullOutput| -> Vec<Rect> {
+        let strokes = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.rect),
+            _ => None,
+        });
+        strokes.collect()
+    };
+    assert!(outlined(&h.draw(SIZE)).is_empty());
+    key(&mut h, egui::Key::Tab);
+    assert_eq!(outlined(&h.draw(SIZE)), [r(0.0, 0.0, 50.0, 20.0)]);
+    key(&mut h, egui::Key::Tab);
+    assert_eq!(outlined(&h.draw(SIZE)), [r(0.0, 40.0, 50.0, 20.0)], "a tip takes no focus");
+    key(&mut h, egui::Key::Enter);
+    assert_eq!(h.last_output.acted.iter().map(|a| a.acts.clone()).collect::<Vec<_>>(), [vec![Act::Menu]]);
+}
+
 #[test]
 fn an_action_the_desktop_cant_run_leaves_the_element_unclickable() {
     let src = format!("{PAGE}type = \"rect\"\naction = \"next_collection\"\n");

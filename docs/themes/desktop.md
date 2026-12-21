@@ -71,7 +71,8 @@ Boxes, scrolls and slots are not used on controller screens yet; there they load
 ## Actions
 
 `action` is what a click on the element does: one action, or a list run in order, `["select", "play"]`. The
-pointer turns into a hand over an element with an action.
+pointer turns into a hand over an element with an action. Tab moves the keyboard's focus from one to the next,
+Lodestar outlines the one that has it, and Enter or Space clicks it.
 
 | Action | Does |
 |---|---|

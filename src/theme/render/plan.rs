@@ -34,6 +34,9 @@ pub(super) struct Hits<'u> {
     /// While states place elements: where each piece is with none doing so, by its state key
     /// (part coordinates, and what it is cut to).
     pub free: Option<HashMap<usize, (engine::Rect, Option<engine::Rect>)>>,
+    /// The clickable element that has the keyboard's focus: where it shows and the layer it is
+    /// on.
+    focused: Option<(Rect, egui::LayerId)>,
     /// The pointer's states that place an element and hold this frame, by the element's state
     /// key: what the next layout of a part drawn once places it by.
     pub pointed: Vec<(usize, u16)>,
@@ -43,9 +46,11 @@ pub(super) struct Hits<'u> {
 struct Target<'p> {
     acts: Option<&'p [Act]>,
     each: Option<&'p EachItem>,
-    /// Its state key, and its rect cut to what shows.
+    /// Its state key, and the rect the pointer finds it in, cut to what shows.
     key: usize,
     rect: Rect,
+    /// Where it is drawn, cut to what shows.
+    drawn: Rect,
     /// It has a look for the pointer on it.
     looks: bool,
 }
@@ -63,6 +68,7 @@ impl<'u> Hits<'u> {
             rects: vec![],
             acted: vec![],
             free: None,
+            focused: None,
             pointed: vec![],
         }
     }
@@ -72,7 +78,7 @@ impl<'u> Hits<'u> {
     /// frame writes its actions for it with `b`; resting the pointer on it shows its tip. Says
     /// whether the pointer is on it and, for one with actions, whether it is held down.
     fn interact(&mut self, b: &Binder, t: Target, common: &Common) -> SelfState {
-        let Target { acts, each, key, rect, looks } = t;
+        let Target { acts, each, key, rect, drawn, looks } = t;
         let tip = match common.tooltip.as_deref() {
             Some(Tooltip::Text(t)) => Some(t.as_str()),
             _ => None,
@@ -105,6 +111,9 @@ impl<'u> Hits<'u> {
             return state;
         };
         self.rects.push(rect);
+        if response.has_focus() {
+            self.focused = Some((drawn, response.layer_id));
+        }
         if !response.clicked() {
             return state;
         }
@@ -142,6 +151,15 @@ impl<'u> Hits<'u> {
             && self.pointer_on(rect, key)
         {
             self.pointed.push((key, was));
+        }
+    }
+
+    /// Lodestar's focus outline around the element Tab reached, over everything the part drew:
+    /// themes have no focus look of their own yet.
+    pub(super) fn outline_focused(&self, clip: Rect) {
+        if let Some((rect, layer)) = self.focused {
+            let painter = self.ctx().layer_painter(layer).with_clip_rect(clip);
+            painter.rect_stroke(rect, 2.0, self.ui.visuals().selection.stroke, StrokeKind::Inside);
         }
     }
 
@@ -248,8 +266,8 @@ impl Renderer {
             painter.multiply_opacity(p.alpha);
             let key = item.map_or(p.key, |id| child_key(p.key, id as usize));
             let rect = in_frame(spot, at);
-            let hit_rect =
-                hits.free_rect(p.key, at, base.clip_rect()).unwrap_or_else(|| painter.clip_rect().intersect(rect));
+            let drawn = painter.clip_rect().intersect(rect);
+            let hit_rect = hits.free_rect(p.key, at, base.clip_rect()).unwrap_or(drawn);
             let each = p.each.as_deref();
             let b = match each {
                 Some(each) => f.base.with_each(each),
@@ -260,6 +278,7 @@ impl Renderer {
                 each,
                 key,
                 rect: hit_rect,
+                drawn,
                 looks: p.looks.as_ref().is_some_and(|l| l.states.pointer != 0),
             };
             match &mut p.what {
