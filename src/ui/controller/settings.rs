@@ -802,7 +802,6 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
-        Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
         Setting::SavesMark => cfg.save_backups.show_mark = !cfg.save_backups.show_mark,
         Setting::SavesCloud(s) => {
             let on = cfg.save_backups.cloud_backed().contains(&s);

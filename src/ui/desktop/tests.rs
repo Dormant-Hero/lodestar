@@ -2201,7 +2201,7 @@ fn the_save_backups_page_is_one_switch_until_on() {
     saves_on_offline(&mut st, dir.path().join("backups"));
     frame_with(&mut ui, &mut st, vec![]);
     let shown = frame_with(&mut ui, &mut st, vec![]);
-    assert!(drawn_at(&shown, "Back up saves after playing").is_some());
+    assert!(drawn_at(&shown, "When to back up").is_some());
     assert!(drawn_at(&shown, "Backup folder").is_some());
     assert!(drawn_at(&shown, "Back up all saves now").is_some());
     assert!(drawn_at(&shown, "Advanced").is_some());

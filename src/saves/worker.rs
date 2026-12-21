@@ -236,7 +236,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(repaint: impl Fn() + Send + 'static) -> Worker {
+    pub fn start(repaint: impl Fn() + Send + Sync + 'static) -> Worker {
         let (tx, jobs) = unbounded::<(Ctx, Job)>();
         let (out, rx) = unbounded();
         let running: Arc<Mutex<HashSet<GameId>>> = Default::default();
@@ -249,7 +249,17 @@ impl Worker {
                     let _ = out.send(d);
                     repaint();
                 };
-                do_job(&ctx, job, &mut list, &run, &send);
+                if matches!(job, Job::Backup { kind: Kind::Timed, .. }) {
+                    // On a thread of its own: one that was made to give way can't be hurried again.
+                    std::thread::scope(|s| {
+                        s.spawn(|| {
+                            give_way();
+                            do_job(&ctx, job, &mut list, &run, &send);
+                        });
+                    });
+                } else {
+                    do_job(&ctx, job, &mut list, &run, &send);
+                }
                 done += 1;
                 if jobs.is_empty() {
                     send(Done::Idle(done));
@@ -264,6 +274,18 @@ impl Worker {
 
     pub fn send(&self, ctx: Ctx, job: Job) {
         let _ = self.tx.send((ctx, job));
+    }
+}
+
+/// This thread works only while nothing else wants the processor or the drive.
+fn give_way() {
+    /// `ioprio_set`: this thread; the idle class.
+    const WHO_PROCESS: libc::c_int = 1;
+    const IDLE: libc::c_int = 3 << 13;
+    // SAFETY: both calls take plain numbers and change only the calling thread.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+        libc::syscall(libc::SYS_ioprio_set, WHO_PROCESS, 0, IDLE);
     }
 }
 
@@ -411,8 +433,13 @@ fn do_job(
             let total = games.len();
             let mut results = vec![];
             let mut made = vec![];
+            let quiet = kind == Kind::Timed;
             for (i, g) in games.iter().enumerate() {
-                if total > 1 {
+                // A game started: the rest another time.
+                if quiet && !running.lock().is_empty() {
+                    break;
+                }
+                if total > 1 && !quiet {
                     send(Done::Progress { done: i, total, name: g.game.name.clone() });
                 }
                 let m = the_list(ctx, list);
@@ -514,6 +541,10 @@ fn do_job(
 /// A job that couldn't take the lock: said so, nothing done.
 fn refuse(job: Job, send: &dyn Fn(Done)) {
     match job {
+        // Tried again later; the player asked for nothing.
+        Job::Backup { kind: Kind::Timed, .. } => {
+            send(Done::BackedUp { kind: Kind::Timed, results: vec![], tidy: Tidy::default() });
+        }
         Job::Backup { games, kind, .. } => {
             let results = games.iter().map(|g| (g.id, g.game.name.clone(), Outcome::Failed(LOCKED.into()))).collect();
             send(Done::BackedUp { kind, results, tidy: Tidy::default() });
@@ -751,6 +782,13 @@ fn back_up_into(
     };
     let dir = store::game_dir(folder, &g.game);
     let newest = listed.into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    // On schedule: the files' sizes and times say whether anything changed.
+    if kind == Kind::Timed
+        && let Some(n) = &newest
+        && !changed_since(&l.found, &n.path)
+    {
+        return Outcome::Same;
+    }
     // Nothing changed since the newest: found by hashing the files, before writing anything.
     if let Some(n) = &newest
         && archive::read_index(&n.path).is_ok_and(|old| plan.same_as(&old))

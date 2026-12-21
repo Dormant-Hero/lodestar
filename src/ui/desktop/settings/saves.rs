@@ -1,11 +1,10 @@
-//! Settings → Save backups: the switch (off until the player turns it on), backing up after
-//! playing, the backup folder, how long backups are kept, how much space they may use, what they use and "Back up all games
+//! Settings → Save backups: the switch (off until the player turns it on), when to back up, the backup folder, how long backups are kept, how much space they may use, what they use and "Back up all games
 //! now"; every game's backups (the newest ten, then "Show all"), each with what it holds and
 //! Restore…; games with cloud saves, the limit per game, the save-location list and its
 //! credit under Advanced.
 
 use super::*;
-use crate::saves::rules::Keep;
+use crate::saves::rules::{Keep, When};
 use crate::saves::{short_path, size_label};
 use crate::ui::desktop::add::{Pick, PickKind};
 use crate::ui::desktop::emulation_ui::{card, empty_row, plural, row, row_separator, tone};
@@ -53,13 +52,13 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         );
         if c.enabled {
             row_separator(ui, pal);
-            ch |= switch_row(
-                ui,
-                "Back up saves after playing",
-                "A game's saves are backed up when it closes.",
-                &mut c.after_play,
-                pal,
-            );
+            let when = c.when();
+            row(ui, pal, "When to back up", &[(when.says(), pal.dim)], |ui| {
+                if let Some(w) = pick_combo(ui, "ls_saves_when", when, &When::CHOICES, When::label) {
+                    c.set_when(w);
+                    ch = true;
+                }
+            });
             row_separator(ui, pal);
             ch |= switch_row(
                 ui,

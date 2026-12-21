@@ -187,6 +187,9 @@ pub enum Act {
     OptiOff(GameId),
     /// The answer to "OptiScaler changed" before a launch.
     OptiAnswer(crate::optiscaler_app::Answer),
+    /// Settings: "When to back up", and one picked.
+    SavesWhenMenu,
+    SavesWhen(crate::saves::rules::When),
     /// Settings: "How long to keep backups", and one picked.
     SavesKeepMenu,
     SavesKeep(crate::saves::rules::Keep),
@@ -277,9 +280,8 @@ pub enum Setting {
     BlackoutScreen(u8),
     /// Show each screen's number on it.
     IdentifyScreens,
-    /// Settings → General: save backups on / off, and backing up after playing.
+    /// Settings → General: save backups on / off.
     SaveBackups,
-    SavesAfterPlay,
     /// Mark the games that are backed up.
     SavesMark,
     /// Back up this cloud source's games with the others too, or not.
@@ -370,7 +372,8 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
-    /// Settings: "How long to keep backups".
+    /// Settings: "When to back up", "How long to keep backups".
+    SavesWhen,
     SavesKeep,
     /// Menu → Library → Save backups (backups.rs), a game on it, a backup's contents.
     BackupsPage,

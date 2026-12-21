@@ -44,6 +44,8 @@ const MAX_INDEX_BYTES: u64 = 64 * 1024 * 1024;
 pub enum Kind {
     /// When the game closed.
     AfterPlay,
+    /// Its day or week was up (`rules::When`).
+    Timed,
     /// Back up saves now (a game, a category or everything).
     #[default]
     Manual,
@@ -58,6 +60,7 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Kind::AfterPlay => "After playing",
+            Kind::Timed => "On schedule",
             Kind::Manual => "Backed up by you",
             Kind::BeforeRestore => "Before a restore",
             Kind::Other => "Backup",

@@ -4,7 +4,7 @@
 //! category". Nothing shows while save backups are off, except the switch in Settings.
 
 use super::*;
-use crate::saves::rules::Keep;
+use crate::saves::rules::{Keep, When};
 use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
 use std::path::PathBuf;
 
@@ -192,14 +192,8 @@ impl ControllerUi {
         if !c.enabled {
             return;
         }
-        v.push(
-            Item::value(
-                "Back up saves after playing",
-                settings::on(c.after_play),
-                Act::Setting(menu::Setting::SavesAfterPlay),
-            )
-            .with_help("A game's saves are backed up when it closes."),
-        );
+        let when = c.when();
+        v.push(Item::value("When to back up", when.label(), Act::SavesWhenMenu).with_help(when.says()));
         v.push(
             Item::value(
                 "Mark games that are backed up",
@@ -247,28 +241,34 @@ impl ControllerUi {
         Self::cloud_source_items(st, v);
     }
 
-    /// "How long to keep backups": the choices, the one in use selected.
+    /// "When to back up": the choices, the one in use selected.
+    pub(super) fn open_saves_when(&mut self, st: &AppState, now: f64) {
+        let cur = st.config.save_backups.when();
+        let row = |w: When| (w.label(), Act::SavesWhen(w), w.says());
+        self.menus.push(choice_menu(MenuKind::SavesWhen, "When to back up", cur, &When::CHOICES, row, now));
+    }
+
+    /// "How long to keep backups", likewise.
     pub(super) fn open_saves_keep(&mut self, st: &AppState, now: f64) {
         let cur = st.config.save_backups.keep_rule();
-        let other = (!Keep::CHOICES.contains(&cur)).then_some(cur);
-        let items = other
-            .into_iter()
-            .chain(Keep::CHOICES)
-            .map(|k| {
-                let in_use = if k == cur { "In use" } else { "" };
-                Item::value(k.label(), in_use, Act::SavesKeep(k)).with_help(k.says())
-            })
-            .collect();
-        let mut m = Menu::new(MenuKind::SavesKeep, "How long to keep backups", items, now).wide();
-        m.select_act(&Act::SavesKeep(cur));
-        self.menus.push(m);
+        let row = |k: Keep| (k.label(), Act::SavesKeep(k), k.says());
+        self.menus.push(choice_menu(MenuKind::SavesKeep, "How long to keep backups", cur, &Keep::CHOICES, row, now));
     }
 
     /// One picked: kept, and back to Settings.
+    pub(super) fn pick_saves_when(&mut self, st: &mut AppState, w: When) {
+        st.config.save_backups.set_when(w);
+        self.saves_choice_made(st);
+    }
+
     pub(super) fn pick_saves_keep(&mut self, st: &mut AppState, k: Keep) {
         st.config.save_backups.set_keep_rule(k);
+        self.saves_choice_made(st);
+    }
+
+    fn saves_choice_made(&mut self, st: &mut AppState) {
         st.save_config();
-        self.menus.retain(|m| m.kind != MenuKind::SavesKeep);
+        self.menus.retain(|m| !matches!(m.kind, MenuKind::SavesWhen | MenuKind::SavesKeep));
         self.refresh_settings(st);
     }
 
@@ -355,7 +355,7 @@ impl ControllerUi {
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
             &s.notice,
-            (st.config.save_backups.enabled, st.config.save_backups.after_play, &st.config.save_backups.cloud_sources),
+            (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),
             crate::ui::launching::running(st),
@@ -375,4 +375,28 @@ impl ControllerUi {
         }
         self.refresh_quick(st);
     }
+}
+
+/// A menu of `choices` with the one in use (first, when it isn't among them) selected. `row`: a
+/// choice's label, act and help.
+fn choice_menu<T: Copy + PartialEq>(
+    kind: MenuKind,
+    title: &str,
+    cur: T,
+    choices: &[T],
+    row: impl Fn(T) -> (String, Act, String),
+    now: f64,
+) -> Menu {
+    let other = (!choices.contains(&cur)).then_some(cur);
+    let items = other
+        .into_iter()
+        .chain(choices.iter().copied())
+        .map(|c| {
+            let (label, act, help) = row(c);
+            Item::value(label, if c == cur { "In use" } else { "" }, act).with_help(help)
+        })
+        .collect();
+    let mut m = Menu::new(kind, title, items, now).wide();
+    m.select_act(&row(cur).1);
+    m
 }

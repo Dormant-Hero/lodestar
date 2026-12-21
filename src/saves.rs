@@ -161,8 +161,12 @@ pub const RESTORE_NOTE: &str = "Your current saves are backed up first: restorin
 pub struct SavesConfig {
     /// Save backups are on (off for everyone until switched on).
     pub enabled: bool,
-    /// Back up a game's saves when it closes.
+    /// Back up a game's saves when it closes. On with `when` too: an older Lodestar, which
+    /// knows only this, then backs up after playing.
     pub after_play: bool,
+    /// When saves are backed up, when it isn't each time a game closes ([`rules::When::code`]).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub when: String,
     /// Mark the games whose saves are backed up (a floppy disk with a tick in the list, on the
     /// game page).
     pub show_mark: bool,
@@ -197,6 +201,7 @@ impl Default for SavesConfig {
         SavesConfig {
             enabled: false,
             after_play: true,
+            when: String::new(),
             show_mark: true,
             cloud_sources: vec![],
             folder: None,
@@ -224,6 +229,22 @@ impl SavesConfig {
             let order = |k: &String| CloudSource::ALL.iter().position(|s| s.key() == k);
             self.cloud_sources.sort_by_key(order);
         }
+    }
+
+    /// When games' saves are backed up on their own.
+    pub fn when(&self) -> rules::When {
+        if self.after_play { rules::When::parse(&self.when).unwrap_or_default() } else { rules::When::ByHand }
+    }
+
+    pub fn set_when(&mut self, w: rules::When) {
+        self.after_play = w != rules::When::ByHand;
+        let usual = matches!(w, rules::When::AfterPlay | rules::When::ByHand);
+        self.when = if usual { String::new() } else { w.code() };
+    }
+
+    /// Some games are backed up once a day or a week.
+    pub fn timed(&self) -> bool {
+        self.when().every().is_some()
     }
 
     /// How long each game's backups are kept.
@@ -316,9 +337,32 @@ mod tests {
         let read: SavesConfig = toml::from_str("enabled = true").unwrap();
         assert!(read.enabled && read.after_play && read.keep == 5);
         assert_eq!(c.keep_rule(), rules::Keep::Last(5));
-        // Nothing written for no cloud source, nor for the usual way to keep backups.
-        assert!(!toml::to_string(&c).unwrap().contains("keep_for"));
+        assert_eq!(c.when(), rules::When::AfterPlay);
+        // Nothing written for no cloud source, nor for the usual time and way to keep backups.
+        let text = toml::to_string(&c).unwrap();
+        assert!(!text.contains("keep_for") && !text.contains("when"), "{text}");
         assert!(!toml::to_string(&c).unwrap().contains("cloud"));
+    }
+
+    /// Any other time than after playing is written so that an older Lodestar, which reads only
+    /// `after_play`, still backs up; one this Lodestar doesn't know is after playing here too.
+    #[test]
+    fn when_saves_are_backed_up_is_safe_in_other_versions() {
+        use rules::When;
+        let mut c = SavesConfig::default();
+        for w in When::CHOICES {
+            c.set_when(w);
+            assert_eq!(c.after_play, w != When::ByHand);
+            let read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
+            assert_eq!((read.when(), &read), (w, &c));
+        }
+        c.set_when(When::Daily);
+        assert!(c.timed());
+        // Turned off there: off here too.
+        c.after_play = false;
+        assert_eq!(c.when(), When::ByHand);
+        c = toml::from_str("after_play = true\nwhen = \"before-play\"").unwrap();
+        assert_eq!(c.when(), When::AfterPlay);
     }
 
     /// Keeping by age is written so that an older Lodestar, which reads only `keep`, removes no

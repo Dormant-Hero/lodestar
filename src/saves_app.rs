@@ -10,6 +10,8 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
+mod schedule;
+
 #[derive(Default)]
 pub struct SavesState {
     worker: Option<Worker>,
@@ -38,6 +40,8 @@ pub struct SavesState {
     pub restored: Option<(GameId, Result<String, String>)>,
     /// "Over your total limit" was said this session (it is said once).
     told_over: bool,
+    /// Backups once a day or week, or every few plays (schedule.rs).
+    timer: schedule::Timer,
     started: bool,
     /// The games a backup of many games leaves out, with why: from the last "Back up all", or
     /// asked when the Save backups page opens (None while it looks).
@@ -543,14 +547,6 @@ impl AppState {
         self.back_up_saves(&ids);
     }
 
-    /// A game closed (`game_exited`): its saves are backed up when the player asked for that.
-    pub(crate) fn saves_after_play(&mut self, id: GameId) {
-        let c = &self.config.save_backups;
-        if c.enabled && c.after_play {
-            self.back_up_as(&[id], Kind::AfterPlay, false);
-        }
-    }
-
     /// A restore waits: this game, or any game started from Lodestar, runs.
     pub fn restore_waits(&self, id: GameId) -> bool {
         crate::ui::launching::is_active(self, id) || !self.launcher.active_games().is_empty()
@@ -871,6 +867,7 @@ impl AppState {
         if !self.saves.started {
             self.saves_start();
         }
+        self.saves_timer();
         let Some(w) = &self.saves.worker else { return };
         {
             let active = self.launcher.active_games();
@@ -979,6 +976,14 @@ impl AppState {
                 self.saves_tidied(tidy);
                 self.count_saves();
             }
+            Done::BackedUp { kind: Kind::Timed, results, tidy } => {
+                self.timed_done(&results);
+                let changed = !tidy.removed.is_empty() || results.iter().any(|r| matches!(r.2, Outcome::Made(_)));
+                self.saves_tidied(tidy);
+                if changed {
+                    self.count_saves();
+                }
+            }
             Done::BackedUp { kind, results, tidy } => {
                 let one = results.len() == 1;
                 let mut made = 0;
@@ -1018,6 +1023,9 @@ impl AppState {
                         }),
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
                         _ => {}
+                    }
+                    if matches!(r, Outcome::Made(_) | Outcome::Same) {
+                        self.plays_backed_up(*id);
                     }
                     self.look_again(*id);
                 }
@@ -1217,7 +1225,7 @@ mod tests {
     use crate::model::ScannedGame;
     use std::time::{Duration, Instant};
 
-    fn game(st: &mut AppState) -> GameId {
+    pub(super) fn game(st: &mut AppState) -> GameId {
         let g = ScannedGame::new(Source::Desktop, "madeup.desktop", "Made-up Quest");
         let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
         db.merge_scan(&[g], &[Source::Desktop]).unwrap();
@@ -1225,7 +1233,7 @@ mod tests {
         st.library.games.iter().find(|g| g.name == "Made-up Quest").unwrap().id
     }
 
-    fn settle(st: &mut AppState) {
+    pub(super) fn settle(st: &mut AppState) {
         let until = Instant::now() + Duration::from_secs(20);
         while Instant::now() < until {
             st.poll_saves();

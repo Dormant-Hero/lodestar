@@ -1842,12 +1842,12 @@ fn save_backups_show_nothing_until_switched_on() {
     assert!(!ui.library_items(&st).iter().any(|i| i.act == Some(Act::BackUpCategorySaves)));
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
     assert!(general.iter().any(|l| l == "Back up game saves"));
-    assert!(!general.iter().any(|l| l == "Back up saves after playing" || l == "Back up all saves now"), "{general:?}");
+    assert!(!general.iter().any(|l| l == "When to back up" || l == "Back up all saves now"), "{general:?}");
     // Switched on (the switch's own step; `saves_switched` would also check the list online).
     settings::apply(&mut st.config, menu::Setting::SaveBackups);
     assert!(st.config.save_backups.enabled);
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
-    for l in ["Back up game saves", "Back up saves after playing", "Back up all saves now"] {
+    for l in ["Back up game saves", "When to back up", "How long to keep backups", "Back up all saves now"] {
         assert!(general.iter().any(|g| g == l), "{l}: {general:?}");
     }
     let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Saves").expect("the line");
@@ -1867,10 +1867,23 @@ fn save_backups_show_nothing_until_switched_on() {
     assert_eq!(menu[0].value.as_deref(), Some("Emulator saves aren't backed up yet."));
     let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
     assert_eq!(cat.label, "Back up saves");
-    // After playing is a switch, saved.
+    // When to back up and how long to keep are menus, the one in use selected; a pick is saved
+    // and goes back to Settings, which shows it.
+    use crate::saves::rules::{Keep, When};
     ui.open_settings(&st, 0.0);
-    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);
-    assert!(!crate::config::Config::load(&st.paths).save_backups.after_play);
+    ui.menu_act(&mut st, Act::SavesWhenMenu, 0.0);
+    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesWhen(When::AfterPlay)));
+    ui.menu_act(&mut st, Act::SavesWhen(When::ByHand), 0.0);
+    ui.menu_act(&mut st, Act::SavesKeepMenu, 0.0);
+    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesKeep(Keep::Last(5))));
+    ui.menu_act(&mut st, Act::SavesKeep(Keep::Thinned), 0.0);
+    let kept = crate::config::Config::load(&st.paths).save_backups;
+    assert_eq!((kept.when(), kept.keep_rule()), (When::ByHand, Keep::Thinned));
+    let settings = ui.menus.last().unwrap();
+    assert_eq!(settings.kind, MenuKind::Settings);
+    let shows = |l: &str| settings.items.iter().find(|i| i.label == l).unwrap().value.clone().unwrap();
+    assert_eq!(shows("When to back up"), "Only when I press Back up");
+    assert_eq!(shows("How long to keep backups"), "Fewer as they get older");
     // So is each cloud source the library has games of, under its heading (off at first), with
     // its count; until counted it says so.
     let heading = |ui: &ControllerUi| {

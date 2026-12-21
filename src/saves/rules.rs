@@ -1,5 +1,96 @@
-//! How long backups are kept (Settings → Save backups). Kept in config.toml as short codes, so a
-//! choice a later Lodestar adds is passed by here, not an error.
+//! When saves are backed up on their own, and how long backups are kept (Settings → Save
+//! backups). Kept in config.toml as short codes, so a choice a later Lodestar adds (before
+//! playing, say) is passed by here, not an error.
+
+/// When games' saves are backed up without being asked.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum When {
+    /// Each time a game closes.
+    #[default]
+    AfterPlay,
+    /// When a game closes, once it was played so many times since its last backup.
+    EveryPlays(u32),
+    /// Once a day / a week while Lodestar is open, the games whose saves changed.
+    Daily,
+    Weekly,
+    /// Never: only when the player presses Back up.
+    ByHand,
+}
+
+impl When {
+    /// What the lists offer.
+    pub const CHOICES: [When; 7] = [
+        When::AfterPlay,
+        When::EveryPlays(3),
+        When::EveryPlays(5),
+        When::EveryPlays(10),
+        When::Daily,
+        When::Weekly,
+        When::ByHand,
+    ];
+
+    /// As config.toml has it.
+    pub fn code(self) -> String {
+        match self {
+            When::AfterPlay => "play".into(),
+            When::EveryPlays(n) => format!("plays:{n}"),
+            When::Daily => "day".into(),
+            When::Weekly => "week".into(),
+            When::ByHand => "hand".into(),
+        }
+    }
+
+    /// None: not one this Lodestar knows.
+    pub fn parse(s: &str) -> Option<When> {
+        match s {
+            "play" => Some(When::AfterPlay),
+            "day" => Some(When::Daily),
+            "week" => Some(When::Weekly),
+            "hand" => Some(When::ByHand),
+            _ => s.strip_prefix("plays:")?.parse().ok().filter(|n| *n > 1).map(When::EveryPlays),
+        }
+    }
+
+    pub fn label(self) -> String {
+        match self {
+            When::AfterPlay => "After every play".into(),
+            When::EveryPlays(n) => format!("After every {n} plays"),
+            When::Daily => "Every day".into(),
+            When::Weekly => "Every week".into(),
+            When::ByHand => "Only when I press Back up".into(),
+        }
+    }
+
+    /// What happens, in plain words.
+    pub fn says(self) -> String {
+        let timed = |a: &str| {
+            format!(
+                "Once a {a}, while Lodestar is open and no game runs, the games whose saves changed are backed up \
+                 quietly."
+            )
+        };
+        match self {
+            When::AfterPlay => "A game's saves are backed up when it closes.".into(),
+            When::EveryPlays(n) => {
+                format!(
+                    "A game's saves are backed up when it closes, once you've played it {n} times since the last backup."
+                )
+            }
+            When::Daily => timed("day"),
+            When::Weekly => timed("week"),
+            When::ByHand => "Nothing is backed up on its own.".into(),
+        }
+    }
+
+    /// Seconds between timed backups.
+    pub fn every(self) -> Option<i64> {
+        match self {
+            When::Daily => Some(DAY),
+            When::Weekly => Some(7 * DAY),
+            _ => None,
+        }
+    }
+}
 
 /// How long a game's backups are kept. Whatever it says, its newest backup and those made before
 /// a restore stay, and the space limits may take older ones sooner.
@@ -145,6 +236,12 @@ mod tests {
     fn choices_read_back_and_others_are_passed_by() {
         for k in Keep::CHOICES.into_iter().chain([Keep::Last(7), Keep::Days(45)]) {
             assert_eq!(Keep::parse(&k.code()), Some(k));
+        }
+        for w in When::CHOICES.into_iter().chain([When::EveryPlays(4)]) {
+            assert_eq!(When::parse(&w.code()), Some(w));
+        }
+        for bad in ["", "plays", "plays:", "plays:0", "plays:1", "plays:x", "before-play"] {
+            assert_eq!(When::parse(bad), None, "{bad:?}");
         }
         for bad in ["", "last", "last:0", "days:0", "days:-1", "last:x", "hours:3", "Thinned "] {
             assert_eq!(Keep::parse(bad), None, "{bad:?}");
