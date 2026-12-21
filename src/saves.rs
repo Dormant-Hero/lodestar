@@ -293,6 +293,8 @@ impl SavesConfig {
     pub fn set_game_keep(&mut self, key: &str, k: Option<rules::Keep>) {
         self.games.entry(key.to_string()).or_default().keep = k.map(rules::Keep::code).unwrap_or_default();
         self.games.retain(|_, g| *g != GameRules::default());
+        // How the rule for all games is written depends on whether a game has its own.
+        self.set_keep_rule(self.keep_rule());
     }
 
     /// How long each game's backups are kept.
@@ -300,9 +302,12 @@ impl SavesConfig {
         rules::Keep::parse(&self.keep_for).unwrap_or(rules::Keep::Last(self.keep))
     }
 
+    /// An older Lodestar knows only `keep`, for every game: it holds a number only while that is
+    /// all there is to know, else 0 (no limit), so that one removes nothing this one would keep.
     pub fn set_keep_rule(&mut self, k: rules::Keep) {
+        let own = self.games.values().any(|g| g.keep().is_some());
         (self.keep, self.keep_for) = match k {
-            rules::Keep::Last(n) => (n, String::new()),
+            rules::Keep::Last(n) if !own || n == 0 => (n, String::new()),
             k => (0, k.code()),
         };
     }
@@ -425,11 +430,17 @@ mod tests {
         assert!(c.timed(), "one game is enough");
         assert_eq!((c.game_when("steam-1"), c.game_when("steam-2")), (When::Weekly, When::AfterPlay));
         assert_eq!((c.game_rules("steam-1").keep(), c.game_rules("steam-2").keep()), (None, Some(Keep::Last(0))));
+        // An older Lodestar, which would hold steam-2 to the number for all games, has none.
+        assert_eq!((c.keep, c.keep_rule()), (0, Keep::Last(5)));
+        c.set_keep_rule(Keep::Last(10));
+        assert_eq!((c.keep, c.keep_rule()), (0, Keep::Last(10)));
+        c.set_keep_rule(Keep::Last(5));
         c.set_when(When::ByHand);
         assert_eq!((c.game_when("steam-1"), c.game_when("steam-2")), (When::Weekly, When::ByHand));
         c.set_game_when("steam-1", None);
         c.set_game_keep("steam-2", None);
         assert!(c.games.is_empty() && !toml::to_string(&c).unwrap().contains("games"));
+        assert_eq!((c.keep, c.keep_for.as_str()), (5, ""), "as it was");
     }
 
     /// Keeping by age is written so that an older Lodestar, which reads only `keep`, removes no
