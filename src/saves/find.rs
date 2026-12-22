@@ -195,6 +195,8 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
         return std::borrow::Cow::Borrowed(g);
     };
     let mut out = g.clone();
+    // A prefix set in Lodestar isn't the one whose games Lutris can count: taken as shared.
+    let elsewhere = out.launch_prefix.is_some() && out.launch_prefix != l.prefix;
     out.launch_prefix = out.launch_prefix.or(l.prefix);
     // Steam's own folder (a "Steam for Windows" game's .exe is Steam's) holds every game's and
     // Steam's own files: never the game's folder.
@@ -206,7 +208,7 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     }
     let folders: Vec<PathBuf> = folders.into_iter().filter(|d| !steamy(d)).collect();
     out.bases = folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
-    out.prefix_games = l.prefix_games.max(1);
+    out.prefix_games = if elsewhere { 2 } else { l.prefix_games.max(1) };
     if let Some((service, id)) = &l.service {
         (out.stores, out.syncs) = lutris_store(service);
         // A GOG game Lutris installed: its GOG id finds it in the list.
@@ -277,6 +279,30 @@ pub fn launcher_saves(source: crate::model::Source, install_dir: Option<&Path>) 
     }
 }
 
+/// The prefix the player set in the game's own launch options or command (`WINEPREFIX=… %command%`):
+/// Lodestar starts the game in it, whatever its launcher says. Not when only a launcher is started
+/// (Steam, Heroic, Lutris): the launcher starts the game, in the prefix of its own settings.
+fn options_prefix(g: &crate::model::Game) -> Option<PathBuf> {
+    let o = g.launch_override.as_ref()?;
+    let program = match (o.command.as_deref().filter(|c| !c.trim().is_empty()), &g.launch) {
+        // (Its first word that isn't a variable.)
+        (Some(c), _) => c.split_whitespace().find(|w| !w.contains('='))?,
+        (None, Some(crate::model::LaunchSpec::Command { program, .. })) => program,
+        _ => return None,
+    };
+    let name = Path::new(program).file_name()?.to_string_lossy().to_lowercase();
+    if ["lutris", "heroic", "flatpak", "xdg-open", "steam"].contains(&name.as_str()) {
+        return None;
+    }
+    let names = |s: &str| s.contains("WINEPREFIX") || s.contains("STEAM_COMPAT_DATA_PATH");
+    if !names(&o.options) && !o.command.as_deref().is_some_and(names) {
+        return None;
+    }
+    let env = crate::launch::resolve(g).ok()?.env;
+    let get = |k: &str| env.iter().rev().find(|(n, v)| n == k && !v.is_empty()).map(|(_, v)| PathBuf::from(v));
+    get("WINEPREFIX").or_else(|| get("STEAM_COMPAT_DATA_PATH").map(|p| p.join("pfx")))
+}
+
 impl GameInfo {
     /// The game, with the player's own folders and the ones they left out from the settings.
     pub fn of(g: &crate::model::Game, c: &super::SavesConfig) -> GameInfo {
@@ -303,7 +329,7 @@ impl GameInfo {
             install_dir: g.install_dir.clone(),
             steam_appid: g.steam_appid().map(u64::from),
             gog_id: (g.source == Source::Gog).then(|| g.source_id.parse().ok()).flatten(),
-            launch_prefix: crate::launch::ActionVars::of(g).prefix.map(PathBuf::from),
+            launch_prefix: options_prefix(g).or(crate::launch::ActionVars::of(g).prefix.map(PathBuf::from)),
             heroic_app: heroic,
             epic_launcher: g.source == Source::Epic && is_epic_launcher(g),
             own,
@@ -3401,6 +3427,36 @@ mod tests {
         fs::remove_file(pfx.join("pfx")).unwrap();
         fs::create_dir_all(pfx.join("pfx/drive_c")).unwrap();
         assert_eq!(prefix_of(&g, &h.env), Some(pfx.join("pfx")));
+    }
+
+    /// `WINEPREFIX` in the options counts when Lodestar starts the game itself; a launcher starts
+    /// it in the prefix of its own settings.
+    #[test]
+    fn launch_options_set_the_prefix_only_of_a_game_started_directly() {
+        use crate::model::{Game, LaunchOverride, LaunchSpec};
+        let of = |program: &str, command: Option<&str>| {
+            let g = Game {
+                launch: Some(LaunchSpec::Command {
+                    program: program.into(),
+                    args: vec!["x.exe".into()],
+                    cwd: None,
+                    env: vec![],
+                }),
+                launch_override: Some(LaunchOverride {
+                    options: "WINEPREFIX=/games/p %command%".into(),
+                    command: command.map(str::to_string),
+                    ..Default::default()
+                }),
+                ..Game::blank("x")
+            };
+            options_prefix(&g)
+        };
+        assert_eq!(of("wine", None), Some("/games/p".into()));
+        assert_eq!(of("/usr/bin/lutris", None), None);
+        assert_eq!(of("flatpak", None), None);
+        assert_eq!(of("lutris", Some("wine x.exe")), Some("/games/p".into()));
+        assert_eq!(of("lutris", Some(" ")), None);
+        assert_eq!(of("wine", Some("A=1 lutris lutris:rungameid/1")), None);
     }
 
     #[test]

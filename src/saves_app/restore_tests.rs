@@ -520,3 +520,27 @@ fn two_users_saves_are_not_mixed() {
     w.restore(id, b).unwrap();
     assert_eq!(files(&w.home), before);
 }
+
+/// `WINEPREFIX` in the game's own launch options (or command) is the prefix it runs in.
+#[test]
+fn a_prefix_in_the_launch_options_counts() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/my valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let slot = "MadeUpValley/slot.sav";
+    put(&old.join(ROAMING).join(slot), b"first");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    put(&old.join(ROAMING).join(slot), b"second");
+    let o = crate::model::LaunchOverride {
+        options: format!("WINEPREFIX=\"{}\" %command%", new.display()),
+        ..Default::default()
+    };
+    crate::db::Db::open(&w.st.paths.db_file()).unwrap().set_launch_override(id, Some(&o)).unwrap();
+    w.st.reload_library();
+    let b = w.st.latest_backup(id).unwrap().path;
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(new.join(ROAMING).join(slot)).unwrap(), b"first");
+    assert_eq!(fs::read(old.join(ROAMING).join(slot)).unwrap(), b"second");
+}
