@@ -20,15 +20,16 @@ fn title(name: &str) -> String {
     format!("Your choices for the controller theme “{name}”")
 }
 
+/// The section's title, when the controller theme has choices for the player.
+pub(super) fn title_shown(st: &AppState) -> Option<String> {
+    gb::shown(st).then(|| title(st.controller_theme.file.theme.name.trim()))
+}
+
+/// The choices, in their section's card.
 pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut DesktopUi) {
-    if !gb::shown(st) {
-        return;
-    }
     let theme = st.controller_theme.clone();
-    let name = theme.file.theme.name.trim();
-    ui.add_space(8.0);
-    egui::Frame::group(ui.style()).stroke(egui::Stroke::new(1.0, pal.border)).show(ui, |ui| {
-        ui.label(RichText::new(title(name)).size(15.0).strong().color(pal.text));
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
         hint_text(ui, "Your own choices win over the theme's. They stay when the theme updates.", pal);
         ui.add_space(2.0);
         let cur = st.game_background();

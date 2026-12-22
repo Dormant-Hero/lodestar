@@ -1,29 +1,25 @@
 //! Settings → Appearance → Top bar: which controls the desktop top bar shows. Everything shows
 //! by default; what is taken off stays in the bar's More menu.
 
+use super::rows;
 use super::*;
 use crate::config::{TopBarChoice, TopBarItem};
+use crate::ui::desktop::emulation_ui::row_separator;
 
-pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
-    ui.add_space(8.0);
-    // "Customise top bar…" in the top bar's right-click menu opens Settings here.
-    if std::mem::take(&mut d.to_topbar) {
-        ui.scroll_to_cursor(Some(egui::Align::TOP));
-    }
-    heading(ui, "Top bar", pal);
-    hint_text(
+pub(super) fn block(ui: &mut Ui, st: &mut AppState, _d: &mut SettingsDlg, pal: &Pal) -> bool {
+    rows::note(
         ui,
-        "Untick a control to take it off the top bar. You can still reach it from the bar's More menu \
-         (the three dots); the cover size is under Grid above.",
         pal,
+        "Click a control to take it off the top bar. You can still reach it from the bar's More menu \
+         (the three dots); the cover size is under Grid above.",
     );
     let mut ch = false;
     let card = crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements);
     let tb = &mut st.config.desktop.topbar;
-    ui.horizontal_wrapped(|ui| {
+    rows::pills(ui, None, |ui| {
         for item in TopBarItem::ALL {
-            let mut on = tb.shows(item);
-            let mut r = ui.checkbox(&mut on, item.label());
+            let on = tb.shows(item);
+            let mut r = rows::pill(ui, pal, item.label(), on, true);
             match item {
                 TopBarItem::Name => r = r.on_hover_text("LODESTAR at the left of the bar, in a wide window"),
                 TopBarItem::CoverSize => {
@@ -34,23 +30,32 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
                 }
                 _ => {}
             }
-            if r.changed() {
-                tb.set(item, on);
+            if r.clicked() {
+                tb.set(item, !on);
                 ch = true;
             }
         }
         // An extra, off until it is asked for: not one of the bar's own controls, so "Show them
         // all" leaves it as it is.
         if card {
-            ch |= ui
-                .checkbox(&mut st.config.gamer_card.bar_chip, "Gamer card level")
-                .on_hover_text("Your level after the view buttons, in a window wide enough; click it to open the card")
-                .changed();
+            let g = &mut st.config.gamer_card;
+            let r = rows::pill(ui, pal, "Gamer card level", g.bar_chip, true)
+                .on_hover_text("Your level after the view buttons, in a window wide enough; click it to open the card");
+            if r.clicked() {
+                g.bar_chip = !g.bar_chip;
+                ch = true;
+            }
         }
     });
-    if any_hidden(tb) && ui.button("Show them all").clicked() {
-        show_all(tb);
-        ch = true;
+    let tb = &mut st.config.desktop.topbar;
+    if any_hidden(tb) {
+        row_separator(ui, pal);
+        let mut all = false;
+        rows::row(ui, pal, "Everything back on the bar", "", None, |ui| all = ui.button("Show them all").clicked());
+        if all {
+            show_all(tb);
+            ch = true;
+        }
     }
     ch
 }

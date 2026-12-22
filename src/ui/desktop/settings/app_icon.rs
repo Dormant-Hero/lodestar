@@ -31,8 +31,6 @@ enum Clicked {
 }
 
 pub(super) fn block(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, pal: &Pal) {
-    ui.add_space(8.0);
-    heading(ui, "App icon", pal);
     if !page.looked {
         page.looked = true;
         st.check_menu_icon(false);

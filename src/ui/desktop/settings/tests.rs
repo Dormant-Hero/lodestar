@@ -103,3 +103,77 @@ fn every_metadata_setting_is_still_there() {
     );
     assert!(gone.is_empty(), "{gone:?} in {t:?}");
 }
+
+/// Appearance: the themes, the game background, the app icon, the game page, the details panel,
+/// the grid, the top bar and the sidebar.
+#[test]
+fn every_appearance_setting_is_still_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let t = texts(
+        |ui, st, d, desk| {
+            let _ = appearance::page(ui, st, d, &pal(), desk);
+        },
+        &mut st,
+    );
+    let gone = missing(
+        &t,
+        &[
+            "Themes",
+            "Desktop theme",
+            "Controller theme",
+            "Game background behind the window",
+            "Get more themes",
+            "App icon",
+            "Game page",
+            "Over the background",
+            "Show play sessions",
+            "Details panel",
+            "Grid",
+            "Show game names under covers",
+            "Controller badge on covers",
+            "Cover size",
+            "Top bar",
+            "Search",
+            "Sidebar",
+            "Sections",
+        ],
+    );
+    assert!(gone.is_empty(), "{gone:?} in {t:?}");
+}
+
+/// The top bar's and the sidebar's right-click menus open their sections, without changing
+/// how they start.
+#[test]
+fn the_right_click_menus_open_their_sections() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    for (flag, shows) in [(true, "Search"), (false, "Sections")] {
+        let ctx = egui::Context::default();
+        let mut d = SettingsDlg::new(Tab::Appearance);
+        if flag {
+            d.to_topbar = true;
+        } else {
+            d.to_sidebar = true;
+        }
+        let mut desk = DesktopUi::new();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(900.0, 8000.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            appearance::page(ui, &mut st, &mut d, &pal(), &mut desk);
+        });
+        out.textures_delta.clear();
+        let drawn: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(drawn.iter().any(|t| t == shows), "{shows}: {drawn:?}");
+        assert!(st.config.desktop.settings_open.is_empty());
+    }
+}

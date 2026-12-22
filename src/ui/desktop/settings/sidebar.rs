@@ -1,22 +1,29 @@
 //! Settings → Appearance → Sidebar: which LIBRARY entries and sections the desktop sidebar
 //! shows, a checklist like controller mode's categories.
 
+use super::rows;
 use super::*;
 use crate::ui::desktop::LibSel;
+use crate::ui::desktop::emulation_ui::row_separator;
 use crate::ui::desktop::explorer::choice;
 
-pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal, desk: &mut DesktopUi) -> bool {
-    ui.add_space(8.0);
-    // "Sidebar sections…" in the sidebar's right-click menus opens Settings here.
-    if std::mem::take(&mut d.to_sidebar) {
-        ui.scroll_to_cursor(Some(egui::Align::TOP));
+/// What the Sidebar section says while closed: how many entries and sections it leaves out.
+pub(super) fn summary(st: &AppState) -> String {
+    let shown = &st.config.desktop.sidebar;
+    let entries = choice::LIB_ENTRIES.iter().filter(|(sel, _)| !choice::shows_entry(shown, *sel)).count();
+    let sections = choice::sections().filter(|(key, _)| !shown.shows_section(key)).count();
+    match entries + sections {
+        0 => "everything shown".to_string(),
+        1 => "1 left out".to_string(),
+        n => format!("{n} left out"),
     }
-    heading(ui, "Sidebar", pal);
-    hint_text(ui, "Only the sidebar changes: no game gets hidden by this.", pal);
+}
+
+pub(super) fn block(ui: &mut Ui, st: &mut AppState, _d: &mut SettingsDlg, pal: &Pal, desk: &mut DesktopUi) -> bool {
+    rows::note(ui, pal, "Only the sidebar changes: no game gets hidden by this.");
     let mut ch = false;
     let shown = &mut st.config.desktop.sidebar;
-    ui.label(RichText::new("Library").color(pal.dim));
-    ui.horizontal_wrapped(|ui| {
+    rows::pills(ui, Some("Library"), |ui| {
         for (sel, name) in choice::LIB_ENTRIES {
             let n = choice::lib_count(&desk.counts, sel).0;
             if sel == LibSel::NotInSteamLibrary && n == 0 {
@@ -24,7 +31,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
             }
             let label = format!("{name} ({n})");
             if sel == LibSel::All {
-                ui.add_enabled(false, egui::Checkbox::new(&mut true, label)).on_disabled_hover_text(
+                rows::pill(ui, pal, &label, true, false).on_hover_text(
                     "Always shown: it lists every game that isn't hidden, and hidden ones too \
                      while \"Show hidden games in the library\" is on in Settings → Libraries. \
                      Like every entry, it is narrowed by the top bar's Show: choice (Installed, \
@@ -32,30 +39,30 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
                 );
                 continue;
             }
-            let mut on = choice::shows_entry(shown, sel);
-            let mut r = ui.checkbox(&mut on, label);
+            let on = choice::shows_entry(shown, sel);
+            let mut r = rows::pill(ui, pal, &label, on, true);
             if sel == LibSel::Hidden {
                 r = r.on_hover_text(
                     "Hidden games aren't in All games unless \"Show hidden games in the library\" \
                      is on in Settings → Libraries",
                 );
             }
-            if r.changed() {
-                shown.set_entry(sel.key(), on);
+            if r.clicked() {
+                shown.set_entry(sel.key(), !on);
                 ch = true;
             }
         }
     });
     if choice::hidden_games_out_of_reach(&st.config.desktop, desk.counts.hidden) {
-        hint_text(ui, "Hidden games are still listed in Settings → Libraries, under Hidden & excluded.", pal);
+        rows::note(ui, pal, "Hidden games are still listed in Settings → Libraries, under Hidden & excluded.");
     }
+    row_separator(ui, pal);
     let shown = &mut st.config.desktop.sidebar;
-    ui.label(RichText::new("Sections").color(pal.dim));
-    ui.horizontal_wrapped(|ui| {
+    rows::pills(ui, Some("Sections"), |ui| {
         for (key, title) in choice::sections() {
-            let mut on = shown.shows_section(key);
-            if ui.checkbox(&mut on, choice::sentence_case(title)).changed() {
-                shown.set_section(key, on);
+            let on = shown.shows_section(key);
+            if rows::pill(ui, pal, &choice::sentence_case(title), on, true).clicked() {
+                shown.set_section(key, !on);
                 ch = true;
             }
         }

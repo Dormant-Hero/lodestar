@@ -631,6 +631,7 @@ fn controller_look(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     }
     if to_options {
         d.tab = Tab::Appearance;
+        d.reveal = Some("appearance.theme_options".into());
     }
 }
 
