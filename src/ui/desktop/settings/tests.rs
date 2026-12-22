@@ -94,7 +94,7 @@ fn every_metadata_setting_is_still_there() {
             "Also match non-Steam games by exact title",
             "Show store descriptions with their pictures and clips",
             "Download a short store clip for each Steam game, for themes that play game videos",
-            "Prefer",
+            "Clip to prefer",
             "Artwork sources",
             "SteamGridDB",
             "Open steamgriddb.com → API ↗",

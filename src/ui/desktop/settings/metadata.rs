@@ -271,7 +271,7 @@ fn store_clips(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         let mut now = false;
         let prefer = &mut st.config.metadata.store_clip_prefer;
         let before = *prefer;
-        rows::row(ui, pal, "Prefer", &have, None, |ui| {
+        rows::row(ui, pal, "Clip to prefer", &have, None, |ui| {
             now = ui
                 .button(STORE_CLIPS_NOW)
                 .on_hover_text("Ask the store for every Steam game without a video now")
