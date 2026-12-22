@@ -472,3 +472,29 @@ fn a_state_is_laid_over_an_element_once_for_all_its_copies_and_sizes() {
     }
     assert_eq!(merges() - before, 2, "at any size");
 }
+
+#[test]
+fn states_that_push_each_others_elements_out_come_to_rest() {
+    // The first rect fills the part until the pointer is on it. That makes room for the second,
+    // whose state takes it out again while the pointer isn't on it.
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"dock\"\n{}{}",
+        child(
+            "first",
+            "dock = \"left\"\nwidth = 400\ncolor = \"#010000\"\n\
+             states = [{ when = \"{self.hovered}\", set = { width = 100 } }]"
+        ),
+        child("second", "color = \"#020000\"\nstates = [{ when = \"!{self.hovered}\", set = { visible = false } }]"),
+    );
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    h.draw(SIZE);
+    let frames = resting(&mut h, pos2(50.0, 10.0), 20);
+    let last = frames[19];
+    assert!(!last.1 && frames[10..].iter().all(|f| *f == last), "{frames:?}");
+    // The pointer off the first, it fills the part again, and on it once more it makes room.
+    resting(&mut h, pos2(50.0, 400.0), 5);
+    assert_eq!(filled(&h.draw(SIZE))[0].0.width(), 400.0);
+    resting(&mut h, pos2(60.0, 10.0), 5);
+    assert_eq!(filled(&h.draw(SIZE))[0].0.width(), 100.0);
+}

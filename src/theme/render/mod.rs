@@ -255,6 +255,9 @@ pub struct Renderer {
     /// state key (states.rs): what the next layout of its part places it by. In key order, as
     /// the arrangement key hashes them.
     pointed: std::collections::BTreeMap<usize, (DeskPart, u16)>,
+    /// For a part where those changed in the last frame: what it was drawn for, the pointer's
+    /// place included, and in how many frames in a row they have changed (`note_pointed`).
+    unsettled: HashMap<DeskPart, ((u64, Option<Pos2>), u8)>,
     /// The sizes Lodestar's controls in a part's `"auto"` slots last came out at (`slot_size`).
     slot_sizes: HashMap<DeskPart, boxes::SlotSizes>,
     /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
@@ -561,6 +564,7 @@ impl Renderer {
             vars: HashMap::new(),
             compiled: HashMap::new(),
             pointed: Default::default(),
+            unsettled: HashMap::new(),
             slot_sizes: HashMap::new(),
             frame_nr: 0,
             upkept: None,
@@ -582,6 +586,7 @@ impl Renderer {
             self.vars.clear();
             self.compiled.clear();
             self.pointed.clear();
+            self.unsettled.clear();
             self.slot_sizes.clear();
             self.videos.stop_all();
         }

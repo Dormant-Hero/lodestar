@@ -27,7 +27,7 @@ pub(super) struct Hits<'u> {
     /// Where the pointer is, unless something over the part (a popup) has it. Hover is told from
     /// this and an element's rect, not from egui's widgets: egui leaves out a box under a widget
     /// of a layer above it, and the box is under the pointer all the same.
-    pointer: Option<Pos2>,
+    pub pointer: Option<Pos2>,
     id: egui::Id,
     /// The tile's, list row's or group header's item the part is drawn for.
     item: Option<u64>,

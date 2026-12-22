@@ -147,6 +147,10 @@ const NODES: usize = 5_000;
 /// (`close_up_stand_ins_without_room`): more than a theme needs unless it chains them on
 /// purpose, and few enough that such a chain stays cheap.
 const CLOSE_UPS: usize = 8;
+/// How many frames in a row the pointer's states that place a part's elements may change while
+/// nothing else does (`Renderer::note_pointed`): more than one state making room for another's
+/// element needs.
+const SETTLES: u8 = 8;
 /// The longest length or largest share a part lays out (points): far past any screen, and
 /// small enough that adding up thousands of them stays finite.
 const LONGEST: f32 = 1e6;
@@ -375,8 +379,11 @@ impl Renderer {
         }
         f.painter.set_layer_id(hits.layer(0));
         self.steps = steps;
-        if !repeats(part) && self.note_pointed(part, &mut hits.pointed) {
-            hits.ctx().request_repaint();
+        if !repeats(part) {
+            let at = (drawn_for(size, game, f.base.desk.and_then(|d| d.vars)), hits.pointer);
+            if self.note_pointed(part, &mut hits.pointed, at) {
+                hits.ctx().request_repaint();
+            }
         }
         hits.outline_focused(f.painter.clip_rect());
         f.out.action_rects.append(&mut hits.rects);
@@ -386,13 +393,25 @@ impl Renderer {
     }
 
     /// Keep the pointer's states that place the elements of `part` as this frame drew them
-    /// (`Hits::pointed`), for its next layout. Whether they changed.
-    fn note_pointed(&mut self, part: DeskPart, now: &mut [(usize, u16)]) -> bool {
+    /// (`Hits::pointed`), for its next layout. Whether they changed. States that place elements
+    /// can move each other's out of the part and back; once they have changed in `SETTLES`
+    /// frames in a row while the part was drawn for the same thing with the pointer in the same
+    /// place (`at`), they stay as they are.
+    fn note_pointed(&mut self, part: DeskPart, now: &mut [(usize, u16)], at: (u64, Option<Pos2>)) -> bool {
         now.sort_unstable();
         let was = self.pointed.iter().filter(|(_, (p, _))| *p == part).map(|(key, (_, bits))| (*key, *bits));
         if was.eq(now.iter().copied()) {
+            self.unsettled.remove(&part);
             return false;
         }
+        let (last, changes) = self.unsettled.entry(part).or_insert((at, 0));
+        if *last != at {
+            (*last, *changes) = (at, 0);
+        }
+        if *changes == SETTLES {
+            return false;
+        }
+        *changes += 1;
         self.pointed.retain(|_, (p, _)| *p != part);
         self.pointed.extend(now.iter().map(|(key, bits)| (*key, (part, *bits))));
         true
