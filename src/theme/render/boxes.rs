@@ -22,8 +22,10 @@ pub(super) struct Piece {
     /// The layer it is drawn and clicked in, counted from the window's own (`layers`).
     pub level: usize,
     /// What it looks like this frame (`Hits::settle`, `Renderer::plan`): the opacity of the
-    /// boxes it is in (a box's own too), where the pointer is on it and which of its states hold.
+    /// boxes it is in (a box's own too), its own (None when it isn't drawn), where the pointer
+    /// is on it and which of its states hold.
     pub alpha: f32,
+    pub opacity: Option<f32>,
     pub this: SelfState,
     pub holding: u16,
     /// The item of the innermost repeated box it is in (`{each}`).
@@ -63,6 +65,7 @@ impl Piece {
             clip,
             level: 0,
             alpha: 1.0,
+            opacity: None,
             this: SelfState::default(),
             holding: 0,
             each: each.cloned(),

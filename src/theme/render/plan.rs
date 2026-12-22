@@ -37,6 +37,9 @@ pub(super) struct Hits<'u> {
     /// While the pointer's states place elements: where the pointer finds each piece, which is
     /// where it is without them, by its state key.
     pub free: Option<HashMap<usize, Rect>>,
+    /// The pieces painted have been settled for this frame (`Renderer::register`), as they look
+    /// with none held down.
+    settled: bool,
     /// The state key of the element held down.
     pressed: Option<usize>,
     /// The clickable element that has the keyboard's focus and the layer it is on.
@@ -69,6 +72,7 @@ impl<'u> Hits<'u> {
             rects: vec![],
             acted: vec![],
             free: None,
+            settled: false,
             pressed: None,
             focused: None,
             outline: None,
@@ -151,10 +155,14 @@ impl<'u> Hits<'u> {
     }
 
     /// Work out what `p`, which the pointer finds in `rect`, looks like this frame: whether the
-    /// pointer is on it and holds it down, and which of its states hold. The opacity it is drawn
-    /// at, or None when its conditions take it out or the part has read all it may.
-    fn settle(&mut self, b: &Binder, p: &mut Piece, rect: Rect, palette: &Palette) -> Option<f32> {
+    /// pointer is on it and holds it down, which of its states hold and the opacity it is drawn
+    /// at, None when its conditions take it out or the part has read all it may.
+    fn settle(&mut self, b: &Binder, p: &mut Piece, rect: Rect, palette: &Palette) {
         p.holding = 0;
+        p.opacity = self.opacity_of(b, p, rect, palette);
+    }
+
+    fn opacity_of(&mut self, b: &Binder, p: &mut Piece, rect: Rect, palette: &Palette) -> Option<f32> {
         if b.read_out() {
             return None;
         }
@@ -268,7 +276,7 @@ impl Renderer {
     /// before the part is painted, as an element looks held down in the frame it is pressed.
     pub(super) fn register(
         &self,
-        f: &Frame,
+        f: &mut Frame,
         hits: &mut Hits,
         pieces: &mut [Piece],
         placed: Option<&[Placed]>,
@@ -278,6 +286,9 @@ impl Renderer {
         if !hits.on || (hits.free.is_none() && !pieces.iter().any(acts)) {
             return;
         }
+        // The pieces painted are settled here, those of a layout made only to find the pointer
+        // (`Hits::free`) for this alone.
+        hits.settled = hits.free.is_none();
         let shows = f.painter.clip_rect();
         let mut i = 0;
         while i < pieces.len() {
@@ -285,12 +296,15 @@ impl Renderer {
             let p = &mut pieces[i];
             let each = p.each.clone();
             let b = f.binder_with(each.as_deref());
-            let opacity = hits.settle(&b, p, rect, &f.theme.file.palette);
+            hits.settle(&b, p, rect, &f.theme.file.palette);
+            if hits.settled {
+                hits.note_cuts(f, p);
+            }
             // The pointer finds a piece at opacity 0 too: a state for the pointer holds on it.
-            if let (Some(_), Some(free)) = (opacity, &mut hits.free) {
+            if let (Some(_), Some(free)) = (p.opacity, &mut hits.free) {
                 free.insert(p.key, rect);
             }
-            if opacity.is_none_or(|opacity| opacity == 0.0) {
+            if p.opacity.is_none_or(|opacity| opacity == 0.0) {
                 i = p.end(i);
                 continue;
             }
@@ -314,8 +328,6 @@ impl Renderer {
         steps: &mut Vec<Step>,
     ) {
         steps.clear();
-        // `register` went through the same pieces: the first one past the limit comes again.
-        hits.tally.over = false;
         let mut start = 0;
         let mut i = 0;
         let close = |steps: &mut Vec<Step>, start: usize, end: usize| {
@@ -334,14 +346,16 @@ impl Renderer {
             let (whole, drawn) = spot(shows, pieces, placed, i, at);
             let clip = placed.map_or(pieces[i].clip, |m| m[i].clip);
             let p = &mut pieces[i];
-            let each = p.each.clone();
-            let b = f.binder_with(each.as_deref());
-            let found_at = hits.found_at(p, drawn);
-            let opacity = hits.settle(&b, p, found_at, &f.theme.file.palette);
-            hits.note_cuts(f, p);
+            if !hits.settled || hits.pressed == Some(p.key) {
+                let each = p.each.clone();
+                let b = f.binder_with(each.as_deref());
+                let found_at = hits.found_at(p, drawn);
+                hits.settle(&b, p, found_at, &f.theme.file.palette);
+                hits.note_cuts(f, p);
+            }
             hits.note_pointed(p);
             p.alpha = open.last().map_or(1.0, |(_, alpha)| *alpha);
-            let Some(opacity) = opacity.filter(|o| *o > 0.0) else {
+            let Some(opacity) = p.opacity.filter(|o| *o > 0.0) else {
                 close(steps, start, i);
                 i = p.end(i);
                 start = i;

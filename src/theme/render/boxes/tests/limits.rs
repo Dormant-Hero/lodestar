@@ -208,6 +208,15 @@ fn the_tiles_of_a_frame_work_out_how_they_are_laid_out_once() {
     assert!(two - one < one * 2 / 3, "{one} for the first tile, {two} for two");
 }
 
+#[test]
+fn a_part_that_can_be_clicked_reads_its_conditions_no_more_often() {
+    let hides = "hidden_if = \"{game.tags} contains zz\"";
+    let src = |action: &str| child("k", &format!("height = 1\n{hides}\n{action}")).repeat(100);
+    let page = |action: &str| format!("{PAGE}type = \"box\"\nlayout = \"stack\"\n{}", src(action));
+    let read = |action: &str| frames(&page(action), 1_000).1[1].1;
+    assert_eq!(read("action = \"play\""), read(""));
+}
+
 /// The corners of the meshes a frame painted.
 fn vertices(out: &egui::FullOutput) -> usize {
     let meshes = out.shapes.iter().filter_map(|s| match &s.shape {
