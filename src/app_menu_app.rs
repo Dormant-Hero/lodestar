@@ -45,7 +45,7 @@ pub struct Shown {
 impl Shown {
     /// What to say about the last click.
     pub(crate) fn last_text(&self) -> Option<&str> {
-        self.last.as_ref().map(|o| o.text(crate::icon::kde::here()))
+        self.last.as_ref().map(|o| o.text(crate::icon::kde::here() && !crate::icon::wayland::taken()))
     }
 }
 
@@ -62,18 +62,19 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    /// On KDE an open window looks for its entry only when it opens (the taskbar button finds a new one
-    /// at once); the icon of an entry that is gone stays empty until then. GNOME follows at once.
-    fn text(&self, kde: bool) -> &str {
+    /// `late`: on KDE an open window looks for its entry only when it opens (the taskbar button finds a
+    /// new one at once); the icon of an entry that is gone stays empty until then. A window that brings
+    /// its own icon (`icon::wayland`) shows it all along. GNOME follows at once.
+    fn text(&self, late: bool) -> &str {
         match self {
-            Outcome::Added { icon: true } if kde => {
+            Outcome::Added { icon: true } if late => {
                 "Added. The title bar shows Lodestar's icon after you restart Lodestar."
             }
             Outcome::Added { icon: true } => "Added to the app menu.",
             Outcome::Added { icon: false } => {
                 "Added. There is already an icon called lodestar that Lodestar didn't make, so the menu shows that one."
             }
-            Outcome::Removed if kde => {
+            Outcome::Removed if late => {
                 "Removed from the app menu. The title bar and the taskbar follow after you restart Lodestar."
             }
             Outcome::Removed => "Removed from the app menu.",

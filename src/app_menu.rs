@@ -1,7 +1,8 @@
 //! Lodestar in the desktop's app menu when it runs from its AppImage, which no installer put
 //! there: `$XDG_DATA_HOME/applications/lodestar.desktop` (`~/.local/share/applications`) with the
-//! icons `icon::menu` writes beside it. On Wayland the window's icon comes from that entry too
-//! (its name is the window's app id): without one KDE shows a yellow W in the title bar.
+//! icons `icon::menu` writes beside it. On Wayland a window's icon comes from that entry too (its
+//! name is the window's app id), unless the window brings its own, as the main one does on KDE
+//! (`icon::wayland`): without either KDE shows a yellow W in the title bar.
 //!
 //! * Written only when the player asks ([`add`]), and only when nothing else put Lodestar in the
 //!   menu ([`look`]): install.sh, an AppImage tool (AppImageLauncher, Gear Lever), a distribution's
