@@ -2354,6 +2354,45 @@ mod tests {
         assert_eq!(stop_targets(&e, &procs, my), (vec![], vec![FAKE + 20, FAKE + 21]));
     }
 
+    /// Pause game through Steam: nothing is paused while Steam gets the game ready (its setup
+    /// step, its shader processing), and once the game runs only Steam's reaper for it and what
+    /// that runs are, never the Steam client, its helpers or its shader work.
+    #[test]
+    fn pausing_a_steam_game_waits_for_the_game_and_leaves_steam_alone() {
+        let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
+        let t0 = Instant::now();
+        let to = Duration::from_secs(180);
+        let mut e = steam_entry(t0);
+        let cmd = |pid: i32, ppid: i32, words: &[&str]| {
+            let mut q = p(pid, ppid, FAKE + 30, FAKE + 30);
+            q.cmdline = Some(words.iter().map(|w| w.to_string()).collect());
+            q
+        };
+        let client = cmd(FAKE + 30, 1, &["/s/steam"]);
+        let helper = cmd(FAKE + 31, FAKE + 30, &["/s/steamwebhelper"]);
+        let shaders = cmd(
+            FAKE + 32,
+            FAKE + 30,
+            &["/s/ubuntu12_64/fossilize_replay", "/l/steamapps/shadercache/570/fozpipelinesv6/steam.foz"],
+        );
+        let setup =
+            cmd(FAKE + 33, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/setup"]);
+        let mut ev = vec![];
+        let preparing = vec![client.clone(), helper.clone(), shaders.clone(), setup];
+        assert!(!update_steam(&mut e, 570, &preparing, &mut ev, t0, to));
+        assert!(e.started.is_none() && e.reapers.is_empty());
+        assert_eq!(pause_entry(&mut e), Err(PauseError::Starting), "Steam's work isn't the game");
+        assert!(e.paused.is_none());
+        // The game runs: its reaper shares the Steam client's group, so no group is signalled.
+        let reaper = cmd(FAKE + 40, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/game"]);
+        let mut game = p(FAKE + 41, FAKE + 40, FAKE + 41, FAKE + 41);
+        game.cmdline = Some(vec!["/g/game".into()]);
+        let running = vec![client, helper, shaders, reaper, game];
+        assert!(!update_steam(&mut e, 570, &running, &mut ev, t0 + Duration::from_secs(5), to));
+        assert!(e.started.is_some());
+        assert_eq!(stop_targets(&e, &running, my), (vec![], vec![FAKE + 40, FAKE + 41]));
+    }
+
     #[test]
     fn stop_asks_the_game_first_and_what_runs_it_once_it_has_gone() {
         let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };

@@ -1594,6 +1594,48 @@ mod tests {
         crate::ui::launching::stop(&mut st, id);
     }
 
+    /// While Steam gets a game ready (its setup step, shaders, an update) only Steam is at work:
+    /// Pause game isn't offered and can't happen; it is once the game itself runs.
+    #[test]
+    fn pause_game_waits_until_steam_has_started_the_game() {
+        use crate::launch::{LaunchEvent, SteamStep};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.mode = Mode::Controller;
+        st.config.controller.menu_button_asked = true;
+        st.config.controller.pause_game = true;
+        // The screenshot fakes: the menu while Steam processes shaders, then while the game runs.
+        {
+            let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            st.no_launch = true;
+            let mut ui = ControllerUi::new();
+            assert!(crate::ui::launching::debug_fake(&st, id, "starting-shaders"));
+            ui.on_guide(&mut st, false, 0.0);
+            assert_eq!(labels(&ui)[..2], ["Back to the launch", "Show Steam's window"]);
+            assert!(!labels(&ui).contains(&"Pause game".to_string()));
+            ui.sys_nav(&mut st, Nav::Back, 0.5);
+            assert!(crate::ui::launching::debug_fake(&st, id, "running"));
+            ui.on_guide(&mut st, false, 1.0);
+            assert_eq!(labels(&ui)[..2], ["Resume game", "Pause game"]);
+            assert!(!labels(&ui).contains(&"Show Steam's window".to_string()));
+            crate::ui::launching::stop(&mut st, id);
+            st.no_launch = false;
+        }
+        // The launcher: Steam preparing the game is still "starting".
+        st.launcher.pretend_running(id);
+        st.launcher.pretend_kind(id, crate::launch::ResolvedKind::Steam { appid: 570 });
+        st.launcher.pretend_event(LaunchEvent::Preparing { id, step: Some(SteamStep::Shaders(Some(40))) });
+        st.launcher.poll();
+        assert!(crate::ui::launching::starting(&st, id));
+        assert!(!crate::ui::launching::pause_offered(&st, id));
+        assert_eq!(st.launcher.pause_game(id), Err(crate::launch::pause::PauseError::Starting));
+        assert!(!st.launcher.is_paused(id));
+        st.launcher.pretend_event(LaunchEvent::Started { id });
+        st.launcher.poll();
+        assert!(!crate::ui::launching::starting(&st, id));
+        assert!(crate::ui::launching::pause_offered(&st, id));
+    }
+
     /// The quit and "another game is running" questions say a paused game is paused, and what
     /// quitting does to it.
     #[test]
