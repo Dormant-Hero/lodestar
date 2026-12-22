@@ -11,8 +11,9 @@
   its place is faded.
 - Controller mode can now change the card's look as well as its icons (Settings → Visuals). Your card is shown large
   with the choice you are on, and stays as it was until you press A.
-- Your level can be shown in the desktop top bar, after the view buttons, and opens the card when clicked. It is off
-  until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise top bar….
+- Your level can be shown in the desktop top bar, after the view buttons, when the window is wide enough. Click it to
+  open the card. It is off until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise
+  top bar….
 
 ### Fixes
 - **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, game icon or
