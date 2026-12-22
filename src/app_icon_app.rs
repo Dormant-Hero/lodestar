@@ -248,17 +248,16 @@ fn choice_of(b: &'static icon::Builtin) -> Choice {
 /// How long the window waits at most for the desktop to hear of a new menu icon.
 const TELL_LIMIT: std::time::Duration = std::time::Duration::from_millis(700);
 
-/// An app menu that an update left with an icon Lodestar no longer offers, with the default
-/// instead of the one chosen, or with older drawings of it, gets `now`, the one in use, when every
-/// file there is Lodestar's own. Called before the window opens, so that the desktop never shows
-/// the old icon for it; only the first start after an update has anything to do.
+/// An app menu that doesn't show `now`, the icon in use, gets it when every file there is
+/// Lodestar's own: after an update (an icon no longer offered, install.sh's default over the one
+/// chosen, older drawings) or a change that was cut off. Called before the window opens, so that
+/// the desktop never shows the old icon for it; other starts have nothing to do.
 pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
     if !menu::outdated(hicolor, &now.art) {
         return;
     }
     let record = menu::Record::new(data_dir);
-    // The icon in use too: a change cut off halfway leaves some of its files.
-    let builtins = icon::RETIRED.iter().chain([icon::default_builtin()]).map(Art::Builtin);
+    let builtins = icon::RETIRED.iter().chain(icon::BUILTINS).map(Art::Builtin);
     let known: Vec<Art> = builtins.chain([now.art.clone()]).collect();
     match menu::check(hicolor, &record, &known) {
         menu::Found::Ours(_) => match menu::apply(hicolor, &record, &now.art) {
@@ -539,8 +538,9 @@ mod tests {
         icon::export(&hicolor(&st)).unwrap();
         let png = hicolor(&st).join("16x16/apps/lodestar.png");
         let new = std::fs::read(&png).unwrap();
-        let old = icon::png(&Art::Builtin(icon::builtin("dusk").unwrap()), 16).unwrap();
-        std::fs::write(&png, &old).unwrap();
+        // No icon of today's, as the drawings of an earlier Lodestar.
+        image::RgbaImage::from_pixel(16, 16, image::Rgba([1, 2, 3, 255])).save(&png).unwrap();
+        let old = std::fs::read(&png).unwrap();
         start(&st);
         assert!(std::fs::read(&png).unwrap() == old, "not known as Lodestar's: left alone");
         use sha2::Digest as _;
@@ -550,18 +550,28 @@ mod tests {
         assert!(std::fs::read(&png).unwrap() == new);
     }
 
-    /// Any other menu icon stays at start: another of Lodestar's that is still offered, someone
-    /// else's, one with a file changed by hand, none at all.
+    /// Lodestar closed in the middle of a change: the next start finishes it.
     #[test]
-    fn only_classic_is_replaced_at_start() {
+    fn a_cut_off_change_is_finished_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        icon::export_icon(&hicolor(&st), icon::builtin("star-chart").unwrap()).unwrap();
+        st.config.app_icon = "dusk".into();
+        start(&st);
+        st.check_menu_icon(false);
+        assert_eq!(st.menu_icon(), MenuIcon::Shows("dusk".into()));
+    }
+
+    /// A menu icon that isn't Lodestar's stays at start, also with one file changed by hand, and
+    /// none is written where there is none.
+    #[test]
+    fn a_start_leaves_other_menu_icons_alone() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
         start(&st);
         assert!(!hicolor(&st).exists(), "nothing written");
-        icon::export_icon(&hicolor(&st), icon::builtin("star-chart").unwrap()).unwrap();
+        icon::export(&hicolor(&st)).unwrap();
         st.config.app_icon = "dusk".into();
-        start(&st);
-        assert_eq!(menu_svg(&st), icon::builtin("star-chart").unwrap().svg());
         std::fs::write(hicolor(&st).join("scalable/apps/lodestar.svg"), b"<svg/>").unwrap();
         start(&st);
         assert_eq!(menu_svg(&st), b"<svg/>");

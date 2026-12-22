@@ -166,25 +166,20 @@ pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
     Found::Ours(all)
 }
 
-/// Whether an update left the menu behind, by a few of its files: quick enough for every start.
-/// It still has an icon Lodestar no longer offers ([`super::RETIRED`]), the default one that
-/// install.sh put over `now`, the one in use, or `now` as it was drawn for small sizes before.
-/// ([`check`] says whether the files are Lodestar's.)
+/// Whether the menu doesn't show `now`, the icon in use, by a few of its files: quick enough for
+/// every start. The scalable one is what [`apply`] changes last, so it tells of an icon Lodestar no
+/// longer offers ([`super::RETIRED`]), of the default that install.sh put over the chosen one and of
+/// a change that was cut off; two small ones tell of `now` as it was drawn before. ([`check`] says
+/// whether the files are Lodestar's.)
 pub fn outdated(hicolor: &Path, now: &Art) -> bool {
-    let Ok(svg) = custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg"))) else { return false };
-    if super::RETIRED.iter().any(|r| r.svg() == svg) {
-        return true;
-    }
-    let default = super::default_builtin();
-    if svg == default.svg() && !matches!(now, Art::Builtin(b) if b.id == default.id) {
-        return true;
-    }
+    let svg = custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg")));
+    let (Ok(svg), Art::Builtin(b)) = (&svg, now) else { return svg.is_ok() };
     let same = |n: u32| {
         let Ok(bytes) = custom::read_limited(&hicolor.join(format!("{n}x{n}/apps/{NAME}.png"))) else { return true };
         let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok();
         shows(&bytes, img.map(|i| i.into_rgba8()).as_ref(), Some(n), now)
     };
-    matches!(now, Art::Builtin(b) if b.svg() == svg) && !(same(16) && same(32))
+    b.svg() != svg.as_slice() || !(same(16) && same(32))
 }
 
 /// Write `art` over Lodestar's own icons in `hicolor` (only after [`check`] found them ours):
