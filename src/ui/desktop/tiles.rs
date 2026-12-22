@@ -1,5 +1,5 @@
 //! Picture tiles to choose from (a picture over its name, the chosen one framed), as Settings →
-//! Appearance → App icon shows them.
+//! Appearance → App icon and the gamer card's choosers show them.
 
 use super::Pal;
 use crate::theme::render::draw::layout_line;
@@ -22,7 +22,7 @@ pub(super) fn tile(ui: &mut Ui, pal: &Pal, tex: Option<&TextureHandle>, name: &s
 
 /// A tile `size` big whose `picture` (its size) `paint` draws, only while the tile is on screen.
 /// A name too long for the tile ends in "…".
-fn picture_tile(
+pub(super) fn picture_tile(
     ui: &mut Ui,
     pal: &Pal,
     size: Vec2,
@@ -54,7 +54,7 @@ fn picture_tile(
 }
 
 /// A framed plus where a picture of the player's would be.
-fn plus(p: &Painter, img: Rect, pal: &Pal) {
+pub(super) fn plus(p: &Painter, img: Rect, pal: &Pal) {
     p.rect_stroke(img.shrink(4.0), 10.0, egui::Stroke::new(1.5, pal.dim), egui::StrokeKind::Inside);
     p.text(img.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(26.0), pal.dim);
 }

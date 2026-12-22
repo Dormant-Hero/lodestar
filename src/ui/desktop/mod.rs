@@ -14,6 +14,7 @@ mod addons;
 mod ambient;
 mod artwork;
 mod backups;
+mod card_choices;
 mod card_page;
 mod cleanup;
 mod credits;

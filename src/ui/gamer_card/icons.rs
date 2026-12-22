@@ -368,6 +368,11 @@ pub fn label(value: &str, data_dir: &Path) -> String {
     choices(data_dir).into_iter().find(|(v, _)| v == value).map_or_else(|| "Stars".to_string(), |(_, l)| l)
 }
 
+/// The setting's value as it shows: a player's set that's gone counts as the stars.
+pub fn shown_value(value: &str, data_dir: &Path) -> String {
+    choices(data_dir).into_iter().map(|(v, _)| v).find(|v| v == value).unwrap_or_else(|| STARS.to_string())
+}
+
 /// The player's set a setting's value names.
 pub fn own_name(value: &str) -> Option<&str> {
     value.strip_prefix(OWN)
@@ -389,6 +394,9 @@ pub enum IconSet {
     #[default]
     Stars,
     Drawn(Builtin),
+    /// A built-in set shown to choose from: drawn off the interface thread and kept beside the
+    /// other sets' (`previews`).
+    Preview(Builtin),
     Own(Arc<Vec<Slot>>),
 }
 
@@ -397,7 +405,7 @@ impl IconSet {
     pub fn number_drop(&self) -> f32 {
         match self {
             IconSet::Stars => 0.0,
-            IconSet::Drawn(b) => b.number_drop(),
+            IconSet::Drawn(b) | IconSet::Preview(b) => b.number_drop(),
             IconSet::Own(_) => 0.0,
         }
     }
@@ -423,7 +431,15 @@ pub fn resolve_chip(st: &mut AppState) -> IconSet {
     resolve_value(st, &value, Some(Mark::Chip), ImgSize::Thumb)
 }
 
-/// The set a setting's `value` names (`only`: just that picture of a player's set is loaded).
+/// The set a setting's `value` names, to choose from beside others (`only`: just that picture
+/// of a player's set is loaded).
+pub fn resolve_preview(st: &mut AppState, value: &str, only: Option<Mark>, size: ImgSize) -> IconSet {
+    match resolve_value(st, value, only, size) {
+        IconSet::Drawn(b) => IconSet::Preview(b),
+        set => set,
+    }
+}
+
 fn resolve_value(st: &mut AppState, value: &str, only: Option<Mark>, size: ImgSize) -> IconSet {
     if let Some(b) = Builtin::ALL.into_iter().find(|b| b.id() == value) {
         return IconSet::Drawn(b);
@@ -465,7 +481,7 @@ pub fn draw_builtin(p: &Painter, set: Builtin, mark: Mark, c: Pos2, size: f32, c
 
 /// The size a built-in drawing is rendered at to be shown `size` points across (None: not a
 /// size to draw).
-fn drawn_px(size: f32, pixels_per_point: f32) -> Option<u32> {
+pub(super) fn drawn_px(size: f32, pixels_per_point: f32) -> Option<u32> {
     let px = (size * pixels_per_point).ceil();
     (px.is_finite() && px > 0.0).then(|| ((px.min(MAX_PX as f32) as u32).div_ceil(STEP) * STEP).min(MAX_PX))
 }

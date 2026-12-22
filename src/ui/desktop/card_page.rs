@@ -24,6 +24,8 @@ pub(crate) struct CardPage {
     pick: Option<Pick>,
     /// The name being typed (saved as it changes).
     name: Option<String>,
+    /// "Look and icons" is open.
+    choosing: bool,
 }
 
 /// Something clicked on the page (applied after drawing).
@@ -44,6 +46,14 @@ impl DesktopUi {
         self.backups = None;
         self.card = Some(CardPage::default());
         gc::open(st);
+    }
+
+    /// The page with "Look and icons" open.
+    pub(super) fn open_card_looks(&mut self, st: &mut AppState) {
+        self.open_card_page(st);
+        if let Some(p) = &mut self.card {
+            p.choosing = true;
+        }
     }
 
     pub(super) fn card_page(&mut self, ui: &mut Ui, st: &mut AppState) {
@@ -124,7 +134,15 @@ impl DesktopUi {
                     }
                 }
                 ui.add_space(12.0);
-                controls(ui, st, &pal, page, card.as_deref(), &mut click);
+                controls(ui, st, &pal, page, &mut click);
+                if page.choosing {
+                    ui.add_space(12.0);
+                    // As wide as the card.
+                    ui.scope(|ui| {
+                        ui.set_max_width(w);
+                        choosers(ui, st, &pal, &fonts, page.pick.is_some(), card.as_deref(), &mut click);
+                    });
+                }
                 if let Some(c) = &card {
                     ui.add_space(18.0);
                     lists(ui, st, &pal, &self.fonts.bold, c, w, &icons, &mut click);
@@ -229,58 +247,10 @@ fn full_uv() -> Rect {
     Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
 }
 
-/// Style, name, save and copy.
-fn controls(
-    ui: &mut Ui,
-    st: &mut AppState,
-    pal: &Pal,
-    page: &mut CardPage,
-    card: Option<&Card>,
-    click: &mut Option<Click>,
-) {
+/// The name, "Look and icons", save and copy.
+fn controls(ui: &mut Ui, st: &mut AppState, pal: &Pal, page: &mut CardPage, click: &mut Option<Click>) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        ui.label(RichText::new("Style").color(pal.dim));
-        let cur = gc::style(&st.config.gamer_card.style);
-        egui::ComboBox::from_id_salt("ls_card_style").selected_text(cur.label).width(150.0).show_ui(ui, |ui| {
-            for id in gc::style_ids() {
-                if ui.selectable_label(cur.id == id, gc::style(id).label).clicked() && cur.id != id {
-                    *click = Some(if id == STYLE_PICTURE && st.config.gamer_card.picture.is_none() {
-                        Click::ChoosePicture
-                    } else {
-                        Click::Style(id.to_string())
-                    });
-                }
-            }
-        });
-        if cur.id == STYLE_GAME {
-            let chosen = st.config.gamer_card.game.filter(|id| st.library.get(*id).is_some());
-            let label = chosen.map_or_else(|| "Your best game".to_string(), |id| crate::ui::game_name(st, id));
-            egui::ComboBox::from_id_salt("ls_card_game").selected_text(label).width(220.0).show_ui(ui, |ui| {
-                if ui.selectable_label(chosen.is_none(), "Your best game").clicked() {
-                    *click = Some(Click::Game(None));
-                }
-                for g in card.map(|c| c.games.as_slice()).unwrap_or_default() {
-                    if ui.selectable_label(chosen == Some(g.id), crate::ui::game_name(st, g.id)).clicked() {
-                        *click = Some(Click::Game(Some(g.id)));
-                    }
-                }
-            });
-        }
-        if cur.id == STYLE_PICTURE {
-            let busy = page.pick.is_some();
-            if ui.add_enabled(!busy, egui::Button::new("Choose picture…")).clicked() {
-                *click = Some(Click::ChoosePicture);
-            }
-        }
-        ui.add_space(12.0);
-        ui.label(RichText::new("Icons").color(pal.dim));
-        let choices = gc::icons::choices(&st.paths.data_dir);
-        let mut icons = st.config.gamer_card.icons.clone();
-        if gc::icons_combo(ui, "ls_card_icons", &choices, &mut icons) {
-            *click = Some(Click::Icons(icons));
-        }
-        ui.add_space(12.0);
         ui.label(RichText::new("Name").color(pal.dim));
         let auto = gc::automatic_name(&st.config.achievements.ra_username);
         let name = page.name.get_or_insert_with(|| st.config.gamer_card.name.clone());
@@ -288,6 +258,10 @@ fn controls(
         if r.changed() {
             st.config.gamer_card.name = name.trim().to_string();
             st.save_config();
+        }
+        ui.add_space(12.0);
+        if ui.selectable_label(page.choosing, "Look and icons").clicked() {
+            page.choosing = !page.choosing;
         }
         ui.add_space(12.0);
         let busy = page.shot.is_some();
@@ -306,6 +280,69 @@ fn controls(
         ui.add_space(4.0);
         ui.label(RichText::new(m).size(12.5).color(pal.dim));
     }
+}
+
+/// "Look and icons": the looks (and which game or picture they show), then the icon sets.
+fn choosers(
+    ui: &mut Ui,
+    st: &mut AppState,
+    pal: &Pal,
+    fonts: &paint::Fonts,
+    picking: bool,
+    card: Option<&Card>,
+    click: &mut Option<Click>,
+) {
+    let cur = gc::style(&st.config.gamer_card.style).id;
+    ui.label(RichText::new("Look").strong().color(pal.text));
+    ui.add_space(4.0);
+    if let Some(id) = super::card_choices::looks(ui, st, pal, fonts, card) {
+        if id == STYLE_PICTURE && st.config.gamer_card.picture.is_none() {
+            *click = Some(Click::ChoosePicture);
+        } else if id != cur {
+            *click = Some(Click::Style(id.to_string()));
+        }
+    }
+    if cur == STYLE_GAME {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Game").color(pal.dim));
+            game_choice(ui, st, card, click);
+        });
+    }
+    if cur == STYLE_PICTURE {
+        ui.add_space(6.0);
+        if ui.add_enabled(!picking, egui::Button::new("Choose picture…")).clicked() {
+            *click = Some(Click::ChoosePicture);
+        }
+    }
+    ui.add_space(14.0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Icons").strong().color(pal.text));
+        ui.add_space(8.0);
+        if ui.button("Open icon folder").on_hover_text("Make your own set from pictures").clicked() {
+            gc::icons::open_folder(st);
+        }
+    });
+    ui.add_space(4.0);
+    if let Some(v) = super::card_choices::icon_sets(ui, st, pal, fonts) {
+        *click = Some(Click::Icons(v));
+    }
+}
+
+/// Whose art the "Your game" look shows.
+fn game_choice(ui: &mut Ui, st: &AppState, card: Option<&Card>, click: &mut Option<Click>) {
+    let chosen = st.config.gamer_card.game.filter(|id| st.library.get(*id).is_some());
+    let label = chosen.map_or_else(|| "Your best game".to_string(), |id| crate::ui::game_name(st, id));
+    egui::ComboBox::from_id_salt("ls_card_game").selected_text(label).width(220.0).show_ui(ui, |ui| {
+        if ui.selectable_label(chosen.is_none(), "Your best game").clicked() {
+            *click = Some(Click::Game(None));
+        }
+        for g in card.map(|c| c.games.as_slice()).unwrap_or_default() {
+            if ui.selectable_label(chosen == Some(g.id), crate::ui::game_name(st, g.id)).clicked() {
+                *click = Some(Click::Game(Some(g.id)));
+            }
+        }
+    });
 }
 
 /// "Your games" by tier and "Rarest awards", side by side.
