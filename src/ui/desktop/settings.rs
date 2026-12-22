@@ -241,7 +241,7 @@ impl DesktopUi {
                                 }
                                 Tab::Emulation => super::emulation_ui::emulation(ui, st, d, &pal),
                                 Tab::Appearance => appearance::page(ui, st, d, &pal, self),
-                                Tab::Display => display::page(ui, st, &pal),
+                                Tab::Display => display::page(ui, st, d, &pal),
                                 Tab::Controller => controller::page(ui, st, d, &pal),
                                 Tab::Metadata => metadata::page(ui, st, d, &pal),
                                 Tab::Achievements => achievements::page(ui, st, d, &pal),
@@ -304,3 +304,6 @@ pub(crate) fn expand_tilde(s: &str) -> PathBuf {
     }
     PathBuf::from(s)
 }
+
+#[cfg(test)]
+mod tests;
