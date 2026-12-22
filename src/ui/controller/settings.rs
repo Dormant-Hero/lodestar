@@ -1305,7 +1305,7 @@ text = "{system.battery}"
             (i.value.unwrap_or_default(), i.help.unwrap_or_default())
         };
         let (value, help) = row(&st);
-        assert_eq!(value, "Classic");
+        assert_eq!(value, "Aurora");
         assert!(help.contains("desktop mode"), "{help}");
         let mut ui = ControllerUi::new();
         let mut seen = vec![];
@@ -1313,15 +1313,15 @@ text = "{system.battery}"
             ui.apply_setting(&mut st, Setting::AppIcon);
             seen.push(row(&st).0);
         }
-        assert_eq!(seen[..3], ["Star chart", "Star chart bold", "Aurora"]);
-        assert_eq!(seen.last().map(String::as_str), Some("Classic"), "round to the first");
-        assert_eq!(st.config.app_icon, "", "the default again");
+        assert_eq!(seen[..3], ["Star chart", "Star chart bold", "Dusk"]);
+        assert_eq!(seen.last().map(String::as_str), Some("Aurora"), "round to the first");
+        assert_eq!(st.config.app_icon, "aurora", "the default again");
         let src = dir.path().join("mine.png");
         image::RgbaImage::from_pixel(64, 64, image::Rgba([9, 9, 200, 255])).save(&src).unwrap();
         st.use_own_app_icon(crate::icon::custom::read(&src).unwrap()).unwrap();
         assert_eq!(row(&st).0, "Your image");
         ui.apply_setting(&mut st, Setting::AppIcon);
-        assert_eq!(row(&st).0, "Classic", "after the picture, the first again");
+        assert_eq!(row(&st).0, "Aurora", "after the picture, the first again");
     }
 
     /// Settings → Visuals → Add videos switches to desktop mode and asks it to open the screen.

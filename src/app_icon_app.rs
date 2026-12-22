@@ -49,8 +49,8 @@ pub enum MenuIcon {
     Foreign,
     /// Lodestar's own icon is there, showing this choice (its id).
     Shows(String),
-    /// Lodestar's own icon is there, but none of the choices: a picture the user had before, or
-    /// a change that was cut off.
+    /// Lodestar's own icon is there, but none of the choices: a picture the user had before, an
+    /// icon no longer offered, or a change that was cut off.
     Earlier,
     /// Changing it failed (why, in words).
     Failed(String),
@@ -94,10 +94,7 @@ impl AppState {
     /// The choices Settings shows: the built-in icons, then the user's own image when one is
     /// kept.
     pub(crate) fn app_icon_choices(&self) -> Vec<Choice> {
-        let mut v: Vec<Choice> = icon::BUILTINS
-            .iter()
-            .map(|b| Choice { id: b.id.to_string(), name: b.name.to_string(), art: Art::Builtin(b) })
-            .collect();
+        let mut v: Vec<Choice> = icon::BUILTINS.iter().map(choice_of).collect();
         v.extend(self.own_icon());
         v
     }
@@ -133,13 +130,13 @@ impl AppState {
     }
 
     /// Choose `id` (a built-in icon's, or [`CUSTOM`]): saved, used at once, and put in the app
-    /// menu too when the icon there is Lodestar's own.
+    /// menu too when the icon there is Lodestar's own. The default is saved by its name as well:
+    /// who picks it keeps it, also in a Lodestar with another default.
     pub(crate) fn set_app_icon(&mut self, id: &str) {
-        let id = if id == icon::DEFAULT { String::new() } else { id.to_string() };
         if self.config.app_icon == id {
             return;
         }
-        self.config.app_icon = id;
+        self.config.app_icon = id.to_string();
         self.save_config();
         self.apply_app_icon();
         self.check_menu_icon(true);
@@ -219,7 +216,7 @@ impl AppState {
 }
 
 /// The choice `id` (`Config::app_icon`) names, or the default when it can't be used (an image
-/// that is gone, an icon of a newer Lodestar). `data_dir` keeps the user's own image.
+/// that is gone, an icon of a newer Lodestar, one no longer offered). `data_dir` keeps the user's own image.
 pub fn choice_for(id: &str, data_dir: &Path) -> Choice {
     if id == CUSTOM
         && let Some(img) = custom::load(data_dir)
@@ -231,14 +228,41 @@ pub fn choice_for(id: &str, data_dir: &Path) -> Choice {
 
 /// The built-in icon `id` names, or the default one.
 fn builtin_choice(id: &str) -> Choice {
-    let b = icon::builtin(id).unwrap_or_else(icon::default_builtin);
+    choice_of(icon::builtin(id).unwrap_or_else(icon::default_builtin))
+}
+
+fn choice_of(b: &'static icon::Builtin) -> Choice {
     Choice { id: b.id.into(), name: b.name.into(), art: Art::Builtin(b) }
+}
+
+/// An app menu that still has an icon Lodestar no longer offers gets `now`, the one in use, when
+/// every file there is Lodestar's own. Called before the window opens, so that the desktop never
+/// shows the old icon for it; only the first start after an update has anything to do.
+pub fn replace_retired_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
+    if !menu::shows_retired(hicolor) {
+        return;
+    }
+    let record = menu::Record::new(data_dir);
+    // The icon in use too: a change cut off halfway leaves some of its files.
+    let known: Vec<Art> = icon::RETIRED.iter().map(Art::Builtin).chain([now.art.clone()]).collect();
+    match menu::check(hicolor, &record, &known) {
+        menu::Found::Ours(_) => match menu::apply(hicolor, &record, &now.art) {
+            Ok(()) => {
+                menu::refresh(hicolor);
+                log::info!("menu icon changed from an old one to {}", now.id);
+            }
+            Err(e) => log::warn!("menu icon: changing {}: {e:#}", hicolor.display()),
+        },
+        menu::Found::Foreign(why) => log::info!("menu icon left as it is: {why}"),
+        menu::Found::Missing => {}
+    }
 }
 
 /// The menu icon in `hicolor` among `choices`, changed to `want` first when `change` and it is
 /// Lodestar's own.
 fn look(hicolor: &Path, record: &menu::Record, choices: &[Choice], want: &str, change: bool) -> MenuIcon {
-    let arts: Vec<Art> = choices.iter().map(|c| c.art.clone()).collect();
+    // The icons no longer offered come after the choices: Lodestar's own, but none of them.
+    let arts: Vec<Art> = choices.iter().map(|c| c.art.clone()).chain(icon::RETIRED.iter().map(Art::Builtin)).collect();
     let shows = match menu::check(hicolor, record, &arts) {
         menu::Found::Missing => return MenuIcon::Missing,
         menu::Found::Foreign(why) => {
@@ -247,7 +271,7 @@ fn look(hicolor: &Path, record: &menu::Record, choices: &[Choice], want: &str, c
         }
         // The user's picture can look like a built-in icon: the one in use counts first.
         menu::Found::Ours(all) => {
-            let ids = || all.iter().map(|&i| choices[i].id.as_str());
+            let ids = || all.iter().filter_map(|&i| choices.get(i)).map(|c| c.id.as_str());
             ids().find(|id| *id == want).or_else(|| ids().next()).map(str::to_string)
         }
     };
@@ -282,11 +306,12 @@ mod tests {
         assert_eq!(st.config.app_icon, "");
         assert_eq!(st.app_icon_choice().id, icon::DEFAULT);
         let ids: Vec<_> = st.app_icon_choices().into_iter().map(|c| c.id).collect();
-        assert_eq!(ids.first().map(String::as_str), Some("classic"));
+        assert_eq!(ids.first().map(String::as_str), Some("aurora"));
+        assert!(!ids.iter().any(|id| id == "classic"), "no longer offered");
         assert_eq!(ids, icon::BUILTINS.iter().map(|b| b.id).collect::<Vec<_>>(), "no own image yet");
     }
 
-    /// Choosing an icon keeps it; choosing the default again leaves config.toml without it.
+    /// Choosing an icon keeps it, the default too: an older Lodestar has another default.
     #[test]
     fn a_chosen_icon_is_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -295,16 +320,16 @@ mod tests {
         assert_eq!(st.config.app_icon, "star-chart");
         assert_eq!(st.app_icon_choice().id, "star-chart");
         st.set_app_icon(icon::DEFAULT);
-        assert_eq!(st.config.app_icon, "");
+        assert_eq!(st.config.app_icon, "aurora");
     }
 
-    /// An icon this Lodestar doesn't have (chosen in a newer one), or an own image that is gone,
+    /// An icon this Lodestar doesn't have (a newer one's, or Classic), or an own image that is gone,
     /// falls back to the default without changing the saved choice.
     #[test]
     fn an_unusable_choice_uses_the_default() {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
-        for id in ["from-a-newer-lodestar", CUSTOM] {
+        for id in ["from-a-newer-lodestar", "classic", CUSTOM] {
             st.config.app_icon = id.into();
             assert_eq!(st.app_icon_choice().id, icon::DEFAULT, "{id}");
             assert_eq!(st.config.app_icon, id);
@@ -396,6 +421,79 @@ mod tests {
         let img = Arc::new(image::RgbaImage::from_pixel(64, 64, image::Rgba([1, 2, 3, 255])));
         assert_eq!(st.use_own_app_icon(img), Err(custom::Problem::NotSaved));
         assert_eq!((st.config.app_icon.as_str(), st.app_icon_choice().id.as_str()), ("", icon::DEFAULT));
+    }
+
+    /// The menu's scalable icon.
+    fn menu_svg(st: &AppState) -> Vec<u8> {
+        std::fs::read(hicolor(st).join("scalable/apps/lodestar.svg")).unwrap()
+    }
+
+    fn start(st: &AppState) {
+        let now = choice_for(&st.config.app_icon, &st.paths.data_dir);
+        replace_retired_menu_icon(&hicolor(st), &st.paths.data_dir, &now);
+    }
+
+    /// The first start after an update: a menu that still has Classic gets the icon in use (the
+    /// new default, or what the user chose), every size of it.
+    #[test]
+    fn classic_in_the_menu_becomes_the_icon_in_use() {
+        for (saved, want) in [("", "aurora"), ("classic", "aurora"), ("dusk", "dusk")] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut st = AppState::for_test(dir.path());
+            st.config.app_icon = saved.into();
+            icon::export_icon(&hicolor(&st), &icon::RETIRED[0]).unwrap();
+            st.check_menu_icon(false);
+            assert_eq!(st.menu_icon(), MenuIcon::Earlier, "Lodestar's own, but not offered");
+            start(&st);
+            st.check_menu_icon(false);
+            assert_eq!(st.menu_icon(), MenuIcon::Shows(want.into()), "{saved}");
+            assert_eq!(menu_svg(&st), icon::builtin(want).unwrap().svg());
+            assert_eq!(st.config.app_icon, saved, "the settings stay as they were");
+        }
+    }
+
+    /// The user's own picture takes Classic's place too, and a change cut off halfway is finished
+    /// at the next start.
+    #[test]
+    fn classic_gives_way_to_a_picture_and_after_a_cut_off_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.use_own_app_icon(Arc::new(image::RgbaImage::from_pixel(64, 64, image::Rgba([7, 90, 7, 255])))).unwrap();
+        icon::export_icon(&hicolor(&st), &icon::RETIRED[0]).unwrap();
+        start(&st);
+        st.check_menu_icon(false);
+        assert_eq!(st.menu_icon(), MenuIcon::Shows(CUSTOM.into()));
+
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::for_test(dir.path());
+        icon::export_icon(&hicolor(&st), &icon::RETIRED[0]).unwrap();
+        let small = icon::png(&Art::Builtin(icon::default_builtin()), 16).unwrap();
+        std::fs::write(hicolor(&st).join("16x16/apps/lodestar.png"), small).unwrap();
+        start(&st);
+        st.check_menu_icon(false);
+        assert_eq!(st.menu_icon(), MenuIcon::Shows("aurora".into()));
+    }
+
+    /// Any other menu icon stays at start: one of Lodestar's that is still offered, someone
+    /// else's, one with a file changed by hand, none at all.
+    #[test]
+    fn only_classic_is_replaced_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        start(&st);
+        assert!(!hicolor(&st).exists(), "nothing written");
+        icon::export_icon(&hicolor(&st), icon::builtin("star-chart").unwrap()).unwrap();
+        st.config.app_icon = "dusk".into();
+        start(&st);
+        assert_eq!(menu_svg(&st), icon::builtin("star-chart").unwrap().svg());
+        std::fs::write(hicolor(&st).join("scalable/apps/lodestar.svg"), b"<svg/>").unwrap();
+        start(&st);
+        assert_eq!(menu_svg(&st), b"<svg/>");
+        icon::export_icon(&hicolor(&st), &icon::RETIRED[0]).unwrap();
+        let png = hicolor(&st).join("48x48/apps/lodestar.png");
+        image::RgbaImage::from_pixel(48, 48, image::Rgba([1, 2, 3, 255])).save(&png).unwrap();
+        start(&st);
+        assert_eq!(menu_svg(&st), icon::RETIRED[0].svg());
     }
 
     /// Someone else's icon under Lodestar's name stays as it was.

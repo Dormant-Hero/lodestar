@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### A new icon
+- **Lodestar has a new icon, Aurora**: a controller and a guiding star under northern lights. It replaces the old
+  star, which is no longer offered. If you hadn't chosen an icon you get the new one too, in the app menu as well
+  when Lodestar was installed with install.sh; an icon or picture you chose stays. To change it: Settings →
+  Appearance → App icon (in controller mode, Settings → Visuals → App icon).
+
 ### Fixes
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old

@@ -35,8 +35,8 @@ fn small_sizes_use_their_own_art() {
     assert_eq!(b.svg_for(32), include_bytes!("../../assets/app-icons/star-chart-32.svg"));
     assert_eq!(b.svg_for(48), b.svg());
     assert_ne!(Art::Builtin(b).render(16), render_svg(b.svg(), 16), "the 16 px art differs from the full art");
-    let classic = builtin("classic").unwrap();
-    assert_eq!(classic.svg_for(16), classic.svg());
+    let classic = &RETIRED[0];
+    assert_eq!(classic.svg_for(16), classic.svg(), "no art of its own for small sizes");
 }
 
 /// Ids are what config.toml keeps: unique, plain, and the default is one of them.
@@ -49,8 +49,17 @@ fn builtin_ids_are_unique_and_the_default_is_listed() {
     assert_eq!(sorted.len(), ids.len(), "{ids:?}");
     assert!(ids.iter().all(|id| id.bytes().all(|c| c.is_ascii_lowercase() || c == b'-')), "{ids:?}");
     assert_eq!(default_builtin().id, DEFAULT);
-    assert_eq!(DEFAULT, "classic", "existing users keep the icon they have");
+    assert_eq!((DEFAULT, BUILTINS[0].id), ("aurora", "aurora"), "the default is the first one Settings shows");
+    for r in RETIRED {
+        assert!(builtin(r.id).is_none(), "{} is no longer offered, nor its id used again", r.id);
+    }
     assert!(builtin("custom").is_none(), "\"custom\" is the user's own image");
+}
+
+/// What install.sh and the AppImage put beside the exported icons is the default icon too.
+#[test]
+fn the_packaged_icon_is_the_default_one() {
+    assert!(default_builtin().svg() == include_bytes!("../../packaging/lodestar.svg"));
 }
 
 /// The export writes every size and the scalable SVG of the default icon.

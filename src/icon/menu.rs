@@ -166,6 +166,13 @@ pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
     Found::Ours(all)
 }
 
+/// Whether the menu still has an icon Lodestar no longer offers ([`super::RETIRED`]), by its
+/// scalable file alone: quick enough for every start.
+pub fn shows_retired(hicolor: &Path) -> bool {
+    custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg")))
+        .is_ok_and(|svg| super::RETIRED.iter().any(|r| r.svg() == svg))
+}
+
 /// Write `art` over Lodestar's own icons in `hicolor` (only after [`check`] found them ours):
 /// every usual size and any other size that was there, each file whole. A built-in icon also
 /// gets the scalable SVG; the user's own image has none, so an old one is removed. `record` names
