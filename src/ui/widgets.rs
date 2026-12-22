@@ -380,8 +380,6 @@ pub enum Icon {
     Save,
     /// Two upright bars: pause (Pause game).
     Pause,
-    /// A right-pointing triangle: continue (a paused game's Resume).
-    Play,
 }
 
 /// Paint an icon centred in `rect` (drawn in a ~16px box scaled to the rect).
@@ -605,9 +603,6 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             for x in [-3.0, 3.0] {
                 painter.rect_filled(Rect::from_center_size(p(x, 0.0), vec2(3.0 * u, 11.0 * u)), 0.8 * u, color);
             }
-        }
-        Icon::Play => {
-            painter.add(Shape::convex_polygon(vec![p(-4.0, -6.0), p(6.0, 0.0), p(-4.0, 6.0)], color, Stroke::NONE));
         }
         Icon::Trash => {
             painter.line_segment([p(-6.0, -4.0), p(6.0, -4.0)], st);

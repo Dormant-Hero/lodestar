@@ -698,12 +698,20 @@ impl DesktopUi {
         } else if resp.hovered() || resp.has_focus() {
             p.rect_filled(rect, br, Color32::from_white_alpha(26));
         }
-        let icon = if paused { Icon::Play } else { Icon::Pause };
-        paint_icon(p, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)), icon, pal.text);
-        let tip = if paused {
-            "Resume".to_string()
+        let glyph = Rect::from_center_size(rect.center(), vec2(16.0, 16.0));
+        if paused {
+            play_triangle(p, glyph.shrink(1.0), pal.text);
         } else {
-            format!("Pause\n\n{}", crate::ui::controller::settings::PAUSE_GAME_WARNING)
+            paint_icon(p, glyph, Icon::Pause, pal.text);
+        }
+        // The status bar's words, under the button's name (it shows no text of its own).
+        let tip = if paused {
+            "Resume\n\nThe game continues where it stopped.".to_string()
+        } else {
+            format!(
+                "Pause\n\nFreeze the game until you resume it. {}",
+                crate::ui::controller::settings::PAUSE_GAME_WARNING
+            )
         };
         if resp.on_hover_text(tip).clicked() {
             self.push(Action::Pause(g.id, !paused));
