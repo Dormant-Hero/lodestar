@@ -125,7 +125,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
                 ch |= switch_row(
                     ui,
                     "Show my level in the top bar",
-                    "After the view buttons; click it to open the card",
+                    "After the view buttons, in a window wide enough; click it to open the card",
                     &mut g.bar_chip,
                     pal,
                 );
@@ -341,15 +341,15 @@ fn emulators(ui: &mut Ui, st: &mut AppState, p: &mut AchPage, pal: &Pal) {
 fn card_icons(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     use crate::ui::gamer_card::{icons, paint};
     ui.add_space(14.0);
-    heading(ui, "Gamer card icons", pal);
     ui.horizontal(|ui| {
-        hint_text(ui, "Only the pictures change: your level and points stay the same.", pal);
+        ui.label(egui::RichText::new("Gamer card icons").size(15.0).strong().color(pal.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Open icon folder").on_hover_text("Make your own set from pictures").clicked() {
                 icons::open_folder(st);
             }
         });
     });
+    hint_text(ui, "Only the pictures change: your level and points stay the same.", pal);
     ui.add_space(6.0);
     let fonts = paint::Fonts { regular: egui::FontFamily::Proportional, bold: egui::FontFamily::Proportional };
     let Some(v) = crate::ui::desktop::card_choices::icon_sets(ui, st, pal, &fonts) else { return false };

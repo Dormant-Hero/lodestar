@@ -2352,7 +2352,24 @@ fn the_level_in_the_top_bar_gives_way_first_and_stays_put() {
         assert!(places.iter().all(|p| *p == places[0]), "the same in every view at {width} px: {places:?}");
         seen.push(places[0].0);
     }
-    assert!(seen.contains(&0) && seen.contains(&1) && seen.last() == Some(&2), "{seen:?}");
+    assert!(seen.contains(&0) && seen.last() == Some(&2), "{seen:?}");
+}
+
+/// Widening the window never takes the level away again; it is the number alone before it goes.
+#[test]
+fn the_level_in_the_top_bar_stays_as_the_window_grows() {
+    let mut st = card_lib(true);
+    let level = crate::ui::gamer_card::card(&st).unwrap().level.level.to_string();
+    let seen: Vec<(i32, bool, bool)> = (900..=2060)
+        .step_by(10)
+        .map(|w| {
+            let (bar, at) = bar_at(&mut st, w as f32);
+            (w, at.is_some(), bar.contains(&level))
+        })
+        .collect();
+    let first = seen.iter().position(|s| s.1).expect("shown in a wide window");
+    assert!(first > 0 && seen[first].2, "the number alone first: {:?}", seen[first]);
+    assert!(seen[first..].iter().all(|s| s.1), "gone again: {:?}", seen[first..].iter().find(|s| !s.1));
 }
 
 /// Showing the level never starts the card: before it was opened the bar only names it, and a

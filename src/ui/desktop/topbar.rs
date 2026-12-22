@@ -400,7 +400,8 @@ impl DesktopUi {
     }
 
     /// What the controls after the view buttons take, with a search box still worth typing in:
-    /// the slider's room counts in every view, so the level chip is the same in all of them.
+    /// the slider's room counts in every view, so the level chip is the same in all of them, and
+    /// at every width, so the chip doesn't go again when the window grows to where the slider is.
     fn room_after_views(&self, ui: &Ui, d: &DesktopConfig, fit: BarFit) -> f32 {
         let tb = &d.topbar;
         let item = |w: f32| w + 6.0;
@@ -409,7 +410,7 @@ impl DesktopUi {
         let mut w = 3.0 * 4.0 + item(SEARCH_FULL_HINT + 12.0);
         w += button(TopBarItem::Details) + button(TopBarItem::Sidebar) + button(TopBarItem::Reverse);
         w += button(TopBarItem::Random);
-        if fit.slider && tb.shows(TopBarItem::CoverSize) {
+        if tb.shows(TopBarItem::CoverSize) {
             w += 10.0 + item(ui.spacing().slider_width);
         }
         if tb.shows(TopBarItem::Sort) {

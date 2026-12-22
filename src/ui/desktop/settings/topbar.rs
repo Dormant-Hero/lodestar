@@ -44,7 +44,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
         if card {
             ch |= ui
                 .checkbox(&mut st.config.gamer_card.bar_chip, "Gamer card level")
-                .on_hover_text("Your level after the view buttons; click it to open the card")
+                .on_hover_text("Your level after the view buttons, in a window wide enough; click it to open the card")
                 .changed();
         }
     });
