@@ -13,7 +13,6 @@ use std::path::PathBuf;
 
 mod achievements;
 mod app_icon;
-mod app_menu;
 mod appearance;
 mod controller;
 mod display;
@@ -122,8 +121,6 @@ pub(crate) struct SettingsDlg {
     pub(super) to_topbar: bool,
     /// Appearance → App icon.
     pub(super) icon: app_icon::IconPage,
-    /// General: the app menu was looked at since Settings opened.
-    looked_at_menu: bool,
 }
 
 impl SettingsDlg {
@@ -153,7 +150,6 @@ impl SettingsDlg {
             to_sidebar: false,
             to_topbar: false,
             icon: Default::default(),
-            looked_at_menu: false,
         }
     }
 }

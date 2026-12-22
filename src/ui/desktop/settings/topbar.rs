@@ -73,7 +73,7 @@ mod tests {
     /// a newer version's choices alone.
     #[test]
     fn show_them_all_keeps_a_newer_versions_choices() {
-        let mut tb = TopBarChoice { hidden: vec!["badges".into()] };
+        let mut tb = TopBarChoice { hidden: vec!["badges".into()], ..Default::default() };
         assert!(!any_hidden(&tb), "nothing this version knows is hidden");
         tb.set(TopBarItem::Group, false);
         tb.set(TopBarItem::Search, false);

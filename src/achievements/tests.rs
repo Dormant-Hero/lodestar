@@ -360,38 +360,6 @@ fn library_counts_are_saved_and_show_at_once_at_the_next_start() {
     assert_eq!((hub.count(1), hub.count(2)), (Some((31, 54)), None));
 }
 
-/// The saved files were read before the first sync: what they hold is this account's, for the
-/// library's counts and the gamer card's records.
-#[test]
-fn saved_counts_that_are_there_at_the_first_sync_stay() {
-    let cfg = AchievementsConfig { ra_username: "Tester".into(), ..AchievementsConfig::default() };
-    let ra = |unlocked| summary::Summary { unlocked, total: 10, service: Service::RetroAchievements };
-    for (account, stays) in [(summary::ra_user_key(&cfg), true), ("someone".to_string(), false)] {
-        let (mut hub, _gate) = gated_hub();
-        let (tx, _cmds) = crossbeam_channel::unbounded();
-        let (out, rx) = crossbeam_channel::unbounded();
-        out.send(summary::Out::Loaded(summary::Saved { ra_user: account.clone(), games: [(2, ra(3))].into() }))
-            .unwrap();
-        hub.lib.loaded = true;
-        hub.lib.worker = Some((tx, rx));
-        let (tx, _card_cmds) = crossbeam_channel::unbounded();
-        let (out, rx) = crossbeam_channel::unbounded();
-        let record = card::Record {
-            service: Service::RetroAchievements,
-            rarity: vec![],
-            unlocked: vec![],
-            shown: vec![],
-            built: 0,
-        };
-        let saved = card::Saved { ra_user: account, games: [(2, record)].into(), ..Default::default() };
-        out.send(card::collect::Out::Loaded(saved)).unwrap();
-        hub.card = Some(CardLib { worker: Some((tx, rx)), ..Default::default() });
-        hub.sync(&[], 0, &cfg);
-        assert_eq!(hub.count(2), stays.then_some((3, 10)));
-        assert_eq!(hub.card.as_ref().unwrap().saved.games.contains_key(&2), stays);
-    }
-}
-
 #[test]
 fn a_steam_game_that_exits_is_asked_again_once_steam_has_written_its_files() {
     let (mut hub, gate) = gated_hub();

@@ -18,7 +18,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-pub mod aim;
 pub mod archive;
 pub mod contents;
 pub mod find;
