@@ -3,6 +3,15 @@ use crate::library::Library;
 use crate::model::Game;
 use crate::ui::desktop::theme_creator::preview::Preview;
 
+thread_local! {
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The parts are laid out to find their cuts.
+pub(super) fn looked() {
+    LOOKED.with(|n| n.set(n.get() + 1));
+}
+
 /// The preview's lines about `parts` for a library of `games` whose first game has `tags` tags.
 fn lines(parts: &str, games: usize, tags: usize) -> Vec<String> {
     let dir = tempfile::tempdir().unwrap();
@@ -32,7 +41,8 @@ fn lines(parts: &str, games: usize, tags: usize) -> Vec<String> {
     let found = look(&mut st, vec![]);
     let level = |f: &Finding| if f.text.contains("Nothing is left out") { Level::Note } else { Level::Warning };
     assert!(found.iter().all(|f| f.level == level(f)));
-    assert_eq!(look(&mut st, vec![]), found, "the same lines while nothing changes");
+    let looks = LOOKED.get();
+    assert_eq!((look(&mut st, vec![]), LOOKED.get()), (found.clone(), looks), "not looked for again");
     found.into_iter().map(|f| f.text).collect()
 }
 
@@ -114,6 +124,64 @@ fn a_window_full_of_tiles_has_limits_of_its_own() {
         ]
     );
     assert_eq!(lines(&part("row", &RECT.repeat(2_000)), 300, 0), [format!("[desktop.views.row] {full}")]);
+}
+
+#[test]
+fn a_window_is_as_large_as_they_come_whatever_the_library() {
+    // 200 tiles, or as many as there are games, would fit.
+    let found = lines(&part("tile", &RECT.repeat(400)), 3, 0);
+    assert!(found.len() == 1 && found[0].contains("a window full of these holds more"), "{found:?}");
+}
+
+#[test]
+fn the_parts_share_the_letters_of_a_frame() {
+    let texts = |sizes: std::ops::Range<usize>| -> String {
+        let text = "Some of the words the game says";
+        sizes.map(|i| format!("{{ type = \"text\", text = \"{text}\", style = {{ font_size = {i} }} }},")).collect()
+    };
+    let stack = |sizes| format!("{{ type = \"box\", layout = \"stack\", children = [{}] }},", texts(sizes));
+    let (page, panel) = (part("page", &stack(40..60)), stack(61..75));
+    assert_eq!(lines(&page, 1, 0), Vec::<String>::new());
+    assert_eq!(lines(&part("panel", &panel), 1, 0), Vec::<String>::new());
+    let found = lines(&format!("{page}[desktop.views.panel]\nelements = [{panel}]\n"), 1, 0);
+    assert!(found.len() == 1 && found[0].starts_with("[desktop.views.panel]"), "{found:?}");
+    assert!(found[0].contains("take more letters than Lodestar draws in one frame"));
+}
+
+#[test]
+fn pictures_still_loading_are_looked_at_again_until_they_are_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![Game::blank("Celeste")]);
+    let folder = dir.path().join("t");
+    std::fs::create_dir_all(&folder).unwrap();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(folder.join("t.png")).unwrap();
+    let tiled = "{ type = \"image\", id = \"t\", path = \"t.png\", tile = true },";
+    let doc = Doc::new("t".into(), folder, &part("page", &tiled.repeat(40))).unwrap();
+    let mut shown = Preview::default();
+    let mut look = || {
+        st.images.begin_frame();
+        let mut found = vec![];
+        let ctx = st.ctx().clone();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            found = shown.cuts(ui, &mut st, &doc).to_vec();
+            assert_eq!(shown.cuts(ui, &mut st, &doc).len(), found.len());
+        });
+        out.textures_delta.clear();
+        found
+    };
+    let before = LOOKED.get();
+    assert_eq!(look().len(), 0);
+    assert_eq!(LOOKED.get() - before, 1, "once a frame");
+    let found = (0..LOOKS).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        Some(look()).filter(|f| !f.is_empty())
+    });
+    assert!(found.unwrap()[0].text.contains("It is cut off at “t”"));
+    look();
+    let looks = LOOKED.get();
+    look();
+    assert_eq!(LOOKED.get(), looks, "all there");
 }
 
 #[test]

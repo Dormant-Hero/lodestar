@@ -1,6 +1,6 @@
 //! The Check page's lines about where a limit cuts a desktop part off. How much a part holds
-//! follows the game it shows, so each part is laid out for the preview's game, out of sight,
-//! and the renderer says what it left out or no longer makes ahead.
+//! follows the game it shows, so each part is laid out for the preview's game, out of sight, in
+//! the largest window, and the renderer says what it left out or no longer makes ahead.
 
 use super::doc::Doc;
 use super::preview::Preview;
@@ -8,10 +8,18 @@ use super::validate::{Finding, Level, fixed_looks_past_ahead, fixed_texts_too_lo
 use crate::app::AppState;
 use crate::theme::render::{Cut, DeskScene, DeskUi, ItemPlace, Items, Limit, Renderer, Scene, SceneExtra};
 use crate::theme::{DeskPart, Theme, ViewKind, ViewRef};
-use egui::{Rect, Ui, vec2};
+use egui::{Rect, Ui, Vec2, vec2};
 
-/// The most tiles or list rows a window has room for: small covers on a large screen.
-const ON_SCREEN: usize = 200;
+/// The largest window a part is drawn in, in points: 4K at the smallest interface size.
+const WINDOW: Vec2 = vec2(5120.0, 2880.0);
+/// The smallest covers, and how many of them it shows, their names left out: 46 across, 19 rows.
+const SMALLEST_COVER: Vec2 = vec2(100.0, 150.0);
+const TILES: usize = 46 * 19;
+/// How many list rows or group headers it shows.
+const ROWS: usize = 130;
+
+/// How often the parts are looked at again at most while pictures of theirs still load.
+const LOOKS: u8 = 60;
 
 /// What the lines were found for: the theme (its changes and colour scheme), the library, and
 /// the collection and game the preview shows.
@@ -19,29 +27,46 @@ type FoundFor = (u64, Option<String>, u64, usize, usize);
 
 /// The lines of the last look, and what they were found for.
 #[derive(Default)]
-pub struct Cuts(Option<(FoundFor, Vec<Finding>)>);
+pub struct Cuts {
+    found_for: Option<FoundFor>,
+    found: Vec<Finding>,
+    /// How often to look again, as pictures were still loading: a tiled one counts for nothing
+    /// until it is there, and one no longer asked for isn't loaded.
+    again: u8,
+    /// The frame of the last look.
+    looked_in: u64,
+}
 
 impl Preview {
     /// Where a limit cuts a desktop part off for the preview's game. Looked for again when the
     /// theme or the game changes, but not during a drag, which changes the theme each frame.
     pub fn cuts(&mut self, ui: &mut Ui, st: &mut AppState, doc: &Doc) -> &[Finding] {
         let found_for = (doc.rev, self.scheme.clone(), st.library.generation, self.game_coll, self.game_sel);
-        let known = self.cuts.0.as_ref().is_some_and(|(of, _)| *of == found_for);
-        if !known && !ui.input(|i| i.pointer.any_down()) {
-            let found = if doc.file.desktop.views.is_empty() { vec![] } else { self.find_cuts(ui, st, doc) };
-            self.cuts.0 = Some((found_for, found));
+        let known = self.cuts.found_for.as_ref() == Some(&found_for);
+        let frame = ui.ctx().cumulative_frame_nr();
+        let again = self.cuts.again > 0 && self.cuts.looked_in != frame;
+        if (!known || again) && !ui.input(|i| i.pointer.any_down()) {
+            let left = if known { self.cuts.again - 1 } else { LOOKS };
+            let drawn = !doc.file.desktop.views.is_empty();
+            let found = if drawn { self.find_cuts(ui, st, doc) } else { vec![] };
+            let again = if drawn && st.images.waiting() > 0 { left } else { 0 };
+            self.cuts = Cuts { found_for: Some(found_for), found, again, looked_in: frame };
         }
-        self.cuts.0.as_ref().map_or(&[], |(_, found)| found)
+        &self.cuts.found
     }
 
     fn find_cuts(&mut self, ui: &mut Ui, st: &mut AppState, doc: &Doc) -> Vec<Finding> {
+        #[cfg(test)]
+        tests::looked();
         let theme = self.ensure_theme(doc);
         self.ensure_data(&st.library);
         let (list, shown) = self.games();
         let name = shown.map(|i| st.library.games[i].name.clone());
         let mut found = vec![];
+        // One for all the parts, as a window has: they share the letters of a frame.
+        let mut renderer = Renderer::new();
         for part in DeskPart::ALL {
-            for cut in cuts_of(ui, st, &theme, part, list, shown) {
+            for cut in cuts_of(&mut renderer, ui, st, &theme, part, list, shown) {
                 // What the file alone makes certain has its line already.
                 let certain = match cut.limit {
                     Limit::Reading => fixed_texts_too_long(&doc.file, part),
@@ -57,9 +82,10 @@ impl Preview {
     }
 }
 
-/// Lay `part` out with a renderer of its own, once, or for a tile, list row or group header
-/// once for each of the first games in `list`, as the window does in one frame.
+/// Lay `part` out once, or a tile, list row or group header as often as the window shows it, for
+/// the games in `list` over and over.
 fn cuts_of(
+    renderer: &mut Renderer,
     ui: &mut Ui,
     st: &mut AppState,
     theme: &Theme,
@@ -67,16 +93,18 @@ fn cuts_of(
     list: &[usize],
     shown: Option<usize>,
 ) -> Vec<Cut> {
-    let mut renderer = Renderer::new();
     let Some(prepared) = renderer.prepare(theme, ViewRef::Desktop(part), None, None) else { return vec![] };
-    let cover_width = st.config.desktop.cover_width;
-    let cover_height = cover_width * 1.5;
+    let [cover_width, cover_height] = SMALLEST_COVER.into();
     let desk_ui = DeskUi { show_names: true, background_image: true, cover_width, cover_height };
-    let repeated = matches!(part, DeskPart::Tile | DeskPart::Row | DeskPart::Group);
-    let size = if repeated { vec2(cover_width, cover_height) } else { vec2(1600.0, 900.0) };
+    let (count, size) = match part {
+        DeskPart::Tile => (TILES, SMALLEST_COVER),
+        DeskPart::Row | DeskPart::Group => (ROWS, vec2(WINDOW.x, WINDOW.y / ROWS as f32)),
+        _ => (1, WINDOW),
+    };
+    let repeated = count > 1;
     let rect = Rect::from_min_size(ui.max_rect().min, size);
     let items: Vec<Option<usize>> =
-        if repeated { list.iter().take(ON_SCREEN).copied().map(Some).collect() } else { vec![shown] };
+        if repeated { list.iter().cycle().take(count).copied().map(Some).collect() } else { vec![shown] };
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).invisible());
     child.set_clip_rect(rect);
     let mut cuts: Vec<Cut> = vec![];
