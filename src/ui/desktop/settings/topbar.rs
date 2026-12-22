@@ -18,6 +18,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
         pal,
     );
     let mut ch = false;
+    let card = crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements);
     let tb = &mut st.config.desktop.topbar;
     ui.horizontal_wrapped(|ui| {
         for item in TopBarItem::ALL {
@@ -37,6 +38,14 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
                 tb.set(item, on);
                 ch = true;
             }
+        }
+        // An extra, off until it is asked for: not one of the bar's own controls, so "Show them
+        // all" leaves it as it is.
+        if card {
+            ch |= ui
+                .checkbox(&mut st.config.gamer_card.bar_chip, "Gamer card level")
+                .on_hover_text("Your level after the view buttons; click it to open the card")
+                .changed();
         }
     });
     if any_hidden(tb) && ui.button("Show them all").clicked() {

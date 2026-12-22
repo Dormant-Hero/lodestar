@@ -294,6 +294,11 @@ pub fn shown(cfg: &CardConfig, achievements: &crate::config::AchievementsConfig)
     cfg.show && achievements.show
 }
 
+/// The level is in the desktop top bar: switched on, with the card itself on.
+pub fn in_top_bar(st: &AppState) -> bool {
+    st.config.gamer_card.bar_chip && shown(&st.config.gamer_card, &st.config.achievements)
+}
+
 // ------------------------------------------------------------------ art
 
 /// Drawn styles' art, rendered once per style on a helper thread.

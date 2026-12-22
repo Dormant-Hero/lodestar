@@ -124,6 +124,14 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
                 row_separator(ui, pal);
                 ch |= switch_row(
                     ui,
+                    "Show my level in the top bar",
+                    "After the view buttons; click it to open the card",
+                    &mut g.bar_chip,
+                    pal,
+                );
+                row_separator(ui, pal);
+                ch |= switch_row(
+                    ui,
                     "Controller mode: show my level next to the clock",
                     "Click it to open the card",
                     &mut g.home_chip,
