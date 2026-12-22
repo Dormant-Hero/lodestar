@@ -233,9 +233,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         row_separator(ui, pal);
         ch |= rows::switch(ui, pal, MENU_BUTTON_DESKTOP, "", None, &mut c.guide_opens_controller_mode);
         row_separator(ui, pal);
-        let help = format!(
-            "The game freezes until you resume it, and the status bar gets a Pause button too. {PAUSE_GAME_PLAY_TIME}"
-        );
+        let help = format!("The status bar gets a Pause button too. {PAUSE_GAME_PLAY_TIME}");
         ch |= rows::switch(
             ui,
             pal,
@@ -522,8 +520,8 @@ fn videos_and_sounds(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         ui,
         pal,
         "Theme videos",
-        "Videos a controller theme plays behind the games (they rest while a game runs)",
-        None,
+        "Played behind the games",
+        Some("Videos a controller theme plays behind the games. They rest while a game runs."),
         &mut c.theme_videos,
     );
     if c.theme_videos && !crate::media::videos_available() {
@@ -535,8 +533,8 @@ fn videos_and_sounds(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
             ui,
             pal,
             crate::ui::controller::settings::GAME_VIDEO_SOUND,
-            "Hear the selected game's own video while it plays (not a theme's background videos)",
-            None,
+            "The selected game's own video",
+            Some("Hear the selected game's own video while it plays (not a theme's background videos)."),
             &mut c.video_sound,
         );
     }

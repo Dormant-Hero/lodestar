@@ -1385,7 +1385,15 @@ fn row_inner(
     }
     let after_x = text_x + ng.size().x + tag_g_w.map_or(0.0, |w| 8.0 + w + 10.0);
     if has_sub {
-        p.galley(pos2(text_x, y0 + ng.size().y + 1.0), sg, pal.dim);
+        let sub_rect = egui::Rect::from_min_size(pos2(text_x, y0 + ng.size().y + 1.0), sg.size());
+        let sub_cut = sg.elided;
+        p.galley(sub_rect.min, sg, pal.dim);
+        // A cut sub-line can still be read in full under the pointer.
+        if sub_cut {
+            let text: String = sub.iter().map(|(t, _)| t.as_str()).collect();
+            ui.interact(sub_rect, ui.scope_id().with(("ls_emu_row_sub_tip", &full)), Sense::hover())
+                .on_hover_text(text);
+        }
     }
     if cut {
         ui.interact(title_rect, ui.scope_id().with(("ls_emu_row_tip", &full)), Sense::hover()).on_hover_text(full);

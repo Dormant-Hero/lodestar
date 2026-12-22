@@ -391,14 +391,14 @@ fn launchers(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         &mut l.close_launchers_after,
     );
     row_separator(ui, pal);
-    let sub = match l.one_game_at_a_time {
+    let help = match l.one_game_at_a_time {
         OneGameAtATime::Ask => "Lodestar asks before closing the running game.",
         OneGameAtATime::CloseRunning => {
             "The running game is asked to quit, and closed if it doesn't, before the new one starts."
         }
         OneGameAtATime::AllowSeveral => "Games run side by side; nothing is closed.",
     };
-    rows::row(ui, pal, "Starting a game while another runs", sub, None, |ui| {
+    rows::row(ui, pal, "Starting a game while another runs", "", Some(help), |ui| {
         egui::ComboBox::from_id_salt("ls_one_game").width(190.0).selected_text(l.one_game_at_a_time.label()).show_ui(
             ui,
             |ui| {
