@@ -138,10 +138,10 @@ fn finding(cut: &Cut, game: Option<&str>) -> Finding {
              need another look are drawn without their states. Give fewer elements states."
         ),
         Limit::Ahead => format!(
-            "this part has more than 1,000 looks for the pointer (hover and press), counting every copy a repeat makes. \
-             Lodestar makes 1,000 at most ahead: from {element} on, a look may be made only when the pointer first \
-             needs it. Nothing is left out. To have them all made ahead, repeat fewer elements, or give fewer of them \
-             such states."
+            "this part has more looks for the pointer (hover and press), counting every copy a repeat makes, than \
+             Lodestar makes ahead: 1,000 at most, fewer when their texts or lists are very long. From {element} on, a \
+             look may be made only when the pointer first needs it. Nothing is left out. To have them all made ahead, \
+             repeat fewer elements, or give fewer of them such states."
         ),
         Limit::Tiles => "a window full of these holds more than Lodestar draws at once, so the last ones are cut off \
                          or stay empty. Use fewer elements, or shorter texts and conditions."

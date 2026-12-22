@@ -165,11 +165,98 @@ fn looks_no_longer_drawn_are_let_go() {
         h.game = mixed(i);
         h.draw(SIZE);
     }
-    let copies: usize =
-        h.r.arranged.iter().flat_map(|(.., p)| p).filter_map(|p| p.looks.as_ref()).map(|l| l.kept()).sum();
-    let merged: usize = h.r.once.values().filter_map(|o| o.states.as_ref()).map(|s| s.kept()).sum();
     // 17,940 were drawn, 60 a frame.
+    let [(copies, _), (merged, _)] = kept(&h);
     assert!(copies <= LOOKS + 60 && merged <= LOOKS + 60, "{copies} and {merged}");
+}
+
+/// The copies placed and those of the elements that are kept: how many, and how large together.
+fn kept(h: &Harness) -> [(usize, usize); 2] {
+    let sum = |kept: Vec<[usize; 2]>| kept.iter().fold((0, 0), |(n, size), k| (n + k[0], size + k[1]));
+    let placed = h.r.arranged.iter().flat_map(|(.., p)| p).filter_map(|p| p.looks.as_ref());
+    let merged = h.r.once.values().filter_map(|o| o.states.as_ref());
+    [sum(placed.map(|l| l.kept()).collect()), sum(merged.map(|s| s.kept()).collect())]
+}
+
+/// Four states for the pointer that each set a text of `len` letters.
+fn long_looks(len: usize) -> String {
+    let state = |(i, on): (usize, &str)| {
+        format!("{{ when = \"{{self.{on}}}\", set = {{ text = \"{i}{}\" }} }}", "x".repeat(len))
+    };
+    ["hovered", "pressed", "hovered", "pressed"].into_iter().enumerate().map(state).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn long_looks_for_the_pointer_are_made_when_they_are_needed() {
+    let keys = |len| format!("width = 5\nheight = 5\ntext = \"a\"\nstates = [{}]", long_looks(len));
+    let page = |len| repeated(&child("k", &keys(len)).replace("rect", "text"));
+    let mut h = Harness::new(&page(20_000));
+    h.settle_fonts();
+    h.game.tags = tags(60);
+    let (_, merged) = counted(&MERGES, || h.draw(SIZE));
+    let [(_, placed), (_, own)] = kept(&h);
+    assert!(merged == 15 && placed < 2_000_000 && own < 2_000_000, "{merged} looks, {placed} and {own} bytes");
+    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Ahead, "text", "k")]);
+    let mut h = Harness::new(&page(100));
+    h.settle_fonts();
+    h.game.tags = tags(60);
+    h.draw(SIZE);
+    assert_eq!((kept(&h)[0].0, cuts(&h)), (900, vec![]), "looks as themes have them");
+}
+
+#[test]
+fn long_looks_made_for_the_mixes_of_tiles_stop_at_the_same_size() {
+    let mixes: String = (0..6)
+        .map(|i| format!("{{ when = \"{{game.name}} contains x{i}\", set = {{ color = \"#0{i}0000\" }} }}, "))
+        .collect();
+    let keys = format!("text = \"a\"\nstates = [{mixes}{}]", long_looks(4_000));
+    let mut h = Harness::new(&format!("[[desktop.views.tile.elements]]\ntype = \"text\"\n{keys}\n"));
+    h.settle_fonts();
+    h.part = DeskPart::Tile;
+    let games: Vec<Game> = (0..64).map(mixed).collect();
+    h.draw_items(vec2(16.0, 10.0), &games);
+    // 1,000 looks of 16,000 letters otherwise.
+    let [(looks, size), _] = kept(&h);
+    assert!(looks > 100 && size < 4_000_000, "{looks} looks, {size} bytes");
+}
+
+#[test]
+fn copies_count_as_long_as_they_are() {
+    let long = "x".repeat(20_000);
+    let font = format!("style = {{ font = \"{long}\" }}");
+    let state = |set: &str| format!("states = [{{ when = \"{{game.name}}\", set = {{ {set} }} }}]");
+    for (kind, keys) in [
+        ("text", format!("text = \"a\"\nwidth = 5\nheight = 5\n{font}")),
+        ("text", format!("text = \"a\"\nwidth = 5\nheight = 5\n{}", state(&font))),
+        // Placed by its state.
+        ("text", format!("text = \"a\"\n{}", state(&font))),
+        (
+            "box",
+            format!("width = 5\nheight = 5\nbackground = \"#010000\"\n{}", state(&format!("tooltip = \"{long}\""))),
+        ),
+    ] {
+        let (h, drawn) = frames(&repeated(&child("k", &keys).replace("\"rect\"", &format!("\"{kind}\""))), 500);
+        assert!(drawn.iter().all(|(painted, _)| *painted == drawn[0].0 && (100..=210).contains(painted)), "{drawn:?}");
+        assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, kind, "k")]);
+    }
+}
+
+#[test]
+fn long_looks_no_longer_drawn_are_let_go() {
+    let long = "x".repeat(5_000);
+    let states: Vec<String> = (0..9)
+        .map(|i| format!("{{ when = \"{{game.name}} contains x{i}\", set = {{ tooltip = \"{i}{long}\" }} }}"))
+        .collect();
+    let page = format!("{PAGE}type = \"rect\"\nheight = 5\nstates = [{}]\n", states.join(", ")).repeat(10);
+    let mut h = Harness::new(&page);
+    h.settle_fonts();
+    for i in 0..300 {
+        h.game = mixed(i);
+        h.draw(SIZE);
+    }
+    // 3,000 looks of 45,000 letters were drawn.
+    let [(_, copies), (_, merged)] = kept(&h);
+    assert!(copies < 34_000_000 && merged < 34_000_000, "{copies} and {merged} bytes");
 }
 
 #[test]

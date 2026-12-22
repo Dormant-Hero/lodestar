@@ -9,7 +9,7 @@
 use super::actions::Act;
 use super::bind::{EachItem, SelfState, Vars};
 use super::reading::READING;
-use super::states::{AHEAD, LOOKS, Looks, Once, States, Tally};
+use super::states::{self, Ahead, Looks, Once, States, Tally};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -56,9 +56,8 @@ impl Piece {
         let acts = once.acts(el, walk.vars, in_links);
         let placing = n.data.placed.as_ref().map_or(0, |(mask, _)| *mask);
         let looks = once.states.clone().map(|s| {
-            let left = walk.ahead.checked_sub(s.looks_ahead);
-            walk.ahead = left.unwrap_or(walk.ahead);
-            Box::new(Looks::new(s, placing, [n.rect.w, n.rect.h], n.scale, left.is_some()))
+            let ahead = walk.ahead.take(&s);
+            Box::new(Looks::new(s, placing, [n.rect.w, n.rect.h], n.scale, ahead))
         });
         Piece {
             rect: n.rect,
@@ -521,17 +520,17 @@ impl Renderer {
     }
 
     /// As a frame starts, let go of the looks from states the last frame (`last`) didn't draw,
-    /// while more than `LOOKS` are kept.
+    /// while too many are kept.
     pub(super) fn trim_looks(&mut self, last: Option<u64>) {
         let last = last.unwrap_or_default();
         let mut placed: Vec<&mut Box<Looks>> =
             self.arranged.iter_mut().flat_map(|(.., pieces)| pieces).filter_map(|p| p.looks.as_mut()).collect();
-        if placed.iter().map(|l| l.kept()).sum::<usize>() > LOOKS {
+        if states::too_many(placed.iter().map(|l| l.kept())) {
             placed.iter_mut().for_each(|l| l.let_go(last));
         }
-        let states = || self.once.values().filter_map(|o| o.states.as_deref());
-        if states().map(States::kept).sum::<usize>() > LOOKS {
-            states().for_each(|s| s.let_go(last));
+        let compiled = || self.once.values().filter_map(|o| o.states.as_deref());
+        if states::too_many(compiled().map(States::kept)) {
+            compiled().for_each(|s| s.let_go(last));
         }
     }
 
@@ -623,7 +622,7 @@ impl Renderer {
                 break;
             }
             at.left -= 1;
-            b.charge(expr::text_cost(el));
+            b.charge(once(&mut self.once, el, f.theme.file.desktop.body_text()).cost);
             let key = child_key(key, i);
             let placed = self.placed(f, at, el, key);
             placed.as_ref().map(|(mask, _)| mask).hash(h);
@@ -730,7 +729,8 @@ impl Renderer {
         tests::record(&root);
         let mut out = vec![];
         let body_text = f.theme.file.desktop.body_text();
-        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, ahead: AHEAD, once: &mut self.once, body_text };
+        let mut walk =
+            Walk { vars: &view.vars, least: 0.5 / f.ppp, ahead: Ahead::default(), once: &mut self.once, body_text };
         pieces(&root, None, None, &mut walk, &mut out);
         layers(&mut out);
         out
@@ -848,7 +848,11 @@ impl Renderer {
         let states = once(&mut self.once, el, f.theme.file.desktop.body_text()).states.clone()?;
         let pointed = self.pointed.get(&key).filter(|_| at.pointer).map_or(0, |(_, bits)| *bits);
         let mask = states.placing(&f.base, pointed);
-        (mask != 0).then(|| (mask, states.with(mask, 0, &f.theme.file.palette, self.frame_nr)))
+        (mask != 0).then(|| {
+            // It is laid out and drawn as a copy with those states, words and all.
+            f.base.charge(states.size);
+            (mask, states.with(mask, 0, &f.theme.file.palette, self.frame_nr))
+        })
     }
 
     /// What a leaf measures as. In a single-instance part a text that resolves empty or a picture
@@ -1148,8 +1152,8 @@ struct Walk<'a> {
     vars: &'a Vars,
     /// Leaves under this many points either way are left out.
     least: f32,
-    /// The mixes of pointer states still to be made ahead (`AHEAD`).
-    ahead: usize,
+    /// The looks for the pointer to be made ahead so far.
+    ahead: Ahead,
     /// What is read once of each element (`Renderer::once`), and the size of a text that sets
     /// none.
     once: &'a mut HashMap<*const Element, Rc<Once>>,

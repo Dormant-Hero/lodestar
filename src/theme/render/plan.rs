@@ -182,14 +182,14 @@ impl<'u> Hits<'u> {
         let mut opacity = common.opacity.get();
         if let Some(looks) = &mut p.looks {
             p.holding = looks.states.holding(&b.with_this(p.this));
-            match looks.pick(p.holding, palette, &mut self.tally) {
-                Some(Drawn::Box(common, _)) => opacity = common.opacity.get(),
-                Some(Drawn::Leaf(el)) => {
-                    // A copy of its own for each mix, words and all.
-                    b.charge(expr::text_cost(el));
-                    opacity = el.common().opacity.get();
-                }
-                None => {}
+            let size = looks.states.size;
+            if let Some(copy) = looks.pick(p.holding, palette, &mut self.tally) {
+                // A copy of its own for each mix, words and all.
+                b.charge(size);
+                opacity = match copy {
+                    Drawn::Box(common, _) => common.opacity.get(),
+                    Drawn::Leaf(el) => el.common().opacity.get(),
+                };
             }
         }
         (!b.read_out()).then(|| opacity.clamp(0.0, 1.0))

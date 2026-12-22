@@ -31,6 +31,13 @@ pub(super) const LAYOUT_KEYS: &[&str] = &[
 /// The keys that change how big an element's content comes out, beside a text's `style`.
 const CONTENT_KEYS: &[&str] = &["text", "max_lines", "overflow", "chips", "value", "format", "clock", "path"];
 
+/// Whether the looks kept, each as `States::kept` gives them, are more than are kept from
+/// earlier frames.
+pub(super) fn too_many(kept: impl Iterator<Item = [usize; 2]>) -> bool {
+    let [looks, size] = kept.fold([0, 0], |a, b| [a[0] + b[0], a[1] + b[1]]);
+    looks > LOOKS || size > KEPT_SIZE
+}
+
 /// The most different looks from states a part draws in one frame, all its tiles together (tiles
 /// share the looks they have in common): every element a part lays out may have one, and the
 /// pointer's more. Past them an element is drawn without its states. As many are kept from
@@ -43,6 +50,34 @@ const POINTER_STATES: usize = 4;
 /// How many mixes of pointer states a part makes copies for ahead (about 15 ms' worth). The
 /// elements past them make theirs one at a time, when the pointer first gives them that look.
 pub const AHEAD: usize = 1_000;
+
+/// How large those copies may be together (`size_of`): a thousand looks as themes have them take
+/// a third of it, while a state can set a text or a list as long as the theme's file.
+const AHEAD_SIZE: usize = 2_000_000;
+
+/// How large the looks kept from earlier frames may be together.
+const KEPT_SIZE: usize = 32_000_000;
+
+/// About how many bytes a value takes in an element that holds it.
+fn size_of(value: &toml::Value) -> usize {
+    match value {
+        toml::Value::String(s) => 16 + s.len(),
+        toml::Value::Array(a) => 16 + a.iter().map(size_of).sum::<usize>(),
+        toml::Value::Table(t) => size_of_table(t),
+        _ => 8,
+    }
+}
+
+fn size_of_table(t: &toml::Table) -> usize {
+    16 + t.values().map(size_of).sum::<usize>()
+}
+
+/// The size of an element as themes have them, which `reading::ELEMENT` stands for.
+const ORDINARY: usize = 1_000;
+
+fn size_of_element(el: &Element) -> usize {
+    el.to_table().map_or(0, |t| size_of_table(&t))
+}
 
 /// Whether a state's condition reads where the pointer is, which egui says while drawing, rather
 /// than the data.
@@ -84,6 +119,8 @@ pub(super) struct Once {
     pub states: Option<Rc<States>>,
     /// What its copies are made from (`Element::for_drawing`).
     pub drawn: Element,
+    /// What each copy takes from what a part may read, before any of its values.
+    pub cost: usize,
     /// What clicking it does, outside and inside a box repeated over the game's links.
     acts: [OnceCell<Option<Rc<[Act]>>>; 2],
 }
@@ -93,7 +130,9 @@ impl Once {
     pub(super) fn read(el: &Element, body_text: f32) -> Once {
         #[cfg(test)]
         tests::read();
-        Once { states: States::compile(el, body_text).map(Rc::new), drawn: el.for_drawing(), acts: Default::default() }
+        let drawn = el.for_drawing();
+        let cost = expr::text_cost(el) + size_of_element(&drawn).saturating_sub(ORDINARY);
+        Once { states: States::compile(el, body_text).map(Rc::new), drawn, cost, acts: Default::default() }
     }
 
     /// What clicking `el`, which this was read from, does in a part with `vars`. None when it
@@ -113,13 +152,34 @@ pub(super) struct Tally {
     pub frame: u64,
     /// Looks drawn (`LOOKS`), and made for mixes of the pointer's states (`AHEAD`).
     looks: usize,
-    ahead: usize,
+    ahead: Ahead,
     /// Read by a repeated part's tiles (`reading::TILES`).
     pub read: usize,
     /// An element was drawn without its states, as `LOOKS` were.
     pub over: bool,
     /// What a repeated part's tiles are laid out as (`Renderer::arrangement_key`).
     pub tile: Option<boxes::TileKey>,
+}
+
+/// The mixes of pointer states copies are made for ahead, and how large those are together.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Ahead {
+    looks: usize,
+    size: usize,
+}
+
+impl Ahead {
+    /// Take every mix of the pointer's states of an element with `s`: whether they are within
+    /// what a part may make ahead (`AHEAD`, `AHEAD_SIZE`). Nothing is taken when they aren't.
+    pub(super) fn take(&mut self, s: &States) -> bool {
+        let looks = self.looks + s.looks_ahead;
+        let size = self.size + s.looks_ahead * s.size;
+        let fits = looks <= AHEAD && size <= AHEAD_SIZE;
+        if fits {
+            *self = Ahead { looks, size };
+        }
+        fits
+    }
 }
 
 impl Tally {
@@ -141,6 +201,8 @@ pub(super) struct States {
     paints: u16,
     pub places: u16,
     pub looks_ahead: usize,
+    /// How large a copy of the element with its states laid over it can be (`size_of`).
+    pub size: usize,
     active_if: Option<String>,
     /// The size of a text that sets none (`DesktopStyle::body_text`).
     body_text: f32,
@@ -191,8 +253,10 @@ impl States {
             .collect();
         let (active_if, own) = (c.active_if.as_deref().map(str::to_string), el.for_drawing());
         let looks_ahead = looks_ahead(el);
+        let set = states.iter().map(|s| size_of_table(&s.set)).sum::<usize>();
+        let size = size_of_element(&own) + set;
         let merged = RefCell::default();
-        Some(States { list, pointer, paints, places, looks_ahead, active_if, body_text, own, merged })
+        Some(States { list, pointer, paints, places, looks_ahead, size, active_if, body_text, own, merged })
     }
 
     /// The states that hold, read with `b` (the element's own `{self.*}` in it); a state
@@ -258,8 +322,10 @@ impl States {
         el
     }
 
-    pub(super) fn kept(&self) -> usize {
-        self.merged.borrow().len()
+    /// The copies kept: how many, and how large they are together.
+    pub(super) fn kept(&self) -> [usize; 2] {
+        let copies = self.merged.borrow().len();
+        [copies, copies * self.size]
     }
 
     /// Let go of what no frame since `last` asked for.
@@ -311,7 +377,8 @@ impl Looks {
         let mix = holding & self.states.paints;
         let pointer = self.states.pointer & self.states.paints;
         let data = mix & !pointer;
-        if pointer != 0 && self.ahead && tally.looks < LOOKS && tally.ahead < AHEAD && self.seen.insert(data) {
+        let more = tally.looks < LOOKS && tally.ahead.looks < AHEAD && tally.ahead.size < AHEAD_SIZE;
+        if pointer != 0 && self.ahead && more && self.seen.insert(data) {
             self.make_mixes(data, pointer, palette, tally);
         }
         if mix == 0 {
@@ -342,7 +409,8 @@ impl Looks {
             let mix = first.iter().enumerate().filter(|(j, _)| n & (1 << j) != 0).fold(data, |m, (_, b)| m | b);
             if let (true, Err(i)) = (mix != 0, self.find(mix)) {
                 self.make(i, mix, palette, tally.frame);
-                tally.ahead += 1;
+                tally.ahead.looks += 1;
+                tally.ahead.size += self.states.size;
             }
         }
     }
@@ -363,8 +431,9 @@ impl Looks {
         i
     }
 
-    pub(super) fn kept(&self) -> usize {
-        self.copies.len()
+    /// As `States::kept`.
+    pub(super) fn kept(&self) -> [usize; 2] {
+        [self.copies.len(), self.copies.len() * self.states.size]
     }
 
     /// Let go of the copies no frame since `last` drew.
