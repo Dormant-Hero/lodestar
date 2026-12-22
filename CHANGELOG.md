@@ -1,5 +1,19 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Gamer card
+- See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of
+  every look, with the artwork your own game or picture would give it, and every icon set with its level badge. Point
+  at a set to see its pictures from Rookie to Grandmaster. The icon sets are shown the same way in Settings →
+  Achievements.
+- Icon sets of your own are shown too, with how many pictures they have. Where one is missing, the star that takes
+  its place is faded.
+- Controller mode can now change the card's look as well as its icons (Settings → Visuals). Your card is shown large
+  with the choice you are on, and stays as it was until you press A.
+- Your level can be shown in the desktop top bar, after the view buttons, and opens the card when clicked. It is off
+  until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise top bar….
+
 ## 0.18.22 — 21 December 2026
 
 ### Save backups
