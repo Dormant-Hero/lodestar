@@ -1248,7 +1248,6 @@ pub(super) fn row(ui: &mut Ui, pal: &Pal, title: &str, sub: &[(String, Color32)]
 }
 
 /// What [`row_help`] drew.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct RowShown {
     /// One of the row's controls has the keyboard focus.
     pub focused: bool,
@@ -1258,7 +1257,6 @@ pub(super) struct RowShown {
 
 /// [`row`] with a small "?" after the title that shows `help` on hover (Settings rows whose
 /// explanation isn't on the sub-line).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn row_help(
     ui: &mut Ui,
     pal: &Pal,

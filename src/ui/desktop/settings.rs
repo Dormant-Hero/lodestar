@@ -19,7 +19,6 @@ mod display;
 mod games;
 mod general;
 mod metadata;
-#[cfg_attr(not(test), allow(dead_code))] // Used by the pages from the next commit.
 mod rows;
 pub(super) mod saves;
 mod sidebar;
@@ -146,7 +145,6 @@ pub(crate) struct SettingsDlg {
     /// Every section open (the screenshot hook's `:all`, and tests).
     pub(super) all_open: bool,
     /// The font of the dialog's title, which the sections' headings use too.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) title_font: egui::FontFamily,
 }
 
