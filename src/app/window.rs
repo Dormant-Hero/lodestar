@@ -33,6 +33,8 @@ pub struct App {
     desktop_pad_logged: Option<Option<input::gate::PadOff>>,
     /// The main window's size / place / maximised, remembered (main_window.rs).
     main_win: crate::main_window::Tracker,
+    /// The main window's own icon on Wayland.
+    window_icon: crate::icon::wayland::WindowIcon,
     /// Gamepad navigation drained in `logic` (which also runs while the window is hidden, so
     /// the Home button can summon it) for the next `ui` pass.
     pad_navs: Vec<Nav>,
@@ -177,6 +179,7 @@ impl App {
             was_focused: None,
             desktop_pad_logged: None,
             main_win: Default::default(),
+            window_icon: Default::default(),
             pad_navs: vec![],
             pad_pressed: false,
             guide: Default::default(),
@@ -737,6 +740,8 @@ impl eframe::App for App {
         let gap = self.latency.as_mut().map_or(0.0, |p| p.frame_start());
         self.frames += 1;
         self.ui_inner(ui);
+        // After the UI, where another icon may have been chosen, and before this frame is shown.
+        self.window_icon.update(frame.winit_window().map(|w| &**w));
         if let Some(f) = &mut self.frame_stats {
             f.push(t_ui.elapsed());
         }

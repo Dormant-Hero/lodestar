@@ -1,5 +1,13 @@
 # Lodestar changelog
 
+## Unreleased
+
+### App icon
+- **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also
+  when Lodestar isn't in your app menu. A new choice shows at once. If Lodestar is in the menu, its taskbar button keeps
+  the icon it has there. Settings and other windows that open beside the main one still need the menu entry
+  (Settings → General → Add Lodestar to the app menu).
+
 ## 0.18.23 — 22 December 2026
 
 ### A new icon
