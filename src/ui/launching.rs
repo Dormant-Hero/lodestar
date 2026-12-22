@@ -20,6 +20,8 @@ pub(crate) struct SwitchAsk {
     pub running: String,
     /// The game the user wants to start.
     pub next: String,
+    /// The game that runs now is paused (Pause game).
+    pub paused: bool,
 }
 
 /// The pending "another game is running" prompt, if any (`AppState::switch_prompt`).
@@ -34,9 +36,13 @@ pub(crate) fn switch_ask(st: &AppState) -> Option<SwitchAsk> {
             .find(|g| g.id != f.id && g.installed)
             .map(|g| g.display_name().to_string())
             .unwrap_or_else(|| "Another game".into());
-        return Some(SwitchAsk { running, next: name(st, f.id) });
+        return Some(SwitchAsk { running, next: name(st, f.id), paused: false });
     }
-    st.switch_prompt.map(|(running, next)| SwitchAsk { running: name(st, running), next: name(st, next) })
+    st.switch_prompt.map(|(running, next)| SwitchAsk {
+        running: name(st, running),
+        next: name(st, next),
+        paused: is_paused(st, running),
+    })
 }
 
 /// A yes / (other) / cancel question both UIs show over everything: the "another game is
@@ -70,16 +76,26 @@ pub(crate) enum PromptAnswer {
 /// The prompt to show, if any (the close one first: it answers the latest request).
 pub(crate) fn prompt(st: &AppState) -> Option<Prompt> {
     let fake_close = fake(st).filter(|f| f.kind == FakeKind::Close).map(|f| name(st, f.id));
+    let real = fake_close.is_none();
     if let Some(game) = fake_close.or_else(|| st.close_prompt_game()) {
         let tray = st.tray_shown();
+        let place = if tray { "in the system tray" } else { "minimised" };
+        // A paused game continues when Lodestar quits: said, so "paused" isn't taken for "running".
+        let paused = real && st.close_guard_game().is_some_and(|g| is_paused(st, g));
         return Some(Prompt {
             kind: PromptKind::Close,
             title: "Quit Lodestar?".into(),
-            body: format!(
-                "{game} is still running. Keep Lodestar running {} to record the session, \
-                 or quit now: the game keeps running and Lodestar picks it up again when it starts.",
-                if tray { "in the system tray" } else { "minimised" }
-            ),
+            body: if paused {
+                format!(
+                    "{game} is paused. Keep Lodestar running {place} to keep it paused and record the session, \
+                     or quit now: the game continues where it stopped, and Lodestar picks it up again when it starts."
+                )
+            } else {
+                format!(
+                    "{game} is still running. Keep Lodestar running {place} to record the session, \
+                     or quit now: the game keeps running and Lodestar picks it up again when it starts."
+                )
+            },
             hint: "Choose what closing does in Settings → General.".into(),
             primary: if tray { "Hide to the tray" } else { "Minimise" },
             alt: Some("Quit"),
@@ -89,7 +105,12 @@ pub(crate) fn prompt(st: &AppState) -> Option<Prompt> {
     switch_ask(st).map(|ask| Prompt {
         kind: PromptKind::Switch,
         title: format!("Close {}?", ask.running),
-        body: format!("{} is still running. Close it and start {}?", ask.running, ask.next),
+        body: format!(
+            "{} is {}. Close it and start {}?",
+            ask.running,
+            if ask.paused { "paused" } else { "still running" },
+            ask.next
+        ),
         hint: "Save your game first: Lodestar asks it to quit and closes it if it doesn't. \
                Choose what happens here in Settings → General → Launchers."
             .into(),

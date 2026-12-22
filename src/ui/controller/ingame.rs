@@ -300,7 +300,7 @@ impl ControllerUi {
         for other in crate::ui::launching::paused_others(st, id) {
             v.push(
                 Item::action(format!("Resume {}", crate::ui::game_name(st, other)), Act::ResumeOther(other))
-                    .with_help("This game is paused. It continues in the background; you stay here."),
+                    .with_help("This game is paused. Resuming it lets it run again without switching to it: you stay on this game."),
             );
         }
         // Steam's windows stay under Lodestar while it gets the game ready: the player can still
@@ -1592,6 +1592,36 @@ mod tests {
         ui.sys_tick(&mut st, 1.2);
         assert!(ui.sys.resume_missed.lock().is_none() && ui.sys.menus.is_empty(), "no message about its window");
         crate::ui::launching::stop(&mut st, id);
+    }
+
+    /// The quit and "another game is running" questions say a paused game is paused, and what
+    /// quitting does to it.
+    #[test]
+    fn the_questions_say_a_game_is_paused_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        for name in ["Paused One", "Next One"] {
+            st.add_manual_game(
+                name,
+                LaunchSpec::Command { program: "/bin/true".into(), args: vec![], cwd: None, env: vec![] },
+                Art::default(),
+            );
+        }
+        let (a, b) = (st.library.games[0].id, st.library.games[1].id);
+        let name_a = crate::ui::game_name(&st, a);
+        st.launcher.pretend_running(a);
+        st.running.close_prompt = true;
+        let body = crate::ui::launching::prompt(&st).unwrap().body;
+        assert!(body.starts_with(&format!("{name_a} is still running.")), "{body}");
+        st.launcher.pretend_stopped(a);
+        st.launcher.pretend_paused(a);
+        let body = crate::ui::launching::prompt(&st).unwrap().body;
+        assert!(body.starts_with(&format!("{name_a} is paused.")), "{body}");
+        assert!(body.contains("the game continues where it stopped"), "{body}");
+        st.running.close_prompt = false;
+        st.switch_prompt = Some((a, b));
+        let body = crate::ui::launching::prompt(&st).unwrap().body;
+        assert!(body.starts_with(&format!("{name_a} is paused. Close it and start ")), "{body}");
     }
 
     #[test]
