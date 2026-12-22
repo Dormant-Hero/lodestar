@@ -41,11 +41,17 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
         }
         // An extra, off until it is asked for: not one of the bar's own controls, so "Show them
         // all" leaves it as it is.
-        if card {
-            ch |= ui
+        if card
+            && ui
                 .checkbox(&mut st.config.gamer_card.bar_chip, "Gamer card level")
                 .on_hover_text("Your level after the view buttons, in a window wide enough; click it to open the card")
-                .changed();
+                .changed()
+        {
+            ch = true;
+            // On an arranged bar without it, it goes back to its place.
+            if st.config.gamer_card.bar_chip {
+                tb.set(TopBarItem::Card, true);
+            }
         }
     });
     ch |= ui
@@ -56,8 +62,12 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
         )
         .changed();
     let tb = &mut st.config.desktop.topbar;
-    if any_hidden(tb) && ui.button("Show them all").clicked() {
+    let level_off = st.config.gamer_card.bar_chip && !tb.shows(TopBarItem::Card);
+    if (any_hidden(tb) || level_off) && ui.button("Show them all").clicked() {
         show_all(tb);
+        if level_off {
+            tb.set(TopBarItem::Card, true);
+        }
         ch = true;
     }
     ch

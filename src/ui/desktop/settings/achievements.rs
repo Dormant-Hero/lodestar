@@ -85,6 +85,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     );
     ui.add_space(6.0);
     let c = &mut st.config.achievements;
+    let mut level_on = false;
     card(ui, pal, |ui| {
         ch |=
             switch_row(ui, "Show achievements on game pages", "Steam and RetroAchievements progress", &mut c.show, pal);
@@ -122,13 +123,16 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             );
             if g.show {
                 row_separator(ui, pal);
-                ch |= switch_row(
+                if switch_row(
                     ui,
                     "Show my level in the top bar",
                     "After the view buttons, in a window wide enough; click it to open the card",
                     &mut g.bar_chip,
                     pal,
-                );
+                ) {
+                    ch = true;
+                    level_on = g.bar_chip;
+                }
                 row_separator(ui, pal);
                 ch |= switch_row(
                     ui,
@@ -140,6 +144,10 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             }
         });
     });
+    // On an arranged top bar without the level, switching it on puts it back in its place.
+    if level_on {
+        st.config.desktop.topbar.set(crate::config::TopBarItem::Card, true);
+    }
     if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
         ch |= card_icons(ui, st, pal);
     }
