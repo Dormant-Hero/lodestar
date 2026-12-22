@@ -55,6 +55,7 @@ mod statusbar;
 mod style;
 mod targets;
 mod theme_creator;
+mod tiles;
 mod topbar;
 mod undo;
 pub(crate) mod update_ui;
