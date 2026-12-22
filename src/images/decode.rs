@@ -155,36 +155,66 @@ pub(crate) fn load_pixels(cache_dir: &Path, path: &Path, target_px: u32) -> Resu
     }
     let target_px = target_px.max(1);
     let cached = cache_file(cache_dir, path, &meta, target_px);
-    if let Ok(bytes) = std::fs::read(&cached) {
-        if bytes == REFUSED && !older_than(&cached, REFUSED_FOR) {
-            return Err(DecodeError::TooComplex);
-        }
-        match decode_qoi(&bytes) {
-            Some(p) => {
-                touch_if_old(&cached);
-                return Ok(p);
-            }
-            None => {
-                let _ = std::fs::remove_file(&cached);
-            }
-        }
+    if let Some(kept) = read_cached(&cached) {
+        return kept;
     }
 
     let bytes = std::fs::read(path).map_err(|e| DecodeError::Missing(e.to_string()))?;
-    let (pixels, cache_it) = if is_svg(path, &bytes) {
-        let drawn = draw_svg(path, &bytes, target_px);
-        if matches!(drawn, Err(DecodeError::TooComplex)) {
-            // Up to 10 s of work: remembered in the thumbnail's place.
-            let _ = std::fs::write(&cached, REFUSED);
-        }
-        (drawn?, true)
-    } else {
-        decode_raster(path, &bytes, target_px)?
-    };
+    if is_svg(path, &bytes) {
+        return keep_drawn(&cached, &cached, draw_svg(path, &bytes, target_px));
+    }
+    let (pixels, cache_it) = decode_raster(path, &bytes, target_px)?;
     if cache_it {
         write_qoi_atomic(&cached, &pixels);
     }
     Ok(pixels)
+}
+
+/// The SVG file `path` holding `bytes`, from outside, its longer side `target_px`: drawn in a
+/// process with limits from what it holds itself, no file it links to is read. Kept in the disk
+/// cache in `cache_dir` like a thumbnail.
+pub fn load_svg_alone(cache_dir: &Path, path: &Path, bytes: &[u8], target_px: u32) -> Result<ColorImage, DecodeError> {
+    let meta = std::fs::metadata(path).map_err(|e| DecodeError::Missing(e.to_string()))?;
+    // Kept under a name of its own (no file has this path): `load_image` draws the links too.
+    let file = |px| cache_file(cache_dir, &path.join("alone"), &meta, px);
+    // Refused once is refused at every size, noted in the place of size 0: an icon is asked for
+    // at many (zooming), and each could take 10 s to refuse.
+    let (cached, refused) = (file(target_px.max(1)), file(0));
+    if let Some(Err(e)) = read_cached(&refused) {
+        return Err(e);
+    }
+    let drawn = read_cached(&cached)
+        .unwrap_or_else(|| keep_drawn(&cached, &refused, super::child::draw(bytes, None, target_px.max(1))));
+    drawn.map(Pixels::into_color_image)
+}
+
+/// What the disk cache holds at `cached`: a thumbnail, or that the SVG was refused. None when it
+/// has to be made.
+fn read_cached(cached: &Path) -> Option<Result<Pixels, DecodeError>> {
+    let bytes = std::fs::read(cached).ok()?;
+    if bytes == REFUSED && !older_than(cached, REFUSED_FOR) {
+        return Some(Err(DecodeError::TooComplex));
+    }
+    let kept = decode_qoi(&bytes);
+    if kept.is_some() {
+        touch_if_old(cached);
+    } else {
+        let _ = std::fs::remove_file(cached);
+    }
+    kept.map(Ok)
+}
+
+/// `drawn`, an SVG, after keeping it at `cached`; when it was refused, which can take 10 s to
+/// find out, that is noted at `refused`.
+fn keep_drawn(cached: &Path, refused: &Path, drawn: Result<Pixels, DecodeError>) -> Result<Pixels, DecodeError> {
+    match &drawn {
+        Ok(pixels) => write_qoi_atomic(cached, pixels),
+        Err(DecodeError::TooComplex) => {
+            let _ = std::fs::write(refused, REFUSED);
+        }
+        Err(_) => {}
+    }
+    drawn
 }
 
 fn is_svg(path: &Path, bytes: &[u8]) -> bool {

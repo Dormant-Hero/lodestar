@@ -344,6 +344,7 @@ impl AppState {
         let mut addons = crate::addons::AddonManager::new(paths.data_dir.join("addons"));
         let own_music = crate::media::music::OwnMusic::at(&paths.data_dir);
         addons.refresh();
+        crate::theme::console_art::draws_on(ctx);
         let mut st = AppState {
             addons,
             images: ImageCache::new(ctx, paths.thumbs_dir()),
