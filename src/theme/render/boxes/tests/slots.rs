@@ -85,11 +85,11 @@ fn a_held_size_is_let_go_for_a_new_part_size_or_game() {
 fn a_held_size_still_grows_for_a_wider_control_but_not_for_ever() {
     let mut h = Harness::new(SLOT);
     h.settle_fonts();
-    for width in [40.0, 60.0, 50.0, 120.0, 70.0] {
+    for width in [40.0, 60.0, 50.0, 120.0, 70.0, 160.0] {
         frame(&mut h, SIZE, &|_| vec2(width, 20.0));
         frame(&mut h, SIZE, &|_| vec2(width, 20.0));
     }
-    assert_eq!(slot_rect(&h).width(), 120.0, "nothing is cut");
+    assert_eq!(slot_rect(&h).width(), 160.0, "nothing is cut");
     // One that always asks for more than it is given settles too.
     let more = |r: Rect| vec2(r.width() + 1.0, 20.0);
     let asked = (0..50).filter(|_| frame(&mut h, SIZE, &more).0).count();
