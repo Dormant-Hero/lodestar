@@ -523,3 +523,22 @@ fn a_part_with_many_looks_makes_the_last_ones_as_the_pointer_comes_to_them() {
         assert_eq!(merges() - before, more, "{y}");
     }
 }
+
+#[test]
+fn an_active_element_is_placed_by_its_active_state() {
+    let mut h = one("active_if = \"{var.on}\"\nstates = [{ when = \"{self.active}\", set = { height = 40 } }]");
+    let height = |h: &mut Harness| filled(&h.draw(SIZE))[0].0.height();
+    assert_eq!(height(&mut h), 20.0);
+    h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("on".into(), VarValue::Bool(true));
+    assert_eq!(height(&mut h), 40.0);
+}
+
+#[test]
+fn another_theme_starts_without_the_last_ones_hover_sizes() {
+    let mut h = one("states = [{ when = \"{self.hovered}\", set = { width = 200 } }]");
+    hover(&mut h, pos2(50.0, 10.0));
+    let width = |out: egui::FullOutput| filled(&out)[0].0.width();
+    assert_eq!(width(h.draw(SIZE)), 200.0);
+    h.theme.key = "another".into();
+    assert_eq!(width(hover(&mut h, pos2(300.0, 200.0))), 100.0);
+}

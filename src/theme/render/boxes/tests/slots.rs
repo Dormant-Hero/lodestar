@@ -95,3 +95,31 @@ fn a_held_size_still_grows_for_a_wider_control_but_not_for_ever() {
     let asked = (0..50).filter(|_| frame(&mut h, SIZE, &more).0).count();
     assert!(asked <= usize::from(GROWS), "{asked}");
 }
+
+#[test]
+fn tiles_hold_one_size_whatever_game_each_shows() {
+    let mut h = Harness::new(
+        "[[desktop.views.tile.elements]]\ntype = \"slot\"\nslot = \"badges\"\nwidth = \"auto\"\nheight = 20\n",
+    );
+    h.part = DeskPart::Tile;
+    let mut asked = 0;
+    for i in 0..20 {
+        h.game.id = i;
+        h.draw(SIZE);
+        let width = if i % 2 == 0 { 40.0 } else { 60.0 };
+        asked += usize::from(h.r.slot_size(DeskPart::Tile, "badges", vec2(width, 20.0)));
+    }
+    assert!(asked <= 3, "{asked}");
+}
+
+#[test]
+fn another_theme_starts_without_the_last_ones_sizes() {
+    let mut h = Harness::new(SLOT);
+    let host = |_: Rect| vec2(120.0, 40.0);
+    frame(&mut h, SIZE, &host);
+    h.draw(SIZE);
+    assert_eq!(slot_rect(&h).size(), vec2(120.0, 40.0));
+    h.theme.key = "another".into();
+    h.draw(SIZE);
+    assert_eq!(slot_rect(&h).size(), Vec2::ZERO);
+}
