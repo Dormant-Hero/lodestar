@@ -65,97 +65,102 @@ impl DesktopUi {
             let menu = self.app_menu(ui, st);
             self.targets.record(Target::Feature("menu"), menu.rect);
             ui.add_space(4.0);
-            if fit.wordmark && tb.shows(TopBarItem::Name) {
-                let name = self.wordmark(ui);
-                self.targets.record(Target::Feature("name"), name.rect);
-                ui.add_space(10.0);
-            }
-            // The view this frame started with.
-            let view = st.config.desktop.view;
-            if tb.shows(TopBarItem::Views) {
-                let buttons = self.view_buttons(ui, &mut st.config.desktop, fit);
-                let views = buttons.iter().fold(buttons[0].rect, |all, b| all.union(b.rect));
-                self.targets.record(Target::Feature("views"), views);
-                for (b, action) in buttons.iter().zip(["view:details", "view:grid", "view:list"]) {
-                    self.targets.record(Target::Action(action), b.rect);
-                }
-            }
-            // Before the slider, so it stays where it is in every view.
-            let card_chip = crate::ui::gamer_card::in_top_bar(st);
-            let mut card_off = card_chip;
-            if card_chip && let Some(chip) = self.card_chip(ui, st, fit) {
-                self.targets.record(Target::Feature("gamer_card"), chip.rect);
-                card_off = false;
-            }
-            if view == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
-                ui.add_space(10.0);
-                let zoom = self.cover_size(ui, &mut st.config.desktop);
-                self.targets.record(Target::Feature("zoom"), zoom.rect);
-            }
-
-            // ---- right side, from the right edge
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let d = &mut st.config.desktop;
-                if view != DesktopView::Details && tb.shows(TopBarItem::Details) {
-                    let panel = self.details_panel_button(ui, d);
-                    self.targets.record(Target::Feature("panel_toggle"), panel.rect);
-                }
-                if tb.shows(TopBarItem::Sidebar) {
-                    let sidebar = self.sidebar_button(ui, d);
-                    self.targets.record(Target::Feature("explorer_toggle"), sidebar.rect);
-                }
-                ui.add_space(4.0);
-                if tb.shows(TopBarItem::Reverse) {
-                    let reverse = self.reverse_button(ui, d);
-                    self.targets.record(Target::Feature("reverse"), reverse.rect);
-                }
-                if tb.shows(TopBarItem::Sort) {
-                    let sort = self.sort_combo(ui, d, fit);
-                    self.targets.record(Target::Feature("sort"), sort.rect);
-                }
-                // Group by (every view; shown anyway while grouping).
-                let group_w = (tb.shows(TopBarItem::Group) && (fit.group || d.group_by != GroupBy::None))
-                    .then(|| group_combo_width(fit));
-                let preset_w = if tb.shows(TopBarItem::Show) { self.preset_combo_width(d, fit) } else { None };
-                let mut more = More::taken_off(&tb, view);
-                let dice = tb.shows(TopBarItem::Random);
-                let buttons = usize::from(dice) + usize::from(more.any());
-                if extras_fit(ui.available_width(), group_w, preset_w, buttons) {
-                    if group_w.is_some() {
-                        let group = self.group_by_combo(ui, d, fit);
-                        self.targets.record(Target::Feature("group"), group.rect);
-                    }
-                    if dice {
-                        let random = self.random_button(ui);
-                        self.targets.record(Target::Feature("random"), random.rect);
-                    }
-                    ui.add_space(4.0);
-                    if tb.shows(TopBarItem::Show)
-                        && let Some(show) = self.quick_presets(ui, d, fit)
-                    {
-                        self.targets.record(Target::Feature("show"), show.rect);
-                    }
-                } else {
-                    // A bar too short for them (a small window at a large UI scale): in a menu
-                    // rather than over the view buttons.
-                    more.too_short();
-                }
-                // No room for the level: with what else is in the menu (☰ always has the card).
-                more.card = card_off && more.any();
-                if more.any() {
-                    let more = self.more_menu(ui, d, more);
-                    self.targets.record(Target::Feature("more"), more.rect);
-                }
-                ui.add_space(4.0);
-                // Taken off the bar: back while a search is on or being typed (Ctrl+F).
-                if tb.shows(TopBarItem::Search) || self.search_in_use(ui) {
-                    let search = self.search_box(ui);
-                    self.targets.record(Target::Feature("search"), search.rect);
-                }
-            });
+            self.bar_today(ui, st, &tb, fit);
         });
         self.top_bar_menu(ui, &bg);
+    }
+
+    /// Everything after ☰ in today's order, without what was taken off the bar.
+    fn bar_today(&mut self, ui: &mut Ui, st: &mut AppState, tb: &TopBarChoice, fit: BarFit) {
+        if fit.wordmark && tb.shows(TopBarItem::Name) {
+            let name = self.wordmark(ui);
+            self.targets.record(Target::Feature("name"), name.rect);
+            ui.add_space(10.0);
+        }
+        // The view this frame started with.
+        let view = st.config.desktop.view;
+        if tb.shows(TopBarItem::Views) {
+            let buttons = self.view_buttons(ui, &mut st.config.desktop, fit);
+            let views = buttons.iter().fold(buttons[0].rect, |all, b| all.union(b.rect));
+            self.targets.record(Target::Feature("views"), views);
+            for (b, action) in buttons.iter().zip(["view:details", "view:grid", "view:list"]) {
+                self.targets.record(Target::Action(action), b.rect);
+            }
+        }
+        // Before the slider, so it stays where it is in every view.
+        let card_chip = crate::ui::gamer_card::in_top_bar(st);
+        let mut card_off = card_chip;
+        if card_chip && let Some(chip) = self.card_chip(ui, st, fit) {
+            self.targets.record(Target::Feature("gamer_card"), chip.rect);
+            card_off = false;
+        }
+        if view == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
+            ui.add_space(10.0);
+            let zoom = self.cover_size(ui, &mut st.config.desktop);
+            self.targets.record(Target::Feature("zoom"), zoom.rect);
+        }
+
+        // ---- right side, from the right edge
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let d = &mut st.config.desktop;
+            if view != DesktopView::Details && tb.shows(TopBarItem::Details) {
+                let panel = self.details_panel_button(ui, d);
+                self.targets.record(Target::Feature("panel_toggle"), panel.rect);
+            }
+            if tb.shows(TopBarItem::Sidebar) {
+                let sidebar = self.sidebar_button(ui, d);
+                self.targets.record(Target::Feature("explorer_toggle"), sidebar.rect);
+            }
+            ui.add_space(4.0);
+            if tb.shows(TopBarItem::Reverse) {
+                let reverse = self.reverse_button(ui, d);
+                self.targets.record(Target::Feature("reverse"), reverse.rect);
+            }
+            if tb.shows(TopBarItem::Sort) {
+                let sort = self.sort_combo(ui, d, fit);
+                self.targets.record(Target::Feature("sort"), sort.rect);
+            }
+            // Group by (every view; shown anyway while grouping).
+            let group_w = (tb.shows(TopBarItem::Group) && (fit.group || d.group_by != GroupBy::None))
+                .then(|| group_combo_width(fit));
+            let preset_w = if tb.shows(TopBarItem::Show) { self.preset_combo_width(d, fit) } else { None };
+            let mut more = More::taken_off(tb, view);
+            let dice = tb.shows(TopBarItem::Random);
+            let buttons = usize::from(dice) + usize::from(more.any());
+            if extras_fit(ui.available_width(), group_w, preset_w, buttons) {
+                if group_w.is_some() {
+                    let group = self.group_by_combo(ui, d, fit);
+                    self.targets.record(Target::Feature("group"), group.rect);
+                }
+                if dice {
+                    let random = self.random_button(ui);
+                    self.targets.record(Target::Feature("random"), random.rect);
+                }
+                ui.add_space(4.0);
+                if tb.shows(TopBarItem::Show)
+                    && let Some(show) = self.quick_presets(ui, d, fit)
+                {
+                    self.targets.record(Target::Feature("show"), show.rect);
+                }
+            } else {
+                // A bar too short for them (a small window at a large UI scale): in a menu
+                // rather than over the view buttons.
+                more.too_short();
+            }
+            // No room for the level: with what else is in the menu (☰ always has the card).
+            more.card = card_off && more.any();
+            if more.any() {
+                let more = self.more_menu(ui, d, more);
+                self.targets.record(Target::Feature("more"), more.rect);
+            }
+            ui.add_space(4.0);
+            // Taken off the bar: back while a search is on or being typed (Ctrl+F).
+            if tb.shows(TopBarItem::Search) || self.search_in_use(ui) {
+                let search = self.search_box(ui);
+                self.targets.record(Target::Feature("search"), search.rect);
+            }
+        });
     }
 
     /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar).
