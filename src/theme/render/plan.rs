@@ -195,6 +195,9 @@ impl<'u> Hits<'u> {
         if std::mem::take(&mut self.tally.over) {
             f.out.cut(self.part, Limit::Looks, p.kind(), &p.common().id);
         }
+        if p.looks.as_ref().is_some_and(|l| !l.ahead) {
+            f.out.cut(self.part, Limit::Ahead, p.kind(), &p.common().id);
+        }
     }
 
     /// Note the pointer's states that place `p` and hold.

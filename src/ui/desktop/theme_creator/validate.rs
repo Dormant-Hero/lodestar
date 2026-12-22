@@ -2,7 +2,7 @@
 //! and what is only worth knowing.
 
 mod desk;
-pub use desk::fixed_texts_too_long;
+pub use desk::{fixed_looks_past_ahead, fixed_texts_too_long};
 #[cfg(test)]
 mod desk_tests;
 

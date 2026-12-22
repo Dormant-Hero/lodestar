@@ -1,10 +1,10 @@
 //! The Check page's lines about where a limit cuts a desktop part off. How much a part holds
 //! follows the game it shows, so each part is laid out for the preview's game, out of sight,
-//! and the renderer says what it left out.
+//! and the renderer says what it left out or no longer makes ahead.
 
 use super::doc::Doc;
 use super::preview::Preview;
-use super::validate::{Finding, Level, fixed_texts_too_long};
+use super::validate::{Finding, Level, fixed_looks_past_ahead, fixed_texts_too_long};
 use crate::app::AppState;
 use crate::theme::render::{Cut, DeskScene, DeskUi, ItemPlace, Items, Limit, Renderer, Scene, SceneExtra};
 use crate::theme::{DeskPart, Theme, ViewKind, ViewRef};
@@ -41,10 +41,14 @@ impl Preview {
         let name = shown.map(|i| st.library.games[i].name.clone());
         let mut found = vec![];
         for part in DeskPart::ALL {
-            let too_long = fixed_texts_too_long(&doc.file, part);
             for cut in cuts_of(ui, st, &theme, part, list, shown) {
                 // What the file alone makes certain has its line already.
-                if !(too_long && cut.limit == Limit::Reading) {
+                let certain = match cut.limit {
+                    Limit::Reading => fixed_texts_too_long(&doc.file, part),
+                    Limit::Ahead => fixed_looks_past_ahead(&doc.file, part),
+                    _ => false,
+                };
+                if !certain {
                     found.push(finding(&cut, name.as_deref()));
                 }
             }
@@ -128,12 +132,19 @@ fn finding(cut: &Cut, game: Option<&str>) -> Finding {
             "states give its elements more than 6,000 different looks at once. From {element} on, elements that \
              need another look are drawn without their states. Give fewer elements states."
         ),
+        Limit::Ahead => format!(
+            "this part has more than 1,000 looks for the pointer (hover and press), counting every copy a repeat makes. \
+             Lodestar makes 1,000 at most ahead: from {element} on, a look may be made only when the pointer first \
+             needs it. Nothing is left out. To have them all made ahead, repeat fewer elements, or give fewer of them \
+             such states."
+        ),
         Limit::Tiles => "a window full of these holds more than Lodestar draws at once, so the last ones are cut off \
                          or stay empty. Use fewer elements, or shorter texts and conditions."
             .to_string(),
     };
     let text = format!("[desktop.views.{}] {shown}{text}", cut.part.key());
-    Finding { level: Level::Warning, text, at: None, key: Some(format!("desktop.views.{}", cut.part.key())) }
+    let level = if cut.limit == Limit::Ahead { Level::Note } else { Level::Warning };
+    Finding { level, text, at: None, key: Some(format!("desktop.views.{}", cut.part.key())) }
 }
 
 #[cfg(test)]

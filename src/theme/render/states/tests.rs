@@ -63,3 +63,16 @@ fn a_states_conditions_and_tip_are_compiled_with_the_view() {
     b.resolve(tip, false);
     assert_eq!(super::super::expr::draw_time_compiles(), before);
 }
+
+#[test]
+fn an_element_has_a_look_ahead_for_each_mix_of_up_to_four_pointer_states() {
+    let looks = |states: &[(&str, &str)]| {
+        let states: Vec<String> =
+            states.iter().map(|(when, set)| format!("{{ when = \"{{{when}}}\", set = {{ {set} }} }}")).collect();
+        looks_ahead(&page(&format!("type = \"rect\"\nstates = [{}]", states.join(", "))).elements[0])
+    };
+    let hover = ("self.hovered", "opacity = 0.5");
+    assert_eq!([0, 1, 2, 3, 4, 5].map(|n| looks(&vec![hover; n])), [0, 1, 3, 7, 15, 15]);
+    assert_eq!(looks(&[("self.pressed", "color = \"#ffffff\""), ("item.hovered", "opacity = 0.5")]), 3);
+    assert_eq!(looks(&[("game.favorite", "opacity = 0.5"), ("self.hovered", "width = 5, visible = false")]), 0);
+}

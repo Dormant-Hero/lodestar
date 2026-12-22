@@ -30,7 +30,8 @@ fn lines(parts: &str, games: usize, tags: usize) -> Vec<String> {
         found
     };
     let found = look(&mut st, vec![]);
-    assert!(found.iter().all(|f| f.level == Level::Warning));
+    let level = |f: &Finding| if f.text.contains("Nothing is left out") { Level::Note } else { Level::Warning };
+    assert!(found.iter().all(|f| f.level == level(f)));
     assert_eq!(look(&mut st, vec![]), found, "the same lines while nothing changes");
     found.into_iter().map(|f| f.text).collect()
 }
@@ -76,6 +77,25 @@ fn a_part_the_shown_game_makes_too_big_says_where_it_is_cut_off_and_by_what() {
     );
 }
 
+/// A rect called `id` with one look for the pointer.
+fn hovered(id: &str) -> String {
+    let state = "{ when = \"{self.hovered}\", set = { color = \"#ffffff\" } }";
+    format!("{{ type = \"rect\", id = \"{id}\", width = 4, height = 4, states = [{state}] }},")
+}
+
+#[test]
+fn a_part_with_more_looks_for_the_pointer_than_are_made_ahead_has_a_note() {
+    let copies = repeated("tags", &hovered("k").repeat(2));
+    assert_eq!(lines(&part("page", &copies), 1, 500), Vec::<String>::new());
+    assert_eq!(
+        lines(&part("page", &(copies + &hovered("last"))), 1, 500),
+        ["[desktop.views.page] With “Game 000” shown, this part has more than 1,000 looks for the pointer (hover and \
+          press), counting every copy a repeat makes. Lodestar makes 1,000 at most ahead: from “last” on, a look may \
+          be made only when the pointer first needs it. Nothing is left out. To have them all made ahead, repeat fewer \
+          elements, or give fewer of them such states."]
+    );
+}
+
 #[test]
 fn a_window_full_of_tiles_has_limits_of_its_own() {
     let states = ["x", "y", "z"]
@@ -103,6 +123,10 @@ fn what_the_file_makes_certain_is_said_once() {
     assert_eq!(lines(&parts, 1, 0), Vec::<String>::new());
     let file = crate::theme::ThemeFile::parse(&parts).unwrap();
     assert!(fixed_texts_too_long(&file, DeskPart::Page));
+    let parts = part("page", &hovered("k").repeat(1_001));
+    assert_eq!(lines(&parts, 1, 0), Vec::<String>::new());
+    let file = crate::theme::ThemeFile::parse(&parts).unwrap();
+    assert!(fixed_looks_past_ahead(&file, DeskPart::Page));
 }
 
 #[test]

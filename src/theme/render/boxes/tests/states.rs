@@ -515,6 +515,8 @@ fn a_part_with_many_looks_makes_the_last_ones_as_the_pointer_comes_to_them() {
     h.draw(SIZE);
     let ahead = merges() - before;
     assert!(ahead > AHEAD - 15 && ahead <= AHEAD, "{ahead}");
+    let said: Vec<(Limit, &str)> = h.last_output.cuts.iter().map(|c| (c.limit, c.id.as_str())).collect();
+    assert_eq!(said, [(Limit::Ahead, "k")]);
     for (y, more) in [(0.5, 0), (299.5, 1)] {
         let before = merges();
         hover(&mut h, pos2(50.0, y));

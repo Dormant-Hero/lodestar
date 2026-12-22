@@ -243,6 +243,21 @@ fn a_part_whose_fixed_texts_are_past_what_it_may_show_has_a_line() {
 }
 
 #[test]
+fn a_part_whose_file_holds_more_looks_for_the_pointer_than_are_made_ahead_has_a_note() {
+    let state = "{ when = \"{self.hovered}\", set = { color = \"#ffffff\" } }";
+    let rects = |keys: &str, n: usize| {
+        let rect = format!("{{ type = \"rect\", states = [{state}]{keys} }},");
+        format!("elements = [{{ type = \"box\", children = [{}] }}]\n", rect.repeat(n))
+    };
+    let said = "[desktop.views.page] the states of this part give it more than 1,000 looks for the pointer (hover and \
+                press). Lodestar makes 1,000 at most ahead, and the others when the pointer first needs them. Nothing \
+                is left out. To have them all made ahead, give fewer elements such states.";
+    assert_eq!(lines("", &rects("", 1_001)), [(Level::Note, said.to_string())]);
+    assert_eq!(lines("", &rects("", 1_000)), []);
+    assert_eq!(lines("", &rects(", visible_if = \"{game.favorite}\"", 1_001)), [], "not certain");
+}
+
+#[test]
 fn a_part_with_more_elements_than_it_may_hold_says_how_many_are_used() {
     let rects = "{ type = \"rect\" },".repeat(5_001);
     let src = format!("[theme]\nname = \"D\"\nformat = {FORMAT}\n[desktop.views.page]\nelements = [{rects}]\n");

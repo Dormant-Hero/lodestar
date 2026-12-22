@@ -4,10 +4,10 @@
 use super::{Finding, Level, Listed, bindings, condition_said, note_place, plain_reason, texts};
 use crate::theme::model::notes::element_place;
 use crate::theme::model::states::{NOT_CHANGED_YET, NOT_OVERRIDABLE};
-use crate::theme::render::TEXT_SHOWN;
 use crate::theme::render::actions::{self, Act, Context, Problem};
 use crate::theme::render::bind::read_var_as;
 use crate::theme::render::expr::bindings_in;
+use crate::theme::render::{AHEAD, TEXT_SHOWN, looks_ahead};
 use crate::theme::*;
 
 /// The repeat whose items carry a link's address (`{each.url}`).
@@ -27,6 +27,15 @@ pub(super) fn lines(file: &ThemeFile, listed: &mut Listed) {
                 let key = note_place(file, &place).1;
                 listed.add(Level::Warning, || Finding { level: Level::Warning, text, at: None, key });
             }
+            if fixed_looks_past_ahead(file, part) {
+                let text = format!(
+                    "{place}the states of this part give it more than 1,000 looks for the pointer (hover and press). \
+                     Lodestar makes 1,000 at most ahead, and the others when the pointer first needs them. Nothing is \
+                     left out. To have them all made ahead, give fewer elements such states."
+                );
+                let key = note_place(file, &place).1;
+                listed.add(Level::Note, || Finding { level: Level::Note, text, at: None, key });
+            }
         }
     }
 }
@@ -37,10 +46,34 @@ pub fn fixed_texts_too_long(file: &ThemeFile, part: DeskPart) -> bool {
     file.desktop.views.get(part).is_some_and(|v| fixed_text(&v.elements) > TEXT_SHOWN)
 }
 
-fn fixed_text(els: &[Element]) -> usize {
-    let always = |c: &Common| c.visible && c.visible_if.is_none() && c.hidden_if.is_none() && c.states.is_none();
+/// The elements `part` draws whatever the game ask for more looks ahead than it makes (`AHEAD`).
+pub fn fixed_looks_past_ahead(file: &ThemeFile, part: DeskPart) -> bool {
+    file.desktop.views.get(part).is_some_and(|v| fixed_looks(&v.elements) > AHEAD)
+}
+
+/// Whether an element shows whatever the game, as far as its own keys say.
+fn always_shows(c: &Common) -> bool {
+    let hides = |s: &State| s.set.contains_key("visible");
+    c.visible && c.visible_if.is_none() && c.hidden_if.is_none() && !c.states.iter().flatten().any(hides)
+}
+
+fn fixed_looks(els: &[Element]) -> usize {
     els.iter()
-        .filter(|e| always(e.common()))
+        .filter(|e| always_shows(e.common()))
+        .map(|e| match e {
+            Element::Rect { .. } => looks_ahead(e),
+            Element::Text { text, .. } if !text.contains('{') && !text.trim().is_empty() => looks_ahead(e),
+            Element::Box { keys, .. } | Element::Scroll { keys, .. } if keys.repeat.is_some() => looks_ahead(e),
+            Element::Box { .. } | Element::Scroll { .. } => looks_ahead(e) + fixed_looks(e.children()),
+            // What the others draw follows the game.
+            _ => 0,
+        })
+        .sum()
+}
+
+fn fixed_text(els: &[Element]) -> usize {
+    els.iter()
+        .filter(|e| always_shows(e.common()) && e.common().states.is_none())
         .map(|e| match e {
             Element::Text { text, .. } if !text.contains('{') => text.len(),
             Element::Box { keys, .. } | Element::Scroll { keys, .. } if keys.repeat.is_some() => 0,

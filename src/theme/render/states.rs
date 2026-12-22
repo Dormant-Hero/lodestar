@@ -42,12 +42,25 @@ const POINTER_STATES: usize = 4;
 
 /// How many mixes of pointer states a part makes copies for ahead (about 15 ms' worth). The
 /// elements past them make theirs one at a time, when the pointer first gives them that look.
-pub(super) const AHEAD: usize = 1_000;
+pub const AHEAD: usize = 1_000;
 
 /// Whether a state's condition reads where the pointer is, which egui says while drawing, rather
 /// than the data.
 pub(super) fn reads_pointer(when: &str) -> bool {
     when.contains("self.hovered") || when.contains("self.pressed") || when.contains("item.hovered")
+}
+
+/// Whether a state sets a key that is drawn from a copy of its element.
+fn sets_paint(s: &State) -> bool {
+    s.set.keys().any(|k| !LAYOUT_KEYS.contains(&k.as_str()) && !NOT_OVERRIDABLE.contains(&k.as_str()))
+}
+
+/// How many copies of `el` its states for the pointer ask to have made ahead (`AHEAD`), in each
+/// mix of the data's states.
+pub fn looks_ahead(el: &Element) -> usize {
+    let states = el.common().states.iter().flatten();
+    let pointer = states.filter(|s| sets_paint(s) && s.when.as_deref().is_some_and(reads_pointer)).count();
+    (1 << pointer.min(POINTER_STATES)) - 1
 }
 
 /// Whether a state sets a key that places or sizes `el`, or changes the size of its content (a
@@ -125,6 +138,7 @@ pub(super) struct States {
     /// The states that set what is drawn, and those that lay the part out again.
     paints: u16,
     pub places: u16,
+    pub looks_ahead: usize,
     active_if: Option<String>,
     /// The size of a text that sets none (`DesktopStyle::body_text`).
     body_text: f32,
@@ -167,19 +181,16 @@ impl States {
                 if reads_pointer(&when) {
                     pointer |= 1 << i;
                 }
-                if !paint.is_empty() {
+                if sets_paint(s) {
                     paints |= 1 << i;
                 }
                 Read { when, layout, paint }
             })
             .collect();
         let (active_if, own) = (c.active_if.as_deref().map(str::to_string), el.for_drawing());
-        Some(States { list, pointer, paints, places, active_if, body_text, own, merged: RefCell::default() })
-    }
-
-    /// How many copies the pointer's states ask for in each mix of the data's.
-    pub(super) fn pointer_mixes(&self) -> usize {
-        (1 << (self.pointer & self.paints).count_ones().min(POINTER_STATES as u32)) - 1
+        let looks_ahead = looks_ahead(el);
+        let merged = RefCell::default();
+        Some(States { list, pointer, paints, places, looks_ahead, active_if, body_text, own, merged })
     }
 
     /// The states that hold, read with `b` (the element's own `{self.*}` in it); a state
@@ -264,7 +275,7 @@ pub(super) struct Looks {
     size: [f32; 2],
     scale: f32,
     /// Whether every mix of the pointer's states is made as soon as one is needed (`AHEAD`).
-    ahead: bool,
+    pub ahead: bool,
     /// By their mix.
     copies: Vec<Made>,
     /// The mixes of the data's states whose copies have been made ahead.

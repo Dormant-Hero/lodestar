@@ -152,8 +152,9 @@ with one state that reads `{self.hovered}`, `{self.pressed}` or `{item.hovered}`
 has three (each alone, and both together), with three seven, and with four or more fifteen. Every copy a `repeat`
 makes counts; the elements of a tile, list row or group header count once, however many of them the window shows.
 A state that only moves, resizes or hides its element doesn't count. Nothing is left out past 1,000: a look is
-then made the first time the pointer needs it, and kept. To stay under the limit, repeat fewer elements, give
-fewer of them such states, or give the look to the box around them instead of to each one.
+then made the first time the pointer needs it, and kept. The creator's Check page says when a part goes over. To
+stay under the limit, repeat fewer elements, give fewer of them such states, or give the look to the box around
+them instead of to each one.
 
 ## Variables
 

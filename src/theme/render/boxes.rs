@@ -54,7 +54,7 @@ impl Piece {
         let acts = once.acts(el, walk.vars, in_links);
         let placing = n.data.placed.as_ref().map_or(0, |(mask, _)| *mask);
         let looks = once.states.clone().map(|s| {
-            let left = walk.ahead.checked_sub(s.pointer_mixes());
+            let left = walk.ahead.checked_sub(s.looks_ahead);
             walk.ahead = left.unwrap_or(walk.ahead);
             Box::new(Looks::new(s, placing, [n.rect.w, n.rect.h], n.scale, left.is_some()))
         });

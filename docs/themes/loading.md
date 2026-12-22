@@ -176,6 +176,7 @@ in the file:
 A part with too many elements or too much to read or draw is cut off, at the same place in every frame: what comes after isn't
 drawn. When tiles together have too much, the last ones stay empty. The creator's Check page says which part
 is cut off, at which element and by which limit, for the game the preview shows and for a window full of tiles.
+It also notes a part whose looks for the pointer aren't all made ahead, though nothing of that part is left out.
 Players see no message.
 
 A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over

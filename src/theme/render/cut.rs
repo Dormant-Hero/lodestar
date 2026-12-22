@@ -1,6 +1,6 @@
 //! Where a desktop part is cut off: the limits that keep a theme from freezing the window, and
 //! the element the drawing stopped at. The creator tells the theme's author; players see only
-//! that the rest isn't there.
+//! that the rest isn't there. One of the limits, `Ahead`, leaves nothing out.
 
 use super::*;
 
@@ -14,11 +14,13 @@ pub enum Limit {
     Reading,
     /// It draws no more looks from states (`states::LOOKS`).
     Looks,
+    /// It makes no more looks for the pointer before they are needed (`states::AHEAD`).
+    Ahead,
     /// Its tiles, list rows or group headers read no more in this frame (`reading::TILES`).
     Tiles,
 }
 
-/// The first place in a frame where `limit` cut `part` off.
+/// The first place in a frame where `part` passed `limit`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cut {
     pub part: DeskPart,

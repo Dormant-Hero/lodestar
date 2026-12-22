@@ -44,6 +44,7 @@ pub use scene::{DeskScene, DeskUi, ItemPlace, Items, RailScene, RowScene, Scene,
 // Public: merge_element, prepare_view.
 pub use prepare::*;
 pub use reading::TEXT_SHOWN;
+pub use states::{AHEAD, looks_ahead};
 
 use crate::images::{Adjust, ImageCache, ImgSize};
 use crate::library::Collection;
