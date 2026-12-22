@@ -20,13 +20,22 @@ const LIMIT: Duration = Duration::from_secs(2);
 /// [`LIMIT`], so not for the UI thread; a bus that is missing, refuses or doesn't answer is only
 /// logged.
 pub(super) fn icons_changed() {
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    let desktop = desktop();
     let test_home = std::env::var_os("LODESTAR_HOME").is_some();
     match tell(&desktop, test_home, Builder::session) {
         Ok(true) => log::debug!("menu icon: told KDE"),
         Ok(false) => {}
         Err(e) => log::debug!("menu icon: KDE not told ({e})"),
     }
+}
+
+fn desktop() -> String {
+    std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default()
+}
+
+/// Whether Lodestar runs on KDE.
+pub(crate) fn here() -> bool {
+    is_kde(&desktop())
 }
 
 /// Whether the desktop is KDE, by `XDG_CURRENT_DESKTOP` (names with colons between them).

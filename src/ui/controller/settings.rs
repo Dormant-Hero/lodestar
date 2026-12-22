@@ -819,8 +819,9 @@ pub(crate) fn app_icon_help(st: &AppState) -> String {
         MenuIcon::Failed(_) => " Lodestar couldn't change the app menu's icon.",
         MenuIcon::Checking | MenuIcon::Shows(_) | MenuIcon::Earlier => "",
     };
+    let taskbar = st.taskbar_note().map(|n| format!(" {n}")).unwrap_or_default();
     format!(
-        "{}{menu} To use a picture of your own, choose it in desktop mode: Settings → Appearance → App icon.",
+        "{}{menu}{taskbar} To use a picture of your own, choose it in desktop mode: Settings → Appearance → App icon.",
         crate::app_icon_app::shown_where()
     )
 }

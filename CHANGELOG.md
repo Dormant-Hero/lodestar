@@ -11,7 +11,7 @@
 ### Fixes
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old
-  icon until Lodestar starts again.
+  icon until you restart Lodestar; Settings says so after a change.
 
 ## 0.18.22 — 21 December 2026
 

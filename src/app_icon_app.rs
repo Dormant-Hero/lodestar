@@ -7,7 +7,7 @@ use crate::icon::{self, Art, custom, menu};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 /// `Config::app_icon` for the user's own image (kept in the data folder, `icon::custom`).
 pub const CUSTOM: &str = "custom";
@@ -69,6 +69,8 @@ pub struct AppIconState {
     wanted: Arc<AtomicU64>,
     /// Bumped per look; only the newest one's answer is kept.
     job: Arc<AtomicU64>,
+    /// The menu icon was changed since Lodestar started.
+    changed: Arc<AtomicBool>,
     /// Bumped each time a look's answer is kept (controller Settings shows it again).
     answers: Arc<AtomicU64>,
     /// The user's own image as last read from the data folder (None: not read yet).
@@ -84,6 +86,7 @@ impl AppIconState {
             change: Arc::default(),
             wanted: Arc::default(),
             job: Arc::default(),
+            changed: Arc::default(),
             answers: Arc::default(),
             own: Default::default(),
         }
@@ -166,6 +169,7 @@ impl AppState {
         }
         let jobs = self.app_icon.job.clone();
         let answers = self.app_icon.answers.clone();
+        let changed = self.app_icon.changed.clone();
         let ctx = self.ctx().clone();
         *menu.lock() = MenuIcon::Checking;
         let run = move || {
@@ -178,7 +182,7 @@ impl AppState {
             let asked = wanted.load(Ordering::SeqCst);
             let change = (1..=job).contains(&asked)
                 && wanted.compare_exchange(asked, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok();
-            let found = look(&hicolor, &record, &choices, &want, change);
+            let found = look(&hicolor, &record, &choices, &want, change, &changed);
             if jobs.load(Ordering::SeqCst) == job {
                 *menu.lock() = found;
                 answers.fetch_add(1, Ordering::SeqCst);
@@ -197,6 +201,12 @@ impl AppState {
     /// Changes each time a look at the menu icon has an answer.
     pub(crate) fn menu_icon_answers(&self) -> u64 {
         self.app_icon.answers.load(Ordering::SeqCst)
+    }
+
+    /// Said by the App icon setting after a change on KDE: Plasma's taskbar button of an open window
+    /// keeps the picture it has.
+    pub(crate) fn taskbar_note(&self) -> Option<&'static str> {
+        taskbar_note(icon::kde::here(), self.app_icon.changed.load(Ordering::SeqCst))
     }
 
     /// What Lodestar knows about the menu icon now.
@@ -259,9 +269,20 @@ pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
     }
 }
 
+fn taskbar_note(kde: bool, changed: bool) -> Option<&'static str> {
+    (kde && changed).then_some("Your taskbar may show the new icon after you restart Lodestar.")
+}
+
 /// The menu icon in `hicolor` among `choices`, changed to `want` first when `change` and it is
-/// Lodestar's own.
-fn look(hicolor: &Path, record: &menu::Record, choices: &[Choice], want: &str, change: bool) -> MenuIcon {
+/// Lodestar's own (`changed` says so).
+fn look(
+    hicolor: &Path,
+    record: &menu::Record,
+    choices: &[Choice],
+    want: &str,
+    change: bool,
+    changed: &AtomicBool,
+) -> MenuIcon {
     // The icons no longer offered come after the choices: Lodestar's own, but none of them.
     let arts: Vec<Art> = choices.iter().map(|c| c.art.clone()).chain(icon::RETIRED.iter().map(Art::Builtin)).collect();
     let shows = match menu::check(hicolor, record, &arts) {
@@ -286,6 +307,7 @@ fn look(hicolor: &Path, record: &menu::Record, choices: &[Choice], want: &str, c
         log::warn!("menu icon: changing {}: {e:#}", hicolor.display());
         return MenuIcon::Failed(e.to_string());
     }
+    changed.store(true, Ordering::SeqCst);
     menu::refresh(hicolor);
     log::info!("menu icon changed to {want}");
     MenuIcon::Shows(want.to_string())
@@ -366,6 +388,15 @@ mod tests {
         assert!(matches!(c.art, Art::Image(ref i) if i.width() == 40));
     }
 
+    /// The word about the taskbar is for KDE only, and only once the menu icon was changed.
+    #[test]
+    fn the_taskbar_note_is_for_a_change_on_kde() {
+        assert!(taskbar_note(true, true).is_some());
+        for (kde, changed) in [(true, false), (false, true), (false, false)] {
+            assert_eq!(taskbar_note(kde, changed), None);
+        }
+    }
+
     /// Without Lodestar's icon in the icon theme nothing is written there; with it, a new choice
     /// changes it.
     #[test]
@@ -379,8 +410,10 @@ mod tests {
         icon::export(&hicolor(&st)).unwrap();
         st.check_menu_icon(false);
         assert_eq!(st.menu_icon(), MenuIcon::Shows(icon::DEFAULT.into()), "looking changes nothing");
+        assert!(!st.app_icon.changed.load(Ordering::SeqCst));
         st.check_menu_icon(true);
         assert_eq!(st.menu_icon(), MenuIcon::Shows("star-chart".into()));
+        assert!(st.app_icon.changed.load(Ordering::SeqCst));
         st.set_app_icon("star-chart-bold");
         assert_eq!(st.menu_icon(), MenuIcon::Shows("star-chart-bold".into()));
         let svg = std::fs::read(hicolor(&st).join("scalable/apps/lodestar.svg")).unwrap();
