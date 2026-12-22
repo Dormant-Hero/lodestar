@@ -113,11 +113,14 @@ pub(super) fn section(
         ui.add(egui::Label::new(egui::RichText::new(l).size(12.0).color(pal.dim)).wrap());
         ui.add_space(4.0);
     }
-    if s.bare {
-        ch |= body(ui, st, d);
-    } else {
-        emulation_ui::card(ui, pal, |ui| ch |= body(ui, st, d));
-    }
+    // Its own id space: two sections may hold rows with the same title.
+    ui.push_id(s.key, |ui| {
+        if s.bare {
+            ch |= body(ui, st, d);
+        } else {
+            emulation_ui::card(ui, pal, |ui| ch |= body(ui, st, d));
+        }
+    });
     ch
 }
 
