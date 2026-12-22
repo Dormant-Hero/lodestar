@@ -26,15 +26,14 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
         }
         // The game's links by name, as its page lists them.
         "links" => {
-            let items: Items = |b, _, f| b.game.iter().flat_map(|g| g.links()).for_each(|l| f(&l.name));
+            let items: Items = |b, _, f| links(b).iter().for_each(|l| f(&l.name));
             let records: Records = |b, _, f| {
-                for l in b.game.iter().flat_map(|g| g.links()) {
+                for l in links(b) {
                     f(&l.name, &[("name", &l.name), ("url", &l.url)]);
                 }
             };
             let write: Write = |b, _, _, out| {
-                let names: Vec<String> =
-                    b.game.map(|g| g.links().into_iter().map(|l| l.name).collect()).unwrap_or_default();
+                let names: Vec<String> = links(b).into_iter().map(|l| l.name).collect();
                 joined(Some(&names), out);
             };
             return Some((Field::with_records(write, items, records), ""));
@@ -341,6 +340,13 @@ fn label_field(name: &str) -> Option<(Field, &str)> {
         _ => return None,
     };
     Some((Field::new(write), ""))
+}
+
+/// The game's links, counted as read.
+fn links(b: &Binder) -> Vec<GameLink> {
+    let links = b.game.map(Game::links).unwrap_or_default();
+    b.charge(links.len() * reading::LINK);
+    links
 }
 
 /// A list as text: its items joined by ", ".

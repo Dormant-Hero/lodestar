@@ -87,6 +87,8 @@ impl<'u> Hits<'u> {
         if !rect.is_positive() || (acts.is_none() && tip.is_none()) {
             return;
         }
+        let reading = Reading::new(reading::TIP);
+        let b = &b.reading_from(&reading);
         let widget = self.id.with(self.item.map_or(p.key, |id| child_key(p.key, id as usize)));
         let mut response = match acts {
             Some(_) => {
@@ -126,7 +128,10 @@ impl<'u> Hits<'u> {
                 let id = common.id.clone();
                 self.acted.push(Acted { acts, item: self.item, id, copy: p.each.as_ref().map(|e| e.index) });
             }
-            None => log::info!("theme element {:?}: a link whose address isn't a web one was not opened", common.id),
+            None => log::info!(
+                "theme element {:?}: not run, as a link's address isn't a web one or its values are too long",
+                common.id
+            ),
         }
     }
 
@@ -142,9 +147,13 @@ impl<'u> Hits<'u> {
 
     /// Work out what `p`, which the pointer finds in `rect`, looks like this frame: whether the
     /// pointer is on it and holds it down, and which of its states hold. The opacity it is drawn
-    /// at, or None when its conditions take it out.
+    /// at, or None when its conditions take it out or the part has read all it may.
     fn settle(&mut self, b: &Binder, p: &mut Piece, rect: Rect, palette: &Palette) -> Option<f32> {
         p.holding = 0;
+        if b.read_out() {
+            return None;
+        }
+        b.charge(reading::ELEMENT);
         let common = match &p.what {
             What::Box { common, .. } => &**common,
             What::Leaf { el } => el.common(),
@@ -162,11 +171,15 @@ impl<'u> Hits<'u> {
             p.holding = looks.states.holding(&b.with_this(p.this));
             match looks.pick(p.holding, palette, &mut self.tally) {
                 Some(Drawn::Box(common, _)) => opacity = common.opacity.get(),
-                Some(Drawn::Leaf(el)) => opacity = el.common().opacity.get(),
+                Some(Drawn::Leaf(el)) => {
+                    // A copy of its own for each mix, words and all.
+                    b.charge(expr::text_cost(el));
+                    opacity = el.common().opacity.get();
+                }
                 None => {}
             }
         }
-        Some(opacity.clamp(0.0, 1.0))
+        (!b.read_out()).then(|| opacity.clamp(0.0, 1.0))
     }
 
     /// Note the pointer's states that place `p` and hold.
@@ -342,6 +355,9 @@ impl Renderer {
         let base = f.painter.clone();
         let shows = base.clip_rect();
         for i in 0..pieces.len() {
+            if f.base.read_out() {
+                break;
+            }
             let (rect, drawn) = spot(shows, pieces, placed, i, at);
             // Where its scroll boxes put it.
             let (corner, cut) = placed.map_or((pieces[i].rect, pieces[i].clip), |m| (m[i].rect, m[i].clip));
@@ -390,7 +406,7 @@ fn spot(shows: Rect, pieces: &[Piece], placed: Option<&[Placed]>, i: usize, at: 
 
 /// `acts` written for the element clicked, in turn, each reading the variables as the ones
 /// before it leave them, without the filters whose value comes out empty. None when one can't be
-/// written: then the element does none of them.
+/// written or they are too long (`reading::TIP`): then the element does none of them.
 fn written(b: &Binder, acts: &[Act]) -> Option<Vec<Act>> {
     let mut vars = b.desk.and_then(|d| d.vars).cloned().unwrap_or_default();
     let mut out = Vec::with_capacity(acts.len());
@@ -401,7 +417,7 @@ fn written(b: &Binder, acts: &[Act]) -> Option<Vec<Act>> {
             out.push(act);
         }
     }
-    Some(out)
+    (!b.read_out()).then_some(out)
 }
 
 /// The tip of an element: the theme's text, and where a link goes, each on its own line.
@@ -415,7 +431,7 @@ fn tip_text(b: &Binder, tip: Option<&str>, acts: Option<&[Act]>) -> Option<Strin
         }
         text.push_str(url);
     }
-    (!text.is_empty()).then_some(text)
+    (!text.is_empty() && !b.read_out()).then_some(text)
 }
 
 #[cfg(test)]

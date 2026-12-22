@@ -161,10 +161,21 @@ are.
 | a desktop part's `vars` | at most 64 |
 | font files of a theme | at most 40 MB each, 60 files and 100 MB together, counted in the order `regular`, `bold`, `title`, then the other names (the rest draw in the theme's `regular` font, or the default font for a path) |
 
-A repeated box lays out at most 500 copies, and a desktop part at most 5,000 elements with the copies counted;
-past them, the rest isn't laid out. States give a part's elements at most 6,000 different looks in one frame, all its
-tiles together; past them an element is drawn without its states. A part takes out the pictures whose stand-in got no room, and is laid out
-again, at most 8 times over ([boxes.md](boxes.md)); pictures still short of room after that stay where they are.
+A desktop part holds as much as the game it shows gives it, so some limits count what is drawn rather than what is
+in the file:
+
+| What | At most |
+|---|---|
+| copies a repeated box lays out | 500 |
+| elements of a part, its copies counted | 5,000 |
+| different looks that states give a part's elements in one frame, all tiles together | 6,000; past them an element is drawn without its states |
+| what a part reads: its texts, conditions and lists, once for every copy | about 4 MB, with a text it shows counted 16 times (so 250 KB of text to show) |
+
+A part with too many elements or too much to read is cut off, at the same place in every frame: what comes after isn't
+drawn.
+
+A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over
+([boxes.md](boxes.md)); pictures still short of room after that stay where they are.
 
 A number a key takes from a `[palette]` entry is held to that key's range too, and the Check page says which
 entry it came from. The patches of variants, screen shapes and console looks are held to the ranges of the kind they are drawn as,

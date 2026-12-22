@@ -110,7 +110,8 @@ data never changes where things go:
 genre, `{game.links}` once for each link. A value that isn't a list is one item when it has something in it,
 and none when it is empty. Inside the box, `{each}` is the item and `{each.index}` its place from 0; an item of
 `{game.links}` also has `{each.name}` and `{each.url}`. Each copy is clicked, hovered and drawn on its own.
-A repeated box lays out at most 500 copies, and a part at most 5,000 elements with its copies counted.
+A repeated box lays out at most 500 copies, and a part at most 5,000 elements with its copies counted. A part that
+reads very long texts or lists for each copy is cut off too; [loading.md](loading.md) has all the limits.
 
 `order` names the ids of a box's children to lay out first, in that order; the others follow as the file has
 them. A value names one id, whole, even one that names a list such as `{game.tags}`: that child goes first, and

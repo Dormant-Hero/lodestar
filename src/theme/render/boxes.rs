@@ -8,6 +8,7 @@
 
 use super::actions::Act;
 use super::bind::{EachItem, SelfState, Vars};
+use super::reading::READING;
 use super::states::{AHEAD, LOOKS, Looks, Once, States, Tally};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
@@ -173,6 +174,14 @@ struct Build {
     pointer: bool,
     /// Elements it may still lay out (`NODES`).
     left: usize,
+}
+
+/// What an arrangement is kept under, and how many of the part's elements it lays out: all but
+/// those past what a part may hold (`NODES`) or read (`reading`).
+#[derive(Clone, Copy)]
+struct Key {
+    hash: u64,
+    elements: usize,
 }
 
 /// The sizes Lodestar's controls in one part's `"auto"` slots came out at (`Renderer::slot_size`).
@@ -366,15 +375,19 @@ impl Renderer {
             hits.free = Some(HashMap::new());
             // These looks only say where the pointer finds what is drawn below.
             let drawn = std::mem::replace(&mut hits.tally, Tally::new(self.frame_nr));
+            f.read_up_to(READING);
             self.register(f, &mut hits, &mut free, moved.as_deref(), at);
             hits.note_hidden(f, &mut free, &pieces);
             hits.tally = drawn;
-            self.arranged.push((key, self.frame_nr, free));
+            self.arranged.push((key.hash, self.frame_nr, free));
         } else {
+            f.read_up_to(READING);
             self.register(f, &mut hits, &mut pieces, placed.as_deref(), at);
         }
         let mut steps = std::mem::take(&mut self.steps);
+        f.read_up_to(READING);
         self.plan(f, &mut hits, &mut pieces, placed.as_deref(), at, &mut steps);
+        f.read_up_to(READING);
         for step in &steps {
             match step {
                 Step::Paint(range) => {
@@ -405,7 +418,7 @@ impl Renderer {
         f.out.action_rects.append(&mut hits.rects);
         f.out.acted.append(&mut hits.acted);
         // Most recently used last.
-        self.arranged.push((key, self.frame_nr, pieces));
+        self.arranged.push((key.hash, self.frame_nr, pieces));
     }
 
     /// Keep the pointer's states that place the elements of `part` as this frame drew them
@@ -441,12 +454,17 @@ impl Renderer {
         view: &View,
         part: DeskPart,
         size: Vec2,
-        key: u64,
+        key: Key,
         pointer: bool,
     ) -> Vec<Piece> {
-        match self.arranged.iter().position(|(k, ..)| *k == key) {
+        match self.arranged.iter().position(|(k, ..)| *k == key.hash) {
             Some(i) => self.arranged.remove(i).2,
-            None => self.arrange_part(f, view, part, size, pointer),
+            None => {
+                let build = Build { part, pointer, left: key.elements };
+                // It reads what the key was worked out from, once more.
+                f.read_up_to(usize::MAX);
+                self.arrange_part(f, view, size, build)
+            }
         }
     }
 
@@ -482,7 +500,7 @@ impl Renderer {
     /// for "the data changed", so this is worked out every frame: resolves and hashing, never a
     /// layout. With `pointer`, the pointer's states that place elements count too (else it is the
     /// key of the part without them).
-    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, pointer: bool) -> u64 {
+    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, pointer: bool) -> Key {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let view_at = view as *const View as usize;
         (view_at, part, size.x.to_bits(), size.y.to_bits(), f.ppp.to_bits(), f.fonts.generation()).hash(&mut h);
@@ -498,14 +516,18 @@ impl Renderer {
         }
         let mut at = Build { part, pointer, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
+        f.read_up_to(READING);
         self.hash_layout_data(f, &mut at, &all, part_key(part), &mut h);
-        h.finish()
+        let elements = NODES - at.left;
+        elements.hash(&mut h);
+        Key { hash: h.finish(), elements }
     }
 
     /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn
     /// once, the conditions, texts, list values and picture sizes of the data shown. (A
     /// repeated part's layout reads no item data.) It goes through the elements as `nodes` does,
-    /// in the same order and as many of them, so what isn't laid out isn't read either.
+    /// in the same order and as many of them, so what isn't laid out isn't read either: it stops
+    /// at the element on which what the part may read runs out, which `at` doesn't count.
     /// The state keys of `els`, each with its place in the file, are under `key`.
     fn hash_layout_data(
         &mut self,
@@ -523,10 +545,11 @@ impl Renderer {
             }
         };
         for &(i, el) in els {
-            if at.left == 0 {
+            if at.left == 0 || b.read_out() {
                 break;
             }
             at.left -= 1;
+            b.charge(expr::text_cost(el));
             let key = child_key(key, i);
             let placed = self.placed(f, at, el, key);
             placed.as_ref().map(|(mask, _)| mask).hash(h);
@@ -535,6 +558,7 @@ impl Renderer {
             let shows = shows(&b, c, repeated);
             shows.hash(h);
             if !shows {
+                at.left += usize::from(b.read_out());
                 continue;
             }
             for l in [&c.width, &c.height].into_iter().flatten() {
@@ -550,19 +574,33 @@ impl Renderer {
                     if keys.order.is_some() {
                         kids.iter().for_each(|(i, _)| i.hash(h));
                     }
-                    let Some(repeat) = &keys.repeat else {
+                    let items = keys.repeat.as_ref().map(|r| copies(&b, r, children, repeated));
+                    if b.read_out() {
+                        at.left += 1;
+                        break;
+                    }
+                    let Some(items) = items else {
                         self.hash_layout_data(f, at, &kids, key, h);
                         continue;
                     };
                     // What each copy lays out reads its own item.
-                    for item in copies(&b, repeat, children, repeated) {
-                        if at.left == 0 {
+                    for item in items {
+                        if at.left == 0 || b.read_out() {
                             break;
                         }
                         item.hash(h);
                         let (base, key) = (b.with_each(&item), child_key(key, item.index));
                         f.with_base(base, |f| self.hash_layout_data(f, at, &kids, key, h));
                     }
+                    // What ran out did so on an element in it, which isn't counted.
+                    continue;
+                }
+                // Words that no item changes are measured.
+                Element::Text { text, .. } if repeated && !text.contains('{') => {
+                    b.charge(text.len() * reading::SHOWN);
+                }
+                Element::DateTime { value, clock, format, .. } if !repeated || *clock || !value.contains('{') => {
+                    datetime_text(&b, value, *clock, format, crate::model::now_unix()).hash(h);
                 }
                 _ if repeated => {}
                 // What a pill holds and whether it has an icon or a bar change its size.
@@ -571,10 +609,7 @@ impl Renderer {
                         (part, icon.map(|i| std::mem::discriminant(&i))).hash(h);
                     }
                 }
-                Element::Text { text, .. } if text.contains('{') => b.resolve(text, false).hash(h),
-                Element::DateTime { value, clock, format, .. } if *clock || value.contains('{') => {
-                    datetime_text(&b, value, *clock, format, crate::model::now_unix()).hash(h);
-                }
+                Element::Text { text, .. } => b.resolve(text, false).hash(h),
                 Element::Image { fallback_text, .. } => {
                     let sizes = Sizes { binder: &b, palette: &f.theme.file.palette };
                     let fixed = |l: &Option<Length>| l.as_ref().and_then(|l| sizes.points(l)).is_some();
@@ -585,16 +620,16 @@ impl Renderer {
                 }
                 _ => {}
             }
+            at.left += usize::from(b.read_out());
         }
     }
 
-    fn arrange_part(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, pointer: bool) -> Vec<Piece> {
+    fn arrange_part(&mut self, f: &mut Frame, view: &View, size: Vec2, mut b: Build) -> Vec<Piece> {
         #[cfg(test)]
         tests::laid_out();
-        let key = part_key(part);
+        let key = part_key(b.part);
         let mut root =
             Node::new(Info { el: None, key, index: 0, lays_out: None, stand_in: None, each: None, placed: None });
-        let mut b = Build { part, pointer, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
         root.children = self.nodes(f, &mut b, &all, |i| child_key(key, i), 0);
         let mut m = TextMeasurer { painter: &f.painter, fonts: f.fonts, theme: f.theme };
@@ -915,6 +950,13 @@ impl<'a, 'b> Frame<'a, 'b> {
         self.bar_buttons = sub.bar_buttons;
         self.bar_drawn = sub.bar_drawn;
         result
+    }
+
+    /// Start a pass that may read `most` (`reading`).
+    pub(super) fn read_up_to(&self, most: usize) {
+        if let Some(reading) = self.base.desk.and_then(|d| d.reading) {
+            reading.refill(most);
+        }
     }
 
     /// The binder a piece is drawn with: the frame's, for the item of its repeated box.

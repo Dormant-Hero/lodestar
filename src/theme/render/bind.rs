@@ -21,7 +21,7 @@ pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
 pub(crate) use var::{Vars, read_as as read_var_as, set as set_var, toggle as toggle_var};
 
-use super::expr;
+use super::{expr, reading};
 use crate::library::Collection;
 use crate::model::*;
 use std::borrow::Cow;
@@ -301,6 +301,8 @@ pub struct DeskValues<'a> {
     pub vars: Option<&'a Vars>,
     /// The element being drawn (`{self.*}`).
     pub this: SelfState,
+    /// What may still be read (None: as much as there is).
+    pub reading: Option<&'a super::Reading>,
 }
 
 impl<'a> Binder<'a> {
@@ -322,6 +324,7 @@ impl<'a> Binder<'a> {
     /// Resolve every `{key}` in `tpl`. Text without braces is returned borrowed.
     pub fn resolve<'t>(&self, tpl: &'t str, raw: bool) -> Cow<'t, str> {
         if !tpl.contains('{') {
+            self.charge(if raw { tpl.len() } else { tpl.len() * reading::SHOWN });
             return Cow::Borrowed(tpl);
         }
         let mut out = String::with_capacity(tpl.len() + 16);

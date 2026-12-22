@@ -2,7 +2,9 @@
 //! read and make is counted, in its first frame and in later ones.
 
 use super::*;
+use crate::theme::VarValue;
 use crate::theme::render::prepare::MERGES;
+use crate::theme::render::reading::{CHARGED, READING};
 use crate::theme::render::states::LOOKS;
 use crate::theme::render::states::tests::READS;
 
@@ -25,6 +27,55 @@ fn repeated(kids: &str) -> String {
     format!("{PAGE}type = \"box\"\nid = \"tags\"\nlayout = \"wrap\"\nrepeat = \"{{game.tags}}\"\n{kids}")
 }
 
+/// Draw the page of `src` for a game with `tags` tags three times: what each frame painted and
+/// how much it read.
+fn frames(src: &str, tag_count: usize) -> (Harness, Vec<(usize, usize)>) {
+    let mut h = Harness::new(src);
+    h.settle_fonts();
+    h.game.tags = tags(tag_count);
+    h.game.meta.description = Some("word ".repeat(4_000));
+    let shown = (0..3).map(|_| {
+        let (out, read) = counted(&CHARGED, || h.draw(SIZE));
+        (out.shapes.len(), read)
+    });
+    let shown = shown.collect();
+    (h, shown)
+}
+
+/// The first frame and later ones paint the same and read no more than their passes may, and
+/// the last thing each pass read.
+fn stays_within(frames: &[(usize, usize)], most: usize) {
+    assert!(frames.iter().all(|(painted, _)| *painted == frames[0].0), "{frames:?}");
+    assert!(frames.iter().all(|(_, read)| *read <= most), "{frames:?}");
+}
+
+#[test]
+fn conditions_over_long_lists_stop_at_what_a_part_may_read() {
+    let cond = vec!["{game.tags} contains zz"; 100].join(" || ");
+    let src = repeated(&child("k", &format!("width = 5\nheight = 5\nhidden_if = \"{cond}\"")).repeat(9));
+    let (_, drawn) = frames(&src, 10_000);
+    // A list is read to its end once started: 170,000 at most here.
+    stays_within(&drawn, 3 * READING + 1_000_000);
+    assert!(drawn[0].0 < 4_500);
+}
+
+#[test]
+fn a_part_shows_the_texts_before_the_one_that_is_too_long() {
+    let long = "{game.description}".repeat(3_000);
+    let kid = |id: &str, words: &str| {
+        format!("[[desktop.views.page.elements.children]]\ntype = \"text\"\nid = \"{id}\"\ntext = \"{words}\"\n")
+    };
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\n{}{}{}",
+        kid("name", "{game.name}"),
+        kid("long", &long),
+        kid("after", "After")
+    );
+    let (_, drawn) = frames(&src, 0);
+    stays_within(&drawn, 2 * READING + 1_000_000);
+    assert_eq!(drawn[0].0, 1, "the name alone");
+}
+
 /// A stack of 2,000 rects 1 point tall, `tag-0` first, with these keys of its own.
 fn ordered(keys: &str) -> String {
     let kids: String = (0..2_000).map(|i| child(&format!("tag-{i}"), "height = 1")).collect();
@@ -40,6 +91,13 @@ fn order_puts_the_ids_it_names_first_once_each() {
     h.draw(SIZE);
     let top = |id: &str| rect_of(id).top();
     assert_eq!([top("tag-7"), top("tag-3"), top("tag-0"), top("tag-8")], [0.0, 1.0, 2.0, 8.0]);
+}
+
+#[test]
+fn a_list_is_read_once_for_order_however_many_elements_it_orders() {
+    let read = |keys: &str| frames(&ordered(keys), 3_000).1[1].1;
+    let (without, with) = (read(""), read(BY_TAGS));
+    assert!(with - without < 100_000, "{without} then {with}");
 }
 
 #[test]
@@ -104,4 +162,18 @@ fn looks_no_longer_drawn_are_let_go() {
     let merged: usize = h.r.once.values().filter_map(|o| o.states.as_ref()).map(|s| s.kept()).sum();
     // 17,940 were drawn, 60 a frame.
     assert!(copies <= LOOKS + 60 && merged <= LOOKS + 60, "{copies} and {merged}");
+}
+
+#[test]
+fn a_click_that_would_write_too_much_does_nothing() {
+    let doubled = vec!["\"set:var.a={var.a}{var.a}\""; 60].join(", ");
+    let button = |acts: &str| format!("{PAGE}type = \"rect\"\nheight = 20\nvalign = \"top\"\naction = [{acts}]\n");
+    let vars = "[desktop.views.page]\nvars = { a = \"word\" }\n";
+    let after = |acts: &str| {
+        let mut h = Harness::new(&format!("{vars}{}", button(acts)));
+        h.click(SIZE, pos2(5.0, 5.0));
+        h.r.vars[&DeskPart::Page]["a"].clone()
+    };
+    assert_eq!(after(&doubled), VarValue::Text("word".into()));
+    assert_eq!(after("\"set:var.a={var.a}{var.a}\""), VarValue::Text("wordword".into()));
 }

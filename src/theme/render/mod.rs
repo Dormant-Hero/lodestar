@@ -27,6 +27,7 @@ mod plan;
 mod points;
 mod prefetch;
 mod prepare;
+mod reading;
 mod rows;
 mod scene;
 mod scroll;
@@ -54,6 +55,7 @@ use lists::*;
 pub use motion::desktop_reduces_motion;
 use motion::*;
 use plan::Step;
+use reading::Reading;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -697,6 +699,7 @@ impl Renderer {
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);
         painter.multiply_opacity(scene.opacity.clamp(0.0, 1.0));
+        let reading = Reading::default();
         let base = Binder {
             game: scene.game,
             collection: scene.collection,
@@ -706,7 +709,12 @@ impl Renderer {
             focused: false,
             page: scene.view_ref().is_game_page(),
             collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
-            desk: scene.extra.desk.map(|d| DeskValues { ui: d.ui, place: d.place, ..Default::default() }),
+            desk: scene.extra.desk.map(|d| DeskValues {
+                ui: d.ui,
+                place: d.place,
+                reading: Some(&reading),
+                ..Default::default()
+            }),
         };
         let mut f = Frame {
             painter,
@@ -1053,6 +1061,12 @@ impl Renderer {
 /// What a date element shows at `now`: the clock, its value (a timestamp, a date or a year) in
 /// `format`, or the value's own words when it is none of them ("Never", "Today" …).
 fn datetime_text(b: &Binder, value: &str, clock: bool, format: &str, now: i64) -> String {
+    let text = date_text(b, value, clock, format, now);
+    b.charge(format.len() + text.len() * reading::SHOWN);
+    text
+}
+
+fn date_text(b: &Binder, value: &str, clock: bool, format: &str, now: i64) -> String {
     if clock {
         let fmt = if format == "%d %b %Y" { "%H:%M" } else { format };
         return bind::format_date(now, fmt);

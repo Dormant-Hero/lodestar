@@ -4,6 +4,7 @@ use super::lex;
 use super::template::Template;
 use crate::theme::render::bind::{Binder, Form};
 use crate::theme::render::elements::ChipIcon;
+use crate::theme::render::reading;
 
 pub(crate) struct Chips {
     parts: Box<[(Template, Icon)]>,
@@ -72,10 +73,15 @@ impl Chips {
         let mut out = vec![];
         let mut value = String::new();
         for (t, icon) in &self.parts {
+            if b.read_out() {
+                break;
+            }
             let icon = icon.get(b);
             value.clear();
             t.write(b, Form::Text, &mut value);
+            let before = out.len();
             out.extend(value.split('|').map(str::trim).filter(|x| !x.is_empty()).map(|x| (x.to_string(), icon)));
+            b.charge((out.len() - before) * reading::PILL);
         }
         out
     }
