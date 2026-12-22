@@ -973,6 +973,9 @@ fn pause_entry(e: &mut Entry) -> Result<(), PauseError> {
         return Err(PauseError::Starting);
     }
     let steam = matches!(e.mode, Mode::Steam { .. });
+    if steam && steam_starts_it_again(e, &read_procs(true)) {
+        return Err(PauseError::Starting);
+    }
     let mut f = Frozen::new(Instant::now());
     for _ in 0..4 {
         let procs = read_procs(steam);
@@ -1390,6 +1393,22 @@ pub(crate) fn reaper_appid(cmdline: &[String]) -> Option<u32> {
 /// ([`is_setup_step`]): a game that runs (picked up, started, keeping Steam open).
 pub(crate) fn game_reaper_appid(cmdline: &[String]) -> Option<u32> {
     reaper_appid(cmdline).filter(|_| launch_args(cmdline).is_some_and(|a| !is_setup_step(a)))
+}
+
+/// A Steam game seen running whose game Steam is starting (again): none of its reapers runs
+/// (a launcher of the game that handed over through Steam, the grace period after it went), or
+/// Steam's setup step for it runs beside the reaper (the launcher's, while Steam sets up the game
+/// it starts next). Pausing then would stop at most the launcher, and Steam would start the game
+/// itself unpaused: Pause game waits. Steam's shader work alone doesn't count: it can run beside
+/// the game.
+fn steam_starts_it_again(e: &Entry, procs: &[ProcInfo]) -> bool {
+    let Mode::Steam { appid } = e.mode else { return false };
+    e.reapers.is_empty()
+        || procs
+            .iter()
+            .filter(|p| !p.zombie)
+            .filter_map(|p| p.cmdline.as_deref())
+            .any(|c| setup_reaper_appid(c) == Some(appid))
 }
 
 /// The AppId of a reaper that runs one of Steam's setup steps for a game ([`is_setup_step`]).
@@ -2387,10 +2406,28 @@ mod tests {
         let reaper = cmd(FAKE + 40, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/game"]);
         let mut game = p(FAKE + 41, FAKE + 40, FAKE + 41, FAKE + 41);
         game.cmdline = Some(vec!["/g/game".into()]);
-        let running = vec![client, helper, shaders, reaper, game];
+        let running = vec![client.clone(), helper.clone(), shaders.clone(), reaper.clone(), game.clone()];
         assert!(!update_steam(&mut e, 570, &running, &mut ev, t0 + Duration::from_secs(5), to));
         assert!(e.started.is_some());
         assert_eq!(stop_targets(&e, &running, my), (vec![], vec![FAKE + 40, FAKE + 41]));
+        // Steam's shader work beside the running game doesn't hold a pause up.
+        assert!(!steam_starts_it_again(&e, &running));
+        // Steam setting the game up again beside the reaper (a launcher of the game handing over
+        // through Steam): the setup step is never a target, and Pause game waits.
+        let setup2 = cmd(FAKE + 50, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/s"]);
+        let both = vec![client.clone(), helper.clone(), reaper, game, setup2.clone()];
+        assert!(!update_steam(&mut e, 570, &both, &mut ev, t0 + Duration::from_secs(6), to));
+        assert_eq!(stop_targets(&e, &both, my), (vec![], vec![FAKE + 40, FAKE + 41]));
+        assert!(steam_starts_it_again(&e, &both));
+        // The reaper gone, Steam setting the game up again: seen running still, but nothing to
+        // pause, and the pause is refused before anything is signalled.
+        let again = vec![client, helper, setup2];
+        assert!(!update_steam(&mut e, 570, &again, &mut ev, t0 + Duration::from_secs(7), to));
+        assert!(e.started.is_some() && e.reapers.is_empty());
+        assert!(steam_starts_it_again(&e, &again));
+        assert_eq!(stop_targets(&e, &again, my), (vec![], vec![]));
+        assert_eq!(pause_entry(&mut e), Err(PauseError::Starting));
+        assert!(e.paused.is_none());
     }
 
     #[test]
