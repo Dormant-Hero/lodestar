@@ -2428,6 +2428,84 @@ fn a_right_click_on_the_top_bar_opens_its_settings() {
     }
 }
 
+/// A top bar arranged in three parts: `left` after ☰, `middle` centred, `right` at the edge.
+fn arranged(
+    st: &mut AppState,
+    left: &[crate::config::TopBarItem],
+    middle: &[crate::config::TopBarItem],
+    right: &[crate::config::TopBarItem],
+) {
+    let lanes = crate::config::Lanes { left: left.to_vec(), middle: middle.to_vec(), right: right.to_vec() };
+    st.config.desktop.topbar.set_lanes(&lanes);
+}
+
+/// The top bar in a window `width` wide after a few frames: its texts and the drawing's targets.
+fn bar_ui(st: &mut AppState, width: f32) -> (Vec<String>, DesktopUi) {
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    let mut shown = vec![];
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+        out.textures_delta.clear();
+        shown = texts(&out.shapes);
+    }
+    let bar = shown.into_iter().filter(|(r, _)| r.center().y < 40.0).map(|(_, g)| g.text().to_owned()).collect();
+    (bar, ui)
+}
+
+/// An arranged bar draws each part where it belongs: the middle search exactly in the window's
+/// centre, the left part after ☰ and the right part at the edge, in the order given.
+#[test]
+fn an_arranged_bar_keeps_its_parts() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Views], &[I::Search], &[I::Sort, I::Reverse, I::Details]);
+    let (bar, ui) = bar_ui(&mut st, 1480.0);
+    let at = |name| ui.targets.centre(F(name)).unwrap_or_else(|| panic!("{name} on the bar: {bar:?}"));
+    assert!((at("search").x - 740.0).abs() < 1.0, "centred: {:?}", at("search"));
+    assert!(at("views").x < at("search").x && at("search").x < at("sort").x);
+    assert!(at("sort").x < at("reverse").x && at("reverse").x < at("panel_toggle").x);
+    for gone in ["group", "show", "random", "explorer_toggle"] {
+        assert_eq!(ui.targets.centre(F(gone)), None, "{gone} is off the bar");
+    }
+    assert!(at("more").x > at("search").x && at("more").x < at("sort").x, "More holds them, before Sort");
+    assert!(!bar.iter().any(|t| t.starts_with("Group:") || t.starts_with("Show:")), "{bar:?}");
+}
+
+/// On a bar too narrow for everything, the middle search narrows, then joins the right part,
+/// then the extras go into More, so that no two controls are drawn over each other, at any
+/// width, and a wider window brings it all back.
+#[test]
+fn an_arranged_bar_gives_way_without_overlapping() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    let left = [I::Name, I::Views, I::CoverSize];
+    let right = [I::Show, I::Random, I::Group, I::Sort, I::Reverse, I::Sidebar, I::Details];
+    arranged(&mut st, &left, &[I::Search], &right);
+    let names = ["views", "search", "show", "random", "group", "sort", "reverse", "explorer_toggle", "more"];
+    for width in (640..=1600).step_by(40) {
+        let (_, ui) = bar_ui(&mut st, width as f32);
+        let mut xs: Vec<(f32, &str)> =
+            names.iter().filter_map(|n| ui.targets.centre(F(n)).map(|p| (p.x, *n))).collect();
+        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert!(xs.first().is_some_and(|x| x.1 == "views"), "views first at {width} px: {xs:?}");
+        assert!(ui.targets.centre(F("search")).is_some(), "the search stays at {width} px: {xs:?}");
+        for w in xs.windows(2) {
+            assert!(w[1].0 - w[0].0 >= 14.0, "{} and {} meet at {width} px: {xs:?}", w[0].1, w[1].1);
+        }
+    }
+    let (_, ui) = bar_ui(&mut st, 1900.0);
+    assert!((ui.targets.centre(F("search")).unwrap().x - 950.0).abs() < 1.0, "back in the middle");
+    assert!(ui.targets.centre(F("group")).is_some(), "back on the bar");
+}
+
 /// The input of a 1400 × 900 window at `time` seconds.
 fn window_at(time: f64) -> egui::RawInput {
     egui::RawInput { time: Some(time), ..window(1400.0) }

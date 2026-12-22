@@ -7,6 +7,8 @@ use crate::config::{DesktopConfig, DesktopView, GroupBy, QuickPreset, SortBy, To
 use crate::ui::widgets::{Icon, icon_button, paint_icon, readable_on};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Ui, vec2};
 
+mod arranged;
+
 /// The bar's height, and the size of the items on it.
 pub(super) const BAR_H: f32 = 28.0;
 
@@ -65,7 +67,11 @@ impl DesktopUi {
             let menu = self.app_menu(ui, st);
             self.targets.record(Target::Feature("menu"), menu.rect);
             ui.add_space(4.0);
-            self.bar_today(ui, st, &tb, fit);
+            if tb.customised() {
+                self.bar_arranged(ui, st, &tb);
+            } else {
+                self.bar_today(ui, st, &tb, fit);
+            }
         });
         self.top_bar_menu(ui, &bg);
     }
@@ -88,9 +94,10 @@ impl DesktopUi {
             }
         }
         // Before the slider, so it stays where it is in every view.
-        let card_chip = crate::ui::gamer_card::in_top_bar(st);
+        let card_chip = crate::ui::gamer_card::in_top_bar(st) && tb.shows(TopBarItem::Card);
         let mut card_off = card_chip;
-        if card_chip && let Some(chip) = self.card_chip(ui, st, fit) {
+        let room = ui.available_width() - CHIP_GAP - self.room_after_views(ui, &st.config.desktop, fit);
+        if card_chip && let Some(chip) = self.card_chip(ui, st, room) {
             self.targets.record(Target::Feature("gamer_card"), chip.rect);
             card_off = false;
         }
@@ -127,8 +134,9 @@ impl DesktopUi {
             let preset_w = if tb.shows(TopBarItem::Show) { self.preset_combo_width(d, fit) } else { None };
             let mut more = More::taken_off(tb, view);
             let dice = tb.shows(TopBarItem::Random);
-            let buttons = usize::from(dice) + usize::from(more.any());
-            if extras_fit(ui.available_width(), group_w, preset_w, buttons) {
+            let buttons = usize::from(dice) + usize::from(more.any() && tb.more);
+            let fits = extras_fit(ui.available_width(), group_w, preset_w, buttons);
+            if fits {
                 if group_w.is_some() {
                     let group = self.group_by_combo(ui, d, fit);
                     self.targets.record(Target::Feature("group"), group.rect);
@@ -150,7 +158,8 @@ impl DesktopUi {
             }
             // No room for the level: with what else is in the menu (☰ always has the card).
             more.card = card_off && more.any();
-            if more.any() {
+            // Switched off, it still comes back on a bar too short for what it holds.
+            if more.any() && (tb.more || !fits) {
                 let more = self.more_menu(ui, d, more);
                 self.targets.record(Target::Feature("more"), more.rect);
             }
@@ -336,8 +345,9 @@ impl DesktopUi {
     }
 
     /// The gamer card's level (Settings → Achievements): opens the card, or closes it again. It
-    /// only shows what is worked out already; None on a bar too narrow for it.
-    fn card_chip(&mut self, ui: &mut Ui, st: &mut AppState, fit: BarFit) -> Option<Response> {
+    /// only shows what is worked out already; None when `room` (what is left for it on the bar)
+    /// is too little.
+    fn card_chip(&mut self, ui: &mut Ui, st: &mut AppState, room: f32) -> Option<Response> {
         use crate::ui::gamer_card::{self as gc, paint};
         const MARK: f32 = 18.0;
         let level = gc::card(st).map(|c| c.level);
@@ -348,7 +358,6 @@ impl DesktopUi {
         let short = level.map(|l| text(l.level.to_string()));
         let width = |text_w: f32| 8.0 + MARK + 6.0 + text_w + 10.0;
         let short_w = short.as_ref().map_or(8.0 + MARK + 8.0, |g| width(g.size().x));
-        let room = ui.available_width() - CHIP_GAP - self.room_after_views(ui, &st.config.desktop, fit);
         let (w, label) = match ChipForm::for_room(room, width(full.size().x), short_w)? {
             ChipForm::Full => (width(full.size().x), Some(full)),
             ChipForm::Short => (short_w, short),
