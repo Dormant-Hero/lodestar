@@ -302,10 +302,23 @@ impl Went {
     }
 }
 
-/// What a finished restore adds after "Saves restored": files that changed while it ran and
-/// files it left alone (empty when neither).
-pub fn restore_notes(r: &crate::saves::restore::Restored) -> String {
+/// What a finished restore adds after "Saves restored": where they are when that isn't where they
+/// were backed up, files that changed while it ran and files it left alone (empty when none).
+pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String {
     let mut t = vec![];
+    if let Some((then, now)) = r.moved.first() {
+        let short = |p: &Path| crate::saves::short_path(p, home);
+        let more = match r.moved.len() - 1 {
+            0 => String::new(),
+            1 => " (and one more folder)".to_string(),
+            n => format!(" (and {n} more folders)"),
+        };
+        t.push(format!(
+            "They were backed up from {} and are now in {}, where the game keeps them today{more}.",
+            short(then),
+            short(now)
+        ));
+    }
     if !r.kept.is_empty() {
         t.push(format!(
             "{} file(s) changed while restoring; the earlier version of each is kept beside it as \
@@ -1001,7 +1014,7 @@ impl AppState {
                 self.saves.restoring = None;
                 let went = match result {
                     Ok(r) if r.same => Went::Same,
-                    Ok(r) => Went::Restored { notes: restore_notes(&r) },
+                    Ok(r) => Went::Restored { notes: restore_notes(&r, &self.paths.home) },
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
                         Went::Not(why)
@@ -1033,7 +1046,7 @@ impl AppState {
                                  back (files this restore added stay).",
                             );
                         }
-                        let notes = restore_notes(r);
+                        let notes = restore_notes(r, &self.paths.home);
                         if !notes.is_empty() {
                             t.push(' ');
                             t.push_str(&notes);
@@ -1300,6 +1313,9 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
     }
     t
 }
+
+#[cfg(test)]
+mod restore_tests;
 
 #[cfg(test)]
 mod tests {

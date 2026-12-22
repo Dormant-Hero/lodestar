@@ -476,7 +476,9 @@ fn do_job(
         }
         Job::Restore { game, backup } => {
             let env = ctx.env();
-            let places = find::places(&game, &env, the_list(ctx, list));
+            // Where the backup's save folders are now.
+            let index = restore::peek(&backup).unwrap_or_default();
+            let super::aim::Aim { roots: now_at, places } = super::aim::aim(&game, &env, the_list(ctx, list), &index);
             let located = find::locate(&game, &env, the_list(ctx, list));
             let mut allowed = vec![env.home.clone()];
             allowed.extend(located.prefix.clone());
@@ -489,22 +491,17 @@ fn do_job(
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
             let folders_exact = folders.clone();
             dirs.extend(folders);
-            // The backup's own save folders are watched too (a program with a file open there).
-            // In a folder others share (`~/.config`), only the game's files there.
-            let roots: Vec<PathBuf> = restore::peek(&backup)
-                .map(|i| {
-                    let mut v = vec![];
-                    for (n, r) in i.roots.iter().enumerate() {
-                        let root = PathBuf::from(&r.path);
-                        if places.shared_root(&root) {
-                            v.extend(i.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
-                        } else {
-                            v.push(root);
-                        }
-                    }
-                    v
-                })
-                .unwrap_or_default();
+            // The save folders are watched too (a program with a file open there). In a folder
+            // others share (`~/.config`), only the game's files there.
+            let mut roots: Vec<PathBuf> = vec![];
+            for (n, r) in now_at.iter().flatten().enumerate() {
+                let root = PathBuf::from(&r.path);
+                if places.shared_root(&root) {
+                    roots.extend(index.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
+                } else {
+                    roots.push(root);
+                }
+            }
             let watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
             let idle = || -> Result<(), String> {
                 if running.lock().contains(&game.id) {
@@ -515,6 +512,14 @@ fn do_job(
                 }
                 busy_check(running, &watch)
             };
+            // The backup is read again and checked by the restore: it must still be the same one.
+            let place = |i: &archive::Index| {
+                if i.roots == index.roots && i.files == index.files {
+                    now_at.clone()
+                } else {
+                    Err(restore::Error::Unreadable("it changed while it was read".into()))
+                }
+            };
             let fits = |root: &Path| places.hold(root);
             let shared = |root: &Path| places.shared_root(root);
             let fits_file = |file: &Path| places.holds_file(file);
@@ -522,6 +527,7 @@ fn do_job(
                 backup: &backup,
                 game: game.game.clone(),
                 also: game.adopted.iter().map(archive::GameRef::key).collect(),
+                place: &place,
                 fits: &fits,
                 shared: &shared,
                 fits_file: &fits_file,

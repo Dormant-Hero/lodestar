@@ -1436,21 +1436,60 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     out
 }
 
-/// The game's prefix: its launch's, Steam's compat data for its app id, Heroic's setting, else the
-/// prefix its install folder is in.
+/// The game's prefix: the one set for it ([`set_prefix`]), else the prefix its install folder is in.
 pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
-    let is_prefix = |p: &Path| p.join("drive_c").is_dir();
+    set_prefix(g, env).ok().or_else(|| install_prefix(g))
+}
+
+/// The prefix a game runs in now, for a restore.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefixNow {
+    At(PathBuf),
+    /// It is set to run in this one, which isn't there yet (made when the game first starts):
+    /// never taken for the one its install folder may still be in.
+    NotYet(PathBuf),
+    Unknown,
+}
+
+pub fn prefix_now(g: &GameInfo, env: &Env) -> PrefixNow {
+    // The one it is started in (Steam's: in the library it is installed in) is it, there or not:
+    // one of an earlier library or of its install folder isn't.
+    if let Some(p) = &g.launch_prefix {
+        let there = [p.clone(), p.join("pfx")].into_iter().find(|p| is_prefix(p));
+        return there.map_or_else(|| PrefixNow::NotYet(p.clone()), PrefixNow::At);
+    }
+    match set_prefix(g, env) {
+        Ok(p) => PrefixNow::At(p),
+        Err(Some(p)) => PrefixNow::NotYet(p),
+        Err(None) => install_prefix(g).map_or(PrefixNow::Unknown, PrefixNow::At),
+    }
+}
+
+fn is_prefix(p: &Path) -> bool {
+    p.join("drive_c").is_dir()
+}
+
+/// The prefix the game's install folder is in.
+fn install_prefix(g: &GameInfo) -> Option<PathBuf> {
+    let dir = g.install_dir.as_ref()?;
+    crate::addgame::prefix_of(&dir.join("x")).filter(|p| is_prefix(p))
+}
+
+/// The prefix set for the game: its launch's, Steam's compat data for its app id, Heroic's setting.
+/// Err: the one Heroic has for it but isn't there, if any.
+fn set_prefix(g: &GameInfo, env: &Env) -> Result<PathBuf, Option<PathBuf>> {
+    let mut missing = None;
     // umu and Proton keep Wine's prefix in `pfx`.
     if let Some(p) =
         g.launch_prefix.as_ref().and_then(|p| [p.clone(), p.join("pfx")].into_iter().find(|p| is_prefix(p)))
     {
-        return Some(p);
+        return Ok(p);
     }
     if let Some(id) = g.steam_appid {
         for lib in &env.steam_libraries {
             let p = lib.join("steamapps/compatdata").join(id.to_string()).join("pfx");
             if is_prefix(&p) {
-                return Some(p);
+                return Ok(p);
             }
         }
     }
@@ -1459,7 +1498,7 @@ pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
         for dir in &env.epic {
             let p = epic_launcher_prefix(dir, app);
             if is_prefix(&p) {
-                return Some(p);
+                return Ok(p);
             }
         }
     }
@@ -1472,14 +1511,14 @@ pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
                 let linked = walk::kind_of(&pfx) == walk::Kind::Other && is_prefix(&p);
                 for cand in if linked { [p.clone(), pfx] } else { [pfx, p.clone()] } {
                     if is_prefix(&cand) {
-                        return Some(cand);
+                        return Ok(cand);
                     }
                 }
+                missing.get_or_insert(p);
             }
         }
     }
-    let dir = g.install_dir.as_ref()?;
-    crate::addgame::prefix_of(&dir.join("x")).filter(|p| is_prefix(p))
+    Err(missing)
 }
 
 /// The Proton prefix Epic's own launcher (data folder `dir`) runs the game `app` in.
@@ -1487,8 +1526,21 @@ fn epic_launcher_prefix(dir: &Path, app: &str) -> PathBuf {
     dir.join("compat/compatdata").join(app).join("pfx")
 }
 
-/// The user folders in a prefix (`steamuser`, the login name, any other but Public).
+/// The user folders in a prefix (`steamuser`, the login name, any other but Public); the names
+/// Wine and Proton use when it has none yet.
 fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
+    let mut v = user_dirs(prefix);
+    if v.is_empty() {
+        v.push("steamuser".into());
+        if !env.user.is_empty() {
+            v.push(env.user.clone());
+        }
+    }
+    v
+}
+
+/// The user folders that are in a prefix (any but Public; a link to one isn't another).
+pub(crate) fn user_dirs(prefix: &Path) -> Vec<String> {
     let users = prefix.join("drive_c/users");
     let mut v: Vec<String> = std::fs::read_dir(&users)
         .into_iter()
@@ -1499,12 +1551,6 @@ fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
         .filter(|n| !n.eq_ignore_ascii_case("public"))
         .collect();
     v.sort();
-    if v.is_empty() {
-        v.push("steamuser".into());
-        if !env.user.is_empty() {
-            v.push(env.user.clone());
-        }
-    }
     v
 }
 
@@ -1565,6 +1611,19 @@ pub(crate) fn shell_dir(user: &Path, parts: &[&str]) -> Option<PathBuf> {
             return None;
         };
     }
+    Some(p)
+}
+
+/// [`shell_dir`], and when the folder (or its last parts) isn't there yet, where Windows would make
+/// it. None when something that isn't a folder is in its place.
+pub(crate) fn shell_place(user: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let (n, mut p) =
+        (0..=parts.len()).rev().find_map(|n| Some((n, shell_dir(user, &parts[..n]).filter(|d| d.is_dir())?)))?;
+    let Some(next) = parts.get(n) else { return Some(p) };
+    if walk::kind_of(&p.join(next)) != walk::Kind::Missing || walk::find_ci(&p, next).is_some() {
+        return None;
+    }
+    p.extend(&parts[n..]);
     Some(p)
 }
 
@@ -1738,7 +1797,8 @@ fn patterns(
                         // `<home>/Documents/…`: Windows' own folder, which Wine may have made a link.
                         let (first, after) = rest.split_once('/').unwrap_or((rest.as_str(), ""));
                         if SHELL.iter().any(|s| s.eq_ignore_ascii_case(first)) {
-                            add(shell_dir(&user, &[first]).into_iter().collect(), after, true, u, &mut broad);
+                            let dir = shell_place(&user, &[first]);
+                            add(dir.into_iter().collect(), after, true, u, &mut broad);
                         } else {
                             add(vec![user], &rest, true, u, &mut broad);
                         }
@@ -1764,6 +1824,12 @@ fn patterns(
                             if let Some(b) = shell_dir(&user, &parts).filter(|b| !bases.contains(b)) {
                                 bases.push(b);
                             }
+                        }
+                        // Not made yet: where Windows makes it, so a restore may.
+                        if bases.is_empty()
+                            && let Some(s) = per_user.first()
+                        {
+                            bases.extend(shell_place(&user, &s.split('/').collect::<Vec<_>>()));
                         }
                         add(bases, &rest, true, u, &mut broad);
                     }

@@ -67,7 +67,7 @@ pub fn flatpak_filesystems(roots: &ProbeRoots, app_id: &str) -> Vec<String> {
 }
 
 /// XDG user folder of `xdg-download` etc. (from `~/.config/user-dirs.dirs`, else the default).
-pub(super) fn xdg_user_dir(home: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn xdg_user_dir(home: &Path, name: &str) -> Option<PathBuf> {
     let (var, default) = match name {
         "xdg-desktop" => ("XDG_DESKTOP_DIR", "Desktop"),
         "xdg-documents" => ("XDG_DOCUMENTS_DIR", "Documents"),
