@@ -697,7 +697,8 @@ impl Renderer {
     /// do. None in a repeated part, whose items share one layout.
     fn placed(&mut self, f: &Frame, at: &Build, el: &Element, key: usize) -> Option<(u16, Rc<Element>)> {
         el.common().states.as_ref()?;
-        let states = self.compiled.entry(el).or_insert_with(|| States::compile(el).map(Rc::new)).as_ref()?;
+        let compile = || States::compile(el, f.theme.file.desktop.body_text()).map(Rc::new);
+        let states = self.compiled.entry(el).or_insert_with(compile).as_ref()?;
         if repeats(at.part) {
             return None;
         }

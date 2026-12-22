@@ -36,6 +36,8 @@ pub struct Edit {
 pub struct Panel<'a> {
     pub pal: &'a Pal,
     pub palette: &'a Palette,
+    /// The size of a desktop part's text that sets none (`DesktopStyle::body_text`).
+    pub body_text: f32,
     /// The fonts a style may name.
     pub fonts: &'a [String],
     /// What values like `{game.name}` show now, for the line under a text that has them.
@@ -183,10 +185,11 @@ pub fn literal(s: &str) -> Value {
         .unwrap_or_else(|| Value::String(s.to_string()))
 }
 
-/// What row `row` shows while unset, with `default` the kind's default for its key: None when
-/// unset means "none".
-pub fn ghost(row: &Row, default: Option<&Value>) -> Option<Value> {
+/// What row `row` shows while unset, with `default` the kind's default for its key and, in a
+/// desktop part, `body_text` the size of its texts: None when unset means "none".
+pub fn ghost(row: &Row, default: Option<&Value>, body_text: Option<f32>) -> Option<Value> {
     match row.ghost {
+        Ghost::TextSize => body_text.map(|size| Value::Float(size.into())).or_else(|| default.cloned()),
         Ghost::Model => default.cloned(),
         Ghost::Drawn { value } => Some(literal(value)),
         Ghost::Absent(_) => None,
@@ -373,7 +376,7 @@ fn number(ui: &mut Ui, p: &mut Panel, id: Id, key: &str, v: Option<&Value>, unit
     let mut drag = egui::DragValue::new(&mut shown).speed(f64::from(step * scale.shown(1.0)));
     let ends = match range {
         Limit::Widget(r) => Some(r),
-        limit => limit.held(Units::Screen),
+        limit => limit.held(if p.base == Base::Points { Units::Points } else { Units::Screen }),
     };
     if let Some(r) = ends.filter(|r| r.max < f32::MAX) {
         drag = drag.range(scale.shown(r.min)..=scale.shown(r.max));

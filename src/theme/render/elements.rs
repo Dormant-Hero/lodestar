@@ -313,7 +313,9 @@ impl Renderer {
         } else {
             inner.height() * 0.5
         };
-        let mut px = wanted.clamp(6.0, (sh * 0.2).max(6.0));
+        // At most a fifth of a screen; a desktop part's frame is only as tall as the picture.
+        let most = if f.base.desk.is_some() { inner.height() } else { sh * 0.2 };
+        let mut px = wanted.clamp(6.0, most.max(6.0));
         let longest = text
             .split_whitespace()
             .map(|w| layout(&f.painter, w, fam.clone(), px, color, &st, None, None).size().x)

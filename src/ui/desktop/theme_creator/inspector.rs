@@ -633,6 +633,7 @@ fn settings(
     let mut panel = Panel {
         pal,
         palette,
+        body_text: doc.file.desktop.body_text(),
         fonts,
         values,
         condition: Some(&condition),

@@ -53,6 +53,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
             let mut p = Panel {
                 pal: &pal,
                 palette: &palette,
+                body_text: 14.0,
                 fonts: &fonts,
                 values: &values,
                 condition: None,
@@ -144,6 +145,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
             let mut p = Panel {
                 pal: &pal,
                 palette: &palette,
+                body_text: 14.0,
                 fonts: &fonts,
                 values: &values,
                 condition: None,
@@ -219,6 +221,22 @@ fn a_box_a_scroll_box_and_a_slot_have_rows_of_their_own() {
         assert!(keys.iter().any(|k| k == own), "{kind}: {keys:?}");
         assert!(keys.iter().any(|k| k == "dock"), "{kind}: placed by the box it sits in");
     }
+}
+
+#[test]
+fn an_unset_text_size_shows_the_size_the_text_is_drawn_at() {
+    let palette = Palette::default();
+    let size = |style: &str, desktop: bool| {
+        let place = Place { parent: Parent::Screen, desktop, base: true };
+        let shows = Shows { everything: true, all: true, groups: &HashMap::new(), found: None };
+        let e = element(&format!("type = 'text'\ntext = 'A'\n{style}"));
+        let (_, texts) = super::controls::tests::frames(&e, &palette, place, true, true, vec![vec![]], shows, &[]);
+        let after = texts.iter().map(|(t, _)| t.as_str()).skip_while(|t| *t != "Text size").skip(1);
+        after.take(2).map(String::from).collect::<Vec<_>>()
+    };
+    assert_eq!(size("", true), ["14.000", "pt"]);
+    assert_eq!(size("style = { font_size = 20 }", true), ["20.000", "pt"]);
+    assert_eq!(size("", false), size("style = { font_size = 0.035 }", false));
 }
 
 const LAYERED: &str = r##"

@@ -511,6 +511,9 @@ impl Limit {
 pub enum Ghost {
     /// The kind's default, read from a bare element of the kind.
     Model,
+    /// The size of a text that sets none: the kind's default, or in a desktop part Lodestar's
+    /// own (`DesktopStyle::body_text`).
+    TextSize,
     /// The value drawn when the key is unset, which lives in code rather than in the model's
     /// defaults (the row says where, beside it).
     Drawn { value: &'static str },

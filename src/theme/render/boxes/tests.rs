@@ -2335,6 +2335,7 @@ mod each;
 mod fixture;
 mod slots;
 mod states;
+mod text_size;
 mod tiles;
 mod ui;
 mod vars;

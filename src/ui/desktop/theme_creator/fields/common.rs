@@ -199,6 +199,7 @@ pub static TEXT_STYLE: &[Row] = &[
         number(Limit::ModelByUnit(limits::FONT_SIZE), 0.001),
         "How tall the text is.",
     )
+    .ghost(Ghost::TextSize)
     .unit(LENGTH)
     .reference(),
     Row::new("color", "Colour", Group::Look, Widget::Color, "The text's colour.").reference(),

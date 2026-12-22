@@ -140,7 +140,9 @@ pub fn prepare_view_for(
 ) -> Option<Prepared> {
     // Variants, screen shapes and console looks patch the controller screens only, for now.
     let ViewRef::Controller(kind) = view else {
-        return Some(Prepared::from_view(file.view_ref(view)?.clone(), None));
+        let mut view = file.view_ref(view)?.clone();
+        crate::theme::fill::size_desktop_texts(&mut view, &file.palette, file.desktop.body_text());
+        return Some(Prepared::from_view(view, None));
     };
     let mut view = file.view(kind)?.clone();
     let mut patched = false;

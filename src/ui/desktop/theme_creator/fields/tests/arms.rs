@@ -221,7 +221,7 @@ fn every_default_the_hand_written_panel_used_is_a_rows_ghost_or_what_it_adds() {
         let shown = match row.ghost {
             Ghost::Drawn { value } => Some(value),
             Ghost::Absent(word) => Some(word),
-            Ghost::Model => None,
+            Ghost::Model | Ghost::TextSize => None,
         };
         assert!(
             shown == Some(*value) || row.adds == Some(*value),

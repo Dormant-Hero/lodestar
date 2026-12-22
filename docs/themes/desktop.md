@@ -28,8 +28,8 @@ hover = { fill = "#3a3a3a" }
 
 `[desktop.views.<part>]` is a view like a controller screen's. The parts are `backdrop` (layers over the game
 art), `topbar`, `strip`, `tile` (one grid tile), `row` (one list row), `group` (a group header), `page` (the
-details view's game page) and `panel` (the game panel). A text's `font_size` is in points here too, so give each
-text one, such as `style = { font_size = 14 }`: without it a text comes out four points tall.
+details view's game page) and `panel` (the game panel). A text's `font_size` is in points here too. A text
+without one has the size of the window's normal text: 14 points, or what the theme's `font_scale` makes of it.
 
 Desktop views take `text`, `image`, `rect`, `rating`, `datetime` and `badges`, and three kinds made for laying
 things out:
@@ -158,7 +158,7 @@ vars = { tab = 1, more = false }
 [[desktop.views.page.elements]]
 type = "text"
 text = "About"
-style = { color = "#a0a0a0", font_size = 14 }
+style = { color = "#a0a0a0" }
 action = "set:var.tab=1"
 active_if = "{var.tab} == 1"
 states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }]

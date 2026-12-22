@@ -672,6 +672,11 @@ pub fn radius_u8(pt: f32) -> u8 {
 }
 
 impl DesktopStyle {
+    /// Lodestar's normal text size in points, as the theme scales it (`font_scale`): what a text
+    /// of a desktop part without a `font_size` is drawn at.
+    pub fn body_text(&self) -> f32 {
+        self.font_scale.unwrap_or_default().pt(1.0)
+    }
     pub fn control_radius(&self) -> u8 {
         self.control_radius.map_or(5, radius_u8)
     }

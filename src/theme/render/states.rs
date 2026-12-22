@@ -75,6 +75,8 @@ pub(super) struct States {
     paints: u16,
     pub places: u16,
     active_if: Option<String>,
+    /// The size of a text that sets none (`DesktopStyle::body_text`).
+    body_text: f32,
     /// The element, without its children.
     own: Element,
     /// The oldest first.
@@ -90,8 +92,8 @@ struct Read {
 }
 
 impl States {
-    /// None for an element without states.
-    pub(super) fn compile(el: &Element) -> Option<States> {
+    /// None for an element without states. Its texts without a size are drawn at `body_text`.
+    pub(super) fn compile(el: &Element, body_text: f32) -> Option<States> {
         let c = el.common();
         let states = c.states.as_deref().filter(|s| !s.is_empty())?;
         let (mut pointer, mut paints, mut places) = (0, 0, 0);
@@ -121,7 +123,7 @@ impl States {
             })
             .collect();
         let (active_if, own) = (c.active_if.as_deref().map(str::to_string), el.without_children());
-        Some(States { list, pointer, paints, places, active_if, own, merged: RefCell::default() })
+        Some(States { list, pointer, paints, places, active_if, body_text, own, merged: RefCell::default() })
     }
 
     /// How many copies the pointer's states ask for in each mix of the data's.
@@ -176,7 +178,7 @@ impl States {
         let el = match lay_over(&self.own, &set, false) {
             Ok((mut el, _)) => {
                 // Laid over as a table, it comes back with its palette names and no values.
-                crate::theme::fill::fill_desktop_element(&mut el, palette);
+                crate::theme::fill::fill_desktop_element(&mut el, palette, self.body_text);
                 el
             }
             Err(_) => self.own.clone(),
