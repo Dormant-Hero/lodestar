@@ -1485,6 +1485,29 @@ mod tests {
         assert_eq!(f.desktop.topbar.hidden, ["sort", "badges"]);
     }
 
+    /// Settings sections opened or closed by hand survive a save and a load; back to how they
+    /// start, nothing is written; a file from before reads as every section as it starts.
+    #[test]
+    fn settings_sections_round_trip() {
+        let mut c = Config::default();
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("settings_open"));
+        c.desktop.set_section_open("controller.screen", false, true);
+        c.desktop.set_section_open("general.startup", true, false);
+        let text = toml::to_string_pretty(&c).unwrap();
+        let (back, problems) = Config::parse_lenient(&text);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(back.desktop.section_open("controller.screen", false));
+        assert!(!back.desktop.section_open("general.startup", true));
+        assert!(back.desktop.section_open("general.updates", true), "untouched: as it starts");
+        let mut c = back;
+        c.desktop.set_section_open("controller.screen", false, false);
+        c.desktop.set_section_open("general.startup", true, true);
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("settings_open"));
+        let (old, problems) = Config::parse_lenient("[desktop]\nview = \"list\"\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(old.desktop.settings_open.is_empty());
+    }
+
     /// Hiding twice keeps one id; showing again leaves no trace.
     #[test]
     fn desktop_topbar_choice_set() {

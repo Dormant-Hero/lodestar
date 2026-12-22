@@ -283,7 +283,8 @@ impl DesktopUi {
     /// viewer[-cover|-hero|-logo|-icon|-banner][-zoom] (the artwork viewer),
     /// art[-cover|-hero|-logo|-icon|-banner][-online][-pick][-reset][-close][:term] (with
     /// LODESTAR_DESKTOP_ART_INPUT=<path or URL> submitted through the field), bulkart[-run], pencil,
-    /// settings[-library|-appearance|-controller|-metadata], edit[-<tab>] (Edit Game Details),
+    /// settings[-library|-appearance|-controller|-metadata], settings-<page>:<section|all> (that
+    /// section, or every one, open), edit[-<tab>] (Edit Game Details),
     /// edit-video (its Media tab's Video tab), add-videos[:<folder or file>] (Add videos),
     /// playmenu (Play's drop-down), appmenu-add (Add game submenu), add-program:<file>,
     /// add-scan[:<folder>], gamer-card[-looks][:<style>] (the gamer card page), merge-banner, settings-libraries, settings-hidden[:<search>],
@@ -554,6 +555,17 @@ impl DesktopUi {
             // settings-save-backups[-advanced]: Settings → Save backups (its Advanced fold open).
             let mut d = settings::SettingsDlg::new(settings::Tab::SaveBackups);
             d.saves.open_advanced = rest == "-advanced";
+            self.dlg.settings = Some(d);
+        } else if let Some((page, section)) = what.strip_prefix("settings-").and_then(|w| w.split_once(':'))
+            && let Some(tab) = settings::Tab::named(page)
+        {
+            // settings-<page>:<section> (Settings with that section open and in view, as a link
+            // to it opens it), settings-<page>:all (every section open).
+            let mut d = settings::SettingsDlg::new(tab);
+            match section {
+                "all" => d.all_open = true,
+                s => d.reveal = Some(format!("{page}.{s}")),
+            }
             self.dlg.settings = Some(d);
         } else if what == "settings-missing" {
             // Settings → Libraries → Missing games.

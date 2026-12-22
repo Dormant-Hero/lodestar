@@ -1,33 +1,12 @@
 # Lodestar changelog
 
-## 0.18.23 — 22 December 2026
+## Unreleased
 
 ### A new icon
 - **Lodestar has a new icon, Aurora**: a controller and a guiding star under northern lights. It replaces the old
   star, which is no longer offered. If you hadn't chosen an icon you get the new one too, in the app menu as well
   when Lodestar was installed with install.sh; an icon or picture you chose stays. To change it: Settings →
   Appearance → App icon (in controller mode, Settings → Visuals → App icon).
-
-### App menu
-- **Lodestar's AppImage can add itself to your app menu**: Settings → General → **Add Lodestar to the app menu**. It
-  shows up there with the icon you chose, and on KDE Plasma the window has that icon too, instead of a yellow W. The
-  same place removes it again. New players are offered it on the welcome page.
-- Nothing is added unless you ask, and if Lodestar is in your menu already, through Gear Lever or AppImageLauncher for
-  example, that entry stays as it is. Updates keep working, and if you move the AppImage, open it once from its new
-  place and the menu follows.
-
-### Save backups
-- **Restoring saves follows the game to where it saves now.** After you moved a game to another Wine prefix, renamed
-  the prefix, or installed the game again in another folder, Restore refused or left the game without its saves. The
-  backup's files now go to the game's current save folder, the message says where they went, and the old folder is
-  left alone. Backups you already have work too. If Lodestar can't tell for certain where a game saves now, it
-  changes nothing and says what to do.
-- **Before restoring, Lodestar says when an earlier backup holds more than the one you picked**, for example when the
-  newest one was made just after starting the game in a new, empty prefix.
-- **The limits on save backups take care of your real saves.** When a game saves in another folder than before, the
-  newest backup from the earlier folder stays, however many are made after it. So does one that held over four times
-  as much as the later ones, for example when a prefix was made again at the same place. You can still delete them
-  from the backup folder yourself.
 
 ### Gamer card
 - See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of
@@ -60,8 +39,6 @@
 - **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, theme
   picture or the icon of a game or an add-on that would take all the memory or never finish now simply doesn't
   show, like any other broken picture, and one you pick or download as artwork is refused with a message.
-- RetroAchievements counts in the library and on the gamer card no longer go missing now and then after a start, until
-  Lodestar had asked for them again.
 
 ## 0.18.22 — 21 December 2026
 

@@ -71,8 +71,6 @@ pub enum Act {
     CycleAutostart,
     /// Replace someone else's `lodestar.desktop` with Lodestar's login entry.
     ReplaceAutostart,
-    /// Settings → General: Lodestar's entry in the app menu (AppImage only).
-    AppMenu(crate::app_menu_app::Do),
     Quit,
     Play(GameId),
     /// Emulated games: Play with the emulator in a window.

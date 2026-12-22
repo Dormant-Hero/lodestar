@@ -62,8 +62,13 @@ fn dialog_presses_follow_the_tab_order() {
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Nothing), A::Focus(F::Next));
     // A text field keeps the focus (Enter would end the typing and let go of it).
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Text), A::Nothing);
+    // Y opens a Settings row's explanation, as F1 does; not while typing.
+    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Other), A::Key(Key::F1));
+    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Value), A::Key(Key::F1));
+    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Text), A::Nothing);
+    assert_eq!(plan(Nav::Search, Mode::Dialog, Focused::Nothing), A::Nothing);
     // The library's own buttons do nothing in a dialog.
-    for n in [Nav::Favorite, Nav::Search, Nav::Menu, Nav::Select, Nav::PageUp, Nav::JumpDown] {
+    for n in [Nav::Favorite, Nav::Menu, Nav::Select, Nav::PageUp, Nav::JumpDown] {
         assert_eq!(plan(n, Mode::Dialog, Focused::Other), A::Nothing, "{n:?}");
     }
 }

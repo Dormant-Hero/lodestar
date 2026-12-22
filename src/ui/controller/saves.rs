@@ -155,9 +155,6 @@ impl ControllerUi {
             return;
         };
         let mut text = RESTORE_NOTE.to_string();
-        if let Some(note) = st.fuller_backup_note(id, &b.path) {
-            text = format!("{note}\n\n{text}");
-        }
         if let Some(note) = st.restore_cloud_note(&[id]) {
             text = format!("{text}\n\n{note}");
         }

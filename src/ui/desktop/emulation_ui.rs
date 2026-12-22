@@ -1244,7 +1244,30 @@ pub(super) fn row_separator(ui: &mut Ui, pal: &Pal) {
 /// One row: title and a sub-line (coloured parts) on the left, `right` laid out from the right
 /// edge (first added = rightmost). The text is cut to the room the right part leaves.
 pub(super) fn row(ui: &mut Ui, pal: &Pal, title: &str, sub: &[(String, Color32)], right: impl FnOnce(&mut Ui)) {
-    row_inner(ui, pal, title, None, None, sub, right);
+    row_inner(ui, pal, title, None, None, None, sub, right);
+}
+
+/// What [`row_help`] drew.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct RowShown {
+    /// One of the row's controls has the keyboard focus.
+    pub focused: bool,
+    /// The "?" after the title was clicked.
+    pub help_clicked: bool,
+}
+
+/// [`row`] with a small "?" after the title that shows `help` on hover (Settings rows whose
+/// explanation isn't on the sub-line).
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn row_help(
+    ui: &mut Ui,
+    pal: &Pal,
+    title: &str,
+    help: Option<&str>,
+    sub: &[(String, Color32)],
+    right: impl FnOnce(&mut Ui),
+) -> RowShown {
+    row_inner(ui, pal, title, None, None, help, sub, right)
 }
 
 /// [`row`] whose title has a shorter form for when the full one doesn't fit ("Sony
@@ -1257,7 +1280,7 @@ pub(super) fn row_short(
     sub: &[(String, Color32)],
     right: impl FnOnce(&mut Ui),
 ) {
-    row_inner(ui, pal, title, Some(short), None, sub, right);
+    row_inner(ui, pal, title, Some(short), None, None, sub, right);
 }
 
 /// [`row`] with a small tag after the title (an emulator's kind: "Flatpak", "AppImage").
@@ -1269,18 +1292,20 @@ pub(super) fn row_tagged(
     sub: &[(String, Color32)],
     right: impl FnOnce(&mut Ui),
 ) {
-    row_inner(ui, pal, title, None, tag, sub, right);
+    row_inner(ui, pal, title, None, tag, None, sub, right);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row_inner(
     ui: &mut Ui,
     pal: &Pal,
     title: &str,
     short: Option<&str>,
     tag: Option<&str>,
+    help: Option<&str>,
     sub: &[(String, Color32)],
     right: impl FnOnce(&mut Ui),
-) {
+) -> RowShown {
     let w = ui.available_width();
     // Narrow (a small Settings window): when the title wouldn't fit beside the controls even in
     // its short form, the row wraps — title and sub-line on their own line, the controls below.
@@ -1288,7 +1313,7 @@ fn row_inner(
     let font = egui::FontId::proportional(14.0);
     let tag_w = tag.map_or(0.0, |t| {
         ui.painter().layout_no_wrap(t.to_string(), egui::FontId::proportional(11.0), pal.dim).size().x + 16.0
-    });
+    }) + if help.is_some() { HELP_W } else { 0.0 };
     let title_need =
         ui.painter().layout_no_wrap(short.unwrap_or(title).to_string(), font.clone(), pal.text).size().x + tag_w;
     // A sub-line that warns ("No emulator found") is never cut either, nor an emulator's (where
@@ -1317,6 +1342,9 @@ fn row_inner(
     child.spacing_mut().item_spacing.x = 6.0;
     right(&mut child);
     let used = child.min_rect().width();
+    let focused = ui.ctx().memory(|m| m.focused()).is_some_and(|id| {
+        ui.ctx().read_response(id).is_some_and(|r| r.layer_id == ui.layer_id() && rect.contains_rect(r.rect))
+    });
     if prev != Some(used) {
         ui.data_mut(|d| d.insert_temp(key, used));
     }
@@ -1328,6 +1356,7 @@ fn row_inner(
     let max_w = if wrapped { rect.width() - 28.0 } else { (rect.width() - 28.0 - used - 16.0).max(40.0) };
     let p = ui.painter();
     let tag_g = tag.map(|t| p.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.0), pal.dim));
+    let tag_g_w = tag_g.as_ref().map(|g| g.size().x);
     let title_w = (max_w - tag_w).max(40.0);
     let mut ng = crate::ui::widgets::truncated(p, title, font.clone(), pal.text, title_w);
     let mut shortened = false;
@@ -1356,13 +1385,36 @@ fn row_inner(
         p.rect_filled(r, 4.0, with_alpha(pal.dim, 34));
         p.galley(pos2(r.left() + 5.0, r.top() + 2.0), g, pal.dim);
     }
+    let after_x = text_x + ng.size().x + tag_g_w.map_or(0.0, |w| 8.0 + w + 10.0);
     if has_sub {
         p.galley(pos2(text_x, y0 + ng.size().y + 1.0), sg, pal.dim);
     }
     if cut {
         ui.interact(title_rect, ui.scope_id().with(("ls_emu_row_tip", &full)), Sense::hover()).on_hover_text(full);
     }
+    let mut help_clicked = false;
+    if let Some(h) = help {
+        let c = egui::Rect::from_center_size(pos2(after_x + 6.0 + 8.0, title_rect.center().y), vec2(16.0, 16.0));
+        // Not a focus stop of its own: the row's control has the focus and F1 / Y opens it.
+        let r = ui.interact(c.expand(3.0), ui.scope_id().with(("ls_row_help", title)), Sense::hover());
+        let lit = focused || r.hovered();
+        let col = if lit { pal.accent } else { pal.dim };
+        let p = ui.painter();
+        p.circle_stroke(c.center(), 7.5, egui::Stroke::new(1.2, with_alpha(col, if lit { 255 } else { 170 })));
+        p.text(c.center() + vec2(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(11.0), col);
+        help_clicked = r.hovered() && ui.input(|i| i.pointer.primary_clicked());
+        if r.hovered() {
+            r.on_hover_cursor(egui::CursorIcon::Help).on_hover_ui(|ui| {
+                ui.set_max_width(320.0);
+                ui.label(h);
+            });
+        }
+    }
+    RowShown { focused, help_clicked }
 }
+
+/// Room the "?" after a row's title takes.
+const HELP_W: f32 = 26.0;
 
 /// Narrower than this, the Emulation page shortens its emulator pickers.
 const NARROW_PAGE: f32 = 560.0;

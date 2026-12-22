@@ -13,13 +13,14 @@ use std::path::PathBuf;
 
 mod achievements;
 mod app_icon;
-mod app_menu;
 mod appearance;
 mod controller;
 mod display;
 mod games;
 mod general;
 mod metadata;
+#[cfg_attr(not(test), allow(dead_code))] // Used by the pages from the next commit.
+mod rows;
 pub(super) mod saves;
 mod sidebar;
 mod theme_options;
@@ -58,6 +59,21 @@ impl Tab {
         Tab::Achievements,
         Tab::SaveBackups,
     ];
+    /// A page by the name the screenshot hook and the sections' keys use ("controller").
+    pub(crate) fn named(name: &str) -> Option<Tab> {
+        Some(match name {
+            "general" => Tab::General,
+            "games" => Tab::Games,
+            "library" | "libraries" => Tab::Library,
+            "emulation" => Tab::Emulation,
+            "appearance" => Tab::Appearance,
+            "display" => Tab::Display,
+            "controller" => Tab::Controller,
+            "metadata" => Tab::Metadata,
+            _ => return None,
+        })
+    }
+
     fn label(self) -> &'static str {
         match self {
             Tab::General => "General",
@@ -122,8 +138,16 @@ pub(crate) struct SettingsDlg {
     pub(super) to_topbar: bool,
     /// Appearance → App icon.
     pub(super) icon: app_icon::IconPage,
-    /// General: the app menu was looked at since Settings opened.
-    looked_at_menu: bool,
+    /// A section ("controller.categories") to open and scroll to once (a link or the
+    /// screenshot hook went there).
+    pub(super) reveal: Option<String>,
+    /// Sections opened that way: open while the dialog is, without changing how they start.
+    pub(super) opened: std::collections::HashSet<String>,
+    /// Every section open (the screenshot hook's `:all`, and tests).
+    pub(super) all_open: bool,
+    /// The font of the dialog's title, which the sections' headings use too.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) title_font: egui::FontFamily,
 }
 
 impl SettingsDlg {
@@ -153,7 +177,10 @@ impl SettingsDlg {
             to_sidebar: false,
             to_topbar: false,
             icon: Default::default(),
-            looked_at_menu: false,
+            reveal: None,
+            opened: Default::default(),
+            all_open: false,
+            title_font: egui::FontFamily::Proportional,
         }
     }
 }
@@ -169,6 +196,7 @@ impl DesktopUi {
             d.scan_changed = true;
         }
         let fam = self.fonts.bold.clone();
+        d.title_font = fam.clone();
         let in_library: Vec<(Source, usize)> =
             self.counts.sources.iter().filter_map(|&(k, n)| Some((k.as_source()?, n))).collect();
         // Taller in a tall window (the Libraries list is long), never taller than it.
