@@ -210,7 +210,6 @@ pub(super) fn warning(ui: &mut Ui, pal: &Pal, text: &str) {
 }
 
 /// A dim line in a card (a note that belongs with the rows above it).
-#[allow(dead_code)] // General uses it from a later commit.
 pub(super) fn note(ui: &mut Ui, pal: &Pal, text: &str) {
     note_with(ui, text, pal.dim, None);
 }

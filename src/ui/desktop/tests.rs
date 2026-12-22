@@ -1875,8 +1875,12 @@ fn the_scale_slider_follows_the_zoom_keys() {
                 },
             ]
         };
-        // The slider's value, drawn after its label.
-        let value = |shown: &[String]| shown.iter().position(|t| t == "UI scale").map(|i| shown[i + 1].clone());
+        // The slider's value: a row draws its controls before its title, and a slider below the
+        // visible part draws no value yet.
+        let value = |shown: &[String]| {
+            let at = shown.iter().position(|t| t == "UI scale")?;
+            shown[..at].iter().rev().find(|t| t.contains('.') && t.parse::<f32>().is_ok()).cloned()
+        };
         let mut shown = vec![];
         for _ in 0..40 {
             shown = frame(&mut ui, &mut st, scroll());
