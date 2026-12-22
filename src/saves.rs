@@ -157,6 +157,10 @@ pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its 
 /// Said after [`UNKNOWN_GAME`] for a game whose Wine prefix other games use too.
 pub const SHARED_PREFIX_NOTE: &str =
     "Its Wine prefix may hold other games too, so Lodestar doesn't guess which folders there are this game's.";
+pub const REGISTRY_GAME: &str =
+    "This game keeps its progress in the Windows registry, not in files. Lodestar can't back that up yet.";
+/// Said by the folders found of such a game.
+pub const REGISTRY_TOO: &str = "Part of its progress is in the Windows registry and isn't in its backups.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
 pub const RESTORE_NOTE: &str = "Your current saves are backed up first: restoring that backup puts them back. Files \
                                  this backup adds stay.";

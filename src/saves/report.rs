@@ -31,11 +31,16 @@ pub enum Why {
     /// Only files the game came with are at its save paths (empty placeholders, its default
     /// settings): no saves yet.
     Shipped,
+    /// It keeps its progress in the Windows registry, not in files: that can't be backed up yet.
+    Registry,
 }
 
 impl Why {
     pub fn of(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Why {
-        if l.found.file_count() > 0 && l.shipped {
+        let none = l.found.file_count() == 0 || l.shipped;
+        if none && l.registry == Some(find::InRegistry::All) && g.own.is_empty() {
+            Why::Registry
+        } else if l.found.file_count() > 0 && l.shipped {
             Why::Shipped
         } else if l.found.file_count() > 0 {
             if find::left_out(l, g, backed).is_some() { Why::Cloud } else { Why::Found }
@@ -63,6 +68,7 @@ impl Why {
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
             Why::NothingThere => "in the list, but nothing is at its save paths",
             Why::Shipped => "no saves yet: only files the game came with (empty placeholders, default settings)",
+            Why::Registry => "its progress is in the Windows registry, not in files: that can't be backed up yet",
         }
     }
 }
@@ -123,7 +129,16 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     }
     let count = |w: &Why| rows.iter().filter(|r| r.why == *w).count();
     let _ = writeln!(out, "Games looked at: {}", rows.len());
-    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere, Why::Shipped] {
+    for w in [
+        Why::Found,
+        Why::Cloud,
+        Why::NoEntry,
+        Why::SharedPrefix,
+        Why::NoPrefix,
+        Why::NothingThere,
+        Why::Shipped,
+        Why::Registry,
+    ] {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
         if w == Why::Cloud && count(&w) > 0 {
             let _ = writeln!(
@@ -134,7 +149,16 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             );
         }
     }
-    for w in [Why::Found, Why::Cloud, Why::Shipped, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
+    for w in [
+        Why::Found,
+        Why::Cloud,
+        Why::Shipped,
+        Why::NothingThere,
+        Why::NoPrefix,
+        Why::SharedPrefix,
+        Why::NoEntry,
+        Why::Registry,
+    ] {
         let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
         if group.is_empty() {
             continue;
@@ -165,6 +189,9 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             }
             for d in &l.folders {
                 let _ = writeln!(out, "    game folder: {}", super::short_path(d, home));
+            }
+            if l.registry == Some(find::InRegistry::Part) {
+                let _ = writeln!(out, "    (part of its progress is in the Windows registry, which isn't backed up)");
             }
             if l.guessed {
                 let _ =

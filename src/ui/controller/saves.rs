@@ -40,7 +40,7 @@ impl ControllerUi {
         let status = st.save_status(id);
         if let Some(status) = &status {
             v.push(Item::info("Saves", status.line(crate::model::now_unix())));
-            if matches!(status, crate::saves_app::SaveStatus::Emulated) {
+            if matches!(status, crate::saves_app::SaveStatus::Emulated | crate::saves_app::SaveStatus::Registry) {
                 return v;
             }
             if let (crate::saves_app::SaveStatus::InBackups { .. }, Some(b)) = (status, st.latest_backup(id)) {
@@ -136,6 +136,9 @@ impl ControllerUi {
                 })
                 .collect();
             v.push(Item::info("Where its saves are", lines.join("\n")));
+            if view.registry.is_some() {
+                v.push(Item::info("Windows registry", crate::saves::REGISTRY_TOO));
+            }
         }
         v
     }

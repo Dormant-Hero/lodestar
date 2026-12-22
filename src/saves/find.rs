@@ -541,6 +541,16 @@ pub struct Located {
     /// (a `dummy.txt` in its save folder), with or without files the list calls settings (its
     /// default `.ini`). Never with a folder of the player's.
     pub shipped: bool,
+    /// Its progress is in the Windows registry, by the list's word: never backed up.
+    pub registry: Option<InRegistry>,
+}
+
+/// How much of a Windows game's progress is in the registry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InRegistry {
+    All,
+    /// It has save files too.
+    Part,
 }
 
 /// Find the game's saves.
@@ -572,7 +582,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
         for p in &pats {
             walk::walk(p, &broad, &mut out.found);
         }
-        let only = |f: &super::manifest::FileEntry| !f.tags.is_empty() && !f.tags.iter().any(|t| t == "save");
+        let only = |f: &super::manifest::FileEntry| !f.is_save();
         if entry.files.iter().any(only) {
             for f in &entry.files {
                 let one = super::manifest::Entry { files: vec![f.clone()], ..entry.clone() };
@@ -592,6 +602,9 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
                 }
             }
         }
+    }
+    if let Some(m) = manifest.filter(|_| out.prefix.is_some()) {
+        out.registry = in_registry(m, g, &names);
     }
     // The folders the game's launcher keeps its saves in.
     for d in &g.launcher_saves {
@@ -1684,6 +1697,18 @@ fn allowed_for(f: &super::manifest::FileEntry, os: &str, stores: &[&str]) -> boo
         })
 }
 
+/// What the list says of the registry for the Windows version of a game: its Mac and Linux files
+/// say nothing about that one.
+fn in_registry(m: &Manifest, g: &GameInfo, names: &[&str]) -> Option<InRegistry> {
+    let here = |f: &super::manifest::FileEntry| f.is_save() && allowed_for(f, "windows", g.stores);
+    let entry = m
+        .find(g.steam_appid, g.gog_id, names)
+        .or_else(|| m.find_registry_only(g.steam_appid, g.gog_id, names))
+        .filter(|e| e.registry.iter().any(here))?;
+    let file = |f: &super::manifest::FileEntry| here(f) && !f.path.starts_with("<xdg");
+    Some(if entry.files.iter().any(file) { InRegistry::Part } else { InRegistry::All })
+}
+
 /// The list's names for the store a game is from (`when: store:`); none when it isn't a store
 /// the list names.
 pub fn list_stores(source: crate::model::Source) -> &'static [&'static str] {
@@ -1921,6 +1946,7 @@ mod tests {
             gog: vec![],
             steam_cloud: true,
             cloud: vec!["steam".into()],
+            registry: vec![],
         }
     }
 
@@ -1976,7 +2002,7 @@ mod tests {
                 ("<winDocuments>/My Games/<game>", Some("windows")),
                 ("<home>/.local/share/madeup", Some("linux")),
             ])],
-            aliases: vec![],
+            ..Default::default()
         });
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         assert!(l.known);
@@ -2015,8 +2041,9 @@ mod tests {
             tags: vec![tag.into()],
             when: vec![When { os: Some("windows".into()), store: None }],
         };
-        let list =
-            |files: Vec<FileEntry>| Manifest::new(Data { games: vec![Entry { files, ..entry(&[]) }], aliases: vec![] });
+        let list = |files: Vec<FileEntry>| {
+            Manifest::new(Data { games: vec![Entry { files, ..entry(&[]) }], ..Default::default() })
+        };
         let m = list(vec![tagged("<home>/Saved Games/MadeUp", "save"), tagged("<winLocalAppData>/MadeUp", "config")]);
         let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
         let l = locate(&g, &h.env, Some(&m));
@@ -2103,7 +2130,7 @@ mod tests {
                 ("<winLocalAppData>/MadeUp", Some("windows")),
                 ("<home>/My Documents/My Games/MadeUp", Some("windows")),
             ])],
-            aliases: vec![],
+            ..Default::default()
         });
         let l = locate(&steam_game(&h), &h.env, Some(&m));
         let roots: Vec<_> = l.found.roots.keys().cloned().collect();
@@ -2139,7 +2166,7 @@ mod tests {
         std::os::unix::fs::symlink("/etc", docs.join("My Games/MadeUp/elsewhere")).unwrap();
         let m = Manifest::new(Data {
             games: vec![entry(&[("<winDocuments>/My Games/MadeUp", Some("windows")), ("<winDocuments>", None)])],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo {
             names: vec!["Made-up Quest".into()],
@@ -2193,7 +2220,8 @@ mod tests {
         touch(&native.join("save.json"));
         let own = h.env.home.join("Games/other/saves");
         touch(&own.join("s.dat"));
-        let m = Manifest::new(Data { games: vec![entry(&[("<xdgData>/madeup", Some("linux"))])], aliases: vec![] });
+        let m =
+            Manifest::new(Data { games: vec![entry(&[("<xdgData>/madeup", Some("linux"))])], ..Default::default() });
         let mut g = steam_game(&h);
         g.own = vec![own.clone(), h.env.home.join("gone"), h.env.home.clone()];
         let l = locate(&g, &h.env, Some(&m));
@@ -2246,7 +2274,7 @@ mod tests {
                 ("<base>/Saves", Some("windows")),
                 ("<root>/userdata/<storeUserId>/4242/remote", None),
             ])],
-            aliases: vec![],
+            ..Default::default()
         });
         // Its game folder as the library has it: the folder of its .exe, Steam's.
         let g = GameInfo {
@@ -2276,7 +2304,7 @@ mod tests {
         // that takes all of `<base>` never takes the prefix, Steam's files or its registry.
         touch(&steam.join("config/config.vdf"));
         touch(&pfx.join("user.reg"));
-        let m = Manifest::new(Data { games: vec![entry(&[("<base>/**/*.*", None)])], aliases: vec![] });
+        let m = Manifest::new(Data { games: vec![entry(&[("<base>/**/*.*", None)])], ..Default::default() });
         let g = GameInfo { install_dir: Some(pfx.clone()), ..g };
         let l = locate(&g, &h.env, Some(&m));
         let files: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
@@ -2346,7 +2374,7 @@ mod tests {
                     &[("<winAppData>/MadeUpTwo", Some("windows")), ("<winAppData>/two.ini", Some("windows"))],
                 ),
             ],
-            aliases: vec![],
+            ..Default::default()
         });
         let game = |id: &str, name: &str| GameInfo {
             names: vec![name.into()],
@@ -2393,7 +2421,7 @@ mod tests {
                 steam: vec![],
                 ..entry(&[("<base>/data/SAVEGAME", Some("windows"))])
             }],
-            aliases: vec![],
+            ..Default::default()
         });
         let fo = GameInfo { install_dir: Some(fallout.clone()), ..game("3", "Made-up Fallout") };
         assert_eq!(
@@ -2436,7 +2464,8 @@ mod tests {
         let gone = drive.join("madeup/save.dat");
         fs::create_dir_all(gone.parent().unwrap()).unwrap();
         let gone_cfg = h.env.xdg_config.join("madeup.cfg");
-        let m = Manifest::new(Data { games: vec![entry(&[("<xdgData>/madeup", Some("linux"))])], aliases: vec![] });
+        let m =
+            Manifest::new(Data { games: vec![entry(&[("<xdgData>/madeup", Some("linux"))])], ..Default::default() });
         let g = GameInfo { own: vec![data.join("slot1.sav"), gone.clone(), gone_cfg.clone()], ..steam_game(&h) };
         let p = places(&g, &h.env, Some(&m));
         // Gone: that path alone, in a folder that is the game's only file by file.
@@ -2472,7 +2501,7 @@ mod tests {
                 ("<xdgConfig>/lodestar", Some("linux")),
                 ("<xdgData>/madeup", Some("linux")),
             ])],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo { own: vec![own.clone(), at_home.clone()], ..steam_game(&h) };
         let l = locate(&g, &h.env, Some(&m));
@@ -2512,7 +2541,7 @@ mod tests {
         touch(&roaming.join("MadeUp/Logs/a.log"));
         let elsewhere = h.env.home.join("Games/MadeUp/profile.dat");
         touch(&elsewhere);
-        let m = Manifest::new(Data { games: vec![entry(&[("<winAppData>/MadeUp", None)])], aliases: vec![] });
+        let m = Manifest::new(Data { games: vec![entry(&[("<winAppData>/MadeUp", None)])], ..Default::default() });
         let g = GameInfo {
             off: vec![roaming.join("MadeUp/Logs"), roaming.join("MadeUp/Saves/huge.cache")],
             own: vec![elsewhere.clone()],
@@ -2556,7 +2585,7 @@ mod tests {
                 ("<home>/Lodestar Save Backups", None),
                 ("<root>/userdata/<storeUserId>/<storeGameId>/remote", None),
             ])],
-            aliases: vec![],
+            ..Default::default()
         });
         let remote = h.lib.join("userdata/77/4242/remote");
         touch(&remote.join("cloud.sav"));
@@ -2580,7 +2609,7 @@ mod tests {
                 steam: vec![],
                 ..entry(&[("<winLocalAppData>/MadeUp/Saved/SaveGames", Some("windows"))])
             }],
-            aliases: vec![],
+            ..Default::default()
         });
         let game = |app: &str, name: &str| GameInfo {
             names: vec![name.into()],
@@ -2804,6 +2833,65 @@ mod tests {
     /// A game the list doesn't know, or whose list paths hold nothing: in a prefix that is its
     /// alone, its folders there are its saves; never Wine's or a launcher's, never what a link
     /// leads to, and never in a prefix other games share.
+    /// The registry is spoken of only for a game run in Wine, by what the list says of its Windows
+    /// version for its store.
+    #[test]
+    fn a_windows_game_that_keeps_its_progress_in_the_registry() {
+        let t = tempfile::tempdir().unwrap();
+        let pfx = t.path().join("prefix");
+        fs::create_dir_all(pfx.join("drive_c")).unwrap();
+        let key = |store: Option<&str>| FileEntry {
+            path: "HKEY_CURRENT_USER/Software/MadeUp".into(),
+            tags: vec!["save".into()],
+            when: store.map(|s| vec![When { os: None, store: Some(s.into()) }]).unwrap_or_default(),
+        };
+        let env = Env { home: t.path().join("home"), ..Default::default() };
+        let game = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            launch_prefix: Some(pfx.clone()),
+            stores: &["gog", "gogGalaxy"],
+            ..Default::default()
+        };
+        let said = |g: &GameInfo, e: Entry| {
+            let e = Entry { cloud: vec![], steam_cloud: false, ..e };
+            let data = if e.files.is_empty() {
+                Data { registry_only: vec![e], ..Default::default() }
+            } else {
+                Data { games: vec![e], ..Default::default() }
+            };
+            let l = locate(g, &env, Some(&Manifest::new(data)));
+            (l.registry, crate::saves::report::Why::of(&l, g, &[]))
+        };
+        use crate::saves::report::Why;
+        let only = |k: FileEntry| Entry { registry: vec![k], ..entry(&[]) };
+        assert_eq!(said(&game, only(key(None))), (Some(InRegistry::All), Why::Registry));
+        assert_eq!(said(&game, only(key(Some("gog")))).0, Some(InRegistry::All));
+        assert_eq!(said(&game, only(key(Some("steam")))).0, None, "another store's version");
+        // The files of its Mac and Linux versions say nothing about this one.
+        let elsewhere = [("<home>/Library/MadeUp", Some("mac")), ("<xdgConfig>/madeup", Some("linux"))];
+        let e = |paths: &[(&str, Option<&str>)]| Entry { registry: vec![key(None)], ..entry(paths) };
+        assert_eq!(said(&game, e(&elsewhere)), (Some(InRegistry::All), Why::Registry));
+        let files = [("<winAppData>/MadeUp", Some("windows"))];
+        assert_eq!(said(&game, e(&files)), (Some(InRegistry::Part), Why::NothingThere));
+        // Settings files aren't progress.
+        let mut settings = e(&files);
+        settings.files[0].tags = vec!["config".into()];
+        assert_eq!(said(&game, settings).0, Some(InRegistry::All));
+        assert_eq!(said(&game, entry(&files)).0, None);
+        // Not run in Wine, or with a folder of the player's.
+        let native = GameInfo { launch_prefix: None, ..game.clone() };
+        assert_eq!(said(&native, only(key(None))), (None, Why::NoEntry));
+        let own = GameInfo { own: vec![t.path().join("mine")], ..game.clone() };
+        assert_ne!(said(&own, only(key(None))).1, Why::Registry);
+        // Files found all the same are backed up.
+        let saves = pfx.join("drive_c/users/player/AppData/Roaming/MadeUp");
+        touch(&saves.join("slot.sav"));
+        let env2 = Env { user: "player".into(), ..Default::default() };
+        let m = Manifest::new(Data { games: vec![e(&files)], ..Default::default() });
+        let l = locate(&game, &Env { home: env.home.clone(), ..env2 }, Some(&m));
+        assert_eq!((l.found.file_count(), Why::of(&l, &game, &[])), (1, Why::Found));
+    }
+
     #[test]
     fn the_games_own_prefix_is_looked_in_when_the_list_finds_nothing() {
         let h = home();
@@ -2877,7 +2965,7 @@ mod tests {
         touch(&shared.join("Other Program/notes.txt"));
         std::os::unix::fs::symlink(&shared, user.join("My Documents")).unwrap();
         // The list knows the game, but its path holds nothing here.
-        let m = Manifest::new(Data { games: vec![entry(&[("<base>/TheDarken/Saved", None)])], aliases: vec![] });
+        let m = Manifest::new(Data { games: vec![entry(&[("<base>/TheDarken/Saved", None)])], ..Default::default() });
         let l = locate(&electron_game(&h), &h.env, Some(&m));
         assert!(l.guessed);
         assert_eq!(
@@ -2962,7 +3050,7 @@ mod tests {
         }
         let m = Manifest::new(Data {
             games: vec![Entry { steam_cloud: true, ..entry(&[("<winAppData>/kingdom_rush", Some("windows"))]) }],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
         let rule = |path: &str, pattern: &str, recursive: bool| CloudRule {
@@ -2994,7 +3082,7 @@ mod tests {
         touch(&id.join("steam_autocloud.vdf"));
         let m2 = Manifest::new(Data {
             games: vec![Entry { steam_cloud: true, ..entry(&[("<winAppData>/Pub/*", Some("windows"))]) }],
-            aliases: vec![],
+            ..Default::default()
         });
         let mut env = h.env.clone();
         env.steam_cloud.insert(4242, vec![rule("pub/*", "*.dat", false)]);
@@ -3058,7 +3146,7 @@ mod tests {
         touch(&saves.join("s.sav"));
         let m = Manifest::new(Data {
             games: vec![Entry { cloud: vec!["epic".into()], ..entry(&[("<xdgData>/radiant", None)]) }],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo {
             names: vec!["Made-up Quest".into()],
@@ -3099,7 +3187,10 @@ mod tests {
         let saves = pfx.join("drive_c/users/player/AppData/Roaming/Cloudy");
         touch(&saves.join("s1.sav"));
         let cloudy = |paths: &[(&str, Option<&str>)]| {
-            Manifest::new(Data { games: vec![Entry { cloud: vec!["gog".into()], ..entry(paths) }], aliases: vec![] })
+            Manifest::new(Data {
+                games: vec![Entry { cloud: vec!["gog".into()], ..entry(paths) }],
+                ..Default::default()
+            })
         };
         let m = cloudy(&[("<winAppData>/Cloudy", Some("windows"))]);
         let g = GameInfo {
@@ -3146,7 +3237,7 @@ mod tests {
             tags: vec!["config".into()],
             when: vec![When { os: Some("windows".into()), store: None }],
         });
-        let with_config = Manifest::new(Data { games: vec![entry], aliases: vec![] });
+        let with_config = Manifest::new(Data { games: vec![entry], ..Default::default() });
         let l = locate(&g, &h.env, Some(&with_config));
         assert_eq!(l.found.file_count(), 2);
         assert_eq!((l.cloud, l.cloud_unsynced), (Some("gog"), None));
@@ -3209,7 +3300,7 @@ mod tests {
         let mut e = entry(&[("<winDocuments>/MadeUp", Some("windows"))]);
         e.cloud.clear();
         e.steam_cloud = false;
-        let m = Manifest::new(Data { games: vec![e], aliases: vec![] });
+        let m = Manifest::new(Data { games: vec![e], ..Default::default() });
         let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
         let l = locate(&g, &h.env, Some(&m));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&remote]);
@@ -3241,7 +3332,7 @@ mod tests {
             let mut e = entry(paths);
             e.cloud.clear();
             e.steam_cloud = false;
-            Manifest::new(Data { games: vec![e], aliases: vec![] })
+            Manifest::new(Data { games: vec![e], ..Default::default() })
         };
         // The list names the folder (no cloud flag).
         let m = quiet(&[("<root>/userdata/<storeUserId>/4242/remote", None)]);
@@ -3298,7 +3389,7 @@ mod tests {
             ..Default::default()
         });
         e.files.push(FileEntry { path: "<winLocalAppData>/MadeUp/Any".into(), ..Default::default() });
-        let m = Manifest::new(Data { games: vec![e], aliases: vec![] });
+        let m = Manifest::new(Data { games: vec![e], ..Default::default() });
         let g = GameInfo { stores: list_stores(crate::model::Source::Steam), ..steam_game(&h) };
         let l = locate(&g, &h.env, Some(&m));
         assert_eq!(
@@ -3332,7 +3423,7 @@ mod tests {
             when: vec![When { os: Some("windows".into()), store: Some("uplay".into()) }],
             ..Default::default()
         });
-        let m = Manifest::new(Data { games: vec![e], aliases: vec![] });
+        let m = Manifest::new(Data { games: vec![e], ..Default::default() });
         let gog = GameInfo {
             names: vec!["Made-up Quest".into()],
             gog_id: Some(1111),
@@ -3372,7 +3463,7 @@ mod tests {
                 ("<root>/userdata/<storeUserId>/<storeGameId>/remote", None),
                 ("<root>/userdata/<storeUserId>/<storeGameId>/remote/<storeUserId>/Saves", None),
             ])],
-            aliases: vec![],
+            ..Default::default()
         });
         let env = Env::detect(&h.env.home, h.env.steam_roots.clone(), h.env.never.clone());
         assert_eq!(env.steam_users, ["77"]);

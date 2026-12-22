@@ -10,9 +10,10 @@ use super::emulation_ui::{ChipTone, card, empty_row, group_title, row, row_separ
 use super::{DesktopUi, Pal};
 use crate::app::AppState;
 use crate::model::GameId;
+use crate::saves::find::InRegistry;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
-use crate::saves::{RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
+use crate::saves::{REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -221,6 +222,11 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     let home = &st.paths.home;
     let prefix = v.prefix.as_deref();
     card(ui, pal, |ui| {
+        if v.folders.is_empty() && v.registry == Some(InRegistry::All) && d.own.is_empty() && d.off.is_empty() {
+            let more = [("Lodestar can't back that up yet.".to_string(), pal.dim)];
+            row(ui, pal, "This game keeps its progress in the Windows registry, not in files.", &more, |_| {});
+            return;
+        }
         if v.folders.is_empty() {
             let text = if !d.own.is_empty() {
                 "No saves in your folders for it yet."
@@ -256,7 +262,12 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
         }
     });
-    if v.folders.is_empty() && !v.known && v.prefix_shared && d.own.is_empty() && d.off.is_empty() {
+    if !v.folders.is_empty() && v.registry.is_some() {
+        ui.add_space(4.0);
+        hint_text(ui, REGISTRY_TOO, pal);
+    }
+    let registry = v.registry == Some(InRegistry::All);
+    if v.folders.is_empty() && !v.known && !registry && v.prefix_shared && d.own.is_empty() && d.off.is_empty() {
         // Said under the row: a row's text is cut to one line.
         ui.add_space(4.0);
         hint_text(ui, SHARED_PREFIX_NOTE, pal);
