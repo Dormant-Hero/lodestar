@@ -241,7 +241,7 @@ fn login_start(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
                     }
                 });
                 if let Some(note) = st.autostart_tray_note(open_in) {
-                    rows::note(ui, pal, note);
+                    rows::warning(ui, pal, note);
                 }
             });
             if pick != open_in {
