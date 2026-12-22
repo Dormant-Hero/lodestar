@@ -442,7 +442,13 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
     let any_restoring = st.saves.restoring.is_some();
     card(ui, pal, |ui| {
         if v.backups.is_empty() {
-            empty_row(ui, "No backups yet. Back up saves now makes the first one.", false, pal);
+            // A game with nothing but registry keys: no backup can be made of it.
+            let none = if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
+                "No backups."
+            } else {
+                "No backups yet. Back up saves now makes the first one."
+            };
+            empty_row(ui, none, false, pal);
             return;
         }
         for (i, b) in v.backups.iter().enumerate() {
