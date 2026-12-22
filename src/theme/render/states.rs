@@ -268,7 +268,7 @@ impl States {
     fn holding_of(&self, b: &Binder, of: u16) -> u16 {
         let mut mask = 0;
         for (i, s) in self.list.iter().enumerate() {
-            if of & (1 << i) != 0 && !s.when.is_empty() && b.condition(&s.when) {
+            if of & (1 << i) != 0 && b.condition(&s.when) {
                 mask |= 1 << i;
             }
         }

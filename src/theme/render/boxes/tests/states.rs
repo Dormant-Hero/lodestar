@@ -527,6 +527,43 @@ fn a_part_with_many_looks_makes_the_last_ones_as_the_pointer_comes_to_them() {
 }
 
 #[test]
+fn a_state_without_a_condition_never_holds() {
+    let mut h = one(
+        "states = [{ set = { color = \"#020000\", height = 40 } }, { when = \"\", set = { color = \"#030000\" } }]",
+    );
+    let drawn = filled(&h.draw(SIZE));
+    let mut plain = one("");
+    assert_eq!(drawn, filled(&plain.draw(SIZE)));
+}
+
+#[test]
+fn finding_the_pointer_takes_nothing_from_what_a_part_may_draw() {
+    // Laying the part out and finding what is under the pointer read more together than a pass
+    // may, and drawing it takes over half the looks a part draws.
+    let long = "{game.tags} contains zz";
+    let long = format!("hidden_if = \"{long}\"\nstates = [{{ when = \"{long}\", set = {{ color = \"#040000\" }} }}]");
+    let look = "states = [{ when = \"{game.name}\", set = { color = \"#020000\" } }]";
+    let moves = "color = \"#030000\"\nstates = [{ when = \"{self.hovered}\", set = { valign = \"top\" } }]";
+    let text = format!("text = \"{}\"\nmax_lines = 1\nwidth = 100\nheight = 20", "x".repeat(120_000));
+    let kids = child("w", &text).replace("\"rect\"", "\"text\"")
+        + &child("t", &format!("height = 1\n{long}")).repeat(30)
+        + &child("k", &format!("height = 1\n{look}")).repeat(3_100)
+        + &child("last", &format!("valign = \"bottom\"\nheight = 20\n{moves}"));
+    let mut h = Harness::new(&format!("{PAGE}type = \"box\"\nlayout = \"overlay\"\n{kids}"));
+    h.settle_fonts();
+    h.game.tags = (0..1_000).map(|i| format!("tag-{i}")).collect();
+    h.draw(SIZE);
+    let at = filled(&h.draw(SIZE)).last().unwrap().0.center();
+    hover(&mut h, at);
+    for _ in 0..3 {
+        // The pointer finds it where it is without the state, and nowhere else.
+        let last = *filled(&hover(&mut h, at)).last().unwrap();
+        assert_eq!((last.0.top(), last.1), (0.0, Color32::from_rgb(3, 0, 0)));
+    }
+    assert_eq!(h.last_output.cuts, []);
+}
+
+#[test]
 fn an_active_element_is_placed_by_its_active_state() {
     let mut h = one("active_if = \"{var.on}\"\nstates = [{ when = \"{self.active}\", set = { height = 40 } }]");
     let height = |h: &mut Harness| filled(&h.draw(SIZE))[0].0.height();

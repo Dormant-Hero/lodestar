@@ -1,7 +1,9 @@
 use super::*;
 use crate::library::Library;
 use crate::model::Game;
+use crate::ui::desktop::Pal;
 use crate::ui::desktop::theme_creator::preview::Preview;
+use crate::ui::desktop::theme_creator::{CreatorDlg, top_bar};
 
 thread_local! {
     static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -12,10 +14,9 @@ pub(super) fn looked() {
     LOOKED.with(|n| n.set(n.get() + 1));
 }
 
-/// The preview's lines about `parts` for a library of `games` whose first game has `tags` tags.
-fn lines(parts: &str, games: usize, tags: usize) -> Vec<String> {
-    let dir = tempfile::tempdir().unwrap();
-    let mut st = AppState::for_test(dir.path());
+/// A library of `games` whose first game has `tags` tags, kept in `dir`.
+fn library(dir: &std::path::Path, games: usize, tags: usize) -> AppState {
+    let mut st = AppState::for_test(dir);
     // The names hold every mix of the letters x, y and z.
     let name = |i: usize| {
         let letters: String =
@@ -26,6 +27,13 @@ fn lines(parts: &str, games: usize, tags: usize) -> Vec<String> {
     let mut list: Vec<Game> = (0..games).map(game).collect();
     list[0].tags = (0..tags).map(|i| format!("tag {i}")).collect();
     st.library = Library::new(list);
+    st
+}
+
+/// The preview's lines about `parts` for a library of `games` whose first game has `tags` tags.
+fn lines(parts: &str, games: usize, tags: usize) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = library(dir.path(), games, tags);
     let doc = Doc::new("t".into(), dir.path().join("t"), parts).unwrap();
     let mut shown = Preview::default();
     let mut look = |st: &mut AppState, events: Vec<egui::Event>| {
@@ -104,6 +112,29 @@ fn a_part_with_more_looks_for_the_pointer_than_are_made_ahead_has_a_note() {
           lists are very long. From “last” on, a look may be made only when the pointer first needs it. Nothing is \
           left out. To have them all made ahead, repeat fewer elements, or give fewer of them such states."]
     );
+}
+
+#[test]
+fn the_checks_tab_counts_the_cuts_that_leave_something_out() {
+    let page = part("page", &(repeated("tags", &hovered("k").repeat(3))));
+    let label = |tags: usize| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = library(dir.path(), 1, tags);
+        let mut d = CreatorDlg::new();
+        d.doc = Some(Doc::new("t".into(), dir.path().join("t"), &page).unwrap());
+        let ctx = st.ctx().clone();
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            top_bar(ui, &mut st, &mut d, &Pal::default(), &egui::FontFamily::Proportional);
+        });
+        out.textures_delta.clear();
+        let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        });
+        texts.into_iter().find(|t| t.starts_with("Check")).unwrap()
+    };
+    // The page misses two controls. The looks not made ahead are only noted, and a list cut short counts.
+    assert_eq!([label(400), label(501)], ["Check (2)", "Check (3)"]);
 }
 
 #[test]

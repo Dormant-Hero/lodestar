@@ -24,6 +24,14 @@ fn three_genres_lay_out_three_copies_each_with_its_own_item() {
 }
 
 #[test]
+fn a_list_is_kept_no_further_than_it_is_asked_for() {
+    let mut h = repeated("{game.tags}", "{each}");
+    h.game.tags = (0..100).map(|i| format!("tag-{i}")).collect();
+    let items = h.with_frame(1.0, &mut |_, f| f.base.list_items("{game.tags}", 3));
+    assert_eq!(items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["tag-0", "tag-1", "tag-2"]);
+}
+
+#[test]
 fn a_text_value_is_one_item_and_an_empty_one_none() {
     let mut h = repeated("{game.developer}", "{each}");
     assert!(texts_drawn(&h.draw(vec2(400.0, 300.0))).is_empty());

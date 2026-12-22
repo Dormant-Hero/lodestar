@@ -73,9 +73,6 @@ impl Chips {
         let mut out = vec![];
         let mut value = String::new();
         for (t, icon) in &self.parts {
-            if b.read_out() {
-                break;
-            }
             let icon = icon.get(b);
             value.clear();
             t.write(b, Form::Text, &mut value);
