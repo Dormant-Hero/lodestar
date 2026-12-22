@@ -1,5 +1,12 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Fixes
+- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, game icon or
+  theme picture that would take all the memory or never finish now simply doesn't show, like any other broken
+  picture, and one you pick or download as artwork is refused with a message.
+
 ## 0.18.22 — 21 December 2026
 
 ### Save backups
