@@ -8,7 +8,7 @@
 
 use super::{BarFit, CHIP_GAP, More};
 use crate::app::AppState;
-use crate::config::{DesktopView, GroupBy, Lanes, TopBarChoice, TopBarItem};
+use crate::config::{DesktopView, GroupBy, Lanes, QuickPreset, TopBarChoice, TopBarItem};
 use crate::ui::desktop::DesktopUi;
 use crate::ui::desktop::targets::Target;
 use egui::{Align, Layout, Ui};
@@ -41,6 +41,8 @@ pub(super) struct GiveWay {
     /// How much narrower the middle was drawn than asked for last frame (its search's frame),
     /// so it is centred exactly.
     slack: f32,
+    /// The chips by a middle search, last frame: beside it, never counted in its centring.
+    chips_w: f32,
 }
 
 impl GiveWay {
@@ -132,6 +134,7 @@ impl DesktopUi {
         let middle_out = gw.middle_out();
         let right = right_part(&lanes, middle_out, self.search_in_use(ui));
         let middle: Vec<TopBarItem> = if middle_out { vec![] } else { lanes.middle.clone() };
+        // The chips go by the search, wherever it is; with no search on the bar, by More.
         let search_in_middle = middle.contains(&TopBarItem::Search);
         let right_start = ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -142,9 +145,16 @@ impl DesktopUi {
                         self.bar_more_button(ui, st, tb, more, short);
                         ui.add_space(4.0);
                     }
+                    if item == TopBarItem::Search {
+                        // Right to left: drawn before the search, they show after it.
+                        self.search_chips(ui, st, tb, true);
+                    }
                     self.bar_item(ui, st, item, fit, short, gw.others_w, &mut more);
                 }
                 if !lead_search {
+                    if !right.contains(&TopBarItem::Search) && !search_in_middle {
+                        self.search_chips(ui, st, tb, true);
+                    }
                     self.bar_more_button(ui, st, tb, more, short);
                 }
                 ui.min_rect().left()
@@ -152,8 +162,9 @@ impl DesktopUi {
             .inner;
 
         // ---- middle, centred in the window
-        // Room on the tighter side of the centre, and what the middle wants of it.
-        let half_room = (centre - left_end).min(right_start - centre) - MIDDLE_AIR;
+        // Room on the tighter side of the centre (the chips take theirs on the right), and what
+        // the middle wants of it.
+        let half_room = (centre - left_end).min(right_start - centre - gw.chips_w) - MIDDLE_AIR;
         let mut missing = left_end + 6.0 - right_start;
         let mut middle_need = 0.0;
         if !middle.is_empty() {
@@ -173,19 +184,24 @@ impl DesktopUi {
                 ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(Layout::left_to_right(Align::Center)));
             child.spacing_mut().item_spacing.x = 6.0;
             let mut drawn_search = 0.0;
+            let mut chips_w = 0.0;
             for &item in &middle {
                 if item == TopBarItem::Search {
                     // The field's frame adds 10 px to its text area, and 6 px of spacing.
                     let r = self.search_field(&mut child, search_w - 16.0).response;
                     self.targets.record(Target::Feature("search"), r.rect);
                     drawn_search = r.rect.width() + 6.0;
+                    let at = child.cursor().left();
+                    self.search_chips(&mut child, st, tb, false);
+                    chips_w = child.cursor().left() - at;
                 } else {
                     self.bar_item(&mut child, st, item, fit, short, gw.others_w, &mut more);
                 }
             }
-            let drawn = child.min_rect().width();
+            let drawn = child.min_rect().width() - chips_w;
             gw.middle_w = (drawn + 6.0 - drawn_search).max(0.0);
             gw.slack = (total - drawn).max(0.0);
+            gw.chips_w = chips_w;
             middle_need = gw.middle_w + if search_in_middle { MIDDLE_SEARCH_MIN } else { 0.0 };
         }
 
@@ -196,7 +212,7 @@ impl DesktopUi {
         gw.others_w = (bar.right() - right_start) + middle_need;
         if gw != before {
             ui.data_mut(|d| d.insert_temp(give_way_id(), gw));
-            if gw.steps != before.steps || gw.slack != before.slack {
+            if gw.steps != before.steps || gw.slack != before.slack || gw.chips_w != before.chips_w {
                 ui.ctx().request_discard("top bar gave way");
                 ui.ctx().request_repaint();
             }
@@ -272,6 +288,73 @@ impl DesktopUi {
         };
         self.targets.record(Target::Feature(name), rect);
     }
+
+    /// A filter or grouping that is on while its control is off the bar: a chip by the search
+    /// ("Installed ✕", "Grouped by Source ✕"). The chip opens the control's choices; ✕ switches
+    /// it off. `rtl`: drawn into a right-to-left part (the last chip first). Nothing while
+    /// nothing is on: sort never has one, every list has a sort.
+    pub(super) fn search_chips(&mut self, ui: &mut Ui, st: &mut AppState, tb: &TopBarChoice, rtl: bool) {
+        let d = &st.config.desktop;
+        let mut chips = vec![];
+        if !tb.shows(TopBarItem::Show) && d.preset != QuickPreset::All {
+            chips.push(FilterChip::Show);
+        }
+        if !tb.shows(TopBarItem::Group) && d.group_by != GroupBy::None {
+            chips.push(FilterChip::Group);
+        }
+        if rtl {
+            chips.reverse();
+        }
+        for c in chips {
+            let d = &mut st.config.desktop;
+            let label = match c {
+                FilterChip::Show => d.preset.label().to_string(),
+                FilterChip::Group => format!("Grouped by {}", d.group_by.label()),
+            };
+            let (body, clear) = super::filter_chip(ui, &label, rtl, &self.pal);
+            let mut preset = d.preset;
+            let group_before = d.group_by;
+            egui::Popup::menu(&body).show(|ui| match c {
+                FilterChip::Show => {
+                    for p in QuickPreset::ALL {
+                        ui.selectable_value(&mut preset, p, p.label()).on_hover_text(p.tip());
+                    }
+                }
+                FilterChip::Group => {
+                    let max_h = ui.ctx().content_rect().height() - 40.0;
+                    egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                        for g in GroupBy::ALL {
+                            ui.selectable_value(&mut d.group_by, g, g.label());
+                        }
+                    });
+                }
+            });
+            if clear {
+                match c {
+                    FilterChip::Show => preset = QuickPreset::All,
+                    FilterChip::Group => d.group_by = GroupBy::None,
+                }
+            }
+            if preset != d.preset {
+                self.set_preset(d, preset);
+            }
+            if d.group_by != group_before {
+                self.scroll_to_sel = true;
+                self.mark_config_dirty();
+            }
+            let name = match c {
+                FilterChip::Show => "chip:show",
+                FilterChip::Group => "chip:group",
+            };
+            self.targets.record(Target::Feature(name), body.rect);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FilterChip {
+    Show,
+    Group,
 }
 
 #[cfg(test)]

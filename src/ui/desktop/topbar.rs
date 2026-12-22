@@ -164,6 +164,8 @@ impl DesktopUi {
                 self.targets.record(Target::Feature("more"), more.rect);
             }
             ui.add_space(4.0);
+            // Right to left: drawn before the search, they show after it.
+            self.search_chips(ui, st, tb, true);
             // Taken off the bar: back while a search is on or being typed (Ctrl+F).
             if tb.shows(TopBarItem::Search) || self.search_in_use(ui) {
                 let search = self.search_box(ui);
@@ -1031,6 +1033,55 @@ fn seg_button(ui: &mut Ui, icon: Icon, label: &str, show_label: bool, selected: 
         );
     }
     resp.on_hover_text(format!("{label} view"))
+}
+
+/// A filter chip by the search: its label (a click opens its choices) and ✕ (switches the filter
+/// off), in one accent-tinted pill. `rtl`: added into a right-to-left part. Returns the label's
+/// response and whether ✕ was clicked.
+pub(super) fn filter_chip(ui: &mut Ui, label: &str, rtl: bool, pal: &super::Pal) -> (Response, bool) {
+    let font = egui::FontId::proportional(12.5);
+    let g = ui.painter().layout_no_wrap(label.to_owned(), font, pal.text);
+    let h = BAR_H - 4.0;
+    let (body_w, x_w) = (g.size().x + 20.0, 22.0);
+    let spacing = ui.spacing().item_spacing.x;
+    ui.spacing_mut().item_spacing.x = 0.0;
+    // The ✕ part is on the right: first in a right-to-left part.
+    let ((body_rect, body), (x_rect, x)) = if rtl {
+        let x = ui.allocate_exact_size(vec2(x_w, h), Sense::click());
+        (ui.allocate_exact_size(vec2(body_w, h), Sense::click()), x)
+    } else {
+        let body = ui.allocate_exact_size(vec2(body_w, h), Sense::click());
+        (body, ui.allocate_exact_size(vec2(x_w, h), Sense::click()))
+    };
+    ui.spacing_mut().item_spacing.x = spacing;
+    ui.add_space(spacing);
+    let pill = body_rect.union(x_rect);
+    if ui.is_rect_visible(pill) {
+        let p = ui.painter();
+        let fill = if body.hovered() || x.hovered() { 70 } else { 46 };
+        p.rect_filled(pill, h / 2.0, crate::ui::widgets::with_alpha(pal.accent, fill));
+        p.rect_stroke(
+            pill,
+            h / 2.0,
+            egui::Stroke::new(1.0, crate::ui::widgets::with_alpha(pal.accent, 170)),
+            egui::StrokeKind::Inside,
+        );
+        p.galley(egui::pos2(body_rect.left() + 12.0, body_rect.center().y - g.size().y / 2.0), g, pal.text);
+        let c = x_rect.center() - vec2(3.0, 0.0);
+        if x.hovered() {
+            p.circle_filled(c, 8.0, crate::ui::widgets::with_alpha(pal.text, 40));
+        }
+        paint_icon(p, egui::Rect::from_center_size(c, vec2(10.0, 10.0)), Icon::Close, pal.text);
+    }
+    if body.has_focus() || x.has_focus() {
+        let r = if body.has_focus() { body_rect } else { x_rect };
+        ui.painter().rect_stroke(r.expand(1.0), h / 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
+    }
+    let x = x.on_hover_text("Switch it off");
+    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Switch off {label}")));
+    let body = body.on_hover_cursor(egui::CursorIcon::PointingHand);
+    body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    (body, x.clicked())
 }
 
 /// Toggle "chip": outlined when off, accent-filled when on.

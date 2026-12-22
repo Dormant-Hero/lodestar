@@ -2506,6 +2506,46 @@ fn an_arranged_bar_gives_way_without_overlapping() {
     assert!(ui.targets.centre(F("group")).is_some(), "back on the bar");
 }
 
+/// A filter or grouping that is on while its control is off the bar shows as a chip by the
+/// search; its ✕ switches it off. Sort never has one.
+#[test]
+fn a_filter_off_the_bar_shows_as_a_chip_by_the_search() {
+    use crate::config::{GroupBy, QuickPreset, TopBarItem as I};
+    use targets::Target::Feature as F;
+    for customised in [false, true] {
+        let mut st = sort_lib();
+        for item in [I::Show, I::Group, I::Sort] {
+            st.config.desktop.topbar.set(item, false);
+        }
+        if customised {
+            arranged(&mut st, &[I::Views], &[I::Search], &[I::Reverse, I::Details]);
+        }
+        let (bar, _) = bar_ui(&mut st, 1480.0);
+        assert!(!bar.iter().any(|t| t == "Installed" || t.starts_with("Grouped by")), "nothing on, no chip: {bar:?}");
+        st.config.desktop.preset = QuickPreset::Installed;
+        st.config.desktop.group_by = GroupBy::Source;
+        let mut ui = DesktopUi::new();
+        ui.targets.on = true;
+        let bar = top_bar_texts(&mut ui, &mut st);
+        assert!(bar.iter().any(|t| t == "Installed"), "{bar:?}");
+        assert!(bar.iter().any(|t| t == "Grouped by Source"), "{bar:?}");
+        let search = ui.targets.centre(F("search")).unwrap();
+        let chip = ui.targets.centre(F("chip:show")).unwrap();
+        if customised {
+            assert!((search.x - 700.0).abs() < 1.0, "the chips leave the search in the centre: {search:?}");
+        }
+        assert!(chip.x > search.x && chip.x - search.x < 300.0, "by the search: {search:?} {chip:?}");
+        // Its ✕, at its right end.
+        let x = ui.targets.centre(F("chip:show")).unwrap();
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let label = drawn_at(&shown, "Installed").unwrap();
+        let close = egui::Rect::from_center_size(egui::pos2(label.right() + 16.0, x.y), egui::Vec2::ZERO);
+        click_at(&mut ui, &mut st, close);
+        assert_eq!(st.config.desktop.preset, QuickPreset::All, "✕ switches it off (customised: {customised})");
+        assert_eq!(st.config.desktop.group_by, GroupBy::Source, "the other stays");
+    }
+}
+
 /// With the More button switched off, the controls taken off the bar are still in the bar's
 /// right-click menu and in ☰ → Top bar, with "Show the More button again".
 #[test]
