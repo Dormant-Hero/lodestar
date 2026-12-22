@@ -17,6 +17,26 @@ fn search_width(room: f32) -> Option<f32> {
     (room >= 90.0).then(|| room.min(280.0))
 }
 
+/// From this width on, the search box says what it searches and its key.
+const SEARCH_FULL_HINT: f32 = 200.0;
+
+/// The gap before the gamer card's level.
+const CHIP_GAP: f32 = 10.0;
+
+/// How the gamer card's level shows: the icon with "Level 12", or with the number only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChipForm {
+    Full,
+    Short,
+}
+
+impl ChipForm {
+    /// The widest form (`full` and `short` wide) for `room`; None: neither fits.
+    fn for_room(room: f32, full: f32, short: f32) -> Option<ChipForm> {
+        if room >= full { Some(ChipForm::Full) } else { (room >= short).then_some(ChipForm::Short) }
+    }
+}
+
 /// The search box's text field (one id for the bar and its popup).
 fn search_id() -> egui::Id {
     egui::Id::unique("ls_search")
@@ -59,6 +79,13 @@ impl DesktopUi {
                 for (b, action) in buttons.iter().zip(["view:details", "view:grid", "view:list"]) {
                     self.targets.record(Target::Action(action), b.rect);
                 }
+            }
+            // Before the slider, so it stays where it is in every view.
+            let card_chip = crate::ui::gamer_card::in_top_bar(st);
+            let mut card_off = card_chip;
+            if card_chip && let Some(chip) = self.card_chip(ui, st, fit) {
+                self.targets.record(Target::Feature("gamer_card"), chip.rect);
+                card_off = false;
             }
             if view == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
                 ui.add_space(10.0);
@@ -114,6 +141,8 @@ impl DesktopUi {
                     // rather than over the view buttons.
                     more.too_short();
                 }
+                // No room for the level: with what else is in the menu (☰ always has the card).
+                more.card = card_off && more.any();
                 if more.any() {
                     let more = self.more_menu(ui, d, more);
                     self.targets.record(Target::Feature("more"), more.rect);
@@ -299,6 +328,104 @@ impl DesktopUi {
             }
             r
         })
+    }
+
+    /// The gamer card's level (Settings → Achievements): opens the card, or closes it again. It
+    /// only shows what is worked out already; None on a bar too narrow for it.
+    fn card_chip(&mut self, ui: &mut Ui, st: &mut AppState, fit: BarFit) -> Option<Response> {
+        use crate::ui::gamer_card::{self as gc, paint};
+        const MARK: f32 = 18.0;
+        let level = gc::card(st).map(|c| c.level);
+        let pal = self.pal;
+        let text = |t: String| ui.painter().layout_no_wrap(t, egui::FontId::proportional(13.0), pal.text);
+        // Not opened yet: no level to show, the chip is the way to it.
+        let full = text(level.map_or_else(|| "Gamer card".to_string(), |l| format!("Level {}", l.level)));
+        let short = level.map(|l| text(l.level.to_string()));
+        let width = |text_w: f32| 8.0 + MARK + 6.0 + text_w + 10.0;
+        let short_w = short.as_ref().map_or(8.0 + MARK + 8.0, |g| width(g.size().x));
+        let room = ui.available_width() - CHIP_GAP - self.room_after_views(ui, &st.config.desktop, fit);
+        let (w, label) = match ChipForm::for_room(room, width(full.size().x), short_w)? {
+            ChipForm::Full => (width(full.size().x), Some(full)),
+            ChipForm::Short => (short_w, short),
+        };
+        ui.add_space(CHIP_GAP);
+        let (rect, r) = ui.allocate_exact_size(vec2(w, BAR_H), Sense::click());
+        let open = self.card.is_some();
+        if ui.is_rect_visible(rect) {
+            let icons = gc::icons::resolve_chip(st);
+            let p = ui.painter();
+            let (bg, fg) = match (open, r.hovered()) {
+                (true, _) => (pal.sel_bg, pal.text),
+                (_, true) => (pal.hover, pal.text),
+                _ => (Color32::TRANSPARENT, pal.dim),
+            };
+            p.rect_filled(rect, 5.0, bg);
+            let mark = egui::pos2(rect.left() + 8.0 + MARK / 2.0, rect.center().y);
+            paint::level_mark(p, &icons, mark, MARK, level.map_or(1, |l| l.level));
+            if let Some(g) = label {
+                let at = egui::pos2(mark.x + MARK / 2.0 + 6.0, rect.center().y - g.size().y / 2.0);
+                p.galley_with_override_text_color(at, g, fg);
+            }
+            if let Some(l) = level {
+                // The way to the next level, a thin line along the bottom.
+                let line = egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + 8.0, rect.bottom() - 3.0),
+                    egui::pos2(rect.right() - 8.0, rect.bottom() - 1.0),
+                );
+                let mut done = line;
+                done.set_width(line.width() * l.fraction().clamp(0.0, 1.0));
+                p.rect_filled(line, 1.0, pal.border);
+                p.rect_filled(done, 1.0, paint::level_colour(l.level));
+            }
+        }
+        if r.clicked() {
+            if open {
+                self.card = None;
+            } else {
+                self.push(Action::GamerCard);
+            }
+        }
+        let name = level.map_or_else(|| "Gamer card".to_string(), |l| format!("Gamer card, level {}", l.level));
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, open, &name));
+        Some(r.on_hover_ui(|ui| match gc::model(st) {
+            Some(m) => {
+                ui.label(RichText::new(&m.name).strong());
+                ui.label(&m.level_line);
+                ui.label(&m.to_next);
+            }
+            None => {
+                ui.label("Open your gamer card to see your level");
+            }
+        }))
+    }
+
+    /// What the controls after the view buttons take, with a search box still worth typing in:
+    /// the slider's room counts in every view, so the level chip is the same in all of them, and
+    /// at every width, so the chip doesn't go again when the window grows to where the slider is.
+    fn room_after_views(&self, ui: &Ui, d: &DesktopConfig, fit: BarFit) -> f32 {
+        let tb = &d.topbar;
+        let item = |w: f32| w + 6.0;
+        let button = |i| if tb.shows(i) { item(BAR_H) } else { 0.0 };
+        // The three 4 px gaps, and the search box with its 12 px of air.
+        let mut w = 3.0 * 4.0 + item(SEARCH_FULL_HINT + 12.0);
+        w += button(TopBarItem::Details) + button(TopBarItem::Sidebar) + button(TopBarItem::Reverse);
+        w += button(TopBarItem::Random);
+        if tb.shows(TopBarItem::CoverSize) {
+            w += 10.0 + item(ui.spacing().slider_width);
+        }
+        if tb.shows(TopBarItem::Sort) {
+            w += item(if fit.sort_prefix { 170.0 } else { 125.0 });
+        }
+        if tb.shows(TopBarItem::Group) && (fit.group || d.group_by != GroupBy::None) {
+            w += item(group_combo_width(fit));
+        }
+        if tb.shows(TopBarItem::Show) {
+            w += if fit.preset_chips { 470.0 } else { self.preset_combo_width(d, fit).map_or(0.0, item) };
+        }
+        if More::taken_off(tb, d.view).any() {
+            w += item(BAR_H);
+        }
+        w
     }
 
     /// The cover size slider (the grid).
@@ -572,6 +699,9 @@ impl DesktopUi {
                 let mut on = d.show_details_panel;
                 details = ui.checkbox(&mut on, "Details panel").changed();
             }
+            if more.card && ui.button("Gamer card").clicked() {
+                self.push(Action::GamerCard);
+            }
         });
         if d.group_by != group_before {
             self.scroll_to_sel = true;
@@ -666,7 +796,7 @@ impl DesktopUi {
                     let te = egui::TextEdit::singleline(&mut self.filter.search)
                         .id(id)
                         .hint_text(
-                            RichText::new(if width < 200.0 { "Search" } else { "Search library  (Ctrl+F)" })
+                            RichText::new(if width < SEARCH_FULL_HINT { "Search" } else { "Search library  (Ctrl+F)" })
                                 .color(pal.dim),
                         )
                         .frame(egui::Frame::NONE)
@@ -735,6 +865,8 @@ pub(crate) struct More {
     pub random: bool,
     pub sidebar: bool,
     pub details: bool,
+    /// The gamer card, when its level has no room on the bar.
+    pub card: bool,
 }
 
 impl More {
@@ -752,6 +884,7 @@ impl More {
             random: off(TopBarItem::Random),
             sidebar: off(TopBarItem::Sidebar),
             details: off(TopBarItem::Details) && view != DesktopView::Details,
+            card: false,
         }
     }
 
@@ -776,6 +909,7 @@ impl More {
             (self.random, "Random game"),
             (self.sidebar, "Sidebar"),
             (self.details, "Details panel"),
+            (self.card, "Gamer card"),
         ]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
@@ -877,7 +1011,7 @@ fn chip(ui: &mut Ui, label: &str, on: &mut bool, pal: &super::Pal) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{BarFit, More, extras_fit, search_width};
+    use super::{BarFit, ChipForm, More, extras_fit, search_width};
     use crate::config::{DesktopView, TopBarChoice, TopBarItem};
 
     #[test]
@@ -900,6 +1034,12 @@ mod tests {
         // The dice and a More menu for controls taken off the bar need a button's room more.
         assert!(!extras_fit(80.0, None, None, 2));
         assert!(extras_fit(114.0, None, None, 2));
+    }
+
+    #[test]
+    fn the_level_shows_its_number_only_before_it_goes() {
+        let form = |room| ChipForm::for_room(room, 100.0, 50.0);
+        assert_eq!([form(120.0), form(99.0), form(49.0)], [Some(ChipForm::Full), Some(ChipForm::Short), None]);
     }
 
     /// By default nothing is taken off the bar, so the More menu shows only on a short bar,

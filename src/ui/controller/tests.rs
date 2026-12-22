@@ -1510,14 +1510,13 @@ fn the_menu_is_short_and_nothing_is_lost() {
     assert_eq!(labels_of(&ui.quick_items(&st)), want);
     assert_eq!(
         labels_of(&ui.library_items(&st)),
-        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"],
-        "the gamer card is off until the player turns it on"
+        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"]
     );
+    // The gamer card has a line once the player turns it on, right in the menu.
     st.config.gamer_card.show = true;
-    assert_eq!(
-        labels_of(&ui.library_items(&st)),
-        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game", "Gamer card"]
-    );
+    want.insert(2, "Gamer card");
+    assert_eq!(labels_of(&ui.quick_items(&st)), want);
+    assert!(!labels_of(&ui.library_items(&st)).contains(&"Gamer card".to_string()));
     // Every line of the menu before, in its new place.
     let mut offered: Vec<Act> = ui.quick_items(&st).into_iter().filter_map(|i| i.act).collect();
     offered.extend(ui.library_items(&st).into_iter().filter_map(|i| i.act));
@@ -1525,6 +1524,7 @@ fn the_menu_is_short_and_nothing_is_lost() {
     offered.extend(ControllerUi::settings_items(&st, 5).into_iter().filter_map(|i| i.act));
     let has = |f: &dyn Fn(&Act) -> bool| offered.iter().any(f);
     assert!(has(&|a| *a == Act::RandomGame));
+    assert!(has(&|a| *a == Act::GamerCard));
     assert!(has(&|a| *a == Act::SwitchDesktop));
     assert!(has(&|a| *a == Act::Rescan));
     assert!(has(&|a| matches!(a, Act::AskHideCategory(_))));

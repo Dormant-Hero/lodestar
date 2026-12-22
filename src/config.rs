@@ -1334,6 +1334,22 @@ mod tests {
         assert!(text.contains("video_sound = true") && text.contains("video_volume = 40"));
     }
 
+    /// Pause game is off for everyone, new and existing settings alike, and not written until
+    /// turned on.
+    #[test]
+    fn pause_game_is_off_and_unwritten_until_turned_on() {
+        let c = Config::default();
+        assert!(!c.controller.pause_game);
+        assert!(!toml::to_string_pretty(&c).unwrap().contains("pause_game"));
+        let (old, problems) = Config::parse_lenient("[controller]\nguide_opens_lodestar = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(!old.controller.pause_game);
+        let (on, problems) = Config::parse_lenient("[controller]\npause_game = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(on.controller.pause_game);
+        assert!(toml::to_string_pretty(&on).unwrap().contains("pause_game = true"));
+    }
+
     /// "Your choices for <theme>": kept by the theme's identity, nothing written for a theme
     /// left at its own, and a choice a later Lodestar writes loads as the theme's own.
     #[test]

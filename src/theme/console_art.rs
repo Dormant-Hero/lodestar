@@ -319,7 +319,7 @@ pub fn is_own_file(path: &Path) -> bool {
 }
 
 mod addon;
-pub use addon::addon_path;
+pub use addon::{addon_path, draws_on};
 
 #[cfg(test)]
 mod tests;

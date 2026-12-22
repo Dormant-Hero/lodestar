@@ -126,6 +126,10 @@ impl ControllerUi {
                 self.renderer.reset_view(ViewKind::Games);
                 self.refresh_quick(st);
             }
+            Act::CardLooksMenu => self.open_card_looks(st, now),
+            Act::SetCardLook(id) => self.set_card_look(st, id),
+            Act::CardIconsMenu => self.open_card_icons(st, now),
+            Act::SetCardIcons(v) => self.set_card_icons(st, v),
             Act::VariantMenu => self.open_variant_menu(st, now),
             Act::SchemeMenu => self.open_scheme_menu(st, now),
             Act::SetScheme(s) => {
@@ -407,6 +411,8 @@ impl ControllerUi {
             // In-game menu / menu button screen entries live in their own panels (ingame.rs,
             // combo.rs).
             Act::Resume
+            | Act::PauseGame(_)
+            | Act::ResumeOther(_)
             | Act::Screenshot
             | Act::Volume
             | Act::Library

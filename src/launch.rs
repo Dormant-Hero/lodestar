@@ -44,6 +44,7 @@ use std::time::Duration;
 pub(crate) mod detached;
 pub(crate) mod epic;
 pub(crate) mod game_pids;
+pub(crate) mod pause;
 pub(crate) mod scope;
 pub(crate) mod track;
 
@@ -875,6 +876,8 @@ pub struct Launcher {
     /// Games the player asked Lodestar to stop (`stop_game`) since their launch: their session
     /// ended by a Stop, not in the game (play history).
     stop_asked: std::collections::HashSet<GameId>,
+    /// Paused games' clocks (Pause game, see `pause_game`).
+    pauses: HashMap<GameId, pause::Clock>,
     /// A scan for running games in progress (`start_running_scan`).
     running_scan: Option<Receiver<RunningScan>>,
     /// When the last scan for running games finished, and whether it saw something that looks

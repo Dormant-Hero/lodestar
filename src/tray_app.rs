@@ -304,6 +304,7 @@ impl AppState {
         TrayState {
             shown: !self.shell.hidden,
             game: self.running_game().map(|id| self.game_name(id)),
+            paused: self.running_game().is_some_and(|id| self.launcher.is_paused(id)),
             can_stop: !self.no_launch,
             icon: crate::icon::generation(),
         }
@@ -467,7 +468,13 @@ mod tests {
         assert!(st.toasts.iter().any(|t| t.text == TRAY_HINT));
         assert_eq!(
             st.tray_state(),
-            TrayState { shown: false, game: Some("Sleeper".into()), can_stop: true, icon: crate::icon::generation() }
+            TrayState {
+                shown: false,
+                game: Some("Sleeper".into()),
+                paused: false,
+                can_stop: true,
+                icon: crate::icon::generation()
+            }
         );
         // The hint only once.
         st.toasts.clear();

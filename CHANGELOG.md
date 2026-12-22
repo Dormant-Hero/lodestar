@@ -8,6 +8,30 @@
   when Lodestar was installed with install.sh; an icon or picture you chose stays. To change it: Settings →
   Appearance → App icon (in controller mode, Settings → Visuals → App icon).
 
+### Gamer card
+- See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of
+  every look, with the artwork your own game or picture would give it, and every icon set with its level badge. Point
+  at a set to see its pictures from Rookie to Grandmaster. The icon sets are shown the same way in Settings →
+  Achievements.
+- Icon sets of your own are shown too, with how many pictures they have. Where one is missing, the star that takes
+  its place is faded.
+- Controller mode can now change the card's look as well as its icons (Settings → Visuals). Your card is shown large
+  with the choice you are on, and stays as it was until you press A.
+- Controller mode opens the card straight from the menu (menu button → **Gamer card**); it was under Library before.
+- Your level can be shown in the desktop top bar, after the view buttons, when the window is wide enough. Click it to
+  open the card. It is off until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise
+  top bar….
+
+### Pause game
+- **Pause a game from Lodestar's menu** (off until you turn it on: Settings → Input in controller mode, Settings →
+  Controller on the desktop). **Pause game** in the in-game menu freezes the game until you pick **Resume game**.
+  On the desktop, the status bar and the game's page get a Pause button too, and its cover says Paused.
+- Lodestar doesn't count the paused time as play. Steam and other stores keep their own count.
+- Best for single-player games: online games can lose their connection, anti-cheat may flag it, and sound can
+  stutter or cut out when the game continues.
+- A paused game continues when you pick Resume game, stop it or quit Lodestar, even if Lodestar closes
+  unexpectedly.
+
 ### Fixes
 - **Restoring saves follows the game to where it saves now.** After you moved a game to another Wine prefix, renamed
   the prefix, or installed the game again in another folder, Restore refused or left the game without its saves. The
@@ -19,9 +43,9 @@
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old
   icon until you restart Lodestar; Settings says so after a change.
-- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, game icon or
-  theme picture that would take all the memory or never finish now simply doesn't show, like any other broken
-  picture, and one you pick or download as artwork is refused with a message.
+- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, theme
+  picture or the icon of a game or an add-on that would take all the memory or never finish now simply doesn't
+  show, like any other broken picture, and one you pick or download as artwork is refused with a message.
 
 ## 0.18.22 — 21 December 2026
 

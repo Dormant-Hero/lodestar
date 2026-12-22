@@ -27,6 +27,11 @@ pub enum Act {
     /// Settings → Visuals: download the store clips now (`AppState::download_store_clips_now`).
     DownloadStoreClips,
     Rescan,
+    /// Settings → Visuals: the gamer card's look and its icons (card_choice.rs).
+    CardLooksMenu,
+    SetCardLook(&'static str),
+    CardIconsMenu,
+    SetCardIcons(String),
     ThemeMenu,
     SetTheme(String),
     VariantMenu,
@@ -162,8 +167,12 @@ pub enum Act {
     Read,
     /// Copy this text to the clipboard (an install command).
     CopyText(String),
-    /// In-game menu (ingame.rs).
+    /// In-game menu (ingame.rs). Resume also continues a paused game.
     Resume,
+    /// Pause game (offered once turned on in Settings).
+    PauseGame(GameId),
+    /// Continue another paused game (one that isn't the menu's game), staying in the menu.
+    ResumeOther(GameId),
     Screenshot,
     /// ← / → change it, A mutes / unmutes.
     Volume,
@@ -242,6 +251,8 @@ pub enum Setting {
     ShowPower(Power),
     AllowQuit,
     GuideLodestar,
+    /// Pause game in the in-game menu (off unless turned on).
+    PauseGame,
     GuideDesktop,
     HideCursor,
     ForegroundOnly,
@@ -283,8 +294,6 @@ pub enum Setting {
     GamerCard,
     /// The gamer card's level chip next to the clock.
     GamerCardChip,
-    /// The gamer card's icon set (the next one).
-    GamerCardIcons,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
     /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).
@@ -351,6 +360,8 @@ pub enum MenuKind {
     /// Menu → Power.
     Power,
     Themes,
+    CardLooks,
+    CardIcons,
     Variants,
     Schemes,
     ThemeOptions,
@@ -431,6 +442,10 @@ pub struct Menu {
     pub hints: Option<Vec<crate::theme::render::draw::Hint>>,
     /// The row under the pointer last frame: the help panel is sized for the help it shows.
     hovered: Option<usize>,
+    /// Where the pointer was last frame (None: not drawn yet).
+    pointer_at: Option<Option<Pos2>>,
+    /// Room kept under the list for something its owner draws there (`MenuOut::reserved`).
+    pub reserve: f32,
     scroll: f32,
     scroll_init: bool,
 }
@@ -438,11 +453,15 @@ pub struct Menu {
 #[derive(Default)]
 pub struct MenuOut {
     pub clicked: Option<usize>,
+    /// The row the pointer has just moved on; not one that only lies under a resting pointer.
+    pub pointed: Option<usize>,
     pub animating: bool,
     /// Click outside the panel.
     pub dismissed: bool,
     /// A tab was clicked.
     pub tab: Option<usize>,
+    /// Where the room asked for with `Menu::reserve` is.
+    pub reserved: Option<Rect>,
 }
 
 impl Menu {
@@ -462,6 +481,8 @@ impl Menu {
             tab: 0,
             hints: None,
             hovered: None,
+            pointer_at: None,
+            reserve: 0.0,
             scroll: 0.0,
             scroll_init: false,
         }
@@ -548,6 +569,16 @@ impl Menu {
         self.items.get(self.sel).and_then(|i| i.act.as_ref())
     }
 
+    /// The screen left of the panel (one sliding in from the right).
+    pub fn room_beside(&self, screen: Rect, look: &Look) -> Rect {
+        Rect::from_min_max(screen.min, pos2(screen.right() - self.panel_width(screen, look), screen.bottom()))
+    }
+
+    /// The panel's width inside its margins.
+    pub fn inner_width(&self, screen: Rect, look: &Look) -> f32 {
+        self.panel_width(screen, look) - 2.0 * look.h(0.04)
+    }
+
     /// Panel width for a screen.
     fn panel_width(&self, screen: Rect, look: &Look) -> f32 {
         let frac = if self.centred {
@@ -595,8 +626,13 @@ impl Menu {
         let list_top = self.draw_header(&p, look, inner, &m, pointer, &mut out);
         let list = Rect::from_min_max(
             pos2(inner.left() - pad * 0.4, list_top),
-            pos2(inner.right() + pad * 0.4, inner.bottom() - m.footer_h - m.help_h),
+            pos2(inner.right() + pad * 0.4, inner.bottom() - m.footer_h - m.help_h - self.reserve),
         );
+        if self.reserve > 0.0 {
+            let bottom = inner.bottom() - m.footer_h;
+            out.reserved =
+                Some(Rect::from_min_max(pos2(inner.left(), bottom - self.reserve), pos2(inner.right(), bottom)));
+        }
         self.draw_footer(&p, look, inner, m.footer_h);
         self.scroll_to_selection(&m, list.height(), dt, &mut out);
         let hovered = self.draw_rows(&p, look, list, &m, pointer, &mut out);
@@ -620,6 +656,9 @@ impl Menu {
                 p.galley(pos2(r.left() + look.h(0.02), r.top() + look.h(0.0175)), g.clone(), look.text);
             }
         }
+        let at = pointer.map(|(pos, _)| pos);
+        out.pointed = hovered.filter(|_| self.pointer_at.is_some_and(|before| before != at));
+        self.pointer_at = Some(at);
         if hovered != self.hovered {
             // The next frame sizes the help panel for the row now under the pointer.
             self.hovered = hovered;

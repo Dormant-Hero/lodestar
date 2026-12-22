@@ -1,6 +1,7 @@
 //! Session tracking for launched games: one monitor thread that polls /proc only while
 //! something is tracked, plus one blocked waiter thread per spawned child (reaps it, costs nothing).
 
+use super::pause::{self, Frozen, PauseError};
 use super::{LaunchEvent, SteamStep};
 use crate::model::GameId;
 pub use crate::procfs::{ProcInfo, boot_time, clock_ticks, read_procs, read_procs_in, started_ago};
@@ -8,7 +9,7 @@ use crate::procfs::{env_entries, read_environ, read_stat};
 #[cfg(test)]
 pub(crate) use crate::procfs::{fake, parse_stat};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
@@ -60,6 +61,17 @@ pub enum Msg {
     Adopt(Adopt),
     Stop {
         id: GameId,
+    },
+    /// Pause game (`pause: true`, SIGSTOP to everything Stop would signal) or continue it
+    /// (SIGCONT). The answer comes on `reply`.
+    Pause {
+        id: GameId,
+        pause: bool,
+        reply: Sender<Result<(), PauseError>>,
+    },
+    /// Continue every paused game (Lodestar quits); `reply` once done.
+    ResumeAll {
+        reply: Sender<()>,
     },
     ChildExited {
         token: u64,
@@ -135,6 +147,10 @@ struct Entry {
     folder_seen: bool,
     /// Picked up already running (`Msg::Adopt`): no child of ours, only `known` processes.
     adopted: bool,
+    /// Paused now (Pause game): what was stopped.
+    paused: Option<Frozen>,
+    /// Time spent paused in earlier pauses (play time leaves it out).
+    paused_total: Duration,
     /// Our child is a launch helper that says when it gives up ([`EXIT_GAVE_UP`]).
     helper: bool,
     /// `Mode::Steam` before the game started: what Steam was last seen doing for it.
@@ -207,6 +223,18 @@ impl Entry {
     fn session(&self) -> Option<i32> {
         (!self.sid_reused).then_some(self.sid)
     }
+
+    /// Time spent paused by `now` (earlier pauses and the one going on).
+    fn paused_for(&self, now: Instant) -> Duration {
+        pause::paused_for(self.paused_total, self.paused.as_ref(), now)
+    }
+
+    /// Seconds played in `ran`, the session's length up to `end` (when its last process went):
+    /// paused time left out, a pause going on counted only up to `end`, so a game that ended
+    /// while paused isn't short of the grace period after it.
+    fn played_secs(&self, ran: Duration, end: Instant) -> u64 {
+        ran.saturating_sub(self.paused_for(end)).as_secs_f64().round() as u64
+    }
 }
 
 pub fn spawn(ctx: egui::Context, ev_tx: Sender<LaunchEvent>, every: Duration, steam_timeout: Duration) -> Sender<Msg> {
@@ -239,14 +267,14 @@ impl Monitor {
                 // Nothing tracked: sleep until the next launch.
                 match rx.recv() {
                     Ok(m) => Some(m),
-                    Err(_) => return,
+                    Err(_) => return self.resume_all(),
                 }
             } else {
                 let wait = (last_scan + self.every).saturating_duration_since(Instant::now());
                 match rx.recv_timeout(wait) {
                     Ok(m) => Some(m),
                     Err(RecvTimeoutError::Timeout) => None,
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Disconnected) => return self.resume_all(),
                 }
             };
             let mut scan_now = false;
@@ -305,6 +333,8 @@ impl Monitor {
                     not_in_folder: HashSet::new(),
                     folder_seen: false,
                     adopted: false,
+                    paused: None,
+                    paused_total: Duration::ZERO,
                     helper,
                     step: None,
                     busy_at: None,
@@ -326,6 +356,23 @@ impl Monitor {
                 self.next_token += 1;
                 self.entries.push(adopted_entry(token, a, Instant::now()));
                 true
+            }
+            Msg::Pause { id, pause, reply } => {
+                let answer = match self.entries.iter_mut().find(|e| e.id == id) {
+                    None => Err(PauseError::NotRunning),
+                    Some(e) if pause => pause_entry(e),
+                    Some(e) => {
+                        resume_entry(e);
+                        Ok(())
+                    }
+                };
+                let _ = reply.send(answer);
+                false
+            }
+            Msg::ResumeAll { reply } => {
+                self.resume_all();
+                let _ = reply.send(());
+                false
             }
             Msg::ChildExited { token, status } => {
                 let Some(e) = self.entries.iter_mut().find(|e| e.token == token) else {
@@ -349,6 +396,8 @@ impl Monitor {
                     self.emit(LaunchEvent::Exited { id, secs: 0 });
                     return false;
                 }
+                // A paused game is continued first: it can only quit (and save) running.
+                resume_entry(&mut self.entries[i]);
                 let procs = read_procs(matches!(self.entries[i].mode, Mode::Steam { .. }));
                 if matches!(self.entries[i].mode, Mode::Folder | Mode::GameFolder) {
                     let e = &mut self.entries[i];
@@ -378,6 +427,13 @@ impl Monitor {
         }
     }
 
+    /// Continue every paused game (Lodestar quits, or the monitor's channel closed).
+    fn resume_all(&mut self) {
+        for e in &mut self.entries {
+            resume_entry(e);
+        }
+    }
+
     fn emit(&self, ev: LaunchEvent) {
         let _ = self.ev_tx.send(ev);
         self.ctx.request_repaint();
@@ -397,6 +453,11 @@ impl Monitor {
                 Mode::Steam { appid } => update_steam(e, appid, &procs, &mut events, now, timeout),
                 Mode::Untracked => true,
             };
+            if done {
+                // Ended while paused (killed from outside, or its first process gone in
+                // `Process` tracking): nothing of it is left stopped.
+                resume_entry(e);
+            }
             if !done && e.stopping && !e.killed {
                 if e.term_sent.is_some_and(|t| t.elapsed() >= AUTO_KILL_AFTER) {
                     log::info!("game {} ignored the stop request; killing what is left", e.id);
@@ -444,13 +505,13 @@ fn update_session(e: &mut Entry, procs: &[ProcInfo], events: &mut Vec<LaunchEven
         // The child is gone from /proc listings only as a zombie; wait for its waiter thread.
         return false;
     };
-    finish_entry(e, status, e.created.elapsed(), events);
+    finish_entry(e, status, e.created.elapsed(), Instant::now(), events);
     true
 }
 
 /// The session is over: `Failed` first when the command failed right away, then `Exited`.
-fn finish_entry(e: &Entry, status: Option<ExitStatus>, ran: Duration, events: &mut Vec<LaunchEvent>) {
-    let secs = ran.as_secs_f64().round() as u64;
+fn finish_entry(e: &Entry, status: Option<ExitStatus>, ran: Duration, end: Instant, events: &mut Vec<LaunchEvent>) {
+    let secs = e.played_secs(ran, end);
     if let Some(st) = status
         && !st.success()
         && !e.stopping
@@ -478,7 +539,7 @@ fn update_process(e: &mut Entry, procs: &[ProcInfo], events: &mut Vec<LaunchEven
     let Some(status) = e.child_done else {
         return false;
     };
-    finish_entry(e, status, e.created.elapsed(), events);
+    finish_entry(e, status, e.created.elapsed(), Instant::now(), events);
     true
 }
 
@@ -532,7 +593,7 @@ fn update_folder(
             if e.helper && !e.stopping {
                 end_waiting_helper(e, libc::SIGTERM);
             }
-            finish_entry(e, status, gone.saturating_duration_since(t), events);
+            finish_entry(e, status, gone.saturating_duration_since(t), gone, events);
             true
         }
         None => {
@@ -740,10 +801,7 @@ fn update_steam(
             if !e.stopping && now.duration_since(gone) < STEAM_GRACE {
                 return false;
             }
-            events.push(LaunchEvent::Exited {
-                id: e.id,
-                secs: gone.saturating_duration_since(t).as_secs_f64().round() as u64,
-            });
+            events.push(LaunchEvent::Exited { id: e.id, secs: e.played_secs(gone.saturating_duration_since(t), gone) });
             true
         }
         (true, None) => {
@@ -898,6 +956,99 @@ fn descendants<'a>(roots: &[i32], procs: &'a [ProcInfo]) -> Vec<&'a ProcInfo> {
         }
     }
     out
+}
+
+/// Pause game: SIGSTOP to what Stop would signal (`stop_targets`), looked at again until no
+/// new process of the game shows up (one may have started between reading /proc and the
+/// signal), at most a few rounds. A watchdog then makes sure the game is continued even if
+/// Lodestar dies (pause.rs).
+fn pause_entry(e: &mut Entry) -> Result<(), PauseError> {
+    if e.paused.is_some() {
+        return Ok(());
+    }
+    if e.stopping {
+        return Err(PauseError::Closing);
+    }
+    if e.started.is_none() || e.mode == Mode::Untracked {
+        return Err(PauseError::Starting);
+    }
+    let steam = matches!(e.mode, Mode::Steam { .. });
+    if steam && steam_starts_it_again(e, &read_procs(true)) {
+        return Err(PauseError::Starting);
+    }
+    let mut f = Frozen::new(Instant::now());
+    for _ in 0..4 {
+        let procs = read_procs(steam);
+        if matches!(e.mode, Mode::Folder | Mode::GameFolder) {
+            e.reapers = folder_procs(e, &procs, Path::new("/proc"));
+        }
+        let (groups, pids) = stop_targets(e, &procs, Myself::now());
+        let start: HashMap<i32, u64> = procs.iter().map(|p| (p.pid, p.start)).collect();
+        let new_groups: Vec<i32> = groups.into_iter().filter(|g| !f.groups.contains(g)).collect();
+        let new_pids: Vec<(i32, u64)> =
+            pids.into_iter().filter_map(|p| start.get(&p).map(|&s| (p, s))).filter(|k| !f.pids.contains(k)).collect();
+        if new_groups.is_empty() && new_pids.is_empty() {
+            break;
+        }
+        for &g in &new_groups {
+            pause::signal_group(g, libc::SIGSTOP);
+        }
+        for &(p, _) in &new_pids {
+            pause::signal_pid(p, libc::SIGSTOP);
+        }
+        f.groups.extend(new_groups);
+        f.pids.extend(new_pids);
+    }
+    if f.pids.is_empty() {
+        return Err(PauseError::NothingFound);
+    }
+    if !f.watch() {
+        // No pause without the watchdog: what was stopped continues, and no time was paused.
+        let total = e.paused_total;
+        e.paused = Some(f);
+        resume_entry(e);
+        e.paused_total = total;
+        log::warn!("not pausing game {}: the watchdog couldn't start", e.id);
+        return Err(PauseError::NoWatchdog);
+    }
+    log::info!(
+        "paused game {} (groups {:?}, pids {:?})",
+        e.id,
+        f.groups,
+        f.pids.iter().map(|k| k.0).collect::<Vec<_>>()
+    );
+    e.paused = Some(f);
+    Ok(())
+}
+
+/// Continue a paused game: the watchdog goes, then SIGCONT to what the pause stopped (a group
+/// only while one of the processes stopped in it is still there, a process only while it is
+/// the same one) and to whatever of the game runs now. Nothing when it isn't paused.
+fn resume_entry(e: &mut Entry) {
+    let Some(mut f) = e.paused.take() else { return };
+    f.end_watchdog();
+    // A game whose last process went while paused (killed from outside) is paused only until
+    // then, not through the grace period after it.
+    let end = e.gone_since.map_or_else(Instant::now, |g| g.max(f.at));
+    e.paused_total += end.saturating_duration_since(f.at);
+    let procs = read_procs(matches!(e.mode, Mode::Steam { .. }));
+    let alive: BTreeSet<(i32, u64)> = procs.iter().map(|p| (p.pid, p.start)).filter(|k| f.pids.contains(k)).collect();
+    for &g in &f.groups {
+        if procs.iter().any(|p| p.pgrp == g && alive.contains(&(p.pid, p.start))) {
+            pause::signal_group(g, libc::SIGCONT);
+        }
+    }
+    for &(p, _) in &alive {
+        pause::signal_pid(p, libc::SIGCONT);
+    }
+    let (groups, pids) = stop_targets(e, &procs, Myself::now());
+    for g in groups {
+        pause::signal_group(g, libc::SIGCONT);
+    }
+    for p in pids {
+        pause::signal_pid(p, libc::SIGCONT);
+    }
+    log::info!("resumed game {} after {} s paused", e.id, f.at.elapsed().as_secs());
 }
 
 /// SIGKILL to everything of the game, whole process groups included.
@@ -1123,6 +1274,8 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         not_in_folder: HashSet::new(),
         folder_seen: false,
         adopted: true,
+        paused: None,
+        paused_total: Duration::ZERO,
         helper: false,
         step: None,
         busy_at: None,
@@ -1240,6 +1393,22 @@ pub(crate) fn reaper_appid(cmdline: &[String]) -> Option<u32> {
 /// ([`is_setup_step`]): a game that runs (picked up, started, keeping Steam open).
 pub(crate) fn game_reaper_appid(cmdline: &[String]) -> Option<u32> {
     reaper_appid(cmdline).filter(|_| launch_args(cmdline).is_some_and(|a| !is_setup_step(a)))
+}
+
+/// A Steam game seen running whose game Steam is starting (again): none of its reapers runs
+/// (a launcher of the game that handed over through Steam, the grace period after it went), or
+/// Steam's setup step for it runs beside the reaper (the launcher's, while Steam sets up the game
+/// it starts next). Pausing then would stop at most the launcher, and Steam would start the game
+/// itself unpaused: Pause game waits. Steam's shader work alone doesn't count: it can run beside
+/// the game.
+fn steam_starts_it_again(e: &Entry, procs: &[ProcInfo]) -> bool {
+    let Mode::Steam { appid } = e.mode else { return false };
+    e.reapers.is_empty()
+        || procs
+            .iter()
+            .filter(|p| !p.zombie)
+            .filter_map(|p| p.cmdline.as_deref())
+            .any(|c| setup_reaper_appid(c) == Some(appid))
 }
 
 /// The AppId of a reaper that runs one of Steam's setup steps for a game ([`is_setup_step`]).
@@ -2204,6 +2373,63 @@ mod tests {
         assert_eq!(stop_targets(&e, &procs, my), (vec![], vec![FAKE + 20, FAKE + 21]));
     }
 
+    /// Pause game through Steam: nothing is paused while Steam gets the game ready (its setup
+    /// step, its shader processing), and once the game runs only Steam's reaper for it and what
+    /// that runs are, never the Steam client, its helpers or its shader work.
+    #[test]
+    fn pausing_a_steam_game_waits_for_the_game_and_leaves_steam_alone() {
+        let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
+        let t0 = Instant::now();
+        let to = Duration::from_secs(180);
+        let mut e = steam_entry(t0);
+        let cmd = |pid: i32, ppid: i32, words: &[&str]| {
+            let mut q = p(pid, ppid, FAKE + 30, FAKE + 30);
+            q.cmdline = Some(words.iter().map(|w| w.to_string()).collect());
+            q
+        };
+        let client = cmd(FAKE + 30, 1, &["/s/steam"]);
+        let helper = cmd(FAKE + 31, FAKE + 30, &["/s/steamwebhelper"]);
+        let shaders = cmd(
+            FAKE + 32,
+            FAKE + 30,
+            &["/s/ubuntu12_64/fossilize_replay", "/l/steamapps/shadercache/570/fozpipelinesv6/steam.foz"],
+        );
+        let setup =
+            cmd(FAKE + 33, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/setup"]);
+        let mut ev = vec![];
+        let preparing = vec![client.clone(), helper.clone(), shaders.clone(), setup];
+        assert!(!update_steam(&mut e, 570, &preparing, &mut ev, t0, to));
+        assert!(e.started.is_none() && e.reapers.is_empty());
+        assert_eq!(pause_entry(&mut e), Err(PauseError::Starting), "Steam's work isn't the game");
+        assert!(e.paused.is_none());
+        // The game runs: its reaper shares the Steam client's group, so no group is signalled.
+        let reaper = cmd(FAKE + 40, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "--", "/g/game"]);
+        let mut game = p(FAKE + 41, FAKE + 40, FAKE + 41, FAKE + 41);
+        game.cmdline = Some(vec!["/g/game".into()]);
+        let running = vec![client.clone(), helper.clone(), shaders.clone(), reaper.clone(), game.clone()];
+        assert!(!update_steam(&mut e, 570, &running, &mut ev, t0 + Duration::from_secs(5), to));
+        assert!(e.started.is_some());
+        assert_eq!(stop_targets(&e, &running, my), (vec![], vec![FAKE + 40, FAKE + 41]));
+        // Steam's shader work beside the running game doesn't hold a pause up.
+        assert!(!steam_starts_it_again(&e, &running));
+        // Steam setting the game up again beside the reaper (a launcher of the game handing over
+        // through Steam): the setup step is never a target, and Pause game waits.
+        let setup2 = cmd(FAKE + 50, FAKE + 30, &["/s/reaper", "SteamLaunch", "AppId=570", "Install=1", "--", "/x/s"]);
+        let both = vec![client.clone(), helper.clone(), reaper, game, setup2.clone()];
+        assert!(!update_steam(&mut e, 570, &both, &mut ev, t0 + Duration::from_secs(6), to));
+        assert_eq!(stop_targets(&e, &both, my), (vec![], vec![FAKE + 40, FAKE + 41]));
+        assert!(steam_starts_it_again(&e, &both));
+        // The reaper gone, Steam setting the game up again: seen running still, but nothing to
+        // pause, and the pause is refused before anything is signalled.
+        let again = vec![client, helper, setup2];
+        assert!(!update_steam(&mut e, 570, &again, &mut ev, t0 + Duration::from_secs(7), to));
+        assert!(e.started.is_some() && e.reapers.is_empty());
+        assert!(steam_starts_it_again(&e, &again));
+        assert_eq!(stop_targets(&e, &again, my), (vec![], vec![]));
+        assert_eq!(pause_entry(&mut e), Err(PauseError::Starting));
+        assert!(e.paused.is_none());
+    }
+
     #[test]
     fn stop_asks_the_game_first_and_what_runs_it_once_it_has_gone() {
         let my = Myself { pid: FAKE + 99, pgrp: FAKE + 99, sid: FAKE + 98 };
@@ -2407,6 +2633,37 @@ mod tests {
         assert!(is_reaper_for(&zero, "AppId=570"));
     }
 
+    /// Resumed (or stopped) during the grace period after a paused game went: the pause counts
+    /// only up to when it went. (Steam mode with no reapers: nothing is signalled.)
+    #[test]
+    fn a_pause_resumed_after_the_game_went_counts_up_to_its_end() {
+        let now = Instant::now();
+        let ago = |s| now.checked_sub(Duration::from_secs(s)).unwrap();
+        let mut e = adopted_entry(
+            1,
+            Adopt {
+                id: 9,
+                mode: Mode::Steam { appid: 570 },
+                tag: String::new(),
+                folder: None,
+                known: HashSet::new(),
+                since: 0,
+                age: Duration::from_secs(60),
+            },
+            now,
+        );
+        e.paused = Some(Frozen::new(ago(20)));
+        e.gone_since = Some(ago(12));
+        resume_entry(&mut e);
+        assert!(e.paused.is_none());
+        assert_eq!(e.paused_total.as_secs(), 8);
+        // Still there (no `gone_since`): counted to now.
+        e.paused = Some(Frozen::new(ago(5)));
+        e.gone_since = None;
+        resume_entry(&mut e);
+        assert_eq!(e.paused_total.as_secs(), 13);
+    }
+
     /// A launch through Steam (game 9, AppId 570) made at `created`, nothing seen yet.
     fn steam_entry(created: Instant) -> Entry {
         Entry {
@@ -2434,6 +2691,8 @@ mod tests {
             not_in_folder: HashSet::new(),
             folder_seen: false,
             adopted: false,
+            paused: None,
+            paused_total: Duration::ZERO,
             helper: false,
             step: None,
             busy_at: None,
@@ -2462,9 +2721,18 @@ mod tests {
         assert!(!update_steam(&mut e, 570, std::slice::from_ref(&reaper), &mut ev, t0 + Duration::from_secs(80), to));
         assert_eq!(ev.len(), 1);
         assert!(!update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(100), to));
+        // 25 s of it paused (Pause game): left out of the time played.
+        e.paused_total = Duration::from_secs(25);
         // Gone for the whole grace period: exited, timed to when it disappeared.
         assert!(update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(101) + STEAM_GRACE, to));
-        assert_eq!(ev[1], LaunchEvent::Exited { id: 9, secs: 90 });
+        assert_eq!(ev[1], LaunchEvent::Exited { id: 9, secs: 65 });
+        e.paused_total = Duration::ZERO;
+        // Ended while paused (killed from outside): the pause counts up to when it went, not
+        // through the grace period after.
+        e.paused = Some(Frozen::new(t0 + Duration::from_secs(95)));
+        assert_eq!(e.played_secs(Duration::from_secs(90), t0 + Duration::from_secs(100)), 85);
+        assert_eq!(e.played_secs(Duration::from_secs(90), t0 + Duration::from_secs(150)), 35);
+        e.paused = None;
         e.gone_since = None;
         // Never seen -> silent stop after the timeout.
         e.started = None;
@@ -2756,6 +3024,8 @@ mod tests {
             not_in_folder: HashSet::new(),
             folder_seen: false,
             adopted: false,
+            paused: None,
+            paused_total: Duration::ZERO,
             helper: true,
             step: None,
             busy_at: None,

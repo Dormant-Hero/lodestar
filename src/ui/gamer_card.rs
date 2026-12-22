@@ -5,9 +5,11 @@
 
 pub mod icons;
 pub mod paint;
+pub mod previews;
 
 use crate::achievements::card::{self, Card, CardConfig, STYLE_GAME, STYLE_PICTURE, STYLES};
 use crate::app::AppState;
+use crate::images::ImgSize;
 use crate::model::GameId;
 use egui::{Color32, ColorImage, Context, TextureHandle, TextureOptions};
 use std::collections::HashMap;
@@ -278,21 +280,6 @@ pub fn model(st: &AppState) -> Option<Model> {
     Some(Model::of(&c, &name, &game_name, crate::model::now_unix()))
 }
 
-/// The gamer card's icon set picker (true: changed).
-pub fn icons_combo(ui: &mut egui::Ui, salt: &str, choices: &[(String, String)], value: &mut String) -> bool {
-    let mut changed = false;
-    let shown = choices.iter().find(|(v, _)| v == value).map_or("Stars", |(_, l)| l.as_str()).to_string();
-    egui::ComboBox::from_id_salt(salt).selected_text(shown).width(180.0).show_ui(ui, |ui| {
-        for (v, label) in choices {
-            if ui.selectable_label(v == value, label).clicked() && v != value {
-                *value = v.clone();
-                changed = true;
-            }
-        }
-    });
-    changed
-}
-
 /// Open the card: start its pass (and remember it, so it keeps up from the next start).
 pub fn open(st: &mut AppState) {
     st.achievements.card_start();
@@ -305,6 +292,11 @@ pub fn open(st: &mut AppState) {
 /// The card may be shown: switched on and achievements on.
 pub fn shown(cfg: &CardConfig, achievements: &crate::config::AchievementsConfig) -> bool {
     cfg.show && achievements.show
+}
+
+/// The level is in the desktop top bar: switched on, with the card itself on.
+pub fn in_top_bar(st: &AppState) -> bool {
+    st.config.gamer_card.bar_chip && shown(&st.config.gamer_card, &st.config.achievements)
 }
 
 // ------------------------------------------------------------------ art
@@ -320,13 +312,21 @@ struct ArtState {
 const ART_PX: u32 = 1800;
 
 fn rasterize(svg: &[u8], width: u32) -> Option<ColorImage> {
+    rasterize_over(svg, None, width)
+}
+
+/// The same with `over` (of the same shape) drawn on top.
+fn rasterize_over(svg: &[u8], over: Option<&[u8]>, width: u32) -> Option<ColorImage> {
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
-    let s = tree.size();
+    let tree = |svg: &[u8]| usvg::Tree::from_data(svg, &usvg::Options::default()).ok();
+    let base = tree(svg)?;
+    let s = base.size();
     let scale = width as f32 / s.width();
     let height = (s.height() * scale).round() as u32;
     let mut pm = tiny_skia::Pixmap::new(width, height)?;
-    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pm.as_mut());
+    for t in std::iter::once(base).chain(over.and_then(tree)) {
+        resvg::render(&t, tiny_skia::Transform::from_scale(scale, scale), &mut pm.as_mut());
+    }
     Some(ColorImage::from_rgba_premultiplied([width as usize, height as usize], pm.data()))
 }
 
@@ -375,8 +375,13 @@ pub fn art(ctx: &Context, style: &'static Style, frame: bool) -> Option<TextureH
 /// The picture behind the card for the settings: the style's art, a game's art (`game`: the
 /// chosen one, else the best on the card) or the player's own picture. None: nothing yet.
 pub fn picture_path(st: &AppState, best: Option<GameId>) -> Option<PathBuf> {
+    picture_path_of(st, &st.config.gamer_card.style, best)
+}
+
+/// The same for the look `style`, chosen or not.
+fn picture_path_of(st: &AppState, style: &str, best: Option<GameId>) -> Option<PathBuf> {
     let cfg = &st.config.gamer_card;
-    match cfg.style.as_str() {
+    match style {
         STYLE_GAME => {
             let id = cfg.game.filter(|id| st.library.get(*id).is_some()).or(best)?;
             st.library.get(id)?.art.background().cloned()
@@ -384,6 +389,51 @@ pub fn picture_path(st: &AppState, best: Option<GameId>) -> Option<PathBuf> {
         STYLE_PICTURE => cfg.picture.clone().filter(|p| p.is_file()),
         _ => None,
     }
+}
+
+/// There is a picture of the player's to show (one that was moved or deleted is none).
+pub fn has_picture(st: &AppState) -> bool {
+    picture_path_of(st, STYLE_PICTURE, None).is_some()
+}
+
+/// The model of a card with nothing on it (one not opened yet, in a preview).
+pub fn empty_model(st: &AppState) -> Model {
+    let c = Card::compute(&HashMap::new(), &|_, _| false);
+    Model::of(&c, &display_name(st), &|_| String::new(), crate::model::now_unix())
+}
+
+/// The level previews show: the player's, or one of the gold levels before the card has one.
+pub fn preview_level(st: &AppState) -> u32 {
+    card(st).map_or(30, |c| c.level.level)
+}
+
+/// What lies behind the look `style` in a preview `width` pixels wide: its art, drawn off the
+/// interface thread, or the picture it would show. None: that look has no picture to show.
+pub fn preview_back(
+    ctx: &Context,
+    st: &mut AppState,
+    style: &'static Style,
+    best: Option<GameId>,
+    width: u32,
+) -> Option<paint::Backdrop> {
+    let full = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    if style.art.is_some() {
+        let back = previews::look(ctx, style, width).map(|t| paint::Backdrop::Texture(t.id(), full));
+        return Some(back.unwrap_or(paint::Backdrop::Plain));
+    }
+    let path = picture_path_of(st, style.id, best)?;
+    let size = match width {
+        0..=512 => ImgSize::Thumb,
+        513..=1024 => ImgSize::Medium,
+        _ => ImgSize::Full,
+    };
+    Some(match st.images.get(&path, size) {
+        Some(t) => {
+            let [w, h] = t.size();
+            paint::Backdrop::Texture(t.id(), paint::cover_uv(w as f32, h as f32))
+        }
+        None => paint::Backdrop::Plain,
+    })
 }
 
 /// Where the player's own picture is kept: `<data>/gamer-card/picture.<ext>`.
