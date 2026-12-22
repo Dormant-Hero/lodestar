@@ -378,6 +378,8 @@ pub enum Icon {
     SavedCheck,
     /// A floppy disk: save backups (its saves changed since the last backup, or none yet).
     Save,
+    /// Two upright bars: pause (Pause game).
+    Pause,
 }
 
 /// Paint an icon centred in `rect` (drawn in a ~16px box scaled to the rect).
@@ -595,6 +597,11 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.add(Shape::line(vec![p(-3.2, 2.0), p(-0.8, 4.3), p(3.6, -0.2)], st));
             } else {
                 painter.rect_stroke(Rect::from_min_max(p(-3.5, 1.0), p(4.0, 6.5)), 0.5 * u, st, StrokeKind::Inside);
+            }
+        }
+        Icon::Pause => {
+            for x in [-3.0, 3.0] {
+                painter.rect_filled(Rect::from_center_size(p(x, 0.0), vec2(3.0 * u, 11.0 * u)), 0.8 * u, color);
             }
         }
         Icon::Trash => {

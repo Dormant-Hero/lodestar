@@ -22,6 +22,16 @@
   open the card. It is off until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise
   top bar….
 
+### Pause game
+- **Pause a game from Lodestar's menu** (off until you turn it on: Settings → Input in controller mode, Settings →
+  Controller on the desktop). **Pause game** in the in-game menu freezes the game until you pick **Resume game**.
+  On the desktop, the status bar and the game's page get a Pause button too, and its cover says Paused.
+- Lodestar doesn't count the paused time as play. Steam and other stores keep their own count.
+- Best for single-player games: online games can lose their connection, anti-cheat may flag it, and sound can
+  stutter or cut out when the game continues.
+- A paused game continues when you pick Resume game, stop it or quit Lodestar, even if Lodestar closes
+  unexpectedly.
+
 ### Fixes
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old

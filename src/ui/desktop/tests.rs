@@ -2165,7 +2165,16 @@ fn save_backups_appear_only_when_switched_on() {
         let mut acts = vec![];
         let mut out = ctx.run_ui(Default::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                menus::game_menu(ui, &g, false, Some(&caps), (&st.library, None), &DesktopUi::new().pal, &mut acts);
+                menus::game_menu(
+                    ui,
+                    &g,
+                    false,
+                    false,
+                    Some(&caps),
+                    (&st.library, None),
+                    &DesktopUi::new().pal,
+                    &mut acts,
+                );
                 explorer::games_menu_items(ui, 2, saves_on);
             });
         });
@@ -2858,4 +2867,114 @@ fn a_page_over_the_games_closes_the_others() {
     ui.push(Action::Statistics);
     ui.apply_actions(&ctx, &mut st);
     assert_eq!(open(&ui), (true, false, false));
+}
+
+/// Pause game in the library: a paused game's cover says "Paused", not "Running", and its
+/// right-click menu offers Resume instead of the greyed-out "Running". A running game that isn't
+/// paused looks as it always did.
+#[test]
+fn a_paused_game_says_paused_on_its_cover_and_offers_resume_in_its_menu() {
+    let cover_words = |paused: bool| {
+        let mut st = sort_lib();
+        st.config.desktop.view = crate::config::DesktopView::Grid;
+        if paused {
+            st.launcher.pretend_paused(1);
+        } else {
+            st.launcher.pretend_running(1);
+        }
+        let ctx = st.ctx().clone();
+        let mut ui = DesktopUi::new();
+        let mut shapes = vec![];
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            shapes = out.shapes;
+        }
+        let words: Vec<String> = texts(&shapes).into_iter().map(|(_, g)| g.text().to_string()).collect();
+        (words.iter().any(|w| w == "Running"), words.iter().any(|w| w == "Paused"))
+    };
+    assert_eq!(cover_words(false), (true, false), "running: the pill as before");
+    assert_eq!(cover_words(true), (false, true), "paused: the pill says so");
+    let menu_first = |running: bool, paused: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam)]);
+        let g = st.library.get(1).unwrap().clone();
+        let caps = StoreCaps::compute(&st, 1);
+        let ctx = egui::Context::default();
+        let mut acts = vec![];
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let lib = (&st.library, None);
+                menus::game_menu(ui, &g, running, paused, Some(&caps), lib, &DesktopUi::new().pal, &mut acts);
+            });
+        });
+        out.textures_delta.clear();
+        texts(&out.shapes).first().map(|(_, g)| g.text().to_string()).unwrap()
+    };
+    assert_eq!(menu_first(false, false), "Play");
+    assert_eq!(menu_first(true, false), "Running");
+    assert_eq!(menu_first(true, true), "Resume");
+}
+
+/// The game page's Pause / Resume button beside Stop shows by the status bar's rules: only with
+/// Pause game on and once the game itself runs (not while it starts), and a paused game keeps
+/// its Resume even with Pause game turned off since. Off and not paused: nothing new shows.
+#[test]
+fn the_game_pages_pause_button_follows_pause_games_rules() {
+    use crate::launch::LaunchEvent;
+    use details::{PlayState, pause_button};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam)]);
+    let g = st.library.get(1).unwrap().clone();
+    st.config.controller.pause_game = true;
+    assert_eq!(pause_button(&st, &g, PlayState::Play), None, "not running");
+    st.launcher.pretend_running(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Starting), None, "still starting");
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "not seen running yet");
+    st.launcher.pretend_event(LaunchEvent::Started { id: 1 });
+    st.launcher.poll();
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(false), "Pause");
+    st.launcher.pretend_stop_asked(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "closing");
+    st.launcher.pretend_stopped(1);
+    st.launcher.pretend_running(1);
+    st.launcher.pretend_event(LaunchEvent::Started { id: 1 });
+    st.launcher.poll();
+    st.config.controller.pause_game = false;
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "switched off: as before");
+    st.launcher.pretend_stopped(1);
+    st.launcher.pretend_paused(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true), "Resume stays while paused");
+    st.config.controller.pause_game = true;
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true));
+}
+
+/// With Pause game's button beside it, Stop gives up exactly that button's room, so the icons
+/// after it keep their place; at the details panel's narrowest the row still fits on one line.
+/// Without the button the Play button is as wide as it always was.
+#[test]
+fn the_pause_button_takes_its_room_from_stop() {
+    use details::play_width;
+    let (s, gap, label) = (36.0, 8.0, 40.0);
+    // Before Pause game: Play fills what the icons leave, from its label + 60 up to 210.
+    assert_eq!(play_width(600.0, label, s, gap, None), 210.0);
+    assert_eq!(play_width(300.0, label, s, gap, None), 300.0 - 3.0 * (s + gap));
+    assert_eq!(play_width(150.0, label, s, gap, None), label + 60.0);
+    for avail in [268.0, 300.0, 400.0, 600.0, 900.0] {
+        let without = play_width(avail, label, s, gap, None);
+        let with = play_width(avail, label, s, gap, Some(s));
+        assert_eq!(with + s + gap, without, "{avail}: the icons after it don't move");
+    }
+    // The details panel at its narrowest (300, 268 inside its margins): Stop, Pause and the
+    // three icons fit on one line.
+    let row = play_width(268.0, label, s, gap, Some(s)) + (s + gap) + 3.0 * (s + gap);
+    assert!(row <= 268.0, "{row}");
+    // Narrower still, Stop stays readable: its label and icon, closer together.
+    assert_eq!(play_width(150.0, label, s, gap, Some(s)), label + 44.0);
 }

@@ -167,8 +167,12 @@ pub enum Act {
     Read,
     /// Copy this text to the clipboard (an install command).
     CopyText(String),
-    /// In-game menu (ingame.rs).
+    /// In-game menu (ingame.rs). Resume also continues a paused game.
     Resume,
+    /// Pause game (offered once turned on in Settings).
+    PauseGame(GameId),
+    /// Continue another paused game (one that isn't the menu's game), staying in the menu.
+    ResumeOther(GameId),
     Screenshot,
     /// ← / → change it, A mutes / unmutes.
     Volume,
@@ -247,6 +251,8 @@ pub enum Setting {
     ShowPower(Power),
     AllowQuit,
     GuideLodestar,
+    /// Pause game in the in-game menu (off unless turned on).
+    PauseGame,
     GuideDesktop,
     HideCursor,
     ForegroundOnly,

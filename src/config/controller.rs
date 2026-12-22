@@ -40,6 +40,12 @@ pub struct ControllerConfig {
     /// The menu button (Home or the combination) brings Lodestar to the front (from the tray,
     /// minimised or behind other windows); while a game runs it opens the in-game menu.
     pub guide_opens_lodestar: bool,
+    /// The in-game menu offers "Pause game" (and the desktop's status bar a Pause button): the
+    /// game's processes are stopped (SIGSTOP) until it is resumed, its play time with them.
+    /// Off unless turned on (online games, anti-cheat and sound can take it badly); left out
+    /// of config.toml while off.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pause_game: bool,
     /// The controller drives Lodestar even when another window is active (no game running).
     /// While a game runs this never applies: only the Guide button gets through then.
     /// Settings: "Only use the controller when Lodestar is the active window" = the opposite.
@@ -602,6 +608,7 @@ impl Default for ControllerConfig {
             button_prompts: ButtonPrompts::Auto,
             prompts_follow_input: false,
             guide_opens_lodestar: true,
+            pause_game: false,
             background_input: true,
             desktop_navigation: true,
             hide_cursor: true,

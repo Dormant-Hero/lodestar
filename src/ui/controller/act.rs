@@ -411,6 +411,8 @@ impl ControllerUi {
             // In-game menu / menu button screen entries live in their own panels (ingame.rs,
             // combo.rs).
             Act::Resume
+            | Act::PauseGame(_)
+            | Act::ResumeOther(_)
             | Act::Screenshot
             | Act::Volume
             | Act::Library

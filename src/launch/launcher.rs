@@ -2,6 +2,11 @@
 //! sessions through `track`, launcher hygiene, and the events the UI polls.
 
 use super::*;
+use pause::PauseError;
+use std::time::Instant;
+
+/// How long a pause / resume waits for the launch monitor's answer.
+const PAUSE_ANSWER: Duration = Duration::from_secs(2);
 
 /// What else a launch needs besides the resolved command: how to track it and the scripts that
 /// run around the session.
@@ -144,6 +149,7 @@ impl Launcher {
             ended_tags: Default::default(),
             adopted_at: HashMap::new(),
             stop_asked: Default::default(),
+            pauses: HashMap::new(),
             running_scan: None,
             others_look: None,
             epic_notes: HashMap::new(),
@@ -452,6 +458,7 @@ impl Launcher {
             }
             match ev {
                 LaunchEvent::Exited { id, .. } => {
+                    self.pauses.remove(id);
                     self.forget_epic_note(*id);
                     self.steam_steps.remove(id);
                     self.steam_shown.remove(id);
@@ -553,7 +560,90 @@ impl Launcher {
         }
         if let Some(tx) = &self.monitor {
             self.stop_asked.insert(id);
+            // The monitor continues a paused game before asking it to quit.
+            if let Some(c) = self.pauses.get_mut(&id) {
+                c.resume(Instant::now());
+            }
             let _ = tx.send(track::Msg::Stop { id });
+        }
+    }
+
+    /// Pause game: stop every process of the running game `id` (SIGSTOP), its play time with
+    /// it, until `resume_game`. Only for a game seen running; the answer is the monitor's.
+    pub fn pause_game(&mut self, id: GameId) -> Result<(), PauseError> {
+        if !self.started.contains(&id) {
+            return Err(if self.active.contains(&id) { PauseError::Starting } else { PauseError::NotRunning });
+        }
+        if self.stop_asked.contains(&id) {
+            return Err(PauseError::Closing);
+        }
+        match self.ask_pause(id, true) {
+            Ok(()) => {
+                self.pauses.entry(id).or_default().pause(Instant::now());
+                Ok(())
+            }
+            Err(PauseError::NoAnswer) => {
+                // The pause may still happen once the monitor gets to it: make sure it's undone
+                // (in order after it), without waiting a second time.
+                if let Some(tx) = &self.monitor {
+                    let (reply, _) = crossbeam_channel::bounded(1);
+                    let _ = tx.send(track::Msg::Pause { id, pause: false, reply });
+                }
+                Err(PauseError::NoAnswer)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Continue a paused game (SIGCONT). Its clock goes on whatever the monitor answers: it
+    /// continues the game in any case once it gets the request, so a late answer is no failure
+    /// (asking again would change nothing).
+    pub fn resume_game(&mut self, id: GameId) -> Result<(), PauseError> {
+        if let Some(c) = self.pauses.get_mut(&id) {
+            c.resume(Instant::now());
+        }
+        match self.ask_pause(id, false) {
+            Err(PauseError::NoAnswer) => {
+                log::warn!("game {id}: the launch monitor is slow to answer; it continues the game when it gets to it");
+                Ok(())
+            }
+            r => r,
+        }
+    }
+
+    /// Send the monitor a pause / resume request and wait (briefly) for its answer.
+    fn ask_pause(&self, id: GameId, pause: bool) -> Result<(), PauseError> {
+        let tx = self.monitor.as_ref().ok_or(PauseError::NotRunning)?;
+        let (reply, answer) = crossbeam_channel::bounded(1);
+        tx.send(track::Msg::Pause { id, pause, reply }).map_err(|_| PauseError::NotRunning)?;
+        answer.recv_timeout(PAUSE_ANSWER).unwrap_or(Err(PauseError::NoAnswer))
+    }
+
+    /// `id` is paused (Pause game).
+    pub fn is_paused(&self, id: GameId) -> bool {
+        self.pauses.get(&id).is_some_and(pause::Clock::paused)
+    }
+
+    /// How long `id` has been paused this session in all (the session time leaves it out).
+    pub fn paused_for(&self, id: GameId) -> Duration {
+        self.pauses.get(&id).map_or(Duration::ZERO, |c| c.paused_for(Instant::now()))
+    }
+
+    /// Continue every paused game (Lodestar quits). Waits for the monitor, a moment at most.
+    pub fn resume_all(&mut self) {
+        let now = Instant::now();
+        let any = self.pauses.values().any(pause::Clock::paused);
+        for c in self.pauses.values_mut() {
+            c.resume(now);
+        }
+        if !any {
+            return;
+        }
+        if let Some(tx) = &self.monitor {
+            let (reply, done) = crossbeam_channel::bounded(1);
+            if tx.send(track::Msg::ResumeAll { reply }).is_ok() && done.recv_timeout(PAUSE_ANSWER).is_err() {
+                log::warn!("the launch monitor didn't confirm that paused games were continued");
+            }
         }
     }
 
@@ -652,6 +742,20 @@ impl Launcher {
     #[cfg(test)]
     pub fn pretend_running(&mut self, id: GameId) {
         self.active.push(id);
+    }
+
+    /// Tests: `id` counts as running and paused, with nothing started or signalled.
+    #[cfg(test)]
+    pub fn pretend_paused(&mut self, id: GameId) {
+        self.active.push(id);
+        self.started.push(id);
+        self.pauses.entry(id).or_default().pause(Instant::now());
+    }
+
+    /// Tests: the player asked Lodestar to stop `id` (it is closing).
+    #[cfg(test)]
+    pub fn pretend_stop_asked(&mut self, id: GameId) {
+        self.stop_asked.insert(id);
     }
 
     /// Tests: `id` no longer counts as running.

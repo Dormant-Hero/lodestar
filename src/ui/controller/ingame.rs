@@ -1,8 +1,11 @@
 //! The menu button (Home / Guide / PS and/or a held button combination, input/pad.rs) and
 //! what it brings up, in both modes:
 //! * the IN-GAME MENU while a game runs: the game and its session time, Resume (back to the
-//!   game's own window, never its store client's; when there is none, a message says so and
-//!   offers Try again / Show all its windows / Quit game…), Screenshot (spectacle / grim / gnome-screenshot, when one is installed),
+//!   game's own window, never its store client's, continuing it first when paused; when there is
+//!   none, a message says so and offers Try again / Show all its windows / Quit game…), Pause game
+//!   (only once turned on in Settings: its processes stop, its play time with them, until Resume;
+//!   the menu closing any other way than by the focus going elsewhere continues it too),
+//!   Screenshot (spectacle / grim / gnome-screenshot, when one is installed),
 //!   Volume (wpctl / pactl, when installed), Library (browse while the game runs; the menu button or Back
 //!   on the first screen returns), Quit game (asks first; asked to close politely, forced if it
 //!   ignores that). Controller mode draws it over the library, desktop mode as a centred panel.
@@ -262,7 +265,8 @@ impl ControllerUi {
         self.sys.library = false;
     }
 
-    /// "Playing for 1 h 05 min" ("Starting…" while the launch is still on its way).
+    /// "Playing for 1 h 05 min" ("Starting…" while the launch is still on its way, "Paused ·
+    /// played 1 h 05 min" while paused; paused time doesn't count).
     fn session_line(&self, st: &AppState, id: GameId) -> String {
         if crate::ui::launching::starting(st, id) {
             return "Starting…".into();
@@ -272,16 +276,10 @@ impl ControllerUi {
             .filter(|r| r.0 == id)
             .map(|r| r.1)
             .or_else(|| st.launcher.adopted_start(id))
-            .unwrap_or_else(crate::awake::Since::now);
+            .unwrap_or_else(crate::awake::Since::now)
+            .without(crate::ui::launching::paused_for(st, id));
         let secs = since.played(crate::awake::Clocks::now()).as_secs();
-        let (h, m) = (secs / 3600, (secs % 3600) / 60);
-        if h > 0 {
-            format!("Playing for {h} h {m:02} min")
-        } else if m > 0 {
-            format!("Playing for {m} min")
-        } else {
-            "Playing · just started".into()
-        }
+        session_words(secs, crate::ui::launching::is_paused(st, id))
     }
 
     fn ingame_items(&self, st: &AppState, id: GameId) -> Vec<Item> {
@@ -289,6 +287,22 @@ impl ControllerUi {
         // whatever the launch shows, and quitting cancels it.
         let starting = crate::ui::launching::starting(st, id);
         let mut v = vec![Item::action(if starting { "Back to the launch" } else { "Resume game" }, Act::Resume)];
+        if crate::ui::launching::is_paused(st, id) {
+            v[0].help = Some("The game continues where it stopped.".into());
+        } else if crate::ui::launching::pause_offered(st, id) {
+            v.push(Item::action("Pause game", Act::PauseGame(id)).with_help(format!(
+                "Freezes the game until you resume it. {} {}",
+                settings::PAUSE_GAME_PLAY_TIME,
+                settings::PAUSE_GAME_WARNING
+            )));
+        }
+        // Another game left paused (it never shows here otherwise): resume it from here.
+        for other in crate::ui::launching::paused_others(st, id) {
+            v.push(
+                Item::action(format!("Resume {}", crate::ui::game_name(st, other)), Act::ResumeOther(other))
+                    .with_help("This game is paused. Resuming it lets it run again without switching to it: you stay on this game."),
+            );
+        }
         // Steam's windows stay under Lodestar while it gets the game ready: the player can still
         // see them (to skip its shader processing, or answer it).
         if starting && crate::ui::launching::offers_steam(st, id) {
@@ -335,12 +349,18 @@ impl ControllerUi {
     /// largest of its processes' windows, never its store client's (a Steam Lodestar started for
     /// the launch is among the game's processes; its store window used to win). When none is
     /// found, Lodestar stays and says so ([`Self::resume_missed`]) if it can tell what happened,
-    /// else it steps aside ([`after_no_window`]).
+    /// else it steps aside ([`after_no_window`]). A paused game continues first, before its
+    /// window is looked for (the continue waits for the launch monitor's answer, a moment at
+    /// most); a paused game's windows are there all along, so the pause is never taken for none.
     fn resume(&mut self, st: &mut AppState) {
+        if let Some(id) = crate::ui::launching::running(st).filter(|&id| crate::ui::launching::is_paused(st, id)) {
+            self.continue_game(st, id);
+        }
         self.back_to_game(st, true);
     }
 
-    /// [`Self::resume`]; `tell` false (a screenshot): no message when no window is found.
+    /// [`Self::resume`] without continuing a paused game; `tell` false (a screenshot): no message
+    /// when no window is found. A screenshot of a paused game shows it as it stopped.
     fn back_to_game(&mut self, st: &mut AppState, tell: bool) {
         self.sys.menus.retain(|m| on_top(&m.kind));
         self.sys.library = false;
@@ -398,6 +418,26 @@ impl ControllerUi {
                 }
             });
         });
+    }
+
+    /// Pause game: the game's processes stop (the menu stays, Resume selected).
+    fn pause_game(&mut self, st: &mut AppState, id: GameId) {
+        match crate::ui::launching::set_paused(st, id, true) {
+            Ok(()) => {
+                self.refresh_ingame(st);
+                if let Some(m) = self.sys.menus.iter_mut().find(|m| m.kind == MenuKind::InGame) {
+                    m.select_act(&Act::Resume);
+                }
+            }
+            Err(e) => st.notify_error(format!("Couldn't pause the game. {e}")),
+        }
+    }
+
+    /// A paused game continues.
+    fn continue_game(&mut self, st: &mut AppState, id: GameId) {
+        if let Err(e) = crate::ui::launching::set_paused(st, id, false) {
+            st.notify_error(format!("Couldn't resume the game. {e}"));
+        }
     }
 
     /// Resume found no window of the game's own: the in-game menu again, with what the player can
@@ -551,6 +591,11 @@ impl ControllerUi {
             Act::RecordedComboUse(combo) => self.use_menu_combo(st, combo),
             Act::RecordComboAgain => self.record_combo_again(st, now),
             Act::Resume => self.resume(st),
+            Act::PauseGame(id) => self.pause_game(st, id),
+            Act::ResumeOther(id) => {
+                self.continue_game(st, id);
+                self.refresh_ingame(st);
+            }
             Act::Screenshot => self.screenshot(st),
             Act::Volume => {
                 let op = match dir {
@@ -800,6 +845,24 @@ impl ControllerUi {
         self.draw_card_chip(painter, st, r.left() - look.h(0.012), r.top(), look);
         let secs_left = 60 - now_unix().rem_euclid(60);
         st.ctx().request_repaint_after(std::time::Duration::from_secs(secs_left.max(1) as u64));
+    }
+}
+
+/// The in-game menu's line under the game's name, `secs` played.
+fn session_words(secs: u64, paused: bool) -> String {
+    let (h, m) = (secs / 3600, (secs % 3600) / 60);
+    let time = if h > 0 {
+        format!("{h} h {m:02} min")
+    } else if m > 0 {
+        format!("{m} min")
+    } else {
+        String::new()
+    };
+    match (paused, time.is_empty()) {
+        (true, true) => "Paused".into(),
+        (true, false) => format!("Paused · played {time}"),
+        (false, true) => "Playing · just started".into(),
+        (false, false) => format!("Playing for {time}"),
     }
 }
 
@@ -1383,5 +1446,236 @@ mod tests {
         ui.sys_nav(&mut st, Nav::Accept, 3.1);
         assert!(st.config.controller.menu_button_asked);
         crate::ui::launching::stop(&mut st, id);
+    }
+
+    fn labels(ui: &ControllerUi) -> Vec<String> {
+        let m = ui.sys.menus.iter().find(|m| m.kind == MenuKind::InGame).unwrap();
+        m.items.iter().map(|i| i.label.clone()).collect()
+    }
+
+    /// Pause game shows only once turned on, only for a game seen running, warns, and closing
+    /// the menu by Back continues the game.
+    #[test]
+    fn pause_game_is_offered_once_turned_on_and_back_continues_the_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        st.config.controller.menu_button_asked = true;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ui = ControllerUi::new();
+        // Still starting: never offered.
+        st.config.controller.pause_game = true;
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting"));
+        ui.on_guide(&mut st, false, 0.0);
+        assert!(!labels(&ui).contains(&"Pause game".to_string()));
+        ui.sys_nav(&mut st, Nav::Back, 0.5);
+        // Running, switched off (as for everyone until they turn it on): not offered.
+        st.config.controller.pause_game = false;
+        assert!(crate::ui::launching::debug_fake(&st, id, "playing"));
+        ui.on_guide(&mut st, false, 1.0);
+        assert_eq!(labels(&ui), ["Resume game", "Library", "Quit game"]);
+        ui.sys_nav(&mut st, Nav::Back, 1.5);
+        // Turned on: offered after Resume, with its warning.
+        st.config.controller.pause_game = true;
+        ui.on_guide(&mut st, false, 2.0);
+        assert_eq!(labels(&ui), ["Resume game", "Pause game", "Library", "Quit game"]);
+        let help = ui.sys.menus[0].items[1].help.clone().unwrap();
+        for words in ["Online games", "anti-cheat", "sound"] {
+            assert!(help.contains(words), "{help}");
+        }
+        // Paused: the menu stays, Resume selected, the line says so.
+        ui.sys_nav(&mut st, Nav::Down, 2.1);
+        ui.sys_nav(&mut st, Nav::Accept, 2.2);
+        assert!(crate::ui::launching::is_paused(&st, id));
+        assert_eq!(labels(&ui), ["Resume game", "Library", "Quit game"]);
+        assert_eq!(ui.sys.menus[0].selected_act(), Some(&Act::Resume));
+        assert!(ui.sys.menus[0].subtitle.as_deref().unwrap().starts_with("Paused"));
+        // Browsing the library keeps it paused; back to the menu.
+        ui.sys_nav(&mut st, Nav::Down, 2.3);
+        ui.sys_nav(&mut st, Nav::Accept, 2.4);
+        assert!(ui.sys.library && crate::ui::launching::is_paused(&st, id));
+        ui.on_guide(&mut st, false, 2.5);
+        assert!(ui.sys.menus.iter().any(|m| m.kind == MenuKind::InGame));
+        // Back closes the menu: back to the game, which continues.
+        ui.sys_nav(&mut st, Nav::Back, 3.0);
+        assert!(ui.sys.menus.is_empty());
+        assert!(!crate::ui::launching::is_paused(&st, id));
+        crate::ui::launching::stop(&mut st, id);
+    }
+
+    /// Focus going to the game (alt-tab) closes the menu but leaves the game paused: the
+    /// menu button brings the menu back with Resume.
+    #[test]
+    fn a_paused_game_left_by_alt_tab_can_be_resumed_from_the_menu_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Desktop;
+        st.config.controller.menu_button_asked = true;
+        st.config.controller.pause_game = true;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ui = ControllerUi::new();
+        assert!(crate::ui::launching::debug_fake(&st, id, "playing"));
+        ui.on_guide(&mut st, false, 0.0);
+        ui.sys_act(&mut st, Act::PauseGame(id), 0, 0.1);
+        assert!(crate::ui::launching::is_paused(&st, id));
+        ui.focus_left_for_game();
+        assert!(ui.sys.menus.is_empty());
+        assert!(crate::ui::launching::is_paused(&st, id), "alt-tab isn't a resume");
+        ui.on_guide(&mut st, false, 1.0);
+        assert_eq!(ui.sys.menus[0].selected_act(), Some(&Act::Resume));
+        ui.sys_nav(&mut st, Nav::Accept, 1.1);
+        assert!(!crate::ui::launching::is_paused(&st, id));
+        crate::ui::launching::stop(&mut st, id);
+    }
+
+    /// Another game left paused while a newer one runs ("Allow several", or a game picked up):
+    /// the menu acts on the newer one, and offers to resume the paused one.
+    #[test]
+    fn a_game_left_paused_behind_another_keeps_its_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        for name in ["Paused One", "Newer One"] {
+            st.add_manual_game(
+                name,
+                LaunchSpec::Command { program: "/bin/true".into(), args: vec![], cwd: None, env: vec![] },
+                Art::default(),
+            );
+        }
+        let (a, b) = (st.library.games[0].id, st.library.games[1].id);
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        st.config.controller.menu_button_asked = true;
+        st.config.controller.pause_game = true;
+        st.launcher.pretend_paused(a);
+        st.launcher.pretend_running(b);
+        let mut ui = ControllerUi::new();
+        ui.open_ingame(&mut st, b, 0.0);
+        let name_a = crate::ui::game_name(&st, a);
+        let items = &ui.sys.menus[0].items;
+        let row = items.iter().find(|i| i.act == Some(Act::ResumeOther(a))).expect("a Resume for the paused game");
+        assert_eq!(row.label, format!("Resume {name_a}"));
+        assert!(!items.iter().any(|i| i.act == Some(Act::ResumeOther(b))));
+        assert_eq!(crate::ui::launching::paused_others(&st, b), vec![a]);
+        assert!(crate::ui::launching::paused_others(&st, a).is_empty(), "b isn't paused");
+        // Pressing it resumes that game and the row goes (no launch monitor in a test: nothing is
+        // signalled, the monitor's "not running" answer only shows as a notice).
+        st.no_launch = false;
+        ui.sys_act(&mut st, Act::ResumeOther(a), 0, 1.0);
+        assert!(!st.launcher.is_paused(a));
+        assert!(!ui.sys.menus[0].items.iter().any(|i| i.act == Some(Act::ResumeOther(a))));
+        assert!(crate::ui::launching::running(&st).is_some_and(|r| r == b), "the menu stays on the newer game");
+    }
+
+    /// Resume continues a paused game before it looks for the game's window (a paused game's
+    /// window is there all along, so the pause never reads as "can't find its window"); a
+    /// screenshot from the menu shows the game as it stopped and leaves it paused.
+    #[test]
+    fn resume_continues_a_paused_game_first_and_a_screenshot_keeps_it_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        st.config.controller.menu_button_asked = true;
+        st.config.controller.pause_game = true;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ui = ControllerUi::new();
+        assert!(crate::ui::launching::debug_fake(&st, id, "paused"));
+        ui.on_guide(&mut st, false, 0.0);
+        ui.back_to_game(&mut st, false);
+        assert!(crate::ui::launching::is_paused(&st, id), "a screenshot isn't a resume");
+        ui.on_guide(&mut st, false, 1.0);
+        ui.sys_act(&mut st, Act::Resume, 0, 1.1);
+        assert!(!crate::ui::launching::is_paused(&st, id), "continued");
+        assert!(ui.sys.menus.is_empty());
+        ui.sys_tick(&mut st, 1.2);
+        assert!(ui.sys.resume_missed.lock().is_none() && ui.sys.menus.is_empty(), "no message about its window");
+        crate::ui::launching::stop(&mut st, id);
+    }
+
+    /// While Steam gets a game ready (its setup step, shaders, an update) only Steam is at work:
+    /// Pause game isn't offered and can't happen; it is once the game itself runs.
+    #[test]
+    fn pause_game_waits_until_steam_has_started_the_game() {
+        use crate::launch::{LaunchEvent, SteamStep};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.mode = Mode::Controller;
+        st.config.controller.menu_button_asked = true;
+        st.config.controller.pause_game = true;
+        // The screenshot fakes: the menu while Steam processes shaders, then while the game runs.
+        {
+            let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            st.no_launch = true;
+            let mut ui = ControllerUi::new();
+            assert!(crate::ui::launching::debug_fake(&st, id, "starting-shaders"));
+            ui.on_guide(&mut st, false, 0.0);
+            assert_eq!(labels(&ui)[..2], ["Back to the launch", "Show Steam's window"]);
+            assert!(!labels(&ui).contains(&"Pause game".to_string()));
+            ui.sys_nav(&mut st, Nav::Back, 0.5);
+            assert!(crate::ui::launching::debug_fake(&st, id, "running"));
+            ui.on_guide(&mut st, false, 1.0);
+            assert_eq!(labels(&ui)[..2], ["Resume game", "Pause game"]);
+            assert!(!labels(&ui).contains(&"Show Steam's window".to_string()));
+            crate::ui::launching::stop(&mut st, id);
+            st.no_launch = false;
+        }
+        // The launcher: Steam preparing the game is still "starting".
+        st.launcher.pretend_running(id);
+        st.launcher.pretend_kind(id, crate::launch::ResolvedKind::Steam { appid: 570 });
+        st.launcher.pretend_event(LaunchEvent::Preparing { id, step: Some(SteamStep::Shaders(Some(40))) });
+        st.launcher.poll();
+        assert!(crate::ui::launching::starting(&st, id));
+        assert!(!crate::ui::launching::pause_offered(&st, id));
+        assert_eq!(st.launcher.pause_game(id), Err(crate::launch::pause::PauseError::Starting));
+        assert!(!st.launcher.is_paused(id));
+        st.launcher.pretend_event(LaunchEvent::Started { id });
+        st.launcher.poll();
+        assert!(!crate::ui::launching::starting(&st, id));
+        assert!(crate::ui::launching::pause_offered(&st, id));
+        // Stopped by the player, closing: no longer offered, and refused.
+        st.launcher.pretend_stop_asked(id);
+        assert!(!crate::ui::launching::pause_offered(&st, id));
+        assert_eq!(st.launcher.pause_game(id), Err(crate::launch::pause::PauseError::Closing));
+    }
+
+    /// The quit and "another game is running" questions say a paused game is paused, and what
+    /// quitting does to it.
+    #[test]
+    fn the_questions_say_a_game_is_paused_not_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        for name in ["Paused One", "Next One"] {
+            st.add_manual_game(
+                name,
+                LaunchSpec::Command { program: "/bin/true".into(), args: vec![], cwd: None, env: vec![] },
+                Art::default(),
+            );
+        }
+        let (a, b) = (st.library.games[0].id, st.library.games[1].id);
+        let name_a = crate::ui::game_name(&st, a);
+        st.launcher.pretend_running(a);
+        st.running.close_prompt = true;
+        let body = crate::ui::launching::prompt(&st).unwrap().body;
+        assert!(body.starts_with(&format!("{name_a} is still running.")), "{body}");
+        st.launcher.pretend_stopped(a);
+        st.launcher.pretend_paused(a);
+        let body = crate::ui::launching::prompt(&st).unwrap().body;
+        assert!(body.starts_with(&format!("{name_a} is paused.")), "{body}");
+        assert!(body.contains("the game continues where it stopped"), "{body}");
+        st.running.close_prompt = false;
+        st.switch_prompt = Some((a, b));
+        let body = crate::ui::launching::prompt(&st).unwrap().body;
+        assert!(body.starts_with(&format!("{name_a} is paused. Close it and start ")), "{body}");
+    }
+
+    #[test]
+    fn the_session_line_says_paused_and_counts_only_play() {
+        assert_eq!(session_words(20, false), "Playing · just started");
+        assert_eq!(session_words(20, true), "Paused");
+        assert_eq!(session_words(3900, false), "Playing for 1 h 05 min");
+        assert_eq!(session_words(3900, true), "Paused · played 1 h 05 min");
+        assert_eq!(session_words(600, true), "Paused · played 10 min");
     }
 }
