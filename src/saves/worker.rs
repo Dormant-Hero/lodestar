@@ -186,6 +186,10 @@ pub struct View {
     pub shipped: bool,
     /// Whether the saves found differ from its newest backup's (None: no backup, or no saves).
     pub changed: Option<bool>,
+    /// An emulated game: why Lodestar can't tell where its emulator saves.
+    pub unplaced: Option<super::emu::Unplaced>,
+    /// … and how many files were left out: too large, or not saves.
+    pub refused: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -499,6 +503,8 @@ fn do_job(
             allowed.extend(folders.iter().cloned());
             allowed.extend(env.steam_libraries.iter().cloned());
             allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
+            // Its emulator's save folders, wherever they are (each file is checked).
+            allowed.extend(places.emu.iter().flat_map(|e| e.dirs().cloned()));
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
             let folders_exact = folders.clone();
             dirs.extend(folders);
@@ -594,7 +600,7 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
 /// leaves out unless the source is chosen (never a game with a folder of the player's).
 fn cloud_counts(games: &[GameInfo], env: &Env, m: Option<&Manifest>) -> Vec<(CloudSource, usize)> {
     let mut counts = std::collections::BTreeMap::<CloudSource, usize>::new();
-    for g in games.iter().filter(|g| g.own.is_empty()) {
+    for g in games.iter().filter(|g| g.own.is_empty() && g.emu.is_none()) {
         let l = find::locate(g, env, m);
         if l.found.file_count() > 0
             && !l.shipped
@@ -655,7 +661,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let size = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut folders = vec![];
     for (root, files) in &l.found.roots {
-        if find::shared_folder(env, root) || find::own_file_dirs(g).contains(root) {
+        if g.emu.is_some() || find::shared_folder(env, root) || find::own_file_dirs(g).contains(root) {
             // A folder others share (`~/.config`): only the game's files there, each its own line,
             // so leaving one out leaves out that file, not the folder.
             folders.extend(files.iter().map(|f| Folder { path: root.join(f), files: 1, bytes: size(&root.join(f)) }));
@@ -691,6 +697,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,
+        unplaced: l.emu.and_then(|s| s.unplaced),
+        refused: l.found.refused,
     }
 }
 
@@ -766,7 +774,15 @@ fn back_up_into(
         said.push_str(&format!(" ({} folder(s), {} file(s)", l.found.roots.len(), l.found.file_count()));
         said.push_str(if l.guessed { ", in its own prefix)" } else { ")" });
     }
-    log::info!("{said}");
+    if l.found.refused > 0 {
+        said.push_str(&format!(" ({} file(s) left out: too large, or not saves)", l.found.refused));
+    }
+    // (Thousands of ROMs may never have been played.)
+    if g.emu.is_some() && kind != Kind::Manual && l.found.file_count() == 0 {
+        log::debug!("{said}");
+    } else {
+        log::info!("{said}");
+    }
     // Over the limit, the folders were read only in part: such a backup could hold none of the
     // saves. Not made; the backups there are kept.
     if l.found.too_many && find::left_out(&l, g, backed).is_none() {
@@ -845,7 +861,12 @@ fn back_up_into(
         return Outcome::Same;
     }
     let path = store::new_path(&dir, created);
-    match archive::write_listed(&path, &plan, l.entry.as_ref().map_or("", |e| e.0.as_str())) {
+    let about = archive::About {
+        list: l.entry.as_ref().map(|e| e.0.clone()).unwrap_or_default(),
+        console: g.emu.as_ref().map_or("", super::emu::EmuGame::console).to_string(),
+        cores: l.emu.as_ref().map(super::emu::Saves::cores).unwrap_or_default(),
+    };
+    match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {
             if let Some(n) = newest
                 && archive::read_index(&n.path).is_ok_and(|old| old.same_saves(&idx))
@@ -954,6 +975,9 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
     }
     None
 }
+
+#[cfg(test)]
+mod emu_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1172,7 +1196,9 @@ mod tests {
         );
         // The library's game files not given: nothing is taken for a save.
         let unknown = info("emulator", Some(EmuGame { game, reg: None, roms: None }));
-        assert!(matches!(back_up(&unknown, &env, None, &folder, Kind::Manual, 200, true), Outcome::Failed(_)));
+        let before = store::list_all(&folder);
+        assert!(matches!(back_up(&unknown, &env, None, &folder, Kind::Manual, 200, true), Outcome::NoSaves { .. }));
+        assert_eq!(store::list_all(&folder), before);
     }
 
     /// What a game came with isn't a save: Rayman 2 (GOG, through Heroic, never played) ships an

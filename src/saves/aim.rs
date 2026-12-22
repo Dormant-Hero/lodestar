@@ -57,7 +57,36 @@ const SHELL: &[(&[&str], &[&str])] = &[
     (&["Saved Games"], &[]),
 ];
 
+/// An emulated game's save folders: as they were while they are still its, else where the core
+/// they were made with keeps them now.
+fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
+    let places = find::places(g, env, m);
+    let place = |(i, r): (usize, &RootRec)| {
+        let files: Vec<PathBuf> =
+            index.files.iter().filter(|f| f.root == i).filter_map(|f| plain_rel(&f.rel)).collect();
+        let here = named(r, "<home>").map_or_else(|| PathBuf::from(&r.path), |(_, rel)| env.home.join(rel));
+        let saves = places.emu.as_ref().ok_or_else(|| Error::NotAllowed(here.clone()))?;
+        let to = saves.place(&here, &files, &index.cores).map_err(|why| {
+            Error::Unplaced(format!(
+                "Lodestar can't tell where {}'s saves from {} go now. {why} You can also put them back by hand: the \
+                 backup is a zip file.",
+                g.game.name,
+                here.display()
+            ))
+        })?;
+        let portable = find::portable(&to, None, None, &env.home);
+        let path = to.to_str().ok_or_else(|| Error::NotAllowed(to.clone()))?.to_string();
+        Ok(RootRec { path, portable })
+    };
+    let roots = index.roots.iter().enumerate().map(place).collect::<Result<Vec<_>, Error>>();
+    let roots = roots.and_then(|roots| apart(index, roots));
+    Aim { roots, places }
+}
+
 pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
+    if g.emu.is_some() {
+        return aim_emulated(g, env, m, index);
+    }
     let g = &*find::resolved(g, env);
     let located = find::locate(g, env, m);
     let now = Now {

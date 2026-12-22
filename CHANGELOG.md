@@ -1,5 +1,15 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Save backups
+- **Saves of games you play in RetroArch are backed up too.** Lodestar follows your RetroArch settings to each game's
+  own save files and backs them up on the schedule you chose, like any other game's. Restoring puts back only that
+  game's saves, and asks you to close RetroArch first. ROMs, BIOS files, keys and save states are never part of a
+  backup.
+- Where Lodestar can't find an emulated game's saves yet (other emulators, and the few RetroArch cores that keep all
+  games in one memory card), its Saves section says why, and you can add the folder yourself.
+
 ## 0.18.23 — 22 December 2026
 
 ### A new icon

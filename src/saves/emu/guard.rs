@@ -7,10 +7,10 @@ use crate::emulation::{bios, detect::Emulator, registry::Registry, roms as rom_l
 use crate::model::Game;
 use crate::saves::archive::{FileRec, RootRec};
 use crate::saves::restore::Error;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// No save file is larger: the biggest cartridge saves (Nintendo DS) are 8 MB.
 pub const LARGEST: u64 = 16 * 1024 * 1024;
@@ -53,6 +53,19 @@ const PRIVATE_ENDINGS: &[&str] = &["keys", "rap", "rif", "edat", "cfg", "ini", "
 
 fn is_private(name: &str) -> bool {
     PRIVATE.contains(&name) || name.rsplit_once('.').is_some_and(|(_, e)| PRIVATE_ENDINGS.contains(&e))
+}
+
+/// The endings of the files emulators start, but those saves have too: a copy of a ROM that isn't
+/// in the library is still no save.
+fn is_a_games(name: &str) -> bool {
+    static ENDINGS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    let endings = ENDINGS.get_or_init(|| {
+        let last = |e: &'static str| e.rsplit('.').next().unwrap_or(e);
+        let saves: HashSet<&str> = super::cores::endings().map(last).chain(["ips", "ups", "dat"]).collect();
+        let started = crate::emulation::defs::all().iter().flat_map(|d| d.profiles).flat_map(|p| p.extensions);
+        started.copied().filter(|e| !saves.contains(e)).collect()
+    });
+    name.rsplit_once('.').is_some_and(|(_, e)| endings.contains(e))
 }
 
 fn lower_name(p: &Path) -> Option<String> {
@@ -147,7 +160,7 @@ impl Guard {
         if self.closed.iter().any(inside) || self.bios.iter().any(right_in) {
             return Some(Refused::SystemFolder);
         }
-        if roms.hold(file) {
+        if is_a_games(&name) || roms.hold(file) {
             return Some(Refused::GameFile);
         }
         let Ok(m) = std::fs::symlink_metadata(file) else { return None };

@@ -1,0 +1,155 @@
+//! Emulated games' saves backed up and restored by whole jobs, in a made-up home with RetroArch.
+
+use super::*;
+use crate::saves::emu::tests::{Home, home, write};
+use std::fs;
+
+fn quest() -> Home {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba", "vbam"]);
+    // (Which core is preferred isn't this file's concern.)
+    h.game.edits.emulator = Some("retroarch".into());
+    h.game.edits.emulator_profile = Some("mgba".into());
+    h.game.source_id = "quest".into();
+    h.save("mGBA/Quest.srm");
+    h.save("mGBA/Other.srm");
+    h
+}
+
+fn job(h: &Home, job: Job) -> Vec<Done> {
+    let ctx = Ctx {
+        folder: h.home.join("backups"),
+        limits: Default::default(),
+        paths: crate::config::Paths {
+            home: h.home.clone(),
+            config_dir: h.home.join("lodestar/config"),
+            data_dir: h.home.join("lodestar/data"),
+            cache_dir: h.home.join("lodestar/cache"),
+        },
+        scan: Default::default(),
+        online: false,
+        cloud_backed: vec![],
+    };
+    let got = std::cell::RefCell::new(vec![]);
+    do_job(&ctx, job, &mut None, &Default::default(), &|d| got.borrow_mut().push(d), &|| false);
+    got.into_inner()
+}
+
+fn back_up_now(h: &Home, kind: Kind) -> Outcome {
+    let got = job(h, Job::Backup { games: vec![h.info()], kind, by_hand: true });
+    got.into_iter()
+        .find_map(|d| if let Done::BackedUp { mut results, .. } = d { results.pop().map(|r| r.2) } else { None })
+        .expect("a result")
+}
+
+fn newest(h: &Home) -> store::Backup {
+    store::list_game(&h.home.join("backups"), &h.info().game).remove(0)
+}
+
+fn restore_now(h: &Home, backup: PathBuf) -> Result<restore::Restored, String> {
+    let got = job(h, Job::Restore { game: h.info(), backup });
+    got.into_iter()
+        .find_map(|d| if let Done::Restored { result, .. } = d { Some(result) } else { None })
+        .expect("a result")
+}
+
+fn view(h: &Home) -> View {
+    let got = job(h, Job::Look { game: h.info() });
+    got.into_iter().find_map(|d| if let Done::Looked { view, .. } = d { Some(view) } else { None }).expect("a view")
+}
+
+fn read(p: &Path) -> String {
+    fs::read_to_string(p).unwrap()
+}
+
+#[test]
+fn a_save_comes_back_and_nothing_beside_it_is_touched() {
+    let h = quest();
+    let dir = h.ra.join("saves/mGBA");
+    assert_eq!(view(&h).changed, None);
+    assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)));
+    let b = newest(&h);
+    assert_eq!((b.files, b.console.as_str()), (1, "nintendo_gameboyadvance"));
+    assert_eq!(archive::read_index(&b.path).unwrap().cores, ["mGBA"]);
+    let v = view(&h);
+    assert_eq!((v.changed, v.unplaced.clone(), v.known), (Some(false), None, true));
+    assert_eq!(v.folders.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [dir.join("Quest.srm")]);
+    assert_eq!(back_up_now(&h, Kind::Timed), Outcome::Same);
+    // Lost, and the emulator's folder with it (another computer).
+    fs::write(dir.join("Other.srm"), b"played on").unwrap();
+    fs::write(dir.join("Quest.srm"), b"worse").unwrap();
+    assert_eq!(view(&h).changed, Some(true));
+    restore_now(&h, b.path.clone()).unwrap();
+    assert_eq!((read(&dir.join("Quest.srm")), read(&dir.join("Other.srm"))), ("save".into(), "played on".into()));
+    fs::remove_dir_all(&dir).unwrap();
+    restore_now(&h, b.path).unwrap();
+    assert_eq!(read(&dir.join("Quest.srm")), "save");
+    assert!(!dir.join("Other.srm").exists());
+    assert_eq!(read(&h.home.join("roms/gba/Quest.gba")), "rom");
+}
+
+#[test]
+fn a_restore_goes_where_the_emulator_saves_now() {
+    let mut h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::create_dir_all(h.home.join("Elsewhere")).unwrap();
+    write(&h.ra.join("retroarch.cfg"), b"savefile_directory = \"~/Elsewhere\"\n");
+    fs::write(h.ra.join("saves/mGBA/Quest.srm"), b"old place").unwrap();
+    let r = restore_now(&h, b.clone()).unwrap();
+    assert_eq!(r.moved.len(), 1);
+    assert_eq!(read(&h.home.join("Elsewhere/mGBA/Quest.srm")), "save");
+    assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "old place");
+    // Another core has a file of that name too, but may not read this one.
+    h.game.edits.emulator_profile = Some("vbam".into());
+    let theirs = write(&h.home.join("Elsewhere/VBA-M/Quest.srm"), b"theirs");
+    let why = restore_now(&h, b.clone()).unwrap_err();
+    assert!(why.contains("mGBA core") && why.contains("VBA-M"), "{why}");
+    assert_eq!(read(&theirs), "theirs");
+    h.game.edits.emulator_profile = Some("mgba".into());
+    // Another game file: its saves have another name, so nothing is put anywhere.
+    h.game.emu.as_mut().unwrap().rom = write(&h.home.join("roms/gba/Quest (Rev 1).gba"), b"rom");
+    let why = restore_now(&h, b).unwrap_err();
+    assert!(why.contains("can't tell where Quest's saves"), "{why}");
+}
+
+/// A zip changed by hand, or made when the folders were others: never over a ROM, a BIOS file, a
+/// key or another game's save.
+#[test]
+fn a_backup_never_writes_over_what_isnt_the_games_save() {
+    let mut h = quest();
+    let roms = h.home.join("roms/gba");
+    write(&roms.join("prod.keys"), b"key");
+    write(&roms.join("scph5501.bin"), b"bios");
+    h.own = vec![roms.clone()];
+    for (root, file) in [
+        (&roms, "Quest.gba"),
+        (&roms, "prod.keys"),
+        (&roms, "scph5501.bin"),
+        (&h.ra.join("saves/mGBA"), "Other.srm"),
+        (&h.ra, "retroarch.cfg"),
+    ] {
+        let at = write(&root.join(file), b"from the backup");
+        let info = h.info();
+        let plan = archive::Plan {
+            game: info.game.clone(),
+            kind: Kind::Manual,
+            created: 1_000,
+            roots: vec![archive::RootIn { path: root.clone(), portable: String::new(), files: vec![file.into()] }],
+            skipped: vec![],
+        };
+        let path = store::new_path(&store::game_dir(&h.home.join("backups"), &info.game), 1_000);
+        archive::write(&path, &plan).unwrap();
+        fs::write(&at, b"as it was").unwrap();
+        assert!(restore_now(&h, path).is_err(), "{file}");
+        assert_eq!(read(&at), "as it was", "{file}");
+    }
+}
+
+#[test]
+fn a_game_whose_place_isnt_known_says_why() {
+    let h = home("atari_2600", "2600/Quest.a26", &["stella"]);
+    let why = crate::saves::emu::Unplaced::Core("Stella".into());
+    let Outcome::NoSaves { known: false, why: said } = back_up_now(&h, Kind::Manual) else { panic!("saves") };
+    assert_eq!(said, crate::saves::report::Why::Unplaced(why.clone()));
+    assert_eq!(view(&h).unplaced, Some(why));
+}

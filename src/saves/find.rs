@@ -544,10 +544,35 @@ pub struct Located {
     /// (a `dummy.txt` in its save folder), with or without files the list calls settings (its
     /// default `.ini`). Never with a folder of the player's.
     pub shipped: bool,
+    /// An emulated game: where its emulator may keep its saves, or why that can't be told.
+    pub emu: Option<super::emu::Saves>,
+}
+
+/// An emulated game's saves: where its emulator keeps them, never what the save-location list
+/// says (its games are for PC), and in the player's own folders only the files named like it.
+fn locate_emulated(g: &GameInfo, e: &super::emu::EmuGame, env: &Env) -> Located {
+    let saves = e.saves(&g.own);
+    let mut out = Located { known: saves.unplaced.is_none(), ..Default::default() };
+    out.found.skip = g.off.iter().chain(&env.never).cloned().collect();
+    e.find(&saves, &g.off, &mut out.found);
+    // Never the backup folder or Lodestar's own.
+    for (root, files) in out.found.roots.iter_mut() {
+        files.retain(|f| !env.never.iter().any(|n| root.join(f).starts_with(n)));
+    }
+    out.found.roots.retain(|root, files| !files.is_empty() && root.parent().is_some());
+    // One file found through two folders counts once.
+    out.found.merge_nested(|_| true);
+    let there = |p: &Path| out.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
+    out.own_missing = g.own.iter().filter(|p| !there(&super::emu::real(p))).cloned().collect();
+    out.emu = Some(saves);
+    out
 }
 
 /// Find the game's saves.
 pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
+    if let Some(e) = &g.emu {
+        return locate_emulated(g, e, env);
+    }
     let g = &*resolved(g, env);
     let mut out = Located { prefix: prefix_of(g, env), ..Default::default() };
     // What the player left out and Lodestar's own folders are never walked: a big folder left out
@@ -1356,6 +1381,9 @@ pub struct Places {
     /// the player's own files), and its files there: the ones found now and the player's own.
     pub shared: Vec<PathBuf>,
     pub files: Vec<PathBuf>,
+    /// An emulated game: its emulator's folders hold other games' saves too, so every folder is
+    /// its only file by file.
+    pub emu: Option<super::emu::Saves>,
     /// This computer's shared folders (see [`shared_folder`]).
     pub env: Env,
 }
@@ -1371,12 +1399,15 @@ impl Places {
     /// A save folder that is the game's only file by file: each file a restore puts there must be
     /// one of [`Places::holds_file`].
     pub fn shared_root(&self, root: &Path) -> bool {
-        shared_folder(&self.env, root) || self.shared.iter().any(|s| s == root)
+        self.emu.is_some() || shared_folder(&self.env, root) || self.shared.iter().any(|s| s == root)
     }
 
     /// `file` is one of the game's: found there now, the player's own, one the list names, or in
     /// a folder of the game's own (its prefix, a list's folder) that others don't share.
     pub fn holds_file(&self, file: &Path) -> bool {
+        if let Some(e) = &self.emu {
+            return e.holds(file);
+        }
         if self.files.iter().any(|f| f == file) || self.patterns.iter().any(|p| p.holds(file)) {
             return true;
         }
@@ -1420,6 +1451,9 @@ const SHARED_DRIVE_FOLDERS: &[&str] =
 
 /// Where `g` may keep its saves.
 pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
+    if let Some(e) = &g.emu {
+        return Places { emu: Some(e.saves(&g.own)), env: env.clone(), ..Default::default() };
+    }
     let g = &*resolved(g, env);
     let l = locate(g, env, manifest);
     let mut out = Places::default();

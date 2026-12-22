@@ -88,6 +88,11 @@ fn a_games_own_files_are_refused_whatever_they_are_named() {
     write(&hard, b"save");
     assert_eq!(g.refuses(&hard), None);
     assert_eq!(g.refuses(&write(&roms.join("Quest.bkr"), b"save")), None);
+    // A ROM the library doesn't have, by its ending; `.sav` and `.srm` are saves' too.
+    for f in ["Copy.gba", "Copy.SFC", "Copy.zip", "Copy.chd"] {
+        assert_eq!(g.refuses(&t.path().join("saves").join(f)), Some(Refused::GameFile), "{f}");
+    }
+    assert_eq!(g.refuses(&t.path().join("saves/Copy.sav")), None);
 }
 
 #[test]

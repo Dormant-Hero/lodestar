@@ -1253,9 +1253,8 @@ pub fn build(
     {
         words.push("{rom}".into());
     }
-    // A cue sheet that lists its files by other names than theirs starts from a corrected copy.
     let corrected = |p: PathBuf| {
-        if ext_of(&p) != "cue" || renamed_tracks(&p).is_empty() || !super::discs::corrects_sheets(reg, emu, profile) {
+        if !needs_corrected_sheet(reg, emu, profile, &p) {
             return p;
         }
         super::discs::corrected_sheet(e, &p).unwrap_or_else(|err| {
@@ -1420,6 +1419,44 @@ pub fn build(
         }
     };
     Ok(LaunchSpec::Command { program, args, cwd, env })
+}
+
+/// A cue sheet that lists its files by other names than theirs starts from a corrected copy.
+fn needs_corrected_sheet(reg: &Registry, emu: &Emulator, profile: &Profile, p: &Path) -> bool {
+    ext_of(p) == "cue" && !renamed_tracks(p).is_empty() && super::discs::corrects_sheets(reg, emu, profile)
+}
+
+/// The files [`build`] starts `e` with (one; each disc's when Play asks for the disc), nothing
+/// written: an emulator may name its saves after them.
+pub fn started_files(reg: &Registry, emu: &Emulator, profile: &Profile, e: &EmuRef) -> Vec<PathBuf> {
+    use super::discs::{self, Plan};
+    let corrected = |p: PathBuf| {
+        if needs_corrected_sheet(reg, emu, profile, &p) { discs::corrected_path(e, &p) } else { p }
+    };
+    match discs::plan(reg, emu, profile, e) {
+        Plan::One => vec![corrected(launch_file(profile, e))],
+        Plan::Playlist(files) => vec![discs::playlist_path(e, &files)],
+        Plan::Ask(discs) => discs.into_iter().map(|(_, p)| corrected(p)).collect(),
+    }
+}
+
+/// Every argument typed for a game's command: the profile's, and the extra ones of the emulator,
+/// the console, the game and the action. None: one of them can't be read.
+pub fn typed_words(
+    reg: &Registry,
+    emu: &Emulator,
+    profile: &Profile,
+    platform: &str,
+    o: &BuildOpts,
+) -> Option<Vec<String>> {
+    let (_, levels) = switch_levels(reg, emu, profile, platform, o).ok()?;
+    let template = match o.action.filter(|a| a.replace_args) {
+        Some(a) => a.args.as_str(),
+        None => super::options::template(emu, profile),
+    };
+    let mut words = crate::launch::split_command(template).ok()?;
+    words.extend(levels.into_iter().flat_map(|(_, w)| w));
+    Some(words)
 }
 
 /// Arguments typed for shadPS4's launcher itself (`-d -g {rom}`, the way round before Lodestar
