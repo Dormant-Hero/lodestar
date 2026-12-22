@@ -169,7 +169,7 @@ pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
 /// Whether the menu doesn't show `now`, the icon in use, by a few of its files: quick enough for
 /// every start. The scalable one is what [`apply`] changes last, so it tells of an icon Lodestar no
 /// longer offers ([`super::RETIRED`]), of the default that install.sh put over the chosen one and of
-/// a change that was cut off; two small ones tell of `now` as it was drawn before. ([`check`] says
+/// a change that was cut off; the small ones tell of `now` as it was drawn before. ([`check`] says
 /// whether the files are Lodestar's.)
 pub fn outdated(hicolor: &Path, now: &Art) -> bool {
     let svg = custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg")));
@@ -179,7 +179,7 @@ pub fn outdated(hicolor: &Path, now: &Art) -> bool {
         let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok();
         shows(&bytes, img.map(|i| i.into_rgba8()).as_ref(), Some(n), now)
     };
-    b.svg() != svg.as_slice() || !(same(16) && same(32))
+    b.svg() != svg.as_slice() || ![16, 24, 32].into_iter().all(same)
 }
 
 /// Write `art` over Lodestar's own icons in `hicolor` (only after [`check`] found them ours):

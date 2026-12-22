@@ -35,6 +35,9 @@ fn small_sizes_use_their_own_art() {
     assert_eq!(b.svg_for(32), include_bytes!("../../assets/app-icons/star-chart-32.svg"));
     assert_eq!(b.svg_for(48), b.svg());
     assert_ne!(Art::Builtin(b).render(16), render_svg(b.svg(), 16), "the 16 px art differs from the full art");
+    for n in [16, 22, 24, 32] {
+        assert!(default_builtin().small.iter().any(|(s, _)| *s == n), "the default icon is drawn for {n} px");
+    }
     let classic = &RETIRED[0];
     assert_eq!(classic.svg_for(16), classic.svg(), "no art of its own for small sizes");
 }

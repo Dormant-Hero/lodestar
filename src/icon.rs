@@ -41,6 +41,8 @@ pub const BUILTINS: &[Builtin] = &[
         full: include_bytes!("../assets/app-icons/aurora.svg"),
         small: &[
             (16, include_bytes!("../assets/app-icons/aurora-16.svg")),
+            (22, include_bytes!("../assets/app-icons/aurora-22.svg")),
+            (24, include_bytes!("../assets/app-icons/aurora-24.svg")),
             (32, include_bytes!("../assets/app-icons/aurora-32.svg")),
         ],
     },
