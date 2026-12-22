@@ -13,6 +13,32 @@ use egui::{Color32, Key, Modifiers, Response, Role, Sense, Ui, WidgetInfo, pos2,
 /// Size of a section's heading text.
 pub(super) const HEADING_SIZE: f32 = 19.5;
 
+fn title_font_id() -> egui::Id {
+    egui::Id::unique("ls_settings_title_font")
+}
+
+/// Settings uses the font of its title for its headings (the theme's bold font).
+pub(super) fn set_title_font(ctx: &egui::Context, family: egui::FontFamily) {
+    ctx.data_mut(|d| d.insert_temp(title_font_id(), family));
+}
+
+/// The font of the Settings title (the theme's bold font; the UI font before Settings opened).
+fn title_font(ctx: &egui::Context) -> egui::FontFamily {
+    ctx.data(|d| d.get_temp(title_font_id())).unwrap_or(egui::FontFamily::Proportional)
+}
+
+/// A heading that doesn't fold, in the sections' size and font: pages that aren't made of
+/// sections (Games, Libraries, Emulation, Achievements, Save backups) use it, so every page
+/// has the same headings.
+pub(in crate::ui::desktop) fn page_heading(ui: &mut Ui, text: &str, pal: &Pal) -> Response {
+    let first = ui.min_rect().height() < 4.0;
+    ui.add_space(if first { 0.0 } else { 14.0 });
+    let font = egui::FontId::new(HEADING_SIZE, title_font(ui.ctx()));
+    let r = ui.label(egui::RichText::new(text).font(font).color(pal.text));
+    ui.add_space(4.0);
+    r
+}
+
 /// One section of a Settings page.
 pub(super) struct Section<'a> {
     /// "<page>.<section>", the key its open state is saved under.
@@ -62,7 +88,7 @@ pub(super) fn section(
     }
     let saved = st.config.desktop.section_open(s.key, s.start_open);
     let open = saved || d.all_open || d.opened.contains(s.key);
-    let r = heading_row(ui, d, pal, &s, open);
+    let r = heading_row(ui, pal, &s, open);
     let mut ch = false;
     if r.clicked() {
         d.opened.remove(s.key);
@@ -86,14 +112,14 @@ pub(super) fn section(
 
 /// The heading of a section: a chevron, the title in the dialog's title font, and what a
 /// closed one holds.
-fn heading_row(ui: &mut Ui, d: &SettingsDlg, pal: &Pal, s: &Section, open: bool) -> Response {
+fn heading_row(ui: &mut Ui, pal: &Pal, s: &Section, open: bool) -> Response {
     let first = ui.min_rect().height() < 4.0;
     ui.add_space(match (first, open) {
         (true, _) => 0.0,
         (false, true) => 14.0,
         (false, false) => 6.0,
     });
-    let font = egui::FontId::new(HEADING_SIZE, d.title_font.clone());
+    let font = egui::FontId::new(HEADING_SIZE, title_font(ui.ctx()));
     let p = ui.painter();
     let title = p.layout_no_wrap(s.title.to_string(), font, pal.text);
     let summary = (!open && !s.summary.is_empty())

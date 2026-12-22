@@ -281,7 +281,7 @@ fn page(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, pal: &Pal) -> (bool, bo
 
     // ---- consoles with games but no emulator
     if !lists.needs.is_empty() {
-        group_title(ui, "NEEDS AN EMULATOR", pal);
+        super::settings::page_heading(ui, "Needs an emulator", pal);
         hint_text(ui, "These consoles have games, but no emulator was found for them.", pal);
         ui.add_space(4.0);
         card(ui, pal, |ui| {
@@ -295,7 +295,7 @@ fn page(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, pal: &Pal) -> (bool, bo
     }
     // ---- consoles several emulators can run
     if let Some(c) = cat.as_deref().filter(|_| !lists.choice.is_empty()) {
-        group_title_at(ui, p, "choice", "CONSOLES WITH A CHOICE", pal);
+        group_title_at(ui, p, "choice", "Consoles with a choice", pal);
         hint_text(ui, "Several of your emulators run these. A game can still have its own (Edit → Installation).", pal);
         ui.add_space(4.0);
         card(ui, pal, |ui| {
@@ -585,7 +585,7 @@ fn apply_program(st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, targ
 fn header(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, pal: &Pal) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new("Emulation").size(15.0).strong().color(pal.text));
+            super::settings::page_heading(ui, "Emulation", pal);
             let games: usize = p.facts.per_platform.values().sum();
             let line = match cat {
                 _ if st.scan.running => "Scanning your ROM folders…".to_string(),
@@ -1207,11 +1207,11 @@ pub(super) fn group_title(ui: &mut Ui, text: &str, pal: &Pal) {
     ui.label(RichText::new(text).size(11.0).strong().color(pal.dim).extra_letter_spacing(0.8));
 }
 
-/// [`group_title`] that the page scrolls to once when the screenshot hook asks (`at:<what>`).
+/// A heading of the Emulation page (Settings' big heading) that the page scrolls to once when
+/// the screenshot hook asks (`at:<what>`).
 pub(super) fn group_title_at(ui: &mut Ui, p: &mut EmuPage, what: &str, text: &str, pal: &Pal) {
     let here = p.scroll_to.as_deref() == Some(what);
-    ui.add_space(14.0);
-    let r = ui.label(RichText::new(text).size(11.0).strong().color(pal.dim).extra_letter_spacing(0.8));
+    let r = super::settings::page_heading(ui, text, pal);
     if here {
         // Every frame while the hook is on: the sections above fill in as results arrive.
         r.scroll_to_me(Some(egui::Align::TOP));

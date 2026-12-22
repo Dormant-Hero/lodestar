@@ -29,6 +29,7 @@ mod your_choices;
 pub(crate) use achievements::AchPage;
 pub(crate) use appearance::theme_choice_label;
 pub(crate) use general::saved_line;
+pub(super) use rows::page_heading;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) enum Tab {
@@ -144,8 +145,6 @@ pub(crate) struct SettingsDlg {
     pub(super) opened: std::collections::HashSet<String>,
     /// Every section open (the screenshot hook's `:all`, and tests).
     pub(super) all_open: bool,
-    /// The font of the dialog's title, which the sections' headings use too.
-    pub(super) title_font: egui::FontFamily,
 }
 
 impl SettingsDlg {
@@ -178,7 +177,6 @@ impl SettingsDlg {
             reveal: None,
             opened: Default::default(),
             all_open: false,
-            title_font: egui::FontFamily::Proportional,
         }
     }
 }
@@ -194,7 +192,7 @@ impl DesktopUi {
             d.scan_changed = true;
         }
         let fam = self.fonts.bold.clone();
-        d.title_font = fam.clone();
+        rows::set_title_font(ctx, fam.clone());
         let in_library: Vec<(Source, usize)> =
             self.counts.sources.iter().filter_map(|&(k, n)| Some((k.as_source()?, n))).collect();
         // Taller in a tall window (the Libraries list is long), never taller than it.
@@ -295,9 +293,7 @@ fn switch_row(ui: &mut Ui, title: &str, sub: &str, on: &mut bool, pal: &Pal) -> 
 }
 
 fn heading(ui: &mut Ui, text: &str, pal: &Pal) {
-    ui.add_space(4.0);
-    ui.label(RichText::new(text).size(15.0).strong().color(pal.text));
-    ui.add_space(2.0);
+    rows::page_heading(ui, text, pal);
 }
 
 pub(crate) fn expand_tilde(s: &str) -> PathBuf {
