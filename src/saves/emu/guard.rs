@@ -1,0 +1,196 @@
+//! The last check before an emulator's save goes into a backup, and before a restore writes one:
+//! never a game file, BIOS file, firmware, key or settings file, whatever found it. Only for
+//! emulated games: a PC game may have a real save called `keys.txt`.
+
+use super::EmuGame;
+use crate::emulation::{bios, detect::Emulator, registry::Registry, roms as rom_list, roots};
+use crate::model::Game;
+use crate::saves::archive::{FileRec, RootRec};
+use crate::saves::restore::Error;
+use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// No save file is larger: the biggest cartridge saves (Nintendo DS) are 8 MB.
+pub const LARGEST: u64 = 16 * 1024 * 1024;
+
+/// Why a file may not be in a backup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// A key, a licence, or a settings file (it may hold a login): by its name, never opened.
+    Private,
+    /// A file of a game in the library: a ROM, a disc, a track, an update.
+    GameFile,
+    /// In a folder that holds only BIOS files, firmware or keys.
+    SystemFolder,
+    /// A BIOS file, by its name or what is in it.
+    Bios,
+    TooLarge,
+    /// A link, a folder, a device.
+    NotPlain,
+    /// The library's game files aren't known, so nothing can be told apart.
+    Unchecked,
+}
+
+/// Keys, licences and logins (lower case, whole names).
+const PRIVATE: &[&str] = &[
+    "keys.txt",
+    "aes_keys.txt",
+    "boot9.bin",
+    "boot11.bin",
+    "seeddb.bin",
+    "otp.bin",
+    "seeprom.bin",
+    "act.dat",
+    "idps",
+    "prodinfo.bin",
+    "ppsspp_retroachievements.dat",
+];
+
+/// … by their ending. A settings file may hold a RetroAchievements login.
+const PRIVATE_ENDINGS: &[&str] = &["keys", "rap", "rif", "edat", "cfg", "ini", "toml", "opt", "token"];
+
+fn is_private(name: &str) -> bool {
+    PRIVATE.contains(&name) || name.rsplit_once('.').is_some_and(|(_, e)| PRIVATE_ENDINGS.contains(&e))
+}
+
+fn lower_name(p: &Path) -> Option<String> {
+    Some(p.file_name()?.to_string_lossy().to_lowercase())
+}
+
+/// The library's game files and folders, by name (lower case).
+#[derive(Debug, Default)]
+pub struct Roms {
+    by_name: HashMap<String, Vec<PathBuf>>,
+}
+
+impl Roms {
+    pub fn of<'a>(games: impl IntoIterator<Item = &'a Game>) -> Roms {
+        let mut out = Roms::default();
+        for g in games {
+            let Some(e) = &g.emu else { continue };
+            let files = [&e.rom].into_iter().chain(&e.files).chain(&e.updates).chain(&e.dlc).cloned();
+            // Those the player added to the game, too.
+            let added = g.edits.roms.iter().filter(|r| !r.path.trim().is_empty());
+            for p in files.chain(added.map(|r| rom_list::expand(&r.path, g.install_dir.as_deref()))) {
+                if let Some(n) = lower_name(&p) {
+                    out.by_name.entry(n).or_default().push(p);
+                }
+            }
+        }
+        out
+    }
+
+    /// `file` is one of them, or in a game that is a folder. Names compare without case (a
+    /// restore finds a file whatever its case) and through links to the folders.
+    fn hold(&self, file: &Path) -> bool {
+        file.ancestors().any(|a| {
+            lower_name(a).and_then(|n| self.by_name.get(&n)).is_some_and(|roms| roms.iter().any(|r| same_place(a, r)))
+        })
+    }
+
+    /// One of them is this very file under another name (a hard link).
+    fn hold_inode(&self, m: &std::fs::Metadata) -> bool {
+        m.nlink() > 1
+            && self
+                .by_name
+                .values()
+                .flatten()
+                .any(|r| std::fs::metadata(r).is_ok_and(|x| (x.dev(), x.ino()) == (m.dev(), m.ino())))
+    }
+}
+
+/// Two paths whose last names are alike: in the same folder.
+fn same_place(a: &Path, b: &Path) -> bool {
+    let lower = |p: &Path| p.to_string_lossy().to_lowercase();
+    if lower(a) == lower(b) {
+        return true;
+    }
+    let dir = |p: &Path| p.parent().and_then(|d| std::fs::canonicalize(d).ok());
+    dir(a).is_some_and(|d| dir(b) == Some(d))
+}
+
+pub struct Guard {
+    roms: Option<Arc<Roms>>,
+    /// Firmware and keys: nothing below them.
+    closed: Vec<PathBuf>,
+    /// BIOS folders: nothing right in them. The player can choose any folder for these, so one
+    /// inside it may be for saves.
+    bios: Vec<PathBuf>,
+}
+
+impl Guard {
+    pub fn of(g: &EmuGame) -> Guard {
+        let (mut closed, mut bios) = (vec![], vec![]);
+        if let Some(reg) = &g.reg {
+            for e in &reg.emulators {
+                system_folders(e, reg, &mut closed, &mut bios);
+            }
+        }
+        Guard { roms: g.roms.clone(), closed, bios }
+    }
+
+    /// Why `file` may not be backed up, or written by a restore (it needn't be there then).
+    pub fn refuses(&self, file: &Path) -> Option<Refused> {
+        let Some(roms) = &self.roms else { return Some(Refused::Unchecked) };
+        let Some(name) = lower_name(file) else { return Some(Refused::NotPlain) };
+        if is_private(&name) {
+            return Some(Refused::Private);
+        }
+        if bios::table().any(|b| !b.file.is_empty() && b.base_name().eq_ignore_ascii_case(&name)) {
+            return Some(Refused::Bios);
+        }
+        let real = file.parent().and_then(|d| std::fs::canonicalize(d).ok());
+        let inside = |d: &PathBuf| file.starts_with(d) || real.as_ref().is_some_and(|r| r.starts_with(d));
+        let right_in = |d: &PathBuf| file.parent() == Some(d) || real.as_ref() == Some(d);
+        if self.closed.iter().any(inside) || self.bios.iter().any(right_in) {
+            return Some(Refused::SystemFolder);
+        }
+        if roms.hold(file) {
+            return Some(Refused::GameFile);
+        }
+        let Ok(m) = std::fs::symlink_metadata(file) else { return None };
+        if !m.file_type().is_file() {
+            return Some(Refused::NotPlain);
+        }
+        if roms.hold_inode(&m) {
+            return Some(Refused::GameFile);
+        }
+        if m.len() > LARGEST {
+            return Some(Refused::TooLarge);
+        }
+        bios::identify_file(file).map(|_| Refused::Bios)
+    }
+}
+
+impl Guard {
+    /// Every file of a backup may go where it says, in `roots`; else the first that may not.
+    pub fn allows_restore(&self, roots: &[RootRec], files: &[FileRec]) -> Result<(), Error> {
+        for f in files {
+            let to = roots.get(f.root).map(|r| Path::new(&r.path).join(&f.rel)).unwrap_or_default();
+            if f.size > LARGEST || self.refuses(&to).is_some() {
+                return Err(Error::NotAllowed(to));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The folders of `e` that hold only BIOS files, firmware or keys. Not simply
+/// [`bios::bios_dir`]: for Dolphin, Flycast and Cemu that is their whole folder, saves included.
+fn system_folders(e: &Emulator, reg: &Registry, closed: &mut Vec<PathBuf>, bios_in: &mut Vec<PathBuf>) {
+    let real = |p: Option<PathBuf>| p.map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+    match e.def.as_str() {
+        "eden" | "citron" | "sudachi" | "ryujinx" => {
+            closed.extend(real(bios::bios_dir(e, &reg.home)));
+            closed.extend(real(bios::switch_firmware_dir(e, &reg.home)));
+        }
+        "rpcs3" => closed.extend(real(roots::rpcs3_dev_flash(e, &reg.home))),
+        "duckstation" | "pcsx2" | "mednafen" => bios_in.extend(real(bios::bios_dir(e, &reg.home))),
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests;

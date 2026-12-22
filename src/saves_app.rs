@@ -447,8 +447,14 @@ impl AppState {
         }
     }
 
-    fn saves_send(&mut self, job: Job) {
+    fn saves_send(&mut self, mut job: Job) {
         let ctx = self.saves_ctx();
+        // Which files are games', for the last check of an emulated game's saves.
+        let mut emulated = job.games_mut().iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
+        if emulated.peek().is_some() {
+            let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
+            emulated.for_each(|e| e.roms = Some(roms.clone()));
+        }
         if self.saves.worker.is_none() {
             let ui = self.ctx().clone();
             self.saves.worker = Some(Worker::start(move || ui.request_repaint()));

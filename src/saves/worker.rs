@@ -105,6 +105,17 @@ pub enum Job {
     Recover,
 }
 
+impl Job {
+    /// The games it is about.
+    pub fn games_mut(&mut self) -> &mut [GameInfo] {
+        match self {
+            Job::Backup { games, .. } | Job::CloudCounts { games } | Job::Survey { games } => games,
+            Job::Restore { game, .. } | Job::Look { game } => std::slice::from_mut(game),
+            Job::Totals | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
+        }
+    }
+}
+
 /// How one game's backup went.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Outcome {
@@ -513,12 +524,17 @@ fn do_job(
                 busy_check(running, &watch)
             };
             // The backup is read again and checked by the restore: it must still be the same one.
+            let guard = game.emu.as_ref().map(super::emu::guard::Guard::of);
             let place = |i: &archive::Index| {
-                if i.roots == index.roots && i.files == index.files {
-                    now_at.clone()
-                } else {
-                    Err(restore::Error::Unreadable("it changed while it was read".into()))
+                if i.roots != index.roots || i.files != index.files {
+                    return Err(restore::Error::Unreadable("it changed while it was read".into()));
                 }
+                let roots = now_at.clone()?;
+                // An emulated game: never over a ROM, BIOS file or key, whatever the backup says.
+                if let Some(guard) = &guard {
+                    guard.allows_restore(&roots, &i.files)?;
+                }
+                Ok(roots)
             };
             let fits = |root: &Path| places.hold(root);
             let shared = |root: &Path| places.shared_root(root);
@@ -789,7 +805,7 @@ fn back_up_into(
     // Never older than the game's newest backup (a clock set back): the newest stays the one
     // made last, so the backups-kept limit never takes it.
     let created = listed.iter().map(|b| b.created.saturating_add(1)).max().map_or(now, |c| now.max(c));
-    let plan = archive::Plan {
+    let mut plan = archive::Plan {
         game: g.game.clone(),
         kind,
         created,
@@ -805,6 +821,14 @@ fn back_up_into(
             .collect(),
         skipped: l.found.skipped.iter().map(|p| format!("{} (a link)", p.display())).collect(),
     };
+    // An emulated game: never a ROM, BIOS file or key, whatever found it.
+    if let Some(e) = &g.emu {
+        let refused: usize = plan.roots.iter_mut().map(|r| e.keep_allowed(&r.path, &mut r.files)).sum();
+        if refused > 0 {
+            log::info!("save backups: {}: {refused} file(s) left out: not saves", g.game.name);
+        }
+        plan.roots.retain(|r| !r.files.is_empty());
+    }
     let dir = store::game_dir(folder, &g.game);
     let newest = listed.into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     // On schedule: the files' sizes and times say whether anything changed.
@@ -1108,6 +1132,47 @@ mod tests {
         );
         // The game's files are as they were.
         assert_eq!(fs::read(saves.join("a.sav")).unwrap(), b"two");
+    }
+
+    /// An emulated game's backup never takes a ROM, key or BIOS file, whatever found it (here a
+    /// folder of the player's holding all of them); a PC game's takes its folder whole, as ever.
+    #[test]
+    fn an_emulated_games_backup_leaves_out_roms_and_keys() {
+        use crate::saves::emu::{EmuGame, guard::Roms};
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let all = home.join("all");
+        fs::create_dir_all(&all).unwrap();
+        for f in ["Quest.gba", "Quest.srm", "keys.txt", "prod.keys", "scph5501.bin"] {
+            fs::write(all.join(f), f).unwrap();
+        }
+        let rom = crate::model::EmuRef { rom: all.join("Quest.gba"), ..Default::default() };
+        let game = Arc::new(crate::model::Game { emu: Some(rom), ..crate::model::Game::blank("Quest") });
+        let info = |source: &str, emu| GameInfo {
+            game: archive::GameRef { source: source.into(), source_id: "1".into(), name: "Quest".into() },
+            own: vec![all.clone()],
+            emu,
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let backed_up = |g: &GameInfo| {
+            assert!(matches!(back_up(g, &env, None, &folder, Kind::Manual, 100, true), Outcome::Made(_)));
+            let made = store::list_game(&folder, &g.game).remove(0);
+            let mut v: Vec<String> =
+                archive::read_index(&made.path).unwrap().files.into_iter().map(|f| f.rel).collect();
+            v.sort();
+            v
+        };
+        let roms = Some(Arc::new(Roms::of([&*game])));
+        assert_eq!(backed_up(&info("emulator", Some(EmuGame { game: game.clone(), reg: None, roms }))), ["Quest.srm"]);
+        assert_eq!(
+            backed_up(&info("manual", None)),
+            ["Quest.gba", "Quest.srm", "keys.txt", "prod.keys", "scph5501.bin"]
+        );
+        // The library's game files not given: nothing is taken for a save.
+        let unknown = info("emulator", Some(EmuGame { game, reg: None, roms: None }));
+        assert!(matches!(back_up(&unknown, &env, None, &folder, Kind::Manual, 200, true), Outcome::Failed(_)));
     }
 
     /// What a game came with isn't a save: Rayman 2 (GOG, through Heroic, never played) ships an

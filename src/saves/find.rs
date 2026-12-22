@@ -55,6 +55,8 @@ pub struct GameInfo {
     /// Backups made for this game while it had another id (removed from the library and added
     /// again), found by its name: listed and restored as its own.
     pub adopted: Vec<super::archive::GameRef>,
+    /// An emulated game: its ROM and the emulators, for its emulator's saves.
+    pub emu: Option<super::emu::EmuGame>,
 }
 
 /// Whether what runs a game keeps its saves in its store's cloud: only then is it left out of
@@ -346,6 +348,7 @@ impl GameInfo {
             prefix_games: 0,
             syncs,
             adopted: vec![],
+            emu: super::emu::EmuGame::of(g),
         }
     }
 }
