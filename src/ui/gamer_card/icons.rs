@@ -40,7 +40,7 @@ pub enum Mark {
     Tier(Tier),
     /// The level emblem.
     Level,
-    /// The level chip in controller mode.
+    /// The level chip in controller mode and in the desktop top bar.
     Chip,
     Grade(Grade),
 }
@@ -417,6 +417,12 @@ impl IconSet {
             _ => None,
         }
     }
+
+    /// How strongly a chooser draws `mark`: faded where a star stands in for a picture a
+    /// player's set lacks.
+    pub fn strength(&self, mark: Mark) -> f32 {
+        if matches!(self.own(mark), Some(Slot::Fallback)) { 0.4 } else { 1.0 }
+    }
 }
 
 /// The set the player chose, with this frame's pictures.
@@ -508,7 +514,7 @@ A set is a folder of pictures, named after what they stand for:
 
   rookie, apprentice, journeyman, expert, master, grandmaster   the six tiers of a game
   level                                                         the level badge (your level's number is written on top, in its middle)
-  chip                                                          the small mark next to the clock in controller mode
+  chip                                                          the small mark beside your level in controller mode and the top bar
   common, uncommon, rare, very-rare, legendary                  achievement rarity
 
 each as .png, .svg, .webp, .jpg or .jpeg (for example rookie.png). Every picture is optional: a place

@@ -161,6 +161,16 @@ fn the_folder_opens_whatever_is_already_there_by_the_examples_name() {
 }
 
 #[test]
+fn a_chooser_fades_the_star_standing_in_for_a_missing_picture() {
+    let mut slots: Vec<Slot> = SLOTS.iter().map(|_| Slot::Loading).collect();
+    slots[Mark::Level.slot()] = Slot::Fallback;
+    let set = IconSet::Own(Arc::new(slots));
+    assert!(set.strength(Mark::Level) < 1.0);
+    assert_eq!(set.strength(Mark::Chip), 1.0, "still loading: nothing stands in yet");
+    assert_eq!(IconSet::Stars.strength(Mark::Level), 1.0, "the stars themselves");
+}
+
+#[test]
 fn rendered_built_in_pictures_are_kept_for_one_set_and_up_to_a_limit() {
     let mut cache: HashMap<Key, u32> = HashMap::new();
     let mut made = 0;

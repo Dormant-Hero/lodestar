@@ -139,10 +139,19 @@ fn draw_tiers(p: &egui::Painter, look: &Look, set: &icons::IconSet, area: Rect) 
     p.rect_filled(strip, cr(look.h(0.015)), look.surface);
     let w = strip.width() / Tier::ALL.len() as f32;
     let r = look.h(0.042).min(w * 0.36);
+    // As big as lets the longest name fit (large text, or a screen that isn't wide).
+    let (mut font, room) = (look.medium(0.019), w - look.h(0.008));
+    let widest = Tier::ALL
+        .iter()
+        .map(|t| layout_line(p, t.label(), font.clone(), look.text, f32::INFINITY).size().x)
+        .fold(1.0, f32::max);
+    if widest > room {
+        font.size = (font.size * room / widest * 0.98).max(6.0);
+    }
     for (k, t) in Tier::ALL.into_iter().enumerate() {
         let c = pos2(strip.left() + w * (k as f32 + 0.5), strip.top() + strip.height() * 0.42);
-        paint::tier_badge(p, set, c, r, t, look.surface, 1.0);
-        let g = layout_line(p, t.label(), look.medium(0.019), look.text, w - look.h(0.008));
+        paint::tier_badge(p, set, c, r, t, look.surface, set.strength(icons::Mark::Tier(t)));
+        let g = layout_line(p, t.label(), font.clone(), look.text, room);
         p.galley(pos2(c.x - g.size().x / 2.0, strip.bottom() - look.h(0.018) - g.size().y), g, look.text);
     }
 }

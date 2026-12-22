@@ -1,5 +1,5 @@
 //! Choosing the gamer card's icons and look from pictures of them: the icon sets as tiles with
-//! the tiers of one of them below (Settings → Achievements and the card's page), and the looks
+//! the tiers of one of them above (Settings → Achievements and the card's page), and the looks
 //! (the card's page).
 
 use super::Pal;
@@ -32,10 +32,12 @@ pub(super) fn icon_sets(ui: &mut Ui, st: &mut AppState, pal: &Pal, fonts: &paint
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for (v, label) in &choices {
-            let name = icons::own_name(v).unwrap_or(label);
+            let name = tile_name(&choices, v, label);
             let r = picture_tile(ui, pal, SET_TILE, vec2(THUMB, THUMB), name, v == chosen, |p, img| {
                 let set = icons::resolve_preview(st, v, Some(Mark::Level), ImgSize::Icon);
-                paint::level_badge(p, &set, img.center(), THUMB / 2.25, level, fonts.bold.clone());
+                let mut p = p.clone();
+                p.multiply_opacity(set.strength(Mark::Level));
+                paint::level_badge(&p, &set, img.center(), THUMB / 2.25, level, fonts.bold.clone());
             });
             if r.hovered() {
                 shown = v;
@@ -45,9 +47,15 @@ pub(super) fn icon_sets(ui: &mut Ui, st: &mut AppState, pal: &Pal, fonts: &paint
             }
         }
     });
-    let caption = caption(st, shown, &value);
-    tiers(ui, st, pal, strip, shown, &caption);
+    tiers(ui, st, pal, strip, shown, &value);
     clicked
+}
+
+/// A set's name under its tile: a player's own folder's, marked as theirs only where a built-in
+/// set has the same name.
+fn tile_name<'a>(choices: &'a [(String, String)], value: &'a str, label: &'a str) -> &'a str {
+    let built_in = |n: &str| choices.iter().any(|(v, l)| icons::own_name(v).is_none() && l.eq_ignore_ascii_case(n));
+    icons::own_name(value).filter(|n| !built_in(n)).unwrap_or(label)
 }
 
 const TIER_ROW: f32 = 68.0;
@@ -62,25 +70,24 @@ fn tiers_place(ui: &mut Ui) -> Rect {
     ui.allocate_exact_size(vec2(w, h), Sense::hover()).0
 }
 
-/// The six tiers of the set `value` in `rect`. A place a player's set has no picture for shows
+/// The six tiers of the set `shown` in `rect` (`value`: the setting's). A place a player's set has no picture for shows
 /// the star standing in, faded.
-fn tiers(ui: &Ui, st: &mut AppState, pal: &Pal, rect: Rect, value: &str, caption: &str) {
+fn tiers(ui: &Ui, st: &mut AppState, pal: &Pal, rect: Rect, shown: &str, value: &str) {
     if !ui.is_rect_visible(rect) {
         return;
     }
     let columns = tier_columns(rect.width());
     let w = rect.width() / columns as f32;
-    let set = icons::resolve_preview(st, value, None, ImgSize::Icon);
+    let set = icons::resolve_preview(st, shown, None, ImgSize::Icon);
     let p = ui.painter();
-    let g = layout_line(p, caption, FontId::proportional(12.0), pal.dim, rect.width());
+    let g = layout_line(p, &caption(st, shown, value, &set), FontId::proportional(12.0), pal.dim, rect.width());
     p.galley(rect.min, g, pal.dim);
     for (k, t) in Tier::ALL.into_iter().enumerate() {
         let c = pos2(
             rect.left() + w * ((k % columns) as f32 + 0.5),
             rect.top() + TIER_CAPTION + TIER_ROW * (k / columns) as f32 + 25.0,
         );
-        let stands_in = matches!(set.own(Mark::Tier(t)), Some(Slot::Fallback));
-        paint::tier_badge(p, &set, c, 19.0, t, pal.bg, if stands_in { 0.4 } else { 1.0 });
+        paint::tier_badge(p, &set, c, 19.0, t, pal.bg, set.strength(Mark::Tier(t)));
         let g = layout_line(p, t.label(), FontId::proportional(11.5), pal.dim, w - 4.0);
         p.galley(pos2(c.x - g.size().x / 2.0, c.y + 25.0), g, pal.dim);
     }
@@ -92,10 +99,10 @@ fn tier_columns(width: f32) -> usize {
 }
 
 /// The line over the tiers: whose they are, and what a player's set leaves out.
-fn caption(st: &AppState, shown: &str, value: &str) -> String {
+fn caption(st: &AppState, shown: &str, value: &str, pictures: &IconSet) -> String {
     let sets = icons::own_sets(&icons::own_dir(&st.paths.data_dir));
     if let Some(set) = icons::own_name(shown).and_then(|n| sets.iter().find(|s| s.name == n)) {
-        return own_caption(set);
+        return own_caption(set, pictures);
     }
     if let Some(gone) = icons::own_name(value).filter(|_| shown == icons::STARS)
         && !sets.iter().any(|s| s.name == gone)
@@ -105,12 +112,26 @@ fn caption(st: &AppState, shown: &str, value: &str) -> String {
     format!("{}: a game's tiers, from its first achievement to every one", icons::label(shown, &st.paths.data_dir))
 }
 
-fn own_caption(set: &icons::OwnSet) -> String {
-    let (found, all) = (set.found(), icons::SLOTS.len());
+/// `pictures`: the set's as far as they are loaded.
+fn own_caption(set: &icons::OwnSet, pictures: &IconSet) -> String {
+    // There, but not a picture that can be shown.
+    let unreadable = match pictures {
+        IconSet::Own(slots) => set
+            .files
+            .iter()
+            .zip(slots.iter())
+            .filter(|(f, s)| matches!(f, icons::File::Found(..)) && matches!(s, Slot::Fallback))
+            .count(),
+        _ => 0,
+    };
+    let (found, all) = (set.found().saturating_sub(unreadable), icons::SLOTS.len());
     let big = set.files.iter().filter(|f| matches!(f, icons::File::TooBig(_))).count();
     let mut s = format!("{}: {found} of {all} pictures", set.name);
     if big > 0 {
         s.push_str(&format!(", {big} over 8 MB"));
+    }
+    if unreadable > 0 {
+        s.push_str(&format!(", {unreadable} can't be read"));
     }
     if found < all {
         s.push_str("; stars and gems stand in for the rest");
@@ -189,23 +210,44 @@ mod tests {
         let found = || icons::File::Found("x.png".into(), (1, SystemTime::UNIX_EPOCH));
         let mut files: Vec<icons::File> = icons::SLOTS.iter().map(|_| found()).collect();
         let set = |files: &[icons::File]| icons::OwnSet { name: "Knights".into(), files: files.to_vec() };
-        assert_eq!(own_caption(&set(&files)), "Knights: 13 of 13 pictures");
+        let loading = IconSet::Own(icons::SLOTS.iter().map(|_| Slot::Loading).collect::<Vec<_>>().into());
+        assert_eq!(own_caption(&set(&files), &loading), "Knights: 13 of 13 pictures");
+        let mut slots: Vec<Slot> = icons::SLOTS.iter().map(|_| Slot::Loading).collect();
+        slots[0] = Slot::Fallback;
+        assert_eq!(
+            own_caption(&set(&files), &IconSet::Own(slots.into())),
+            "Knights: 12 of 13 pictures, 1 can't be read; stars and gems stand in for the rest"
+        );
         files[2] = icons::File::Missing;
-        assert_eq!(own_caption(&set(&files)), "Knights: 12 of 13 pictures; stars and gems stand in for the rest");
+        assert_eq!(
+            own_caption(&set(&files), &loading),
+            "Knights: 12 of 13 pictures; stars and gems stand in for the rest"
+        );
         files[3] = icons::File::TooBig("y.png".into());
         assert_eq!(
-            own_caption(&set(&files)),
+            own_caption(&set(&files), &loading),
             "Knights: 11 of 13 pictures, 1 over 8 MB; stars and gems stand in for the rest"
         );
+    }
+
+    #[test]
+    fn a_players_set_named_like_a_built_in_one_is_marked() {
+        let c = |v: &str, l: &str| (v.to_string(), l.to_string());
+        let choices = [c("crests", "Crests"), c("own:crests", "crests (yours)"), c("own:Knights", "Knights (yours)")];
+        let names: Vec<&str> = choices.iter().map(|(v, l)| tile_name(&choices, v, l)).collect();
+        assert_eq!(names, ["Crests", "crests (yours)", "Knights"]);
     }
 
     #[test]
     fn a_set_no_longer_there_is_named_and_shows_as_the_stars() {
         let dir = tempfile::tempdir().unwrap();
         let st = AppState::for_test(dir.path());
-        assert_eq!(caption(&st, "stars", "own:Gone"), "\"Gone\" isn't in the icon folder: stars for now");
-        assert!(caption(&st, "crests", "own:Gone").starts_with("Crests: "), "the one pointed at");
-        assert!(caption(&st, "stars", "stars").starts_with("Stars: "));
+        assert_eq!(
+            caption(&st, "stars", "own:Gone", &IconSet::Stars),
+            "\"Gone\" isn't in the icon folder: stars for now"
+        );
+        assert!(caption(&st, "crests", "own:Gone", &IconSet::Stars).starts_with("Crests: "), "the one pointed at");
+        assert!(caption(&st, "stars", "stars", &IconSet::Stars).starts_with("Stars: "));
     }
 
     #[test]
