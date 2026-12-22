@@ -242,7 +242,7 @@ impl DesktopUi {
         ui.add_space(top_inset);
         self.list_header(ui, st, &cols, full.width());
 
-        let running = st.running_game();
+        let running = crate::ui::launching::running_game(st);
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
         let (to_top, scroll_to) = self.take_scroll();
@@ -366,7 +366,7 @@ impl DesktopUi {
     /// A row's clicks (select, Ctrl / Shift, double-click plays) and its right-click menu.
     fn row_clicks(&mut self, ui: &Ui, st: &AppState, resp: &egui::Response, g: &Game, pos: usize, view: &[usize]) {
         let pal = self.pal;
-        let running = st.running_game();
+        let running = crate::ui::launching::running_game(st);
         let paused = running.filter(|&r| crate::ui::launching::is_paused(st, r));
         let in_multi = self.in_multi(g.id);
         if resp.clicked() {
@@ -402,7 +402,7 @@ impl DesktopUi {
         let (view, items, spans) = (shown.view, shown.items, shown.spans);
         self.note_input(ui);
         let pal = self.pal;
-        let running = st.running_game();
+        let running = crate::ui::launching::running_game(st);
         let paused = running.filter(|&r| crate::ui::launching::is_paused(st, r));
         let sel_pos = self.sel_pos;
         let row_look = super::style::RowLook::of(&st.desktop_theme.file.desktop, &pal);
