@@ -413,16 +413,18 @@ impl IconSet {
 
 /// The set the player chose, with this frame's pictures.
 pub fn resolve(st: &mut AppState) -> IconSet {
-    resolve_only(st, None)
+    let value = st.config.gamer_card.icons.clone();
+    resolve_value(st, &value, None, ImgSize::Thumb)
 }
 
 /// The same with only the chip's picture loaded (controller mode's home screen).
 pub fn resolve_chip(st: &mut AppState) -> IconSet {
-    resolve_only(st, Some(Mark::Chip))
+    let value = st.config.gamer_card.icons.clone();
+    resolve_value(st, &value, Some(Mark::Chip), ImgSize::Thumb)
 }
 
-fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
-    let value = st.config.gamer_card.icons.as_str();
+/// The set a setting's `value` names (`only`: just that picture of a player's set is loaded).
+fn resolve_value(st: &mut AppState, value: &str, only: Option<Mark>, size: ImgSize) -> IconSet {
     if let Some(b) = Builtin::ALL.into_iter().find(|b| b.id() == value) {
         return IconSet::Drawn(b);
     }
@@ -440,9 +442,9 @@ fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
         .enumerate()
         .map(|(k, f)| match f {
             _ if only.is_some_and(|m| m.slot() != k) => Slot::Fallback,
-            File::Found(p, _) => match st.images.get(p, ImgSize::Thumb) {
+            File::Found(p, _) => match st.images.get(p, size) {
                 Some(t) => Slot::Ready(t),
-                None if st.images.is_failed(p, ImgSize::Thumb) => Slot::Fallback,
+                None if st.images.is_failed(p, size) => Slot::Fallback,
                 None => Slot::Loading,
             },
             File::Missing | File::TooBig(_) => Slot::Fallback,
@@ -456,13 +458,16 @@ fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
 /// Draw a built-in set's `mark` `size` points across, centred at `c`, in `colour`, faded to
 /// `alpha`.
 pub fn draw_builtin(p: &Painter, set: Builtin, mark: Mark, c: Pos2, size: f32, colour: Color32, alpha: f32) {
-    let px = (size * p.pixels_per_point()).ceil();
-    if !(px.is_finite() && px > 0.0) {
-        return;
-    }
-    let px = (px.min(MAX_PX as f32) as u32).div_ceil(STEP) * STEP;
-    let Some(t) = builtin_texture(p.ctx(), set, mark.slot(), colour, px.min(MAX_PX)) else { return };
+    let Some(px) = drawn_px(size, p.pixels_per_point()) else { return };
+    let Some(t) = builtin_texture(p.ctx(), set, mark.slot(), colour, px) else { return };
     image(p, &t, c, size, alpha);
+}
+
+/// The size a built-in drawing is rendered at to be shown `size` points across (None: not a
+/// size to draw).
+fn drawn_px(size: f32, pixels_per_point: f32) -> Option<u32> {
+    let px = (size * pixels_per_point).ceil();
+    (px.is_finite() && px > 0.0).then(|| ((px.min(MAX_PX as f32) as u32).div_ceil(STEP) * STEP).min(MAX_PX))
 }
 
 /// A picture fitted into a square `size` across centred at `c` (its own shape kept).

@@ -375,8 +375,13 @@ pub fn art(ctx: &Context, style: &'static Style, frame: bool) -> Option<TextureH
 /// The picture behind the card for the settings: the style's art, a game's art (`game`: the
 /// chosen one, else the best on the card) or the player's own picture. None: nothing yet.
 pub fn picture_path(st: &AppState, best: Option<GameId>) -> Option<PathBuf> {
+    picture_path_of(st, &st.config.gamer_card.style, best)
+}
+
+/// The same for the look `style`, chosen or not.
+fn picture_path_of(st: &AppState, style: &str, best: Option<GameId>) -> Option<PathBuf> {
     let cfg = &st.config.gamer_card;
-    match cfg.style.as_str() {
+    match style {
         STYLE_GAME => {
             let id = cfg.game.filter(|id| st.library.get(*id).is_some()).or(best)?;
             st.library.get(id)?.art.background().cloned()

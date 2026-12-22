@@ -285,6 +285,12 @@ pub fn emblem(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, fraction:
     if fraction > 0.0 {
         arc(p, c, ring, -FRAC_PI_2, -FRAC_PI_2 + fraction.min(1.0) * TAU, Stroke::new(width, col));
     }
+    level_badge(p, set, c, r, level, font);
+}
+
+/// The level's badge alone, its number in the middle: the emblem without its ring.
+fn level_badge(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, font: FontFamily) {
+    let col = level_colour(level);
     let drawn = picture(p, set, Mark::Level, c, r * 2.25, col, 1.0);
     if !drawn {
         star_medallion(p, c, r, col);
