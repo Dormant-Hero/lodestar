@@ -184,7 +184,10 @@ impl DesktopUi {
             if ui.button("Customise top bar…").clicked() {
                 self.push(Action::TopBarSettings);
             }
-            self.taken_off_items(ui, st);
+            // With the More button switched off, what it would hold.
+            if !st.config.desktop.topbar.more {
+                self.taken_off_items(ui, st);
+            }
         });
     }
 

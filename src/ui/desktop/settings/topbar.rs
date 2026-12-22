@@ -14,7 +14,8 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
     hint_text(
         ui,
         "Untick a control to take it off the top bar. You can still reach it from the bar's More menu \
-         (the three dots); the cover size is under Grid above.",
+         (the three dots), or, with that switched off, from the bar's right-click menu and ☰ → Top bar; \
+         the cover size is under Grid above.",
         pal,
     );
     let mut ch = false;
