@@ -163,10 +163,11 @@ own, later states over earlier ones. A state without `when` never applies. An el
 - `{self.active}` holds while the element's `active_if` condition does: a tab that is the shown one.
 - `{item.hovered}` and `{item.selected}` say the same of a tile, list row or group header.
 
-`{self.…}` also works in what the element itself shows, such as its text, but the text is measured as if it were
-empty: give such a text a `width` and a `height`. In its `visible_if` and `hidden_if` it is always empty. To show an element only while a condition holds, have a state set `visible`, or an `opacity`
-other than the element's own: with `opacity = 0` it is not drawn, can't be clicked, and leaves its place empty.
-On a box, `opacity` fades everything in it.
+`{self.…}` also works in what the element itself shows, such as its text, but the text is measured as if it were empty:
+give such a text a `width` and a `height`. In its `visible_if` and `hidden_if` it is always empty. To show an element
+only while a condition holds, have a state set `visible`, or an `opacity` other than the element's own: with
+`opacity = 0` it is not drawn, can't be clicked, and leaves its place empty. On a box, `opacity` fades everything in
+it.
 
 A hover or press look never takes a click: whatever is under the element still gets it. A state can't change
 `type`, `id`, `children`, `item_elements`, `repeat`, `rows`, `action`, `visible_if`, `hidden_if`,
@@ -180,14 +181,14 @@ they are drawn, except that the pointer finds everything where it is without the
 `{self.hovered}` or `{self.pressed}`: growing under the pointer doesn't make an element flicker. In a tile,
 list row or group header those keys stay as they are.
 
-Lodestar makes the looks for the pointer ahead, so that they show at once, up to 1,000 in one part. An element
-with one state that reads `{self.hovered}`, `{self.pressed}` or `{item.hovered}` has one such look, with two it
-has three (each alone, and both together), with three seven, and with four or more fifteen. Every copy a `repeat`
-makes counts; the elements of a tile, list row or group header count once, however many of them the window shows.
-A state that only moves, resizes or hides its element doesn't count. Nothing is left out past 1,000: a look is
-then made the first time the pointer needs it, and kept. The creator's Check page says when a part goes over. To
-stay under the limit, repeat fewer elements, give fewer of them such states, or give the look to the box around
-them instead of to each one.
+Lodestar makes the looks for the pointer ahead, so that they show at once, up to 1,000 in one part. An element with one
+state that reads `{self.hovered}`, `{self.pressed}` or `{item.hovered}` has one such look, with two it has three (each
+alone, and both together), with three seven, and with four or more fifteen. Every copy a `repeat` makes counts; the
+elements of a tile, list row or group header count once, however many of them the window shows. A state that only
+moves, resizes or hides its element doesn't count. Looks with very long texts or lists of pictures stop sooner. Nothing
+is left out past that: a look is then made the first time the pointer needs it, and kept. The creator's Check page says
+when a part goes over. To stay under the limit, repeat fewer elements, give fewer of them such states, or give the look
+to the box around them instead of to each one.
 
 ## Variables
 
