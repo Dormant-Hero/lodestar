@@ -23,6 +23,7 @@ pub mod archive;
 pub mod contents;
 pub mod emu;
 pub mod find;
+pub mod learn;
 pub mod lutris;
 pub mod manifest;
 pub mod number;

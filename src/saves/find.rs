@@ -270,8 +270,9 @@ fn has_word(s: &str, word: &str, whole: bool) -> bool {
     })
 }
 
-/// A file that may hold a login, by its name: no folder with one in it is taken by itself.
-fn is_login(name: &str) -> bool {
+/// A file that may hold a login, by its name: never shown, kept or backed up by itself, and no folder
+/// with one anywhere in it is taken or offered.
+pub fn is_login(name: &str) -> bool {
     let n = name.to_lowercase();
     ["cookie", "credential", "login", "password", "passwd", "token", "session id", "sessionid", "oauth"]
         .iter()
@@ -923,7 +924,7 @@ pub(super) fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
 
 /// Folders in a prefix's user folders that are Wine's, Windows' or a launcher's, never a game's
 /// saves (lower case; also anything named like [`NOT_SAVES_PARTS`]).
-const NOT_SAVES: &[&str] = &[
+pub(super) const NOT_SAVES: &[&str] = &[
     "microsoft",
     "temp",
     "crashdumps",
@@ -972,7 +973,7 @@ const NOT_SAVES: &[&str] = &[
 /// Stores' and launchers' own folders (lower case, whole names): their logins, sessions and
 /// caches, never a game's saves, wherever they are in a guessed folder ("Electronic Arts/EA
 /// Desktop", "Rockstar Games/Social Club").
-const LAUNCHERS: &[&str] = &[
+pub(super) const LAUNCHERS: &[&str] = &[
     "ea desktop",
     "eadesktop",
     "ea app",
@@ -997,7 +998,7 @@ const LAUNCHERS: &[&str] = &[
 /// Names that are a store's or a launcher's folder only as a guessed folder itself: deeper in a
 /// game's folder they are the game's own (`Saved/SaveGames/Steam/<id>`, Final Fantasy XV's
 /// `Origin/savestorage`, a publisher's `Blizzard Entertainment/<game>`).
-const LAUNCHERS_TOP: &[&str] = &[
+pub(super) const LAUNCHERS_TOP: &[&str] = &[
     "steam",
     "steamworks",
     "origin",
@@ -1028,7 +1029,7 @@ const WEB_STORAGE: &[&str] = &[
 
 /// The folders of a Chromium profile (an Electron or NW.js game's own web view): its storage,
 /// caches and settings, never saves.
-const CHROMIUM_DIRS: &[&str] = &[
+pub(super) const CHROMIUM_DIRS: &[&str] = &[
     "network",
     "local storage",
     "session storage",
@@ -1136,7 +1137,8 @@ fn chromium_game_file(rel: &Path) -> bool {
 
 /// NetEase's game SDK (UniSDK) in a prefix: its web view's state, its account and consent folders,
 /// and its logs, next to the `UniSDK` folders (lower case). Its files may hold a login session.
-const NETEASE_SDK: &[&str] = &["unicompactview", "netease", "mpay", "cc", "ngconsentmanager", "cef", "unisdk"];
+pub(super) const NETEASE_SDK: &[&str] =
+    &["unicompactview", "netease", "mpay", "cc", "ngconsentmanager", "cef", "unisdk"];
 
 /// Whether NetEase's SDK is in this prefix user's folders (a `UniSDK…` or `netease` folder in
 /// AppData): then its other folders there are never a game's saves.
@@ -1150,7 +1152,8 @@ fn netease_sdk(user: &Path) -> bool {
 }
 
 /// Parts of a folder's name that say it is a launcher's, a library's or a log, not saves.
-const NOT_SAVES_PARTS: &[&str] = &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
+pub(super) const NOT_SAVES_PARTS: &[&str] =
+    &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
 
 /// Files that mark a web browser's profile (a launcher's or an SDK's web view, with its cookies):
 /// the profile's folder is never taken.
@@ -1549,7 +1552,7 @@ fn in_shared_drive(prefix: &Path, d: &Path) -> bool {
 }
 
 /// Folders right in a prefix's drive that hold many programs (lower case).
-const SHARED_DRIVE_FOLDERS: &[&str] =
+pub(super) const SHARED_DRIVE_FOLDERS: &[&str] =
     &["program files", "program files (x86)", "programdata", "games", "gog games", "users", "windows"];
 
 /// Where `g` may keep its saves.
