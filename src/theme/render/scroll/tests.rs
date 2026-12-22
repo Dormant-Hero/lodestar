@@ -175,6 +175,82 @@ fn a_box_whose_content_fits_leaves_the_wheel_to_the_box_around_it() {
     assert_eq!(top_of(&settle(&mut h), 1), Some(20.0));
 }
 
+/// A scroll box that shows 50 points of its own content (`inner`), at the top of a scroll box
+/// of ten 50-point rects.
+fn box_in_a_box(inner: &str) -> Harness {
+    let rows: String = (1..11)
+        .map(|i| {
+            format!(
+                "[[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#0000{i:02x}\"\nheight = 50\n"
+            )
+        })
+        .collect();
+    let mut h = Harness::new(&format!(
+        "[[desktop.views.page.elements]]\ntype = \"scroll\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"scroll\"\nheight = 50\n{inner}{rows}"
+    ));
+    h.draw(SIZE);
+    h
+}
+
+#[test]
+fn a_box_at_its_end_leaves_the_wheel_to_the_box_around_it() {
+    let at = pos2(50.0, 25.0);
+    let content = |keys: &str| {
+        format!("[[desktop.views.page.elements.children.children]]\ntype = \"rect\"\ncolor = \"#000100\"\n{keys}\n")
+    };
+    // 100 points past the inner box's end, down and across.
+    for inner in [content("height = 150"), format!("direction = \"horizontal\"\n{}", content("width = 500"))] {
+        let mut h = box_in_a_box(&inner);
+        wheel(&mut h, at, -60.0);
+        assert_eq!(top_of(&settle(&mut h), 1), Some(50.0), "the inner box moves");
+        wheel(&mut h, at, -40.0);
+        assert_eq!(top_of(&settle(&mut h), 1), Some(50.0), "to its end");
+        wheel(&mut h, at, -20.0);
+        assert_eq!(top_of(&settle(&mut h), 1), Some(30.0), "then the box around it");
+        wheel(&mut h, at, 20.0);
+        assert_eq!(top_of(&settle(&mut h), 1), Some(30.0), "back again, the inner box first");
+    }
+}
+
+#[test]
+fn a_box_under_another_doesnt_get_its_wheel() {
+    // Two boxes of ten rows on top of each other, the upper one with less to scroll.
+    let rows = |green: u8, height: f32| -> String {
+        let row = format!(
+            "[[desktop.views.page.elements.children]]\ntype = \"rect\"\ncolor = \"#00{green:02x}01\"\nheight = {height}\n"
+        );
+        row.repeat(10)
+    };
+    let scroll = "[[desktop.views.page.elements]]\ntype = \"scroll\"\n";
+    let mut h = Harness::new(&format!("{scroll}{}{scroll}{}", rows(1, 50.0), rows(2, 32.0)));
+    let top = |out: &egui::FullOutput, green: u8| {
+        filled(out).iter().filter(|(_, c)| c.g() == green).map(|(r, _)| r.top().round()).fold(f32::MAX, f32::min)
+    };
+    h.draw(SIZE);
+    for _ in 0..3 {
+        wheel(&mut h, pos2(50.0, 100.0), -60.0);
+        settle(&mut h);
+    }
+    let out = h.draw(SIZE);
+    assert_eq!((top(&out, 1), top(&out, 2)), (0.0, -20.0));
+}
+
+#[test]
+fn a_box_that_scrolls_takes_the_wheel_and_one_that_cant_leaves_it() {
+    let left = std::rc::Rc::new(std::cell::Cell::new(egui::Vec2::ZERO));
+    let mut h = Harness::new(&page());
+    let sum = left.clone();
+    h.host = Some(Box::new(move |ui, _| sum.set(sum.get() + ui.input(|i| i.smooth_scroll_delta))));
+    h.draw(SIZE);
+    wheel(&mut h, pos2(200.0, 100.0), -60.0);
+    settle(&mut h);
+    assert_eq!(left.get(), egui::Vec2::ZERO, "the box moved");
+    wheel(&mut h, pos2(200.0, 285.0), -60.0);
+    settle(&mut h);
+    assert!(left.get().y < -50.0, "beside the box the window has it: {:?}", left.get());
+}
+
 #[test]
 fn content_that_gets_shorter_shows_from_its_end_and_the_wheel_goes_on_from_there() {
     // Ten 50-point rows, the last six shown while "more" is on, in a 300-point box.

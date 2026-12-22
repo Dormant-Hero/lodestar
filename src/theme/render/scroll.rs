@@ -1,8 +1,8 @@
 //! Scroll boxes (`type = "scroll"`, desktop parts). A scroll box's content is laid out at its
 //! full length (boxes.rs) and its pieces are kept where that puts them; each frame they are
 //! moved up or along by how far the box is scrolled and cut to the box. The wheel scrolls the
-//! innermost scroll box under the pointer; how far each is scrolled is kept in egui's memory for
-//! the game shown, so another game starts at the top.
+//! innermost scroll box under the pointer that can still go its way; how far each is scrolled is
+//! kept in egui's memory for the game shown, so another game starts at the top.
 
 #[cfg(test)]
 mod tests;
@@ -65,40 +65,44 @@ fn moved(r: engine::Rect, by: Vec2) -> engine::Rect {
 
 impl Hits<'_> {
     /// Scroll the innermost scroll box of `pieces` (placed as `placed` says, the part's corner
-    /// at `at`) that the pointer is on and whose content reaches past it by the wheel, taking
-    /// what it uses of the wheel. Says whether one moved. A popup over the part keeps the wheel from it.
+    /// at `at`) that the pointer is on and that can still go the way the wheel turns, taking the
+    /// wheel's turns: one at its end, or whose content fits, leaves them to the box around it.
+    /// Says whether one moved. A popup over the part keeps the wheel from it.
     pub(super) fn scroll(&mut self, pieces: &[Piece], placed: &[Placed], at: Vec2, game: Option<i64>) -> bool {
-        let mut under = None;
-        for (p, placed) in pieces.iter().zip(placed) {
-            let What::Box { room: Some(room), .. } = p.what else { continue };
-            // Content that fits (to half a point) leaves the wheel to the box around it.
-            if room.iter().all(|r| *r < 0.5) {
+        let turns = self.ctx().input(|i| i.smooth_scroll_delta);
+        if turns == Vec2::ZERO {
+            return false;
+        }
+        // The scroll box on top under the pointer and those around it, outermost first: where
+        // their pieces end, their state keys and how far their content can go.
+        let mut under: Vec<(usize, usize, [f32; 2])> = vec![];
+        for (i, (p, placed)) in pieces.iter().zip(placed).enumerate() {
+            let What::Box { room: Some(room), end, .. } = p.what else { continue };
+            // Content that fits (to half a point) has nowhere to go.
+            let room = room.map(|r| if r < 0.5 { 0.0 } else { r });
+            if room == [0.0; 2] {
                 continue;
             }
             let view = placed.clip.map_or(placed.rect, |c| c.intersect(&placed.rect));
             if self.pointer_on(in_frame(view, at)) {
-                under = Some((p.key, room));
+                under.retain(|(end, ..)| *end > i);
+                under.push((end, p.key, room));
             }
         }
-        let Some((key, room)) = under else {
-            return false;
-        };
-        let ctx = self.ctx().clone();
-        let mut wheel = ctx.input(|i| i.smooth_scroll_delta);
-        // A box that scrolls only along takes the wheel's turns that way too.
-        if room[1] < 0.5 && wheel.x == 0.0 {
-            wheel = vec2(wheel.y, 0.0);
+        for (_, key, room) in under.into_iter().rev() {
+            // A box that scrolls only along takes the wheel's turns that way too.
+            let by = if room[1] == 0.0 && turns.x == 0.0 { vec2(turns.y, 0.0) } else { turns };
+            // From where it shows, which isn't past the content's end (`place`).
+            let was = self.offset(key, game).min(room.into());
+            let now = vec2((was.x - by.x).clamp(0.0, room[0]), (was.y - by.y).clamp(0.0, room[1]));
+            if now != was {
+                let id = offset_id(self.ui_ref(), key, game);
+                self.ctx().data_mut(|d| d.insert_temp(id, now));
+                self.ctx().input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
+                return true;
+            }
         }
-        let id = offset_id(self.ui_ref(), key, game);
-        // From where it shows, which isn't past the content's end (`place`).
-        let was = self.offset(key, game).min(room.into());
-        let now = vec2((was.x - wheel.x).clamp(0.0, room[0]), (was.y - wheel.y).clamp(0.0, room[1]));
-        if now == was {
-            return false;
-        }
-        ctx.data_mut(|d| d.insert_temp(id, now));
-        ctx.input_mut(|i| i.smooth_scroll_delta = Vec2::ZERO);
-        true
+        false
     }
 
     /// How far the scroll box with state key `key` is scrolled for `game`.
