@@ -7,11 +7,13 @@
 //! name, and Windows' own folders (`Documents`, `AppData/Roaming` …) another name or be a link:
 //! they are looked up as the search for saves does (`find::shell_dir`). The path then is used only
 //! when nothing in it moved, or when it has no portable name and is still one of the game's save
-//! folders; never one in a prefix the game no longer runs in.
+//! folders; never one in a prefix the game no longer runs in, unless the player set that very
+//! folder for the game.
 //!
-//! Nothing is guessed: where more than one place would do, the one the game has saves in now is
-//! taken, then the one the player added as their own; failing that, nothing is restored and the
-//! player is told why and what to do. The places found go through every check of a restore (`restore`) like any other.
+//! Nothing is guessed: where more than one place would do, it is taken only when the player's own
+//! folders or the saves the game has now single one out; failing that, nothing is restored and the
+//! player is told why and what to do. The places found go through every check of a restore
+//! (`restore`) like any other.
 
 use super::archive::{Index, RootRec, plain_rel};
 use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
@@ -222,7 +224,8 @@ impl Now<'_> {
         let help = if never {
             "The backup is a zip file: you can put the files back by hand."
         } else {
-            "If the game does save there, add that folder in its Save backups (Advanced → Add folder…), then restore again."
+            "If the game does save there, add that folder in its Save backups (Advanced → Add folder…), then restore again. \
+             If not, put the files back by hand: the backup is a zip file."
         };
         Err(Error::Unplaced(format!(
             "This backup would write to {}, which isn't one of the game's save folders. {help}",
@@ -237,13 +240,17 @@ impl Now<'_> {
 
     /// Where the player's own folders say the saves of `path` go, for a place that can't be worked
     /// out otherwise: the one folder of theirs, elsewhere than `path`, with its name or that of a
-    /// folder it is in. Never one in another prefix than the game's, nor another of Windows' folders
-    /// (`AppData/Local` for `AppData/Roaming`).
+    /// folder it is in. A name alone says little, so only one where the game is now: in its prefix
+    /// (in any, when which is its isn't known) or one of its own folders; and in the same one of
+    /// Windows' folders (not `AppData/Local` for `AppData/Roaming`).
     fn told(&self, path: &Path, files: &[PathBuf], places: &Places) -> Option<PathBuf> {
-        let here = |o: &Path| match (at_drive(o).filter(|_| !self.installed_at(o)), &self.prefix) {
-            (Some((w, _)), PrefixNow::At(p)) => same_dir(&w, p),
-            (Some(_), PrefixNow::NotYet(_)) => false,
-            _ => true,
+        let here = |o: &Path| {
+            self.installed_at(o)
+                || match (at_drive(o), &self.prefix) {
+                    (Some((w, _)), PrefixNow::At(p)) => same_dir(&w, p),
+                    (Some(_), PrefixNow::Unknown) => true,
+                    _ => false,
+                }
         };
         let shell = |p: &Path| {
             let (_, rel) = at_drive(p)?;
@@ -253,7 +260,7 @@ impl Now<'_> {
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
         let mut to: Vec<PathBuf> = vec![];
         for o in self.own.iter().filter(|o| !path.starts_with(o) && !o.starts_with(path) && here(o)) {
-            if walk::kind_of(o) == Kind::File || matches!((shell(path), shell(o)), (Some(a), Some(b)) if a != b) {
+            if walk::kind_of(o) == Kind::File || shell(path) != shell(o) {
                 continue;
             }
             let Some(a) = path.ancestors().find(|a| name(a).is_some() && name(a) == name(o)) else { continue };
@@ -290,13 +297,18 @@ impl Now<'_> {
                 if self.saves_in(&to) || gone(was) || (!within && !own && (gone(path) || listed)) {
                     return Ok(to);
                 }
-                if let Some(to) = self.told(path, files, places).or_else(|| own.then(|| path.to_path_buf())) {
+                // The player's own folder didn't move with the library's.
+                if own {
+                    return Ok(path.to_path_buf());
+                }
+                if let Some(to) = self.told(path, files, places) {
                     return Ok(to);
                 }
                 Err(Error::Unplaced(format!(
                     "These saves were in {}, and {}'s install folder is {} now. Lodestar can't tell where the game saves \
-                     now. Add the folder it saves in to its Save backups (Advanced → Add folder…), then restore again, or put \
-                     the files back by hand: the backup is a zip file.",
+                     now. If it still saves there, or in its install folder, add the folder with the saves to its \
+                     Save backups (Advanced → Add folder…), then restore again. If not, put the files back by hand: \
+                     the backup is a zip file.",
                     path.display(),
                     self.name,
                     b.display()
@@ -355,7 +367,8 @@ impl Now<'_> {
                 }
                 return Err(Error::Unplaced(format!(
                     "These saves were in a Wine prefix ({}), and Lodestar doesn't know which one {} uses now. Add the \
-                     folder it saves in now in its Save backups (Advanced → Add folder…), or put the files back by \
+                     folder it saves in now, in that prefix and with the same name, to its Save backups \
+                     (Advanced → Add folder…), then restore again. If that doesn't help, put the files back by \
                      hand: the backup is a zip file.",
                     was.display(),
                     self.name
@@ -522,8 +535,8 @@ impl Now<'_> {
         }
         Err(Error::Unplaced(format!(
             "These saves were beside the game's program ({}), and Lodestar can't tell where that folder is now. Start {}, \
-             save once, close it, then restore again; or add the folder it saves in now in its Save backups (Advanced \
-             → Add folder…).",
+             save once, close it, then restore again; or add the folder it saves in now to its Save backups (Advanced \
+             → Add folder…). If that doesn't help, put the files back by hand: the backup is a zip file.",
             path.display(),
             self.name
         )))
@@ -673,6 +686,30 @@ mod tests {
         assert!(matches!(of(vec![]), Err(Error::Unplaced(_))));
         assert_eq!(of(vec![a.clone()]).unwrap()[0].path, a.to_string_lossy());
         assert!(matches!(of(vec![a, b]), Err(Error::Unplaced(_))), "two could be meant");
+        // A name says little: not a folder outside the prefix, nor a Windows user's.
+        for other in [env.home.join("mods/Valley"), user(&new)] {
+            fs::create_dir_all(&other).unwrap();
+            assert!(matches!(of(vec![other]), Err(Error::Unplaced(_))));
+        }
+    }
+
+    /// Which prefix the game uses isn't known: only a folder in one can stand for the old one's.
+    #[test]
+    fn windows_saves_go_to_no_folder_outside_a_prefix() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (from, to) = (user(&home.join("old")), user(&home.join("new")));
+        fs::remove_dir_all(home.join("old")).unwrap();
+        let env = Env { home: home.clone(), ..Default::default() };
+        let of = |own: &Path| {
+            fs::create_dir_all(own).unwrap();
+            let g = GameInfo { own: vec![own.to_path_buf()], ..Default::default() };
+            aim(&g, &env, None, &index(&from, "<prefix>/drive_c/users/player/AppData/Roaming/Valley")).roots
+        };
+        for own in [".local/share/Valley", "mods/Valley", "new/drive_c/Valley"] {
+            assert!(matches!(of(&home.join(own)), Err(Error::Unplaced(_))), "{own}");
+        }
+        assert_eq!(of(&to).unwrap()[0].path, to.to_string_lossy());
     }
 
     /// A folder the player added is never taken for another: not while the prefix isn't there yet
@@ -707,17 +744,20 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let home = fs::canonicalize(t.path()).unwrap();
         let (saves, other) = (home.join("Valley/Saves"), home.join("launcher"));
-        let added = home.join("Valley 2/Saves");
-        for d in [&saves, &other, &added] {
+        let (beside, inside) = (home.join("Valley 2/Saves"), other.join("game/Saves"));
+        for d in [&saves, &beside, &inside] {
             fs::create_dir_all(d).unwrap();
         }
         let env = Env { home, ..Default::default() };
         let of = |own: Vec<PathBuf>| {
             let g = GameInfo { install_dir: Some(other.clone()), own, ..Default::default() };
-            aim(&g, &env, None, &index(&saves, "<base>/Saves")).roots.unwrap()[0].path.clone()
+            aim(&g, &env, None, &index(&saves, "<base>/Saves")).roots.map(|r| r[0].path.clone())
         };
-        assert_eq!(of(vec![saves.clone()]), saves.to_string_lossy());
-        assert_eq!(of(vec![saves.clone(), added.clone()]), added.to_string_lossy());
+        assert_eq!(of(vec![saves.clone()]).unwrap(), saves.to_string_lossy());
+        assert_eq!(of(vec![saves.clone(), beside.clone()]).unwrap(), saves.to_string_lossy());
+        // Not theirs any more: one in the install folder is where the game saves, no other.
+        assert!(matches!(of(vec![beside]), Err(Error::Unplaced(_))));
+        assert_eq!(of(vec![inside.clone()]).unwrap(), inside.to_string_lossy());
     }
 
     /// A folder at home that isn't the game's any more: another of the player's with its name
