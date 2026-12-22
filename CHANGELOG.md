@@ -9,6 +9,13 @@
   Appearance → App icon (in controller mode, Settings → Visuals → App icon).
 
 ### Fixes
+- **Restoring saves follows the game to where it saves now.** After you moved a game to another Wine prefix, renamed
+  the prefix, or installed the game again in another folder, Restore refused or left the game without its saves. The
+  backup's files now go to the game's current save folder, the message says where they went, and the old folder is
+  left alone. Backups you already have work too. If Lodestar can't tell for certain where a game saves now, it
+  changes nothing and says what to do.
+- **Before restoring, Lodestar says when an earlier backup holds more than the one you picked**, for example when the
+  newest one was made just after starting the game in a new, empty prefix.
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old
   icon until you restart Lodestar; Settings says so after a change.
