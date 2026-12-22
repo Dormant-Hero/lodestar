@@ -228,6 +228,7 @@ impl DesktopUi {
                         .min_scrolled_height(body_h)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
+                            let drawn = d.tab;
                             changed |= match d.tab {
                                 Tab::General => general::page(ui, st, d, &pal),
                                 Tab::Games => games::page(ui, st, &pal),
@@ -247,6 +248,11 @@ impl DesktopUi {
                                 Tab::Achievements => achievements::page(ui, st, d, &pal),
                                 Tab::SaveBackups => saves::page(ui, st, d, &pal),
                             };
+                            // A section to reveal that this page doesn't have is dropped, so it
+                            // can't jump there later in the visit (one for another page stays).
+                            if d.tab == drawn {
+                                d.reveal = None;
+                            }
                         });
                 });
             });
