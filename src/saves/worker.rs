@@ -345,6 +345,27 @@ fn lock(dir: &Path) -> Option<Lock> {
     }
 }
 
+/// How long a backup after playing waits for the emulator to close: it writes the save as it does.
+const EMULATOR_CLOSES: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The game's emulator is open, also when Lodestar didn't start it: it holds the saves in memory
+/// and writes them when it closes.
+/// `last`: the answer for the game before, kept for a moment (a library may have thousands).
+fn emulator_open(g: &GameInfo, last: &mut Option<(Vec<PathBuf>, bool, std::time::Instant)>) -> bool {
+    let Some(e) = &g.emu else { return false };
+    let dirs = e.saves(&g.own).programs;
+    if let Some((of, open, at)) = last
+        && *of == dirs
+        && at.elapsed().as_millis() < 900
+    {
+        return *open;
+    }
+    let w = Watch { dirs, ..Default::default() };
+    let open = !w.dirs.is_empty() && process_in(Path::new("/proc"), &w).is_some();
+    *last = Some((w.dirs, open, std::time::Instant::now()));
+    open
+}
+
 const LOCKED: &str = "another Lodestar is busy with save backups; try again in a moment";
 
 /// Err(why) while a game Lodestar runs, or anything that may write saves in `roots` (see
@@ -452,10 +473,21 @@ fn do_job(
             let mut results = vec![];
             let mut made = vec![];
             let quiet = kind == Kind::Timed;
+            let mut last = None;
             for (i, g) in games.iter().enumerate() {
                 // A game started, or the player asked for something: the rest another time.
                 if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
                     break;
+                }
+                // Its save may be written any moment: its time stays up until the emulator closes.
+                if quiet && emulator_open(g, &mut last) {
+                    continue;
+                }
+                if kind == Kind::AfterPlay {
+                    let until = std::time::Instant::now() + EMULATOR_CLOSES;
+                    while emulator_open(g, &mut last) && std::time::Instant::now() < until {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                    }
                 }
                 if total > 1 && !quiet {
                     send(Done::Progress { done: i, total, name: g.game.name.clone() });
@@ -508,6 +540,8 @@ fn do_job(
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
             let folders_exact = folders.clone();
             dirs.extend(folders);
+            // Its emulator would write the save it has in memory over the restored one.
+            dirs.extend(places.emu.iter().flat_map(|e| e.programs.iter().cloned()));
             // The save folders are watched too (a program with a file open there). In a folder
             // others share (`~/.config`), only the game's files there.
             let mut roots: Vec<PathBuf> = vec![];
@@ -931,12 +965,19 @@ impl Watch {
 
 /// A process that may write the saves: its program or working folder is inside one of
 /// `w.dirs`, its WINEPREFIX / Steam compat folder is one of them, it is Wine on the default prefix
-/// when that is one of them, it is the Steam game (`SteamAppId` …), or it has a file open in a
-/// save folder. Its name.
+/// when that is one of them, it is the Steam game (`SteamAppId` …), it is the AppImage or the
+/// Flatpak (by its folder in `~/.var/app`) in `w.dirs`, or it has a file open in a save folder. Its
+/// name.
 pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
     let me = std::process::id().to_string();
     let rd = std::fs::read_dir(proc_root).ok()?;
     let appid = w.steam_appid.map(|i| i.to_string());
+    let flatpaks: Vec<String> = w
+        .dirs
+        .iter()
+        .filter(|d| d.parent().is_some_and(|p| p.ends_with(".var/app")))
+        .filter_map(|d| Some(format!("/app-flatpak-{}-", d.file_name()?.to_str()?)))
+        .collect();
     let under = |t: &Path, dirs: &[PathBuf]| t.is_absolute() && dirs.iter().any(|d| t.starts_with(d));
     for e in rd.flatten() {
         let name = e.file_name();
@@ -960,8 +1001,10 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
                 && w.dirs.iter().any(|d| path == d || d.starts_with(path));
             let steam = (k == b"SteamAppId" || k == b"SteamGameId" || k == b"STEAM_COMPAT_APP_ID")
                 && appid.as_deref().is_some_and(|a| v == a.as_bytes());
-            prefix || steam
+            prefix || steam || (k == b"APPIMAGE" && w.dirs.iter().any(|d| d == path))
         });
+        let flatpak = !flatpaks.is_empty()
+            && std::fs::read_to_string(p.join("cgroup")).is_ok_and(|c| flatpaks.iter().any(|f| c.contains(f)));
         let default_wine = w.default_prefix.is_some() && !has_prefix && comm.starts_with("wine");
         let open_file = !w.roots.is_empty()
             && std::fs::read_dir(p.join("fd"))
@@ -969,7 +1012,7 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
                 .flatten()
                 .flatten()
                 .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| under(&t, &w.roots)));
-        if inside("exe") || inside("cwd") || env_says || default_wine || open_file {
+        if inside("exe") || inside("cwd") || env_says || flatpak || default_wine || open_file {
             return Some(comm).filter(|s| !s.is_empty()).or(Some(format!("process {pid}")));
         }
     }
@@ -1009,6 +1052,32 @@ mod tests {
         fs::write(p3.join("environ"), format!("A=1\0WINEPREFIX={}\0", pfx.display())).unwrap();
         fs::write(p3.join("comm"), "wineserver\n").unwrap();
         assert_eq!(process_in(&proc_root, &watch(vec![pfx.clone()])).as_deref(), Some("wineserver"));
+    }
+
+    /// An emulator, however it is installed and whoever started it.
+    #[test]
+    fn an_open_emulator_is_seen() {
+        let t = tempfile::tempdir().unwrap();
+        let proc_root = t.path().join("proc");
+        let mk = |pid: &str, exe: &str, environ: &str, cgroup: &str| {
+            let p = proc_root.join(pid);
+            fs::create_dir_all(&p).unwrap();
+            std::os::unix::fs::symlink(exe, p.join("exe")).unwrap();
+            fs::write(p.join("comm"), format!("c{pid}\n")).unwrap();
+            fs::write(p.join("environ"), environ).unwrap();
+            fs::write(p.join("cgroup"), cgroup).unwrap();
+        };
+        let scope = |id: &str| format!("0::/user.slice/user@1000.service/app.slice/app-flatpak-{id}-4242.scope\n");
+        mk("10", "/usr/bin/retroarch", "A=1\0", "0::/\n");
+        mk("20", "/tmp/.mount_x/usr/bin/retroarch", "APPIMAGE=/home/x/Apps/RetroArch.AppImage\0", "0::/\n");
+        mk("30", "/app/bin/retroarch", "", &scope("org.libretro.RetroArch"));
+        let seen = |d: &str| process_in(&proc_root, &Watch { dirs: vec![d.into()], ..Default::default() });
+        assert_eq!(seen("/usr/bin/retroarch").as_deref(), Some("c10"));
+        assert_eq!(seen("/home/x/Apps/RetroArch.AppImage").as_deref(), Some("c20"));
+        assert_eq!(seen("/home/x/.var/app/org.libretro.RetroArch").as_deref(), Some("c30"));
+        for d in ["/usr/bin/retro", "/home/x/Apps", "/home/x/.var/app/org.libretro.Retro"] {
+            assert_eq!(seen(d), None, "{d}");
+        }
     }
 
     #[test]

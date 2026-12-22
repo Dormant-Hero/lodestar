@@ -3,7 +3,7 @@
 //! passes a last check ([`guard`]) before it goes into a backup or comes out of one.
 
 use super::walk::{self, Found, Kind, Pattern};
-use crate::emulation::detect::{Emulator, Profile};
+use crate::emulation::detect::{Emulator, InstallKind, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::emulation::roms;
 use crate::model::{ActionKind, EmuRef, Game, GameAction};
@@ -93,6 +93,8 @@ pub struct Saves {
     names: Vec<String>,
     /// The player's own folders and files for it, links followed.
     own: Vec<PathBuf>,
+    /// The programs of its emulator, every install of it: a Flatpak by its folder in `~/.var/app`.
+    pub programs: Vec<PathBuf>,
 }
 
 /// Arguments that change which settings RetroArch reads, or where it saves.
@@ -166,7 +168,10 @@ impl EmuGame {
                 None => registry::choose_for(reg, Some(g), e),
             };
             let placed = match chosen {
-                Some((emu, profile)) => self.place(reg, &emu, &profile, e, *action, &mut out),
+                Some((emu, profile)) => {
+                    out.programs.extend(programs(reg, &emu.def));
+                    self.place(reg, &emu, &profile, e, *action, &mut out)
+                }
                 None => Err(Unplaced::NoEmulator),
             };
             if i == 0 {
@@ -175,6 +180,8 @@ impl EmuGame {
         }
         out.names.sort();
         out.names.dedup();
+        out.programs.sort();
+        out.programs.dedup();
         out
     }
 
@@ -270,6 +277,17 @@ impl EmuGame {
 
 /// Two cores that are one emulator, with the same save files.
 const SAME_SAVES: &[(&str, &str)] = &[("Beetle PSX", "Beetle PSX HW")];
+
+/// What the installs of the emulator `def` run as.
+fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
+    let paths = reg.emulators.iter().filter(|e| e.def == def).flat_map(|e| match &e.kind {
+        InstallKind::Flatpak { app_id } => vec![reg.home.join(".var/app").join(app_id)],
+        InstallKind::AppImage { path } | InstallKind::Binary { path } | InstallKind::Steam { path, .. } => {
+            std::iter::once(path.clone()).chain(std::fs::canonicalize(path).ok()).collect()
+        }
+    });
+    paths.collect()
+}
 
 impl Saves {
     /// `file` (there or not) is one of the game's save files.

@@ -153,3 +153,27 @@ fn a_game_whose_place_isnt_known_says_why() {
     assert_eq!(said, crate::saves::report::Why::Unplaced(why.clone()));
     assert_eq!(view(&h).unplaced, Some(why));
 }
+
+/// Nothing is restored, and nothing backed up on schedule, while the emulator is open: it writes
+/// the save it has in memory when it closes.
+#[test]
+fn everything_waits_while_the_emulator_is_open() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::write(h.ra.join("saves/mGBA/Quest.srm"), b"new").unwrap();
+    // A program of this test's own stands in for it.
+    let exe = h.home.join("bin/retroarch");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    let mut open = std::process::Command::new(&exe).arg("60").spawn().unwrap();
+    let refused = restore_now(&h, b.clone());
+    let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
+    open.kill().unwrap();
+    open.wait().unwrap();
+    assert!(refused.unwrap_err().contains("Close it first"));
+    assert!(matches!(&timed[..], [Done::BackedUp { results, .. }] if results.is_empty()), "still due: {timed:?}");
+    assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "new");
+    restore_now(&h, b).unwrap();
+    assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "save");
+}
