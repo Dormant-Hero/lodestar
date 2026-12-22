@@ -28,7 +28,8 @@ hover = { fill = "#3a3a3a" }
 
 `[desktop.views.<part>]` is a view like a controller screen's. The parts are `backdrop` (layers over the game
 art), `topbar`, `strip`, `tile` (one grid tile), `row` (one list row), `group` (a group header), `page` (the
-details view's game page) and `panel` (the game panel).
+details view's game page) and `panel` (the game panel). A text's `font_size` is in points here too, so give each
+text one, such as `style = { font_size = 14 }`: without it a text comes out four points tall.
 
 Desktop views take `text`, `image`, `rect`, `rating`, `datetime` and `badges`, and three kinds made for laying
 things out:
@@ -72,7 +73,8 @@ Boxes, scrolls and slots are not used on controller screens yet; there they load
 
 `action` is what a click on the element does: one action, or a list run in order, `["select", "play"]`. The
 pointer turns into a hand over an element with an action. Tab moves the keyboard's focus from one to the next,
-Lodestar outlines the one that has it, and Enter or Space clicks it.
+Lodestar outlines the one that has it, and Enter or Space clicks it. Tab passes over an element that is scrolled
+out of view.
 
 | Action | Does |
 |---|---|
@@ -128,8 +130,8 @@ own, later states over earlier ones. A state without `when` never applies. An el
 - `{self.active}` holds while the element's `active_if` condition does: a tab that is the shown one.
 - `{item.hovered}` and `{item.selected}` say the same of a tile, list row or group header.
 
-`{self.…}` also works in what the element itself shows, such as its text; in its `visible_if` and `hidden_if`
-it is always empty. To show an element only while a condition holds, have a state set `visible`, or an `opacity`
+`{self.…}` also works in what the element itself shows, such as its text, but the text is measured as if it were
+empty: give such a text a `width` and a `height`. In its `visible_if` and `hidden_if` it is always empty. To show an element only while a condition holds, have a state set `visible`, or an `opacity`
 other than the element's own: with `opacity = 0` it is not drawn, can't be clicked, and leaves its place empty.
 On a box, `opacity` fades everything in it.
 
@@ -137,13 +139,13 @@ A hover or press look never takes a click: whatever is under the element still g
 `type`, `id`, `children`, `item_elements`, `repeat`, `rows`, `action`, `visible_if`, `hidden_if`,
 `transitions`, `states` or `active_if`, nor yet a box's own arrangement (`layout`, `direction`, `gap`,
 `row_sizes`, `column_sizes`, `order`, `clip`, `modal`), `z` or `tooltip`; the Check page names a state that
-tries, and one that sets a key the element hasn't got. A state that changes where an
-element goes or how big it is (`pos`, `size`, `width`, `height`, `min`, `max`, `margin`, `padding`, `dock`,
-`cell`, `halign`, `valign`, `visible`) lays the part out again while it holds, and so does one that changes a text's words or font, or a picture's file,
-unless the element has both a `width` and a `height`. Elements are clicked where they are
-drawn, except that the pointer finds everything where it is without the states that read `{self.hovered}` or
-`{self.pressed}`: growing under the pointer doesn't make an element flicker. In a tile, list row or group header
-those keys stay as they are.
+tries, and one that sets a key the element hasn't got. A state that changes where an element goes or how big
+it is (`pos`, `size`, `width`, `height`, `min`, `max`, `margin`, `padding`, `dock`, `cell`, `halign`,
+`valign`, `visible`) lays the part out again while it holds, and so does one that changes a text's words or
+font, or a picture's file, unless the element has both a `width` and a `height`. Elements are clicked where
+they are drawn, except that the pointer finds everything where it is without the states that read
+`{self.hovered}` or `{self.pressed}`: growing under the pointer doesn't make an element flicker. In a tile,
+list row or group header those keys stay as they are.
 
 ## Variables
 
@@ -156,6 +158,7 @@ vars = { tab = 1, more = false }
 [[desktop.views.page.elements]]
 type = "text"
 text = "About"
+style = { color = "#a0a0a0", font_size = 14 }
 action = "set:var.tab=1"
 active_if = "{var.tab} == 1"
 states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }]

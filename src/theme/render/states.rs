@@ -5,9 +5,11 @@
 //! A state that places its element or changes how big its content is (`sets_layout`) lays the
 //! part out again while it holds (boxes.rs). The rest of what it sets is drawn from copies of the
 //! element made when a part is laid out or a new mix of states is first seen: for each mix of the
-//! data's states, every mix of the pointer's (up to four of them) is made at once, so hovering in
-//! and out merges nothing. Laying a state over an element is done once per element and mix
-//! (`States::with`): repeated copies, tiles and layouts at another size share it.
+//! data's states, every mix of the pointer's (up to four of them, `AHEAD` in a part) is made at
+//! once, so such a look costs the pointer nothing. A state of the pointer's that places its
+//! element, or shows one from opacity 0, is laid over it the first time it holds. Laying a state
+//! over an element is done once per element and mix (`States::with`): repeated copies, tiles and
+//! layouts at another size share it.
 
 #[cfg(test)]
 mod tests;

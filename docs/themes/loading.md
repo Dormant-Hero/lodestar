@@ -156,7 +156,7 @@ are.
 | box `row_sizes`, `column_sizes` | at most 256 entries |
 | `[desktop]` `background_image_layers`, `background_image_masks` | at most 16 each |
 | elements | at most 5,000 a view (nested ones counted), 50,000 a theme |
-| one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
+| one text | at most 64 KB; `visible_if`, `hidden_if`, `active_if` and a state's `when` at most 4 KB (a longer one isn't read) |
 | an element's `states` | at most 16 |
 | a desktop part's `vars` | at most 64 |
 | font files of a theme | at most 40 MB each, 60 files and 100 MB together, counted in the order `regular`, `bold`, `title`, then the other names (the rest draw in the theme's `regular` font, or the default font for a path) |
@@ -170,6 +170,7 @@ entry it came from. The patches of variants, screen shapes and console looks are
 and the elements a patch brings count for the screen it reaches, beside that screen's own. A gradient's stops
 and a number that isn't finite are held wherever they stand in the file, a view's background, `[desktop]` (its
 background layers and masks too) and the control looks included.
-Elements nest at most 31 deep, and brackets in a `visible_if` or `hidden_if` at most 32. While drawing, text is
+Elements nest at most 31 deep, and brackets in a condition (`visible_if`, `hidden_if`, `active_if`, `when`) at
+most 32. While drawing, text is
 at most 512 pixels tall, a tiled picture draws at most 16,384 tiles (past them the tiles grow), and a drawing
 (SVG) is made at most 8,192 pixels a side and 64 MB.
