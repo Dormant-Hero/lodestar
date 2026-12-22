@@ -170,9 +170,7 @@ fn menu_line(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, chosen: &Choic
     let menu = st.menu_icon();
     let (text, action) = match &menu {
         MenuIcon::Checking => ("Looking at the app menu's icon…".to_string(), None),
-        MenuIcon::Shows(id) if *id == chosen.id => {
-            ("Your app menu shows it too. The taskbar may show it only once Lodestar starts again.".to_string(), None)
-        }
+        MenuIcon::Shows(id) if *id == chosen.id => ("Your app menu shows it too.".to_string(), None),
         MenuIcon::Shows(id) => (
             format!("Your app menu still shows “{}”.", name_of(id).unwrap_or_else(|| id.clone())),
             Some("Use it there too"),
@@ -192,6 +190,9 @@ fn menu_line(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, chosen: &Choic
         MenuIcon::Failed(why) => (format!("Lodestar couldn't change the app menu's icon: {why}"), Some("Try again")),
     };
     hint_text(ui, &text, pal);
+    if let Some(note) = st.taskbar_note() {
+        hint_text(ui, note, pal);
+    }
     if let Some(label) = action
         && ui.button(label).clicked()
     {

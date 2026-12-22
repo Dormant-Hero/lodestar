@@ -61,6 +61,20 @@ impl Record {
         text.push('\n');
         write_atomic(&self.0, text.as_bytes())
     }
+
+    /// Beside the record from before the first icon of a change is written until the desktop was
+    /// told: a start that finds it finishes the change ([`outdated`]).
+    fn under_way(&self) -> PathBuf {
+        self.0.with_extension("changing")
+    }
+
+    /// The change is over, or there is nothing of Lodestar's left to change.
+    pub fn settled(&self) {
+        match std::fs::remove_file(self.under_way()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::debug!("menu icon: {e}"),
+            _ => {}
+        }
+    }
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -166,11 +180,30 @@ pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
     Found::Ours(all)
 }
 
+/// Whether the menu doesn't show `now`, the icon in use, by a few of its files: quick enough for
+/// every start. The scalable one is what [`apply`] changes last, so it tells of an icon Lodestar no
+/// longer offers ([`super::RETIRED`]) and of the default that install.sh put over the chosen one; the
+/// small ones tell of `now` as it was drawn before. A change that was cut off left its mark
+/// ([`Record::under_way`]). ([`check`] says whether the files are Lodestar's.)
+pub fn outdated(hicolor: &Path, record: &Record, now: &Art) -> bool {
+    if record.under_way().exists() {
+        return true;
+    }
+    let svg = custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg")));
+    let (Ok(svg), Art::Builtin(b)) = (&svg, now) else { return svg.is_ok() };
+    let same = |n: u32| {
+        let Ok(bytes) = custom::read_limited(&hicolor.join(format!("{n}x{n}/apps/{NAME}.png"))) else { return true };
+        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok();
+        shows(&bytes, img.map(|i| i.into_rgba8()).as_ref(), Some(n), now)
+    };
+    b.svg() != svg.as_slice() || ![16, 24, 32].into_iter().all(same)
+}
+
 /// Write `art` over Lodestar's own icons in `hicolor` (only after [`check`] found them ours):
 /// every usual size and any other size that was there, each file whole. A built-in icon also
 /// gets the scalable SVG; the user's own image has none, so an old one is removed. `record` names
 /// the new files before the first is written, so a change cut off halfway is still known as
-/// Lodestar's.
+/// Lodestar's. [`announce`] ends the change.
 pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
     let mut sizes = BTreeSet::from(super::EXPORT_SIZES);
     sizes.extend(files(hicolor).map_err(anyhow::Error::msg)?.into_iter().filter_map(|(size, _)| size));
@@ -183,6 +216,7 @@ pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
         new.push((scalable.clone(), b.svg().to_vec()));
     }
     let hashes: BTreeSet<String> = new.iter().map(|(_, bytes)| sha256(bytes)).collect();
+    write_atomic(&record.under_way(), b"")?;
     record.write(&record.read().union(&hashes).cloned().collect())?;
     for (p, bytes) in &new {
         write_atomic(p, bytes)?;
@@ -200,16 +234,45 @@ pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
 
 /// Tell the desktop the icons changed, the standard way: the theme folder's time is moved on
 /// (icon caches older than it are no longer trusted), and GTK's cache of the folder is rebuilt
-/// when there is one.
+/// when there is one. On KDE its running programs are told too ([`super::kde`]).
 pub fn refresh(hicolor: &Path) {
     if let Ok(dir) = std::fs::File::open(hicolor)
         && let Err(e) = dir.set_modified(std::time::SystemTime::now())
     {
         log::debug!("menu icon: touching {}: {e}", hicolor.display());
     }
-    if cfg!(test) || !hicolor.join("icon-theme.cache").is_file() {
+    if cfg!(test) {
         return;
     }
+    if hicolor.join("icon-theme.cache").is_file() {
+        rebuild_gtk_cache(hicolor);
+    }
+    super::kde::icons_changed();
+}
+
+/// Tell the desktop of a change made with [`apply`], which is over then.
+pub fn announce(hicolor: &Path, record: &Record) {
+    refresh(hicolor);
+    record.settled();
+}
+
+/// [`announce`] at a start, where the window waits for it: for at most `limit`, then it goes on by
+/// itself (a session bus that doesn't answer, a tool that hangs).
+pub fn announce_within(hicolor: &Path, record: &Record, limit: std::time::Duration) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let (dir, record) = (hicolor.to_path_buf(), record.clone());
+    let run = move || {
+        announce(&dir, &record);
+        let _ = done.send(());
+    };
+    if let Err(e) = std::thread::Builder::new().name("menu-icon".into()).spawn(run) {
+        log::warn!("menu icon: no thread ({e})");
+    } else if wait.recv_timeout(limit).is_err() {
+        log::info!("menu icon: the desktop is still being told");
+    }
+}
+
+fn rebuild_gtk_cache(hicolor: &Path) {
     let mut cmd = std::process::Command::new("gtk-update-icon-cache");
     cmd.args(["-q", "-t"]).arg(hicolor).stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
