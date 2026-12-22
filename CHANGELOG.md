@@ -8,6 +8,13 @@
   when Lodestar was installed with install.sh; an icon or picture you chose stays. To change it: Settings →
   Appearance → App icon (in controller mode, Settings → Visuals → App icon).
 
+### App menu
+- **Lodestar's AppImage can add itself to your app menu**: Settings → General → **Add Lodestar to the app menu**. It
+  shows up there with the icon you chose, and on KDE Plasma the window has that icon too, instead of a yellow W. The
+  same place removes it again.
+- Nothing is added unless you ask, and if Lodestar is in your menu already, through Gear Lever or AppImageLauncher for
+  example, that entry stays as it is. Updates keep working.
+
 ### Gamer card
 - See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of
   every look, with the artwork your own game or picture would give it, and every icon set with its level badge. Point

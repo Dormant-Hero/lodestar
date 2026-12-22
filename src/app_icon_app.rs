@@ -161,7 +161,7 @@ impl AppState {
     }
 
     /// The work of [`Self::check_menu_icon`], for the menu's thread.
-    fn menu_icon_look(&self, change: bool) -> impl FnOnce() + Send + 'static {
+    pub(crate) fn menu_icon_look(&self, change: bool) -> impl FnOnce() + Send + 'static {
         let choices = self.app_icon_choices();
         let want = self.app_icon_choice().id;
         let hicolor = self.app_icon.hicolor.clone();
@@ -194,6 +194,16 @@ impl AppState {
                 ctx.request_repaint();
             }
         }
+    }
+
+    /// Held while the app menu's files are looked at or changed: one at a time.
+    pub(crate) fn menu_change(&self) -> Arc<Mutex<()>> {
+        self.app_icon.change.clone()
+    }
+
+    /// Say that a look has an answer ([`Self::menu_icon_answers`]).
+    pub(crate) fn menu_icon_answered(&self) -> Arc<AtomicU64> {
+        self.app_icon.answers.clone()
     }
 
     /// Changes each time a look at the menu icon has an answer.
@@ -272,7 +282,7 @@ pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
 }
 
 /// Run work on the app menu's files off the UI thread (at once in tests). Whether it runs.
-fn on_menu_thread(run: impl FnOnce() + Send + 'static) -> bool {
+pub(crate) fn on_menu_thread(run: impl FnOnce() + Send + 'static) -> bool {
     if cfg!(test) {
         run();
     } else if let Err(e) = std::thread::Builder::new().name("menu-icon".into()).spawn(run) {
@@ -284,7 +294,7 @@ fn on_menu_thread(run: impl FnOnce() + Send + 'static) -> bool {
 
 /// The icons Lodestar knows as its own in the app menu: every built-in one, offered or not, and
 /// `now`, the one in use.
-fn known_icons(now: &Choice) -> Vec<Art> {
+pub(crate) fn known_icons(now: &Choice) -> Vec<Art> {
     icon::RETIRED.iter().chain(icon::BUILTINS).map(Art::Builtin).chain([now.art.clone()]).collect()
 }
 
