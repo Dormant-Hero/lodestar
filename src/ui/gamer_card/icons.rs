@@ -40,7 +40,7 @@ pub enum Mark {
     Tier(Tier),
     /// The level emblem.
     Level,
-    /// The level chip in controller mode.
+    /// The level chip in controller mode and in the desktop top bar.
     Chip,
     Grade(Grade),
 }
@@ -368,6 +368,11 @@ pub fn label(value: &str, data_dir: &Path) -> String {
     choices(data_dir).into_iter().find(|(v, _)| v == value).map_or_else(|| "Stars".to_string(), |(_, l)| l)
 }
 
+/// The setting's value as it shows: a player's set that's gone counts as the stars.
+pub fn shown_value(value: &str, data_dir: &Path) -> String {
+    choices(data_dir).into_iter().map(|(v, _)| v).find(|v| v == value).unwrap_or_else(|| STARS.to_string())
+}
+
 /// The player's set a setting's value names.
 pub fn own_name(value: &str) -> Option<&str> {
     value.strip_prefix(OWN)
@@ -389,6 +394,9 @@ pub enum IconSet {
     #[default]
     Stars,
     Drawn(Builtin),
+    /// A built-in set shown to choose from: drawn off the interface thread and kept beside the
+    /// other sets' (`previews`).
+    Preview(Builtin),
     Own(Arc<Vec<Slot>>),
 }
 
@@ -397,7 +405,7 @@ impl IconSet {
     pub fn number_drop(&self) -> f32 {
         match self {
             IconSet::Stars => 0.0,
-            IconSet::Drawn(b) => b.number_drop(),
+            IconSet::Drawn(b) | IconSet::Preview(b) => b.number_drop(),
             IconSet::Own(_) => 0.0,
         }
     }
@@ -409,20 +417,36 @@ impl IconSet {
             _ => None,
         }
     }
+
+    /// How strongly a chooser draws `mark`: faded where a star stands in for a picture a
+    /// player's set lacks.
+    pub fn strength(&self, mark: Mark) -> f32 {
+        if matches!(self.own(mark), Some(Slot::Fallback)) { 0.4 } else { 1.0 }
+    }
 }
 
 /// The set the player chose, with this frame's pictures.
 pub fn resolve(st: &mut AppState) -> IconSet {
-    resolve_only(st, None)
+    let value = st.config.gamer_card.icons.clone();
+    resolve_value(st, &value, None, ImgSize::Thumb)
 }
 
 /// The same with only the chip's picture loaded (controller mode's home screen).
 pub fn resolve_chip(st: &mut AppState) -> IconSet {
-    resolve_only(st, Some(Mark::Chip))
+    let value = st.config.gamer_card.icons.clone();
+    resolve_value(st, &value, Some(Mark::Chip), ImgSize::Thumb)
 }
 
-fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
-    let value = st.config.gamer_card.icons.as_str();
+/// The set a setting's `value` names, to choose from beside others (`only`: just that picture
+/// of a player's set is loaded).
+pub fn resolve_preview(st: &mut AppState, value: &str, only: Option<Mark>, size: ImgSize) -> IconSet {
+    match resolve_value(st, value, only, size) {
+        IconSet::Drawn(b) => IconSet::Preview(b),
+        set => set,
+    }
+}
+
+fn resolve_value(st: &mut AppState, value: &str, only: Option<Mark>, size: ImgSize) -> IconSet {
     if let Some(b) = Builtin::ALL.into_iter().find(|b| b.id() == value) {
         return IconSet::Drawn(b);
     }
@@ -440,9 +464,9 @@ fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
         .enumerate()
         .map(|(k, f)| match f {
             _ if only.is_some_and(|m| m.slot() != k) => Slot::Fallback,
-            File::Found(p, _) => match st.images.get(p, ImgSize::Thumb) {
+            File::Found(p, _) => match st.images.get(p, size) {
                 Some(t) => Slot::Ready(t),
-                None if st.images.is_failed(p, ImgSize::Thumb) => Slot::Fallback,
+                None if st.images.is_failed(p, size) => Slot::Fallback,
                 None => Slot::Loading,
             },
             File::Missing | File::TooBig(_) => Slot::Fallback,
@@ -456,13 +480,16 @@ fn resolve_only(st: &mut AppState, only: Option<Mark>) -> IconSet {
 /// Draw a built-in set's `mark` `size` points across, centred at `c`, in `colour`, faded to
 /// `alpha`.
 pub fn draw_builtin(p: &Painter, set: Builtin, mark: Mark, c: Pos2, size: f32, colour: Color32, alpha: f32) {
-    let px = (size * p.pixels_per_point()).ceil();
-    if !(px.is_finite() && px > 0.0) {
-        return;
-    }
-    let px = (px.min(MAX_PX as f32) as u32).div_ceil(STEP) * STEP;
-    let Some(t) = builtin_texture(p.ctx(), set, mark.slot(), colour, px.min(MAX_PX)) else { return };
+    let Some(px) = drawn_px(size, p.pixels_per_point()) else { return };
+    let Some(t) = builtin_texture(p.ctx(), set, mark.slot(), colour, px) else { return };
     image(p, &t, c, size, alpha);
+}
+
+/// The size a built-in drawing is rendered at to be shown `size` points across (None: not a
+/// size to draw).
+pub(super) fn drawn_px(size: f32, pixels_per_point: f32) -> Option<u32> {
+    let px = (size * pixels_per_point).ceil();
+    (px.is_finite() && px > 0.0).then(|| ((px.min(MAX_PX as f32) as u32).div_ceil(STEP) * STEP).min(MAX_PX))
 }
 
 /// A picture fitted into a square `size` across centred at `c` (its own shape kept).
@@ -487,7 +514,7 @@ A set is a folder of pictures, named after what they stand for:
 
   rookie, apprentice, journeyman, expert, master, grandmaster   the six tiers of a game
   level                                                         the level badge (your level's number is written on top, in its middle)
-  chip                                                          the small mark next to the clock in controller mode
+  chip                                                          the small mark beside your level in controller mode and the top bar
   common, uncommon, rare, very-rare, legendary                  achievement rarity
 
 each as .png, .svg, .webp, .jpg or .jpeg (for example rookie.png). Every picture is optional: a place
@@ -539,13 +566,6 @@ pub fn prepare_folder(data_dir: &Path) -> std::io::Result<PathBuf> {
         }
     }
     Ok(dir)
-}
-
-/// The choice after `value` in `choices` (a set no longer there counts as the stars, the one it
-/// shows as).
-pub fn next_choice(choices: &[(String, String)], value: &str) -> String {
-    let at = choices.iter().position(|(v, _)| v == value).unwrap_or(0);
-    choices.get((at + 1) % choices.len().max(1)).map_or_else(|| STARS.to_string(), |(v, _)| v.clone())
 }
 
 /// "Open icon folder": make it ready and show it.

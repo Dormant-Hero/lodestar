@@ -2297,6 +2297,101 @@ fn a_control_taken_off_the_top_bar_is_not_drawn() {
     assert!(searching.iter().any(|s| s == "al"), "{searching:?}");
 }
 
+/// The library with a gamer card on, its level in the top bar when `chip`.
+fn card_lib(chip: bool) -> AppState {
+    let mut st = sort_lib();
+    st.config.gamer_card.show = true;
+    st.config.gamer_card.bar_chip = chip;
+    let records = crate::ui::gamer_card::fake_records(&st.library.games);
+    st.achievements.set_fake_card(records, 1);
+    st
+}
+
+/// The top bar's texts in a window `width` wide, and where the gamer card's level is.
+fn bar_at(st: &mut AppState, width: f32) -> (Vec<String>, Option<egui::Pos2>) {
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    let mut shown = vec![];
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+        out.textures_delta.clear();
+        shown = texts(&out.shapes);
+    }
+    let bar = shown.into_iter().filter(|(r, _)| r.center().y < 40.0).map(|(_, g)| g.text().to_owned()).collect();
+    (bar, ui.targets.centre(targets::Target::Feature("gamer_card")))
+}
+
+/// The gamer card's level is off until asked for, is never what pushes another control off the
+/// bar, gets shorter before it goes, and stays put when the view changes.
+#[test]
+fn the_level_in_the_top_bar_gives_way_first_and_stays_put() {
+    use crate::config::DesktopView;
+    let (mut off, mut on) = (card_lib(false), card_lib(true));
+    let level = crate::ui::gamer_card::card(&on).unwrap().level.level;
+    let (full, short) = (format!("Level {level}"), level.to_string());
+    let mut seen = vec![];
+    for width in (620..=2060).step_by(40) {
+        let mut places = vec![];
+        for view in [DesktopView::Details, DesktopView::Grid, DesktopView::List] {
+            (off.config.desktop.view, on.config.desktop.view) = (view, view);
+            let (without, none) = bar_at(&mut off, width as f32);
+            let (with, at) = bar_at(&mut on, width as f32);
+            assert_eq!(none, None, "off by default");
+            for t in &without {
+                assert!(with.contains(t), "{t} stays on a {width} px bar in {view:?}: {with:?}");
+            }
+            let form = if with.contains(&full) { 2 } else { usize::from(with.contains(&short)) };
+            assert_eq!(form > 0, at.is_some(), "{width} px, {view:?}: {with:?}");
+            places.push((form, at));
+        }
+        assert!(places.iter().all(|p| *p == places[0]), "the same in every view at {width} px: {places:?}");
+        seen.push(places[0].0);
+    }
+    assert!(seen.contains(&0) && seen.last() == Some(&2), "{seen:?}");
+}
+
+/// Widening the window never takes the level away again; it is the number alone before it goes.
+#[test]
+fn the_level_in_the_top_bar_stays_as_the_window_grows() {
+    let mut st = card_lib(true);
+    let level = crate::ui::gamer_card::card(&st).unwrap().level.level.to_string();
+    let seen: Vec<(i32, bool, bool)> = (900..=2060)
+        .step_by(10)
+        .map(|w| {
+            let (bar, at) = bar_at(&mut st, w as f32);
+            (w, at.is_some(), bar.contains(&level))
+        })
+        .collect();
+    let first = seen.iter().position(|s| s.1).expect("shown in a wide window");
+    assert!(first > 0 && seen[first].2, "the number alone first: {:?}", seen[first]);
+    assert!(seen[first..].iter().all(|s| s.1), "gone again: {:?}", seen[first..].iter().find(|s| !s.1));
+}
+
+/// Showing the level never starts the card: before it was opened the bar only names it, and a
+/// click opens it. Switched off, the card takes the level with it.
+#[test]
+fn the_top_bar_never_starts_the_gamer_card() {
+    let mut st = sort_lib();
+    st.config.gamer_card.show = true;
+    st.config.gamer_card.bar_chip = true;
+    let (bar, at) = bar_at(&mut st, 1600.0);
+    assert!(bar.iter().any(|t| t == "Gamer card"), "{bar:?}");
+    assert!(!st.achievements.card_started() && !st.config.gamer_card.started);
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    top_bar_texts(&mut ui, &mut st);
+    let at = ui.targets.centre(targets::Target::Feature("gamer_card")).or(at).unwrap();
+    click_at(&mut ui, &mut st, egui::Rect::from_center_size(at, egui::Vec2::ZERO));
+    assert!(ui.card.is_some() && st.config.gamer_card.started, "the click opens it");
+    st.config.gamer_card.show = false;
+    assert_eq!(bar_at(&mut st, 1600.0).1, None);
+}
+
 /// A right-click on the top bar, on an empty part or on a control, offers "Customise top
 /// bar…", which opens Settings → Appearance at the Top bar block.
 #[test]

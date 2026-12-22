@@ -8,6 +8,19 @@
   when Lodestar was installed with install.sh; an icon or picture you chose stays. To change it: Settings →
   Appearance → App icon (in controller mode, Settings → Visuals → App icon).
 
+### Gamer card
+- See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of
+  every look, with the artwork your own game or picture would give it, and every icon set with its level badge. Point
+  at a set to see its pictures from Rookie to Grandmaster. The icon sets are shown the same way in Settings →
+  Achievements.
+- Icon sets of your own are shown too, with how many pictures they have. Where one is missing, the star that takes
+  its place is faded.
+- Controller mode can now change the card's look as well as its icons (Settings → Visuals). Your card is shown large
+  with the choice you are on, and stays as it was until you press A.
+- Your level can be shown in the desktop top bar, after the view buttons, when the window is wide enough. Click it to
+  open the card. It is off until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise
+  top bar….
+
 ### Fixes
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old

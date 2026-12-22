@@ -4,7 +4,7 @@
 //! one-pixel soft edge, or one of the illustrated icon sets (`icons`).
 
 use super::icons::{self, IconSet, Mark, Slot};
-use super::{Model, Palette};
+use super::{Model, Palette, previews};
 use crate::achievements::card::{Grade, Tier};
 use crate::theme::render::draw::layout_line;
 use egui::epaint::{Mesh, RectShape};
@@ -208,9 +208,17 @@ fn arc(p: &Painter, c: Pos2, r: f32, from: f32, to: f32, stroke: Stroke) {
 fn picture(p: &Painter, set: &IconSet, mark: Mark, c: Pos2, size: f32, colour: Color32, alpha: f32) -> bool {
     match set {
         IconSet::Stars => false,
-        IconSet::Drawn(_) if matches!(mark, Mark::Grade(_)) => false,
+        IconSet::Drawn(_) | IconSet::Preview(_) if matches!(mark, Mark::Grade(_)) => false,
         IconSet::Drawn(b) => {
             icons::draw_builtin(p, *b, mark, c, size, colour, alpha);
+            true
+        }
+        IconSet::Preview(b) => {
+            if let Some(t) = icons::drawn_px(size, p.pixels_per_point())
+                .and_then(|px| previews::icon(p.ctx(), *b, mark.slot(), colour, px))
+            {
+                icons::image(p, &t, c, size, alpha);
+            }
             true
         }
         IconSet::Own(_) => match set.own(mark) {
@@ -285,6 +293,12 @@ pub fn emblem(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, fraction:
     if fraction > 0.0 {
         arc(p, c, ring, -FRAC_PI_2, -FRAC_PI_2 + fraction.min(1.0) * TAU, Stroke::new(width, col));
     }
+    level_badge(p, set, c, r, level, font);
+}
+
+/// The level's badge alone, its number in the middle: the emblem without its ring.
+pub fn level_badge(p: &Painter, set: &IconSet, c: Pos2, r: f32, level: u32, font: FontFamily) {
+    let col = level_colour(level);
     let drawn = picture(p, set, Mark::Level, c, r * 2.25, col, 1.0);
     if !drawn {
         star_medallion(p, c, r, col);
@@ -442,6 +456,33 @@ pub fn paint(
         p.add(RectShape::filled(rect, r_card, Color32::WHITE).with_texture(id, uv));
     }
     p.rect_stroke(rect, r_card, Stroke::new((1.5 * s).max(1.0), fade(pal.text, 0.12)), StrokeKind::Inside);
+}
+
+/// A look in small, to choose from (`rect`: `ASPECT` wide): its art, its colours as bars where
+/// the card has its name, points and progress, and the level badge. The card's own text would
+/// be too small to read.
+pub fn miniature(p: &Painter, rect: Rect, pal: &Palette, back: &Backdrop, icons: &IconSet, level: u32, f: &Fonts) {
+    let s = rect.width() / W;
+    let at = |x: f32, y: f32| rect.min + vec2(x * s, y * s);
+    let round = |r: f32| CornerRadius::same((r * s).round().clamp(0.0, 255.0) as u8);
+    let corner = CornerRadius::same(6);
+    match back {
+        Backdrop::Texture(id, uv) => {
+            p.add(RectShape::filled(rect, corner, Color32::WHITE).with_texture(*id, *uv));
+        }
+        Backdrop::Plain => {
+            p.rect_filled(rect, corner, pal.base);
+        }
+    }
+    p.rect_filled(Rect::from_min_max(at(430.0, 170.0), at(1110.0, 470.0)), round(36.0), fade(pal.panel, 0.78));
+    let bar = |x0: f32, x1: f32, y: f32, h: f32, c: Color32| {
+        p.rect_filled(Rect::from_min_max(at(x0, y), at(x1, y + h)), round(h / 2.0), c);
+    };
+    bar(490.0, 930.0, 222.0, 56.0, pal.text);
+    bar(490.0, 780.0, 312.0, 36.0, pal.dim);
+    bar(490.0, 1050.0, 388.0, 28.0, fade(pal.text, 0.2));
+    bar(490.0, 850.0, 388.0, 28.0, pal.accent);
+    level_badge(p, icons, at(230.0, 320.0), 170.0 * s, level, f.bold.clone());
 }
 
 /// "13 480" (thousands grouped by a space).
