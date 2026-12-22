@@ -54,7 +54,7 @@ use lists::*;
 pub use motion::desktop_reduces_motion;
 use motion::*;
 use plan::Step;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

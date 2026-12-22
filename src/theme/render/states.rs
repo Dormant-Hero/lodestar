@@ -272,23 +272,31 @@ impl Looks {
     }
 }
 
+/// The lines `fixed_key_notes` gives at most, the last one counting the rest.
+const FIXED_KEY_NOTES: usize = 20;
+
 /// What a prepared view's states set that a state can't change, a line per state that does:
 /// the renderer leaves those keys as the element has them.
 pub(super) fn fixed_key_notes(view: &View) -> Vec<String> {
     let mut notes = vec![];
+    let mut more = 0;
     for e in &view.elements {
         e.for_each_nested(&mut |e| {
             for s in e.common().states.iter().flatten() {
-                let fixed: Vec<&str> = s.fixed_keys().collect();
-                if !fixed.is_empty() {
-                    let id = &e.common().id;
-                    notes.push(format!(
-                        "theme element {id:?}: a state can't change {}, left as it is",
-                        fixed.join(", ")
-                    ));
+                if s.fixed_keys().next().is_none() {
+                    continue;
                 }
+                if notes.len() + 1 == FIXED_KEY_NOTES {
+                    more += 1;
+                    continue;
+                }
+                let (id, fixed) = (&e.common().id, s.fixed_keys().collect::<Vec<_>>().join(", "));
+                notes.push(format!("theme element {id:?}: a state can't change {fixed}, left as it is"));
             }
         });
+    }
+    if more > 0 {
+        notes.push(format!("{more} more states set keys a state can't change"));
     }
     notes
 }

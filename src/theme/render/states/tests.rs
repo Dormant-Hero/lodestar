@@ -29,6 +29,14 @@ fn a_state_that_sets_a_key_it_cant_change_is_named_once_per_prepared_view() {
 }
 
 #[test]
+fn many_states_with_such_keys_are_counted_on_one_line() {
+    let rect = "type = \"rect\"\nstates = [{ when = \"{self.hovered}\", set = { id = \"x\" } }]\n";
+    let notes = fixed_key_notes(&page(&vec![rect; 100].join("[[desktop.views.page.elements]]\n")));
+    assert_eq!(notes.len(), 20);
+    assert_eq!(notes[19], "81 more states set keys a state can't change");
+}
+
+#[test]
 fn a_states_conditions_and_tip_are_compiled_with_the_view() {
     let texts = ["{var.tab} == 1 && 'compiled-with-the-view'", "{self.hovered} || 'compiled-with-the-view'"];
     let tip = "Play {game.name} compiled-with-the-view";

@@ -47,20 +47,30 @@ impl<'a> Binder<'a> {
         Binder { desk: Some(desk), ..*self }
     }
 
-    /// The items a `repeat` or `order` value gives: each item of a list value (`{game.genres}`,
-    /// `{game.links}` with their fields), else the text as one item, or none when it is empty.
-    pub(crate) fn list_items(&self, value: &str) -> Vec<EachItem> {
-        let mut out: Vec<EachItem> = vec![];
+    /// Calls `f` with each item a `repeat` or `order` value gives and its fields: each item of a
+    /// list value (`{game.genres}`, `{game.links}`), else the text as one item, or none when it
+    /// is empty.
+    pub(crate) fn each_listed(&self, value: &str, f: &mut OnRecord) {
         let mut push = |text: &str, fields: &[(&'static str, &str)]| {
             let text = text.trim();
             if !text.is_empty() {
-                let fields = fields.iter().map(|(k, v)| (*k, v.to_string())).collect();
-                out.push(EachItem { text: text.to_string(), index: out.len(), fields });
+                f(text, fields);
             }
         };
         if expr::template(value).each_record(self, &mut push).is_none() {
             push(&self.resolve(value, false), &[]);
         }
+    }
+
+    /// The first `most` items of a `repeat` value.
+    pub(crate) fn list_items(&self, value: &str, most: usize) -> Vec<EachItem> {
+        let mut out: Vec<EachItem> = vec![];
+        self.each_listed(value, &mut |text, fields| {
+            if out.len() < most {
+                let fields = fields.iter().map(|(k, v)| (*k, v.to_string())).collect();
+                out.push(EachItem { text: text.to_string(), index: out.len(), fields });
+            }
+        });
         out
     }
 }

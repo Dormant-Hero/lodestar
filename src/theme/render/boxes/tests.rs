@@ -2333,6 +2333,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
 mod actions;
 mod each;
 mod fixture;
+mod limits;
 mod slots;
 mod states;
 mod text_size;

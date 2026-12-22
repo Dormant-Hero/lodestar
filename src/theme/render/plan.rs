@@ -179,10 +179,9 @@ impl<'u> Hits<'u> {
     /// pointer holds while the pointer is where it would be, and one that hides it otherwise
     /// lets go there.
     pub(super) fn note_hidden(&mut self, f: &Frame, free: &mut [Piece], pieces: &[Piece]) {
+        let laid_out: HashSet<usize> = pieces.iter().map(|p| p.key).collect();
         for p in free {
-            if p.looks.as_ref().is_none_or(|l| l.states.pointer & l.states.places == 0)
-                || pieces.iter().any(|q| q.key == p.key)
-            {
+            if p.looks.as_ref().is_none_or(|l| l.states.pointer & l.states.places == 0) || laid_out.contains(&p.key) {
                 continue;
             }
             let each = p.each.clone();

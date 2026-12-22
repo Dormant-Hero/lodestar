@@ -1170,9 +1170,16 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
 fn in_order<'v>(b: &Binder, keys: &BoxKeys, children: &'v [Element], repeated: bool) -> Vec<(usize, &'v Element)> {
     let mut kids: Vec<(usize, &Element)> = children.iter().enumerate().collect();
     if let Some(order) = keys.order.as_deref().filter(|_| !repeated) {
-        let first = b.list_items(order);
+        let mut places: HashMap<&str, usize> = children.iter().map(|e| (e.common().id.as_str(), usize::MAX)).collect();
+        let mut named = 0;
+        b.each_listed(order, &mut |id, _| {
+            if let Some(place) = places.get_mut(id) {
+                *place = named.min(*place);
+            }
+            named += 1;
+        });
         // A stable sort: the ids named first in their order, the rest as the file has them.
-        kids.sort_by_key(|(_, e)| first.iter().position(|id| id.text == e.common().id).unwrap_or(first.len()));
+        kids.sort_by_key(|(_, e)| places.get(e.common().id.as_str()));
     }
     kids
 }
@@ -1187,9 +1194,7 @@ fn copies(b: &Binder, repeat: &str, children: &[Element], repeated: bool) -> Vec
     if let Some(n) = tests::forced_copies() {
         return (0..n.min(COPIES)).map(|index| EachItem { index, ..EachItem::default() }).collect();
     }
-    let mut items = b.list_items(repeat);
-    items.truncate(COPIES);
-    items
+    b.list_items(repeat, COPIES)
 }
 
 /// A tile, a row or a group header: one part drawn for many items, laid out once for all.
