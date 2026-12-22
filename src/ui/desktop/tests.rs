@@ -2432,6 +2432,23 @@ fn a_right_click_on_the_top_bar_opens_its_settings() {
     }
 }
 
+/// "Playing on launch: Settings → General…" opens While playing even when it was folded,
+/// for this visit only.
+#[test]
+fn the_playing_on_launch_link_opens_its_section() {
+    let mut st = sort_lib();
+    st.config.desktop.own_windows = false;
+    st.config.desktop.set_section_open("general.playing", true, false);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::SettingsAt(settings::Tab::General, "general.playing"));
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Set completion status to Playing when launching").is_some());
+    assert_eq!(st.config.desktop.settings_open.get("general.playing"), Some(&false), "still folded next time");
+}
+
 /// The input of a 1400 × 900 window at `time` seconds.
 fn window_at(time: f64) -> egui::RawInput {
     egui::RawInput { time: Some(time), ..window(1400.0) }
