@@ -11,7 +11,7 @@
 ### App menu
 - **Lodestar's AppImage can add itself to your app menu**: Settings → General → **Add Lodestar to the app menu**. It
   shows up there with the icon you chose, and on KDE Plasma the window has that icon too, instead of a yellow W. The
-  same place removes it again.
+  same place removes it again. New players are offered it on the welcome page.
 - Nothing is added unless you ask, and if Lodestar is in your menu already, through Gear Lever or AppImageLauncher for
   example, that entry stays as it is. Updates keep working, and if you move the AppImage, open it once from its new
   place and the menu follows.
