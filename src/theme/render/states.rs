@@ -31,8 +31,11 @@ pub(super) const LAYOUT_KEYS: &[&str] = &[
 /// The keys that change how big an element's content comes out, beside a text's `style`.
 const CONTENT_KEYS: &[&str] = &["text", "max_lines", "overflow", "chips", "value", "format", "clock", "path"];
 
-/// The most copies kept for one element, and for one piece of a layout: the oldest goes first.
-pub(super) const STATE_COPIES: usize = 64;
+/// The most different looks from states a part draws in one frame, all its tiles together (tiles
+/// share the looks they have in common): every element a part lays out may have one, and the
+/// pointer's more. Past them an element is drawn without its states. As many are kept from
+/// earlier frames.
+pub(super) const LOOKS: usize = 6_000;
 
 /// How many of an element's pointer states have all their mixes made at once.
 const POINTER_STATES: usize = 4;
@@ -91,6 +94,21 @@ impl Once {
     }
 }
 
+/// What a part has used of its limits in frame `frame`, all its tiles together.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Tally {
+    pub frame: u64,
+    /// Looks drawn (`LOOKS`), and made for mixes of the pointer's states (`AHEAD`).
+    looks: usize,
+    ahead: usize,
+}
+
+impl Tally {
+    pub(super) fn new(frame: u64) -> Tally {
+        Tally { frame, ..Tally::default() }
+    }
+}
+
 /// The states that place an element and those that paint it, by their bits.
 type Mix = (u16, u16);
 
@@ -108,8 +126,8 @@ pub(super) struct States {
     body_text: f32,
     /// The element as its copies are drawn (`Element::for_drawing`).
     own: Element,
-    /// The oldest first.
-    merged: RefCell<Vec<(Mix, Rc<Element>)>>,
+    /// By their mix, each with the frame it was last asked for in.
+    merged: RefCell<Vec<(Mix, u64, Rc<Element>)>>,
 }
 
 /// A state: its condition, the keys that lay the part out again and those drawn from a copy (a
@@ -189,12 +207,16 @@ impl States {
     }
 
     /// The element, without its children, with the states of `placing` placing it and those of
-    /// `painting` painting it, later states over earlier ones.
-    pub(super) fn with(&self, placing: u16, painting: u16, palette: &Palette) -> Rc<Element> {
+    /// `painting` painting it, later states over earlier ones; asked for in frame `frame`.
+    pub(super) fn with(&self, placing: u16, painting: u16, palette: &Palette, frame: u64) -> Rc<Element> {
         let mut merged = self.merged.borrow_mut();
-        if let Some((_, el)) = merged.iter().find(|(m, _)| *m == (placing, painting)) {
-            return el.clone();
-        }
+        let at = match merged.binary_search_by_key(&(placing, painting), |(mix, ..)| *mix) {
+            Ok(i) => {
+                merged[i].1 = frame;
+                return merged[i].2.clone();
+            }
+            Err(at) => at,
+        };
         let mut set = toml::Table::new();
         for (i, s) in self.list.iter().enumerate() {
             if placing & (1 << i) != 0 {
@@ -215,11 +237,17 @@ impl States {
             Err(_) => self.own.clone(),
         };
         let el = Rc::new(el);
-        if merged.len() == STATE_COPIES {
-            merged.remove(0);
-        }
-        merged.push(((placing, painting), el.clone()));
+        merged.insert(at, ((placing, painting), frame, el.clone()));
         el
+    }
+
+    pub(super) fn kept(&self) -> usize {
+        self.merged.borrow().len()
+    }
+
+    /// Let go of what no frame since `last` asked for.
+    pub(super) fn let_go(&self, last: u64) {
+        self.merged.borrow_mut().retain(|(_, used, _)| *used >= last);
     }
 }
 
@@ -233,9 +261,17 @@ pub(super) struct Looks {
     scale: f32,
     /// Whether every mix of the pointer's states is made as soon as one is needed (`AHEAD`).
     ahead: bool,
-    copies: Vec<(u16, Drawn)>,
-    /// The mixes of the data's states its copies have been made for.
-    seen: Vec<u16>,
+    /// By their mix.
+    copies: Vec<Made>,
+    /// The mixes of the data's states whose copies have been made ahead.
+    seen: HashSet<u16>,
+}
+
+struct Made {
+    mix: u16,
+    /// The frame it was last drawn in.
+    used: u64,
+    drawn: Drawn,
 }
 
 /// An element as a mix of its states draws it: a leaf placed in its rect, or a box's own keys
@@ -247,47 +283,56 @@ pub(super) enum Drawn {
 
 impl Looks {
     pub(super) fn new(states: Rc<States>, placing: u16, size: [f32; 2], scale: f32, ahead: bool) -> Looks {
-        Looks { states, placing, size, scale, ahead, copies: vec![], seen: vec![] }
+        Looks { states, placing, size, scale, ahead, copies: vec![], seen: HashSet::new() }
     }
 
-    /// The copy for the states of `holding`, None when none of them changes what is drawn.
-    /// The first time the data's states come to a mix, the copies for every mix of the
-    /// pointer's states with it are made, where they are made ahead.
-    pub(super) fn pick(&mut self, holding: u16, palette: &Palette) -> Option<&mut Drawn> {
-        let mask = holding & self.states.paints;
+    /// The copy for the states of `holding`, None when none of them changes what is drawn or the
+    /// part has drawn all the looks it may (`tally`). The first time the data's states come to a
+    /// mix, the copies for every mix of the pointer's states with it are made, where they are
+    /// made ahead.
+    pub(super) fn pick(&mut self, holding: u16, palette: &Palette, tally: &mut Tally) -> Option<&mut Drawn> {
+        let mix = holding & self.states.paints;
         let pointer = self.states.pointer & self.states.paints;
-        let data = mask & !pointer;
-        if self.ahead && !self.seen.contains(&data) {
-            self.make_mixes(data, pointer, palette);
-            self.seen.push(data);
-            let over = self.seen.len().saturating_sub(STATE_COPIES);
-            self.seen.drain(..over);
+        let data = mix & !pointer;
+        if pointer != 0 && self.ahead && tally.looks < LOOKS && tally.ahead < AHEAD && self.seen.insert(data) {
+            self.make_mixes(data, pointer, palette, tally);
         }
-        if mask == 0 {
+        if mix == 0 {
             return None;
         }
-        let i = match self.copies.iter().position(|(m, _)| *m == mask) {
-            Some(i) => i,
-            // Not made ahead, a fifth pointer state, or a copy let go.
-            None => self.keep(mask, palette),
-        };
-        Some(&mut self.copies[i].1)
+        let kept = self.find(mix);
+        if kept.is_err() || kept.is_ok_and(|i| self.copies[i].used != tally.frame) {
+            if tally.looks == LOOKS {
+                return None;
+            }
+            tally.looks += 1;
+        }
+        // Not made ahead, a fifth pointer state, or a copy let go.
+        let i = kept.unwrap_or_else(|i| self.make(i, mix, palette, tally.frame));
+        self.copies[i].used = tally.frame;
+        Some(&mut self.copies[i].drawn)
     }
 
-    fn make_mixes(&mut self, data: u16, pointer: u16, palette: &Palette) {
+    /// Where the copy for `mix` is, or where it belongs.
+    fn find(&self, mix: u16) -> Result<usize, usize> {
+        self.copies.binary_search_by_key(&mix, |c| c.mix)
+    }
+
+    fn make_mixes(&mut self, data: u16, pointer: u16, palette: &Palette, tally: &mut Tally) {
         let first: Vec<u16> = (0..16).map(|i| 1 << i).filter(|b| pointer & b != 0).take(POINTER_STATES).collect();
         for n in 0..1u16 << first.len() {
-            let m = first.iter().enumerate().filter(|(j, _)| n & (1 << j) != 0).fold(data, |m, (_, b)| m | b);
-            if m != 0 && !self.copies.iter().any(|(c, _)| *c == m) {
-                self.keep(m, palette);
+            let mix = first.iter().enumerate().filter(|(j, _)| n & (1 << j) != 0).fold(data, |m, (_, b)| m | b);
+            if let (true, Err(i)) = (mix != 0, self.find(mix)) {
+                self.make(i, mix, palette, tally.frame);
+                tally.ahead += 1;
             }
         }
     }
 
-    /// Make the copy for `mask`, letting the oldest go past `STATE_COPIES`; where it is kept.
-    fn keep(&mut self, mask: u16, palette: &Palette) -> usize {
-        let el = self.states.with(self.placing, mask, palette);
-        let copy = match &*el {
+    /// Make the copy for `mix` and put it at `i`, where it is kept.
+    fn make(&mut self, i: usize, mix: u16, palette: &Palette, frame: u64) -> usize {
+        let el = self.states.with(self.placing, mix, palette, frame);
+        let drawn = match &*el {
             Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. } => {
                 let mut common = Box::new(common.clone());
                 points::common_lengths(&mut common, self.scale);
@@ -295,11 +340,18 @@ impl Looks {
             }
             el => Drawn::Leaf(Box::new(points::place(el, self.size, self.scale))),
         };
-        if self.copies.len() == STATE_COPIES {
-            self.copies.remove(0);
-        }
-        self.copies.push((mask, copy));
-        self.copies.len() - 1
+        // Counted when it is drawn, so not marked as drawn in this frame yet.
+        self.copies.insert(i, Made { mix, used: frame.saturating_sub(1), drawn });
+        i
+    }
+
+    pub(super) fn kept(&self) -> usize {
+        self.copies.len()
+    }
+
+    /// Let go of the copies no frame since `last` drew.
+    pub(super) fn let_go(&mut self, last: u64) {
+        self.copies.retain(|c| c.used >= last);
     }
 }
 

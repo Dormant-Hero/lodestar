@@ -6,7 +6,7 @@ use super::actions::{self, Act, Acted};
 use super::bind::SelfState;
 use super::boxes::{Piece, What, in_frame, takes_space};
 use super::scroll::Placed;
-use super::states::Drawn;
+use super::states::{Drawn, Tally};
 use super::*;
 use std::ops::Range;
 
@@ -46,6 +46,8 @@ pub(super) struct Hits<'u> {
     /// The pointer's states that place an element and hold this frame, by the element's state
     /// key: what the next layout of a part drawn once places it by.
     pub pointed: Vec<(usize, u16)>,
+    /// What the part has used of its limits this frame.
+    pub tally: Tally,
 }
 
 impl<'u> Hits<'u> {
@@ -68,6 +70,7 @@ impl<'u> Hits<'u> {
             focused: None,
             outline: None,
             pointed: vec![],
+            tally: Tally::default(),
         }
     }
 
@@ -140,7 +143,7 @@ impl<'u> Hits<'u> {
     /// Work out what `p`, which the pointer finds in `rect`, looks like this frame: whether the
     /// pointer is on it and holds it down, and which of its states hold. The opacity it is drawn
     /// at, or None when its conditions take it out.
-    fn settle(&self, b: &Binder, p: &mut Piece, rect: Rect, palette: &Palette) -> Option<f32> {
+    fn settle(&mut self, b: &Binder, p: &mut Piece, rect: Rect, palette: &Palette) -> Option<f32> {
         p.holding = 0;
         let common = match &p.what {
             What::Box { common, .. } => &**common,
@@ -157,7 +160,7 @@ impl<'u> Hits<'u> {
         let mut opacity = common.opacity.get();
         if let Some(looks) = &mut p.looks {
             p.holding = looks.states.holding(&b.with_this(p.this));
-            match looks.pick(p.holding, palette) {
+            match looks.pick(p.holding, palette, &mut self.tally) {
                 Some(Drawn::Box(common, _)) => opacity = common.opacity.get(),
                 Some(Drawn::Leaf(el)) => opacity = el.common().opacity.get(),
                 None => {}
@@ -352,7 +355,7 @@ impl Renderer {
                 hits.outline = Some(drawn);
             }
             let b = f.binder_with(p.each.as_deref()).with_this(p.this);
-            let copy = p.looks.as_mut().and_then(|l| l.pick(p.holding, &f.theme.file.palette));
+            let copy = p.looks.as_mut().and_then(|l| l.pick(p.holding, &f.theme.file.palette, &mut hits.tally));
             match &mut p.what {
                 What::Box { common, look, .. } => match copy {
                     Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),

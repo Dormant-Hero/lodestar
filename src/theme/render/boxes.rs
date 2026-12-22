@@ -8,7 +8,7 @@
 
 use super::actions::Act;
 use super::bind::{EachItem, SelfState, Vars};
-use super::states::{AHEAD, Looks, Once};
+use super::states::{AHEAD, LOOKS, Looks, Once, States, Tally};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -342,6 +342,8 @@ impl Renderer {
         let placing = self.pointed.values().any(|(p, _)| *p == part);
         let at = rect.min.to_vec2();
         let mut hits = plan::Hits::new(ui, part, f.scene.interactive, desk.item);
+        let tally = self.tallies.get(&part).filter(|t| t.frame == self.frame_nr);
+        hits.tally = tally.copied().unwrap_or(Tally::new(self.frame_nr));
         // A repeated part's scroll boxes stay at their start.
         let game = f.base.game.map(|g| g.id);
         let offset = |hits: &plan::Hits, key| if repeats(part) { Vec2::ZERO } else { hits.offset(key, game) };
@@ -362,8 +364,11 @@ impl Renderer {
             }
             let moved = scroll::place(&free, |key| offset(&hits, key));
             hits.free = Some(HashMap::new());
+            // These looks only say where the pointer finds what is drawn below.
+            let drawn = std::mem::replace(&mut hits.tally, Tally::new(self.frame_nr));
             self.register(f, &mut hits, &mut free, moved.as_deref(), at);
             hits.note_hidden(f, &mut free, &pieces);
+            hits.tally = drawn;
             self.arranged.push((key, self.frame_nr, free));
         } else {
             self.register(f, &mut hits, &mut pieces, placed.as_deref(), at);
@@ -396,6 +401,7 @@ impl Renderer {
             }
         }
         hits.outline_focused(f.painter.clip_rect());
+        self.tallies.insert(part, hits.tally);
         f.out.action_rects.append(&mut hits.rects);
         f.out.acted.append(&mut hits.acted);
         // Most recently used last.
@@ -453,6 +459,21 @@ impl Renderer {
             && (self.arranged.len() > KEPT || held(&self.arranged) > PIECES)
         {
             self.arranged.remove(0);
+        }
+    }
+
+    /// As a frame starts, let go of the looks from states the last frame (`last`) didn't draw,
+    /// while more than `LOOKS` are kept.
+    pub(super) fn trim_looks(&mut self, last: Option<u64>) {
+        let last = last.unwrap_or_default();
+        let mut placed: Vec<&mut Box<Looks>> =
+            self.arranged.iter_mut().flat_map(|(.., pieces)| pieces).filter_map(|p| p.looks.as_mut()).collect();
+        if placed.iter().map(|l| l.kept()).sum::<usize>() > LOOKS {
+            placed.iter_mut().for_each(|l| l.let_go(last));
+        }
+        let states = || self.once.values().filter_map(|o| o.states.as_deref());
+        if states().map(States::kept).sum::<usize>() > LOOKS {
+            states().for_each(|s| s.let_go(last));
         }
     }
 
@@ -708,7 +729,7 @@ impl Renderer {
         let states = once(&mut self.once, el, f.theme.file.desktop.body_text()).states.clone()?;
         let pointed = self.pointed.get(&key).filter(|_| at.pointer).map_or(0, |(_, bits)| *bits);
         let mask = states.placing(&f.base, pointed);
-        (mask != 0).then(|| (mask, states.with(mask, 0, &f.theme.file.palette)))
+        (mask != 0).then(|| (mask, states.with(mask, 0, &f.theme.file.palette, self.frame_nr)))
     }
 
     /// What a leaf measures as. In a single-instance part a text that resolves empty or a picture

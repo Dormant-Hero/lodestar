@@ -251,6 +251,8 @@ pub struct Renderer {
     /// What is read once of each element of those parts, by where it is in memory: kept until
     /// another view is prepared.
     once: HashMap<*const Element, Rc<states::Once>>,
+    /// What each part has used of its limits in the frame it was last drawn in.
+    tallies: HashMap<DeskPart, states::Tally>,
     /// The pointer's states that place an element and held in the last frame, by the element's
     /// state key (states.rs): what the next layout of its part places it by. In key order, as
     /// the arrangement key hashes them.
@@ -563,6 +565,7 @@ impl Renderer {
             arranged: Vec::new(),
             vars: HashMap::new(),
             once: HashMap::new(),
+            tallies: HashMap::new(),
             pointed: Default::default(),
             unsettled: HashMap::new(),
             slot_sizes: HashMap::new(),
@@ -689,6 +692,7 @@ impl Renderer {
             self.gradients.next_frame();
             self.sweep_states();
             self.trim_arrangements(last);
+            self.trim_looks(last);
         }
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);
