@@ -4,7 +4,7 @@
 use super::*;
 use crate::theme::VarValue;
 use crate::theme::render::prepare::MERGES;
-use crate::theme::render::reading::{CHARGED, READING};
+use crate::theme::render::reading::{CHARGED, READING, TILES};
 use crate::theme::render::states::LOOKS;
 use crate::theme::render::states::tests::READS;
 
@@ -162,6 +162,22 @@ fn looks_no_longer_drawn_are_let_go() {
     let merged: usize = h.r.once.values().filter_map(|o| o.states.as_ref()).map(|s| s.kept()).sum();
     // 17,940 were drawn, 60 a frame.
     assert!(copies <= LOOKS + 60 && merged <= LOOKS + 60, "{copies} and {merged}");
+}
+
+#[test]
+fn tiles_share_what_they_may_read() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"rect\"\nid = \"k\"\nheight = 1\n".repeat(2_000);
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    h.part = DeskPart::Tile;
+    let games: Vec<Game> = (0..300).map(mixed).collect();
+    let mut painted = vec![];
+    for _ in 0..3 {
+        let (out, read) = counted(&CHARGED, || h.draw_items(vec2(16.0, 10.0), &games));
+        assert!(read <= TILES + READING, "{read}");
+        painted.push(out.shapes.len());
+    }
+    assert!(painted[0] > 20_000 && painted.iter().all(|n| *n == painted[0]), "{painted:?}");
 }
 
 #[test]

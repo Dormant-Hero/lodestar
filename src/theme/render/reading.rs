@@ -8,6 +8,8 @@ use std::cell::Cell;
 
 /// What a pass may read, about a byte each: far more than a part made to be looked at reads.
 pub(super) const READING: usize = 4_000_000;
+/// What the tiles, list rows or group headers drawn in one frame may read together.
+pub(super) const TILES: usize = 6_000_000;
 /// What showing an element's tip, or writing its actions when it is clicked, may read.
 pub(super) const TIP: usize = READING / 8;
 

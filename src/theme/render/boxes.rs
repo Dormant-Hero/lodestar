@@ -344,15 +344,23 @@ impl Renderer {
             let game = f.base.game.filter(|_| !repeats(part)).map(|g| g.id);
             sizes.thaw(drawn_for(size, game, f.base.desk.and_then(|d| d.vars)));
         }
+        let tally = self.tallies.get(&part).filter(|t| t.frame == self.frame_nr);
+        let mut tally = tally.copied().unwrap_or(Tally::new(self.frame_nr));
+        let tiles_left = reading::TILES.saturating_sub(tally.read);
+        if repeats(part) && tiles_left == 0 {
+            return;
+        }
         let key = self.arrangement_key(f, view, part, size, true);
+        tally.read += f.read_of(READING);
         let mut pieces = self.arrangement(f, view, part, size, key, true);
+        // Tiles share what they may read; a part drawn once has it for each pass over it.
+        let allowance = if repeats(part) { READING.min(tiles_left) } else { READING };
         // While the pointer's states place elements, the pointer finds each where it is without
         // them, so a state that moves an element can't move it from under the pointer and back.
         let placing = self.pointed.values().any(|(p, _)| *p == part);
         let at = rect.min.to_vec2();
         let mut hits = plan::Hits::new(ui, part, f.scene.interactive, desk.item);
-        let tally = self.tallies.get(&part).filter(|t| t.frame == self.frame_nr);
-        hits.tally = tally.copied().unwrap_or(Tally::new(self.frame_nr));
+        hits.tally = tally;
         // A repeated part's scroll boxes stay at their start.
         let game = f.base.game.map(|g| g.id);
         let offset = |hits: &plan::Hits, key| if repeats(part) { Vec2::ZERO } else { hits.offset(key, game) };
@@ -381,13 +389,15 @@ impl Renderer {
             hits.tally = drawn;
             self.arranged.push((key.hash, self.frame_nr, free));
         } else {
-            f.read_up_to(READING);
+            f.read_up_to(allowance);
             self.register(f, &mut hits, &mut pieces, placed.as_deref(), at);
+            hits.tally.read += f.read_of(allowance);
         }
         let mut steps = std::mem::take(&mut self.steps);
-        f.read_up_to(READING);
+        f.read_up_to(allowance);
         self.plan(f, &mut hits, &mut pieces, placed.as_deref(), at, &mut steps);
-        f.read_up_to(READING);
+        hits.tally.read += f.read_of(allowance);
+        f.read_up_to(allowance);
         for step in &steps {
             match step {
                 Step::Paint(range) => {
@@ -405,6 +415,7 @@ impl Renderer {
                 }
             }
         }
+        hits.tally.read += f.read_of(allowance);
         f.painter.set_layer_id(hits.layer(0));
         self.steps = steps;
         if !repeats(part) {
@@ -957,6 +968,11 @@ impl<'a, 'b> Frame<'a, 'b> {
         if let Some(reading) = self.base.desk.and_then(|d| d.reading) {
             reading.refill(most);
         }
+    }
+
+    /// What the pass started with `most` has read.
+    fn read_of(&self, most: usize) -> usize {
+        self.base.desk.and_then(|d| d.reading).map_or(0, |r| most - r.left())
     }
 
     /// The binder a piece is drawn with: the frame's, for the item of its repeated box.

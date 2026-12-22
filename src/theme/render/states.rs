@@ -101,6 +101,8 @@ pub(super) struct Tally {
     /// Looks drawn (`LOOKS`), and made for mixes of the pointer's states (`AHEAD`).
     looks: usize,
     ahead: usize,
+    /// Read by a repeated part's tiles (`reading::TILES`).
+    pub read: usize,
 }
 
 impl Tally {

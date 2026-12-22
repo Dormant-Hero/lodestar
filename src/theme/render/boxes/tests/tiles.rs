@@ -154,12 +154,12 @@ fn thousands_of_tiles_keep_their_pictures_states_and_rest() {
     let mut h = Harness::with_files(&src, &[("a.png", 30, 40), ("b.png", 40, 30), ("c.png", 20, 20)]);
     h.part = DeskPart::Tile;
     let dir = h.theme.dir().unwrap().to_path_buf();
-    let mut all = games(5000);
+    let mut all = games(3000);
     for g in &mut all {
         g.art.cover = Some(dir.join("a.png"));
     }
     let tile = vec2(120.0, 200.0);
-    let settled = |h: &Harness| h.images.waiting() == 0 && h.r.states.len() == 15_000;
+    let settled = |h: &Harness| h.images.waiting() == 0 && h.r.states.len() == 9_000;
     for _ in 0..1000 {
         h.draw_items(tile, &all);
         if settled(&h) {
@@ -182,7 +182,7 @@ fn a_state_unused_for_300_frames_is_forgotten_once_there_are_many() {
     let mut h = Harness::with_files(TILE, &[("a.png", 30, 40)]);
     h.part = DeskPart::Tile;
     let cover = h.theme.dir().unwrap().join("a.png");
-    let mut all = games(5000);
+    let mut all = games(4500);
     all[..10].iter_mut().for_each(|g| g.art.cover = Some(cover.clone()));
     let tile = vec2(120.0, 160.0);
     let ready = |h: &Harness| -> Vec<Option<f64>> {
@@ -200,11 +200,11 @@ fn a_state_unused_for_300_frames_is_forgotten_once_there_are_many() {
     }
     let started = ready(&h);
     h.draw_items(tile, &all);
-    assert_eq!(h.r.states.len(), 5000, "one state per tile's cover");
+    assert_eq!(h.r.states.len(), 4500, "one state per tile's cover");
     for _ in 0..299 {
         h.draw_items(tile, &all[..10]);
     }
-    assert_eq!(h.r.states.len(), 5000, "kept for 300 frames");
+    assert_eq!(h.r.states.len(), 4500, "kept for 300 frames");
     for _ in 0..100 {
         h.draw_items(tile, &all[..10]);
     }
