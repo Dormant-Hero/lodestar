@@ -528,11 +528,13 @@ impl Lanes {
 /// Settings → Appearance → Top bar: the controls the user took off the desktop top bar and,
 /// once the bar was customised, where each one is. Only what was taken out is kept in `hidden`,
 /// so everything shows by default, including controls added later. An id this version doesn't
-/// know is kept and ignored.
+/// know is kept in `hidden`; in the layout it is ignored, and left out once this version
+/// arranges the bar again.
 ///
 /// The layout (`left`, `middle`, `right`) is written only once the user arranges the bar; until
 /// then the bar keeps today's order. `hidden` stays in step with it, so a Lodestar from before
-/// the layout still leaves off what the user took off.
+/// the layout still leaves off what the user took off. (A control such a Lodestar puts back
+/// stays off an arranged bar: the layout doesn't have it.)
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TopBarChoice {
@@ -600,9 +602,14 @@ impl TopBarChoice {
         Lanes { left: read(&self.left), middle: read(&self.middle), right: read(&self.right) }
     }
 
-    /// Does the top bar show `item` (on its bar, room allowing)?
+    /// Does the top bar show `item` (on its bar, room allowing)? The same as finding it in
+    /// `lanes()`, without building them: it is asked many times a frame.
     pub fn shows(&self, item: TopBarItem) -> bool {
-        self.lanes().find(item).is_some()
+        let key = item.key();
+        if self.hidden.iter().any(|x| x == key) {
+            return false;
+        }
+        !self.customised() || [&self.left, &self.middle, &self.right].into_iter().flatten().flatten().any(|k| k == key)
     }
 
     /// Put `item` on the bar or take it off. Back on a customised bar, it goes to the part it is

@@ -1521,8 +1521,23 @@ mod tests {
         assert_eq!(back.desktop.topbar.lanes(), lanes);
         let off: Vec<&str> = back.desktop.topbar.hidden.iter().map(String::as_str).collect();
         assert_eq!(off, ["name", "views", "card", "cover_size", "show", "random", "group", "sort", "reverse"]);
-        // What an older Lodestar reads: only `hidden`.
         assert!(TopBarItem::ALL.iter().all(|&i| back.desktop.topbar.shows(i) == !off.contains(&i.key())));
+        // What a Lodestar from before the layout reads: `hidden` alone, the rest unknown to it.
+        #[derive(serde::Deserialize)]
+        struct OldBar {
+            #[serde(default)]
+            hidden: Vec<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct OldDesktop {
+            topbar: OldBar,
+        }
+        #[derive(serde::Deserialize)]
+        struct Old {
+            desktop: OldDesktop,
+        }
+        let old: Old = toml::from_str(&text).unwrap();
+        assert_eq!(old.desktop.topbar.hidden, back.desktop.topbar.hidden);
     }
 
     /// On an arranged bar a control put back goes to its own part, where today's order puts it;
