@@ -167,11 +167,16 @@ pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
 }
 
 /// Whether an update left the menu behind, by a few of its files: quick enough for every start.
-/// It still has an icon Lodestar no longer offers ([`super::RETIRED`]), or `now`, the one in use,
-/// as it was drawn for small sizes before. ([`check`] says whether the files are Lodestar's.)
+/// It still has an icon Lodestar no longer offers ([`super::RETIRED`]), the default one that
+/// install.sh put over `now`, the one in use, or `now` as it was drawn for small sizes before.
+/// ([`check`] says whether the files are Lodestar's.)
 pub fn outdated(hicolor: &Path, now: &Art) -> bool {
     let Ok(svg) = custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg"))) else { return false };
     if super::RETIRED.iter().any(|r| r.svg() == svg) {
+        return true;
+    }
+    let default = super::default_builtin();
+    if svg == default.svg() && !matches!(now, Art::Builtin(b) if b.id == default.id) {
         return true;
     }
     let same = |n: u32| {
@@ -230,6 +235,20 @@ pub fn refresh(hicolor: &Path) {
         rebuild_gtk_cache(hicolor);
     }
     super::kde::icons_changed();
+}
+
+/// [`refresh`] at a start, where the window waits for it: for at most `limit`, then it goes on by
+/// itself (a session bus that doesn't answer, a tool that hangs).
+pub fn refresh_within(hicolor: &Path, limit: std::time::Duration) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let dir = hicolor.to_path_buf();
+    std::thread::spawn(move || {
+        refresh(&dir);
+        let _ = done.send(());
+    });
+    if wait.recv_timeout(limit).is_err() {
+        log::info!("menu icon: the desktop is still being told");
+    }
 }
 
 fn rebuild_gtk_cache(hicolor: &Path) {

@@ -245,22 +245,26 @@ fn choice_of(b: &'static icon::Builtin) -> Choice {
     Choice { id: b.id.into(), name: b.name.into(), art: Art::Builtin(b) }
 }
 
-/// An app menu that an update left with an icon Lodestar no longer offers, or with older drawings
-/// of the one in use, gets `now`, the one in use, when every file there is Lodestar's own. Called
-/// before the window opens, so that the desktop never shows the old icon for it; only the first
-/// start after an update has anything to do.
+/// How long the window waits at most for the desktop to hear of a new menu icon.
+const TELL_LIMIT: std::time::Duration = std::time::Duration::from_millis(700);
+
+/// An app menu that an update left with an icon Lodestar no longer offers, with the default
+/// instead of the one chosen, or with older drawings of it, gets `now`, the one in use, when every
+/// file there is Lodestar's own. Called before the window opens, so that the desktop never shows
+/// the old icon for it; only the first start after an update has anything to do.
 pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
     if !menu::outdated(hicolor, &now.art) {
         return;
     }
     let record = menu::Record::new(data_dir);
     // The icon in use too: a change cut off halfway leaves some of its files.
-    let known: Vec<Art> = icon::RETIRED.iter().map(Art::Builtin).chain([now.art.clone()]).collect();
+    let builtins = icon::RETIRED.iter().chain([icon::default_builtin()]).map(Art::Builtin);
+    let known: Vec<Art> = builtins.chain([now.art.clone()]).collect();
     match menu::check(hicolor, &record, &known) {
         menu::Found::Ours(_) => match menu::apply(hicolor, &record, &now.art) {
             Ok(()) => {
-                menu::refresh(hicolor);
-                log::info!("menu icon changed from an old one to {}", now.id);
+                menu::refresh_within(hicolor, TELL_LIMIT);
+                log::info!("menu icon changed to {}, the one in use", now.id);
             }
             Err(e) => log::warn!("menu icon: changing {}: {e:#}", hicolor.display()),
         },
@@ -508,6 +512,24 @@ mod tests {
         assert_eq!(st.menu_icon(), MenuIcon::Shows("aurora".into()));
     }
 
+    /// install.sh, run again for an update, puts the default over the icon the user chose: the next
+    /// start puts that one back.
+    #[test]
+    fn a_chosen_icon_comes_back_after_install_sh() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        icon::export(&hicolor(&st)).unwrap();
+        st.config.app_icon = "dusk".into();
+        start(&st);
+        st.check_menu_icon(false);
+        assert_eq!(st.menu_icon(), MenuIcon::Shows("dusk".into()));
+        st.use_own_app_icon(Arc::new(image::RgbaImage::from_pixel(64, 64, image::Rgba([7, 90, 7, 255])))).unwrap();
+        icon::export(&hicolor(&st)).unwrap();
+        start(&st);
+        st.check_menu_icon(false);
+        assert_eq!(st.menu_icon(), MenuIcon::Shows(CUSTOM.into()));
+    }
+
     /// The icon in use with small sizes drawn again since: the menu gets the new ones, when
     /// Lodestar wrote the old ones.
     #[test]
@@ -528,7 +550,7 @@ mod tests {
         assert!(std::fs::read(&png).unwrap() == new);
     }
 
-    /// Any other menu icon stays at start: one of Lodestar's that is still offered, someone
+    /// Any other menu icon stays at start: another of Lodestar's that is still offered, someone
     /// else's, one with a file changed by hand, none at all.
     #[test]
     fn only_classic_is_replaced_at_start() {
