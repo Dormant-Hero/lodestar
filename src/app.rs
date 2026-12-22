@@ -146,6 +146,8 @@ pub enum DesktopOpen {
     ReviewFoundVideos,
     /// Add music.
     AddMusic,
+    /// The gamer card's page with "Look and icons" open.
+    GamerCardLook,
 }
 
 pub struct AppState {

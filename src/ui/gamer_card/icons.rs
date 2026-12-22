@@ -562,13 +562,6 @@ pub fn prepare_folder(data_dir: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// The choice after `value` in `choices` (a set no longer there counts as the stars, the one it
-/// shows as).
-pub fn next_choice(choices: &[(String, String)], value: &str) -> String {
-    let at = choices.iter().position(|(v, _)| v == value).unwrap_or(0);
-    choices.get((at + 1) % choices.len().max(1)).map_or_else(|| STARS.to_string(), |(v, _)| v.clone())
-}
-
 /// "Open icon folder": make it ready and show it.
 pub fn open_folder(st: &mut AppState) {
     match prepare_folder(&st.paths.data_dir) {

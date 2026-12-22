@@ -27,6 +27,11 @@ pub enum Act {
     /// Settings → Visuals: download the store clips now (`AppState::download_store_clips_now`).
     DownloadStoreClips,
     Rescan,
+    /// Settings → Visuals: the gamer card's look and its icons (card_choice.rs).
+    CardLooksMenu,
+    SetCardLook(&'static str),
+    CardIconsMenu,
+    SetCardIcons(String),
     ThemeMenu,
     SetTheme(String),
     VariantMenu,
@@ -283,8 +288,6 @@ pub enum Setting {
     GamerCard,
     /// The gamer card's level chip next to the clock.
     GamerCardChip,
-    /// The gamer card's icon set (the next one).
-    GamerCardIcons,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
     /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).
@@ -351,6 +354,8 @@ pub enum MenuKind {
     /// Menu → Power.
     Power,
     Themes,
+    CardLooks,
+    CardIcons,
     Variants,
     Schemes,
     ThemeOptions,
@@ -431,6 +436,8 @@ pub struct Menu {
     pub hints: Option<Vec<crate::theme::render::draw::Hint>>,
     /// The row under the pointer last frame: the help panel is sized for the help it shows.
     hovered: Option<usize>,
+    /// Room kept under the list for something its owner draws there (`MenuOut::reserved`).
+    pub reserve: f32,
     scroll: f32,
     scroll_init: bool,
 }
@@ -443,6 +450,8 @@ pub struct MenuOut {
     pub dismissed: bool,
     /// A tab was clicked.
     pub tab: Option<usize>,
+    /// Where the room asked for with `Menu::reserve` is.
+    pub reserved: Option<Rect>,
 }
 
 impl Menu {
@@ -462,6 +471,7 @@ impl Menu {
             tab: 0,
             hints: None,
             hovered: None,
+            reserve: 0.0,
             scroll: 0.0,
             scroll_init: false,
         }
@@ -548,6 +558,21 @@ impl Menu {
         self.items.get(self.sel).and_then(|i| i.act.as_ref())
     }
 
+    /// The row pointed at with the mouse, else the selected one's action.
+    pub fn pointed_act(&self) -> Option<&Act> {
+        self.hovered.and_then(|i| self.items.get(i)).and_then(|i| i.act.as_ref()).or(self.selected_act())
+    }
+
+    /// The screen left of the panel (one sliding in from the right).
+    pub fn room_beside(&self, screen: Rect, look: &Look) -> Rect {
+        Rect::from_min_max(screen.min, pos2(screen.right() - self.panel_width(screen, look), screen.bottom()))
+    }
+
+    /// The panel's width inside its margins.
+    pub fn inner_width(&self, screen: Rect, look: &Look) -> f32 {
+        self.panel_width(screen, look) - 2.0 * look.h(0.04)
+    }
+
     /// Panel width for a screen.
     fn panel_width(&self, screen: Rect, look: &Look) -> f32 {
         let frac = if self.centred {
@@ -595,8 +620,13 @@ impl Menu {
         let list_top = self.draw_header(&p, look, inner, &m, pointer, &mut out);
         let list = Rect::from_min_max(
             pos2(inner.left() - pad * 0.4, list_top),
-            pos2(inner.right() + pad * 0.4, inner.bottom() - m.footer_h - m.help_h),
+            pos2(inner.right() + pad * 0.4, inner.bottom() - m.footer_h - m.help_h - self.reserve),
         );
+        if self.reserve > 0.0 {
+            let bottom = inner.bottom() - m.footer_h;
+            out.reserved =
+                Some(Rect::from_min_max(pos2(inner.left(), bottom - self.reserve), pos2(inner.right(), bottom)));
+        }
         self.draw_footer(&p, look, inner, m.footer_h);
         self.scroll_to_selection(&m, list.height(), dt, &mut out);
         let hovered = self.draw_rows(&p, look, list, &m, pointer, &mut out);

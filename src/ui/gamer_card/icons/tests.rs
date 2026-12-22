@@ -161,16 +161,6 @@ fn the_folder_opens_whatever_is_already_there_by_the_examples_name() {
 }
 
 #[test]
-fn the_controller_steps_from_a_set_no_longer_there_as_from_the_stars() {
-    let c: Vec<(String, String)> =
-        ["stars", "trophies", "own:Mine"].iter().map(|v| (v.to_string(), String::new())).collect();
-    assert_eq!(next_choice(&c, "stars"), "trophies");
-    assert_eq!(next_choice(&c, "own:Mine"), "stars");
-    assert_eq!(next_choice(&c, "own:Gone"), "trophies", "it showed as Stars, so the next is Trophies");
-    assert_eq!(next_choice(&[], "stars"), "stars");
-}
-
-#[test]
 fn rendered_built_in_pictures_are_kept_for_one_set_and_up_to_a_limit() {
     let mut cache: HashMap<Key, u32> = HashMap::new();
     let mut made = 0;
