@@ -87,7 +87,8 @@ impl ControllerUi {
             let how = "In desktop mode: right-click the game → Save backups… → Add folder…";
             // Why it isn't known is in the status line above, unless that has something else to say
             // (its backups).
-            v.push(if matches!(status, Some(crate::saves_app::SaveStatus::Unknown { .. })) {
+            use crate::saves_app::SaveStatus;
+            v.push(if matches!(status, Some(SaveStatus::Unknown { .. } | SaveStatus::NotPlayed)) {
                 Item::info("Add its save folder", how)
             } else {
                 let shared =

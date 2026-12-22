@@ -167,6 +167,8 @@ pub enum SaveStatus {
     /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
     /// games too.
     Unknown { shared: bool },
+    /// The list doesn't know it, and it was never played as far as Lodestar knows.
+    NotPlayed,
     /// It keeps its progress in the Windows registry, not in files.
     Registry,
 }
@@ -205,6 +207,7 @@ impl SaveStatus {
                                                       prefix other games share, so Lodestar doesn't guess which \
                                                       files there are its: add its save folder."
                 .into(),
+            SaveStatus::NotPlayed => format!("{} {}", crate::saves::NOT_PLAYED, crate::saves::NOT_PLAYED_ADD),
             SaveStatus::Registry => crate::saves::REGISTRY_GAME.into(),
         }
     }
@@ -223,6 +226,7 @@ impl SaveStatus {
             SaveStatus::InBackups { .. } => "In your backups".into(),
             SaveStatus::NoSaves { .. } => "No saves yet".into(),
             SaveStatus::Unknown { .. } => "Folder not known".into(),
+            SaveStatus::NotPlayed => "Not played yet".into(),
             SaveStatus::Registry => "Can't be backed up yet".into(),
         }
     }
@@ -231,6 +235,11 @@ impl SaveStatus {
     pub fn backed_up(&self) -> bool {
         matches!(self, SaveStatus::BackedUp { .. })
     }
+}
+
+/// Lodestar knows of no play of it (it may have been played outside Lodestar all the same).
+pub fn never_played(g: &Game) -> bool {
+    g.play_count == 0 && g.playtime_secs == 0 && g.last_played.is_none()
 }
 
 /// The game's mark in the lists (`show_mark`): its newest backup's time, when it has one and save
@@ -947,6 +956,7 @@ impl AppState {
             (false, Some(b)) => SaveStatus::InBackups { when: b.created },
             (false, None) if v.registry == Some(crate::saves::find::InRegistry::All) && !own => SaveStatus::Registry,
             (false, None) if v.shipped => SaveStatus::NoSaves { shipped: true },
+            (false, None) if !v.known && !own && never_played(g) => SaveStatus::NotPlayed,
             (false, None) if !v.known && !own => SaveStatus::Unknown { shared: v.prefix_shared },
             (false, None) => SaveStatus::NoSaves { shipped: false },
         })
@@ -1203,6 +1213,11 @@ impl AppState {
                         }
                         Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
                             format!("No saves of {name} were found on this computer.")
+                        } else if self.library.get(*id).is_some_and(never_played) {
+                            format!(
+                                "Lodestar hasn't seen {name} played yet. If you already have saves, add its save folder \
+                                 in desktop mode: right-click it → Save backups…"
+                            )
                         } else {
                             format!(
                                 "Lodestar doesn't know where {name} keeps its saves. Add its save folder in desktop \
@@ -1533,6 +1548,26 @@ mod tests {
         assert_eq!(say(Some(InRegistry::All), vec![folder]), SaveStatus::NotYet);
         assert_eq!(say(Some(InRegistry::Part), vec![]), SaveStatus::Unknown { shared: false });
         assert!(SaveStatus::Registry.line(0).contains("Windows registry"));
+    }
+
+    /// Of a game the list doesn't know, only one that was played is said to save somewhere unknown.
+    #[test]
+    fn a_game_never_played_isnt_said_to_have_lost_its_saves() {
+        let t = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(t.path());
+        st.config.save_backups.enabled = true;
+        let mut say = |g: Game, known| {
+            st.library.replace(vec![Game { id: 1, ..g }]);
+            st.saves.page_view = Some((1, Some(View { known, ..Default::default() })));
+            st.save_status(1).unwrap()
+        };
+        let new = || Game::blank("Made-up Climb");
+        assert_eq!(say(new(), false), SaveStatus::NotPlayed);
+        assert_eq!(say(new(), true), SaveStatus::NoSaves { shipped: false });
+        let unknown = SaveStatus::Unknown { shared: false };
+        assert_eq!(say(Game { play_count: 1, ..new() }, false), unknown);
+        assert_eq!(say(Game { playtime_secs: 60, ..new() }, false), unknown);
+        assert_eq!(say(Game { last_played: Some(5), ..new() }, false), unknown);
     }
 
     #[test]

@@ -132,7 +132,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                     acts.push(Action::Settings(Tab::SaveBackups));
                 }
             }
-            SaveStatus::Unknown { .. } => {
+            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed => {
                 if ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked() {
                     acts.push(Action::SaveBackups(id));
                 }

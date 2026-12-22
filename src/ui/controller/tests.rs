@@ -2057,7 +2057,8 @@ fn an_unknown_game_points_to_desktop_mode() {
     st.saves.view = Some((1, Some(View::default())));
     let items = ControllerUi::save_backup_items(&st, 1);
     let says = |l: &str| items.iter().find(|i| i.label == l).and_then(|i| i.value.clone()).unwrap_or_default();
-    assert!(says("Saves").starts_with("Lodestar doesn't know where this game saves."), "{}", says("Saves"));
+    // (Alpha was never played.)
+    assert!(says("Saves").starts_with("Lodestar hasn't seen this game played yet."), "{}", says("Saves"));
     assert!(says("Add its save folder").starts_with("In desktop mode:"), "why is said once");
     assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
     assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));

@@ -6,6 +6,8 @@
 - **Lodestar says when a game keeps its progress in the Windows registry**, not in files, instead of asking for a save
   folder that doesn't exist. That can't be backed up yet. A game that has save files as well is backed up as before,
   with a note that part of its progress isn't in the backups.
+- A game you haven't played yet is no longer said to save somewhere Lodestar doesn't know: it says it hasn't seen the
+  game played yet.
 
 ## 0.18.23 — 22 December 2026
 
