@@ -23,7 +23,7 @@ impl ControllerUi {
             .map(|id| {
                 let value = match id {
                     _ if id == chosen => "Current",
-                    STYLE_PICTURE if st.config.gamer_card.picture.is_none() => "Choose in desktop mode",
+                    STYLE_PICTURE if !gc::has_picture(st) => "Choose in desktop mode",
                     _ => "",
                 };
                 Item::value(gc::style(id).label, value, Act::SetCardLook(id))
@@ -56,7 +56,7 @@ impl ControllerUi {
     /// A on a look: keep it. "Your picture" without one goes to the card in desktop mode, where
     /// one is chosen.
     pub(super) fn set_card_look(&mut self, st: &mut AppState, id: &str) {
-        if id == STYLE_PICTURE && st.config.gamer_card.picture.is_none() {
+        if id == STYLE_PICTURE && !gc::has_picture(st) {
             self.close_menus(st);
             st.desktop_open = Some(DesktopOpen::GamerCardLook);
             st.switch_mode(Mode::Desktop);
@@ -215,7 +215,10 @@ mod tests {
 
     #[test]
     fn a_picture_is_chosen_in_desktop_mode_while_there_is_none() {
-        let (_dir, mut st) = state();
+        let (dir, mut st) = state();
+        // One chosen earlier and deleted since is none.
+        let picture = dir.path().join("picture.png");
+        st.config.gamer_card.picture = Some(picture.clone());
         let mut ui = ui_in_settings(&st);
         ui.menu_act(&mut st, Act::CardLooksMenu, 0.0);
         let last = ui.menus.last().unwrap().items.last().unwrap();
@@ -225,7 +228,7 @@ mod tests {
         assert_eq!(st.desktop_open, Some(DesktopOpen::GamerCardLook));
         assert!(ui.menus.is_empty());
         // With one it is a look like the others.
-        st.config.gamer_card.picture = Some("/x/picture.png".into());
+        std::fs::write(&picture, b"x").unwrap();
         ui.menu_act(&mut st, Act::SetCardLook(STYLE_PICTURE), 0.0);
         assert_eq!(st.config.gamer_card.style, STYLE_PICTURE);
     }

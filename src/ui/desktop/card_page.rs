@@ -184,8 +184,9 @@ impl DesktopUi {
                 st.config.gamer_card.style = STYLE_GAME.into();
                 st.save_config();
             }
+            // A double click asks once.
             Some(Click::ChoosePicture) => {
-                if let Some(p) = self.card.as_mut() {
+                if let Some(p) = self.card.as_mut().filter(|p| p.pick.is_none()) {
                     p.pick = Some(Pick::start(&ctx, PickKind::Image, "Choose a picture for your card", None));
                 }
             }
@@ -296,7 +297,7 @@ fn choosers(
     ui.label(RichText::new("Look").strong().color(pal.text));
     ui.add_space(4.0);
     if let Some(id) = super::card_choices::looks(ui, st, pal, fonts, card) {
-        if id == STYLE_PICTURE && st.config.gamer_card.picture.is_none() {
+        if id == STYLE_PICTURE && !gc::has_picture(st) {
             *click = Some(Click::ChoosePicture);
         } else if id != cur {
             *click = Some(Click::Style(id.to_string()));

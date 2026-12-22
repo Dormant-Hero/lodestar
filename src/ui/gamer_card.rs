@@ -391,6 +391,11 @@ fn picture_path_of(st: &AppState, style: &str, best: Option<GameId>) -> Option<P
     }
 }
 
+/// There is a picture of the player's to show (one that was moved or deleted is none).
+pub fn has_picture(st: &AppState) -> bool {
+    picture_path_of(st, STYLE_PICTURE, None).is_some()
+}
+
 /// The model of a card with nothing on it (one not opened yet, in a preview).
 pub fn empty_model(st: &AppState) -> Model {
     let c = Card::compute(&HashMap::new(), &|_, _| false);
