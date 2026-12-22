@@ -8,7 +8,8 @@
 //! ([`Record`]: the user's earlier picture, or a change that was cut off halfway). An AppImage
 //! tool (Gear Lever, AppImageLauncher) keeps its own copy of the icon under another name, and a
 //! menu entry Lodestar didn't write is never touched; then Settings says the menu icon can't be
-//! changed from Lodestar.
+//! changed from Lodestar. For a menu entry of its own (app_menu.rs) Lodestar puts the icons there
+//! ([`put`]) and takes them away again ([`remove`]).
 
 use super::{Art, custom};
 use crate::fsutil::write_atomic;
@@ -70,9 +71,8 @@ impl Record {
 
     /// The change is over, or there is nothing of Lodestar's left to change.
     pub fn settled(&self) {
-        match std::fs::remove_file(self.under_way()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => log::debug!("menu icon: {e}"),
-            _ => {}
+        if let Err(e) = gone(std::fs::remove_file(self.under_way())) {
+            log::debug!("menu icon: {e}");
         }
     }
 }
@@ -82,11 +82,22 @@ fn sha256(bytes: &[u8]) -> String {
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What is in a folder; None when there is no such folder. An error when it can't be read: whose
+/// icons are in it isn't known then.
+fn listed(dir: &Path) -> Result<Option<std::fs::ReadDir>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::read_dir(dir) {
+        Ok(entries) => Ok(Some(entries)),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(e) => Err(format!("{} can't be read ({e})", dir.display())),
+    }
+}
+
 /// The files under Lodestar's name: `(size folder, file)`, the folder `None` for `scalable`. An
 /// error says what is there that Lodestar never writes (so it writes nothing at all).
 fn files(hicolor: &Path) -> Result<Vec<(Option<u32>, PathBuf)>, String> {
     let mut out = vec![];
-    let Ok(dirs) = std::fs::read_dir(hicolor) else { return Ok(out) };
+    let Some(dirs) = listed(hicolor)? else { return Ok(out) };
     // A linked folder leads elsewhere (another theme, a dotfiles folder).
     let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
     if linked(hicolor) {
@@ -97,7 +108,7 @@ fn files(hicolor: &Path) -> Result<Vec<(Option<u32>, PathBuf)>, String> {
         if let Some(p) = [d.path(), apps.clone()].into_iter().find(|p| linked(p)) {
             return Err(format!("{} is a link", p.display()));
         }
-        let Ok(entries) = std::fs::read_dir(&apps) else { continue };
+        let Some(entries) = listed(&apps)? else { continue };
         for e in entries.flatten() {
             let p = e.path();
             if p.file_stem().and_then(|s| s.to_str()) != Some(NAME) {
@@ -222,14 +233,52 @@ pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
         write_atomic(p, bytes)?;
     }
     if let Art::Image(_) = art {
-        match std::fs::remove_file(&scalable) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
+        gone(std::fs::remove_file(&scalable))?;
     }
     // Nothing of an earlier icon is left: only these are Lodestar's now.
     record.write(&hashes)?;
     Ok(())
+}
+
+/// Put `art` in the menu for an entry Lodestar adds there (app_menu.rs): the first icons under its
+/// name, or in place of its own ([`check`] with `known`). False: another program's icon is there and
+/// stays. [`announce`] ends the change.
+pub fn put(hicolor: &Path, record: &Record, art: &Art, known: &[Art]) -> anyhow::Result<bool> {
+    if let Found::Foreign(why) = check(hicolor, record, known) {
+        log::info!("menu icon left as it is: {why}");
+        return Ok(false);
+    }
+    apply(hicolor, record, art)?;
+    Ok(true)
+}
+
+/// Remove Lodestar's icons from the menu, when every one there is its own. Whether they were. The
+/// folders stay; [`announce`] ends the change.
+pub fn remove(hicolor: &Path, record: &Record, known: &[Art]) -> std::io::Result<bool> {
+    match check(hicolor, record, known) {
+        Found::Ours(_) => {}
+        Found::Missing => return Ok(false),
+        Found::Foreign(why) => {
+            log::info!("menu icon left as it is: {why}");
+            return Ok(false);
+        }
+    }
+    // The scalable one goes first (it sorts first), and no mark of a change stays: no start puts
+    // back what is gone ([`outdated`]).
+    record.settled();
+    for (_, p) in files(hicolor).map_err(std::io::Error::other)? {
+        gone(std::fs::remove_file(p))?;
+    }
+    gone(std::fs::remove_file(&record.0))?;
+    Ok(true)
+}
+
+/// Removing a file that isn't there is fine.
+fn gone(r: std::io::Result<()>) -> std::io::Result<()> {
+    match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// Tell the desktop the icons changed, the standard way: the theme folder's time is moved on
@@ -418,6 +467,43 @@ mod tests {
             spoil(&hicolor);
             assert!(matches!(check(&hicolor, &record, &candidates()), Found::Foreign(_)), "{what}");
         }
+    }
+
+    /// For an entry of Lodestar's own: icons where there were none, any choice, and gone again with
+    /// nothing else touched.
+    #[test]
+    fn icons_are_put_in_an_empty_folder_and_removed_again() {
+        for art in [star(), own(90)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (hicolor, record) = (dir.path().join("hicolor"), Record::new(&dir.path().join("data")));
+            std::fs::create_dir_all(hicolor.join("48x48/apps")).unwrap();
+            std::fs::write(hicolor.join("48x48/apps/other.png"), b"x").unwrap();
+            let before = walk(&hicolor);
+            assert!(!remove(&hicolor, &record, &candidates()).unwrap(), "nothing there");
+            assert!(put(&hicolor, &record, &art, &candidates()).unwrap());
+            announce(&hicolor, &record);
+            let mut all = candidates();
+            all.push(art.clone());
+            assert!(matches!(check(&hicolor, &record, &all), Found::Ours(v) if !v.is_empty()));
+            assert!(!outdated(&hicolor, &record, &art));
+            assert!(remove(&hicolor, &record, &candidates()).unwrap());
+            assert_eq!(walk(&hicolor), before);
+            assert_eq!(walk(&dir.path().join("data")), BTreeSet::new(), "no list of icons that aren't there");
+            assert!(!outdated(&hicolor, &record, &art), "no start puts them back");
+        }
+    }
+
+    /// Another program's icon under Lodestar's name is neither replaced nor removed, and none of
+    /// Lodestar's beside it.
+    #[test]
+    fn someone_elses_icon_is_neither_replaced_nor_removed() {
+        let (_dir, hicolor, record) = installed();
+        std::fs::write(hicolor.join("48x48/apps/lodestar.png"), b"theirs").unwrap();
+        let before = walk(&hicolor);
+        assert!(!put(&hicolor, &record, &star(), &candidates()).unwrap());
+        assert!(!remove(&hicolor, &record, &candidates()).unwrap());
+        assert_eq!(walk(&hicolor), before);
+        assert_eq!(std::fs::read(hicolor.join("48x48/apps/lodestar.png")).unwrap(), b"theirs");
     }
 
     /// The same icon drawn slightly differently (an older SVG library) is still the same icon;

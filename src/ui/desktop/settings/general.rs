@@ -13,6 +13,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         ch |= ui.radio_value(&mut c.start_mode, StartMode::Controller, "Controller mode").changed();
     });
     login_start(ui, st, pal);
+    app_menu::block(ui, st, &mut d.looked_at_menu, pal);
     ui.add_space(8.0);
     heading(ui, "Updates", pal);
     ch |= crate::ui::desktop::update_ui::settings_section(ui, st, pal);
