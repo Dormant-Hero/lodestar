@@ -107,8 +107,11 @@ fn heading_row(ui: &mut Ui, d: &SettingsDlg, pal: &Pal, s: &Section, open: bool)
     r.widget_info(|| WidgetInfo::labeled(Role::DisclosureTriangle, true, &label));
     ui.ctx().accesskit_node_builder(r.id, |n| n.set_expanded(open));
     let p = ui.painter();
-    if r.hovered() {
+    if r.hovered() || r.has_focus() {
         p.rect_filled(rect, 6.0, with_alpha(pal.text, 10));
+    }
+    if r.has_focus() {
+        p.rect_stroke(rect, 6.0, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
     }
     let chev = egui::Rect::from_center_size(pos2(rect.left() + 9.0, rect.center().y), vec2(12.0, 12.0));
     let col = if r.hovered() || r.has_focus() { pal.text } else { pal.dim };
@@ -275,6 +278,9 @@ pub(super) fn pill(ui: &mut Ui, pal: &Pal, label: &str, on: bool, enabled: bool)
         paint_icon(p, tick, Icon::Check, if enabled { Color32::WHITE } else { mix(Color32::WHITE, pal.dim, 0.5) });
     } else {
         p.circle_stroke(dot, 6.5, egui::Stroke::new(1.2, a(pal.dim, 170)));
+    }
+    if r.has_focus() {
+        p.rect_stroke(rect.expand(2.0), 16.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
     }
     let c = if enabled { text_c } else { with_alpha(text_c, 140) };
     p.galley(pos2(rect.left() + 28.0, rect.center().y - g.size().y / 2.0), g, c);
