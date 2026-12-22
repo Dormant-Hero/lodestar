@@ -76,7 +76,9 @@ These are all the controls a `slot` can hold, with the parts each is meant for. 
 have none. (The desktop window doesn't draw part views yet; see [boxes.md](boxes.md).)
 
 Any slot takes the size the theme gives it, and a side set to `"auto"` is as long as Lodestar's control comes out
-([boxes.md](boxes.md), "Slots"). The last column says which suits the control.
+([boxes.md](boxes.md), "Slots"). The last column says which suits the control. A part shows each control once (every
+tile, list row and group header has its own): when more slots for it show, as in the copies of a repeated box, the
+first one in paint order holds it and the others stay empty.
 
 | Slot | For | What Lodestar draws there | Size |
 |---|---|---|---|

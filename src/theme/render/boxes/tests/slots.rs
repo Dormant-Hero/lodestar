@@ -24,6 +24,19 @@ fn slot_rect(h: &Harness) -> Rect {
 }
 
 #[test]
+fn a_control_shows_once_however_often_a_part_has_its_slot() {
+    let slot =
+        |name: &str, keys: &str| child("s", &format!("slot = \"{name}\"\nheight = 20\n{keys}")).replace("rect", "slot");
+    let kids = slot("play", "visible_if = \"{each.index} > 0\"") + &slot("more", "") + &slot("play", "");
+    let src = format!("{PAGE}type = \"box\"\nlayout = \"stack\"\nrepeat = \"{{game.tags}}\"\n{kids}");
+    let mut h = Harness::new(&src);
+    h.game.tags = (0..500).map(|i| format!("tag {i}")).collect();
+    h.draw(vec2(400.0, 800.0));
+    let slots: Vec<(&str, f32)> = h.last_output.slots.iter().map(|s| (s.slot.as_str(), s.rect.top())).collect();
+    assert_eq!(slots, [("more", 0.0), ("play", 20.0)], "the first of each that shows");
+}
+
+#[test]
 fn a_steady_size_lays_the_part_out_once_more() {
     let mut h = Harness::new(SLOT);
     h.settle_fonts();
