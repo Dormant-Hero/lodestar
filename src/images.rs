@@ -36,7 +36,9 @@ mod child;
 pub(crate) mod decode;
 
 pub use child::serve_if_asked;
-pub use decode::{DecodeError, check_svg, image_dimensions, load_image, load_original, prune_disk_cache};
+pub use decode::{
+    DecodeError, check_svg, image_dimensions, load_image, load_original, load_svg_alone, prune_disk_cache,
+};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{ColorImage, TextureFilter, TextureHandle, TextureOptions};

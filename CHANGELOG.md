@@ -12,9 +12,9 @@
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old
   icon until you restart Lodestar; Settings says so after a change.
-- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, game icon or
-  theme picture that would take all the memory or never finish now simply doesn't show, like any other broken
-  picture, and one you pick or download as artwork is refused with a message.
+- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, theme
+  picture or the icon of a game or an add-on that would take all the memory or never finish now simply doesn't
+  show, like any other broken picture, and one you pick or download as artwork is refused with a message.
 
 ## 0.18.22 — 21 December 2026
 
