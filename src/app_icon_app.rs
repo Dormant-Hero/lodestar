@@ -253,22 +253,25 @@ const TELL_LIMIT: std::time::Duration = std::time::Duration::from_millis(700);
 /// chosen, older drawings) or a change that was cut off. Called before the window opens, so that
 /// the desktop never shows the old icon for it; other starts have nothing to do.
 pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
-    if !menu::outdated(hicolor, &now.art) {
+    let record = menu::Record::new(data_dir);
+    if !menu::outdated(hicolor, &record, &now.art) {
         return;
     }
-    let record = menu::Record::new(data_dir);
     let builtins = icon::RETIRED.iter().chain(icon::BUILTINS).map(Art::Builtin);
     let known: Vec<Art> = builtins.chain([now.art.clone()]).collect();
     match menu::check(hicolor, &record, &known) {
         menu::Found::Ours(_) => match menu::apply(hicolor, &record, &now.art) {
             Ok(()) => {
-                menu::refresh_within(hicolor, TELL_LIMIT);
+                menu::announce_within(hicolor, &record, TELL_LIMIT);
                 log::info!("menu icon changed to {}, the one in use", now.id);
             }
             Err(e) => log::warn!("menu icon: changing {}: {e:#}", hicolor.display()),
         },
-        menu::Found::Foreign(why) => log::info!("menu icon left as it is: {why}"),
-        menu::Found::Missing => {}
+        menu::Found::Foreign(why) => {
+            log::info!("menu icon left as it is: {why}");
+            record.settled();
+        }
+        menu::Found::Missing => record.settled(),
     }
 }
 
@@ -311,7 +314,7 @@ fn look(
         return MenuIcon::Failed(e.to_string());
     }
     changed.store(true, Ordering::SeqCst);
-    menu::refresh(hicolor);
+    menu::announce(hicolor, record);
     log::info!("menu icon changed to {want}");
     MenuIcon::Shows(want.to_string())
 }
@@ -550,16 +553,74 @@ mod tests {
         assert!(std::fs::read(&png).unwrap() == new);
     }
 
-    /// Lodestar closed in the middle of a change: the next start finishes it.
+    /// The icon files and what the data folder says of them, by path.
+    fn everything(st: &AppState) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        for d in std::fs::read_dir(hicolor(st)).unwrap().flatten() {
+            for f in std::fs::read_dir(d.path().join("apps")).unwrap().flatten() {
+                out.insert(f.path(), std::fs::read(f.path()).unwrap());
+            }
+        }
+        for name in ["menu-icon.sha256", "menu-icon.changing"] {
+            let p = st.paths.data_dir.join(name);
+            if let Ok(bytes) = std::fs::read(&p) {
+                out.insert(p, bytes);
+            }
+        }
+        out
+    }
+
+    /// Lodestar ended after any step of a change, from and to a built-in icon or a picture: the next
+    /// start finishes it, and the one after has nothing to do.
     #[test]
-    fn a_cut_off_change_is_finished_at_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut st = AppState::for_test(dir.path());
-        icon::export_icon(&hicolor(&st), icon::builtin("star-chart").unwrap()).unwrap();
-        st.config.app_icon = "dusk".into();
-        start(&st);
-        st.check_menu_icon(false);
-        assert_eq!(st.menu_icon(), MenuIcon::Shows("dusk".into()));
+    fn a_change_cut_off_at_any_step_is_finished_at_start() {
+        let picture = |red| Arc::new(image::RgbaImage::from_pixel(64, 64, image::Rgba([red, 90, 7, 255])));
+        let builtin = |id: &str| Choice { id: id.into(), ..builtin_choice(id) };
+        let own = |red| Choice { id: CUSTOM.into(), name: OWN_NAME.into(), art: Art::Image(picture(red)) };
+        for (from, to) in [
+            (builtin("star-chart"), builtin("dusk")),
+            (builtin("star-chart"), own(200)),
+            (own(10), builtin("dusk")),
+            (own(10), own(200)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let st = AppState::for_test(dir.path());
+            let record = menu::Record::new(&st.paths.data_dir);
+            menu::apply(&hicolor(&st), &record, &from.art).unwrap();
+            menu::announce(&hicolor(&st), &record);
+            let before = everything(&st);
+            menu::apply(&hicolor(&st), &record, &to.art).unwrap();
+            let after = everything(&st);
+            let mark = st.paths.data_dir.join("menu-icon.changing");
+            assert!(after.contains_key(&mark) && !before.contains_key(&mark));
+            // The sizes in the order they are written, then the scalable icon.
+            let size = |p: &PathBuf| {
+                p.iter().rev().nth(2).unwrap().to_string_lossy().split('x').next().unwrap().parse::<u32>()
+            };
+            let mut files: Vec<PathBuf> =
+                before.keys().chain(after.keys()).filter(|p| p.starts_with(hicolor(&st))).cloned().collect();
+            files.sort_by_key(|p| size(p).unwrap_or(u32::MAX));
+            files.dedup();
+            for done in 0..=files.len() {
+                let now = |i: usize| if i < done { &after } else { &before };
+                for (i, p) in files.iter().enumerate() {
+                    match now(i).get(p) {
+                        Some(bytes) => std::fs::write(p, bytes).unwrap(),
+                        None => drop(std::fs::remove_file(p)),
+                    }
+                }
+                let sums = |m: &std::collections::BTreeMap<PathBuf, Vec<u8>>| {
+                    String::from_utf8(m[&st.paths.data_dir.join("menu-icon.sha256")].clone()).unwrap()
+                };
+                std::fs::write(st.paths.data_dir.join("menu-icon.sha256"), sums(&before) + &sums(&after)).unwrap();
+                std::fs::write(&mark, b"").unwrap();
+                update_menu_icon(&hicolor(&st), &st.paths.data_dir, &to);
+                let mut want = after.clone();
+                want.remove(&mark);
+                assert!(everything(&st) == want, "{} to {}, {done} files done", from.id, to.id);
+                assert!(!menu::outdated(&hicolor(&st), &record, &to.art), "nothing left for the next start");
+            }
+        }
     }
 
     /// A menu icon that isn't Lodestar's stays at start, also with one file changed by hand, and
