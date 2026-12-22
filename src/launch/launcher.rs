@@ -574,6 +574,9 @@ impl Launcher {
         if !self.started.contains(&id) {
             return Err(if self.active.contains(&id) { PauseError::Starting } else { PauseError::NotRunning });
         }
+        if self.stop_asked.contains(&id) {
+            return Err(PauseError::Closing);
+        }
         match self.ask_pause(id, true) {
             Ok(()) => {
                 self.pauses.entry(id).or_default().pause(Instant::now());
@@ -740,6 +743,12 @@ impl Launcher {
         self.active.push(id);
         self.started.push(id);
         self.pauses.entry(id).or_default().pause(Instant::now());
+    }
+
+    /// Tests: the player asked Lodestar to stop `id` (it is closing).
+    #[cfg(test)]
+    pub fn pretend_stop_asked(&mut self, id: GameId) {
+        self.stop_asked.insert(id);
     }
 
     /// Tests: `id` no longer counts as running.

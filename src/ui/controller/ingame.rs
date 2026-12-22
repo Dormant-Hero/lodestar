@@ -1634,6 +1634,10 @@ mod tests {
         st.launcher.poll();
         assert!(!crate::ui::launching::starting(&st, id));
         assert!(crate::ui::launching::pause_offered(&st, id));
+        // Stopped by the player, closing: no longer offered, and refused.
+        st.launcher.pretend_stop_asked(id);
+        assert!(!crate::ui::launching::pause_offered(&st, id));
+        assert_eq!(st.launcher.pause_game(id), Err(crate::launch::pause::PauseError::Closing));
     }
 
     /// The quit and "another game is running" questions say a paused game is paused, and what

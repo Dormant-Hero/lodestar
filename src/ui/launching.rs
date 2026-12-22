@@ -273,11 +273,12 @@ pub(crate) fn stop(st: &mut AppState, id: GameId) {
 }
 
 /// Pause game is offered for `id`: turned on in Settings, and the game is seen running (not
-/// still starting).
+/// still starting, and not closing since the player stopped it).
 pub(crate) fn pause_offered(st: &AppState, id: GameId) -> bool {
     st.config.controller.pause_game
         && (st.launcher.is_started(id) || fake(st).is_some_and(|f| f.id == id && f.kind.playing()))
         && !starting(st, id)
+        && !st.launcher.stop_asked(id)
 }
 
 /// `id` is paused (Pause game).
