@@ -92,8 +92,9 @@ impl When {
     }
 }
 
-/// How long a game's backups are kept. Whatever it says, its newest backup and those made before
-/// a restore stay, and the space limits may take older ones sooner.
+/// How long a game's backups are kept. Whatever it says, some always stay (its newest, the newest
+/// from each place it kept saves in …: `store::enforce`), and the space limits may take older ones
+/// sooner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Keep {
     /// The last so many (0: all of them).
@@ -180,7 +181,10 @@ impl Keep {
                               for a month, and one a month after that."
                 .to_string(),
         };
-        format!("{what} The newest backup, and those made before a restore, always stay.")
+        format!(
+            "{what} The newest backup from each place it has saved in, one that held far more than the later \
+             ones, and those made before a restore always stay."
+        )
     }
 
     /// The same, said of one game on its own page.

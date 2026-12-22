@@ -4,10 +4,11 @@
 //!
 //! The limits (how long each game's are kept: `rules::Keep`, a size per game, a size in total) remove the oldest
 //! backups first and say what they removed. Never removed: the backup just made, a game's newest
-//! backup, any "before a restore" backup (it may hold the only copy of saves the player had; a
-//! restore never keeps two the same, and only the player removes them), and anything that isn't
-//! a readable Lodestar backup of the game in its own folder (an unreadable zip is never taken for
-//! an old one).
+//! backup, the newest from each place it kept saves in and one that held far more there than those
+//! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), any
+//! "before a restore" backup (it may hold the only copy of saves the player had; a restore never
+//! keeps two the same, and only the player removes them), and anything that isn't a readable
+//! Lodestar backup of the game in its own folder (an unreadable zip is never taken for an old one).
 
 use super::archive::{self, GameRef, Index, Kind};
 use super::rules::Keep;
@@ -29,12 +30,21 @@ pub struct Backup {
     pub newer: bool,
     /// The save-location list's name for the game (`Index::list`; empty in older backups).
     pub list: String,
-    /// Its save folders, as they were when it was made.
-    pub roots: Vec<String>,
+    /// Its save folders, as they were when it was made, and the bytes it holds from each.
+    pub roots: Vec<(PathBuf, u64)>,
 }
 
 impl Backup {
     fn of(path: PathBuf, idx: &Index, size: u64) -> Backup {
+        // (A folder none of whose files could go in the backup says nothing.)
+        let mut roots: Vec<Option<u64>> = vec![None; idx.roots.len()];
+        for f in &idx.files {
+            if let Some(bytes) = roots.get_mut(f.root) {
+                *bytes = Some(bytes.unwrap_or(0).saturating_add(f.size));
+            }
+        }
+        let roots = idx.roots.iter().zip(roots).filter_map(|(r, bytes)| Some((PathBuf::from(&r.path), bytes?)));
+        let roots = roots.collect();
         Backup {
             path,
             game: idx.game.clone(),
@@ -45,9 +55,99 @@ impl Backup {
             saves_bytes: idx.bytes(),
             newer: idx.format > archive::FORMAT,
             list: idx.list.clone(),
-            roots: idx.roots.iter().map(|r| r.path.clone()).collect(),
+            roots,
         }
     }
+
+    /// It holds saves from a folder `other` does too.
+    pub fn shares_a_folder(&self, other: &Backup) -> bool {
+        self.roots.iter().any(|(r, _)| other.roots.iter().any(|(o, _)| o == r))
+    }
+}
+
+/// A folder however its path is spelled (through a link, or a drive mounted at two paths): the
+/// deepest part of it that is there now (its device and number), and the rest of the path.
+type Spot = (u64, u64, PathBuf);
+
+fn spot(folder: &Path) -> Spot {
+    use std::os::unix::fs::MetadataExt;
+    for dir in folder.ancestors() {
+        if let (Ok(m), Ok(rest)) = (std::fs::metadata(dir), folder.strip_prefix(dir)) {
+            return (m.dev(), m.ino(), rest.to_path_buf());
+        }
+    }
+    (0, 0, folder.to_path_buf())
+}
+
+/// A backup holding over this many times what a later one does may have saves the later one lost.
+pub const FAR_MORE: u64 = 4;
+
+/// Backups kept only for a save folder beside others the game had: at most so many for one place.
+const BESIDE: usize = 3;
+
+/// The bytes the backups kept so far hold from each folder, at most.
+#[derive(Default)]
+struct Most(std::collections::HashMap<Spot, u64>);
+
+impl Most {
+    /// `bytes` from `at` are the first from there, or far more than any kept.
+    fn beaten(&self, at: &Spot, bytes: u64) -> bool {
+        self.0.get(at).is_none_or(|m| bytes > m.saturating_mul(FAR_MORE))
+    }
+
+    fn add(&mut self, at: Spot, bytes: u64) {
+        let m = self.0.entry(at).or_default();
+        *m = bytes.max(*m);
+    }
+}
+
+/// The regular backups of a game (`list`, newest first) no limit removes: its newest; the newest
+/// from each place it kept saves in; and one that holds over [`FAR_MORE`] times what those kept
+/// after it do from a place (the prefix was emptied, or made again at the same path).
+///
+/// A place is the folder a save folder is in: a game may make a folder for each save slot, and
+/// would keep a backup for every slot ever deleted. Save folders beside each other can be places
+/// too, though (`~/saves/old` and `~/saves/new`), so each counts as one as well, for up to
+/// [`BESIDE`] backups of a place.
+fn always_kept(list: &[Backup]) -> Vec<PathBuf> {
+    use std::collections::HashMap;
+    let (mut places, mut folders) = (Most::default(), Most::default());
+    let mut beside: HashMap<Spot, usize> = HashMap::new();
+    let mut kept = vec![];
+    for b in list.iter().filter(|b| b.kind != Kind::BeforeRestore) {
+        // By place: the bytes, and the save folders in it.
+        let mut holds: HashMap<Spot, (u64, HashMap<Spot, u64>)> = HashMap::new();
+        for (root, bytes) in &b.roots {
+            let (sum, folders) = holds.entry(spot(root.parent().unwrap_or(root))).or_default();
+            *sum = sum.saturating_add(*bytes);
+            let one = folders.entry(spot(root)).or_default();
+            *one = one.saturating_add(*bytes);
+        }
+        let place = holds.iter().any(|(at, (bytes, _))| places.beaten(at, *bytes));
+        let next_to: Vec<Spot> = holds
+            .iter()
+            .filter(|(at, (_, in_it))| {
+                beside.get(at).is_none_or(|n| *n < BESIDE) && in_it.iter().any(|(f, bytes)| folders.beaten(f, *bytes))
+            })
+            .map(|(at, _)| at.clone())
+            .collect();
+        if !(kept.is_empty() || place || !next_to.is_empty()) {
+            continue;
+        }
+        kept.push(b.path.clone());
+        // One this Lodestar can't restore stands for no other.
+        if b.newer {
+            continue;
+        }
+        if !place {
+            next_to.into_iter().for_each(|at| *beside.entry(at).or_default() += 1);
+        }
+        for (at, (bytes, in_it)) in holds {
+            places.add(at, bytes);
+            in_it.into_iter().for_each(|(f, bytes)| folders.add(f, bytes));
+        }
+    }
+    kept
 }
 
 /// How long ago `ts` was, in plain words ("2 hours ago", "yesterday"); past a month, the day
@@ -345,13 +445,15 @@ impl Tidy {
         }
         for (name, bytes) in &self.over_game {
             parts.push(format!(
-                "{name}'s saves ({}) are bigger than your limit per game; only its newest backup is kept.",
+                "{name}'s save backups ({}) are over your limit per game. Those left are always kept. To make room, \
+                 delete the ones you don't need from the backup folder yourself.",
                 super::size_label(*bytes)
             ));
         }
         if let Some(b) = self.over_total {
             parts.push(format!(
-                "Your save backups ({}) are over your total limit; each game's newest backup is kept.",
+                "Your save backups ({}) are over your total limit. Those left are always kept. To make room, \
+                 delete the ones you don't need from the backup folder yourself.",
                 super::size_label(b)
             ));
         }
@@ -363,11 +465,8 @@ impl Tidy {
 pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
     let mut tidy = Tidy::default();
     let mut games = list_all(folder);
-    let protected = |b: &Backup, list: &[Backup]| {
-        just_made.contains(&b.path)
-            || b.kind == Kind::BeforeRestore
-            || list.iter().find(|x| x.kind != Kind::BeforeRestore).map(|x| &x.path) == Some(&b.path)
-    };
+    let kept: std::collections::HashSet<PathBuf> = games.iter().flat_map(|list| always_kept(list)).collect();
+    let protected = |b: &Backup| just_made.contains(&b.path) || b.kind == Kind::BeforeRestore || kept.contains(&b.path);
     let remove = |b: &Backup, tidy: &mut Tidy| -> bool {
         match std::fs::remove_file(&b.path) {
             Ok(()) => {
@@ -391,7 +490,7 @@ pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) 
         let gone: Vec<Backup> = regular
             .into_iter()
             .zip(stays)
-            .filter(|(b, stays)| !stays && !protected(b, list))
+            .filter(|(b, stays)| !stays && !protected(b))
             .map(|(b, _)| b.clone())
             .collect();
         for b in &gone {
@@ -402,7 +501,7 @@ pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) 
         // The size per game: oldest first.
         if let Some(max) = limits.per_game {
             while list.iter().map(|b| b.size).sum::<u64>() > max {
-                let Some(old) = list.iter().rev().find(|b| !protected(b, list)).cloned() else { break };
+                let Some(old) = list.iter().rev().find(|b| !protected(b)).cloned() else { break };
                 if !remove(&old, &mut tidy) {
                     break;
                 }
@@ -426,7 +525,7 @@ pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) 
             let oldest = games
                 .iter()
                 .enumerate()
-                .flat_map(|(gi, list)| list.iter().filter(|b| !protected(b, list)).map(move |b| (gi, b.clone())))
+                .flat_map(|(gi, list)| list.iter().filter(|b| !protected(b)).map(move |b| (gi, b.clone())))
                 .min_by_key(|(_, b)| b.created);
             let Some((gi, b)) = oldest else {
                 tidy.over_total = Some(total);
@@ -563,7 +662,173 @@ mod tests {
         assert!(!old.exists() && undo.exists() && new.exists());
         assert!(!t.over_game.is_empty() && t.over_total.is_some());
         let s = t.summary().unwrap();
-        assert!(s.contains("bigger than your limit per game") && s.contains("over your total limit"), "{s}");
+        assert!(s.contains("over your limit per game") && s.contains("over your total limit"), "{s}");
+    }
+
+    /// A backup of game "1" made at `when`, holding `(folder, portable name, bytes)`.
+    fn from(f: &Folder, when: i64, kind: Kind, folders: &[(&Path, &str, usize)]) -> PathBuf {
+        let mut plan = plan_of(&f.saves, &[]);
+        plan.game.source_id = "1".into();
+        plan.kind = kind;
+        plan.created = when;
+        plan.roots = folders
+            .iter()
+            .map(|(dir, portable, bytes)| {
+                fs::create_dir_all(dir).unwrap();
+                fs::write(dir.join("s.sav"), vec![when as u8; *bytes]).unwrap();
+                archive::RootIn { path: dir.to_path_buf(), portable: portable.to_string(), files: vec!["s.sav".into()] }
+            })
+            .collect();
+        let p = new_path(&game_dir(&f.folder, &plan.game), when);
+        archive::write(&p, &plan).unwrap();
+        p
+    }
+
+    /// Which of `made` are there still.
+    fn there(made: &[PathBuf]) -> Vec<bool> {
+        made.iter().map(|p| p.exists()).collect()
+    }
+
+    const DOCS: &str = "drive_c/users/steamuser/Documents/Made-up";
+
+    fn last(n: u32) -> Limits {
+        Limits { keep: Keep::Last(n), ..Default::default() }
+    }
+
+    /// Every limit leaves the newest backup from each place the game kept saves in, however many
+    /// were made elsewhere since.
+    #[test]
+    fn the_newest_from_each_earlier_place_stays() {
+        let day = super::super::rules::DAY;
+        let now = 1_800_000_000;
+        let limits = [
+            last(5),
+            last(1),
+            Limits { keep: Keep::Days(7), ..Default::default() },
+            Limits { keep: Keep::Thinned, ..Default::default() },
+            Limits { per_game: Some(1), ..last(0) },
+            Limits { total: Some(1), ..last(0) },
+        ];
+        for l in limits {
+            let f = folder();
+            let (old, new) = (f.saves.join("shared").join(DOCS), f.saves.join("own").join(DOCS));
+            let at = |i: i64| now - 90 * day + i * day;
+            let before: Vec<PathBuf> = (0..3).map(|i| from(&f, at(i), Kind::AfterPlay, &[(&old, "", 3_000)])).collect();
+            let after: Vec<PathBuf> = (3..11).map(|i| from(&f, at(i), Kind::AfterPlay, &[(&new, "", 2_900)])).collect();
+            let t = enforce(&f.folder, &l, &[], now);
+            assert!(before[2].exists() && after[7].exists(), "{l:?}: {t:?}");
+            assert!(!before[0].exists() && !before[1].exists() || l.keep == Keep::Thinned, "{l:?}: {t:?}");
+            assert_eq!(t.over_game.is_empty(), l.per_game.is_none());
+            assert_eq!(t.over_total.is_none(), l.total.is_none());
+            // Again: nothing more goes.
+            assert!(enforce(&f.folder, &l, &[], now).removed.is_empty(), "{l:?}");
+        }
+    }
+
+    /// Only part of the saves moved: the folder that stayed doesn't stand for the one that didn't.
+    #[test]
+    fn a_folder_that_stayed_does_not_stand_for_one_that_moved() {
+        let f = folder();
+        let base = f.saves.join("Game");
+        let (old, new) = (f.saves.join("a").join(DOCS), f.saves.join("b").join(DOCS));
+        let real = from(&f, 1_000, Kind::Manual, &[(&base, "<base>", 9_000), (&old, "", 100)]);
+        let later: Vec<PathBuf> = (2..6)
+            .map(|i| from(&f, i * 1_000, Kind::AfterPlay, &[(&base, "<base>", 9_000), (&new, "", 100)]))
+            .collect();
+        enforce(&f.folder, &last(1), &[], 10_000);
+        assert!(real.exists());
+        assert_eq!(there(&later), [false, false, false, true]);
+    }
+
+    /// Save folders beside each other are places of their own: the player's folder changed, a
+    /// game installed again next to where it was, one of two folders gone.
+    #[test]
+    fn a_folder_beside_the_old_one_does_not_stand_for_it() {
+        let f = folder();
+        let at = |name: &str| f.saves.join("saves").join(name);
+        let old = from(&f, 1_000, Kind::Manual, &[(&at("old"), "<base>", 300)]);
+        let both = from(&f, 2_000, Kind::Manual, &[(&at("Saves"), "", 300), (&at("Settings"), "", 900)]);
+        let later: Vec<PathBuf> =
+            (3..9).map(|i| from(&f, i * 1_000, Kind::AfterPlay, &[(&at("Settings"), "", 900)])).collect();
+        enforce(&f.folder, &last(1), &[], 10_000);
+        assert!(old.exists() && both.exists());
+        assert_eq!(there(&later), [false, false, false, false, false, true]);
+    }
+
+    /// A backup this Lodestar can't restore (made by a newer one) stands for no other.
+    #[test]
+    fn a_newer_lodestars_backup_does_not_stand_for_one_that_can_be_restored() {
+        let b =
+            |path: &str, newer| Backup { path: path.into(), newer, ..Backup::of(PathBuf::new(), &Index::default(), 0) };
+        let b = |path: &str, newer| Backup { roots: vec![("/s/a".into(), 9)], ..b(path, newer) };
+        assert_eq!(always_kept(&[b("3", true), b("2", false), b("1", false)]), [PathBuf::from("3"), "2".into()]);
+    }
+
+    /// One place by two spellings (a renamed prefix with a link at its old name) counts once.
+    #[test]
+    fn a_place_spelled_differently_counts_once() {
+        let f = folder();
+        let (old, new) = (f.saves.join("old"), f.saves.join("new"));
+        let first = from(&f, 1_000, Kind::Manual, &[(&old.join(DOCS), "", 100)]);
+        fs::rename(&old, &new).unwrap();
+        let second = from(&f, 2_000, Kind::Manual, &[(&new.join(DOCS), "", 100)]);
+        std::os::unix::fs::symlink(&new, &old).unwrap();
+        // The link leads to a folder that is gone since: the part that is there tells.
+        fs::remove_dir_all(new.join("drive_c/users/steamuser")).unwrap();
+        enforce(&f.folder, &last(1), &[], 10_000);
+        assert!(!first.exists() && second.exists());
+        // Without the link they are two.
+        fs::remove_file(&old).unwrap();
+        let third = from(&f, 3_000, Kind::Manual, &[(&old.join(DOCS), "", 100)]);
+        enforce(&f.folder, &last(1), &[], 10_000);
+        assert!(second.exists() && third.exists());
+    }
+
+    /// The prefix was made again at the same path: the backup from before, far bigger than those
+    /// after it, stays until the new saves hold a fair part of it.
+    #[test]
+    fn a_far_bigger_backup_from_the_same_place_stays() {
+        let f = folder();
+        let docs = f.saves.join("p").join(DOCS);
+        let make = |when: i64, bytes: usize| from(&f, when, Kind::AfterPlay, &[(&docs, "", bytes)]);
+        let real = [make(1_000, 40_000), make(2_000, 40_000)];
+        let small: Vec<PathBuf> = (3..12).map(|i| make(i * 1_000, 500)).collect();
+        enforce(&f.folder, &last(5), &[], 100_000);
+        assert_eq!(there(&real), [false, true]);
+        assert_eq!(small.iter().filter(|p| p.exists()).count(), 5);
+        // Emptied twice: each time's stays, but not one in between with hardly more.
+        let steps = [make(20_000, 200), make(21_000, 100)];
+        enforce(&f.folder, &last(1), &[], 100_000);
+        assert!(real[1].exists() && small[8].exists());
+        assert_eq!(there(&steps), [false, true]);
+        // A fair part of it again: the old one is one of many.
+        let grown = make(30_000, 10_000);
+        enforce(&f.folder, &last(1), &[], 100_000);
+        assert!(!real[1].exists() && !small[8].exists() && grown.exists());
+    }
+
+    /// A game with a folder for each save slot: backups don't pile up with the slots deleted.
+    #[test]
+    fn save_slot_folders_are_one_place() {
+        let f = folder();
+        let slots = f.saves.join("p").join(DOCS);
+        let made: Vec<PathBuf> = (1..9)
+            .map(|i| from(&f, i * 1_000, Kind::AfterPlay, &[(&slots.join(format!("slot{i}")), "", 100)]))
+            .collect();
+        enforce(&f.folder, &last(2), &[], 100_000);
+        assert_eq!(made.iter().filter(|p| p.exists()).count(), 1 + BESIDE);
+    }
+
+    /// A copy kept before a restore always stays, and stands for no place.
+    #[test]
+    fn an_undo_does_not_stand_for_a_place() {
+        let f = folder();
+        let (old, new) = (f.saves.join("a").join(DOCS), f.saves.join("b").join(DOCS));
+        let real = from(&f, 1_000, Kind::Manual, &[(&old, "", 100)]);
+        let undo = from(&f, 2_000, Kind::BeforeRestore, &[(&old, "", 100)]);
+        let now = from(&f, 3_000, Kind::Manual, &[(&new, "", 100)]);
+        enforce(&f.folder, &last(1), &[], 10_000);
+        assert!(real.exists() && undo.exists() && now.exists());
     }
 
     /// By age, one backup a game keeps is always its newest, and a restore's undo never goes.

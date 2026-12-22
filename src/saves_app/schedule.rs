@@ -415,6 +415,24 @@ mod tests {
         }
     }
 
+    /// Over a limit with only what is always kept, it is so after every backup, though the one
+    /// before goes each time: said once, and a quiet run (only Settings has it) isn't that once.
+    #[test]
+    fn being_over_a_limit_is_said_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, ..) = setup(dir.path());
+        let mut over = |quiet: bool| {
+            let tidy = crate::saves::store::Tidy {
+                removed: vec![("Quest".into(), 1, 1)],
+                over_game: vec![("Quest".into(), 9)],
+                over_total: Some(9),
+            };
+            st.saves_tidied(tidy, quiet);
+            st.saves.notice.clone().unwrap().matches("over your").count()
+        };
+        assert_eq!([true, true, false, false, true].map(&mut over), [2, 2, 2, 0, 0]);
+    }
+
     /// Once a day: a game whose saves changed is backed up quietly (no message, no progress), one
     /// whose didn't isn't, and nothing happens while a game runs or before the day is up.
     #[test]

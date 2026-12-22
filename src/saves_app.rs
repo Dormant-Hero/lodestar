@@ -43,6 +43,8 @@ pub struct SavesState {
     pub restored: Option<(GameId, Result<String, String>)>,
     /// "Over your total limit" was said this session (it is said once).
     told_over: bool,
+    /// The games said to be over the limit per game this session (each once).
+    told_over_game: std::collections::HashSet<String>,
     /// Backups once a day or week, or every few plays (schedule.rs).
     timer: schedule::Timer,
     /// How long backups are kept and their space, as the thread reads them when a job is done.
@@ -106,9 +108,9 @@ pub fn fuller<'a>(
         .filter(|o| {
             let real = !o.newer && o.kind != Kind::BeforeRestore && b.kind != Kind::BeforeRestore;
             real && o.created < b.created && {
-                if o.roots.iter().any(|r| b.roots.contains(r)) {
+                if o.shares_a_folder(b) {
                     // The same folders: saves grow and shrink, so only when most of it is gone.
-                    o.saves_bytes > b.saves_bytes.saturating_mul(4)
+                    o.saves_bytes > b.saves_bytes.saturating_mul(crate::saves::store::FAR_MORE)
                 } else {
                     // Another folder: when it has clearly more.
                     o.saves_bytes > b.saves_bytes.saturating_mul(2)
@@ -122,11 +124,8 @@ pub fn fuller<'a>(
 fn fuller_note(backups: &[crate::saves::store::Backup], b: &crate::saves::store::Backup) -> Option<String> {
     use crate::saves::{contents::files_label, size_label};
     let o = fuller(backups, b)?;
-    let elsewhere = if o.roots.iter().any(|r| b.roots.contains(r)) {
-        ""
-    } else {
-        " It is from when the game kept its saves in another folder."
-    };
+    let elsewhere =
+        if o.shares_a_folder(b) { "" } else { " It is from when the game kept its saves in another folder." };
     Some(format!(
         "An earlier backup, from {}, holds more: {}, {} (this one: {}, {}).{elsewhere} If the saves you want aren't in this \
          one, restore the earlier one.",
@@ -1245,9 +1244,15 @@ impl AppState {
 
     /// The limits removed something, or a game is over them: said (`quiet`: only in Settings).
     fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy, quiet: bool) {
-        // Still over the total after removing all it may: said once a session (the backups left
-        // are the newest of each game and those made before a restore).
-        if tidy.over_total.is_some() && tidy.removed.is_empty() && tidy.over_game.is_empty() {
+        // A game over its limit with what is always kept is so after every play: said once.
+        let told = &mut self.saves.told_over_game;
+        tidy.over_game.retain(|(name, _)| !told.contains(name));
+        if !quiet {
+            told.extend(tidy.over_game.iter().map(|(name, _)| name.clone()));
+        }
+        // Still over the total after removing all it may, as after every backup from then on: said
+        // once a session (the backups left are those always kept: `store::enforce`).
+        if tidy.over_total.is_some() {
             if self.saves.told_over {
                 tidy.over_total = None;
             }
