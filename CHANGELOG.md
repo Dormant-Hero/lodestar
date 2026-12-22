@@ -16,6 +16,19 @@
   example, that entry stays as it is. Updates keep working, and if you move the AppImage, open it once from its new
   place and the menu follows.
 
+### Save backups
+- **Restoring saves follows the game to where it saves now.** After you moved a game to another Wine prefix, renamed
+  the prefix, or installed the game again in another folder, Restore refused or left the game without its saves. The
+  backup's files now go to the game's current save folder, the message says where they went, and the old folder is
+  left alone. Backups you already have work too. If Lodestar can't tell for certain where a game saves now, it
+  changes nothing and says what to do.
+- **Before restoring, Lodestar says when an earlier backup holds more than the one you picked**, for example when the
+  newest one was made just after starting the game in a new, empty prefix.
+- **The limits on save backups take care of your real saves.** When a game saves in another folder than before, the
+  newest backup from the earlier folder stays, however many are made after it. So does one that held over four times
+  as much as the later ones, for example when a prefix was made again at the same place. You can still delete them
+  from the backup folder yourself.
+
 ### Gamer card
 - See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of
   every look, with the artwork your own game or picture would give it, and every icon set with its level badge. Point
@@ -41,23 +54,14 @@
   unexpectedly.
 
 ### Fixes
-- **Restoring saves follows the game to where it saves now.** After you moved a game to another Wine prefix, renamed
-  the prefix, or installed the game again in another folder, Restore refused or left the game without its saves. The
-  backup's files now go to the game's current save folder, the message says where they went, and the old folder is
-  left alone. Backups you already have work too. If Lodestar can't tell for certain where a game saves now, it
-  changes nothing and says what to do.
-- **Before restoring, Lodestar says when an earlier backup holds more than the one you picked**, for example when the
-  newest one was made just after starting the game in a new, empty prefix.
-- **The limits on save backups take care of your real saves.** When a game saves in another folder than before, the
-  newest backup from the earlier folder stays, however many are made after it. So does one that held over four times
-  as much as the later ones, for example when a prefix was made again at the same place. You can still delete them
-  from the backup folder yourself.
 - **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
   Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old
   icon until you restart Lodestar; Settings says so after a change.
 - **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, theme
   picture or the icon of a game or an add-on that would take all the memory or never finish now simply doesn't
   show, like any other broken picture, and one you pick or download as artwork is refused with a message.
+- RetroAchievements counts in the library and on the gamer card no longer go missing now and then after a start, until
+  Lodestar had asked for them again.
 
 ## 0.18.22 — 21 December 2026
 
