@@ -17,6 +17,7 @@
   its place is faded.
 - Controller mode can now change the card's look as well as its icons (Settings → Visuals). Your card is shown large
   with the choice you are on, and stays as it was until you press A.
+- Controller mode opens the card straight from the menu (menu button → **Gamer card**); it was under Library before.
 - Your level can be shown in the desktop top bar, after the view buttons, when the window is wide enough. Click it to
   open the card. It is off until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise
   top bar….
