@@ -12,14 +12,15 @@
 //! layouts at another size share it.
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
-use super::bind::SelfState;
+use super::actions::{self, Act, Context};
+use super::bind::{SelfState, Vars};
 use super::boxes::{Look, look};
 use super::prepare::lay_over;
 use super::*;
 use crate::theme::model::states::NOT_OVERRIDABLE;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 /// The keys that place or size an element: a state that sets one lays its part out again. (In
 /// a tile, list row or group header, whose items share one arrangement, they change nothing.)
@@ -62,6 +63,34 @@ fn sizes_content(key: &str, value: &toml::Value) -> bool {
     }
 }
 
+/// What a part reads of an element once, however many copies of it it draws.
+pub(super) struct Once {
+    pub states: Option<Rc<States>>,
+    /// What its copies are made from (`Element::for_drawing`).
+    pub drawn: Element,
+    /// What clicking it does, outside and inside a box repeated over the game's links.
+    acts: [OnceCell<Option<Rc<[Act]>>>; 2],
+}
+
+impl Once {
+    /// Its texts without a size are drawn at `body_text`.
+    pub(super) fn read(el: &Element, body_text: f32) -> Once {
+        #[cfg(test)]
+        tests::read();
+        Once { states: States::compile(el, body_text).map(Rc::new), drawn: el.for_drawing(), acts: Default::default() }
+    }
+
+    /// What clicking `el`, which this was read from, does in a part with `vars`. None when it
+    /// does nothing or something the desktop can't.
+    pub(super) fn acts(&self, el: &Element, vars: &Vars, in_links: bool) -> Option<Rc<[Act]>> {
+        let read = || {
+            let acts = actions::parse(el.common().action.as_deref()?, Context { vars, in_links }).ok()?;
+            (!acts.is_empty()).then(|| acts.into())
+        };
+        self.acts[usize::from(in_links)].get_or_init(read).clone()
+    }
+}
+
 /// The states that place an element and those that paint it, by their bits.
 type Mix = (u16, u16);
 
@@ -77,7 +106,7 @@ pub(super) struct States {
     active_if: Option<String>,
     /// The size of a text that sets none (`DesktopStyle::body_text`).
     body_text: f32,
-    /// The element, without its children.
+    /// The element as its copies are drawn (`Element::for_drawing`).
     own: Element,
     /// The oldest first.
     merged: RefCell<Vec<(Mix, Rc<Element>)>>,
@@ -122,7 +151,7 @@ impl States {
                 Read { when, layout, paint }
             })
             .collect();
-        let (active_if, own) = (c.active_if.as_deref().map(str::to_string), el.without_children());
+        let (active_if, own) = (c.active_if.as_deref().map(str::to_string), el.for_drawing());
         Some(States { list, pointer, paints, places, active_if, body_text, own, merged: RefCell::default() })
     }
 
@@ -179,6 +208,8 @@ impl States {
             Ok((mut el, _)) => {
                 // Laid over as a table, it comes back with its palette names and no values.
                 crate::theme::fill::fill_desktop_element(&mut el, palette, self.body_text);
+                // Nor what a state sets that the element doesn't have.
+                el.keep_what_is_drawn();
                 el
             }
             Err(_) => self.own.clone(),

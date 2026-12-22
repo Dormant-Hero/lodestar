@@ -6,9 +6,9 @@
 //! unless it sets a `width`, a `height` or an alignment (`pos` and `size` count only in a canvas
 //! box).
 
-use super::actions::{self, Act};
+use super::actions::Act;
 use super::bind::{EachItem, SelfState, Vars};
-use super::states::{AHEAD, Looks, States};
+use super::states::{AHEAD, Looks, Once};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -29,7 +29,7 @@ pub(super) struct Piece {
     pub each: Option<Arc<EachItem>>,
     /// What clicking it does: its `action`, read when the part is laid out. None when it has
     /// none or one the desktop can't run.
-    pub acts: Option<Box<[Act]>>,
+    pub acts: Option<Rc<[Act]>>,
     /// Its state key.
     pub key: usize,
     /// For an element with states, what it draws while they hold.
@@ -38,16 +38,21 @@ pub(super) struct Piece {
 }
 
 impl Piece {
+    /// A piece for `el`, whose node is `n`.
     fn new(
+        el: &Element,
         n: &BoxNode,
         walk: &mut Walk,
         clip: Option<engine::Rect>,
         each: Option<&Arc<EachItem>>,
         what: What,
     ) -> Piece {
-        let states = n.data.el.and_then(|el| walk.states.get(&(el as *const Element))).cloned().flatten();
+        let once = walk.once(el);
+        // An item with an address is one of the game's links.
+        let in_links = each.is_some_and(|e| e.fields.iter().any(|(k, _)| *k == "url"));
+        let acts = once.acts(el, walk.vars, in_links);
         let placing = n.data.placed.as_ref().map_or(0, |(mask, _)| *mask);
-        let looks = states.map(|s| {
+        let looks = once.states.clone().map(|s| {
             let left = walk.ahead.checked_sub(s.pointer_mixes());
             walk.ahead = left.unwrap_or(walk.ahead);
             Box::new(Looks::new(s, placing, [n.rect.w, n.rect.h], n.scale, left.is_some()))
@@ -60,7 +65,7 @@ impl Piece {
             this: SelfState::default(),
             holding: 0,
             each: each.cloned(),
-            acts: n.data.common().and_then(|c| walk.acts(c, each)),
+            acts,
             key: n.data.key,
             looks,
             what,
@@ -584,7 +589,8 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, ahead: AHEAD, states: &self.compiled };
+        let body_text = f.theme.file.desktop.body_text();
+        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, ahead: AHEAD, once: &mut self.once, body_text };
         pieces(&root, None, None, &mut walk, &mut out);
         layers(&mut out);
         out
@@ -696,12 +702,10 @@ impl Renderer {
     /// The states of `el` (state key `key`) that place it, and the element with them, while some
     /// do. None in a repeated part, whose items share one layout.
     fn placed(&mut self, f: &Frame, at: &Build, el: &Element, key: usize) -> Option<(u16, Rc<Element>)> {
-        el.common().states.as_ref()?;
-        let compile = || States::compile(el, f.theme.file.desktop.body_text()).map(Rc::new);
-        let states = self.compiled.entry(el).or_insert_with(compile).as_ref()?;
-        if repeats(at.part) {
+        if el.common().states.is_none() || repeats(at.part) {
             return None;
         }
+        let states = once(&mut self.once, el, f.theme.file.desktop.body_text()).states.clone()?;
         let pointed = self.pointed.get(&key).filter(|_| at.pointer).map_or(0, |(_, bits)| *bits);
         let mask = states.placing(&f.base, pointed);
         (mask != 0).then(|| (mask, states.with(mask, 0, &f.theme.file.palette)))
@@ -933,9 +937,11 @@ fn pieces(
             pieces(k, clip, each, walk, out);
         }
     };
-    let Some(source) = n.data.laid_out() else {
+    let Some(el) = n.data.el else {
         return children(clip, walk, out);
     };
+    let once = walk.once(el);
+    let source = n.data.placed.as_ref().map_or(&once.drawn, |(_, placed)| &**placed);
     match source {
         Element::Box { keys, common, .. } | Element::Scroll { keys, common, .. } => {
             let at = out.len();
@@ -952,7 +958,7 @@ fn pieces(
                 [(content.rect.w - inside(0)).max(0.0), (content.rect.h - inside(1)).max(0.0)]
             });
             let what = What::Box { common: Box::new(common), look: Box::new(look(keys, n.scale)), end: 0, room };
-            out.push(Piece::new(n, walk, clip, each, what));
+            out.push(Piece::new(el, n, walk, clip, each, what));
             // A scroll box always cuts its content to its rect, where it is drawn (scroll.rs):
             // what its content's pieces keep is only what boxes in the content cut them to.
             let inner = match room {
@@ -966,13 +972,13 @@ fn pieces(
                 *e = end;
             }
         }
-        el => {
+        leaf => {
             let r = n.rect;
             // A slot sized by its control is reported however small, so its control can say
             // how big it comes out.
-            if r.w >= walk.least && r.h >= walk.least || sized_by_control(el) {
-                let what = What::Leaf { el: Box::new(points::place(el, [r.w, r.h], n.scale)) };
-                out.push(Piece::new(n, walk, clip, each, what));
+            if r.w >= walk.least && r.h >= walk.least || sized_by_control(leaf) {
+                let what = What::Leaf { el: Box::new(points::place(leaf, [r.w, r.h], n.scale)) };
+                out.push(Piece::new(el, n, walk, clip, each, what));
             }
         }
     }
@@ -986,19 +992,21 @@ struct Walk<'a> {
     least: f32,
     /// The mixes of pointer states still to be made ahead (`AHEAD`).
     ahead: usize,
-    /// Each element's states (`Renderer::compiled`).
-    states: &'a HashMap<*const Element, Option<Rc<States>>>,
+    /// What is read once of each element (`Renderer::once`), and the size of a text that sets
+    /// none.
+    once: &'a mut HashMap<*const Element, Rc<Once>>,
+    body_text: f32,
 }
 
 impl Walk<'_> {
-    /// What clicking an element with `c` in the copy for `each` does, None when it does nothing
-    /// or something the desktop can't.
-    fn acts(&self, c: &Common, each: Option<&Arc<EachItem>>) -> Option<Box<[Act]>> {
-        // An item with an address is one of the game's links.
-        let in_links = each.is_some_and(|e| e.fields.iter().any(|(k, _)| *k == "url"));
-        let acts = actions::parse(c.action.as_deref()?, actions::Context { vars: self.vars, in_links }).ok()?;
-        (!acts.is_empty()).then(|| acts.into_boxed_slice())
+    fn once(&mut self, el: &Element) -> Rc<Once> {
+        once(self.once, el, self.body_text)
     }
+}
+
+/// What is read once of `el`, kept in `kept`.
+fn once(kept: &mut HashMap<*const Element, Rc<Once>>, el: &Element, body_text: f32) -> Rc<Once> {
+    kept.entry(el).or_insert_with(|| Rc::new(Once::read(el, body_text))).clone()
 }
 
 /// What a box with `keys` draws behind its children, its lengths times `k`. The pattern names

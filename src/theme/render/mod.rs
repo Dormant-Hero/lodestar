@@ -248,9 +248,9 @@ pub struct Renderer {
     arranged: Vec<(u64, u64, Vec<boxes::Piece>)>,
     /// Each desktop part's variables while its theme shows (`{var.*}`, bind/var.rs).
     vars: HashMap<DeskPart, Vars>,
-    /// The states of each element of those parts (None: it has none), by where it is in memory:
-    /// kept until another view is prepared.
-    compiled: HashMap<*const Element, Option<Rc<states::States>>>,
+    /// What is read once of each element of those parts, by where it is in memory: kept until
+    /// another view is prepared.
+    once: HashMap<*const Element, Rc<states::Once>>,
     /// The pointer's states that place an element and held in the last frame, by the element's
     /// state key (states.rs): what the next layout of its part places it by. In key order, as
     /// the arrangement key hashes them.
@@ -562,7 +562,7 @@ impl Renderer {
             steps: Vec::new(),
             arranged: Vec::new(),
             vars: HashMap::new(),
-            compiled: HashMap::new(),
+            once: HashMap::new(),
             pointed: Default::default(),
             unsettled: HashMap::new(),
             slot_sizes: HashMap::new(),
@@ -584,7 +584,7 @@ impl Renderer {
             self.fx_states.clear();
             self.arranged.clear();
             self.vars.clear();
-            self.compiled.clear();
+            self.once.clear();
             self.pointed.clear();
             self.unsettled.clear();
             self.slot_sizes.clear();
@@ -609,7 +609,7 @@ impl Renderer {
         }
         let p = Arc::new(prepare_view_for(&theme.file, view, coll, variant, self.aspect_key.as_deref())?);
         // It may be where a view let go of was.
-        self.compiled.clear();
+        self.once.clear();
         self.prepared.insert(key, p.clone());
         Some(p)
     }

@@ -527,6 +527,26 @@ impl Element {
         out
     }
 
+    /// A copy with only what drawing the element reads: without its children, its states, its
+    /// action, and the keys and names this version doesn't use. A part draws thousands of
+    /// copies of an element, and those can be as long as the theme's file.
+    pub fn for_drawing(&self) -> Element {
+        let mut e = self.without_children();
+        e.keep_what_is_drawn();
+        e
+    }
+
+    /// Drop from a copy what `for_drawing` leaves out.
+    pub fn keep_what_is_drawn(&mut self) {
+        each_inner_table!(self, common_mut, |_, t: &mut dyn InnerTable| *t.unread_mut() = Unread::default(), &mut);
+        let c = self.common_mut();
+        (c.states, c.action, c.transitions) = (None, None, None);
+        c.item_elements = vec![];
+        c.name = String::new();
+        c.extra = Table::new();
+        c.unread = Unread::default();
+    }
+
     fn without_unread(&self) -> Result<Table, toml::ser::Error> {
         let mut bare = self.clone();
         bare.common_mut().unread = Unread::default();

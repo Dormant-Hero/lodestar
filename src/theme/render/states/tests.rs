@@ -1,6 +1,15 @@
 use super::*;
 use crate::theme::model::ThemeFile;
 
+thread_local! {
+    /// Elements this thread read once for their copies (`Once::read`).
+    pub(in crate::theme::render) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn read() {
+    READS.with(|n| n.set(n.get() + 1));
+}
+
 /// The page part of a theme whose page holds `elements`.
 fn page(elements: &str) -> View {
     let file = ThemeFile::parse(&format!("[[desktop.views.page.elements]]\n{elements}")).unwrap();
