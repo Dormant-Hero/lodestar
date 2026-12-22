@@ -226,6 +226,39 @@ fn an_element_hidden_while_the_pointer_is_off_it_stays_hidden_and_shows_on_it() 
     assert!(off[1..].iter().all(|n| *n == 0), "{off:?}");
 }
 
+/// Draw `n` frames with the pointer resting at `at`: how many rects each draws and whether it
+/// asks for another frame.
+fn resting(h: &mut Harness, at: Pos2, n: usize) -> Vec<(usize, bool)> {
+    hover(h, at);
+    let frames = (0..n).map(|_| h.draw(SIZE));
+    frames
+        .map(|out| (filled(&out).len(), out.viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero()))
+        .collect()
+}
+
+#[test]
+fn an_element_at_no_opacity_under_the_pointer_rests_whatever_its_state_places() {
+    for (keys, drawn) in [
+        ("states = [{ when = \"{self.hovered}\", set = { opacity = 0, width = 120 } }]", 0),
+        ("opacity = 0\nstates = [{ when = \"{self.hovered}\", set = { width = 120 } }]", 0),
+        ("opacity = 0\nstates = [{ when = \"{self.hovered}\", set = { opacity = 1, width = 120 } }]", 1),
+        (
+            "states = [{ when = \"!{var.on}\", set = { opacity = 0 } }, \
+             { when = \"{self.hovered}\", set = { width = 120 } }]",
+            0,
+        ),
+    ] {
+        let mut h = one(keys);
+        h.draw(SIZE);
+        let frames = resting(&mut h, pos2(50.0, 10.0), 20);
+        assert!(frames[5..].iter().all(|f| *f == (drawn, false)), "{keys}: {frames:?}");
+        // Off it, it comes to rest as it was.
+        let at_first = filled(&one(keys).draw(SIZE)).len();
+        let frames = resting(&mut h, pos2(300.0, 200.0), 20);
+        assert!(frames[5..].iter().all(|f| *f == (at_first, false)), "{keys}, off it: {frames:?}");
+    }
+}
+
 #[test]
 fn an_element_hidden_while_held_down_is_clicked_and_comes_back() {
     let mut h = one("action = \"play\"\nstates = [{ when = \"{self.pressed}\", set = { visible = false } }]");

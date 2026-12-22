@@ -251,15 +251,17 @@ impl Renderer {
             let p = &mut pieces[i];
             let each = p.each.clone();
             let b = f.binder_with(each.as_deref());
-            if hits.settle(&b, p, rect, &f.theme.file.palette).is_none_or(|opacity| opacity == 0.0) {
+            let opacity = hits.settle(&b, p, rect, &f.theme.file.palette);
+            // The pointer finds a piece at opacity 0 too: a state for the pointer holds on it.
+            if let (Some(_), Some(free)) = (opacity, &mut hits.free) {
+                free.insert(p.key, rect);
+            }
+            if opacity.is_none_or(|opacity| opacity == 0.0) {
                 i = p.end(i);
                 continue;
             }
             if !p.is_slot() {
                 hits.interact(&b, p, rect);
-            }
-            if let Some(free) = &mut hits.free {
-                free.insert(p.key, rect);
             }
             i += 1;
         }
