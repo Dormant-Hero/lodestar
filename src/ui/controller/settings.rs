@@ -123,6 +123,7 @@ impl ControllerUi {
     pub(super) fn open_settings(&mut self, st: &AppState, now: f64) {
         // Whether the app menu's icon is Lodestar's own (App icon's help says).
         st.check_menu_icon(false);
+        st.look_at_app_menu();
         let m = Menu::new(MenuKind::Settings, "Settings", Self::settings_items(st, 0), now)
             .with_subtitle("Controller mode")
             .with_tabs(TABS.iter().map(|t| t.to_string()).collect(), 0);
@@ -169,6 +170,7 @@ impl ControllerUi {
                     Act::Setting(Setting::StartMode),
                 ));
                 Self::autostart_items(st, &mut v);
+                Self::app_menu_items(st, &mut v);
                 v.push(Item::action("Launchers", Act::LaunchersMenu));
                 v.push(Item::value("Categories", Self::categories_summary(st), Act::CategoriesMenu));
                 Self::saves_settings_items(st, &mut v);
@@ -392,6 +394,34 @@ impl ControllerUi {
                 v.push(Item::action("Replace it with Lodestar's", Act::ReplaceAutostart));
             }
             State::Off => {}
+        }
+    }
+
+    /// Settings → General: Lodestar in the app menu, for the AppImage (app_menu_app.rs), as in
+    /// desktop Settings → General.
+    fn app_menu_items(st: &AppState, v: &mut Vec<Item>) {
+        use crate::app_menu::State;
+        use crate::app_menu_app::{self, ADD, ADD_THIS, CHANGED, Do, IN_MENU, REMOVE, WHY};
+        let Some(shown) = st.app_menu() else { return };
+        let row = |label: &str, what: Do| match shown.busy {
+            true => Item::value(label, "One moment…", Act::AppMenu(what)),
+            false => Item::action(label, Act::AppMenu(what)),
+        };
+        match &shown.state {
+            Some(State::Missing) => v.push(row(ADD, Do::Add).with_help(WHY)),
+            Some(State::Ours(starts)) => {
+                if Some(starts) != st.app_menu.appimage.as_ref() {
+                    let help = app_menu_app::starts_other(&st.tilde(starts));
+                    v.push(row(ADD_THIS, Do::Add).with_help(help));
+                }
+                v.push(row(REMOVE, Do::Remove).with_help(IN_MENU));
+            }
+            Some(State::Changed) => v.push(row(REMOVE, Do::Remove).with_help(CHANGED)),
+            Some(State::Theirs(file)) => v.push(Item::info("App menu", app_menu_app::theirs(&st.tilde(file)))),
+            None => {}
+        }
+        if let Some(text) = shown.last_text() {
+            v.push(Item::info("App menu", text));
         }
     }
 
@@ -828,6 +858,7 @@ pub(crate) const APP_ICON: &str = "App icon";
 pub(crate) fn app_icon_help(st: &AppState) -> String {
     use crate::app_icon_app::MenuIcon;
     let menu = match st.menu_icon() {
+        _ if st.missing_from_app_menu() => " Lodestar isn't in your app menu. You can add it in Settings → General.",
         MenuIcon::Shows(id) if id == st.app_icon_choice().id => " Your app menu shows it too.",
         MenuIcon::Missing => {
             " Lodestar found no icon of its own in your app menu, so that one stays as it is. An AppImage tool \

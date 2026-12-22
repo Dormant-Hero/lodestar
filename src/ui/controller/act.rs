@@ -322,6 +322,10 @@ impl ControllerUi {
             | Act::CycleCloseWhilePlaying
             | Act::ToggleTrayIcon => self.step_launchers_setting(st, &act),
             Act::ToggleAutostart | Act::CycleAutostart | Act::ReplaceAutostart => self.step_autostart(st, &act),
+            Act::AppMenu(what) => {
+                st.change_app_menu(what);
+                self.refresh_settings(st);
+            }
             Act::SetSort(s) => self.set_sort(st, s),
             Act::ToggleDescending => {
                 self.descending = !self.descending;
