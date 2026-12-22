@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.23 — 22 December 2026
 
 ### A new icon
 - **Lodestar has a new icon, Aurora**: a controller and a guiding star under northern lights. It replaces the old
