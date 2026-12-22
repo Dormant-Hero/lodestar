@@ -26,6 +26,8 @@ pub(super) const ELEMENT: usize = 64;
 pub(super) const VERTEX: usize = 8;
 /// A byte of a text to show, which is measured and drawn too.
 pub(super) const SHOWN: usize = 16;
+/// The bytes of text a part may show at most, when it reads nothing else.
+pub const TEXT_SHOWN: usize = READING / SHOWN;
 
 /// What is left of an allowance.
 #[derive(Debug, Default)]

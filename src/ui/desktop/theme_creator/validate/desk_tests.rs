@@ -1,6 +1,7 @@
-use super::{Finding, Level, check};
+use super::{Finding, Level, check, check_doc};
 use crate::theme::ThemeFile;
 use crate::theme::model::FORMAT;
+use crate::ui::desktop::theme_creator::doc::Doc;
 
 /// The Check page's lines about a page part with these variables and elements (the theme has
 /// no controller screens, which have lines of their own).
@@ -226,4 +227,27 @@ fn the_desktop_fixture_has_no_lines() {
     let file = ThemeFile::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
     let lines: Vec<String> = check(&file, None).into_iter().map(|f| f.text).collect();
     assert_eq!(lines, Vec::<String>::new());
+}
+
+#[test]
+fn a_part_whose_fixed_texts_are_past_what_it_may_show_has_a_line() {
+    let long = "x".repeat(60_000);
+    let texts = |keys: &str, n: usize| {
+        format!("elements = [{}]\n", format!("{{ type = \"text\", text = \"{long}\"{keys} }},").repeat(n))
+    };
+    let said = "[desktop.views.page] the fixed texts of this part are longer than Lodestar shows in one part (250 KB). \
+                It is cut off there, and nothing after it is drawn. Shorten them.";
+    assert_eq!(lines("", &texts("", 5)), [(Level::Warning, said.to_string())]);
+    assert_eq!(lines("", &texts("", 4)), []);
+    assert_eq!(lines("", &texts(", visible_if = \"{game.favorite}\"", 5)), [], "not certain");
+}
+
+#[test]
+fn a_part_with_more_elements_than_it_may_hold_says_how_many_are_used() {
+    let rects = "{ type = \"rect\" },".repeat(5_001);
+    let src = format!("[theme]\nname = \"D\"\nformat = {FORMAT}\n[desktop.views.page]\nelements = [{rects}]\n");
+    let doc = Doc::new("d".into(), "/tmp/nowhere".into(), &src).unwrap();
+    let found: Vec<String> =
+        check_doc(&doc).into_iter().map(|f| f.text).filter(|t| t.starts_with("[desktop.views")).collect();
+    assert_eq!(found, ["[desktop.views.page] elements lists 5001: Lodestar uses the first 5000, and saves those."]);
 }

@@ -173,7 +173,9 @@ in the file:
 | what all the tiles, all the list rows or all the group headers in the window read and draw together | about 6 MB |
 
 A part with too many elements or too much to read or draw is cut off, at the same place in every frame: what comes after isn't
-drawn. When tiles together have too much, the last ones stay empty.
+drawn. When tiles together have too much, the last ones stay empty. The creator's Check page says which part
+is cut off, at which element and by which limit, for the game the preview shows and for a window full of tiles.
+Players see no message.
 
 A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over
 ([boxes.md](boxes.md)); pictures still short of room after that stay where they are.

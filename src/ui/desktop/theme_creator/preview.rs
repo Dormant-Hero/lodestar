@@ -6,7 +6,7 @@ use super::super::Pal;
 use super::geom::{self, Guides, Handle, Snap};
 use super::ops::{self, ElPath, Layer};
 use super::validate::{self, Finding};
-use super::{CreatorDlg, doc::Doc, widgets};
+use super::{CreatorDlg, cuts::Cuts, doc::Doc, widgets};
 use crate::app::AppState;
 use crate::library::{CollectionKind, Library};
 use crate::theme::render::draw::Hint;
@@ -174,6 +174,7 @@ pub struct Preview {
     guides: Guides,
     gesture: u64,
     findings: Option<(u64, Vec<Finding>)>,
+    pub cuts: Cuts,
     /// A preview picture was asked for (the next frame takes it).
     pub capture: bool,
     /// The last frame's view frame on screen.
@@ -202,6 +203,7 @@ impl Default for Preview {
             guides: Guides::default(),
             gesture: 0,
             findings: None,
+            cuts: Cuts::default(),
             capture: false,
             frame: Rect::NOTHING,
         }
@@ -224,7 +226,7 @@ impl Preview {
         self.prepared = None;
     }
 
-    fn ensure_theme(&mut self, doc: &Doc) -> Arc<Theme> {
+    pub fn ensure_theme(&mut self, doc: &Doc) -> Arc<Theme> {
         let want = (doc.rev, self.scheme.clone());
         if self.theme_for != want || self.theme.is_none() {
             let file = match &self.scheme {
@@ -241,10 +243,17 @@ impl Preview {
         self.theme.clone().expect("just set")
     }
 
-    fn ensure_data(&mut self, lib: &Library) {
+    pub fn ensure_data(&mut self, lib: &Library) {
         if self.data.as_ref().is_none_or(|d| d.generation != lib.generation) {
             self.data = Some(build_data(lib));
         }
+    }
+
+    /// The games of the collection the preview shows (indices into the library's), and which of
+    /// them is the selected one.
+    pub fn games(&self) -> (&[usize], Option<usize>) {
+        let list = self.data.as_ref().and_then(|d| d.games.get(self.game_coll)).map_or(&[][..], Vec::as_slice);
+        (list, list.get(self.game_sel).copied())
     }
 
     /// The collections the preview can show (names, for the "Showing" choice).
@@ -285,9 +294,8 @@ impl Preview {
     /// The values the preview's renderer reads for what it shows now.
     fn binder<'a>(&'a self, st: &'a AppState, doc: Option<&'a Doc>, view: ViewKind) -> Binder<'a> {
         let data = self.data.as_ref();
-        let list = data.and_then(|d| d.games.get(self.game_coll)).map(Vec::as_slice).unwrap_or(&[]);
-        let game =
-            if view == ViewKind::Collections { None } else { list.get(self.game_sel).map(|&i| &st.library.games[i]) };
+        let (list, selected) = self.games();
+        let game = selected.filter(|_| view != ViewKind::Collections).map(|i| &st.library.games[i]);
         Binder {
             game,
             collection: data.and_then(|d| d.colls.get(self.coll_index(view))),

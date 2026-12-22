@@ -4,6 +4,7 @@
 use super::{Finding, Level, Listed, bindings, condition_said, note_place, plain_reason, texts};
 use crate::theme::model::notes::element_place;
 use crate::theme::model::states::{NOT_CHANGED_YET, NOT_OVERRIDABLE};
+use crate::theme::render::TEXT_SHOWN;
 use crate::theme::render::actions::{self, Act, Context, Problem};
 use crate::theme::render::bind::read_var_as;
 use crate::theme::render::expr::bindings_in;
@@ -17,8 +18,35 @@ pub(super) fn lines(file: &ThemeFile, listed: &mut Listed) {
         if let Some(view) = file.desktop.views.get(part) {
             let place = format!("[desktop.views.{}] ", part.key());
             Walk { file, view, listed: &mut *listed }.elements(&place, &view.elements, false);
+            if fixed_texts_too_long(file, part) {
+                let text = format!(
+                    "{place}the fixed texts of this part are longer than Lodestar shows in one part ({} KB). \
+                     It is cut off there, and nothing after it is drawn. Shorten them.",
+                    TEXT_SHOWN / 1000
+                );
+                let key = note_place(file, &place).1;
+                listed.add(Level::Warning, || Finding { level: Level::Warning, text, at: None, key });
+            }
         }
     }
+}
+
+/// The texts `part` shows whatever the game, those in no condition and without a value in them,
+/// come to more than it may show (`TEXT_SHOWN`).
+pub fn fixed_texts_too_long(file: &ThemeFile, part: DeskPart) -> bool {
+    file.desktop.views.get(part).is_some_and(|v| fixed_text(&v.elements) > TEXT_SHOWN)
+}
+
+fn fixed_text(els: &[Element]) -> usize {
+    let always = |c: &Common| c.visible && c.visible_if.is_none() && c.hidden_if.is_none() && c.states.is_none();
+    els.iter()
+        .filter(|e| always(e.common()))
+        .map(|e| match e {
+            Element::Text { text, .. } if !text.contains('{') => text.len(),
+            Element::Box { keys, .. } | Element::Scroll { keys, .. } if keys.repeat.is_some() => 0,
+            _ => fixed_text(e.children()),
+        })
+        .sum()
 }
 
 struct Walk<'a, 'l> {

@@ -43,6 +43,7 @@ pub use rows::{pick_rows, rail_entries};
 pub use scene::{DeskScene, DeskUi, ItemPlace, Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_element, prepare_view.
 pub use prepare::*;
+pub use reading::TEXT_SHOWN;
 
 use crate::images::{Adjust, ImageCache, ImgSize};
 use crate::library::Collection;
