@@ -193,6 +193,64 @@ fn tiles_share_what_they_may_read() {
     assert_eq!(cuts(&h), []);
 }
 
+/// A tile of 31 elements, as a rich one has: pictures, gradients, looks for the pointer, and
+/// lines about the game with conditions of their own.
+fn rich_tile() -> String {
+    let shade = "{ angle = 90, stops = [[\"#000000c0\", 0.0], [\"#00000060\", 0.5], [\"#00000000\", 1.0]] }";
+    let hovered = |set: &str| format!("{{ when = \"{{item.hovered}} || {{item.selected}}\", set = {{ {set} }} }}");
+    let mut kids = vec!["type = \"slot\"\nslot = \"cover\"".to_string()];
+    for valign in ["top", "bottom"] {
+        kids.push(format!(
+            "type = \"rect\"\nheight = 40\nvalign = \"{valign}\"\ncorner_radius = 8\ncolor = {shade}\nstates = [{}]",
+            hovered("opacity = 0.8")
+        ));
+    }
+    kids.push("type = \"rating\"\nvalue = \"{game.score}\"\nheight = 8".into());
+    for icon in ["sourceicon", "platformicon"] {
+        kids.push(format!("type = \"image\"\npath = \"{{art.{icon}}}\"\nwidth = 14\nheight = 14\nhalign = \"left\""));
+    }
+    for act in ["play", "more", "favorite", "details"] {
+        kids.push(format!(
+            "type = \"rect\"\nwidth = 16\nheight = 16\nopacity = 0\naction = \"{act}\"\ntooltip = \"{{game.name}}\"\n\
+             states = [{}, {{ when = \"{{self.hovered}}\", set = {{ color = \"#ffffff\" }} }}]",
+            hovered("opacity = 0.7")
+        ));
+    }
+    let facts = ["name", "genres", "developer", "publisher", "platform", "series", "playtime", "lastplayed", "size"];
+    for fact in facts.iter().cycle().take(20) {
+        kids.push(format!(
+            "type = \"text\"\ntext = \"{{game.{fact}}}\"\nvisible_if = \"{{game.playcount}} > 0\"\nstates = [{}, \
+             {{ when = \"{{game.favorite}} && {{game.installed}}\", set = {{ style = {{ color = \"#fc0\" }} }} }}]",
+            hovered("style = { color = \"#6cf\" }")
+        ));
+    }
+    let kids: String = kids.iter().map(|k| format!("[[desktop.views.tile.elements.children]]\n{k}\n")).collect();
+    format!("[[desktop.views.tile.elements]]\ntype = \"box\"\nbackground = {shade}\naction = \"select\"\n{kids}")
+}
+
+#[test]
+fn a_large_window_full_of_small_covers_is_drawn_whole() {
+    let mut h = Harness::new(&rich_tile());
+    h.settle_fonts();
+    h.part = DeskPart::Tile;
+    let game = |i: usize| {
+        let mut g = Game { id: i as i64 + 1, ..Game::blank(&format!("A Game With a Longer Name: Part {i}")) };
+        (g.play_count, g.playtime_secs, g.last_played) = (3, 7_200, Some(1_700_000_000));
+        (g.favorite, g.installed, g.size_bytes) = (i.is_multiple_of(5), i.is_multiple_of(2), Some(12_345_678_901));
+        g.platform = Some("Super Nintendo Entertainment System".into());
+        g.meta.genres = ["Action", "Role-playing (RPG)", "Adventure"].map(String::from).into();
+        g.meta.developer = Some("Some Developer Studios".into());
+        g.meta.publisher = Some("Another Publisher Inc.".into());
+        g.meta.community_score = Some(80);
+        g
+    };
+    // A 4K window at interface size 0.75 shows 34 columns of covers 100 points wide, 23 rows.
+    let games: Vec<Game> = (0..34 * 23).map(game).collect();
+    let (_, read) = counted(&CHARGED, || h.draw_items(vec2(140.0, 210.0), &games));
+    assert_eq!(cuts(&h), []);
+    assert!(read > TILES / 2, "{read}: a tile as rich as they come");
+}
+
 #[test]
 fn the_tiles_of_a_frame_work_out_how_they_are_laid_out_once() {
     // A text the same on every tile is read to lay the tile out, and to paint it.
