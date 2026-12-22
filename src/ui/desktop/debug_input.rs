@@ -154,6 +154,7 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         "end" => Key::End,
         "f" => Key::F,
         "a" => Key::A,
+        "q" => Key::Q,
         "tab" => Key::Tab,
         "plus" => Key::Plus,
         "minus" => Key::Minus,
@@ -176,7 +177,45 @@ impl DesktopUi {
         }
         self.debug_bulk_cancel = std::env::var("LODESTAR_DESKTOP_BULK_CANCEL_AT").ok().and_then(|v| v.parse().ok());
         if let Ok(keys) = std::env::var("LODESTAR_DESKTOP_KEYS") {
-            self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
+            self.script_keys(&keys);
+        }
+        self.debug_scan_hold = std::env::var("LODESTAR_DESKTOP_SCAN").is_ok_and(|v| v == "hold");
+        if let Some(path) = std::env::var_os("LODESTAR_DESKTOP_HOMES").filter(|p| !p.is_empty()) {
+            self.debug_homes = Some((path.into(), String::new()));
+            self.targets.on = true;
+        }
+    }
+
+    /// Queue the comma-separated `LODESTAR_DESKTOP_KEYS` and record where things are drawn,
+    /// so that keys can name them.
+    pub(super) fn script_keys(&mut self, keys: &str) {
+        self.debug_keys = keys.split(',').map(str::to_string).filter(|k| !k.is_empty()).collect();
+        self.targets.on = true;
+    }
+
+    /// `LODESTAR_DESKTOP_HOMES=<file>` in a scripted run: where this frame drew the top bar's
+    /// features and actions, written whenever it changed.
+    pub(super) fn write_homes(&mut self, st: &AppState) {
+        let Some((path, written)) = &mut self.debug_homes else { return };
+        if !st.no_launch {
+            return;
+        }
+        let homes = self.targets.homes_json();
+        if *written != homes {
+            if let Err(e) = std::fs::write(&*path, &homes) {
+                log::warn!("could not write {}: {e}", path.display());
+            }
+            *written = homes;
+        }
+    }
+
+    /// `LODESTAR_DESKTOP_SCAN=hold` in a scripted run: a scan shows as running (no scan is
+    /// started), and the pass's clock is rounded down to whole seconds, so that the spinner
+    /// keeps one step while animations still finish.
+    pub(super) fn hold_scan(&self, ctx: &egui::Context, st: &mut AppState) {
+        if self.debug_scan_hold && st.no_launch {
+            st.scan.running = true;
+            ctx.input_mut(|i| i.time = i.time.floor());
         }
     }
 
@@ -199,7 +238,15 @@ impl DesktopUi {
                 self.debug_open_now = true;
             }
             None if self.pad_script_key(st, &k) => ctx.request_repaint(),
-            None => inject_debug_key(ctx, &k),
+            // "click:slot:<name>", "click:action:<action>", "hover:item:<n>": at the centre of
+            // where that was drawn in the last frame.
+            None => match targets::named(&k) {
+                Some((kind, target)) => match self.targets.centre(target) {
+                    Some(at) => inject_debug_key(ctx, &format!("{kind}:{}:{}", at.x, at.y)),
+                    None => log::warn!("screenshot key {k}: not drawn in the last frame"),
+                },
+                None => inject_debug_key(ctx, &k),
+            },
         }
     }
 
@@ -239,7 +286,7 @@ impl DesktopUi {
     /// settings[-library|-appearance|-controller|-metadata], edit[-<tab>] (Edit Game Details),
     /// edit-video (its Media tab's Video tab), add-videos[:<folder or file>] (Add videos),
     /// playmenu (Play's drop-down), appmenu-add (Add game submenu), add-program:<file>,
-    /// add-scan[:<folder>], merge-banner, settings-libraries, settings-hidden[:<search>],
+    /// add-scan[:<folder>], gamer-card[:<style>] (the gamer card page), merge-banner, settings-libraries, settings-hidden[:<search>],
     /// notagame-like (the "…and everything named like this" dialog), bulk-options,
     /// addons[-libraries|-metadata|-generic|-builtin|-themes|-controller-themes|-browse|-updates][:<id>[:enable]],
     /// playnite-import:<path> (Add-ons theme import + report),
@@ -263,10 +310,20 @@ impl DesktopUi {
         if let Some(rest) = what.strip_prefix("theme-creator") {
             // theme-creator[:<theme>[:<option>…]] (theme_creator.rs `CreatorDlg::debug`).
             self.dlg.creator = Some(theme_creator::CreatorDlg::debug(st, rest.trim_start_matches(':')));
+        } else if let Some(rest) = what.strip_prefix("gamer-card") {
+            // gamer-card[:<style>]: the gamer card page in that style.
+            if let Some(style) = rest.strip_prefix(':').filter(|s| !s.is_empty()) {
+                st.config.gamer_card.style = style.to_string();
+            }
+            self.open_card_page(st);
         } else if let Some(rest) = what.strip_prefix("stats") {
             // stats[-filter][-hidden][-time]: the Statistics page (on the current filter,
             // with hidden games, bars by play time).
             self.stats = Some(stats::StatsPage::debug(rest));
+        } else if let Some(rest) = what.strip_prefix("save-backups-page") {
+            // save-backups-page[-second][-ticked][-ask][-many]: the Save backups page (backups.rs
+            // `debug_hook`).
+            self.open_backups_page(st, backups::BackupsPage::debug(rest));
         } else if let Some(rest) = what.strip_prefix("save-backups") {
             self.debug_open_saves(st, rest, id);
         } else if let Some(rest) = what.strip_prefix("optiscaler") {
@@ -513,7 +570,7 @@ impl DesktopUi {
         let named = st.library.games.iter().find(|g| g.display_name().eq_ignore_ascii_case(name)).map(|g| g.id);
         self.dlg.saves = saves_ui::SavesDlg::open(st, named.unwrap_or(id));
         if let Some(d) = &mut self.dlg.saves {
-            d.debug_confirm = flags == "-confirm";
+            d.ask_latest = flags == "-confirm";
         }
     }
 

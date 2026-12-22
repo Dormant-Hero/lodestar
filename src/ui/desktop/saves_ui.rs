@@ -1,7 +1,8 @@
 //! A game's Save backups dialog (right-click → Save backups…): where its saves are, its backups
 //! newest first, Back up saves now, and Restore…, which always asks first and is refused while a game
-//! runs; the player's own save folders for it under Advanced (open by itself when no saves were
-//! found, so adding one is never hidden).
+//! runs; Leave out on a folder Lodestar found; the player's own save folders and files for it, and
+//! the folders they left out, under Advanced (open by itself when no saves were found, so adding
+//! one is never hidden).
 
 use super::add::{Pick, PickKind};
 use super::dialogs::{Buttons, body_height, footer, hint_text, modal, title};
@@ -11,7 +12,7 @@ use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
-use crate::saves::{RESTORE_NOTE, STEAM_CLOUD_NOTE, UNKNOWN_GAME, short_path, size_label};
+use crate::saves::{RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -20,17 +21,22 @@ const CLOSE_GAME_FIRST: &str = "Close the game first";
 pub(crate) struct SavesDlg {
     pub id: GameId,
     name: String,
-    /// The player's own save folders for this game (read when the dialog opens and after
-    /// Add folder… / Remove).
+    /// The player's own save folders and files for this game (read when the dialog opens and
+    /// after Add folder… / Add file… / Remove).
     own: Vec<PathBuf>,
+    /// The folders Lodestar found that the player left out (Leave out / Back up again).
+    off: Vec<PathBuf>,
     /// Restore… was clicked on this backup: the question is open.
     confirm: Option<Backup>,
-    /// "Add folder…": the folder picker.
+    /// "Add folder…" / "Add file…": the picker.
     pick: Option<Pick>,
     /// Back up saves now was clicked and the backup thread hasn't finished yet.
     backing_up: bool,
-    /// Testing hook (`save-backups-confirm`): ask about the newest backup once it is listed.
-    pub debug_confirm: bool,
+    /// Right-click → Restore saves… (and the testing hook `save-backups-confirm`): ask about its
+    /// newest backup once it is listed.
+    pub ask_latest: bool,
+    /// A game's Saves section: ask about this backup once it is listed.
+    pub ask_backup: Option<PathBuf>,
 }
 
 impl SavesDlg {
@@ -42,10 +48,12 @@ impl SavesDlg {
             id,
             name,
             own: st.own_save_folders(id),
+            off: st.left_out_save_folders(id),
             confirm: None,
             pick: None,
             backing_up: false,
-            debug_confirm: false,
+            ask_latest: false,
+            ask_backup: None,
         })
     }
 }
@@ -56,7 +64,13 @@ struct Asked {
     back_up: bool,
     open_folder: bool,
     add_folder: bool,
+    add_file: bool,
+    /// Remove one of the player's own folders.
     remove: Option<PathBuf>,
+    /// Leave out a folder Lodestar found.
+    leave_out: Option<PathBuf>,
+    /// Back up a folder that was left out again.
+    include: Option<PathBuf>,
     /// Restore… on a row: the question opens (nothing is restored until it is answered).
     confirm: Option<Backup>,
     /// The question was answered with Restore.
@@ -98,12 +112,20 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         Some((id, v)) if *id == d.id => v.clone(),
         _ => None,
     };
-    if d.debug_confirm
-        && let Some(b) = view.as_ref().and_then(|v| v.backups.first())
+    if d.ask_latest
+        && let Some(b) = view.as_ref().and_then(|v| crate::saves_app::latest_of(&v.backups))
     {
-        d.debug_confirm = false;
+        d.ask_latest = false;
         d.confirm = Some(b.clone());
     }
+    if let Some(p) = d.ask_backup.clone()
+        && let Some(b) = view.as_ref().and_then(|v| v.backups.iter().find(|b| b.path == p))
+    {
+        d.ask_backup = None;
+        d.confirm = Some(b.clone());
+    }
+    // Nothing of it here now: nothing to keep first (the question says so).
+    let none_here = view.as_ref().is_some_and(|v| v.folders.is_empty() || v.shipped);
     let blocked = st.restore_waits(d.id);
     let mut asked = Asked::default();
     let (_, close) = modal(ctx, "ls_save_backups", pal, 600.0, |ui| {
@@ -119,7 +141,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                     None => card(ui, pal, |ui| empty_row(ui, "Looking for its saves…", true, pal)),
                     Some(v) if v.locked => card(ui, pal, |ui| empty_row(ui, crate::saves::LOCKED_NOTE, false, pal)),
                     Some(v) => {
-                        folders(ui, st, d, v, pal, &mut asked.add_folder);
+                        folders(ui, st, d, v, pal, &mut asked);
                         backups(ui, st, d.id, v, blocked, pal, &mut asked);
                         ui.add_space(8.0);
                         own_folders(ui, st, d, v, pal, &mut asked);
@@ -136,7 +158,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         asked.close = f.primary;
     });
     if let Some(b) = d.confirm.clone() {
-        match confirm_restore(ctx, &b, blocked, pal, fam) {
+        match confirm_restore(ctx, &b, &d.name, none_here, blocked, pal, fam) {
             Some(true) => {
                 d.confirm = None;
                 asked.restore = Some(b);
@@ -157,18 +179,31 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
 fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     if asked.back_up {
         d.backing_up = true;
-        st.back_up_saves(&[d.id]);
+        st.back_up_game_saves(d.id);
     }
     if asked.open_folder {
         st.open_saves_folder(Some(d.id));
     }
-    if asked.add_folder && d.pick.is_none() {
-        let start = d.own.last().cloned();
-        d.pick = Some(Pick::start(st.ctx(), PickKind::Folder, "Choose this game's save folder", start));
+    if (asked.add_folder || asked.add_file) && d.pick.is_none() {
+        let start =
+            d.own.last().and_then(|p| if p.is_dir() { Some(p.clone()) } else { p.parent().map(Path::to_path_buf) });
+        d.pick = Some(if asked.add_file {
+            Pick::start(st.ctx(), PickKind::File, "Choose a save file of this game", start)
+        } else {
+            Pick::start(st.ctx(), PickKind::Folder, "Choose this game's save folder", start)
+        });
     }
     if let Some(p) = asked.remove {
         st.remove_own_save_folder(d.id, &p);
         d.own = st.own_save_folders(d.id);
+    }
+    if let Some(p) = asked.leave_out {
+        st.leave_out_save_folder(d.id, p);
+        d.off = st.left_out_save_folders(d.id);
+    }
+    if let Some(p) = asked.include {
+        st.include_save_folder(d.id, &p);
+        d.off = st.left_out_save_folders(d.id);
     }
     if let Some(b) = asked.restore {
         st.restore_saves(d.id, b.path);
@@ -176,8 +211,10 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     !asked.close
 }
 
-/// Where its saves are: the folders found (Add folder… right there when there are none).
-fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, add: &mut bool) {
+/// Where its saves are: the folders found, each with Leave out (Add folder… right there when
+/// there are none), and why the game is left out of backups of all games when its store's cloud
+/// keeps its saves.
+fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, asked: &mut Asked) {
     group_title(ui, "WHERE ITS SAVES ARE", pal);
     ui.add_space(4.0);
     let home = &st.paths.home;
@@ -186,6 +223,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         if v.folders.is_empty() {
             let text = if !d.own.is_empty() {
                 "No saves in your folders for it yet."
+            } else if !d.off.is_empty() {
+                "You left out every folder Lodestar found (Advanced)."
             } else if v.known {
                 "No saves of this game were found on this computer."
             } else {
@@ -198,7 +237,7 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                     .on_hover_text("A folder with this game's saves that Lodestar should back up")
                     .clicked()
                 {
-                    *add = true;
+                    asked.add_folder = true;
                 }
             });
             return;
@@ -208,12 +247,37 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 row_separator(ui, pal);
             }
             let mut sub = format!("{} · {}", files_word(f.files), size_label(f.bytes));
-            if d.own.contains(&f.path) {
-                sub.push_str(" · Your folder (Advanced)");
+            let own = d.own.iter().any(|o| o == &f.path || o.parent() == Some(f.path.as_path()));
+            if own {
+                sub.push_str(" · Yours (Advanced)");
             }
-            folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], false, pal, &mut Asked::default());
+            let button = if own { RowButton::None } else { RowButton::LeaveOut };
+            folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
         }
     });
+    if v.folders.is_empty() && !v.known && v.prefix_shared && d.own.is_empty() && d.off.is_empty() {
+        // Said under the row: a row's text is cut to one line.
+        ui.add_space(4.0);
+        hint_text(ui, SHARED_PREFIX_NOTE, pal);
+    }
+    if v.guessed {
+        ui.add_space(4.0);
+        hint_text(
+            ui,
+            "Lodestar's list of save locations doesn't name this game's saves, so these are the folders in its own \
+             prefix. Leave out any that aren't saves.",
+            pal,
+        );
+    }
+    if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
+        ui.add_space(4.0);
+        let text = format!(
+            "{} keeps this game's saves, so it is left out of \"Back up all\" and after playing. Back up saves now \
+             still backs it up.",
+            crate::saves::cloud_name(c)
+        );
+        hint_text(ui, &text, pal);
+    }
     if !v.known && !v.have_list {
         ui.add_space(4.0);
         hint_text(
@@ -230,15 +294,16 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     ui.add_space(8.0);
 }
 
-/// Advanced: the player's own save folders for this game, with Remove, and Add folder…. Open by
-/// itself only when the player's own folders hold no saves (Add folder… is by the message when
-/// none were found at all).
+/// Advanced: the player's own save folders and files for this game, with Remove; the folders
+/// they left out, with Back up again; Add folder… and Add file…. Open by itself only when the
+/// player's own folders hold no saves, or every folder found was left out (Add folder… is by the
+/// message when none were found at all).
 fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, asked: &mut Asked) {
     let home = &st.paths.home;
     let prefix = v.prefix.as_deref();
     egui::CollapsingHeader::new(RichText::new("Advanced").strong().color(pal.text))
         .id_salt(("ls_save_backups_advanced", d.id))
-        .default_open(v.folders.is_empty() && !d.own.is_empty())
+        .default_open(v.folders.is_empty() && (!d.own.is_empty() || !d.off.is_empty()))
         .show(ui, |ui| {
             if !d.own.is_empty() {
                 card(ui, pal, |ui| {
@@ -248,10 +313,22 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                         }
                         let sub = match v.folders.iter().find(|f| &f.path == p) {
                             Some(f) => format!("{} · {}", files_word(f.files), size_label(f.bytes)),
-                            None if v.own_missing.contains(p) => "No saves in this folder yet".into(),
+                            None if v.own_missing.contains(p) => "No saves here yet".into(),
                             None => "Backed up with a folder above".into(),
                         };
-                        folder_row(ui, p, (home, prefix), &[(sub, pal.dim)], true, pal, asked);
+                        folder_row(ui, p, (home, prefix), &[(sub, pal.dim)], RowButton::Remove, pal, asked);
+                    }
+                });
+                ui.add_space(6.0);
+            }
+            if !d.off.is_empty() {
+                card(ui, pal, |ui| {
+                    for (i, p) in d.off.iter().enumerate() {
+                        if i > 0 {
+                            row_separator(ui, pal);
+                        }
+                        let sub = [("Left out: not backed up".to_string(), pal.dim)];
+                        folder_row(ui, p, (home, prefix), &sub, RowButton::Include, pal, asked);
                     }
                 });
                 ui.add_space(6.0);
@@ -261,26 +338,58 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                     .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
                     .on_hover_text("A folder with this game's saves that Lodestar should back up too")
                     .clicked();
-                hint_text(ui, "Your own save folders for this game", pal);
+                asked.add_file |= ui
+                    .add_enabled(d.pick.is_none(), egui::Button::new("Add file…"))
+                    .on_hover_text("One save file of this game that Lodestar should back up too")
+                    .clicked();
+                hint_text(ui, "Your own save folders and files for this game", pal);
             });
         });
 }
 
+/// The button at the end of a folder's row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowButton {
+    None,
+    /// One of the player's own: Remove.
+    Remove,
+    /// Found by Lodestar: Leave out.
+    LeaveOut,
+    /// Left out: Back up again.
+    Include,
+}
+
 /// One folder: its path from the home folder on (the part in the game's prefix when the whole
-/// path doesn't fit), with Remove for one of the player's own.
+/// path doesn't fit), with its button.
 fn folder_row(
     ui: &mut egui::Ui,
     path: &Path,
     (home, prefix): (&Path, Option<&Path>),
     sub: &[(String, egui::Color32)],
-    own: bool,
+    button: RowButton,
     pal: &Pal,
     asked: &mut Asked,
 ) {
     let full = short_path(path, home);
     let right = |ui: &mut egui::Ui| {
-        if own && ui.small_button("Remove").on_hover_text("Stop backing up this folder").clicked() {
-            asked.remove = Some(path.to_path_buf());
+        let p = || Some(path.to_path_buf());
+        match button {
+            RowButton::None => {}
+            RowButton::Remove => {
+                if ui.small_button("Remove").on_hover_text("Stop backing this up").clicked() {
+                    asked.remove = p();
+                }
+            }
+            RowButton::LeaveOut => {
+                if ui.small_button("Leave out").on_hover_text("Don't back up this folder for this game").clicked() {
+                    asked.leave_out = p();
+                }
+            }
+            RowButton::Include => {
+                if ui.small_button("Back up again").on_hover_text("Back up this folder again").clicked() {
+                    asked.include = p();
+                }
+            }
         }
     };
     match in_prefix(path, prefix) {
@@ -303,8 +412,8 @@ fn in_prefix(path: &Path, prefix: Option<&Path>) -> Option<String> {
 fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool, pal: &Pal, asked: &mut Asked) {
     group_title(ui, "BACKUPS", pal);
     ui.add_space(4.0);
-    if v.steam_cloud {
-        ui.add(egui::Label::new(RichText::new(STEAM_CLOUD_NOTE).size(12.0).color(pal.dim)).wrap());
+    if let Some(c) = v.cloud.or(v.cloud_partly) {
+        ui.add(egui::Label::new(RichText::new(cloud_note(c, v.cloud_heroic)).size(12.0).color(pal.dim)).wrap());
         ui.add_space(4.0);
     }
     let restoring = st.saves.restoring == Some(id);
@@ -358,11 +467,24 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
 
 /// "Restore the backup from …?": Some(true) for Restore, Some(false) for Cancel, None while
 /// it waits.
-fn confirm_restore(ctx: &egui::Context, b: &Backup, blocked: bool, pal: &Pal, fam: &egui::FontFamily) -> Option<bool> {
+fn confirm_restore(
+    ctx: &egui::Context,
+    b: &Backup,
+    name: &str,
+    none_here: bool,
+    blocked: bool,
+    pal: &Pal,
+    fam: &egui::FontFamily,
+) -> Option<bool> {
     let mut answer = None;
     let (_, close) = modal(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
-        title(ui, "Restore saves?", None, pal, fam);
-        let text = format!("Restore the backup from {}? {RESTORE_NOTE}", when_in_text(b.created));
+        title(ui, "Restore saves?", Some(name), pal, fam);
+        let note = if none_here {
+            "There are no saves of it on this computer now, so there is nothing to keep first."
+        } else {
+            RESTORE_NOTE
+        };
+        let text = format!("Restore the backup from {}? {note}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
         let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});

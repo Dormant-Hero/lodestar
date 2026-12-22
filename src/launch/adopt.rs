@@ -329,6 +329,7 @@ impl Launcher {
         self.mark_active(id);
         self.started.push(id);
         self.kinds.insert(id, a.kind);
+        self.modes.insert(id, a.msg.mode);
         self.via.insert(
             id,
             if matches!(a.kind, ResolvedKind::Steam { .. } | ResolvedKind::SteamShortcut { .. }) {

@@ -600,6 +600,14 @@ impl DesktopUi {
                     self.push(super::Action::AddonPrompt(id));
                 } else if let Some(section) = d.open_addons {
                     self.push(super::Action::Addons(section));
+                } else if let Some((id, backup)) = d.saves.restore {
+                    // Restore… in Settings → Save backups: the game's Save backups asks.
+                    self.push(match backup {
+                        Some(path) => super::Action::RestoreBackup(id, path),
+                        None => super::Action::RestoreSaves(id),
+                    });
+                } else if d.open_backups {
+                    self.push(super::Action::BackupsPage);
                 }
             }
         }
@@ -1249,10 +1257,7 @@ fn about_dialog(ctx: &egui::Context, st: &mut AppState, pal: &Pal, fam: &egui::F
 /// be loaded says why, and controller mode keeps its theme.
 fn try_in_controller_mode(st: &mut AppState, key: &str) {
     st.themes.refresh();
-    if st.use_theme(crate::theme::parts::Part::Controller, key) {
-        st.notify(format!("Controller mode uses “{}” now", st.controller_theme.file.theme.name));
-        st.switch_mode(crate::app::Mode::Controller);
-    }
+    st.use_theme_then(crate::theme::parts::Part::Controller, key, crate::app::Then::OpenControllerMode);
 }
 
 #[cfg(test)]
@@ -1278,6 +1283,25 @@ mod tests {
         try_in_controller_mode(&mut st, "mine");
         assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
         assert_eq!(st.pending_mode_for_test(), Some(crate::app::Mode::Controller));
+    }
+
+    /// The Test opens controller mode only once the theme is read and in use.
+    #[test]
+    fn test_in_controller_mode_switches_once_the_theme_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        crate::test_support::write_file(&st.themes.themes_dir().join("mine/theme.toml"), "[theme]\nname = \"Mine\"\n");
+        let held = st.hold_theme_loads();
+        try_in_controller_mode(&mut st, "mine");
+        assert_eq!(held.started(), "mine");
+        st.poll_theme_loads();
+        assert_eq!(st.pending_mode_for_test(), None);
+        assert_eq!(st.controller_theme.key, "Lodestar");
+        held.release();
+        st.settle_theme_loads();
+        assert_eq!(st.pending_mode_for_test(), Some(crate::app::Mode::Controller));
+        assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("mine", "mine"));
+        assert!(st.toasts.iter().any(|t| t.text == "Controller mode uses “Mine” now"));
     }
 
     #[test]

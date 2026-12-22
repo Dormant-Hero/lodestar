@@ -8,6 +8,7 @@ use super::manifest::{self, Checked, Manifest, Meta};
 use super::restore::{self, Recovered, Restored};
 use super::store::{self, Backup, Limits, Tidy};
 use crate::model::GameId;
+use crate::saves::CloudSource;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::Mutex;
 use std::collections::HashSet;
@@ -25,11 +26,14 @@ pub const KEEP_FREE: u64 = 1024 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct Ctx {
     pub folder: PathBuf,
-    pub limits: Limits,
+    /// As they are when the job is done: the player may change them while it waits or runs.
+    pub limits: Arc<Mutex<Limits>>,
     pub paths: crate::config::Paths,
     pub scan: crate::config::ScanConfig,
     /// Save backups are on: the save-location list may be checked (when due).
     pub online: bool,
+    /// The cloud sources whose games are backed up with the others too.
+    pub cloud_backed: Vec<crate::saves::CloudSource>,
 }
 
 impl Ctx {
@@ -44,13 +48,21 @@ impl Ctx {
             self.paths.cache_dir.clone(),
         ]
     }
-    fn env(&self) -> Env {
+    /// This computer's folders, as the backups see them.
+    pub fn env(&self) -> Env {
         let cfg = crate::config::Config { scan: self.scan.clone(), ..Default::default() };
         let mut ctx = crate::scan::ScanContext::from_config(&cfg);
         // Lodestar's own idea of home (a test's home in tests).
         ctx.home = self.paths.home.clone();
         let roots = crate::scan::steam::find_roots(&ctx).into_iter().map(|r| r.path).collect();
-        Env::detect(&ctx.home, roots, self.never())
+        let mut env = Env::detect(&ctx.home, roots, self.never());
+        // Epic's own launcher, also where the player said it is (Settings → Libraries).
+        for d in crate::scan::epic_launcher::data_dirs(&ctx) {
+            if !env.epic.contains(&d) {
+                env.epic.push(d);
+            }
+        }
+        env
     }
 }
 
@@ -59,6 +71,9 @@ pub enum Job {
     Backup {
         games: Vec<GameInfo>,
         kind: Kind,
+        /// The player backs up this one game by hand: a game whose store's cloud keeps its saves
+        /// is backed up too.
+        by_hand: bool,
     },
     Restore {
         game: GameInfo,
@@ -70,6 +85,18 @@ pub enum Job {
     },
     /// What the backups use in all.
     Totals,
+    /// How many of these games each cloud source keeps the saves of (Settings).
+    CloudCounts {
+        games: Vec<GameInfo>,
+    },
+    /// Which of these games a backup of many games leaves out, and why (the Save backups page).
+    Survey {
+        games: Vec<GameInfo>,
+    },
+    /// What a backup holds (the Save backups page): from its index, nothing unpacked.
+    Contents {
+        backup: PathBuf,
+    },
     /// Check the save-location list (`force`: "Check now").
     CheckList {
         force: bool,
@@ -79,16 +106,21 @@ pub enum Job {
 }
 
 /// How one game's backup went.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Outcome {
     /// A new backup (its zip size).
     Made(u64),
     /// The saves are the same as the newest backup: none made.
     Same,
-    /// No saves found.
+    /// No saves found (`why`: the list doesn't know the game, its prefix wasn't found, or
+    /// nothing is at its save paths).
     NoSaves {
         known: bool,
+        why: super::report::Why,
     },
+    /// Left out: this store's cloud keeps its saves (the list's name for it), and the source the
+    /// player may back up anyway.
+    Cloud(&'static str, crate::saves::CloudSource),
     Failed(String),
     /// A save file changed while it was read (the game still writing): tried once more, then
     /// reported as failed.
@@ -103,6 +135,16 @@ pub struct Folder {
     pub bytes: u64,
 }
 
+impl View {
+    /// The store whose cloud keeps the saves found, when a backup of many games leaves the game
+    /// out (`backed`: the sources the player backs up anyway; `own`: the player added a folder).
+    /// Never with no saves found: those games are said to have none.
+    pub fn left_out(&self, backed: &[CloudSource], own: bool) -> Option<&'static str> {
+        let chosen = |c: &str| CloudSource::of(c, self.cloud_heroic).is_none_or(|s| backed.contains(&s));
+        self.cloud.filter(|c| !chosen(c) && !own && !self.folders.is_empty())
+    }
+}
+
 /// What Look found.
 #[derive(Clone, Debug, Default)]
 pub struct View {
@@ -110,16 +152,29 @@ pub struct View {
     pub backups: Vec<Backup>,
     /// The list knows the game.
     pub known: bool,
-    pub steam_cloud: bool,
+    /// The store whose cloud keeps its saves too.
+    pub cloud: Option<&'static str>,
+    /// … synced by Heroic (when the game starts, with no question).
+    pub cloud_heroic: bool,
+    /// The store whose cloud keeps some of its saves (not all: it is backed up with the others).
+    pub cloud_partly: Option<&'static str>,
     pub prefix: Option<PathBuf>,
     /// The player's own folders that have no files.
     pub own_missing: Vec<PathBuf>,
+    /// The folders were found in the game's own prefix (the list had nothing there).
+    pub guessed: bool,
+    /// The game has a Wine prefix other games use too: nothing is guessed in it.
+    pub prefix_shared: bool,
     /// Links and special files skipped.
     pub skipped: usize,
     /// The list was there to look in.
     pub have_list: bool,
     /// Another Lodestar was busy with save backups: nothing was looked at.
     pub locked: bool,
+    /// What was found is only what the game came with: no saves yet (`Located::shipped`).
+    pub shipped: bool,
+    /// Whether the saves found differ from its newest backup's (None: no backup, or no saves).
+    pub changed: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -129,6 +184,8 @@ pub struct Totals {
     pub games: usize,
     /// By game (`GameRef::key`): how many backups, and when the newest was made.
     pub per_game: std::collections::HashMap<String, (usize, i64)>,
+    /// Every game's backups, each newest first (the Save backups page).
+    pub all: Vec<Vec<store::Backup>>,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +211,15 @@ pub enum Done {
         view: View,
     },
     Totals(Totals),
+    /// By cloud source, the games whose saves it keeps (none left out: only sources with games).
+    CloudCounts(Vec<(CloudSource, usize)>),
+    /// The games a backup of many games leaves out, with why (`Outcome::Cloud` / `NoSaves`).
+    Survey(Vec<(GameId, String, Outcome)>),
+    /// What a backup holds, or why it couldn't be read.
+    Contents {
+        backup: PathBuf,
+        holds: Result<super::contents::Holds, String>,
+    },
     ListChecked {
         checked: Checked,
         meta: Meta,
@@ -171,7 +237,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(repaint: impl Fn() + Send + 'static) -> Worker {
+    pub fn start(repaint: impl Fn() + Send + Sync + 'static) -> Worker {
         let (tx, jobs) = unbounded::<(Ctx, Job)>();
         let (out, rx) = unbounded();
         let running: Arc<Mutex<HashSet<GameId>>> = Default::default();
@@ -184,7 +250,17 @@ impl Worker {
                     let _ = out.send(d);
                     repaint();
                 };
-                do_job(&ctx, job, &mut list, &run, &send);
+                if matches!(job, Job::Backup { kind: Kind::Timed, .. }) {
+                    // On a thread of its own: one that was made to give way can't be hurried again.
+                    std::thread::scope(|s| {
+                        s.spawn(|| {
+                            give_way();
+                            do_job(&ctx, job, &mut list, &run, &send, &|| !jobs.is_empty());
+                        });
+                    });
+                } else {
+                    do_job(&ctx, job, &mut list, &run, &send, &|| false);
+                }
                 done += 1;
                 if jobs.is_empty() {
                     send(Done::Idle(done));
@@ -199,6 +275,18 @@ impl Worker {
 
     pub fn send(&self, ctx: Ctx, job: Job) {
         let _ = self.tx.send((ctx, job));
+    }
+}
+
+/// This thread works only while nothing else wants the processor or the drive.
+fn give_way() {
+    /// `ioprio_set`: this thread; the idle class.
+    const WHO_PROCESS: libc::c_int = 1;
+    const IDLE: libc::c_int = 3 << 13;
+    // SAFETY: both calls take plain numbers and change only the calling thread.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+        libc::syscall(libc::SYS_ioprio_set, WHO_PROCESS, 0, IDLE);
     }
 }
 
@@ -259,14 +347,19 @@ fn busy_check(running: &Mutex<HashSet<GameId>>, w: &Watch) -> Result<(), String>
     Ok(())
 }
 
+/// `asked`: another job waits (a timed backup of many games then leaves the rest for later).
 fn do_job(
     ctx: &Ctx,
     job: Job,
     list: &mut Option<(PathBuf, Manifest)>,
     running: &Mutex<HashSet<GameId>>,
     send: &dyn Fn(Done),
+    asked: &dyn Fn() -> bool,
 ) {
-    let needs_lock = !matches!(job, Job::Totals | Job::CheckList { .. });
+    let needs_lock = !matches!(
+        job,
+        Job::Totals | Job::CheckList { .. } | Job::CloudCounts { .. } | Job::Survey { .. } | Job::Contents { .. }
+    );
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
             Some(l) => Some(l),
@@ -300,13 +393,36 @@ fn do_job(
             send(Done::ListChecked { checked, meta: manifest::read_meta(&ctx.paths.cache_dir) });
         }
         Job::Totals => send(Done::Totals(totals(&ctx.folder))),
+        Job::CloudCounts { games } => {
+            let mut env = ctx.env();
+            env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
+            send(Done::CloudCounts(cloud_counts(&games, &env, the_list(ctx, list))));
+        }
+        Job::Survey { games } => {
+            let mut env = ctx.env();
+            env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
+            send(Done::Survey(survey(&games, &env, the_list(ctx, list), &ctx.cloud_backed)));
+        }
+        Job::Contents { backup } => {
+            // Only a backup in the backup folder (a zip's index, nothing unpacked): no `..` that
+            // would climb out of it, and only a zip.
+            let plain = !backup.components().any(|c| c == std::path::Component::ParentDir);
+            let zip = backup.extension().is_some_and(|e| e == "zip");
+            let holds = if plain && zip && backup.starts_with(&ctx.folder) {
+                archive::read_index(&backup).map(|i| super::contents::of(&i)).map_err(|e| e.to_string())
+            } else {
+                Err("not in the backup folder".to_string())
+            };
+            send(Done::Contents { backup, holds });
+        }
         Job::Look { game } => {
-            let env = ctx.env();
+            let mut env = ctx.env();
+            env.read_steam_cloud(game.steam_appid);
             let have_list = the_list(ctx, list).is_some();
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, have_list);
             send(Done::Looked { id: game.id, view });
         }
-        Job::Backup { games, kind } => {
+        Job::Backup { games, kind, by_hand } => {
             if ctx.online
                 && let Checked::Updated(_) = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), false)
             {
@@ -315,26 +431,47 @@ fn do_job(
             if kind == Kind::AfterPlay {
                 std::thread::sleep(AFTER_PLAY_WAIT);
             }
-            let env = ctx.env();
+            let mut env = ctx.env();
+            env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
             let total = games.len();
             let mut results = vec![];
+            let mut made = vec![];
+            let quiet = kind == Kind::Timed;
             for (i, g) in games.iter().enumerate() {
-                if total > 1 {
+                // A game started, or the player asked for something: the rest another time.
+                if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
+                    break;
+                }
+                if total > 1 && !quiet {
                     send(Done::Progress { done: i, total, name: g.game.name.clone() });
                 }
                 let m = the_list(ctx, list);
-                let mut r = back_up(g, &env, m, &ctx.folder, kind, now());
+                // By hand: every source's games.
+                let backed: &[CloudSource] = if by_hand { &CloudSource::ALL } else { &ctx.cloud_backed };
+                let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made);
                 if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
                     std::thread::sleep(std::time::Duration::from_secs(3));
-                    r = back_up(g, &env, the_list(ctx, list), &ctx.folder, kind, now());
+                    if quiet && !running.lock().is_empty() {
+                        break;
+                    }
+                    r = back_up_into(g, &env, the_list(ctx, list), &ctx.folder, kind, now(), backed, &mut made);
                 }
                 if let Outcome::Changing(why) = r {
                     r = Outcome::Failed(why);
                 }
+                match &r {
+                    Outcome::Made(b) => log::info!("save backups: {}: backed up ({b} bytes)", g.game.name),
+                    Outcome::Same => log::info!("save backups: {}: no changes since the last backup", g.game.name),
+                    // Not why: it may name a file in a folder of the player's settings.
+                    Outcome::Failed(_) => log::info!("save backups: {}: couldn't be backed up", g.game.name),
+                    _ => {}
+                }
                 results.push((g.id, g.game.name.clone(), r));
             }
-            let tidy = store::enforce(&ctx.folder, ctx.limits, None);
+            // This job's backups are kept whatever their time says (a clock set back).
+            let limits = ctx.limits.lock().clone();
+            let tidy = store::enforce(&ctx.folder, &limits, &made, now());
             send(Done::BackedUp { kind, results, tidy });
         }
         Job::Restore { game, backup } => {
@@ -344,13 +481,29 @@ fn do_job(
             let mut allowed = vec![env.home.clone()];
             allowed.extend(located.prefix.clone());
             allowed.extend(game.install_dir.clone());
+            // A Lutris game's .exe folder, wherever it is.
+            let folders = find::game_folders(&located, &env);
+            allowed.extend(folders.iter().cloned());
             allowed.extend(env.steam_libraries.iter().cloned());
             allowed.extend(game.own.iter().filter_map(|p| p.parent().map(Path::to_path_buf)));
             let mut dirs: Vec<PathBuf> = located.prefix.iter().cloned().collect();
-            dirs.extend(game.install_dir.clone().filter(|d| !env.steam_libraries.contains(d) && *d != env.home));
+            let folders_exact = folders.clone();
+            dirs.extend(folders);
             // The backup's own save folders are watched too (a program with a file open there).
+            // In a folder others share (`~/.config`), only the game's files there.
             let roots: Vec<PathBuf> = restore::peek(&backup)
-                .map(|i| i.roots.iter().map(|r| PathBuf::from(&r.path)).collect())
+                .map(|i| {
+                    let mut v = vec![];
+                    for (n, r) in i.roots.iter().enumerate() {
+                        let root = PathBuf::from(&r.path);
+                        if places.shared_root(&root) {
+                            v.extend(i.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
+                        } else {
+                            v.push(root);
+                        }
+                    }
+                    v
+                })
                 .unwrap_or_default();
             let watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
             let idle = || -> Result<(), String> {
@@ -363,21 +516,29 @@ fn do_job(
                 busy_check(running, &watch)
             };
             let fits = |root: &Path| places.hold(root);
+            let shared = |root: &Path| places.shared_root(root);
+            let fits_file = |file: &Path| places.holds_file(file);
             let req = restore::Request {
                 backup: &backup,
                 game: game.game.clone(),
+                also: game.adopted.iter().map(archive::GameRef::key).collect(),
                 fits: &fits,
+                shared: &shared,
+                fits_file: &fits_file,
                 watch_dirs: dirs,
                 steam_appid: game.steam_appid,
                 folder: &ctx.folder,
                 journal_dir: &ctx.journal_dir(),
                 allowed,
+                exact: folders_exact,
                 never: ctx.never(),
                 idle: &idle,
                 now: now(),
             };
             let result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
-            let tidy = store::enforce(&ctx.folder, ctx.limits, result.as_ref().ok().and_then(|r| r.undo.as_deref()));
+            let undo = result.as_ref().ok().map(|r| r.undo.as_slice()).unwrap_or_default();
+            let limits = ctx.limits.lock().clone();
+            let tidy = store::enforce(&ctx.folder, &limits, undo, now());
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view });
@@ -388,7 +549,11 @@ fn do_job(
 /// A job that couldn't take the lock: said so, nothing done.
 fn refuse(job: Job, send: &dyn Fn(Done)) {
     match job {
-        Job::Backup { games, kind } => {
+        // Tried again later; the player asked for nothing.
+        Job::Backup { kind: Kind::Timed, .. } => {
+            send(Done::BackedUp { kind: Kind::Timed, results: vec![], tidy: Tidy::default() });
+        }
+        Job::Backup { games, kind, .. } => {
             let results = games.iter().map(|g| (g.id, g.game.name.clone(), Outcome::Failed(LOCKED.into()))).collect();
             send(Done::BackedUp { kind, results, tidy: Tidy::default() });
         }
@@ -401,6 +566,48 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
         Job::Look { game } => send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() } }),
         _ => {}
     }
+}
+
+/// By cloud source, how many of `games` it keeps the saves of: those a backup of many games
+/// leaves out unless the source is chosen (never a game with a folder of the player's).
+fn cloud_counts(games: &[GameInfo], env: &Env, m: Option<&Manifest>) -> Vec<(CloudSource, usize)> {
+    let mut counts = std::collections::BTreeMap::<CloudSource, usize>::new();
+    for g in games.iter().filter(|g| g.own.is_empty()) {
+        let l = find::locate(g, env, m);
+        if l.found.file_count() > 0
+            && !l.shipped
+            && let Some(s) = find::cloud_source(&l, g)
+        {
+            *counts.entry(s).or_default() += 1;
+        }
+    }
+    counts.into_iter().collect()
+}
+
+/// The games of `games` a backup of many games leaves out, and why (as [`back_up_into`] decides).
+fn survey(
+    games: &[GameInfo],
+    env: &Env,
+    m: Option<&Manifest>,
+    backed: &[CloudSource],
+) -> Vec<(GameId, String, Outcome)> {
+    games
+        .iter()
+        .filter_map(|g| {
+            let l = find::locate(g, env, m);
+            let why = super::report::Why::of(&l, g, backed);
+            left_out(&l, g, backed, why).map(|o| (g.id, g.game.name.clone(), o))
+        })
+        .collect()
+}
+
+/// Why a backup of many games leaves a game out (none: it is backed up): no saves found, or its
+/// store's cloud keeps them and the player doesn't back that source up.
+fn left_out(l: &find::Located, g: &GameInfo, backed: &[CloudSource], why: super::report::Why) -> Option<Outcome> {
+    if l.found.file_count() == 0 || l.shipped {
+        return Some(Outcome::NoSaves { known: l.known, why });
+    }
+    find::left_out(l, g, backed).zip(find::cloud_source(l, g)).map(|(store, source)| Outcome::Cloud(store, source))
 }
 
 fn totals(folder: &Path) -> Totals {
@@ -417,39 +624,143 @@ fn totals(folder: &Path) -> Totals {
         backups: all.iter().map(Vec::len).sum(),
         games: all.len(),
         per_game,
+        all,
     }
 }
 
 fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list: bool) -> View {
     let l = find::locate(g, env, m);
-    let folders = l
-        .found
-        .roots
-        .iter()
-        .map(|(root, files)| Folder {
-            path: root.clone(),
-            files: files.len(),
-            bytes: files.iter().filter_map(|f| std::fs::symlink_metadata(root.join(f)).ok()).map(|m| m.len()).sum(),
-        })
-        .collect();
+    let size = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
+    let mut folders = vec![];
+    for (root, files) in &l.found.roots {
+        if find::shared_folder(env, root) || find::own_file_dirs(g).contains(root) {
+            // A folder others share (`~/.config`): only the game's files there, each its own line,
+            // so leaving one out leaves out that file, not the folder.
+            folders.extend(files.iter().map(|f| Folder { path: root.join(f), files: 1, bytes: size(&root.join(f)) }));
+        } else {
+            folders.push(Folder {
+                path: root.clone(),
+                files: files.len(),
+                bytes: files.iter().map(|f| size(&root.join(f))).sum(),
+            });
+        }
+    }
+    // Its own backups, and those from when it had another id, newest first.
+    let mut backups = store::list_game(folder, &g.game);
+    for other in &g.adopted {
+        backups.extend(store::list_game(folder, other));
+    }
+    backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
+    let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    let changed = newest.filter(|_| l.found.file_count() > 0 && !l.shipped).map(|n| changed_since(&l.found, &n.path));
     View {
+        changed,
+        shipped: l.shipped,
         folders,
-        backups: store::list_game(folder, &g.game),
+        backups,
         known: l.known,
-        steam_cloud: l.steam_cloud,
+        cloud: l.cloud,
+        cloud_partly: l.cloud_partly,
+        cloud_heroic: g.syncs == find::Syncs::Heroic,
+        prefix_shared: l.prefix.is_some() && !l.prefix_own,
         prefix: l.prefix,
         own_missing: l.own_missing,
+        guessed: l.guessed,
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,
     }
 }
 
-/// Back up one game's saves.
-pub fn back_up(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, kind: Kind, now: i64) -> Outcome {
+/// Whether the saves found differ from those in `backup`: other files, a file of another size, or
+/// one written since that holds something else. Only the files of another time are read (many
+/// games write the same save again when they close), and none when those are too big to read just
+/// to know.
+fn changed_since(found: &super::walk::Found, backup: &Path) -> bool {
+    const READ_AT_MOST: u64 = 256 * 1024 * 1024;
+    let Ok(idx) = archive::read_index(backup) else { return true };
+    let mut then = std::collections::HashMap::new();
+    for f in &idx.files {
+        let Some(r) = idx.roots.get(f.root) else { return true };
+        then.insert(Path::new(&r.path).join(&f.rel), f);
+    }
+    let (mut touched, mut bytes) = (vec![], 0);
+    for (root, files) in &found.roots {
+        for f in files {
+            // A name that isn't text is in no backup.
+            if root.to_str().is_none() || f.to_str().is_none() {
+                continue;
+            }
+            let p = root.join(f);
+            let Ok(m) = std::fs::symlink_metadata(&p) else { return true };
+            let Some(old) = then.remove(&p).filter(|old| old.size == m.len()) else { return true };
+            if old.mtime != std::os::unix::fs::MetadataExt::mtime(&m) {
+                bytes += m.len();
+                touched.push((p, &old.sha256));
+            }
+        }
+    }
+    !then.is_empty()
+        || bytes > READ_AT_MOST
+        || touched.iter().any(|(p, sha)| archive::sha_file(p).as_ref() != Some(*sha))
+}
+
+/// [`back_up_into`], for tests.
+#[cfg(test)]
+pub fn back_up(
+    g: &GameInfo,
+    env: &Env,
+    m: Option<&Manifest>,
+    folder: &Path,
+    kind: Kind,
+    now: i64,
+    skip_cloud: bool,
+) -> Outcome {
+    let backed: &[CloudSource] = if skip_cloud { &[] } else { &CloudSource::ALL };
+    back_up_into(g, env, m, folder, kind, now, backed, &mut vec![])
+}
+
+/// Back up one game's saves (not when its store's cloud keeps them, unless the source is in
+/// `backed`: see [`find::left_out`]), adding the backup it made to `made`.
+#[allow(clippy::too_many_arguments)]
+fn back_up_into(
+    g: &GameInfo,
+    env: &Env,
+    m: Option<&Manifest>,
+    folder: &Path,
+    kind: Kind,
+    now: i64,
+    backed: &[CloudSource],
+    made: &mut Vec<PathBuf>,
+) -> Outcome {
     let l = find::locate(g, env, m);
-    if l.found.file_count() == 0 {
-        return Outcome::NoSaves { known: l.known };
+    // Why, for Save logs (the game's name and counts only: a folder may be a setting's value).
+    let why = super::report::Why::of(&l, g, backed);
+    let mut said = format!("save backups: {}: {}", g.game.name, why.words());
+    if let Some(c) = l.cloud {
+        said.push_str(&format!(" ({} keeps them too)", super::cloud_name(c)));
+    }
+    if why == super::report::Why::Found {
+        said.push_str(&format!(" ({} folder(s), {} file(s)", l.found.roots.len(), l.found.file_count()));
+        said.push_str(if l.guessed { ", in its own prefix)" } else { ")" });
+    }
+    log::info!("{said}");
+    // Over the limit, the folders were read only in part: such a backup could hold none of the
+    // saves. Not made; the backups there are kept.
+    if l.found.too_many && find::left_out(&l, g, backed).is_none() {
+        log::info!(
+            "save backups: {}: more than {} files in its save folders, not backed up",
+            g.game.name,
+            super::walk::MAX_FILES
+        );
+        return Outcome::Failed(format!(
+            "its save folders hold more than {} files, so it wasn't backed up (its earlier backups are kept). In its \
+             Save backups, leave out the big folder and add the save folder inside it (Add folder…).",
+            "50,000"
+        ));
+    }
+    if let Some(o) = left_out(&l, g, backed, why) {
+        return o;
     }
     let bytes: u64 = l
         .found
@@ -468,10 +779,14 @@ pub fn back_up(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, kin
         ));
     }
     let base = g.install_dir.as_deref();
+    let listed = store::list_game(folder, &g.game);
+    // Never older than the game's newest backup (a clock set back): the newest stays the one
+    // made last, so the backups-kept limit never takes it.
+    let created = listed.iter().map(|b| b.created.saturating_add(1)).max().map_or(now, |c| now.max(c));
     let plan = archive::Plan {
         game: g.game.clone(),
         kind,
-        created: now,
+        created,
         roots: l
             .found
             .roots
@@ -485,15 +800,22 @@ pub fn back_up(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, kin
         skipped: l.found.skipped.iter().map(|p| format!("{} (a link)", p.display())).collect(),
     };
     let dir = store::game_dir(folder, &g.game);
-    let newest = store::list_game(folder, &g.game).into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    let newest = listed.into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    // On schedule: the files' sizes and times say whether anything changed.
+    if kind == Kind::Timed
+        && let Some(n) = &newest
+        && !changed_since(&l.found, &n.path)
+    {
+        return Outcome::Same;
+    }
     // Nothing changed since the newest: found by hashing the files, before writing anything.
     if let Some(n) = &newest
         && archive::read_index(&n.path).is_ok_and(|old| plan.same_as(&old))
     {
         return Outcome::Same;
     }
-    let path = store::new_path(&dir, now);
-    match archive::write(&path, &plan) {
+    let path = store::new_path(&dir, created);
+    match archive::write_listed(&path, &plan, l.entry.as_ref().map_or("", |e| e.0.as_str())) {
         Ok(idx) => {
             if let Some(n) = newest
                 && archive::read_index(&n.path).is_ok_and(|old| old.same_saves(&idx))
@@ -502,10 +824,23 @@ pub fn back_up(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, kin
                 let _ = std::fs::remove_file(&path);
                 return Outcome::Same;
             }
-            Outcome::Made(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0))
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            made.push(path);
+            Outcome::Made(size)
         }
         Err(e @ archive::Error::Changing(_)) => Outcome::Changing(e.to_string()),
-        Err(e) => Outcome::Failed(e.to_string()),
+        Err(e) => {
+            // What went wrong, without the file (it may be in a folder of the player's settings).
+            let what = match &e {
+                archive::Error::Read(_, io) => format!("a save file couldn't be read ({:?})", io.kind()),
+                archive::Error::Write(io) => format!("the backup couldn't be written ({:?})", io.kind()),
+                archive::Error::Damaged(_) => "the backup didn't read back correctly".into(),
+                archive::Error::Changing(_) => "a save file changed while it was copied".into(),
+                archive::Error::Empty => "nothing to back up (no save file could go in)".into(),
+            };
+            log::info!("save backups: {}: {what}", g.game.name);
+            Outcome::Failed(e.to_string())
+        }
     }
 }
 
@@ -660,6 +995,22 @@ mod tests {
         assert_eq!(process_in(&proc_root, &w2).as_deref(), Some("editor"));
     }
 
+    fn test_ctx(root: &Path) -> Ctx {
+        Ctx {
+            folder: root.join("backups"),
+            limits: Arc::new(Mutex::new(Limits { keep: super::super::rules::Keep::Last(10), ..Default::default() })),
+            paths: crate::config::Paths {
+                home: root.join("home"),
+                config_dir: root.join("config"),
+                data_dir: root.join("data"),
+                cache_dir: root.join("cache"),
+            },
+            scan: Default::default(),
+            online: false,
+            cloud_backed: vec![],
+        }
+    }
+
     fn env_at(home: &Path) -> Env {
         Env {
             home: home.to_path_buf(),
@@ -667,6 +1018,48 @@ mod tests {
             xdg_config: home.join(".config"),
             never: vec![home.join("backups")],
             ..Default::default()
+        }
+    }
+
+    /// A save written again with the same bytes isn't a change (its page would say "changed since
+    /// the last backup" for good, as no new backup is made of it); other bytes of that size are.
+    #[test]
+    fn a_save_written_again_unchanged_is_not_a_change() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join("my-saves");
+        fs::create_dir_all(&saves).unwrap();
+        let file = saves.join("a.sav");
+        let write = |text: &str, time: u64| {
+            fs::write(&file, text).unwrap();
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(time);
+            fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+        };
+        let g = GameInfo {
+            game: archive::GameRef { source: "manual".into(), source_id: "1".into(), name: "Made-up".into() },
+            own: vec![saves.clone()],
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let changed = || look(&g, &env, None, &folder, false).changed;
+        write("one", 1_000);
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 5_000, true), Outcome::Made(_)));
+        assert_eq!(changed(), Some(false));
+        write("one", 9_000);
+        assert_eq!(changed(), Some(false));
+        write("two", 9_500);
+        assert_eq!(changed(), Some(true));
+        write("longer", 1_000);
+        assert_eq!(changed(), Some(true));
+        write("one", 1_000);
+        fs::write(saves.join("b.sav"), b"new").unwrap();
+        assert_eq!(changed(), Some(true));
+        fs::remove_file(saves.join("b.sav")).unwrap();
+        // One with a name no backup can hold doesn't count.
+        let odd = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"bad\xff.sav");
+        if fs::write(saves.join(odd), b"x").is_ok() {
+            assert_eq!(changed(), Some(false));
         }
     }
 
@@ -684,7 +1077,7 @@ mod tests {
         };
         let env = env_at(&home);
         let folder = home.join("backups");
-        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 100), Outcome::Made(_)));
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 100, true), Outcome::Made(_)));
         let dir = store::game_dir(&folder, &g.game);
         let names = |d: &Path| {
             let mut v: Vec<_> = fs::read_dir(d).unwrap().flatten().map(|e| e.file_name()).collect();
@@ -692,20 +1085,364 @@ mod tests {
             v
         };
         let before = names(&dir);
-        assert_eq!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 200), Outcome::Same);
+        assert_eq!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 200, true), Outcome::Same);
         assert_eq!(names(&dir), before, "nothing written, not even for a moment's check");
         // A file added, or the same file with other bytes: a change.
         fs::write(saves.join("b.sav"), b"new").unwrap();
-        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 250), Outcome::Made(_)));
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 250, true), Outcome::Made(_)));
         fs::remove_file(saves.join("b.sav")).unwrap();
-        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 260), Outcome::Made(_)));
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 260, true), Outcome::Made(_)));
         fs::write(saves.join("a.sav"), b"two").unwrap();
-        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 300), Outcome::Made(_)));
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 300, true), Outcome::Made(_)));
         assert_eq!(store::list_game(&folder, &g.game).len(), 4);
         let nothing = GameInfo { game: g.game.clone(), ..Default::default() };
-        assert_eq!(back_up(&nothing, &env, None, &folder, Kind::Manual, 400), Outcome::NoSaves { known: false });
+        assert_eq!(
+            back_up(&nothing, &env, None, &folder, Kind::Manual, 400, true),
+            Outcome::NoSaves { known: false, why: super::super::report::Why::NoEntry }
+        );
         // The game's files are as they were.
         assert_eq!(fs::read(saves.join("a.sav")).unwrap(), b"two");
+    }
+
+    /// What a game came with isn't a save: Rayman 2 (GOG, through Heroic, never played) ships an
+    /// empty `dummy.txt` in its save and options folders and its default `ubi.ini`, which the list
+    /// calls settings. No backup is kept until it has a save; then it is backed up as before.
+    #[test]
+    fn a_game_with_only_the_files_it_came_with_has_no_saves_yet() {
+        use super::super::manifest::{Data, Entry, FileEntry, When};
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let base = home.join("Games/Heroic/Rayman 2");
+        fs::create_dir_all(base.join("Data/Options")).unwrap();
+        fs::create_dir_all(base.join("Data/SaveGame")).unwrap();
+        fs::write(base.join("Data/Options/dummy.txt"), b"").unwrap();
+        fs::write(base.join("Data/SaveGame/dummy.txt"), b"").unwrap();
+        fs::write(base.join("ubi.ini"), vec![b'x'; 141]).unwrap();
+        fs::write(base.join("Rayman2.exe"), b"MZ").unwrap();
+        let win = vec![When { os: Some("windows".into()), store: None }];
+        let file = |path: &str, tag: &str| FileEntry { path: path.into(), tags: vec![tag.into()], when: win.clone() };
+        let m = Manifest::new(Data {
+            games: vec![Entry {
+                name: "Rayman 2: The Great Escape".into(),
+                files: vec![
+                    file("<base>/Data/Options", "config"),
+                    file("<base>/Data/SaveGame", "save"),
+                    file("<base>/ubi.ini", "config"),
+                    file("<winDir>/Ubisoft/ubi.ini", "config"),
+                ],
+                install_dirs: vec!["Rayman 2 - The Great Escape".into()],
+                steam: vec![15060],
+                gog: vec![1207658940],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            game: archive::GameRef {
+                source: "heroic".into(),
+                source_id: "gog-1207658940".into(),
+                name: "Rayman 2: The Great Escape".into(),
+            },
+            names: vec!["Rayman 2: The Great Escape".into()],
+            gog_id: Some(1207658940),
+            install_dir: Some(base.clone()),
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let l = find::locate(&g, &env, Some(&m));
+        assert_eq!((l.found.file_count(), l.shipped), (3, true), "{:?}", l.found.roots);
+        let shipped = Outcome::NoSaves { known: true, why: super::super::report::Why::Shipped };
+        assert_eq!(back_up(&g, &env, Some(&m), &folder, Kind::Manual, 100, true), shipped);
+        assert_eq!(back_up(&g, &env, Some(&m), &folder, Kind::AfterPlay, 100, true), shipped);
+        assert!(store::list_game(&folder, &g.game).is_empty(), "no backup kept");
+        assert_eq!(survey(std::slice::from_ref(&g), &env, Some(&m), &[]), [(0, g.game.name.clone(), shipped)]);
+        // Only the settings it came with, no placeholder: backed up as before (a game may keep
+        // nothing else).
+        fs::remove_file(base.join("Data/Options/dummy.txt")).unwrap();
+        fs::remove_file(base.join("Data/SaveGame/dummy.txt")).unwrap();
+        assert!(!find::locate(&g, &env, Some(&m)).shipped);
+        fs::write(base.join("Data/SaveGame/dummy.txt"), b"").unwrap();
+        // The first save: backed up, placeholder and settings with it.
+        fs::write(base.join("Data/SaveGame/Slot1.sav"), b"level 3").unwrap();
+        assert!(!find::locate(&g, &env, Some(&m)).shipped);
+        assert!(matches!(back_up(&g, &env, Some(&m), &folder, Kind::AfterPlay, 200, true), Outcome::Made(_)));
+        // A folder of the player's is theirs: what is in it is backed up, empty or not.
+        fs::remove_file(base.join("Data/SaveGame/Slot1.sav")).unwrap();
+        let mine = GameInfo { own: vec![base.join("Data/SaveGame")], ..g.clone() };
+        assert!(!find::locate(&mine, &env, Some(&m)).shipped);
+    }
+
+    /// A game whose store keeps its saves in its cloud is left out of backups of many games and
+    /// after playing; backed up by hand, with its source chosen, or with a folder of the player's.
+    #[test]
+    fn cloud_saved_games_are_left_out_unless_chosen() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join(".local/share/cloudy");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("a.sav"), b"one").unwrap();
+        let m = Manifest::new(super::super::manifest::Data {
+            games: vec![super::super::manifest::Entry {
+                name: "Cloudy".into(),
+                files: vec![super::super::manifest::FileEntry {
+                    path: "<xdgData>/cloudy".into(),
+                    ..Default::default()
+                }],
+                cloud: vec!["origin".into()],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            game: archive::GameRef { source: "ea".into(), source_id: "1".into(), name: "Cloudy".into() },
+            names: vec!["Cloudy".into()],
+            stores: find::list_stores(crate::model::Source::Ea),
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let after = |backed: &[CloudSource], now| {
+            back_up_into(&g, &env, Some(&m), &folder, Kind::AfterPlay, now, backed, &mut vec![])
+        };
+        assert_eq!(after(&[], 100), Outcome::Cloud("origin", CloudSource::Ea));
+        // Another source chosen: still left out.
+        assert_eq!(after(&[CloudSource::Steam, CloudSource::Heroic], 150), Outcome::Cloud("origin", CloudSource::Ea));
+        assert!(store::list_game(&folder, &g.game).is_empty());
+        assert!(matches!(back_up(&g, &env, Some(&m), &folder, Kind::Manual, 200, false), Outcome::Made(_)));
+        // Its source chosen: backed up with the others.
+        fs::write(saves.join("a.sav"), b"two").unwrap();
+        assert!(matches!(after(&[CloudSource::Ea], 250), Outcome::Made(_)));
+        // Settings count it under its source, not a game with a folder of the player's nor one
+        // bought elsewhere.
+        let own = GameInfo { own: vec![saves.clone()], ..g.clone() };
+        let other = GameInfo { stores: &[], ..g.clone() };
+        assert_eq!(cloud_counts(&[g.clone(), own, other], &env, Some(&m)), [(CloudSource::Ea, 1)]);
+        // The player's own folder for it: chosen, so backed up with the others too.
+        let own = GameInfo { own: vec![saves.clone()], ..g.clone() };
+        assert_eq!(back_up(&own, &env, Some(&m), &folder, Kind::AfterPlay, 300, true), Outcome::Same);
+        // Bought elsewhere (no store's cloud keeps it): backed up.
+        let other = GameInfo { stores: &[], ..g };
+        assert_eq!(back_up(&other, &env, Some(&m), &folder, Kind::AfterPlay, 400, true), Outcome::Same);
+    }
+
+    /// The Save backups page's list of games a backup of many games leaves out: the same games
+    /// and reasons the backup gives, and nothing made.
+    #[test]
+    fn the_survey_names_the_games_back_up_all_leaves_out() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join(".local/share/cloudy");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("a.sav"), b"one").unwrap();
+        let entry = |name: &str, dir: &str, cloud: &str| super::super::manifest::Entry {
+            name: name.into(),
+            files: vec![super::super::manifest::FileEntry { path: format!("<xdgData>/{dir}"), ..Default::default() }],
+            cloud: if cloud.is_empty() { vec![] } else { vec![cloud.into()] },
+            ..Default::default()
+        };
+        let m = Manifest::new(super::super::manifest::Data {
+            games: vec![
+                entry("Cloudy", "cloudy", "origin"),
+                entry("Nothing", "nothing", ""),
+                entry("Plain", "cloudy", ""),
+            ],
+            aliases: vec![],
+        });
+        let game = |id: i64, name: &str, source: &str, stores| GameInfo {
+            id,
+            game: archive::GameRef { source: source.into(), source_id: id.to_string(), name: name.into() },
+            names: vec![name.into()],
+            stores,
+            ..Default::default()
+        };
+        let ea = find::list_stores(crate::model::Source::Ea);
+        let games = [
+            game(1, "Cloudy", "ea", ea),
+            game(2, "Nothing", "ea", ea),
+            game(3, "Unknown", "ea", ea),
+            game(4, "Plain", "ea", ea),
+        ];
+        let env = env_at(&home);
+        let s = survey(&games, &env, Some(&m), &[]);
+        use super::super::report::Why;
+        assert_eq!(
+            s,
+            [
+                (1, "Cloudy".to_string(), Outcome::Cloud("origin", CloudSource::Ea)),
+                (2, "Nothing".to_string(), Outcome::NoSaves { known: true, why: Why::NothingThere }),
+                (3, "Unknown".to_string(), Outcome::NoSaves { known: false, why: Why::NoEntry }),
+            ]
+        );
+        // Its source chosen: backed up, so not listed.
+        assert_eq!(survey(&games, &env, Some(&m), &[CloudSource::Ea]).len(), 2);
+        assert!(!home.join("backups").exists());
+    }
+
+    /// A backup's contents are read from its index, only in the backup folder.
+    #[test]
+    fn a_backups_contents_are_read_only_in_the_backup_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("a.sav"), b"slot").unwrap();
+        fs::write(root.join("sub/b.sav"), b"bb").unwrap();
+        let folder = t.path().join("backups");
+        let zip = folder.join("Made-up (steam-1)/2026.zip");
+        archive::write(&zip, &archive::tests::plan_of(&root, &["a.sav", "sub/b.sav"])).unwrap();
+        let ctx = Ctx { folder: folder.clone(), ..test_ctx(t.path()) };
+        let got = std::cell::RefCell::new(vec![]);
+        let send = |d: Done| got.borrow_mut().push(d);
+        let mut list = None;
+        do_job(&ctx, Job::Contents { backup: zip.clone() }, &mut list, &Default::default(), &send, &|| false);
+        let elsewhere = t.path().join("elsewhere.zip");
+        fs::copy(&zip, &elsewhere).unwrap();
+        do_job(&ctx, Job::Contents { backup: elsewhere }, &mut list, &Default::default(), &send, &|| false);
+        // Climbing out through the folder's name, or not a zip: refused too.
+        let climbs = folder.join("..").join("elsewhere.zip");
+        do_job(&ctx, Job::Contents { backup: climbs }, &mut list, &Default::default(), &send, &|| false);
+        let not_zip = folder.join("notes.txt");
+        fs::write(&not_zip, b"x").unwrap();
+        do_job(&ctx, Job::Contents { backup: not_zip }, &mut list, &Default::default(), &send, &|| false);
+        let got = got.into_inner();
+        let Done::Contents { holds: Ok(h), .. } = &got[0] else { panic!("{got:?}") };
+        assert_eq!((h.files, h.bytes, h.folders.len()), (2, 6, 1));
+        assert_eq!(h.folders[0].entries.iter().map(|e| e.name.as_str()).collect::<Vec<_>>(), ["sub", "a.sav"]);
+        assert!(got[1..].iter().all(|d| matches!(d, Done::Contents { holds: Err(_), .. })), "{got:?}");
+        assert_eq!(got.len(), 4);
+    }
+
+    /// The cloud note says what syncs the saves: Heroic does with no question when the game
+    /// starts, so it tells the player to turn its sync off before restoring an older save.
+    #[test]
+    fn the_cloud_note_says_heroic_syncs_with_no_question() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join(".local/share/cloudy");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("a.sav"), b"one").unwrap();
+        let cfg = home.join(".config/heroic/GamesConfig");
+        fs::create_dir_all(&cfg).unwrap();
+        let json = format!(
+            r#"{{"111": {{"autoSyncSaves": true, "gogSaves": [{{"name": "a", "location": "{}"}}]}}}}"#,
+            saves.display()
+        );
+        fs::write(cfg.join("111.json"), json).unwrap();
+        let m = Manifest::new(super::super::manifest::Data {
+            games: vec![super::super::manifest::Entry {
+                name: "Cloudy".into(),
+                files: vec![super::super::manifest::FileEntry {
+                    path: "<xdgData>/cloudy".into(),
+                    ..Default::default()
+                }],
+                cloud: vec!["gog".into()],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            game: archive::GameRef { source: "gog".into(), source_id: "111".into(), name: "Cloudy".into() },
+            names: vec!["Cloudy".into()],
+            heroic_app: Some("111".into()),
+            stores: find::list_stores(crate::model::Source::Gog),
+            syncs: find::Syncs::Heroic,
+            ..Default::default()
+        };
+        let env = Env { heroic: vec![home.join(".config/heroic")], ..env_at(&home) };
+        let v = look(&g, &env, Some(&m), &home.join("backups"), true);
+        assert_eq!((v.cloud, v.cloud_heroic), (Some("gog"), true));
+        // Said left out unless Heroic's games are chosen, or a folder of the player's is added.
+        assert_eq!(v.left_out(&[CloudSource::Steam], false), Some("gog"));
+        assert_eq!(v.left_out(&[CloudSource::Heroic], false), None);
+        assert_eq!(v.left_out(&[], true), None);
+        // With no saves found it is one with no saves, not one left out.
+        assert_eq!(View { folders: vec![], ..v.clone() }.left_out(&[], false), None);
+        assert!(super::super::cloud_note("gog", v.cloud_heroic).contains("turn off \"Sync saves\""));
+        let store = GameInfo { syncs: find::Syncs::Store, ..g };
+        let v = look(&store, &env, Some(&m), &home.join("backups"), true);
+        assert_eq!((v.cloud, v.cloud_heroic), (Some("gog"), false));
+    }
+
+    /// With the clock set back, a new backup still comes after the game's newest: a later tidy
+    /// (of any job) keeps it as the newest.
+    #[test]
+    fn a_backup_made_with_the_clock_set_back_comes_after_the_newest() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let saves = home.join("my-saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("a.sav"), b"one").unwrap();
+        let g = GameInfo {
+            game: archive::GameRef { source: "manual".into(), source_id: "1".into(), name: "Made-up".into() },
+            own: vec![saves.clone()],
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 5_000, true), Outcome::Made(_)));
+        fs::write(saves.join("a.sav"), b"two").unwrap();
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 1_000, true), Outcome::Made(_)));
+        let list = store::list_game(&folder, &g.game);
+        assert_eq!(list.iter().map(|b| b.created).collect::<Vec<_>>(), [5_001, 5_000]);
+        store::enforce(
+            &folder,
+            &store::Limits { keep: super::super::rules::Keep::Last(1), ..Default::default() },
+            &[],
+            now(),
+        );
+        let kept = store::list_game(&folder, &g.game);
+        assert_eq!(kept.len(), 1);
+        let idx = archive::read_index(&kept[0].path).unwrap();
+        assert_eq!(idx.created, 5_001);
+    }
+
+    /// Save folders over the file limit are read only in part: no backup is made from them, and
+    /// the ones there are kept.
+    #[test]
+    fn too_many_files_make_no_backup() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let mods = home.join(".local/share/madeup/Mods");
+        fs::create_dir_all(&mods).unwrap();
+        for i in 0..=crate::saves::walk::MAX_FILES {
+            fs::write(mods.join(format!("{i}.package")), b"").unwrap();
+        }
+        let saves = home.join(".local/share/madeup/saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("slot.save"), b"one").unwrap();
+        let m = Manifest::new(super::super::manifest::Data {
+            games: vec![super::super::manifest::Entry {
+                name: "Made-up Quest".into(),
+                files: vec![
+                    super::super::manifest::FileEntry { path: "<xdgData>/madeup".into(), ..Default::default() },
+                    super::super::manifest::FileEntry { path: "<xdgData>/madeup/saves".into(), ..Default::default() },
+                ],
+                ..Default::default()
+            }],
+            aliases: vec![],
+        });
+        let g = GameInfo {
+            game: archive::GameRef { source: "desktop".into(), source_id: "a".into(), name: "Made-up Quest".into() },
+            names: vec!["Made-up Quest".into()],
+            ..Default::default()
+        };
+        let env = env_at(&home);
+        let folder = home.join("backups");
+        let r = back_up(&g, &env, Some(&m), &folder, Kind::Manual, 100, false);
+        assert!(matches!(&r, Outcome::Failed(why) if why.contains("more than 50,000 files")), "{r:?}");
+        assert!(store::list_game(&folder, &g.game).is_empty());
+        // Leaving out the big folder: backed up, without it.
+        let made = |g: &GameInfo, at: i64| {
+            let r = back_up(g, &env, Some(&m), &folder, Kind::Manual, at, false);
+            assert!(matches!(r, Outcome::Made(_)), "{r:?}");
+            let b = store::list_game(&folder, &g.game).into_iter().find(|b| b.created == at).unwrap();
+            archive::read_index(&b.path).unwrap().files.len()
+        };
+        assert_eq!(made(&GameInfo { off: vec![mods.clone()], ..g.clone() }, 200), 1);
+        // Leaving out the whole folder and adding the saves inside it: the same.
+        fs::write(saves.join("slot.save"), b"two").unwrap();
+        let own = GameInfo { off: vec![home.join(".local/share/madeup")], own: vec![saves.clone()], ..g.clone() };
+        assert_eq!(made(&own, 300), 1);
     }
 
     /// A look while another Lodestar holds the lock says so, never "unknown game, no backups".

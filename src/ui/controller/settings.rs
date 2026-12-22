@@ -121,6 +121,8 @@ fn shown(b: bool) -> &'static str {
 
 impl ControllerUi {
     pub(super) fn open_settings(&mut self, st: &AppState, now: f64) {
+        // Whether the app menu's icon is Lodestar's own (App icon's help says).
+        st.check_menu_icon(false);
         let m = Menu::new(MenuKind::Settings, "Settings", Self::settings_items(st, 0), now)
             .with_subtitle("Controller mode")
             .with_tabs(TABS.iter().map(|t| t.to_string()).collect(), 0);
@@ -222,6 +224,19 @@ impl ControllerUi {
                         on(st.config.achievements.library_counts),
                         Act::Setting(Setting::AchievementCounts),
                     ));
+                    v.push(Item::value("Gamer card", on(st.config.gamer_card.show), Act::Setting(Setting::GamerCard)));
+                    if st.config.gamer_card.show {
+                        v.push(Item::value(
+                            "Level next to the clock",
+                            on(st.config.gamer_card.home_chip),
+                            Act::Setting(Setting::GamerCardChip),
+                        ));
+                        v.push(Item::value(
+                            "Gamer card icons",
+                            crate::ui::gamer_card::icons::label(&st.config.gamer_card.icons, &st.paths.data_dir),
+                            Act::Setting(Setting::GamerCardIcons),
+                        ));
+                    }
                 }
                 v.push(Item::value("Text size", c.text_size.label(), Act::Setting(Setting::TextSize)));
                 v.push(Item::value("Theme videos", on(c.theme_videos), Act::Setting(Setting::Videos)));
@@ -242,6 +257,10 @@ impl ControllerUi {
                     on(c.prompts_follow_input),
                     Act::Setting(Setting::KeyboardPrompts),
                 ));
+                v.push(
+                    Item::value(APP_ICON, st.app_icon_choice().name, Act::Setting(Setting::AppIcon))
+                        .with_help(app_icon_help(st)),
+                );
             }
             2 => {
                 v.push(Item::info(
@@ -491,6 +510,16 @@ impl ControllerUi {
         }
     }
 
+    /// Per frame: the App icon row's help follows the look at the app menu's icon, which ends
+    /// after the row was drawn.
+    pub(super) fn follow_menu_icon(&mut self, st: &AppState) {
+        static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = st.menu_icon_answers();
+        if SEEN.swap(n, std::sync::atomic::Ordering::Relaxed) != n {
+            self.refresh_settings(st);
+        }
+    }
+
     /// The music folder picker's answer, once it has one (per frame; cheap).
     pub(super) fn poll_music_folder(&mut self, st: &mut AppState) {
         let Some(picked) = PICKED_FOLDER.lock().take() else { return };
@@ -688,6 +717,26 @@ impl ControllerUi {
             }
             _ => {}
         }
+        if s == Setting::AppIcon {
+            // The next icon: the built-in ones, then the picture chosen in desktop mode.
+            let choices = st.app_icon_choices();
+            let cur = st.app_icon_choice().id;
+            let next = choices.iter().position(|c| c.id == cur).map_or(0, |i| (i + 1) % choices.len());
+            if let Some(c) = choices.get(next) {
+                st.set_app_icon(&c.id.clone());
+            }
+            self.refresh_settings(st);
+            return;
+        }
+        if s == Setting::GamerCardIcons {
+            // The player's sets come from their folder: the list is the icons module's.
+            let choices = crate::ui::gamer_card::icons::choices(&st.paths.data_dir);
+            st.config.gamer_card.icons =
+                crate::ui::gamer_card::icons::next_choice(&choices, &st.config.gamer_card.icons);
+            st.save_config();
+            self.refresh_settings(st);
+            return;
+        }
         if s == Setting::GameBackground {
             // Kept for the theme drawn, by its identity: not a switch `apply` can flip alone.
             crate::ui::game_background::set(st, st.game_background().next());
@@ -775,6 +824,29 @@ pub(crate) fn places_text(p: &crate::config::PlaceSongs, own: &crate::media::mus
     })
 }
 
+/// Settings → Visuals: the app icon's row.
+pub(crate) const APP_ICON: &str = "App icon";
+
+/// The help of the App icon row: where the icon shows, what became of the app menu's icon, and
+/// where a picture of one's own is chosen.
+pub(crate) fn app_icon_help(st: &AppState) -> String {
+    use crate::app_icon_app::MenuIcon;
+    let menu = match st.menu_icon() {
+        MenuIcon::Shows(id) if id == st.app_icon_choice().id => " Your app menu shows it too.",
+        MenuIcon::Missing => {
+            " Lodestar found no icon of its own in your app menu, so that one stays as it is. An AppImage tool \
+             keeps its own copy."
+        }
+        MenuIcon::Foreign => " The icon in your app menu wasn't put there by Lodestar, so it stays as it is.",
+        MenuIcon::Failed(_) => " Lodestar couldn't change the app menu's icon.",
+        MenuIcon::Checking | MenuIcon::Shows(_) | MenuIcon::Earlier => "",
+    };
+    format!(
+        "{}{menu} To use a picture of your own, choose it in desktop mode: Settings → Appearance → App icon.",
+        crate::app_icon_app::shown_where()
+    )
+}
+
 /// Change one setting in the config (pure; saved by the caller).
 pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
     let c = &mut cfg.controller;
@@ -823,13 +895,22 @@ pub(super) fn apply(cfg: &mut crate::config::Config, s: Setting) {
         Setting::MenuButton => (c.menu_button, c.menu_button_asked) = (c.menu_button.next(), true),
         Setting::Achievements => cfg.achievements.show = !cfg.achievements.show,
         Setting::AchievementCounts => cfg.achievements.library_counts = !cfg.achievements.library_counts,
+        Setting::GamerCard => cfg.gamer_card.show = !cfg.gamer_card.show,
+        Setting::GamerCardChip => cfg.gamer_card.home_chip = !cfg.gamer_card.home_chip,
+        // Stepped through in `apply_setting` (the player's sets are read from their folder).
+        Setting::GamerCardIcons => {}
         Setting::RandomAsks => c.random_asks = !c.random_asks,
         Setting::SaveBackups => cfg.save_backups.enabled = !cfg.save_backups.enabled,
-        Setting::SavesAfterPlay => cfg.save_backups.after_play = !cfg.save_backups.after_play,
+        Setting::SavesMark => cfg.save_backups.show_mark = !cfg.save_backups.show_mark,
+        Setting::SavesCloud(s) => {
+            let on = cfg.save_backups.cloud_backed().contains(&s);
+            cfg.save_backups.set_cloud(s, !on);
+        }
         Setting::BlackoutController => cfg.screens.blackout_controller = !cfg.screens.blackout_controller,
         Setting::BlackoutPlaying => cfg.screens.blackout_playing = !cfg.screens.blackout_playing,
         // Per theme / with the screen list: `apply_setting` does them.
         Setting::GameBackground
+        | Setting::AppIcon
         | Setting::ControllerScreen
         | Setting::IdentifyScreens
         | Setting::BlackoutChosen
@@ -1004,6 +1085,8 @@ text = "{system.battery}"
             Setting::MenuButton,
             Setting::Achievements,
             Setting::AchievementCounts,
+            Setting::GamerCard,
+            Setting::GamerCardChip,
             Setting::RandomAsks,
         ];
         for s in all {
@@ -1231,6 +1314,38 @@ text = "{system.battery}"
         ui.refresh_settings(&st);
         let l = labels(&ui);
         assert!(!l.contains(&GAME_VIDEO_SOUND.to_string()) && !l.contains(&GAME_VIDEO_VOLUME.to_string()));
+    }
+
+    /// Settings → Visuals → App icon goes round the built-in icons, then the picture chosen in
+    /// desktop mode, and back to the default; its help says where a picture is chosen.
+    #[test]
+    fn app_icon_goes_round_the_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let row = |st: &AppState| {
+            let items = ControllerUi::settings_items(st, 1);
+            let i = items.into_iter().find(|i| i.label == APP_ICON).expect("listed");
+            assert_eq!(i.act, Some(Act::Setting(Setting::AppIcon)));
+            (i.value.unwrap_or_default(), i.help.unwrap_or_default())
+        };
+        let (value, help) = row(&st);
+        assert_eq!(value, "Classic");
+        assert!(help.contains("desktop mode"), "{help}");
+        let mut ui = ControllerUi::new();
+        let mut seen = vec![];
+        for _ in crate::icon::BUILTINS {
+            ui.apply_setting(&mut st, Setting::AppIcon);
+            seen.push(row(&st).0);
+        }
+        assert_eq!(seen[..3], ["Star chart", "Star chart bold", "Aurora"]);
+        assert_eq!(seen.last().map(String::as_str), Some("Classic"), "round to the first");
+        assert_eq!(st.config.app_icon, "", "the default again");
+        let src = dir.path().join("mine.png");
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([9, 9, 200, 255])).save(&src).unwrap();
+        st.use_own_app_icon(crate::icon::custom::read(&src).unwrap()).unwrap();
+        assert_eq!(row(&st).0, "Your image");
+        ui.apply_setting(&mut st, Setting::AppIcon);
+        assert_eq!(row(&st).0, "Classic", "after the picture, the first again");
     }
 
     /// Settings → Visuals → Add videos switches to desktop mode and asks it to open the screen.

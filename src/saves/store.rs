@@ -2,7 +2,7 @@
 //! backup named by when it was made (`2026-12-17_20-15-04.zip`, local time). The folder describes
 //! itself (every zip carries its index), so nothing else is needed to list or restore it.
 //!
-//! The limits (keep the last N of each game, a size per game, a size in total) remove the oldest
+//! The limits (how long each game's are kept: `rules::Keep`, a size per game, a size in total) remove the oldest
 //! backups first and say what they removed. Never removed: the backup just made, a game's newest
 //! backup, any "before a restore" backup (it may hold the only copy of saves the player had; a
 //! restore never keeps two the same, and only the player removes them), and anything that isn't
@@ -10,6 +10,7 @@
 //! an old one).
 
 use super::archive::{self, GameRef, Index, Kind};
+use super::rules::Keep;
 use std::path::{Path, PathBuf};
 
 /// A backup on disk.
@@ -26,6 +27,8 @@ pub struct Backup {
     pub saves_bytes: u64,
     /// Made by a newer Lodestar (listed, not restored).
     pub newer: bool,
+    /// The save-location list's name for the game (`Index::list`; empty in older backups).
+    pub list: String,
 }
 
 impl Backup {
@@ -39,7 +42,22 @@ impl Backup {
             files: idx.files.len(),
             saves_bytes: idx.bytes(),
             newer: idx.format > archive::FORMAT,
+            list: idx.list.clone(),
         }
+    }
+}
+
+/// How long ago `ts` was, in plain words ("2 hours ago", "yesterday"); past a month, the day
+/// ("on 20 Dec").
+pub fn ago_label(ts: i64, now: i64) -> String {
+    match now - ts {
+        s if s < 120 => "just now".into(),
+        s if s < 3600 => format!("{} minutes ago", s / 60),
+        s if s < 2 * 3600 => "an hour ago".into(),
+        s if s < 86_400 => format!("{} hours ago", s / 3600),
+        s if s < 2 * 86_400 => "yesterday".into(),
+        s if s < 31 * 86_400 => format!("{} days ago", s / 86_400),
+        _ => format!("on {}", day_label(ts)),
     }
 }
 
@@ -79,10 +97,15 @@ pub fn when_in_text(ts: i64) -> String {
     format!("{} {d} {} {y} at {h:02}:{mi:02}", DAYS[wd as usize], MONTHS[(mo - 1) as usize])
 }
 
-/// "17 Dec".
+/// "17 Dec", with the year when it isn't this one: "17 Dec 2024".
 pub fn day_label(ts: i64) -> String {
-    let (_, mo, d, ..) = local(ts);
-    format!("{d} {}", MONTHS[(mo - 1) as usize])
+    day_label_in(ts, local(crate::model::now_unix()).0)
+}
+
+fn day_label_in(ts: i64, this_year: i64) -> String {
+    let (y, mo, d, ..) = local(ts);
+    let year = if y == this_year { String::new() } else { format!(" {y}") };
+    format!("{d} {}{year}", MONTHS[(mo - 1) as usize])
 }
 
 /// A name for files: no `/`, no control characters, no leading dot, not too long.
@@ -237,10 +260,20 @@ pub fn clean_parts(folder: &Path) {
 }
 
 /// Limits in bytes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Limits {
-    /// Regular backups kept per game (0 = no limit).
-    pub keep: usize,
+    /// How long a game's regular backups are kept.
+    pub keep: Keep,
+    /// The games with a choice of their own for that, by `GameRef::key`.
+    pub games: std::collections::HashMap<String, Keep>,
+    /// The library's games, by the same key.
+    pub owned: std::collections::HashSet<String>,
+    /// Choices that may be meant for a game of the library without one of its own (by its key):
+    /// made for a game of its name the library no longer has.
+    pub maybe: std::collections::HashMap<String, Vec<Keep>>,
+    /// Choices that may be meant for backups of a game the library no longer has, by its names
+    /// (`saves_app::name_key`).
+    pub named: std::collections::HashMap<String, Vec<Keep>>,
     pub per_game: Option<u64>,
     pub total: Option<u64>,
 }
@@ -248,7 +281,32 @@ pub struct Limits {
 impl Limits {
     pub fn of(c: &super::SavesConfig) -> Limits {
         let mb = |v: Option<u64>| v.map(|m| m.saturating_mul(1024 * 1024));
-        Limits { keep: c.keep as usize, per_game: mb(c.game_limit_mb), total: mb(c.total_limit_mb) }
+        let games = c.games.iter().filter_map(|(k, g)| Some((k.clone(), g.keep()?))).collect();
+        Limits {
+            keep: c.keep_rule(),
+            games,
+            per_game: mb(c.game_limit_mb),
+            total: mb(c.total_limit_mb),
+            ..Default::default()
+        }
+    }
+
+    /// How long one game's backups (`list`) are kept: a backup goes only when each of these
+    /// lets it go. A choice found only by a name may be another game's, so it can keep more
+    /// backups, never fewer.
+    fn keeps(&self, list: &[Backup]) -> Vec<Keep> {
+        use crate::saves_app::name_key;
+        let Some(key) = list.first().map(|b| b.game.key()) else { return vec![self.keep] };
+        let own = self.games.get(&key).copied();
+        let mut v = vec![own.unwrap_or(self.keep)];
+        if !self.owned.contains(&key) {
+            let names: std::collections::HashSet<String> =
+                list.iter().flat_map(|b| [name_key(&b.game.name), name_key(&b.list)]).collect();
+            v.extend(names.iter().filter_map(|n| self.named.get(n)).flatten());
+        } else if own.is_none() {
+            v.extend(self.maybe.get(&key).into_iter().flatten());
+        }
+        v
     }
 }
 
@@ -299,11 +357,11 @@ impl Tidy {
 }
 
 /// Bring the folder within the limits (see the module notes). `just_made` is never removed.
-pub fn enforce(folder: &Path, limits: Limits, just_made: Option<&Path>) -> Tidy {
+pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
     let mut tidy = Tidy::default();
     let mut games = list_all(folder);
     let protected = |b: &Backup, list: &[Backup]| {
-        just_made == Some(b.path.as_path())
+        just_made.contains(&b.path)
             || b.kind == Kind::BeforeRestore
             || list.iter().find(|x| x.kind != Kind::BeforeRestore).map(|x| &x.path) == Some(&b.path)
     };
@@ -320,18 +378,19 @@ pub fn enforce(folder: &Path, limits: Limits, just_made: Option<&Path>) -> Tidy 
         }
     };
     for list in &mut games {
-        // Keep the last N (regular ones; "before a restore" ones always stay).
-        let mut regular = 0;
-        let mut gone = vec![];
-        for b in list.iter() {
-            if b.kind == Kind::BeforeRestore {
-                continue;
-            }
-            regular += 1;
-            if limits.keep > 0 && regular > limits.keep && !protected(b, list) {
-                gone.push(b.clone());
-            }
+        // How long they are kept (regular ones; "before a restore" ones always stay).
+        let regular: Vec<&Backup> = list.iter().filter(|b| b.kind != Kind::BeforeRestore).collect();
+        let times: Vec<i64> = regular.iter().map(|b| b.created).collect();
+        let mut stays = vec![false; times.len()];
+        for keep in limits.keeps(list) {
+            stays.iter_mut().zip(keep.stays(&times, now)).for_each(|(s, k)| *s |= k);
         }
+        let gone: Vec<Backup> = regular
+            .into_iter()
+            .zip(stays)
+            .filter(|(b, stays)| !stays && !protected(b, list))
+            .map(|(b, _)| b.clone())
+            .collect();
         for b in &gone {
             if remove(b, &mut tidy) {
                 list.retain(|x| x.path != b.path);
@@ -453,7 +512,7 @@ mod tests {
         let undo = make(&f, "1", 500, Kind::BeforeRestore, 10);
         let undo2 = make(&f, "1", 600, Kind::BeforeRestore, 10);
         let undo3 = make(&f, "1", 700, Kind::BeforeRestore, 10);
-        let t = enforce(&f.folder, Limits { keep: 5, per_game: None, total: None }, None);
+        let t = enforce(&f.folder, &Limits { keep: Keep::Last(5), ..Default::default() }, &[], 10_000);
         assert_eq!(t.removed.len(), 2);
         assert!(!made[0].exists() && !made[1].exists() && made[2].exists());
         assert!(undo.exists() && undo2.exists() && undo3.exists(), "a restore's undo is never removed");
@@ -466,11 +525,21 @@ mod tests {
         let a1 = make(&f, "a", 1_000, Kind::Manual, 40_000);
         let a2 = make(&f, "a", 2_000, Kind::Manual, 40_000);
         let a3 = make(&f, "a", 3_000, Kind::Manual, 40_000);
-        let t = enforce(&f.folder, Limits { keep: 0, per_game: Some(90_000), total: None }, None);
+        let t = enforce(
+            &f.folder,
+            &Limits { keep: Keep::Last(0), per_game: Some(90_000), total: None, ..Default::default() },
+            &[],
+            10_000,
+        );
         assert!(!a1.exists() && a2.exists() && a3.exists(), "{t:?}");
         let b1 = make(&f, "b", 1_500, Kind::Manual, 40_000);
         let b2 = make(&f, "b", 4_000, Kind::Manual, 40_000);
-        let t = enforce(&f.folder, Limits { keep: 0, per_game: None, total: Some(90_000) }, None);
+        let t = enforce(
+            &f.folder,
+            &Limits { keep: Keep::Last(0), per_game: None, total: Some(90_000), ..Default::default() },
+            &[],
+            10_000,
+        );
         // Oldest of all first: b1 (1500), then a2 (2000).
         assert!(!b1.exists() && !a2.exists() && a3.exists() && b2.exists(), "{t:?}");
         assert_eq!(t.removed.len(), 2);
@@ -482,11 +551,127 @@ mod tests {
         let old = make(&f, "a", 1_000, Kind::Manual, 50_000);
         let undo = make(&f, "a", 1_500, Kind::BeforeRestore, 50_000);
         let new = make(&f, "a", 2_000, Kind::Manual, 50_000);
-        let t = enforce(&f.folder, Limits { keep: 1, per_game: Some(10), total: Some(10) }, Some(&new));
+        let t = enforce(
+            &f.folder,
+            &Limits { keep: Keep::Last(1), per_game: Some(10), total: Some(10), ..Default::default() },
+            std::slice::from_ref(&new),
+            10_000,
+        );
         assert!(!old.exists() && undo.exists() && new.exists());
         assert!(!t.over_game.is_empty() && t.over_total.is_some());
         let s = t.summary().unwrap();
         assert!(s.contains("bigger than your limit per game") && s.contains("over your total limit"), "{s}");
+    }
+
+    /// By age, one backup a game keeps is always its newest, and a restore's undo never goes.
+    #[test]
+    fn old_backups_go_by_age_but_never_the_newest_or_an_undo() {
+        let f = folder();
+        let day = super::super::rules::DAY;
+        let now = 1_800_000_000;
+        let old = make(&f, "a", now - 40 * day, Kind::Manual, 10);
+        let undo = make(&f, "a", now - 39 * day, Kind::BeforeRestore, 10);
+        let new = make(&f, "a", now - 2 * day, Kind::AfterPlay, 10);
+        let only = make(&f, "b", now - 90 * day, Kind::Manual, 10);
+        let t = enforce(&f.folder, &Limits { keep: Keep::Days(30), ..Default::default() }, &[], now);
+        assert!(!old.exists() && undo.exists() && new.exists() && only.exists(), "{t:?}");
+        assert_eq!(t.removed.len(), 1);
+    }
+
+    /// A game told to keep every backup does, whatever the others keep.
+    #[test]
+    fn a_games_own_choice_stands_over_the_others() {
+        let f = folder();
+        let a: Vec<PathBuf> = (1..4).map(|i| make(&f, "a", i * 1_000, Kind::Manual, 10)).collect();
+        let b: Vec<PathBuf> = (1..4).map(|i| make(&f, "b", i * 1_000, Kind::Manual, 10)).collect();
+        let key = list_all(&f.folder).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
+        let limits = Limits { keep: Keep::Last(1), games: [(key, Keep::Last(0))].into(), ..Default::default() };
+        let t = enforce(&f.folder, &limits, &[], 10_000);
+        assert!(a.iter().all(|p| p.exists()), "{t:?}");
+        assert_eq!(b.iter().map(|p| p.exists()).collect::<Vec<_>>(), [false, false, true]);
+        // By its name, for backups of no game in the library (its id changed).
+        let names: Vec<String> =
+            list_all(&f.folder).iter().map(|l| crate::saves_app::name_key(&l[0].game.name)).collect();
+        let key = list_all(&f.folder).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
+        let named = Limits {
+            keep: Keep::Last(1),
+            named: names.into_iter().map(|n| (n, vec![Keep::Last(0)])).collect(),
+            ..Default::default()
+        };
+        assert!(enforce(&f.folder, &named, &[], 10_000).removed.is_empty());
+        let owned = Limits { owned: [key].into(), ..named };
+        assert_eq!(enforce(&f.folder, &owned, &[], 10_000).removed.len(), 2, "another game of that name");
+    }
+
+    /// A choice found only by the game's name keeps more backups than the certain one, or changes
+    /// nothing; one made for the game itself is the only one asked.
+    #[test]
+    fn a_choice_found_by_name_never_removes_more() {
+        let f = folder();
+        for i in 1..5 {
+            make(&f, "a", i * 1_000, Kind::Manual, 10);
+        }
+        let first = list_all(&f.folder)[0][0].clone();
+        let (key, name) = (first.game.key(), crate::saves_app::name_key(&first.game.name));
+        let removed = |l: &Limits| enforce(&f.folder, l, &[], 10_000).removed.len();
+        let every = Limits::default();
+        // The library has the game: a choice of a game of its name, now gone.
+        let here = Limits { owned: [key.clone()].into(), ..every.clone() };
+        let less = Limits { maybe: [(key.clone(), vec![Keep::Last(1)])].into(), ..here.clone() };
+        assert_eq!(removed(&less), 0);
+        let more = Limits {
+            keep: Keep::Last(1),
+            maybe: [(key.clone(), vec![Keep::Last(2), Keep::Last(0)])].into(),
+            ..here.clone()
+        };
+        assert_eq!(removed(&more), 0);
+        // It doesn't: its own choice stands, whatever a game of its name has.
+        let gone = Limits {
+            games: [(key.clone(), Keep::Last(0))].into(),
+            named: [(name.clone(), vec![Keep::Last(1)])].into(),
+            ..every.clone()
+        };
+        assert_eq!(removed(&gone), 0);
+        assert_eq!(removed(&Limits { named: [(name, vec![Keep::Last(1)])].into(), ..every }), 0);
+        // One made for the game itself.
+        let own = Limits { games: [(key.clone(), Keep::Last(3))].into(), ..more };
+        assert_eq!(removed(&own), 1);
+    }
+
+    #[test]
+    fn how_long_ago_reads_plainly() {
+        let now = 1_800_000_000;
+        for (s, want) in [
+            (0, "just now"),
+            (119, "just now"),
+            (120, "2 minutes ago"),
+            (3_600, "an hour ago"),
+            (7_200, "2 hours ago"),
+            (90_000, "yesterday"),
+            (3 * 86_400, "3 days ago"),
+        ] {
+            assert_eq!(ago_label(now - s, now), want);
+        }
+        assert_eq!(ago_label(now + 50, now), "just now", "a clock set back");
+        let y = local(now).0;
+        assert_eq!(day_label_in(now, y + 1), format!("{} {y}", day_label_in(now, y)));
+    }
+
+    /// With the clock set back, a backup just made has an earlier time than the ones before it:
+    /// still never the one removed.
+    #[test]
+    fn a_backup_made_with_the_clock_set_back_is_kept() {
+        let f = folder();
+        let later = make(&f, "a", 3_000, Kind::Manual, 10);
+        let earlier = make(&f, "a", 2_000, Kind::Manual, 10);
+        let made = make(&f, "a", 1_000, Kind::Manual, 10);
+        let t = enforce(
+            &f.folder,
+            &Limits { keep: Keep::Last(1), ..Default::default() },
+            std::slice::from_ref(&made),
+            10_000,
+        );
+        assert!(made.exists() && later.exists() && !earlier.exists(), "{t:?}");
     }
 
     #[test]
@@ -504,7 +689,12 @@ mod tests {
         for i in 0..5 {
             make(&f, "a", 2_000 + i, Kind::Manual, 10);
         }
-        enforce(&f.folder, Limits { keep: 1, per_game: Some(1), total: Some(1) }, None);
+        enforce(
+            &f.folder,
+            &Limits { keep: Keep::Last(1), per_game: Some(1), total: Some(1), ..Default::default() },
+            &[],
+            10_000,
+        );
         clean_parts(&f.folder);
         assert!(dir.join("broken.zip").exists() && dir.join("notes.txt").exists());
         assert!(f.folder.join("Holiday photos (2019)/a.zip").exists());

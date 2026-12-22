@@ -41,9 +41,11 @@ impl<'de> Deserialize<'de> for GradientStop {
     }
 }
 
-/// A linear (any angle) or radial gradient with any number of stops.
+/// A linear (any angle) or radial gradient with any number of stops. In an element's colour
+/// key it is read key by key (`lenient::brush`); anywhere else it is one value, which a key it
+/// doesn't know makes unreadable as a whole.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct Gradient {
     pub stops: Vec<GradientStop>,
     /// Linear direction, degrees clockwise from left → right (None = 90: top → bottom).
@@ -52,6 +54,16 @@ pub struct Gradient {
     /// Radial: [cx, cy, rx, ry] as fractions of the box.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radial: Option<[f32; 4]>,
+    #[serde(skip)]
+    pub unread: Unread,
+}
+super::lenient_section!(@write Gradient);
+
+/// The derived reader (`remote = "Self"`), strict: the one used outside an element's colour keys.
+impl<'de> Deserialize<'de> for Gradient {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Gradient, D::Error> {
+        Gradient::deserialize(d)
+    }
 }
 
 impl Gradient {
@@ -61,13 +73,14 @@ impl Gradient {
             stops: vec![GradientStop::new(a, 0.0), GradientStop::new(b, 1.0)],
             angle: horizontal.then_some(0.0),
             radial: None,
+            unread: Unread::default(),
         }
     }
 
     /// A WPF `RadialGradientBrush` (relative Center / RadiusX / RadiusY).
     #[cfg(test)]
     pub fn radial(stops: Vec<GradientStop>, center: [f32; 2], radius: [f32; 2]) -> Gradient {
-        Gradient { stops, angle: None, radial: Some([center[0], center[1], radius[0], radius[1]]) }
+        Gradient { stops, radial: Some([center[0], center[1], radius[0], radius[1]]), ..Gradient::default() }
     }
 
     /// Stops sorted by offset (stable), non-finite offsets dropped.
@@ -271,9 +284,10 @@ impl From<Shadow> for ShadowForm {
     }
 }
 
-/// A soft glow around a focused item (WPF `DropShadowEffect` with no offset).
+/// A soft glow around a focused item (WPF `DropShadowEffect` with no offset). Read key by key
+/// (lenient.rs), always with its colour: one without a colour it can read is no glow.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(remote = "Self", deny_unknown_fields)]
 pub struct Glow {
     /// Glow colour; its alpha is the glow's strength.
     pub color: Ref<Color>,
@@ -281,6 +295,17 @@ pub struct Glow {
     /// (WPF BlurRadius px / 1080).
     #[serde(default = "default_glow_blur")]
     pub blur: Ref<f32>,
+    #[serde(skip)]
+    pub unread: Unread,
+}
+super::lenient_section!(Glow, fixed["color"]);
+
+/// What a glow's keys hold when it leaves them out, for `drop_edited_unread` (its colour is
+/// never left out).
+impl Default for Glow {
+    fn default() -> Self {
+        Glow { color: Ref::new(Color::TRANSPARENT), blur: default_glow_blur(), unread: Unread::default() }
+    }
 }
 
 fn default_glow_blur() -> Ref<f32> {
@@ -304,9 +329,10 @@ pub enum TileLayer {
 
 /// Grid tiles (`Element::Grid::tiles`): a background behind every item, a selector
 /// on the focused one, and pictures smaller than the item box. Sizes are fractions of the item
-/// box; colours of pictures multiply them.
+/// box; colours of pictures multiply them. Read key by key (lenient.rs): a key it doesn't know
+/// or can't read is kept and named, and the rest is used.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(remote = "Self", default, deny_unknown_fields)]
 pub struct GridTiles {
     /// Picture behind every item, stretched over its box (theme file).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -318,7 +344,7 @@ pub struct GridTiles {
     /// Picture on the focused item (theme file); without one, a box in `selector_color`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selector_image: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "super::lenient::opt_brush")]
     pub selector_color: Option<Brush>,
     pub selector_scale: f32,
     pub selector_layer: TileLayer,
@@ -338,7 +364,12 @@ pub struct GridTiles {
     /// `item_background`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected_text_background: Option<Ref<Color>>,
+    #[serde(skip)]
+    pub unread: Unread,
 }
+super::lenient_section!(GridTiles, ["selector_color"] => |t: &mut GridTiles, _, v| {
+    super::lenient::set_brush(&mut t.selector_color, v)
+});
 
 impl Default for GridTiles {
     fn default() -> Self {
@@ -356,6 +387,7 @@ impl Default for GridTiles {
             selected_image_color: None,
             selected_text_color: None,
             selected_text_background: None,
+            unread: Unread::default(),
         }
     }
 }
@@ -588,7 +620,7 @@ pub struct DesktopStyle {
 fn is_default_frame(f: &DesktopFrame) -> bool {
     *f == DesktopFrame::default()
 }
-super::lenient_section!(DesktopStyle, "views" => |s: &mut DesktopStyle, v| s.views.read(v));
+super::lenient_section!(DesktopStyle, ["views"] => |s: &mut DesktopStyle, _, v| s.views.read(v));
 
 impl Default for DesktopStyle {
     fn default() -> Self {

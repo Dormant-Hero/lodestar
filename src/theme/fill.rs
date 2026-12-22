@@ -394,7 +394,7 @@ impl Walk<'_> {
             w.held("font_size", &mut s.font_size, size);
             w.held("line_spacing", &mut s.line_spacing, limits::LINE_SPACING);
             w.held("letter_spacing", &mut s.letter_spacing, limits::LETTER_SPACING);
-            w.shadow("shadow", s.shadow.as_mut());
+            w.shadow("shadow", s.shadow.as_deref_mut());
         });
     }
 
@@ -415,7 +415,7 @@ impl Walk<'_> {
                 if let Some(s) = fallback_style {
                     self.text_style("fallback_style", s);
                 }
-                self.shadow("shadow", shadow.as_mut());
+                self.shadow("shadow", shadow.as_deref_mut());
             }
             Element::Text { style, background, .. } => {
                 self.text_style("style", style);
@@ -426,7 +426,7 @@ impl Walk<'_> {
                 self.opt_color("border_color", border_color.as_mut());
                 self.sides("border_width", Some(border_width));
                 self.opt_color("track", track.as_mut());
-                self.shadow("shadow", shadow.as_mut());
+                self.shadow("shadow", shadow.as_deref_mut());
             }
             Element::Carousel { item_text_style, background, selected_border, item_tint, .. } => {
                 self.text_style("item_text_style", item_text_style);
@@ -490,7 +490,7 @@ impl Walk<'_> {
                 self.sides("border_width", Some(border_width));
                 self.number("gap", gap);
                 self.number("max_width", max_width);
-                self.shadow("shadow", shadow.as_mut());
+                self.shadow("shadow", shadow.as_deref_mut());
             }
             Element::HelpBar { style, icon_color, background, entry_spacing, label_spacing, .. } => {
                 self.text_style("style", style);
@@ -504,15 +504,15 @@ impl Walk<'_> {
                 self.opt_color("border_color", keys.border_color.as_mut());
                 self.sides("border_width", keys.border_width.as_mut());
                 self.opt_number("gap", keys.gap.as_mut());
-                self.shadow("shadow", keys.shadow.as_mut());
+                self.shadow("shadow", keys.shadow.as_deref_mut());
             }
             Element::Slot { .. } | Element::Unknown { .. } => {}
         }
     }
 
     fn common(&mut self, c: &mut Common) {
-        self.opt_brush("item_background", c.item_background.as_mut());
-        self.opt_brush("caption_background", c.caption_background.as_mut());
+        self.opt_brush("item_background", c.item_background.as_deref_mut());
+        self.opt_brush("caption_background", c.caption_background.as_deref_mut());
         self.opt_color("uninstalled_scrim", c.uninstalled_scrim.as_mut());
         let glow_blur = limits::GLOW_BLUR.of(self.unit);
         if let Some(g) = &mut c.selected_glow {
@@ -524,13 +524,13 @@ impl Walk<'_> {
         self.number("opacity", &mut c.opacity);
         let blur = limits::BLUR.of(self.unit);
         self.held("blur", &mut c.blur, blur);
-        self.sides("padding", c.padding.as_mut());
-        self.sides("margin", c.margin.as_mut());
-        self.corners("corner_radius", c.corner_radius.as_mut());
+        self.sides("padding", c.padding.as_deref_mut());
+        self.sides("margin", c.margin.as_deref_mut());
+        self.corners("corner_radius", c.corner_radius.as_deref_mut());
         self.opt_number("selected_border_width", c.selected_border_width.as_mut());
         self.opt_number("selected_radius", c.selected_radius.as_mut());
-        self.pair("min", c.min.as_mut());
-        self.pair("max", c.max.as_mut());
+        self.pair("min", c.min.as_deref_mut());
+        self.pair("max", c.max.as_deref_mut());
     }
 
     fn tiles(&mut self, t: &mut GridTiles) {

@@ -1510,7 +1510,13 @@ fn the_menu_is_short_and_nothing_is_lost() {
     assert_eq!(labels_of(&ui.quick_items(&st)), want);
     assert_eq!(
         labels_of(&ui.library_items(&st)),
-        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"]
+        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game"],
+        "the gamer card is off until the player turns it on"
+    );
+    st.config.gamer_card.show = true;
+    assert_eq!(
+        labels_of(&ui.library_items(&st)),
+        ["Rescan library", "Hide category", "Show hidden games (1)", "Random game", "Gamer card"]
     );
     // Every line of the menu before, in its new place.
     let mut offered: Vec<Act> = ui.quick_items(&st).into_iter().filter_map(|i| i.act).collect();
@@ -1828,6 +1834,7 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
         files: 3,
         saves_bytes: 0,
         newer,
+        list: String::new(),
     }
 }
 
@@ -1836,36 +1843,75 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
 fn save_backups_show_nothing_until_switched_on() {
     let (_d, mut st, mut ui) = saves_setup();
     let has = |items: Vec<Item>, label: &str| items.iter().any(|i| i.label == label);
-    assert!(!has(ui.game_option_items(&st, 1), "Save backups"));
+    assert!(!has(ui.game_option_items(&st, 1), "Saves"));
     ui.open(&st.library);
     assert!(!ui.library_items(&st).iter().any(|i| i.act == Some(Act::BackUpCategorySaves)));
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
     assert!(general.iter().any(|l| l == "Back up game saves"));
-    assert!(!general.iter().any(|l| l == "Back up saves after playing" || l == "Back up all saves now"), "{general:?}");
+    assert!(!general.iter().any(|l| l == "When to back up" || l == "Back up all saves now"), "{general:?}");
     // Switched on (the switch's own step; `saves_switched` would also check the list online).
     settings::apply(&mut st.config, menu::Setting::SaveBackups);
     assert!(st.config.save_backups.enabled);
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
-    for l in ["Back up game saves", "Back up saves after playing", "Back up all saves now"] {
+    for l in ["Back up game saves", "When to back up", "How long to keep backups", "Back up all saves now"] {
         assert!(general.iter().any(|g| g == l), "{l}: {general:?}");
     }
-    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").expect("the line");
+    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Saves").expect("the line");
     assert_eq!((line.value.as_deref(), line.act), (Some(""), Some(Act::SaveBackupsMenu(1))), "none yet");
     // The count comes from the backup thread's last count, never from the folder on the spot.
     let key = st.library.get(1).map(|g| format!("{}-{}", g.source.key(), g.source_id)).unwrap();
     let mut totals = crate::saves::worker::Totals::default();
     totals.per_game.insert(key, (3, 1_800_000_000));
     st.saves.totals = Some(totals);
-    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Save backups").unwrap();
+    let line = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Saves").unwrap();
     let want = format!("3 · {}", crate::saves::store::day_label(1_800_000_000));
     assert_eq!(line.value.as_deref(), Some(want.as_str()));
-    assert!(!has(ui.game_option_items(&st, 3), "Save backups"), "an emulated game: not yet");
+    let emulated = ui.game_option_items(&st, 3).into_iter().find(|i| i.label == "Saves").expect("said");
+    assert_eq!(emulated.value.as_deref(), Some("Not backed up yet"), "an emulated game: not yet");
+    let menu = ControllerUi::save_backup_items(&st, 3);
+    assert_eq!(labels_of(&menu), ["Saves"], "nothing to do yet");
+    assert_eq!(menu[0].value.as_deref(), Some("Emulator saves aren't backed up yet."));
     let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
     assert_eq!(cat.label, "Back up saves");
-    // After playing is a switch, saved.
+    // When to back up and how long to keep are menus, the one in use selected; a pick is saved
+    // and goes back to Settings, which shows it.
+    use crate::saves::rules::{Keep, When};
     ui.open_settings(&st, 0.0);
-    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesAfterPlay), 0.0);
-    assert!(!crate::config::Config::load(&st.paths).save_backups.after_play);
+    ui.menu_act(&mut st, Act::SavesWhenMenu(None), 0.0);
+    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesWhen(None, Some(When::AfterPlay))));
+    ui.menu_act(&mut st, Act::SavesWhen(None, Some(When::ByHand)), 0.0);
+    ui.menu_act(&mut st, Act::SavesKeepMenu(None), 0.0);
+    assert_eq!(ui.menus.last().unwrap().selected_act(), Some(&Act::SavesKeep(None, Some(Keep::Last(5)))));
+    ui.menu_act(&mut st, Act::SavesKeep(None, Some(Keep::Thinned)), 0.0);
+    let kept = crate::config::Config::load(&st.paths).save_backups;
+    assert_eq!((kept.when(), kept.keep_rule()), (When::ByHand, Keep::Thinned));
+    let settings = ui.menus.last().unwrap();
+    assert_eq!(settings.kind, MenuKind::Settings);
+    let shows = |l: &str| settings.items.iter().find(|i| i.label == l).unwrap().value.clone().unwrap();
+    assert_eq!(shows("When to back up"), "Only when I press Back up");
+    assert_eq!(shows("How long to keep backups"), "Fewer as they get older");
+    // So is each cloud source the library has games of, under its heading (off at first), with
+    // its count; until counted it says so.
+    let heading = |ui: &ControllerUi| {
+        ui.menus.last().unwrap().items.iter().find(|i| i.label == crate::saves::CLOUD_HEADING).cloned().unwrap()
+    };
+    assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_COUNTING));
+    st.saves.cloud_counts = Some(vec![]);
+    ui.refresh_saves(&st);
+    assert_eq!(heading(&ui).value.as_deref(), Some(crate::saves::CLOUD_NONE));
+    st.saves.cloud_counts = Some(vec![(crate::saves::CloudSource::Steam, 2)]);
+    ui.refresh_saves(&st);
+    let items = ui.menus.last().unwrap().items.clone();
+    assert!(items.iter().any(|i| i.label == "Steam (2 games)"));
+    assert!(!items.iter().any(|i| i.label.starts_with("EA app")), "no EA app game");
+    let heading = items.iter().position(|i| i.label == crate::saves::CLOUD_HEADING).expect("the heading");
+    let steam = crate::saves::CloudSource::Steam;
+    let row = items[heading..].iter().find(|i| i.act == Some(Act::Setting(menu::Setting::SavesCloud(steam)))).cloned();
+    assert_eq!(row.and_then(|r| r.value).as_deref(), Some(settings::on(false)));
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesCloud(steam)), 0.0);
+    assert_eq!(crate::config::Config::load(&st.paths).save_backups.cloud_backed(), [steam]);
+    ui.menu_act(&mut st, Act::Setting(menu::Setting::SavesCloud(steam)), 0.0);
+    assert!(crate::config::Config::load(&st.paths).save_backups.cloud_sources.is_empty());
 }
 
 impl ControllerUi {
@@ -1900,12 +1946,12 @@ fn restoring_a_backup_asks_first() {
     st.saves.view = Some((1, None));
     ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", ControllerUi::save_backup_items(&st, 1), 0.0));
     let items = ControllerUi::save_backup_items(&st, 1);
-    assert_eq!(labels_of(&items), ["Back up saves now", "Backups"]);
-    assert_eq!(items[1].value.as_deref(), Some("Looking…"));
+    assert_eq!(labels_of(&items), ["Saves", "Back up saves now", "Backups"]);
+    assert_eq!(items[2].value.as_deref(), Some("Looking…"));
     let view = View {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false), a_backup("/b/newer-format.zip", 1, true)],
         known: true,
-        steam_cloud: true,
+        cloud: Some("steam"),
         ..Default::default()
     };
     st.saves.view = Some((1, Some(view)));
@@ -1914,10 +1960,29 @@ fn restoring_a_backup_asks_first() {
     let when = crate::saves::store::when_label(1_800_000_000);
     let row = m.items.iter().find(|i| i.label == when).expect("the backup");
     assert_eq!(row.value.as_deref(), Some("12 MB · After playing"));
-    assert_eq!(row.act, Some(Act::AskRestoreSaves(1, "/b/new.zip".into())));
+    assert_eq!(row.act, Some(Act::BackupContents("/b/new.zip".into())), "what it holds, and Restore this backup");
     let newer = m.items.iter().find(|i| i.value.as_deref() == Some("Made by a newer Lodestar")).unwrap();
     assert_eq!(newer.act, None, "shown, not restorable");
-    assert!(m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::STEAM_CLOUD_NOTE)));
+    assert!(
+        m.items.iter().any(|i| i.info && i.value.as_deref() == Some(crate::saves::cloud_note("steam", false).as_str()))
+    );
+    // Before a restore: what was seen of its cloud saves, else (Steam runs it) that it may have some.
+    assert!(st.restore_cloud_note(&[1]).is_some_and(|n| n.contains("Steam Cloud")));
+    assert_eq!(st.restore_cloud_note(&[2]).as_deref(), Some(crate::saves::CLOUD_MAYBE));
+    // Its own choices: the same as all games until one is picked, and again once that is.
+    use crate::saves::rules::When;
+    let value = |ui: &ControllerUi| {
+        let m = ui.menus.last().unwrap();
+        m.items.iter().find(|i| i.label == "When to back up").and_then(|i| i.value.clone()).unwrap()
+    };
+    assert_eq!(value(&ui), "Same as all games");
+    for (pick, says) in [(Some(When::Weekly), "Every week"), (None, "Same as all games")] {
+        ui.menu_act(&mut st, Act::SavesWhenMenu(Some(1)), 0.0);
+        assert_eq!(ui.menus.last().unwrap().items[0].label, "Same as all games (After every play)");
+        ui.menu_act(&mut st, Act::SavesWhen(Some(1), pick), 0.0);
+        assert_eq!((ui.menus.last().unwrap().kind.clone(), value(&ui).as_str()), (MenuKind::SaveBackups(1), says));
+    }
+    assert_eq!(st.config.save_backups.when(), When::AfterPlay, "all games' choice stays");
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/new.zip".into()), 0.0);
     let c = ui.menus.last().unwrap();
     assert_eq!(c.kind, MenuKind::RestoreSaves(1));
@@ -1942,8 +2007,8 @@ fn restoring_is_refused_while_a_game_runs() {
     st.saves.view = Some((1, Some(View { backups: vec![a_backup("/b/x.zip", 5, false)], ..Default::default() })));
     st.launcher.pretend_running(2);
     let items = ControllerUi::save_backup_items(&st, 1);
-    assert_eq!(items[0].label, "Close the game first");
-    assert!(items[0].value.as_deref().unwrap().contains("Bravo"), "{:?}", items[0].value);
+    let close = items.iter().find(|i| i.label == "Close the game first").expect("why first");
+    assert!(close.value.as_deref().unwrap().contains("Bravo"), "{:?}", close.value);
     ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Save backups", items, 0.0));
     ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/x.zip".into()), 0.0);
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::SaveBackups(1)), "no question");
@@ -1963,10 +2028,404 @@ fn restoring_is_refused_while_a_game_runs() {
 fn an_unknown_game_points_to_desktop_mode() {
     use crate::saves::worker::View;
     let (_d, mut st, _ui) = saves_setup();
+    st.config.save_backups.enabled = true;
     st.saves.view = Some((1, Some(View::default())));
     let items = ControllerUi::save_backup_items(&st, 1);
-    let note = items.iter().find(|i| i.label == "Where are its saves?").unwrap();
-    assert!(note.value.as_deref().unwrap().starts_with("Lodestar doesn't know where this game keeps its saves."));
+    let says = |l: &str| items.iter().find(|i| i.label == l).and_then(|i| i.value.clone()).unwrap_or_default();
+    assert!(says("Saves").starts_with("Lodestar doesn't know where this game saves."), "{}", says("Saves"));
+    assert!(says("Add its save folder").starts_with("In desktop mode:"), "why is said once");
     assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
     assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));
+}
+
+/// Picking a theme in the theme menu ends the preview at once; the theme is saved once it is
+/// read, and one that can't be read puts back the theme shown before the preview.
+#[test]
+fn the_theme_menu_saves_a_theme_once_it_is_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let themes = st.themes.themes_dir().to_path_buf();
+    crate::test_support::write_file(&themes.join("good/theme.toml"), "[theme]\nname = \"Good\"\n");
+    crate::test_support::write_file(&themes.join("bad/theme.toml"), "[theme]\nname = \"Bad\"\n");
+    st.themes.refresh();
+    std::fs::write(themes.join("bad/theme.toml"), "this is = = not toml").unwrap();
+    let held = st.hold_theme_loads();
+    let mut ui = ControllerUi::new();
+    let before = st.controller_theme.clone();
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    st.controller_theme = Arc::new(crate::theme::Theme::new("bad", Default::default(), None));
+    ui.menu_act(&mut st, Act::SetTheme("bad".into()), 0.0);
+    assert!(ui.theme_preview.is_none() && ui.menus.is_empty());
+    assert_eq!(held.started(), "bad");
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &before), "the theme shown before the preview");
+    assert_eq!(st.config.controller.theme, "Lodestar");
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetTheme("good".into()), 0.0);
+    assert_eq!(held.started(), "good");
+    assert_eq!(st.config.controller.theme, "Lodestar", "saved once read");
+    held.release();
+    st.settle_theme_loads();
+    assert_eq!((st.config.controller.theme.as_str(), st.controller_theme.key.as_str()), ("good", "good"));
+}
+
+/// Reopening the theme menu while the theme chosen in it is read puts the cursor on that theme;
+/// once it lands, backing out shows it as it was chosen, with the colour scheme picked.
+#[test]
+fn a_theme_menu_reopened_while_its_choice_is_read_backs_out_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::test_support::write_file(
+        &st.themes.themes_dir().join("good/theme.toml"),
+        "[theme]\nname = \"Good\"\n[palette]\naccent = \"#111111\"\n\
+         [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+    );
+    st.themes.refresh();
+    st.config.controller.color_scheme = Some("dark".into());
+    let held = st.hold_theme_loads();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    cursor_to(&mut ui, &mut st, "good");
+    assert_eq!(held.started(), "good");
+    held.release();
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#111111", "the preview has no scheme");
+    ui.menu_nav(&mut st, Nav::Accept, 1.0);
+    assert_eq!(held.started(), "good");
+
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme("good".into())));
+    held.release();
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    ui.menu_nav(&mut st, Nav::Back, 2.0);
+    assert!(ui.theme_preview.is_none());
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#222222");
+    assert_eq!(st.config.controller.theme, "good");
+}
+
+/// Reopening the theme menu while the theme chosen in it is read, and that theme can't be
+/// read: backing out, or choosing another theme that can't be read either, leaves the theme
+/// from before the first preview, which is still the saved choice.
+#[test]
+fn a_theme_menu_reopened_during_a_failing_switch_keeps_the_theme_from_before() {
+    for choose_again in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        for key in ["bad", "worse"] {
+            crate::test_support::write_file(&themes.join(key).join("theme.toml"), "[theme]\nname = \"Bad\"\n");
+        }
+        st.themes.refresh();
+        for key in ["bad", "worse"] {
+            std::fs::write(themes.join(key).join("theme.toml"), "this is = = not toml").unwrap();
+        }
+        let held = st.hold_theme_loads();
+        let mut ui = ControllerUi::new();
+        let before = st.controller_theme.clone();
+        ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+        cursor_to(&mut ui, &mut st, "bad");
+        assert_eq!(held.started(), "bad");
+        held.release();
+        st.settle_theme_loads();
+        ui.preview_theme(&mut st);
+        assert!(!Arc::ptr_eq(&st.controller_theme, &before), "the preview of a theme that can't be read");
+        ui.menu_nav(&mut st, Nav::Accept, 1.0);
+        assert_eq!(held.started(), "bad");
+
+        ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+        if choose_again {
+            ui.menu_act(&mut st, Act::SetTheme("worse".into()), 1.0);
+            held.release();
+            assert_eq!(held.started(), "worse");
+            held.release();
+            st.settle_theme_loads();
+        } else {
+            held.release();
+            st.settle_theme_loads();
+            ui.preview_theme(&mut st);
+            ui.menu_nav(&mut st, Nav::Back, 2.0);
+        }
+        assert!(ui.theme_preview.is_none());
+        assert!(Arc::ptr_eq(&st.controller_theme, &before), "drawn {}", st.controller_theme.key);
+        assert_eq!(st.config.controller.theme, "Lodestar");
+    }
+}
+
+/// A switch chosen in the theme menu lands in the frame the reopened menu is backed out of, or
+/// a theme that can't be read is chosen in it, before the menu previews anything: what shows
+/// is the theme that landed, with the colour scheme picked.
+#[test]
+fn a_theme_menu_used_in_the_frame_its_switch_lands_goes_back_to_that_theme() {
+    for choose_bad in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        crate::test_support::write_file(
+            &themes.join("good/theme.toml"),
+            "[theme]\nname = \"Good\"\n[palette]\naccent = \"#111111\"\n\
+             [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+        );
+        crate::test_support::write_file(&themes.join("bad/theme.toml"), "[theme]\nname = \"Bad\"\n");
+        st.themes.refresh();
+        std::fs::write(themes.join("bad/theme.toml"), "this is = = not toml").unwrap();
+        st.config.controller.color_scheme = Some("dark".into());
+        let held = st.hold_theme_loads();
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+        ui.menu_act(&mut st, Act::SetTheme("good".into()), 0.0);
+        assert_eq!(held.started(), "good");
+        ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+        held.release();
+        st.settle_theme_loads();
+        if choose_bad {
+            ui.menu_act(&mut st, Act::SetTheme("bad".into()), 2.0);
+            assert_eq!(held.started(), "bad");
+            held.release();
+            st.settle_theme_loads();
+        } else {
+            ui.menu_nav(&mut st, Nav::Back, 2.0);
+        }
+        assert!(ui.theme_preview.is_none());
+        assert_eq!((st.controller_theme.key.as_str(), st.config.controller.theme.as_str()), ("good", "good"));
+        assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#222222");
+    }
+}
+
+/// A look read for the theme creator's start page and never taken there is not what the theme
+/// menu previews: the theme's files changed since, and the menu reads them again.
+#[test]
+fn the_theme_menu_reads_its_own_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let file = st.themes.themes_dir().join("u1/theme.toml");
+    std::fs::write(&file, "[theme]\nname = \"U1\"\n[palette]\naccent = \"#111111\"\n").unwrap();
+    st.request_look("u1");
+    std::fs::write(&file, "[theme]\nname = \"U1\"\n[palette]\naccent = \"#abcdef\"\n").unwrap();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    st.settle_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#abcdef");
+}
+
+/// Five user themes, "u1" to "u5", for the theme menu.
+fn five_user_themes(dir: &std::path::Path) -> AppState {
+    let mut st = AppState::for_test(dir);
+    for i in 1..=5 {
+        let theme = st.themes.themes_dir().join(format!("u{i}/theme.toml"));
+        crate::test_support::write_file(&theme, format!("[theme]\nname = \"U{i}\"\n"));
+    }
+    st.themes.refresh();
+    st
+}
+
+/// Moves the theme menu's cursor down to theme `key`.
+fn cursor_to(ui: &mut ControllerUi, st: &mut AppState, key: &str) {
+    for _ in 0..40 {
+        if ui.menus.last().and_then(|m| m.selected_act()) == Some(&Act::SetTheme(key.into())) {
+            return;
+        }
+        ui.menu_nav(st, Nav::Down, 1.0);
+    }
+    panic!("{key} isn't in the theme menu");
+}
+
+/// Moving through user themes in the theme menu reads each one on the theme worker: the theme
+/// shown stays while the cursor's theme is read, and is drawn as soon as it is.
+#[test]
+fn the_theme_menu_previews_user_themes_as_they_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let read_here = crate::theme::full_loads_here();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    let shown = st.controller_theme.clone();
+    assert_eq!(held.started(), "u1");
+    for _ in 0..4 {
+        ui.menu_nav(&mut st, Nav::Down, 1.0);
+        assert!(Arc::ptr_eq(&st.controller_theme, &shown), "the shown theme stays while one is read");
+    }
+    assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme("u5".into())));
+    held.release();
+    assert_eq!(held.started(), "u5", "the cursor's theme next");
+    st.poll_theme_loads();
+    ui.preview_theme(&mut st);
+    assert!(Arc::ptr_eq(&st.controller_theme, &shown), "u1 landed, but the cursor is on u5");
+    held.release();
+    assert_eq!(held.started(), "u4");
+    st.poll_theme_loads();
+    ui.preview_theme(&mut st);
+    assert_eq!(st.controller_theme.key, "u5");
+    for _ in 0..3 {
+        held.release();
+    }
+    st.settle_theme_loads();
+    assert_eq!(crate::theme::full_loads_here(), read_here, "nothing was read on the UI thread");
+    assert_eq!(st.config.controller.theme, "Lodestar", "a preview saves nothing");
+}
+
+/// A preview read after the theme menu closed changes nothing: the theme shown before it
+/// stays.
+#[test]
+fn a_preview_read_after_the_theme_menu_closed_is_dropped() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = five_user_themes(dir.path());
+    let held = st.hold_theme_loads();
+    let original = st.controller_theme.clone();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    cursor_to(&mut ui, &mut st, "u1");
+    assert_eq!(held.started(), "u1");
+    ui.menu_nav(&mut st, Nav::Back, 1.0);
+    assert!(ui.theme_preview.is_none());
+    assert!(Arc::ptr_eq(&st.controller_theme, &original));
+    held.release();
+    st.settle_theme_loads();
+    assert!(Arc::ptr_eq(&st.controller_theme, &original));
+    assert!(st.take_look("u1").is_none() && !st.looking("u1"));
+}
+
+/// Backups of Alpha (two) and Bravo (one), as the backup thread lists them.
+fn backups_listed(st: &mut AppState) {
+    let of = |id: i64, path: &str, created: i64| crate::saves::store::Backup {
+        game: crate::saves::archive::GameRef {
+            source: Source::Steam.key().into(),
+            source_id: id.to_string(),
+            name: String::new(),
+        },
+        ..a_backup(path, created, false)
+    };
+    st.saves.totals = Some(crate::saves::worker::Totals {
+        all: vec![
+            vec![of(1, "/b/a-new.zip", 1_800_000_000), of(1, "/b/a-old.zip", 1_700_000_000)],
+            vec![of(2, "/b/b.zip", 1_850_000_000)],
+        ],
+        backups: 3,
+        games: 2,
+        ..Default::default()
+    });
+}
+
+/// Menu → Library → Save backups: the games with backups, newest first; a game's Restore saves
+/// (its newest backup) asks first, naming the game; each backup shows what it holds.
+#[test]
+fn the_save_backups_page_lists_games_and_restores_the_newest() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    ui.open(&st.library);
+    let line = ui.library_items(&st).into_iter().find(|i| i.label == "Save backups").expect("the Library line");
+    assert_eq!((line.value.as_deref(), line.act), (Some("2 games"), Some(Act::BackupsPageMenu)));
+    // The game menu's quick way back: its newest backup, one question.
+    let quick = ui.game_option_items(&st, 1).into_iter().find(|i| i.label == "Restore saves").expect("the line");
+    assert_eq!(quick.act, Some(Act::AskRestoreSaves(1, "/b/a-new.zip".into())));
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.kind, MenuKind::BackupsPage);
+    let games: Vec<&str> =
+        m.items.iter().filter(|i| matches!(i.act, Some(Act::BackupsGame(_)))).map(|i| i.label.as_str()).collect();
+    assert_eq!(games, ["Bravo", "Alpha"], "newest backup first");
+    assert!(m.items.iter().any(|i| i.act == Some(Act::RestorePickMenu)));
+    let key = format!("{}-1", Source::Steam.key());
+    ui.menu_act(&mut st, Act::BackupsGame(key), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.items[0].label, "Restore saves");
+    assert_eq!(m.items[0].act, Some(Act::AskRestoreSaves(1, "/b/a-new.zip".into())));
+    let rows: Vec<_> = m.items.iter().filter_map(|i| i.act.clone()).skip(1).collect();
+    assert_eq!(rows, [Act::BackupContents("/b/a-new.zip".into()), Act::BackupContents("/b/a-old.zip".into())]);
+    ui.menu_act(&mut st, Act::AskRestoreSaves(1, "/b/a-new.zip".into()), 0.0);
+    let c = ui.menus.last().unwrap();
+    assert_eq!(c.kind, MenuKind::RestoreSaves(1));
+    assert_eq!(c.title, format!("Restore the backup from {}?", crate::saves::store::when_in_text(1_800_000_000)));
+    assert_eq!(c.subtitle.as_deref(), Some("Alpha"));
+    assert_eq!(c.selected_act(), Some(&Act::CloseMenu), "a double press doesn't restore");
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    // A backup: what it holds once its list is read (names and sizes only).
+    ui.menu_act(&mut st, Act::BackupContents("/b/a-old.zip".into()), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.items[0].act, Some(Act::AskRestoreSaves(1, "/b/a-old.zip".into())));
+    assert!(m.items.iter().any(|i| i.value.as_deref() == Some("Reading its list of files…")));
+    let holds = crate::saves::contents::Holds {
+        folders: vec![crate::saves::contents::Folder {
+            path: "/h/.local/share/Alpha".into(),
+            files: 2,
+            bytes: 3072,
+            entries: vec![
+                crate::saves::contents::Entry { name: "slots".into(), dir: true, files: 1, bytes: 2048 },
+                crate::saves::contents::Entry { name: "prefs.ini".into(), dir: false, files: 1, bytes: 1024 },
+            ],
+            more: None,
+        }],
+        files: 2,
+        bytes: 3072,
+        skipped: 0,
+    };
+    st.saves.contents.insert("/b/a-old.zip".into(), Ok(holds));
+    ui.refresh_saves(&st);
+    let m = ui.menus.last().unwrap();
+    let folder = m.items.iter().find(|i| i.label == "/h/.local/share/Alpha").expect("the folder");
+    assert_eq!(folder.value.as_deref(), Some("2 files · 3 KB\nslots/  ·  1 file · 2 KB\nprefs.ini  ·  1 KB"));
+}
+
+/// "Restore latest for several games": tick games, one question naming them; a game running
+/// skips every game, and the page says how each went.
+#[test]
+fn restore_latest_for_several_games_asks_once_and_reports_each() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    ui.menu_act(&mut st, Act::RestorePickMenu, 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.kind, MenuKind::RestorePick);
+    assert!(!m.items.iter().any(|i| i.act == Some(Act::AskRestoreLatest)), "nothing ticked yet");
+    ui.menu_act(&mut st, Act::RestoreTick(1), 0.0);
+    ui.menu_act(&mut st, Act::RestoreTick(2), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert_eq!(m.items[0].label, "Restore latest for these (2)");
+    let alpha = m.items.iter().find(|i| i.label == "Alpha").unwrap();
+    assert!(alpha.value.as_deref().unwrap().starts_with("✓ Ticked"), "{:?}", alpha.value);
+    // While a game runs it isn't asked: nothing would be restored.
+    st.launcher.pretend_running(2);
+    ui.menu_act(&mut st, Act::AskRestoreLatest, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::RestorePick), "not asked");
+    st.launcher.pretend_stopped(2);
+    ui.menu_act(&mut st, Act::AskRestoreLatest, 0.0);
+    let c = ui.menus.last().unwrap();
+    assert_eq!(c.kind, MenuKind::RestoreLatestAsk);
+    assert_eq!(c.title, "Restore the latest saves of 2 games?");
+    assert!(c.items[0].value.as_deref().unwrap().starts_with("Bravo, Alpha."), "{:?}", c.items[0].value);
+    assert_eq!(c.selected_act(), Some(&Act::CloseMenu));
+    // A game started while the question was open: every game is skipped, and said so.
+    st.launcher.pretend_running(2);
+    ui.menu_act(&mut st, Act::RestoreLatest, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage), "back on the page");
+    assert!(st.saves.restoring.is_none());
+    let page = ui.menus.last().unwrap();
+    let report = page.items.iter().find(|i| i.label == "Restore latest").expect("how each went");
+    assert_eq!(
+        report.value.as_deref(),
+        Some("Bravo: not restored (it is running).\nAlpha: not restored (Bravo is running).")
+    );
+}
+
+/// A click on the level chip is the chip's alone (the theme and the top menu don't take it), and
+/// only while nothing is open over the screen.
+#[test]
+fn a_click_on_the_level_chip_is_the_chips_alone() {
+    let chip = Some(egui::Rect::from_min_size(pos2(1100.0, 20.0), vec2(120.0, 30.0)));
+    let on = Some((pos2(1150.0, 30.0), true));
+    assert!(super::chip_clicked(chip, on, false));
+    assert!(!super::chip_clicked(chip, on, true), "a menu or page is open over the screen");
+    assert!(!super::chip_clicked(chip, Some((pos2(1150.0, 30.0), false)), false), "only hovered");
+    assert!(!super::chip_clicked(chip, Some((pos2(900.0, 30.0), true)), false), "beside the chip");
+    assert!(!super::chip_clicked(None, on, false), "no chip drawn");
 }

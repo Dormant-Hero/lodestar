@@ -4,7 +4,7 @@
 //! key, `[games] title.gap` for an element's (the element by its id, or by its position, `#2`,
 //! when it has none; a nested one after its parent, `info/title`).
 
-use super::lenient::UnreadValue;
+use super::lenient::{At, UnreadValue};
 use super::{Case, Columns, Element, Overflow, TextStyle, ThemeFile, Tile, View};
 
 /// One thing about a key of the theme.
@@ -282,31 +282,39 @@ fn drawn_later(e: &Element) -> Vec<(String, &'static str)> {
 }
 
 /// The key of a value an element couldn't read, as notes write it after the element:
-/// `opacity`, or `style.font_size` for a key of one of its text styles.
+/// `opacity`, or `style.font_size` for a key of a table inside it.
 #[derive(Clone, Copy, Debug)]
 pub struct UnreadKey<'a> {
-    pub style: Option<&'static str>,
+    pub at: Option<At>,
     pub key: &'a str,
+}
+
+impl UnreadKey<'_> {
+    /// The keys from the element's table down to the value (`tiles`, `selector_color`,
+    /// `zzkey`; an entry of a list by its place).
+    pub(super) fn steps(&self) -> Vec<String> {
+        self.at.iter().flat_map(At::steps).chain([self.key.to_string()]).collect()
+    }
 }
 
 impl std::fmt::Display for UnreadKey<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self.style {
-            Some(style) => write!(f, "{style}.{}", self.key),
+        match self.at {
+            Some(at) => write!(f, "{at}.{}", self.key),
             None => f.write_str(self.key),
         }
     }
 }
 
 impl Element {
-    /// The values of the element and of its text styles that couldn't be read.
+    /// The values of the element and of the tables inside it that couldn't be read.
     pub fn unread_values(&self) -> impl Iterator<Item = (UnreadKey<'_>, &UnreadValue)> {
-        let own = self.common().unread.iter().map(|(k, u)| (UnreadKey { style: None, key: k }, u));
-        let styles = self
-            .text_styles()
+        let own = self.common().unread.iter().map(|(k, u)| (UnreadKey { at: None, key: k }, u));
+        let inner = self
+            .inner_tables()
             .into_iter()
-            .flat_map(|(style, s)| s.unread.iter().map(move |(k, u)| (UnreadKey { style: Some(style), key: k }, u)));
-        own.chain(styles)
+            .flat_map(|(at, unread)| unread.iter().map(move |(k, u)| (UnreadKey { at: Some(at), key: k }, u)));
+        own.chain(inner)
     }
 
     /// The text styles the element holds, by key.

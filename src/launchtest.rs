@@ -72,6 +72,13 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
     let r = launch::resolve(&game)?;
     println!("kind:     {:?}", r.kind);
     println!("will run: {}", r.display);
+    if crate::launch::epic::goes_through_helper(&r) {
+        println!(
+            "through:  {} (starts the Epic Games Launcher first when it isn't running: in the tray when Lodestar \
+             follows the game, else with its window; then hands it the link over D-Bus)",
+            crate::launch::epic::FLAG
+        );
+    }
     if let Some(cwd) = &r.cwd {
         println!("in:       {}", cwd.display());
     }
@@ -119,6 +126,9 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
                 LaunchEvent::Failed { error, .. } => {
                     println!("{} FAILED: {error}", stamp(t0));
                     return Ok(());
+                }
+                LaunchEvent::Preparing { step, .. } => {
+                    println!("{} Steam is preparing the game: {step:?}", stamp(t0));
                 }
             }
         }

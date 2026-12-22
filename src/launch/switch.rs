@@ -170,7 +170,32 @@ impl AppState {
             return None;
         }
         let source = self.library.get(id).map(|g| g.source);
+        // Epic's launcher: what its helper is doing (starting it, waiting, it needs you).
+        if let Some(n) = self.launcher.epic_note(id) {
+            return Some(n.line(&self.game_name(id)));
+        }
+        // Steam's setup step or its shaders for the game.
+        if let Some(s) = self.launcher.steam_step(id) {
+            return Some(s.line(&self.game_name(id)));
+        }
         Some(starting_line(&self.game_name(id), self.launcher.launched_via(id), source))
+    }
+
+    /// `id` is on its way through Steam and not running yet: the Starting screen offers to show
+    /// Steam's windows (they stay under Lodestar meanwhile).
+    pub fn starting_via_steam(&self, id: GameId) -> bool {
+        self.launcher.active_games().contains(&id)
+            && !self.launcher.is_started(id)
+            && (self.launcher.launched_via(id) == Some(crate::launch::Via::Steam)
+                || self.launcher.steam_step(id).is_some())
+    }
+
+    /// How far Steam is with what it does for `id` before it starts (0–1), when its logs say.
+    pub fn launch_progress(&self, id: GameId) -> Option<f32> {
+        if self.switch.pending.as_ref().is_some_and(|p| p.next == id) || !self.starting_via_steam(id) {
+            return None;
+        }
+        self.launcher.steam_step(id).and_then(|s| s.progress())
     }
 }
 
@@ -180,7 +205,8 @@ fn starting_line(name: &str, via: Option<crate::launch::Via>, source: Option<Sou
     let client = match via {
         Some(Via::StoreClient) => source.map(client_name),
         Some(Via::Heroic) => Some("Heroic"),
-        Some(Via::EpicLauncher) => Some("Epic Games Launcher"),
+        // Kept in the tray while all goes well: shown, and said so, when it needs the player.
+        Some(Via::EpicLauncher) => return crate::launch::epic::Note::Sent.line(name),
         Some(Via::Steam) => return format!("Starting {name} via Steam…"),
         _ => None,
     };
@@ -288,6 +314,48 @@ mod tests {
         stop_all(&mut st);
     }
 
+    /// While Steam gets a game ready or processes its shaders, the Starting line says so; once
+    /// the game runs, or Steam stops, it goes back (and the game's start ends it).
+    #[test]
+    fn status_line_says_what_steam_does() {
+        use crate::launch::{LaunchEvent, SteamStep};
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = sleeper(&mut st, "Metaphor", "30");
+        st.launcher.pretend_running(id);
+        assert_eq!(st.launch_status(id).as_deref(), Some("Starting Metaphor…"));
+        let step = |st: &mut AppState, step| {
+            st.launcher.pretend_event(LaunchEvent::Preparing { id, step });
+            st.poll_until(Duration::from_secs(1), |_| true);
+        };
+        step(&mut st, Some(SteamStep::Setup));
+        assert_eq!(st.launch_status(id).as_deref(), Some("Steam is getting Metaphor ready…"));
+        step(&mut st, Some(SteamStep::Shaders(None)));
+        assert_eq!(
+            st.launch_status(id).as_deref(),
+            Some("Steam is processing shaders for Metaphor… this can take a few minutes")
+        );
+        assert_eq!(st.launch_progress(id), None, "Steam hasn't said how far");
+        step(&mut st, Some(SteamStep::Shaders(Some(40))));
+        assert_eq!(st.launch_status(id).as_deref(), Some("Steam is processing shaders for Metaphor… 40%"));
+        assert_eq!(st.launch_progress(id), Some(0.4));
+        assert!(st.starting_via_steam(id), "Steam said what it does: a launch through Steam");
+        step(&mut st, Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)));
+        assert_eq!(
+            st.launch_status(id).as_deref(),
+            Some("Steam asks you to accept Metaphor's licence agreement in its window")
+        );
+        assert_eq!(st.launch_progress(id), None);
+        step(&mut st, None);
+        assert_eq!(st.launch_status(id).as_deref(), Some("Starting Metaphor…"));
+        step(&mut st, Some(SteamStep::Shaders(None)));
+        st.launcher.pretend_event(LaunchEvent::Started { id });
+        st.poll_until(Duration::from_secs(1), |_| true);
+        assert_eq!(st.launch_status(id), None);
+        assert_eq!(st.launcher.steam_step(id), None);
+        assert!(!st.starting_via_steam(id) && st.launch_progress(id).is_none());
+    }
+
     #[test]
     fn screenshot_runs_never_switch_or_launch() {
         let dir = tempfile::tempdir().unwrap();
@@ -334,7 +402,7 @@ mod tests {
         assert_eq!(via, Via::EpicLauncher);
         assert_eq!(
             starting_line("S'Morge", Some(via), Some(Source::Epic)),
-            "Starting S'Morge via Epic Games Launcher… sign in there if asked"
+            "Starting S'Morge via the Epic Games Launcher…"
         );
         let m = sleeper(&mut st, "Plain", "30");
         assert_eq!(st.launch_status(m), None, "not launched");

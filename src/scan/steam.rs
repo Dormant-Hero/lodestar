@@ -337,6 +337,24 @@ fn library_owner(root: &Path, manifests: &[Manifest]) -> Option<PathBuf> {
     })
 }
 
+/// The profile name (`PersonaName` in `config/loginusers.vdf`) of the most recent user of this
+/// root, for the gamer card's automatic name. Only that one value is taken from the file.
+pub fn persona_name(root: &Path) -> Option<String> {
+    let text = read_text(root.join("config/loginusers.vdf")).ok()?;
+    let v = vdf::parse(&text).ok()?;
+    let users = v.get("users")?;
+    let mut best: Option<((bool, i64), String)> = None;
+    for (_, u) in users.entries() {
+        let recent = u.get("MostRecent").and_then(Vdf::int) == Some(1);
+        let ts = u.get("Timestamp").and_then(Vdf::int).unwrap_or(0);
+        let Some(name) = u.get_str("PersonaName").map(str::trim).filter(|n| !n.is_empty()) else { continue };
+        if best.as_ref().is_none_or(|(k, _)| (recent, ts) > *k) {
+            best = Some(((recent, ts), name.to_string()));
+        }
+    }
+    best.map(|(_, n)| n)
+}
+
 /// `userdata/<accountid>` of the most recent user of this root.
 pub fn active_user(root: &Path) -> Option<PathBuf> {
     let userdata = root.join("userdata");

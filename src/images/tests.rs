@@ -114,6 +114,60 @@ fn opaque_rgba_becomes_rgb() {
 }
 
 #[test]
+fn an_svg_reads_only_plain_small_files_it_links_to() {
+    let tmp = tempfile::tempdir().unwrap();
+    write_png(&tmp.path().join("dot.png"), 4, 4, false);
+    let big = tmp.path().join("big.png");
+    std::fs::File::create(&big).unwrap().set_len(64 * 1024 * 1024).unwrap();
+    let svg = |href: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="10" height="10">
+                <image href="{href}" width="10" height="10"/></svg>"#
+        )
+    };
+    // A picture next to it still shows (themes use this).
+    let src = tmp.path().join("ok.svg");
+    std::fs::write(&src, svg("dot.png")).unwrap();
+    let p = load_pixels(tmp.path(), &src, 16).unwrap();
+    assert!(p.data.chunks(4).any(|px| px[3] > 0), "the linked picture is drawn");
+    // A device, a folder or a file past the limit is never read: the SVG renders without it.
+    for (k, href) in ["/dev/zero", "/tmp", big.to_str().unwrap()].iter().enumerate() {
+        let src = tmp.path().join(format!("bad{k}.svg"));
+        std::fs::write(&src, svg(href)).unwrap();
+        let p = load_pixels(tmp.path(), &src, 16).unwrap();
+        assert!(p.data.chunks(4).all(|px| px[3] == 0), "{href} isn't drawn");
+    }
+}
+
+#[test]
+fn an_svgs_pictures_are_read_within_one_budget_and_drawn_only_when_small_enough() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A small picture padded past half the budget (decoders stop at its end): one use fits,
+    // a second doesn't.
+    let padded = tmp.path().join("padded.png");
+    write_png(&padded, 4, 4, false);
+    let mut f = std::fs::OpenOptions::new().append(true).open(&padded).unwrap();
+    std::io::Write::write_all(&mut f, &vec![0u8; 20 * 1024 * 1024]).unwrap();
+    // A picture too big to decode (by its header), however small its file.
+    image::GrayImage::new(4097, 4096).save(tmp.path().join("huge.png")).unwrap();
+    let src = tmp.path().join("pics.svg");
+    std::fs::write(
+        &src,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10">
+            <image href="padded.png" x="0" width="10" height="10"/>
+            <image href="padded.png" x="10" width="10" height="10"/>
+            <image href="huge.png" x="20" width="10" height="10"/></svg>"#,
+    )
+    .unwrap();
+    let p = load_pixels(tmp.path(), &src, 30).unwrap();
+    let alpha = |x: u32| p.data[((5 * p.w + x) * 4 + 3) as usize];
+    assert_eq!((p.w, p.h), (30, 10));
+    assert!(alpha(5) > 0, "the first use is drawn");
+    assert_eq!(alpha(15), 0, "the second is over the budget");
+    assert_eq!(alpha(25), 0, "the huge picture isn't decoded");
+}
+
+#[test]
 fn svg_rendered_at_target_size() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("logo.svg");
@@ -440,6 +494,39 @@ fn results_scrolled_past_are_not_uploaded() {
     assert_eq!(s.pending, 0, "the dropped rows are forgotten (they load again when shown)");
     // A row scrolled back into view loads again.
     assert!(pump(&mut cache, &paths[3], ImgSize::Icon).is_some());
+}
+
+/// An SVG that would end or stall Lodestar fails like any broken picture, other covers still
+/// load, and the next start doesn't work on it again until the file changes.
+#[test]
+fn a_hostile_svg_cover_fails_like_a_broken_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let thumbs = tmp.path().join("thumbs");
+    let ctx = egui::Context::default();
+    let mut cache = ImageCache::new(&ctx, thumbs.clone());
+    let head = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">"#;
+    let bad = tmp.path().join("cover.svg");
+    let tile = r##"<pattern id="p" width="30000" height="30000" patternUnits="userSpaceOnUse"><rect width="9"
+        height="9"/></pattern><rect width="64" height="64" fill="url(#p)"/>"##;
+    std::fs::write(&bad, format!("{head}{tile}</svg>")).unwrap();
+    let good = tmp.path().join("logo.svg");
+    std::fs::write(&good, format!(r#"{head}<rect width="64" height="64" fill="red"/></svg>"#)).unwrap();
+    assert!(pump(&mut cache, &bad, ImgSize::Thumb).is_none());
+    assert!(cache.is_failed(&bad, ImgSize::Thumb));
+    assert!(pump(&mut cache, &good, ImgSize::Thumb).is_some());
+
+    // Remembered in the thumbnail's place; tried again once that is old or the file is new.
+    let kept = thumb_cache_path(&thumbs, &bad, 512).unwrap();
+    let note = std::fs::read(&kept).unwrap();
+    assert_eq!(load_pixels(&thumbs, &bad, 512).err(), Some(DecodeError::TooComplex));
+    std::fs::copy(&good, &bad).unwrap();
+    assert!(load_pixels(&thumbs, &bad, 512).is_ok());
+    let kept = thumb_cache_path(&thumbs, &good, 256).unwrap();
+    std::fs::write(&kept, &note).unwrap();
+    assert_eq!(load_pixels(&thumbs, &good, 256).err(), Some(DecodeError::TooComplex), "not drawn again");
+    let old = std::time::SystemTime::now() - Duration::from_secs(31 * 86_400);
+    std::fs::File::options().write(true).open(&kept).unwrap().set_modified(old).unwrap();
+    assert!(load_pixels(&thumbs, &good, 256).is_ok());
 }
 
 /// Pictures on screen are decoded before prefetched ones; a prefetched picture that comes on

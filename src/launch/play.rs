@@ -133,6 +133,8 @@ pub fn play(
         db.set_edits(id, &e)?;
     }
     let mut report = PlayReport { untracked: l.running() != Some(id), ..Default::default() };
+    let launched = Instant::now();
+    let mut epic_said = false;
     loop {
         for ev in l.poll() {
             match ev {
@@ -141,11 +143,19 @@ pub fn play(
                     started_at = now_unix();
                     say(&format!("{name} is running"));
                 }
+                LaunchEvent::Preparing { step: Some(s), .. } => say(&s.line(&name)),
+                LaunchEvent::Preparing { step: None, .. } => {}
                 LaunchEvent::Failed { error, .. } => {
                     // Failed at once: not a play.
                     db.undo_launch(id, prev)?;
                     say(&format!("{name} failed: {error}"));
                     report.failed = Some(error);
+                }
+                LaunchEvent::Exited { .. } if l.ended_unstarted(id) && report.failed.is_none() => {
+                    // Stopped (or given up) before the game ever ran: not a play.
+                    db.undo_launch(id, prev)?;
+                    say(&format!("{name} didn't start"));
+                    return Ok(finish(l, report, say));
                 }
                 LaunchEvent::Exited { secs, .. } => {
                     report.secs = secs;
@@ -168,8 +178,23 @@ pub fn play(
             }
         }
         say_notices(l, say);
+        // Not followed, through Epic's launcher: its helper stops with this run, so wait until
+        // it has handed the link over (or given up).
+        let handing_over = report.untracked
+            && report.failed.is_none()
+            && l.epic_handing_over(id)
+            && launched.elapsed() < EPIC_HANDOVER_WAIT;
+        if report.untracked && !epic_said && !handing_over && l.epic_note(id) == Some(super::epic::Note::Failed) {
+            epic_said = true;
+            let log = l.log_dir.join(super::spawn::log_file_name(id, &name));
+            let why = super::track::log_tail(&log).unwrap_or_else(|| "the Epic Games Launcher didn't start it".into());
+            // Failed: not a play.
+            db.undo_launch(id, prev)?;
+            say(&format!("{name} failed: {why}"));
+            report.failed = Some(why);
+        }
         // Not followed: done once it was handed off and its scripts ran.
-        if report.untracked && l.running() != Some(id) && !l.scripts_busy() {
+        if report.untracked && !handing_over && l.running() != Some(id) && !l.scripts_busy() {
             return Ok(finish(l, report, say));
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -183,6 +208,10 @@ fn say_notices(l: &mut Launcher, say: &mut dyn FnMut(&str)) {
         }
     }
 }
+
+/// The longest `--play` waits for an Epic launcher helper it doesn't follow to hand the link
+/// over (the helper itself gives up before).
+const EPIC_HANDOVER_WAIT: Duration = Duration::from_secs(600);
 
 /// "42s", "12m", "1h 5m".
 fn session_length(secs: u64) -> String {

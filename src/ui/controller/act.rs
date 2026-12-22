@@ -24,6 +24,26 @@ fn random_below(n: usize) -> usize {
     (x % n.max(1) as u64) as usize
 }
 
+impl ThemePreview {
+    /// A preview from the theme drawn now, or while a switch from an earlier preview is read,
+    /// from the theme that showed before that one.
+    fn new(st: &mut AppState) -> ThemePreview {
+        st.take_controller_drawn();
+        ThemePreview {
+            original: st.theme_before_switch(Part::Controller).unwrap_or_else(|| st.controller_theme.clone()),
+            cache: HashMap::new(),
+        }
+    }
+
+    /// A theme a switch or a load drew since the menu opened (one that was still being read)
+    /// is the one backing out shows.
+    fn follow(&mut self, st: &mut AppState) {
+        if st.take_controller_drawn() {
+            self.original = st.controller_theme.clone();
+        }
+    }
+}
+
 impl ControllerUi {
     /// Live preview of the theme under the cursor in the theme menu.
     pub(super) fn preview_theme(&mut self, st: &mut AppState) {
@@ -33,17 +53,29 @@ impl ControllerUi {
         let Some(pv) = &mut self.theme_preview else {
             return;
         };
+        pv.follow(st);
         if st.controller_theme.key == key {
             return;
         }
-        let t = pv.cache.entry(key.clone()).or_insert_with(|| st.themes.load(&key)).clone();
-        st.controller_theme = t;
+        if !pv.cache.contains_key(&key) {
+            let mut look = st.take_look(&key);
+            if look.is_none() && !st.looking(&key) {
+                st.request_look(&key);
+                look = st.take_look(&key);
+            }
+            // A user theme is read on the theme worker; the theme shown stays until it is.
+            let Some(t) = look else { return };
+            pv.cache.insert(key.clone(), t);
+        }
+        st.controller_theme = pv.cache[&key].clone();
     }
 
     pub(super) fn end_theme_preview(&mut self, st: &mut AppState, keep: bool) {
-        if let Some(pv) = self.theme_preview.take()
+        st.cancel_looks();
+        if let Some(mut pv) = self.theme_preview.take()
             && !keep
         {
+            pv.follow(st);
             st.controller_theme = pv.original;
         }
     }
@@ -80,13 +112,18 @@ impl ControllerUi {
             Act::ThemeMenu => self.open_theme_menu(st, now),
             Act::SetTheme(key) => {
                 // A theme that can't be loaded leaves the one shown before the preview.
-                let used = st.use_theme(Part::Controller, &key);
-                self.end_theme_preview(st, used);
+                let then = match &mut self.theme_preview {
+                    Some(pv) => {
+                        pv.follow(st);
+                        crate::app::Then::RestoreOnFail(pv.original.clone())
+                    }
+                    None => crate::app::Then::Quiet,
+                };
+                st.use_theme_then(Part::Controller, &key, then);
+                self.end_theme_preview(st, true);
                 self.menus.pop();
-                if used {
-                    self.renderer.reset_view(ViewKind::Collections);
-                    self.renderer.reset_view(ViewKind::Games);
-                }
+                self.renderer.reset_view(ViewKind::Collections);
+                self.renderer.reset_view(ViewKind::Games);
                 self.refresh_quick(st);
             }
             Act::VariantMenu => self.open_variant_menu(st, now),
@@ -188,6 +225,10 @@ impl ControllerUi {
             Act::PlayHistory(id) => {
                 self.close_menus(st);
                 self.history = Some(history::HistoryList::new(id));
+            }
+            Act::GamerCard => {
+                self.close_menus(st);
+                self.open_card(st);
             }
             Act::ShowDetails(id) => self.show_details_of(st, id, now),
             Act::ToggleFavorite(id) => {
@@ -304,6 +345,7 @@ impl ControllerUi {
             Act::SettingsMenu => {
                 if st.config.save_backups.enabled {
                     st.count_saves(); // "Backups use …" in General
+                    st.count_cloud_games();
                 }
                 self.open_settings(st, now)
             }
@@ -344,11 +386,22 @@ impl ControllerUi {
             Act::AskOptiOff(id) => self.ask_opti_off(id, now),
             Act::OptiOff(id) => self.opti_off(st, id),
             Act::OptiAnswer(a) => self.opti_answer(st, a),
-            Act::BackUpSaves(id) => st.back_up_saves(&[id]),
+            Act::SavesWhenMenu(id) => self.open_saves_when(st, id, now),
+            Act::SavesWhen(id, w) => self.pick_saves_when(st, id, w),
+            Act::SavesKeepMenu(id) => self.open_saves_keep(st, id, now),
+            Act::SavesKeep(id, k) => self.pick_saves_keep(st, id, k),
+            Act::BackUpSaves(id) => st.back_up_game_saves(id),
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
             Act::BackUpAllSaves => st.back_up_all_saves(),
             Act::BackUpCategorySaves => self.back_up_category_saves(st),
+            Act::BackupsPageMenu => self.open_backups_page(st, now),
+            Act::BackupsGame(key) => self.open_backups_game(st, key, now),
+            Act::BackupContents(path) => self.open_backup_contents(st, path, now),
+            Act::RestorePickMenu => self.open_restore_pick(st, now),
+            Act::RestoreTick(id) => self.restore_tick(st, id),
+            Act::AskRestoreLatest => self.ask_restore_latest(st, now),
+            Act::RestoreLatest => self.restore_latest(st),
             // Settings → Input → Combination: its own panel on top (combo.rs).
             Act::PickMenuCombo => self.open_combo_picker(st, now),
             // In-game menu / menu button screen entries live in their own panels (ingame.rs,
@@ -360,6 +413,9 @@ impl ControllerUi {
             | Act::Volume
             | Act::Library
             | Act::QuitGameAsk(_)
+            | Act::ShowSteam(_)
+            | Act::ShowGameWindows(_)
+            | Act::HideLodestar
             | Act::QuitGameDo(_)
             | Act::MenuButtonPick(_)
             | Act::MenuComboPreset(_)
@@ -377,12 +433,16 @@ impl ControllerUi {
         format!("Preview live · {} to keep · {} to cancel", p.name(Button::A), p.name(Button::B))
     }
 
-    /// Menu → Controller theme: the themes, previewed live while the cursor moves.
-    fn open_theme_menu(&mut self, st: &AppState, now: f64) {
-        self.theme_preview = Some(ThemePreview { original: st.controller_theme.clone(), cache: HashMap::new() });
+    /// Menu → Controller theme: the themes, previewed live while the cursor moves. Looks read
+    /// for something else before (the theme creator's start page) may be older than the
+    /// themes' files: the preview reads its own.
+    fn open_theme_menu(&mut self, st: &mut AppState, now: f64) {
+        st.cancel_looks();
+        self.theme_preview = Some(ThemePreview::new(st));
         let mut m = Menu::new(MenuKind::Themes, "Controller theme", Self::theme_items(st), now)
             .with_subtitle(Self::theme_menu_subtitle(st));
-        m.select_act(&Act::SetTheme(st.theme_key(Part::Controller).to_string()));
+        let chosen = st.theme_switching_to(Part::Controller).unwrap_or(st.theme_key(Part::Controller));
+        m.select_act(&Act::SetTheme(chosen.to_string()));
         self.menus.push(m);
     }
 

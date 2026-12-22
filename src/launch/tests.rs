@@ -2068,6 +2068,51 @@ fn store_link_games_end_with_the_game_not_the_client_the_link_opened() {
     assert!(marker.exists(), "the store client was closed");
 }
 
+/// A launch helper (`lodestar --epic-launch …`) that gives up ends the launch at once, with the
+/// reason on its last line; any other store-client command that fails keeps being waited for.
+#[test]
+fn a_launch_helper_that_gives_up_ends_the_launch_with_its_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    let game_dir = dir.path().join("Game");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    let mut l = launcher(dir.path());
+    let plan = LaunchPlan { install_dir: Some(game_dir.clone()), via_client: true, ..Default::default() };
+    // A stand-in for `lodestar --epic-launch`, called as the helper is: works a while, says why
+    // on its last line, gives up.
+    let helper = dir.path().join("lodestar");
+    write_exe(
+        &helper,
+        format!(
+            "#!/bin/sh\nsleep 1; echo 'waiting…' >&2; echo 'The launcher closed. Press Play to try again.' >&2; exit {}\n",
+            track::EXIT_GAVE_UP
+        )
+        .as_bytes(),
+    );
+    let as_helper = |program: &Path| {
+        let mut r = sh("", ResolvedKind::Process);
+        r.program = program.display().to_string();
+        r.args = vec![epic::FLAG.into(), "com.epicgames.launcher://apps/x?action=launch".into()];
+        r
+    };
+    l.launch_planned(81, "Gives up", &as_helper(&helper), &plan).unwrap();
+    let (evs, took) = wait_exit(&mut l, 81, Duration::from_secs(10));
+    assert!(took < Duration::from_secs(5), "{took:?} {evs:?}");
+    let failed = evs.iter().find_map(|e| match e {
+        LaunchEvent::Failed { id: 81, error } => Some(error.clone()),
+        _ => None,
+    });
+    assert_eq!(failed.as_deref(), Some("The launcher closed. Press Play to try again."), "{evs:?}");
+    // Another store client's command ending with the same code still waits for the game (a
+    // client may hand over and quit, or need minutes): only the helper's own word ends it.
+    let mut l = launcher(dir.path());
+    l.launch_planned(82, "Other", &sh(&format!("exit {}", track::EXIT_GAVE_UP), ResolvedKind::Process), &plan).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    let evs = l.poll();
+    assert!(!evs.iter().any(|e| matches!(e, LaunchEvent::Exited { id: 82, .. })), "{evs:?}");
+    l.stop_game(82);
+    wait_exit(&mut l, 82, Duration::from_secs(10));
+}
+
 /// One game at a time may stop a store-client launch still waiting for its client (login …):
 /// the launch's own helper ends too, so it can't start that game later; a "client" it started in
 /// a process group of its own stays.
@@ -2222,4 +2267,41 @@ fn actions_know_the_rom() {
     let mut g = game(None, None);
     g.edits.actions = vec![GameAction { play: true, ..action(ActionKind::Command, "/bin/x", "'{Rom}'") }];
     assert!(r(&g).notes.iter().any(|n| n.contains("{Rom}")));
+}
+
+#[test]
+fn a_second_play_of_a_launched_game() {
+    assert_eq!(second_play(true, Some(Via::Steam)), Some("is already running"));
+    assert_eq!(second_play(true, Some(Via::EpicLauncher)), Some("is already running"));
+    // Steam asked again while it is still pending: fine.
+    assert_eq!(second_play(false, Some(Via::Steam)), None);
+    assert_eq!(second_play(false, Some(Via::Direct)), None);
+    // Epic's launcher being got ready, or the game awaited: one link per Play.
+    assert_eq!(second_play(false, Some(Via::EpicLauncher)), Some("is already starting"));
+}
+
+#[test]
+fn an_epic_launch_is_handed_over_once_its_helper_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let l = &mut launcher(dir.path());
+    let note = |id: GameId, word: Option<&str>| {
+        let p = dir.path().join(format!("{id}.epic-status"));
+        if let Some(w) = word {
+            std::fs::write(&p, w).unwrap();
+        }
+        p
+    };
+    // Not an Epic helper launch: nothing to wait for.
+    assert!(!l.epic_handing_over(1));
+    for (id, word, waiting) in [
+        (2, None, true),
+        (3, Some("starting"), true),
+        (4, Some("slow"), true),
+        (5, Some("sent"), false),
+        (6, Some("failed"), false),
+    ] {
+        let p = note(id, word);
+        l.epic_notes.insert(id, p);
+        assert_eq!(l.epic_handing_over(id), waiting, "{word:?}");
+    }
 }

@@ -66,7 +66,7 @@ fn convert(el: &mut Element, k: f32) {
             if let Some(style) = fallback_style {
                 style_lengths(style, k);
             }
-            shadow_lengths(shadow.as_mut(), k);
+            shadow_lengths(shadow.as_deref_mut(), k);
         }
         Element::Text { common, text: _, style, background: _, overflow: _, max_lines: _ }
         | Element::DateTime { common, value: _, style, clock: _, format: _, background: _ } => {
@@ -76,7 +76,7 @@ fn convert(el: &mut Element, k: f32) {
         Element::Rect { common, color: _, border_color: _, border_width, fill: _, track: _, shadow } => {
             common_lengths(common, k);
             border_width.each_mut().into_iter().for_each(|(_, r)| len(r));
-            shadow_lengths(shadow.as_mut(), k);
+            shadow_lengths(shadow.as_deref_mut(), k);
         }
         Element::Rating { common, value: _, filled_path: _, unfilled_path: _, color: _ }
         | Element::Slot { common, slot: _ } => common_lengths(common, k),
@@ -187,7 +187,7 @@ fn style_lengths(s: &mut TextStyle, k: f32) {
         unread: _,
     } = s;
     font_size.set(font_size.get() * k);
-    shadow_lengths(shadow.as_mut(), k);
+    shadow_lengths(shadow.as_deref_mut(), k);
 }
 
 pub(super) fn shadow_lengths(s: Option<&mut Shadow>, k: f32) {

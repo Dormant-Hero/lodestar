@@ -76,6 +76,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     let mut ch = false;
     let w = (ui.available_width() - 150.0).clamp(160.0, 340.0);
     let mut open_url: Option<&'static str> = None;
+    let mut open_icons = false;
 
     heading(ui, "Achievements", pal);
     hint_text(
@@ -84,6 +85,8 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         pal,
     );
     ui.add_space(6.0);
+    let icon_choices = crate::ui::gamer_card::icons::choices(&st.paths.data_dir);
+    let icons_sub = icons_sub(st);
     let c = &mut st.config.achievements;
     card(ui, pal, |ui| {
         ch |=
@@ -109,7 +112,40 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             &mut c.retroachievements,
             pal,
         );
+        row_separator(ui, pal);
+        let show = c.show;
+        let g = &mut st.config.gamer_card;
+        ui.add_enabled_ui(show, |ui| {
+            ch |= switch_row(
+                ui,
+                "Gamer card (menu → Gamer card)",
+                "A level and a tier per game from the achievements you earned, rarer ones worth more",
+                &mut g.show,
+                pal,
+            );
+            if g.show {
+                row_separator(ui, pal);
+                ch |= switch_row(
+                    ui,
+                    "Controller mode: show my level next to the clock",
+                    "Click it to open the card",
+                    &mut g.home_chip,
+                    pal,
+                );
+                row_separator(ui, pal);
+                row(ui, pal, "Card icons", &[(icons_sub, pal.dim)], |ui| {
+                    if ui.button("Open icon folder").on_hover_text("Make your own set from pictures").clicked() {
+                        open_icons = true;
+                    }
+                    ch |= crate::ui::gamer_card::icons_combo(ui, "ls_card_icons_settings", &icon_choices, &mut g.icons);
+                });
+            }
+        });
     });
+    if open_icons {
+        crate::ui::gamer_card::icons::open_folder(st);
+    }
+    let c = &mut st.config.achievements;
 
     ui.add_space(14.0);
     heading(ui, "Steam Web API key (optional)", pal);
@@ -326,6 +362,24 @@ pub(super) fn status_text(s: &SigninStatus, mine: &str, pal: &Pal) -> (String, e
         SigninStatus::Disabled => ("Achievements are off in it".into(), pal.dim),
         SigninStatus::Unknown => ("Couldn't read its settings".into(), pal.dim),
     }
+}
+
+/// Under "Card icons": what the sets are, or how much of the player's set is there.
+fn icons_sub(st: &AppState) -> String {
+    use crate::ui::gamer_card::icons;
+    let Some(name) = icons::own_name(&st.config.gamer_card.icons) else {
+        return "Pictures for your level, tiers and rarity".into();
+    };
+    let sets = icons::own_sets(&icons::own_dir(&st.paths.data_dir));
+    let Some(set) = sets.iter().find(|s| s.name == name) else {
+        return format!("\"{name}\" isn't in the icon folder: stars for now");
+    };
+    let big = set.files.iter().filter(|f| matches!(f, icons::File::TooBig(_))).count();
+    let mut s = format!("Your set: {} of {} pictures found", set.found(), icons::SLOTS.len());
+    if big > 0 {
+        s.push_str(&format!(", {big} over 8 MB"));
+    }
+    s
 }
 
 #[cfg(test)]

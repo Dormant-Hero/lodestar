@@ -97,7 +97,7 @@ fn tray_on_a_private_bus_child() {
     gone_from_the_bus(&rt, &addr, &late_service);
 
     let (tx, rx) = crossbeam_channel::unbounded();
-    let handle = start(&ctx, tx, TrayState { shown: true, game: None, can_stop: true });
+    let handle = start(&ctx, tx, TrayState { shown: true, game: None, can_stop: true, icon: 0 });
     assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), TrayEvent::Host(true));
     let service = items.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(service.starts_with("org.kde.StatusNotifierItem-"), "{service}");
@@ -147,8 +147,13 @@ fn tray_on_a_private_bus_child() {
         let () = menu.call("Event", &(m[2].0, "clicked", Value::from(0i32), 0u32)).await.unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), TrayEvent::Quit);
 
-        // A game runs and the window is hidden: the menu and tooltip follow.
-        handle.set_state(TrayState { shown: false, game: Some("Hades_II".into()), can_stop: true });
+        // A game runs and the window is hidden: the menu and tooltip follow, and the icon the user
+        // chose meanwhile.
+        type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
+        let before: Pixmaps = item.get_property("IconPixmap").await.unwrap();
+        crate::icon::set_current(crate::icon::Art::Builtin(crate::icon::builtin("star-chart").unwrap()));
+        let icon = crate::icon::generation();
+        handle.set_state(TrayState { shown: false, game: Some("Hades_II".into()), can_stop: true, icon });
         let mut m = vec![];
         for _ in 0..50 {
             m = get().await;
@@ -162,6 +167,8 @@ fn tray_on_a_private_bus_child() {
         assert_eq!(labels, [("Show Lodestar", true), ("Stop Hades__II", true), ("--", true), ("Quit Lodestar", true)]);
         let tip: ToolTipValue = item.get_property("ToolTip").await.unwrap();
         assert_eq!(tip.2, "Lodestar — playing Hades_II");
+        let after: Pixmaps = item.get_property("IconPixmap").await.unwrap();
+        assert!(after != before && after[0].2 == argb32_be(&crate::icon::render(16).unwrap()), "the new icon");
         let () = menu.call("Event", &(m[1].0, "clicked", Value::from(0i32), 0u32)).await.unwrap();
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), TrayEvent::StopGame);
         let () = menu.call("Event", &(m[0].0, "clicked", Value::from(0i32), 0u32)).await.unwrap();
