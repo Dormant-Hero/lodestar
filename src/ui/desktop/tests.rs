@@ -2845,6 +2845,12 @@ fn the_game_pages_pause_button_follows_pause_games_rules() {
     st.launcher.pretend_event(LaunchEvent::Started { id: 1 });
     st.launcher.poll();
     assert_eq!(pause_button(&st, &g, PlayState::Running), Some(false), "Pause");
+    st.launcher.pretend_stop_asked(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "closing");
+    st.launcher.pretend_stopped(1);
+    st.launcher.pretend_running(1);
+    st.launcher.pretend_event(LaunchEvent::Started { id: 1 });
+    st.launcher.poll();
     st.config.controller.pause_game = false;
     assert_eq!(pause_button(&st, &g, PlayState::Running), None, "switched off: as before");
     st.launcher.pretend_stopped(1);
@@ -2852,4 +2858,28 @@ fn the_game_pages_pause_button_follows_pause_games_rules() {
     assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true), "Resume stays while paused");
     st.config.controller.pause_game = true;
     assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true));
+}
+
+/// With Pause game's button beside it, Stop gives up exactly that button's room, so the icons
+/// after it keep their place; at the details panel's narrowest the row still fits on one line.
+/// Without the button the Play button is as wide as it always was.
+#[test]
+fn the_pause_button_takes_its_room_from_stop() {
+    use details::play_width;
+    let (s, gap, label) = (36.0, 8.0, 40.0);
+    // Before Pause game: Play fills what the icons leave, from its label + 60 up to 210.
+    assert_eq!(play_width(600.0, label, s, gap, None), 210.0);
+    assert_eq!(play_width(300.0, label, s, gap, None), 300.0 - 3.0 * (s + gap));
+    assert_eq!(play_width(150.0, label, s, gap, None), label + 60.0);
+    for avail in [268.0, 300.0, 400.0, 600.0, 900.0] {
+        let without = play_width(avail, label, s, gap, None);
+        let with = play_width(avail, label, s, gap, Some(s));
+        assert_eq!(with + s + gap, without, "{avail}: the icons after it don't move");
+    }
+    // The details panel at its narrowest (300, 268 inside its margins): Stop, Pause and the
+    // three icons fit on one line.
+    let row = play_width(268.0, label, s, gap, Some(s)) + (s + gap) + 3.0 * (s + gap);
+    assert!(row <= 268.0, "{row}");
+    // Narrower still, Stop stays readable: its label and icon, closer together.
+    assert_eq!(play_width(150.0, label, s, gap, Some(s)), label + 44.0);
 }
