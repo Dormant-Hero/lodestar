@@ -1005,7 +1005,10 @@ impl Renderer {
                 Some(([a0, b0], horizontal)) => {
                     gradient_rect(&f.painter, r, rad, [fade(a0.to_egui(), a), fade(b0.to_egui(), a)], horizontal)
                 }
-                None => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
+                None => {
+                    let vertices = self.gradients.paint(&f.painter, r, [rad; 4], g, a);
+                    f.base.charge(vertices * reading::VERTEX);
+                }
             },
             Brush::Solid(c) => {
                 let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.get().to_egui(), a));

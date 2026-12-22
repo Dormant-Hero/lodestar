@@ -2,6 +2,7 @@
 //! game's values are read (texts and conditions in thousands of repeated copies, lists read for
 //! each of them), so each pass over a part (`boxes.rs`) has an allowance, and what is past it
 //! isn't drawn. Everything a pass reads goes through a `Binder`, which carries what is left.
+//! What takes more drawing than an element's one shape is counted there too.
 
 use super::*;
 use std::cell::Cell;
@@ -14,13 +15,15 @@ pub(super) const TILES: usize = 6_000_000;
 pub(super) const TIP: usize = READING / 8;
 
 /// What reading each thing costs, by the time it takes: a value written, an item of a list
-/// passed over, a pill, a link, and an element on top of its texts.
+/// passed over, a pill, badge or star, a link, and an element on top of its texts.
 pub(super) const VALUE: usize = 48;
 pub(super) const ITEM: usize = 16;
 pub(super) const PILL: usize = 256;
 /// One of the game's links, which are put together each time they are read.
 pub(super) const LINK: usize = 256;
 pub(super) const ELEMENT: usize = 64;
+/// A corner of a gradient's or a tiled picture's mesh.
+pub(super) const VERTEX: usize = 8;
 /// A byte of a text to show, which is measured and drawn too.
 pub(super) const SHOWN: usize = 16;
 

@@ -169,10 +169,10 @@ in the file:
 | copies a repeated box lays out | 500 |
 | elements of a part, its copies counted | 5,000 |
 | different looks that states give a part's elements in one frame, all tiles together | 6,000; past them an element is drawn without its states |
-| what a part reads: its texts, conditions and lists, once for every copy | about 4 MB, with a text it shows counted 16 times (so 250 KB of text to show) |
-| what all the tiles, all the list rows or all the group headers in the window read together | about 6 MB |
+| what a part reads and draws: its texts, conditions and lists, and its gradients, tiled pictures, badges and stars, once for every copy | about 4 MB, with a text it shows counted 16 times (so 250 KB of text to show) |
+| what all the tiles, all the list rows or all the group headers in the window read and draw together | about 6 MB |
 
-A part with too many elements or too much to read is cut off, at the same place in every frame: what comes after isn't
+A part with too many elements or too much to read or draw is cut off, at the same place in every frame: what comes after isn't
 drawn. When tiles together have too much, the last ones stay empty.
 
 A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over

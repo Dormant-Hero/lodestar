@@ -258,11 +258,12 @@ impl GradientCache {
         }
     }
 
-    /// Paint `g` over `rect` (rounded `radii`) at `opacity`.
-    pub fn paint(&mut self, painter: &Painter, rect: Rect, radii: Corners, g: &Gradient, opacity: f32) {
-        if let Some(m) = self.mesh(rect, radii, g, opacity, 1.0 / painter.pixels_per_point()) {
-            painter.add(Shape::Mesh(m));
-        }
+    /// Paint `g` over `rect` (rounded `radii`) at `opacity`: how many vertices that took.
+    pub fn paint(&mut self, painter: &Painter, rect: Rect, radii: Corners, g: &Gradient, opacity: f32) -> usize {
+        let Some(m) = self.mesh(rect, radii, g, opacity, 1.0 / painter.pixels_per_point()) else { return 0 };
+        let vertices = m.vertices.len();
+        painter.add(Shape::Mesh(m));
+        vertices
     }
 
     /// The ready mesh (None when there is nothing to draw).

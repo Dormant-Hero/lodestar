@@ -79,7 +79,9 @@ impl Renderer {
             Some(Brush::Solid(c)) => {
                 f.painter.rect_filled(r, cr(rad), fade(c.get().to_egui(), a));
             }
-            Some(Brush::Gradient(g)) => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
+            Some(Brush::Gradient(g)) => {
+                self.gradients.paint(&f.painter, r, [rad; 4], g, a);
+            }
             None => {}
         }
         if let Some(bc) = border_color {

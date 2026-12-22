@@ -193,6 +193,48 @@ fn tiles_share_what_they_may_read() {
     assert_eq!(cuts(&h), []);
 }
 
+/// The corners of the meshes a frame painted.
+fn vertices(out: &egui::FullOutput) -> usize {
+    let meshes = out.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Mesh(m) => Some(m.vertices.len()),
+        _ => None,
+    });
+    meshes.sum()
+}
+
+#[test]
+fn tiled_pictures_stop_at_what_a_part_may_draw() {
+    let tiled = "type = \"image\"\nid = \"t\"\npath = \"t.png\"\ntile = true\n";
+    let mut h = Harness::with_files(&format!("{PAGE}{tiled}").repeat(20), &[("t.png", 4, 4)]);
+    h.settle_fonts();
+    h.draw_until(vec2(1200.0, 900.0), 10_000, &|h| !h.last_output.cuts.is_empty());
+    let drawn = vertices(&h.draw(vec2(1200.0, 900.0)));
+    assert!(drawn > 300_000 && drawn < READING / 8 + 4 * 16_384, "{drawn}");
+    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "image", "t")]);
+}
+
+#[test]
+fn gradients_badges_and_stars_stop_at_what_a_part_may_draw() {
+    let stops = (0..64).map(|i| format!("[\"#0000{i:02x}\", {:.2}]", i as f32 / 63.0)).collect::<Vec<_>>().join(", ");
+    let gradient = format!("background = {{ radial = [0.5, 0.5, 0.5, 0.5], stops = [{stops}] }}");
+    let boxed = child("g", &format!("width = 40\nheight = 30\n{gradient}")).replace("rect", "box");
+    let mut h = Harness::new(&repeated(&boxed.repeat(9)));
+    h.settle_fonts();
+    h.game.tags = tags(500);
+    let drawn = [(); 2].map(|_| vertices(&h.draw(SIZE)));
+    assert!(drawn[0] > 100_000 && drawn[0] < READING / 8 + 10_000 && drawn[1] == drawn[0], "{drawn:?}");
+    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "box", "g")]);
+    let slots = "\"favorite\", ".repeat(32);
+    let badges = child("b", &format!("width = 200\nheight = 200\nlines = 6\nper_line = 6\nslots = [{slots}]"));
+    for (kind, el) in [("badges", badges), ("rating", child("b", "value = \"4\"\nwidth = 50\nheight = 10"))] {
+        let mut h = Harness::new(&repeated(&el.replace("rect", kind).repeat(9)));
+        h.game.tags = tags(500);
+        h.game.favorite = true;
+        h.draw(SIZE);
+        assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, kind, "b")]);
+    }
+}
+
 #[test]
 fn a_part_with_too_many_elements_names_the_first_left_out() {
     let inner = "[[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"inner\"\nrepeat = \"{game.tags}\"\n\

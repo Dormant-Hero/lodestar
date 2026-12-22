@@ -392,10 +392,13 @@ impl Renderer {
             let b = f.binder_with(p.each.as_deref()).with_this(p.this);
             let copy = p.looks.as_mut().and_then(|l| l.pick(p.holding, &f.theme.file.palette, &mut hits.tally));
             match &mut p.what {
-                What::Box { common, look, .. } => match copy {
-                    Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),
-                    _ => self.paint_box(&painter, rect, common, look),
-                },
+                What::Box { common, look, .. } => {
+                    let vertices = match copy {
+                        Some(Drawn::Box(common, look)) => self.paint_box(&painter, rect, common, look),
+                        _ => self.paint_box(&painter, rect, common, look),
+                    };
+                    b.charge(vertices * reading::VERTEX);
+                }
                 What::Leaf { el } => {
                     let key = item.map_or(p.key, |id| child_key(p.key, id as usize));
                     let (frame, pos) = points::frame(pos2(corner.x, corner.y) + at, points::unit(corner.h));

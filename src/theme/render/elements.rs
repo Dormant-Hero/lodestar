@@ -193,7 +193,8 @@ impl Renderer {
             if common.blur.get() > 0.0 {
                 paint_blurred(&f.painter, rect, tex, fit, tint, common.blur.get() * sh, crop);
             } else if tile {
-                paint_tiled(&f.painter, rect, tex, natural, tint);
+                let vertices = paint_tiled(&f.painter, rect, tex, natural, tint);
+                f.base.charge(vertices * reading::VERTEX);
             } else if let Some(([from, to], horizontal)) = changing {
                 return paint_image_tinted(
                     &f.painter,
@@ -266,7 +267,10 @@ impl Renderer {
                         horizontal,
                     ),
                     // More stops, an angle, radial: the mesh, cached per size.
-                    None => self.gradients.paint(&f.painter, r, [rad; 4], g, alpha),
+                    None => {
+                        let vertices = self.gradients.paint(&f.painter, r, [rad; 4], g, alpha);
+                        f.base.charge(vertices * reading::VERTEX);
+                    }
                 },
                 Brush::Solid(c) => {
                     f.painter.rect_filled(r, cr(rad), fade(c.get().to_egui(), alpha));
@@ -614,6 +618,8 @@ impl Renderer {
             return;
         }
         let b = f.base;
+        // Each star is drawn twice: unfilled, then as far as it is filled.
+        b.charge(10 * reading::PILL);
         let size = size_class(s * f.ppp);
         let tf = filled
             .and_then(|p| self.pick_image(f.theme, f.images, &b, p, &[], size))
@@ -689,6 +695,7 @@ impl Renderer {
         let a = common.opacity.get();
         let tint = color.as_ref().map_or(Color32::WHITE, |c| c.get().to_egui());
         let size = size_class(side * f.ppp);
+        f.base.charge(active.len().min(cols * rows) * reading::PILL);
         for (i, slot) in active.iter().enumerate().take(cols * rows) {
             let (cx, cy) = if *column { (i / per, i % per) } else { (i % per, i / per) };
             let x = match align {

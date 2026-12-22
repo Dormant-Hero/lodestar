@@ -900,7 +900,8 @@ impl Renderer {
     }
 
     /// A box's shadow, background (with its corners) and border, in that order.
-    pub(super) fn paint_box(&mut self, painter: &Painter, rect: Rect, common: &Common, look: &Look) {
+    /// How many vertices its gradient took.
+    pub(super) fn paint_box(&mut self, painter: &Painter, rect: Rect, common: &Common, look: &Look) -> usize {
         let radii = common.corner_radius.as_ref().map_or([0.0; 4], |c| {
             [&c.top_left, &c.top_right, &c.bottom_right, &c.bottom_left].map(|r| finite(r.get()).max(0.0))
         });
@@ -917,13 +918,14 @@ impl Renderer {
             };
             painter.add(shadow.as_shape(rect, corners));
         }
-        match &look.background {
+        let vertices = match &look.background {
             Some(Brush::Solid(c)) => {
                 painter.rect_filled(rect, corners, c.get().to_egui());
+                0
             }
             Some(Brush::Gradient(g)) => self.gradients.paint(painter, rect, radii, g, 1.0),
-            None => {}
-        }
+            None => 0,
+        };
         if let Some((color, [l, t, r, b])) = look.border {
             if l == t && t == r && r == b {
                 painter.rect_stroke(rect, corners, Stroke::new(l, color), StrokeKind::Inside);
@@ -942,6 +944,7 @@ impl Renderer {
                 }
             }
         }
+        vertices
     }
 }
 
