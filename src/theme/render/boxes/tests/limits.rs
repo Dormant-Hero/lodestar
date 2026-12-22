@@ -193,6 +193,21 @@ fn tiles_share_what_they_may_read() {
     assert_eq!(cuts(&h), []);
 }
 
+#[test]
+fn the_tiles_of_a_frame_work_out_how_they_are_laid_out_once() {
+    // A text the same on every tile is read to lay the tile out, and to paint it.
+    let src = "[[desktop.views.tile.elements]]\ntype = \"text\"\ntext = \"The same words\"\n".repeat(50);
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    h.part = DeskPart::Tile;
+    let games: Vec<Game> = (0..11).map(mixed).collect();
+    let mut read = |n: usize| counted(&CHARGED, || h.draw_items(vec2(160.0, 100.0), &games[..n])).1;
+    // The first frame lays it out as well.
+    let [_, one, two, eleven] = [1, 1, 2, 11].map(&mut read);
+    assert_eq!(eleven - one, 10 * (two - one));
+    assert!(two - one < one * 2 / 3, "{one} for the first tile, {two} for two");
+}
+
 /// The corners of the meshes a frame painted.
 fn vertices(out: &egui::FullOutput) -> usize {
     let meshes = out.shapes.iter().filter_map(|s| match &s.shape {

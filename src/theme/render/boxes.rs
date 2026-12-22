@@ -188,9 +188,18 @@ struct Build {
 /// What an arrangement is kept under, and how many of the part's elements it lays out: all but
 /// those past what a part may hold (`NODES`) or read (`reading`).
 #[derive(Clone, Copy)]
-struct Key {
+pub(super) struct Key {
     hash: u64,
     elements: usize,
+}
+
+/// The arrangement the tiles of a frame share (a repeated part's layout reads no item data):
+/// what it was worked out for besides the view, and its key.
+#[derive(Clone, Copy)]
+pub(super) struct TileKey {
+    of: u64,
+    ui: DeskUi,
+    key: Key,
 }
 
 /// The sizes Lodestar's controls in one part's `"auto"` slots came out at (`Renderer::slot_size`).
@@ -360,7 +369,7 @@ impl Renderer {
             f.out.cut(part, Limit::Tiles, "box", "");
             return;
         }
-        let key = self.arrangement_key(f, view, part, size, true);
+        let key = self.arrangement_key(f, view, part, size, true, &mut tally.tile);
         tally.read += f.read_of(READING);
         let mut pieces = self.arrangement(f, view, part, size, key, true);
         // Tiles share what they may read; a part drawn once has it for each pass over it.
@@ -385,7 +394,7 @@ impl Renderer {
             placed = scroll::place(&pieces, |key| offset(&hits, key));
         }
         if placing {
-            let key = self.arrangement_key(f, view, part, size, false);
+            let key = self.arrangement_key(f, view, part, size, false, &mut None);
             let mut free = self.arrangement(f, view, part, size, key, false);
             // Each is clicked in the layer it is painted in.
             let levels: HashMap<usize, usize> = pieces.iter().map(|p| (p.key, p.level)).collect();
@@ -523,8 +532,18 @@ impl Renderer {
     /// for a part drawn once, the data its layout reads (`hash_layout_data`). There is no signal
     /// for "the data changed", so this is worked out every frame: resolves and hashing, never a
     /// layout. With `pointer`, the pointer's states that place elements count too (else it is the
-    /// key of the part without them).
-    fn arrangement_key(&mut self, f: &mut Frame, view: &View, part: DeskPart, size: Vec2, pointer: bool) -> Key {
+    /// key of the part without them). A repeated part's is worked out for the first of a frame's
+    /// tiles and kept in `tile` for the others.
+    fn arrangement_key(
+        &mut self,
+        f: &mut Frame,
+        view: &View,
+        part: DeskPart,
+        size: Vec2,
+        pointer: bool,
+        tile: &mut Option<TileKey>,
+    ) -> Key {
+        f.read_up_to(READING);
         let mut h = std::collections::hash_map::DefaultHasher::new();
         let view_at = view as *const View as usize;
         (view_at, part, size.x.to_bits(), size.y.to_bits(), f.ppp.to_bits(), f.fonts.generation()).hash(&mut h);
@@ -538,13 +557,20 @@ impl Renderer {
                 (key, bits).hash(&mut h);
             }
         }
+        let (of, ui) = (h.finish(), f.base.desk.map(|d| d.ui).unwrap_or_default());
+        if let Some(t) = tile.filter(|t| (t.of, t.ui) == (of, ui)) {
+            return t.key;
+        }
         let mut at = Build { part, pointer, left: NODES };
         let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
-        f.read_up_to(READING);
         self.hash_layout_data(f, &mut at, &all, part_key(part), &mut h);
         let elements = NODES - at.left;
         elements.hash(&mut h);
-        Key { hash: h.finish(), elements }
+        let key = Key { hash: h.finish(), elements };
+        if repeats(part) {
+            *tile = Some(TileKey { of, ui, key });
+        }
+        key
     }
 
     /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn

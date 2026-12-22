@@ -118,6 +118,8 @@ pub(super) struct Tally {
     pub read: usize,
     /// An element was drawn without its states, as `LOOKS` were.
     pub over: bool,
+    /// What a repeated part's tiles are laid out as (`Renderer::arrangement_key`).
+    pub tile: Option<boxes::TileKey>,
 }
 
 impl Tally {
