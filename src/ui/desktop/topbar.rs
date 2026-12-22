@@ -628,6 +628,13 @@ impl DesktopUi {
     fn more_menu(&mut self, ui: &mut Ui, d: &mut DesktopConfig, more: More) -> Response {
         let on = (more.group && d.group_by != GroupBy::None) || (more.show && d.preset != QuickPreset::All);
         let btn = icon_button(ui, Icon::More, on, BAR_H, &more.tip());
+        egui::Popup::menu(&btn).show(|ui| self.more_contents(ui, d, more));
+        btn
+    }
+
+    /// What the More menu holds: `more`'s controls, each with the choices it has on the bar. A
+    /// choice applies at once.
+    fn more_contents(&mut self, ui: &mut Ui, d: &mut DesktopConfig, more: More) {
         let (group_before, preset_before, sort_before, view_before) = (d.group_by, d.preset, d.sort, d.view);
         let mut preset = d.preset;
         let show_text = self.preset_text(d.preset);
@@ -635,79 +642,77 @@ impl DesktopUi {
         let locked_tip = self.sort_lock_tip(d);
         let (mut random, mut search, mut reverse, mut sidebar, mut details) = (false, false, false, false, false);
         let mut view = d.view;
-        egui::Popup::menu(&btn).show(|ui| {
-            if more.views {
-                let name = VIEWS.iter().find(|v| v.0 == view).map_or("", |v| v.2);
-                ui.menu_button(format!("View: {name}"), |ui| {
-                    for (v, _, label) in VIEWS {
-                        ui.selectable_value(&mut view, v, label);
-                    }
-                });
-            }
-            if more.search {
-                search = ui.add(egui::Button::new("Search").shortcut_text("Ctrl+F")).clicked();
-            }
-            if more.sort {
-                let text = if locked {
-                    format!("Sort: {} (locked)", eff_sort.label())
-                } else {
-                    format!("Sort: {}", eff_sort.label())
-                };
-                ui.add_enabled_ui(!locked, |ui| {
-                    ui.menu_button(text, |ui| {
-                        let max_h = ui.ctx().content_rect().height() - 40.0;
-                        egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            for s in SortBy::ALL {
-                                ui.selectable_value(&mut d.sort, s, s.label());
-                            }
-                        });
-                    })
-                    .response
-                    .on_disabled_hover_text(locked_tip);
-                });
-            }
-            if more.reverse {
-                let mut rev = eff_rev;
-                reverse = ui
-                    .add_enabled(!locked, egui::Checkbox::new(&mut rev, "Reverse order"))
-                    .on_disabled_hover_text(locked_tip)
-                    .changed();
-            }
-            if more.group {
-                ui.menu_button(format!("Group: {}", d.group_by.label()), |ui| {
-                    // A short window: the list scrolls rather than run off the screen.
+        if more.views {
+            let name = VIEWS.iter().find(|v| v.0 == view).map_or("", |v| v.2);
+            ui.menu_button(format!("View: {name}"), |ui| {
+                for (v, _, label) in VIEWS {
+                    ui.selectable_value(&mut view, v, label);
+                }
+            });
+        }
+        if more.search {
+            search = ui.add(egui::Button::new("Search").shortcut_text("Ctrl+F")).clicked();
+        }
+        if more.sort {
+            let text = if locked {
+                format!("Sort: {} (locked)", eff_sort.label())
+            } else {
+                format!("Sort: {}", eff_sort.label())
+            };
+            ui.add_enabled_ui(!locked, |ui| {
+                ui.menu_button(text, |ui| {
                     let max_h = ui.ctx().content_rect().height() - 40.0;
                     egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        for g in GroupBy::ALL {
-                            ui.selectable_value(&mut d.group_by, g, g.label());
+                        for s in SortBy::ALL {
+                            ui.selectable_value(&mut d.sort, s, s.label());
                         }
                     });
-                });
-            }
-            if more.show {
-                ui.menu_button(show_text, |ui| {
-                    for p in QuickPreset::ALL {
-                        ui.selectable_value(&mut preset, p, p.label()).on_hover_text(p.tip());
+                })
+                .response
+                .on_disabled_hover_text(locked_tip);
+            });
+        }
+        if more.reverse {
+            let mut rev = eff_rev;
+            reverse = ui
+                .add_enabled(!locked, egui::Checkbox::new(&mut rev, "Reverse order"))
+                .on_disabled_hover_text(locked_tip)
+                .changed();
+        }
+        if more.group {
+            ui.menu_button(format!("Group: {}", d.group_by.label()), |ui| {
+                // A short window: the list scrolls rather than run off the screen.
+                let max_h = ui.ctx().content_rect().height() - 40.0;
+                egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    for g in GroupBy::ALL {
+                        ui.selectable_value(&mut d.group_by, g, g.label());
                     }
                 });
-            }
-            if more.random {
-                random = ui.button("Random game (Ctrl+R)").clicked();
-            }
-            if more.sidebar {
-                let mut on = d.show_sidebar;
-                sidebar = ui.checkbox(&mut on, "Sidebar").changed();
-            }
-            if more.details {
-                let mut on = d.show_details_panel;
-                details = ui.checkbox(&mut on, "Details panel").changed();
-            }
-            if more.card && ui.button("Gamer card").clicked() {
-                self.push(Action::GamerCard);
-            }
-        });
+            });
+        }
+        if more.show {
+            ui.menu_button(show_text, |ui| {
+                for p in QuickPreset::ALL {
+                    ui.selectable_value(&mut preset, p, p.label()).on_hover_text(p.tip());
+                }
+            });
+        }
+        if more.random {
+            random = ui.button("Random game (Ctrl+R)").clicked();
+        }
+        if more.sidebar {
+            let mut on = d.show_sidebar;
+            sidebar = ui.checkbox(&mut on, "Sidebar").changed();
+        }
+        if more.details {
+            let mut on = d.show_details_panel;
+            details = ui.checkbox(&mut on, "Details panel").changed();
+        }
+        if more.card && ui.button("Gamer card").clicked() {
+            self.push(Action::GamerCard);
+        }
         if d.group_by != group_before {
             self.scroll_to_sel = true;
             self.mark_config_dirty();
@@ -739,7 +744,6 @@ impl DesktopUi {
             d.show_details_panel = !d.show_details_panel;
             self.mark_config_dirty();
         }
-        btn
     }
 
     pub(super) fn set_preset(&mut self, d: &mut DesktopConfig, p: QuickPreset) {
