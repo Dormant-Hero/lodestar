@@ -2478,32 +2478,100 @@ fn an_arranged_bar_keeps_its_parts() {
     assert!(!bar.iter().any(|t| t.starts_with("Group:") || t.starts_with("Show:")), "{bar:?}");
 }
 
+/// The top bar's controls as the last frame drew them, by name (the view buttons as one).
+fn bar_rects(ui: &DesktopUi) -> Vec<(&'static str, egui::Rect)> {
+    ui.targets
+        .last
+        .iter()
+        .filter_map(|(t, r)| match t {
+            targets::Target::Feature(n) if r.center().y < 40.0 => Some((*n, *r)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// On a bar too narrow for everything, the middle search narrows, then joins the right part,
 /// then the extras go into More, so that no two controls are drawn over each other, at any
-/// width, and a wider window brings it all back.
+/// width, narrowing or widening, wherever the search, the level and the chips are, on today's
+/// bar too; a bar that stays the same width stays as it is; and a wider window brings it all
+/// back.
 #[test]
 fn an_arranged_bar_gives_way_without_overlapping() {
-    use crate::config::TopBarItem as I;
+    use crate::config::{GroupBy, QuickPreset, TopBarItem as I};
     use targets::Target::Feature as F;
-    let mut st = sort_lib();
-    let left = [I::Name, I::Views, I::CoverSize];
-    let right = [I::Show, I::Random, I::Group, I::Sort, I::Reverse, I::Sidebar, I::Details];
-    arranged(&mut st, &left, &[I::Search], &right);
-    let names = ["views", "search", "show", "random", "group", "sort", "reverse", "explorer_toggle", "more"];
-    for width in (640..=1600).step_by(40) {
-        let (_, ui) = bar_ui(&mut st, width as f32);
-        let mut xs: Vec<(f32, &str)> =
-            names.iter().filter_map(|n| ui.targets.centre(F(n)).map(|p| (p.x, *n))).collect();
-        xs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        assert!(xs.first().is_some_and(|x| x.1 == "views"), "views first at {width} px: {xs:?}");
-        assert!(ui.targets.centre(F("search")).is_some(), "the search stays at {width} px: {xs:?}");
-        for w in xs.windows(2) {
-            assert!(w[1].0 - w[0].0 >= 14.0, "{} and {} meet at {width} px: {xs:?}", w[0].1, w[1].1);
+    let all_right = [I::Show, I::Random, I::Group, I::Sort, I::Reverse, I::Sidebar, I::Details];
+    type Layout<'a> = (&'a str, &'a [I], &'a [I], &'a [I]);
+    let layouts: [Layout; 7] = [
+        ("full", &[I::Name, I::Views, I::CoverSize], &[I::Search], &all_right),
+        ("search left", &[I::Views, I::Search], &[], &[I::Show, I::Group, I::Sort, I::Details]),
+        ("search in the right part", &[I::Views], &[], &[I::Sort, I::Search, I::Details]),
+        ("level right", &[I::Views], &[I::Search], &[I::Card, I::Sort, I::Reverse, I::Details]),
+        ("level in the middle", &[I::Views, I::CoverSize], &[I::Card, I::Search], &[I::Sort, I::Details]),
+        ("chips", &[I::Views], &[I::Search], &[I::Random, I::Reverse, I::Details]),
+        ("today's with chips", &[], &[], &[]),
+    ];
+    for (what, left, middle, right) in layouts {
+        let mut st = card_lib(true);
+        if what.contains("chips") {
+            st.config.desktop.topbar.set(I::Show, false);
+            st.config.desktop.topbar.set(I::Group, false);
+            st.config.desktop.preset = QuickPreset::Installed;
+            st.config.desktop.group_by = GroupBy::Source;
         }
+        if what != "today's with chips" {
+            arranged(&mut st, left, middle, right);
+        }
+        let narrowing = (640..=1600).rev().step_by(40);
+        for width in narrowing.chain((640..=1600).step_by(40)) {
+            let w = width as f32;
+            let (_, ui) = bar_ui(&mut st, w);
+            let rects = bar_rects(&ui);
+            for (n, (a, ra)) in rects.iter().enumerate() {
+                assert!(ra.left() >= -0.5 && ra.right() <= w + 0.5, "{what}: {a} off the bar at {width} px: {rects:?}");
+                for (b, rb) in &rects[n + 1..] {
+                    assert!(
+                        !ra.shrink(0.5).intersects(rb.shrink(0.5)),
+                        "{what}: {a} and {b} drawn over each other at {width} px: {rects:?}"
+                    );
+                }
+            }
+            if !what.starts_with("today") {
+                assert!(ui.targets.centre(F("search")).is_some(), "{what}: the search stays at {width} px");
+            }
+            // Drawn again at the same width: nothing moves.
+            let (_, again) = bar_ui(&mut st, w);
+            assert_eq!(bar_rects(&again), rects, "{what}: the bar changed by itself at {width} px");
+        }
+    }
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Name, I::Views, I::CoverSize], &[I::Search], &all_right);
+    for width in [640.0, 1000.0, 1900.0] {
+        bar_ui(&mut st, width);
     }
     let (_, ui) = bar_ui(&mut st, 1900.0);
     assert!((ui.targets.centre(F("search")).unwrap().x - 950.0).abs() < 1.0, "back in the middle");
     assert!(ui.targets.centre(F("group")).is_some(), "back on the bar");
+}
+
+/// A search outside the middle takes what the rest of the bar leaves it, up to its widest, and
+/// on a short bar is a button.
+#[test]
+fn a_search_beside_other_controls_takes_the_room_they_leave() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Views, I::Search], &[], &[I::Sort, I::Details]);
+    let (_, ui) = bar_ui(&mut st, 1480.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    assert!((search.width() - 292.0).abs() < 1.0, "its widest, 280 px and its frame: {search:?}");
+    let (_, ui) = bar_ui(&mut st, 640.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    let more = ui.targets.last.iter().find(|(t, _)| *t == F("more")).unwrap().1;
+    assert!(search.width() > 100.0 && search.width() < 280.0, "narrower: {search:?}");
+    assert!(search.right() + 6.0 <= more.left() + 0.5, "clear of the right part: {search:?} {more:?}");
+    let (_, ui) = bar_ui(&mut st, 420.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    assert!(search.width() < 100.0, "a button on a short bar: {search:?}");
 }
 
 /// A filter or grouping that is on while its control is off the bar shows as a chip by the

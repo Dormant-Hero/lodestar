@@ -19,6 +19,9 @@ fn search_width(room: f32) -> Option<f32> {
     (room >= 90.0).then(|| room.min(280.0))
 }
 
+/// The least room `search_box` draws a box in, rather than a button.
+const SEARCH_ROOM_MIN: f32 = 102.0;
+
 /// From this width on, the search box says what it searches and its key.
 const SEARCH_FULL_HINT: f32 = 200.0;
 
@@ -97,7 +100,7 @@ impl DesktopUi {
         let card_chip = crate::ui::gamer_card::in_top_bar(st) && tb.shows(TopBarItem::Card);
         let mut card_off = card_chip;
         let room = ui.available_width() - CHIP_GAP - self.room_after_views(ui, &st.config.desktop, fit);
-        if card_chip && let Some(chip) = self.card_chip(ui, st, room) {
+        if card_chip && let Some(chip) = self.card_chip(ui, st, room, false) {
             self.targets.record(Target::Feature("gamer_card"), chip.rect);
             card_off = false;
         }
@@ -133,6 +136,8 @@ impl DesktopUi {
                 .then(|| group_combo_width(fit));
             let preset_w = if tb.shows(TopBarItem::Show) { self.preset_combo_width(d, fit) } else { None };
             let mut more = More::taken_off(tb, view);
+            // Taken off the bar: back while a search is on or being typed (Ctrl+F).
+            let search = tb.shows(TopBarItem::Search) || self.search_in_use(ui);
             let dice = tb.shows(TopBarItem::Random);
             let buttons = usize::from(dice) + usize::from(more.any() && tb.more);
             let fits = extras_fit(ui.available_width(), group_w, preset_w, buttons);
@@ -158,24 +163,32 @@ impl DesktopUi {
             }
             // No room for the level: with what else is in the menu (☰ always has the card).
             more.card = card_off && more.any();
+            // The chips by the search, while they leave it room for its box (More counted
+            // as shown); else the More button, lit, says a filter is on.
+            let chips = chip_list(&st.config.desktop, tb);
+            let chips_w = chips_width(ui, &chips);
+            let search_need = if search { SEARCH_ROOM_MIN } else { 0.0 };
+            let chips_fit = chips_w == 0.0 || ui.available_width() - (BAR_H + 10.0) - chips_w >= search_need;
             // Switched off, it still comes back on a bar too short for what it holds.
-            if more.any() && (tb.more || !fits) {
-                let more = self.more_menu(ui, d, more);
+            if more.any() && (tb.more || !fits || !chips_fit) {
+                let more = self.more_menu(ui, &mut st.config.desktop, more);
                 self.targets.record(Target::Feature("more"), more.rect);
             }
             ui.add_space(4.0);
-            // Right to left: drawn before the search, they show after it.
-            self.search_chips(ui, st, tb, true);
+            if chips_fit {
+                // Right to left: drawn before the search, they show after it.
+                self.search_chips(ui, st, &chips);
+            }
             // Taken off the bar: back while a search is on or being typed (Ctrl+F).
-            if tb.shows(TopBarItem::Search) || self.search_in_use(ui) {
-                let search = self.search_box(ui);
+            if search {
+                let search = self.search_box(ui, ui.available_width());
                 self.targets.record(Target::Feature("search"), search.rect);
             }
         });
     }
 
-    /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar), then
-    /// the controls taken off the bar, each with its choices.
+    /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar), then,
+    /// with the More button switched off, the controls taken off the bar, each with its choices.
     fn top_bar_menu(&mut self, ui: &mut Ui, st: &mut AppState, bg: &Response) {
         let right = ui.input(|i| i.pointer.secondary_clicked()) && ui.rect_contains_pointer(bg.rect);
         let open = right.then_some(egui::SetOpenCommand::Bool(true));
@@ -383,9 +396,10 @@ impl DesktopUi {
     }
 
     /// The gamer card's level (Settings → Achievements): opens the card, or closes it again. It
-    /// only shows what is worked out already; None when `room` (what is left for it on the bar)
-    /// is too little.
-    fn card_chip(&mut self, ui: &mut Ui, st: &mut AppState, room: f32) -> Option<Response> {
+    /// only shows what is worked out already: "Level 12" when `room` (what is left for it on the
+    /// bar) has room for it, else the number only, else nothing (None). `short_only`: the number
+    /// only, whatever the room.
+    fn card_chip(&mut self, ui: &mut Ui, st: &mut AppState, room: f32, short_only: bool) -> Option<Response> {
         use crate::ui::gamer_card::{self as gc, paint};
         const MARK: f32 = 18.0;
         let level = gc::card(st).map(|c| c.level);
@@ -396,7 +410,8 @@ impl DesktopUi {
         let short = level.map(|l| text(l.level.to_string()));
         let width = |text_w: f32| 8.0 + MARK + 6.0 + text_w + 10.0;
         let short_w = short.as_ref().map_or(8.0 + MARK + 8.0, |g| width(g.size().x));
-        let (w, label) = match ChipForm::for_room(room, width(full.size().x), short_w)? {
+        let full_w = if short_only { f32::INFINITY } else { width(full.size().x) };
+        let (w, label) = match ChipForm::for_room(room, full_w, short_w)? {
             ChipForm::Full => (width(full.size().x), Some(full)),
             ChipForm::Short => (short_w, short),
         };
@@ -799,9 +814,10 @@ impl DesktopUi {
         self.mark_config_dirty();
     }
 
-    /// The search box, or on a short bar a search button that opens it below.
-    fn search_box(&mut self, ui: &mut Ui) -> Response {
-        if let Some(width) = search_width(ui.available_width() - 12.0) {
+    /// The search box in `room`, or with too little of it a search button that opens the box
+    /// below.
+    fn search_box(&mut self, ui: &mut Ui, room: f32) -> Response {
+        if let Some(width) = search_width(room - 12.0) {
             return self.search_field(ui, width).response;
         }
         let q = self.filter.search.trim();
@@ -1038,27 +1054,53 @@ fn seg_button(ui: &mut Ui, icon: Icon, label: &str, show_label: bool, selected: 
     resp.on_hover_text(format!("{label} view"))
 }
 
-/// A filter chip by the search: its label (a click opens its choices) and ✕ (switches the filter
-/// off), in one accent-tinted pill. `rtl`: added into a right-to-left part. Returns the label's
-/// response and whether ✕ was clicked.
-pub(super) fn filter_chip(ui: &mut Ui, label: &str, rtl: bool, pal: &super::Pal) -> (Response, bool) {
-    let font = egui::FontId::proportional(12.5);
-    let g = ui.painter().layout_no_wrap(label.to_owned(), font, pal.text);
-    let h = BAR_H - 4.0;
-    let (body_w, x_w) = (g.size().x + 20.0, 22.0);
-    let spacing = ui.spacing().item_spacing.x;
-    ui.spacing_mut().item_spacing.x = 0.0;
-    // The ✕ part is on the right: first in a right-to-left part.
-    let ((body_rect, body), (x_rect, x)) = if rtl {
-        let x = ui.allocate_exact_size(vec2(x_w, h), Sense::click());
-        (ui.allocate_exact_size(vec2(body_w, h), Sense::click()), x)
-    } else {
-        let body = ui.allocate_exact_size(vec2(body_w, h), Sense::click());
-        (body, ui.allocate_exact_size(vec2(x_w, h), Sense::click()))
-    };
-    ui.spacing_mut().item_spacing.x = spacing;
-    ui.add_space(spacing);
-    let pill = body_rect.union(x_rect);
+/// A chip by the search: a filter or grouping that is on while its control is off the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FilterChip {
+    Show,
+    Group,
+}
+
+/// The chips the search has by it now, with their labels ("Installed", "Grouped by Source").
+/// None while nothing is on; sort never has one, every list has a sort.
+fn chip_list(d: &DesktopConfig, tb: &TopBarChoice) -> Vec<(FilterChip, String)> {
+    let mut chips = vec![];
+    if !tb.shows(TopBarItem::Show) && d.preset != QuickPreset::All {
+        chips.push((FilterChip::Show, d.preset.label().to_string()));
+    }
+    if !tb.shows(TopBarItem::Group) && d.group_by != GroupBy::None {
+        chips.push((FilterChip::Group, format!("Grouped by {}", d.group_by.label())));
+    }
+    chips
+}
+
+const CHIP_FONT: f32 = 12.5;
+/// The ✕ part of a chip, and the gap between two chips.
+const CHIP_X_W: f32 = 22.0;
+const CHIPS_GAP: f32 = 6.0;
+
+/// A chip's width for `label`.
+fn chip_width(ui: &Ui, label: &str) -> f32 {
+    let g = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(CHIP_FONT), Color32::WHITE);
+    g.size().x + 20.0 + CHIP_X_W
+}
+
+/// What `chips` take of the bar, the spacing after them too; 0 for none.
+fn chips_width(ui: &Ui, chips: &[(FilterChip, String)]) -> f32 {
+    chips.iter().map(|(_, l)| chip_width(ui, l) + CHIPS_GAP).sum()
+}
+
+/// One chip in `pill`: an accent pill with `label` and a ✕ at its right end. The body is a button
+/// (it opens the control's choices), read out as `spoken`; the ✕ switches it off. Returns the
+/// body and whether the ✕ was clicked. The body comes first for Tab, whatever the layout.
+fn filter_chip(ui: &mut Ui, pill: egui::Rect, label: &str, spoken: &str, pal: &super::Pal) -> (Response, bool) {
+    let g = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(CHIP_FONT), pal.text);
+    let h = pill.height();
+    let x_rect = egui::Rect::from_min_max(egui::pos2(pill.right() - CHIP_X_W, pill.top()), pill.max);
+    let body_rect = egui::Rect::from_min_max(pill.min, egui::pos2(x_rect.left(), pill.bottom()));
+    let id = egui::Id::unique(("ls_filter_chip", label));
+    let body = ui.interact(body_rect, id, Sense::click());
+    let x = ui.interact(x_rect, id.with("x"), Sense::click());
     if ui.is_rect_visible(pill) {
         let p = ui.painter();
         let fill = if body.hovered() || x.hovered() { 70 } else { 46 };
@@ -1081,9 +1123,9 @@ pub(super) fn filter_chip(ui: &mut Ui, label: &str, rtl: bool, pal: &super::Pal)
         ui.painter().rect_stroke(r.expand(1.0), h / 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
     }
     let x = x.on_hover_text("Switch it off");
-    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Switch off {label}")));
+    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Switch off {spoken}")));
     let body = body.on_hover_cursor(egui::CursorIcon::PointingHand);
-    body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, spoken));
     (body, x.clicked())
 }
 

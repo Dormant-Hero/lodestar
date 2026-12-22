@@ -1,14 +1,19 @@
 //! A top bar the user arranged (Customise top bar): the left part after ☰, the right part from
 //! the right edge, and the middle part centred in the window. When the bar runs out of room it
-//! gives way one step at a time, in this order: the name goes, then the view buttons' words and
-//! the Sort:/Group: prefixes, then the cover-size slider; then the middle search narrows from
-//! 280 to 160 px, then the middle joins the start of the right part; last, Group by, Show: and
-//! Random game go into More (back even when switched off) and the search becomes a button, as
-//! on today's bar.
+//! gives way one step at a time, in this order: the name goes; then the view buttons' words and
+//! the Sort:/Group: prefixes go and the level shows its number only (one step: they go at the
+//! same width on today's bar); then the cover-size slider goes; then the middle search narrows
+//! from 280 to 160 px, then the middle joins the start of the right part; last, Group by, Show:,
+//! Random game and the level go into More (back even when switched off), the chips by the
+//! search go (the lit More button says a filter is on) and the search becomes a button, as on
+//! today's bar. A step that changes nothing at the bar's width is passed over in the same frame.
+//!
+//! A search outside the middle takes the room the rest of the bar leaves it, measured the frame
+//! before, up to 280 px.
 
-use super::{BarFit, CHIP_GAP, More};
+use super::{BarFit, FilterChip, More, SEARCH_ROOM_MIN};
 use crate::app::AppState;
-use crate::config::{DesktopView, GroupBy, Lanes, QuickPreset, TopBarChoice, TopBarItem};
+use crate::config::{DesktopView, GroupBy, Lane, Lanes, QuickPreset, TopBarChoice, TopBarItem};
 use crate::ui::desktop::DesktopUi;
 use crate::ui::desktop::targets::Target;
 use egui::{Align, Layout, Ui};
@@ -18,6 +23,8 @@ const MIDDLE_SEARCH_MAX: f32 = 280.0;
 const MIDDLE_SEARCH_MIN: f32 = 160.0;
 /// Air between the middle part and the parts beside it.
 const MIDDLE_AIR: f32 = 12.0;
+/// The least air between the left and the right part.
+const PART_AIR: f32 = 6.0;
 /// How much more room the bar must have before a step comes back, so a bar at the edge
 /// doesn't flip every frame.
 const COME_BACK: f32 = 40.0;
@@ -36,8 +43,9 @@ pub(super) struct GiveWay {
     steps: usize,
     /// For each step taken, the bar width from which it comes back.
     back: [f32; STEPS],
-    /// What the parts after the left one took last frame (the level's room).
-    others_w: f32,
+    /// The room a search outside the middle had last frame: what the rest of the bar left it.
+    /// None before the first frame (it takes its widest, and the next frame its room).
+    search_room: Option<f32>,
     /// How much narrower the middle was drawn than asked for last frame (its search's frame),
     /// so it is centred exactly.
     slack: f32,
@@ -54,11 +62,18 @@ impl GiveWay {
         self
     }
 
-    /// One more step, `short` px of room being missing in a bar `bar_w` wide.
-    fn give_way(&mut self, bar_w: f32, short: f32) {
-        if self.steps < STEPS {
-            self.back[self.steps] = bar_w + short + COME_BACK;
+    /// Give way, `missing` px of room being short in a bar `bar_w` wide: one step, and the
+    /// squeezing steps after it that change nothing at this width (`middle_search`: the
+    /// narrower middle search is a change).
+    fn give_way(&mut self, bar_w: f32, missing: f32, middle_search: bool) {
+        while self.steps < STEPS {
+            let before = (self.fit(bar_w), self.search_floor());
+            self.back[self.steps] = bar_w + missing + COME_BACK;
             self.steps += 1;
+            let changed = self.fit(bar_w) != before.0 || (middle_search && self.search_floor() != before.1);
+            if changed || self.steps > SQUEEZE.len() {
+                return;
+            }
         }
     }
 
@@ -107,6 +122,13 @@ fn give_way_id() -> egui::Id {
     egui::Id::unique("ls_topbar_give_way")
 }
 
+/// What one frame of an arranged bar drew, for the next.
+#[derive(Default)]
+struct Drawn {
+    /// A search outside the middle: its part and the width it took, its spacing too.
+    search: Option<(Lane, f32)>,
+}
+
 impl DesktopUi {
     /// Everything after ☰ on a bar the user arranged.
     pub(super) fn bar_arranged(&mut self, ui: &mut Ui, st: &mut AppState, tb: &TopBarChoice) {
@@ -121,12 +143,21 @@ impl DesktopUi {
         let mut more = More::taken_off(tb, st.config.desktop.view);
         if short {
             more.too_short();
+            // The level too, while it is on the bar.
+            more.card = crate::ui::gamer_card::in_top_bar(st) && lanes.find(TopBarItem::Card).is_some();
         }
+        // On a short bar the chips go: the lit More button says a filter is on.
+        let chips = if short { vec![] } else { super::chip_list(&st.config.desktop, tb) };
+        let search_room = if short { 0.0 } else { gw.search_room.unwrap_or(f32::INFINITY) };
+        let mut drawn = Drawn::default();
 
-        // ---- left, after ☰
+        // ---- left, after ☰; chips after a search here
         let start = ui.cursor().left();
         for &item in &lanes.left {
-            self.bar_item(ui, st, item, fit, short, gw.others_w, &mut more);
+            self.bar_item(ui, st, item, fit, short, search_room, Lane::Left, &mut drawn);
+            if item == TopBarItem::Search {
+                self.search_chips(ui, st, &chips);
+            }
         }
         let left_end = ui.min_rect().right().max(start);
 
@@ -136,6 +167,7 @@ impl DesktopUi {
         let middle: Vec<TopBarItem> = if middle_out { vec![] } else { lanes.middle.clone() };
         // The chips go by the search, wherever it is; with no search on the bar, by More.
         let search_in_middle = middle.contains(&TopBarItem::Search);
+        let search_elsewhere = search_in_middle || lanes.left.contains(&TopBarItem::Search);
         let right_start = ui
             .with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -147,13 +179,13 @@ impl DesktopUi {
                     }
                     if item == TopBarItem::Search {
                         // Right to left: drawn before the search, they show after it.
-                        self.search_chips(ui, st, tb, true);
+                        self.search_chips(ui, st, &chips);
                     }
-                    self.bar_item(ui, st, item, fit, short, gw.others_w, &mut more);
+                    self.bar_item(ui, st, item, fit, short, search_room, Lane::Right, &mut drawn);
                 }
                 if !lead_search {
-                    if !right.contains(&TopBarItem::Search) && !search_in_middle {
-                        self.search_chips(ui, st, tb, true);
+                    if !right.contains(&TopBarItem::Search) && !search_elsewhere {
+                        self.search_chips(ui, st, &chips);
                     }
                     self.bar_more_button(ui, st, tb, more, short);
                 }
@@ -161,12 +193,28 @@ impl DesktopUi {
             })
             .inner;
 
+        // A search outside the middle counts as the least it needs (on a short bar, the button
+        // it is), so the steps go by what the rest of the bar takes, never by its own width.
+        let (mut left_need, mut right_need) = (left_end, right_start);
+        let mut left_bare = left_end;
+        let mut right_bare = right_start;
+        if let Some((lane, used)) = drawn.search {
+            let need = if short { used } else { SEARCH_ROOM_MIN };
+            if lane == Lane::Left {
+                left_bare -= used;
+                left_need = left_bare + need;
+            } else {
+                right_bare += used;
+                right_need = right_bare - need;
+            }
+        }
+
         // ---- middle, centred in the window
         // Room on the tighter side of the centre (the chips take theirs on the right), and what
         // the middle wants of it.
-        let half_room = (centre - left_end).min(right_start - centre - gw.chips_w) - MIDDLE_AIR;
-        let mut missing = left_end + 6.0 - right_start;
-        let mut middle_need = 0.0;
+        let half_room = (centre - left_need).min(right_need - centre - gw.chips_w) - MIDDLE_AIR;
+        let mut missing = left_need + PART_AIR - right_need;
+        let mut middle_rect = None;
         if !middle.is_empty() {
             let floor = if search_in_middle { gw.search_floor() } else { 0.0 };
             missing = missing.max(2.0 * ((gw.middle_w + floor) / 2.0 - half_room));
@@ -191,28 +239,45 @@ impl DesktopUi {
                     let r = self.search_field(&mut child, search_w - 16.0).response;
                     self.targets.record(Target::Feature("search"), r.rect);
                     drawn_search = r.rect.width() + 6.0;
-                    let at = child.cursor().left();
-                    self.search_chips(&mut child, st, tb, false);
-                    chips_w = child.cursor().left() - at;
+                    // From the search's own edge: the spacing after it goes with the chips.
+                    let at = r.rect.right();
+                    self.search_chips(&mut child, st, &chips);
+                    chips_w = (child.cursor().left() - at - 6.0).max(0.0);
                 } else {
-                    self.bar_item(&mut child, st, item, fit, short, gw.others_w, &mut more);
+                    self.bar_item(&mut child, st, item, fit, short, search_room, Lane::Middle, &mut drawn);
                 }
             }
-            let drawn = child.min_rect().width() - chips_w;
-            gw.middle_w = (drawn + 6.0 - drawn_search).max(0.0);
-            gw.slack = (total - drawn).max(0.0);
+            let shown = child.min_rect();
+            let drawn_w = shown.width() - chips_w;
+            gw.middle_w = (drawn_w + 6.0 - drawn_search).max(0.0);
+            gw.slack = (total - drawn_w).max(0.0);
             gw.chips_w = chips_w;
-            middle_need = gw.middle_w + if search_in_middle { MIDDLE_SEARCH_MIN } else { 0.0 };
+            middle_rect = Some(shown);
         }
 
-        // ---- not enough room: one more step (the next frame draws it)
+        // ---- a search outside the middle: the room the rest leaves it next frame
+        // (Less the spacing after it: the box fills the room it is given.)
+        let spacing = ui.spacing().item_spacing.x;
+        gw.search_room = drawn.search.map(|(lane, _)| {
+            let room = match (lane, middle_rect) {
+                (Lane::Left, Some(m)) => m.left() - MIDDLE_AIR - left_bare,
+                (_, Some(m)) => right_bare - (m.right() + MIDDLE_AIR),
+                (_, None) => right_bare - left_bare - PART_AIR,
+            };
+            room - spacing
+        });
+
+        // ---- not enough room: give way (the pass is drawn again)
         if missing > 0.0 {
-            gw.give_way(bar_w, missing);
+            gw.give_way(bar_w, missing, search_in_middle);
         }
-        gw.others_w = (bar.right() - right_start) + middle_need;
         if gw != before {
             ui.data_mut(|d| d.insert_temp(give_way_id(), gw));
-            if gw.steps != before.steps || gw.slack != before.slack || gw.chips_w != before.chips_w {
+            let room_moved = match (gw.search_room, before.search_room) {
+                (Some(a), Some(b)) => (a - b).abs() > 0.5,
+                (a, b) => a.is_some() != b.is_some(),
+            };
+            if gw.steps != before.steps || gw.slack != before.slack || gw.chips_w != before.chips_w || room_moved {
                 ui.ctx().request_discard("top bar gave way");
                 ui.ctx().request_repaint();
             }
@@ -227,8 +292,9 @@ impl DesktopUi {
         }
     }
 
-    /// One item of an arranged bar, as today's bar draws it. `short`: Group by, Show: and
-    /// Random game are in More. `others_w`: what the rest of the bar takes (the level's room).
+    /// One item of an arranged bar, as today's bar draws it, in `lane`. `short`: Group by,
+    /// Show:, Random game and the level are in More. `search_room`: the room a search outside
+    /// the middle has.
     #[allow(clippy::too_many_arguments)]
     fn bar_item(
         &mut self,
@@ -237,17 +303,18 @@ impl DesktopUi {
         item: TopBarItem,
         fit: BarFit,
         short: bool,
-        others_w: f32,
-        more: &mut More,
+        search_room: f32,
+        lane: Lane,
+        drawn: &mut Drawn,
     ) {
         let view = st.config.desktop.view;
         if item == TopBarItem::Card {
-            if crate::ui::gamer_card::in_top_bar(st) {
-                let room = ui.available_width() - CHIP_GAP - others_w;
-                match self.card_chip(ui, st, room) {
-                    Some(r) => self.targets.record(Target::Feature("gamer_card"), r.rect),
-                    None => more.card = true,
-                }
+            // Its form goes by the steps, never by its room, so it can't flip at an edge.
+            if crate::ui::gamer_card::in_top_bar(st)
+                && !short
+                && let Some(r) = self.card_chip(ui, st, f32::INFINITY, !fit.view_labels)
+            {
+                self.targets.record(Target::Feature("gamer_card"), r.rect);
             }
             return;
         }
@@ -269,7 +336,11 @@ impl DesktopUi {
                 ui.add_space(4.0);
                 ("zoom", self.cover_size(ui, d).rect)
             }
-            TopBarItem::Search => ("search", self.search_box(ui).rect),
+            TopBarItem::Search => {
+                let r = self.search_box(ui, search_room.min(ui.available_width()));
+                drawn.search = Some((lane, r.rect.width() + ui.spacing().item_spacing.x));
+                ("search", r.rect)
+            }
             TopBarItem::Show if !short => match self.quick_presets(ui, d, fit) {
                 Some(r) => ("show", r.rect),
                 None => return,
@@ -289,29 +360,25 @@ impl DesktopUi {
         self.targets.record(Target::Feature(name), rect);
     }
 
-    /// A filter or grouping that is on while its control is off the bar: a chip by the search
-    /// ("Installed ✕", "Grouped by Source ✕"). The chip opens the control's choices; ✕ switches
-    /// it off. `rtl`: drawn into a right-to-left part (the last chip first). Nothing while
-    /// nothing is on: sort never has one, every list has a sort.
-    pub(super) fn search_chips(&mut self, ui: &mut Ui, st: &mut AppState, tb: &TopBarChoice, rtl: bool) {
-        let d = &st.config.desktop;
-        let mut chips = vec![];
-        if !tb.shows(TopBarItem::Show) && d.preset != QuickPreset::All {
-            chips.push(FilterChip::Show);
+    /// The chips by the search ("Installed ✕", "Grouped by Source ✕"), in their order whatever
+    /// the part's direction. A chip opens its control's choices; ✕ switches it off.
+    pub(super) fn search_chips(&mut self, ui: &mut Ui, st: &mut AppState, chips: &[(FilterChip, String)]) {
+        if chips.is_empty() {
+            return;
         }
-        if !tb.shows(TopBarItem::Group) && d.group_by != GroupBy::None {
-            chips.push(FilterChip::Group);
-        }
-        if rtl {
-            chips.reverse();
-        }
-        for c in chips {
+        let widths: Vec<f32> = chips.iter().map(|(_, l)| super::chip_width(ui, l)).collect();
+        let total = widths.iter().sum::<f32>() + super::CHIPS_GAP * (chips.len() - 1) as f32;
+        let (all, _) = ui.allocate_exact_size(egui::vec2(total, super::BAR_H - 4.0), egui::Sense::hover());
+        let mut x = all.left();
+        for ((c, label), w) in chips.iter().zip(widths) {
+            let pill = egui::Rect::from_min_size(egui::pos2(x, all.top()), egui::vec2(w, all.height()));
+            x += w + super::CHIPS_GAP;
             let d = &mut st.config.desktop;
-            let label = match c {
-                FilterChip::Show => d.preset.label().to_string(),
-                FilterChip::Group => format!("Grouped by {}", d.group_by.label()),
+            let spoken = match c {
+                FilterChip::Show => format!("Show: {label}"),
+                FilterChip::Group => format!("Group by: {}", d.group_by.label()),
             };
-            let (body, clear) = super::filter_chip(ui, &label, rtl, &self.pal);
+            let (body, clear) = super::filter_chip(ui, pill, label, &spoken, &self.pal);
             let mut preset = d.preset;
             let group_before = d.group_by;
             egui::Popup::menu(&body).show(|ui| match c {
@@ -351,12 +418,6 @@ impl DesktopUi {
     }
 }
 
-#[derive(Clone, Copy)]
-enum FilterChip {
-    Show,
-    Group,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,17 +450,17 @@ mod tests {
     fn the_steps_come_back_as_the_bar_widens() {
         let mut gw = GiveWay::default();
         assert!(gw.fit(1480.0).wordmark);
-        gw.give_way(1480.0, 30.0);
+        gw.give_way(1480.0, 30.0, true);
         assert!(!gw.fit(1480.0).wordmark && gw.fit(1480.0).view_labels);
         assert_eq!(gw.search_floor(), MIDDLE_SEARCH_MAX);
         for _ in 0..2 {
-            gw.give_way(1480.0, 10.0);
+            gw.give_way(1480.0, 10.0, true);
         }
         assert!(!gw.fit(1480.0).slider && !gw.middle_out());
         assert_eq!(gw.search_floor(), MIDDLE_SEARCH_MIN);
-        gw.give_way(1480.0, 10.0);
+        gw.give_way(1480.0, 10.0, true);
         assert!(gw.middle_out() && !gw.short());
-        gw.give_way(1000.0, 10.0);
+        gw.give_way(1000.0, 10.0, true);
         assert!(gw.short());
         // Back from 1550 px (the first step), 1530 px (the next three) and 1050 px (the last).
         assert_eq!(gw.widened(1049.0).steps, 5);
