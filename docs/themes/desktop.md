@@ -40,7 +40,8 @@ things out:
   scaled to fit). It has `gap`, `background`, `corner_radius`, `border_color`, `border_width`, `padding`,
   `shadow` and `clip`. `repeat` lays the children out once for each item of a list such as `{game.genres}`.
 - **`scroll`** is a box whose content scrolls with the mouse wheel.
-- **`slot`** is where Lodestar draws one of its own controls: `slot = "play"`, `"search"`, `"menu"` …
+- **`slot`** is where Lodestar draws one of its own controls: `slot = "play"`, `"search"`, `"menu"` … ("Slots",
+  below, lists them all).
 
 How boxes size and place what is in them is in [boxes.md](boxes.md).
 
@@ -68,6 +69,36 @@ A box whose children are all simple elements keeps them in its own table, one pe
 box writes that child as a block of its own, so the file's headers go only as deep as its boxes.
 
 Boxes, scrolls and slots are not used on controller screens yet; there they load as parts Lodestar can't use.
+
+## Slots
+
+These are all the controls a `slot` can hold, with the parts each is meant for. The backdrop and the group headers
+have none. (The desktop window doesn't draw part views yet; see [boxes.md](boxes.md).)
+
+Any slot takes the size the theme gives it, and a side set to `"auto"` is as long as Lodestar's control comes out
+([boxes.md](boxes.md), "Slots"). The last column says which suits the control.
+
+| Slot | For | What Lodestar draws there | Size |
+|---|---|---|---|
+| `play` | `page`, `panel` | the button that plays, installs, downloads or stops the game, whichever its state calls for, with a drop-down when there are other ways to start it | its own: both sides `"auto"` |
+| `more` | `page`, `panel` | the shown game's menu (•••); not the More button of the top bar, which belongs to `main_items` | the theme's |
+| `edit` | `page`, `panel` | the pencil that opens the Edit dialog | the theme's |
+| `notices` | `page`, `panel` | what there is to say about the game just now, such as what its launch waits for, how far its download is, or that it is missing or has no emulator; often nothing | the theme's width, its own height: `"auto"` |
+| `description` | `page`, `panel` | the game's description, with the credit when it comes from Wikipedia | the theme's width, its own height: `"auto"` |
+| `achievements` | `page`, `panel` | the game's achievements | the theme's width, its own height: `"auto"` |
+| `features` | `page`, `panel` | small chips, such as controller support and the Steam Deck and ProtonDB ratings | the theme's width, its own height: `"auto"` |
+| `favorite` | `page`, `panel` | the button that adds the game to the favourites or takes it out | the theme's |
+| `completion` | `page`, `panel` | the game's completion status, to pick another | the theme's height, its own width: `"auto"` |
+| `extras` | `page`, `panel` | what Lodestar's own game page shows and the theme has no place for | the theme's width, its own height: `"auto"` |
+| `search` | `topbar` | the search field and, while a filter or grouping is on whose own control doesn't show, its chips, all inside the size the theme gives the slot | the theme's |
+| `menu` | `topbar`, `strip` | the button of Lodestar's menu (☰) | the theme's |
+| `main_items` | `topbar` | the rest of Lodestar's top bar: the views, Group, Sort, Show, a random game, the sidebar, the details panel, and its More button with what has no room | the theme's height, its own width: `"auto"` |
+| `filters_toggle` | `topbar` | the button that opens and closes the filter panel | the theme's |
+| `progress` | `topbar` | what is going on: a running game, a library scan, metadata or artwork being downloaded | the theme's |
+| `zoom` | `topbar` | the slider for the size of the covers | the theme's |
+| `strip_items` | `strip` | Library, Statistics, Add-ons and Settings | the theme's |
+| `cover` | `tile` | the game's cover, or Lodestar's stand-in for a game without one | the theme's |
+| `badges` | `tile`, `row` | Lodestar's marks for the game, such as running, not installed or a favourite | the theme's |
 
 ## Actions
 

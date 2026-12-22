@@ -174,6 +174,29 @@ fn every_part_lays_out_at_three_sizes_with_each_of_its_slots_once() {
 }
 
 #[test]
+fn the_guide_lists_every_slot_with_the_parts_it_is_for() {
+    let guide = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/themes/desktop.md");
+    let guide = std::fs::read_to_string(guide).unwrap();
+    let table = guide.split("\n## Slots\n").nth(1).unwrap().split("\n## ").next().unwrap();
+    let rows: Vec<Vec<&str>> =
+        table.lines().filter(|l| l.starts_with("| `")).map(|l| l.trim_matches('|').split(" | ").collect()).collect();
+    assert!(rows.iter().all(|r| r.len() == 4), "{rows:?}");
+    let names: Vec<&str> = rows.iter().map(|r| r[0].trim().trim_matches('`')).collect();
+    assert_eq!(names, crate::theme::SLOTS);
+    let file = ThemeFile::parse(&source()).unwrap();
+    for part in DeskPart::ALL {
+        for el in &file.desktop.views.get(part).unwrap().elements {
+            el.for_each_nested(&mut |el| {
+                if let Element::Slot { slot, .. } = el {
+                    let parts = rows[names.iter().position(|n| n == slot).unwrap()][1];
+                    assert!(parts.contains(&format!("`{}`", part.key())), "{slot} is for {parts}, not {part:?}");
+                }
+            });
+        }
+    }
+}
+
+#[test]
 fn no_two_elements_of_a_part_have_the_same_id() {
     let file = ThemeFile::parse(&source()).unwrap();
     for part in DeskPart::ALL {
