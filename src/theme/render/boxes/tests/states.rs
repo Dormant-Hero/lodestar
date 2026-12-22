@@ -4,6 +4,7 @@
 use super::*;
 use crate::theme::VarValue;
 use crate::theme::render::prepare::MERGES;
+use crate::theme::render::states::AHEAD;
 
 const SIZE: Vec2 = vec2(400.0, 300.0);
 
@@ -497,4 +498,28 @@ fn states_that_push_each_others_elements_out_come_to_rest() {
     assert_eq!(filled(&h.draw(SIZE))[0].0.width(), 400.0);
     resting(&mut h, pos2(60.0, 10.0), 5);
     assert_eq!(filled(&h.draw(SIZE))[0].0.width(), 100.0);
+}
+
+#[test]
+fn a_part_with_many_looks_makes_the_last_ones_as_the_pointer_comes_to_them() {
+    // 300 rects with 15 mixes of pointer states each: 4,500.
+    let states: Vec<String> = ["hovered", "pressed", "hovered", "pressed"]
+        .iter()
+        .enumerate()
+        .map(|(i, on)| format!("{{ when = \"{{self.{on}}}\", set = {{ color = \"#0{}0000\" }} }}", i + 2))
+        .collect();
+    let rects = child("k", &format!("height = 1\ncolor = \"#010000\"\nstates = [{}]", states.join(", "))).repeat(300);
+    let mut h = Harness::new(&format!("{PAGE}type = \"box\"\nlayout = \"stack\"\n{rects}"));
+    h.settle_fonts();
+    let before = merges();
+    h.draw(SIZE);
+    let ahead = merges() - before;
+    assert!(ahead > AHEAD - 15 && ahead <= AHEAD, "{ahead}");
+    for (y, more) in [(0.5, 0), (299.5, 1)] {
+        let before = merges();
+        hover(&mut h, pos2(50.0, y));
+        let out = hover(&mut h, pos2(51.0, y));
+        assert_eq!(filled(&out)[y as usize].1, Color32::from_rgb(4, 0, 0), "{y}");
+        assert_eq!(merges() - before, more, "{y}");
+    }
 }

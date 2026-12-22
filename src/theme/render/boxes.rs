@@ -8,7 +8,7 @@
 
 use super::actions::{self, Act};
 use super::bind::{EachItem, SelfState, Vars};
-use super::states::{Looks, States};
+use super::states::{AHEAD, Looks, States};
 use super::*;
 use crate::theme::layout::{self as engine, Al, Content, Def, Len, Measurer, Node, Panel, Scale, TextSpec, Vis};
 
@@ -47,6 +47,11 @@ impl Piece {
     ) -> Piece {
         let states = n.data.el.and_then(|el| walk.states.get(&(el as *const Element))).cloned().flatten();
         let placing = n.data.placed.as_ref().map_or(0, |(mask, _)| *mask);
+        let looks = states.map(|s| {
+            let left = walk.ahead.checked_sub(s.pointer_mixes());
+            walk.ahead = left.unwrap_or(walk.ahead);
+            Box::new(Looks::new(s, placing, [n.rect.w, n.rect.h], n.scale, left.is_some()))
+        });
         Piece {
             rect: n.rect,
             clip,
@@ -57,7 +62,7 @@ impl Piece {
             each: each.cloned(),
             acts: n.data.common().and_then(|c| walk.acts(c, each)),
             key: n.data.key,
-            looks: states.map(|s| Box::new(Looks::new(s, placing, [n.rect.w, n.rect.h], n.scale))),
+            looks,
             what,
         }
     }
@@ -579,7 +584,7 @@ impl Renderer {
         #[cfg(test)]
         tests::record(&root);
         let mut out = vec![];
-        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, states: &self.compiled };
+        let mut walk = Walk { vars: &view.vars, least: 0.5 / f.ppp, ahead: AHEAD, states: &self.compiled };
         pieces(&root, None, None, &mut walk, &mut out);
         layers(&mut out);
         out
@@ -978,6 +983,8 @@ struct Walk<'a> {
     vars: &'a Vars,
     /// Leaves under this many points either way are left out.
     least: f32,
+    /// The mixes of pointer states still to be made ahead (`AHEAD`).
+    ahead: usize,
     /// Each element's states (`Renderer::compiled`).
     states: &'a HashMap<*const Element, Option<Rc<States>>>,
 }

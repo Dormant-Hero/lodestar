@@ -34,6 +34,10 @@ pub(super) const STATE_COPIES: usize = 64;
 /// How many of an element's pointer states have all their mixes made at once.
 const POINTER_STATES: usize = 4;
 
+/// How many mixes of pointer states a part makes copies for ahead (about 15 ms' worth). The
+/// elements past them make theirs one at a time, when the pointer first gives them that look.
+pub(super) const AHEAD: usize = 1_000;
+
 /// Whether a state's condition reads where the pointer is, which egui says while drawing, rather
 /// than the data.
 pub(super) fn reads_pointer(when: &str) -> bool {
@@ -118,6 +122,11 @@ impl States {
         Some(States { list, pointer, paints, places, active_if, own, merged: RefCell::default() })
     }
 
+    /// How many copies the pointer's states ask for in each mix of the data's.
+    pub(super) fn pointer_mixes(&self) -> usize {
+        (1 << (self.pointer & self.paints).count_ones().min(POINTER_STATES as u32)) - 1
+    }
+
     /// The states that hold, read with `b` (the element's own `{self.*}` in it); a state
     /// without a condition never does.
     pub(super) fn holding(&self, b: &Binder) -> u16 {
@@ -187,6 +196,8 @@ pub(super) struct Looks {
     /// Its rect's size and the scale it is placed at.
     size: [f32; 2],
     scale: f32,
+    /// Whether every mix of the pointer's states is made as soon as one is needed (`AHEAD`).
+    ahead: bool,
     copies: Vec<(u16, Drawn)>,
     /// The mixes of the data's states its copies have been made for.
     seen: Vec<u16>,
@@ -200,18 +211,18 @@ pub(super) enum Drawn {
 }
 
 impl Looks {
-    pub(super) fn new(states: Rc<States>, placing: u16, size: [f32; 2], scale: f32) -> Looks {
-        Looks { states, placing, size, scale, copies: vec![], seen: vec![] }
+    pub(super) fn new(states: Rc<States>, placing: u16, size: [f32; 2], scale: f32, ahead: bool) -> Looks {
+        Looks { states, placing, size, scale, ahead, copies: vec![], seen: vec![] }
     }
 
     /// The copy for the states of `holding`, None when none of them changes what is drawn.
     /// The first time the data's states come to a mix, the copies for every mix of the
-    /// pointer's states with it are made.
+    /// pointer's states with it are made, where they are made ahead.
     pub(super) fn pick(&mut self, holding: u16, palette: &Palette) -> Option<&mut Drawn> {
         let mask = holding & self.states.paints;
         let pointer = self.states.pointer & self.states.paints;
         let data = mask & !pointer;
-        if !self.seen.contains(&data) {
+        if self.ahead && !self.seen.contains(&data) {
             self.make_mixes(data, pointer, palette);
             self.seen.push(data);
             let over = self.seen.len().saturating_sub(STATE_COPIES);
@@ -222,7 +233,7 @@ impl Looks {
         }
         let i = match self.copies.iter().position(|(m, _)| *m == mask) {
             Some(i) => i,
-            // A fifth pointer state, or a copy let go.
+            // Not made ahead, a fifth pointer state, or a copy let go.
             None => self.keep(mask, palette),
         };
         Some(&mut self.copies[i].1)
