@@ -76,3 +76,50 @@ fn an_item_that_changes_lays_the_part_out_again_and_the_same_items_do_not() {
     h.game.meta.genres[1] = "Platformer".into();
     assert_eq!(layouts_in(|| drop(h.draw(size))), 1, "as many items, one of them new");
 }
+
+/// A box repeated over the game's tags in a box repeated over them, `deep` times over, around a
+/// text of the tag.
+fn nested(deep: usize) -> Harness {
+    let mut src = String::new();
+    let mut path = "desktop.views.page.elements".to_string();
+    for _ in 0..deep {
+        src += &format!("[[{path}]]\ntype = \"box\"\nlayout = \"wrap\"\nrepeat = \"{{game.tags}}\"\n");
+        path += ".children";
+    }
+    Harness::new(&format!("{src}[[{path}]]\ntype = \"text\"\ntext = \"{{each}}\"\n"))
+}
+
+#[test]
+fn a_still_frame_reads_no_more_of_nested_lists_than_is_laid_out() {
+    let size = vec2(400.0, 300.0);
+    // Both lay out their first 5,000 elements, of 8,420 and 65,640.
+    let still = |tags: usize| {
+        let mut h = nested(3);
+        h.settle_fonts();
+        h.game.tags = (0..tags).map(|i| format!("t{i}")).collect();
+        h.draw(size);
+        h.draw(size);
+        crate::test_support::allocations(|| h.draw(size)).1
+    };
+    let (few, many) = (still(20), still(40));
+    assert!(many < few * 3 / 2, "{few} then {many}");
+}
+
+#[test]
+fn what_order_lays_out_first_is_followed_in_a_part_with_too_many_elements() {
+    // The list alone passes 5,000 elements, but the name is laid out before it.
+    let rects = "[[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nheight = 1\n".repeat(12);
+    let src = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\norder = \"name\"\n\
+         [[desktop.views.page.elements.children]]\ntype = \"box\"\nrepeat = \"{{game.tags}}\"\n{rects}\
+         [[desktop.views.page.elements.children]]\ntype = \"text\"\nid = \"name\"\ntext = \"{{game.name}}\"\n"
+    );
+    let size = vec2(400.0, 300.0);
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    h.game.tags = (0..500).map(|i| format!("t{i}")).collect();
+    h.draw(size);
+    assert_eq!(rect_of("name").top(), 0.0);
+    h.game = Game { name: "Celeste, the mountain".into(), ..h.game.clone() };
+    assert_eq!(layouts_in(|| drop(h.draw(size))), 1);
+}

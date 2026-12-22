@@ -465,16 +465,25 @@ impl Renderer {
                 (key, bits).hash(&mut h);
             }
         }
-        let at = Build { part, pointer, left: NODES };
-        self.hash_layout_data(f, &at, &view.elements, part_key(part), &mut h);
+        let mut at = Build { part, pointer, left: NODES };
+        let all: Vec<(usize, &Element)> = view.elements.iter().enumerate().collect();
+        self.hash_layout_data(f, &mut at, &all, part_key(part), &mut h);
         h.finish()
     }
 
     /// Hash what laying out `els` reads beyond the view: settings in sizes, and in a part drawn
     /// once, the conditions, texts, list values and picture sizes of the data shown. (A
-    /// repeated part's layout reads no item data.)
-    /// The state keys of `els` are under `key`.
-    fn hash_layout_data(&mut self, f: &mut Frame, at: &Build, els: &[Element], key: usize, h: &mut impl Hasher) {
+    /// repeated part's layout reads no item data.) It goes through the elements as `nodes` does,
+    /// in the same order and as many of them, so what isn't laid out isn't read either.
+    /// The state keys of `els`, each with its place in the file, are under `key`.
+    fn hash_layout_data(
+        &mut self,
+        f: &mut Frame,
+        at: &mut Build,
+        els: &[(usize, &Element)],
+        key: usize,
+        h: &mut impl Hasher,
+    ) {
         let b = f.base;
         let repeated = repeats(at.part);
         let setting = |l: &Length, h: &mut dyn Hasher| {
@@ -482,18 +491,20 @@ impl Renderer {
                 h.write(b.resolve(tpl, true).as_bytes());
             }
         };
-        for (i, el) in els.iter().enumerate() {
+        for &(i, el) in els {
+            if at.left == 0 {
+                break;
+            }
+            at.left -= 1;
             let key = child_key(key, i);
             let placed = self.placed(f, at, el, key);
             placed.as_ref().map(|(mask, _)| mask).hash(h);
             let (children, el) = (el.children(), placed.as_ref().map_or(el, |(_, el)| el));
             let c = el.common();
-            if !repeated {
-                let shows = takes_space(&b, c);
-                shows.hash(h);
-                if !shows {
-                    continue;
-                }
+            let shows = shows(&b, c, repeated);
+            shows.hash(h);
+            if !shows {
+                continue;
             }
             for l in [&c.width, &c.height].into_iter().flatten() {
                 setting(l, h);
@@ -504,19 +515,22 @@ impl Renderer {
                         let (Track::Size(l) | Track::Limited(LimitedTrack { size: l, .. })) = t;
                         setting(l, h);
                     }
-                    if !repeated {
-                        keys.order.as_deref().map(|o| b.list_items(o)).hash(h);
+                    let kids = in_order(&b, keys, children, repeated);
+                    if keys.order.is_some() {
+                        kids.iter().for_each(|(i, _)| i.hash(h));
                     }
-                    match keys.repeat.as_deref().filter(|_| !repeated) {
-                        // What each copy lays out reads its own item.
-                        Some(r) => {
-                            for item in repeat_items(&b, r) {
-                                item.hash(h);
-                                let (base, key) = (b.with_each(&item), child_key(key, item.index));
-                                f.with_base(base, |f| self.hash_layout_data(f, at, children, key, h));
-                            }
+                    let Some(repeat) = &keys.repeat else {
+                        self.hash_layout_data(f, at, &kids, key, h);
+                        continue;
+                    };
+                    // What each copy lays out reads its own item.
+                    for item in copies(&b, repeat, children, repeated) {
+                        if at.left == 0 {
+                            break;
                         }
-                        None => self.hash_layout_data(f, at, children, key, h),
+                        item.hash(h);
+                        let (base, key) = (b.with_each(&item), child_key(key, item.index));
+                        f.with_base(base, |f| self.hash_layout_data(f, at, &kids, key, h));
                     }
                 }
                 _ if repeated => {}
@@ -596,14 +610,10 @@ impl Renderer {
         let part = b.part;
         let mut n =
             Node::new(Info { el: Some(el), key, index, lays_out: None, stand_in: None, each: None, placed: None });
-        // Item data never changes a repeated part's layout: there only `visible = false` takes
-        // an element out, and its conditions are checked when it is painted.
-        let repeated = repeats(part);
         let placed = self.placed(f, b, el, key);
         let laid_out = placed.as_ref().map_or(el, |(_, el)| el);
         let c = laid_out.common();
-        let shows = if repeated { c.visible } else { takes_space(&f.base, c) };
-        if !shows || !allow::allowed(ViewRef::Desktop(part), el.kind()) {
+        if !shows(&f.base, c, repeats(part)) || !allow::allowed(ViewRef::Desktop(part), el.kind()) {
             n.vis = Vis::Collapsed;
             return n;
         }
@@ -645,9 +655,7 @@ impl Renderer {
     }
 
     /// A box's children: `order`'s ids first, the rest in file order; laid out once per item of
-    /// `repeat`'s value, each copy's state keys under the box's key and the copy's number. In a
-    /// repeated part a `repeat` box keeps its own rect and lays out no copies, and `order` is
-    /// left alone (both follow item data).
+    /// `repeat`'s value, each copy's state keys under the box's key and the copy's number.
     fn box_children<'v>(
         &mut self,
         f: &mut Frame,
@@ -657,20 +665,12 @@ impl Renderer {
         key: usize,
     ) -> Vec<BoxNode<'v>> {
         let repeated = repeats(b.part);
-        let mut kids: Vec<(usize, &Element)> = children.iter().enumerate().collect();
-        if let Some(order) = keys.order.as_deref().filter(|_| !repeated) {
-            let first = f.base.list_items(order);
-            // A stable sort: the ids named first in their order, the rest as the file has them.
-            kids.sort_by_key(|(_, e)| first.iter().position(|id| id.text == e.common().id).unwrap_or(first.len()));
-        }
+        let kids = in_order(&f.base, keys, children, repeated);
         let Some(repeat) = &keys.repeat else {
             return self.nodes(f, b, &kids, |i| child_key(key, i), 0);
         };
-        if repeated {
-            return vec![];
-        }
         let mut out = vec![];
-        for item in repeat_items(&f.base, repeat) {
+        for item in copies(&f.base, repeat, children, repeated) {
             if b.left == 0 {
                 break;
             }
@@ -1156,8 +1156,25 @@ fn lay_out_as(n: &mut BoxNode, keys: &BoxKeys, sizes: &Sizes) {
     };
 }
 
-/// The items a repeated box lays its children out for, at most `COPIES`.
-fn repeat_items(b: &Binder, repeat: &str) -> Vec<EachItem> {
+/// `children`, each with its place in the file, in the order a box with `keys` lays them out:
+/// the ids `order` names first. In a repeated part that is file order, as `order` may follow
+/// item data.
+fn in_order<'v>(b: &Binder, keys: &BoxKeys, children: &'v [Element], repeated: bool) -> Vec<(usize, &'v Element)> {
+    let mut kids: Vec<(usize, &Element)> = children.iter().enumerate().collect();
+    if let Some(order) = keys.order.as_deref().filter(|_| !repeated) {
+        let first = b.list_items(order);
+        // A stable sort: the ids named first in their order, the rest as the file has them.
+        kids.sort_by_key(|(_, e)| first.iter().position(|id| id.text == e.common().id).unwrap_or(first.len()));
+    }
+    kids
+}
+
+/// The items a box repeated for `repeat` lays its children out for, at most `COPIES`. None in a
+/// repeated part, where the box keeps its own rect, as the list may follow item data.
+fn copies(b: &Binder, repeat: &str, children: &[Element], repeated: bool) -> Vec<EachItem> {
+    if repeated || children.is_empty() {
+        return vec![];
+    }
     #[cfg(test)]
     if let Some(n) = tests::forced_copies() {
         return (0..n.min(COPIES)).map(|index| EachItem { index, ..EachItem::default() }).collect();
@@ -1179,6 +1196,12 @@ pub(super) fn takes_space(b: &Binder, c: &Common) -> bool {
     c.visible
         && c.visible_if.as_deref().is_none_or(|v| b.condition(v))
         && !c.hidden_if.as_deref().is_some_and(|h| b.condition(h))
+}
+
+/// Whether an element is laid out. Item data never changes a repeated part's layout: there only
+/// `visible = false` takes an element out, and its conditions are checked when it is painted.
+fn shows(b: &Binder, c: &Common, repeated: bool) -> bool {
+    if repeated { c.visible } else { takes_space(b, c) }
 }
 
 /// The height a text of `spec`'s style takes over its lines, whatever it says: its line count
