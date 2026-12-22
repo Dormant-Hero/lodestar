@@ -1466,8 +1466,11 @@ pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
     if let Some(app) = &g.heroic_app {
         for dir in &env.heroic {
             if let Some(p) = heroic_prefix(&dir.join("GamesConfig").join(format!("{app}.json")), app, env) {
-                // Heroic's Proton prefixes keep Wine's in `pfx`.
-                for cand in [p.join("pfx"), p] {
+                // Heroic's Proton prefixes keep Wine's in `pfx`; umu makes that a link to the prefix
+                // itself, and nothing is ever restored through a link.
+                let pfx = p.join("pfx");
+                let linked = walk::kind_of(&pfx) == walk::Kind::Other && is_prefix(&p);
+                for cand in if linked { [p.clone(), pfx] } else { [pfx, p.clone()] } {
                     if is_prefix(&cand) {
                         return Some(cand);
                     }
@@ -3313,6 +3316,25 @@ mod tests {
         .unwrap();
         let g = GameInfo { heroic_app: Some("abc123".into()), ..Default::default() };
         assert_eq!(prefix_of(&g, &h.env), Some(pfx));
+    }
+
+    /// umu keeps `pfx` in a prefix as a link to the prefix: the folder itself is taken.
+    #[test]
+    fn a_heroic_prefix_made_by_umu_is_the_folder_itself() {
+        let h = home();
+        let pfx = h.env.home.join("Games/Heroic/Thing");
+        fs::create_dir_all(pfx.join("drive_c")).unwrap();
+        std::os::unix::fs::symlink(".", pfx.join("pfx")).unwrap();
+        let file = h.env.heroic[0].join("GamesConfig/abc123.json");
+        touch(&file);
+        fs::write(&file, r#"{"abc123":{"winePrefix":"~/Games/Heroic/Thing"}}"#).unwrap();
+        let g = GameInfo { heroic_app: Some("abc123".into()), ..Default::default() };
+        assert_eq!(prefix_of(&g, &h.env), Some(pfx.clone()));
+        assert!(own_prefix(&g, &h.env, &pfx));
+        // Proton's own layout: a real `pfx` folder.
+        fs::remove_file(pfx.join("pfx")).unwrap();
+        fs::create_dir_all(pfx.join("pfx/drive_c")).unwrap();
+        assert_eq!(prefix_of(&g, &h.env), Some(pfx.join("pfx")));
     }
 
     #[test]
