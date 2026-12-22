@@ -97,7 +97,7 @@ fn tray_on_a_private_bus_child() {
     gone_from_the_bus(&rt, &addr, &late_service);
 
     let (tx, rx) = crossbeam_channel::unbounded();
-    let handle = start(&ctx, tx, TrayState { shown: true, game: None, can_stop: true, icon: 0 });
+    let handle = start(&ctx, tx, TrayState { shown: true, game: None, paused: false, can_stop: true, icon: 0 });
     assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), TrayEvent::Host(true));
     let service = items.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(service.starts_with("org.kde.StatusNotifierItem-"), "{service}");
@@ -153,7 +153,13 @@ fn tray_on_a_private_bus_child() {
         let before: Pixmaps = item.get_property("IconPixmap").await.unwrap();
         crate::icon::set_current(crate::icon::Art::Builtin(crate::icon::builtin("star-chart").unwrap()));
         let icon = crate::icon::generation();
-        handle.set_state(TrayState { shown: false, game: Some("Hades_II".into()), can_stop: true, icon });
+        handle.set_state(TrayState {
+            shown: false,
+            game: Some("Hades_II".into()),
+            paused: false,
+            can_stop: true,
+            icon,
+        });
         let mut m = vec![];
         for _ in 0..50 {
             m = get().await;
