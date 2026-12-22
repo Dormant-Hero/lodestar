@@ -200,6 +200,22 @@ fn a_list_of_actions_reads_the_variables_the_ones_before_it_set() {
 }
 
 #[test]
+fn a_filter_whose_value_comes_out_empty_is_left_out() {
+    let clicked = |action: &str, publisher: Option<&str>| {
+        let mut h = Harness::new(&format!("{PAGE}type = \"rect\"\naction = {action}\n"));
+        h.game.meta.publisher = publisher.map(String::from);
+        let acted = h.click(SIZE, pos2(20.0, 20.0)).acted;
+        acted.into_iter().map(|a| a.acts).collect::<Vec<_>>()
+    };
+    let filter = |v: &str| Act::Filter(FilterField::Developer, Some(v.into()));
+    let one = "\"filter:developer:{game.publisher}\"";
+    assert_eq!(clicked(one, Some("Maddy")), [vec![filter("Maddy")]]);
+    assert!(clicked(one, None).is_empty(), "not the game's own developer");
+    let list = "[\"select\", \"filter:developer:{game.publisher}\", \"play\"]";
+    assert_eq!(clicked(list, None), [vec![Act::Select, Act::Play]], "the rest still runs");
+}
+
+#[test]
 fn a_variable_takes_any_number_and_copies_a_false_value() {
     let src = format!(
         "[desktop.views.page]\nvars = {{ zoom = 1, on = true, name = \"a\", copy = 0.5 }}\n\

@@ -118,6 +118,7 @@ impl<'u> Hits<'u> {
             return;
         }
         match written(b, acts) {
+            Some(acts) if acts.is_empty() => {}
             Some(acts) => {
                 let id = common.id.clone();
                 self.acted.push(Acted { acts, item: self.item, id, copy: p.each.as_ref().map(|e| e.index) });
@@ -386,16 +387,19 @@ fn spot(shows: Rect, pieces: &[Piece], placed: Option<&[Placed]>, i: usize, at: 
 }
 
 /// `acts` written for the element clicked, in turn, each reading the variables as the ones
-/// before it leave them. None when one can't be written: then the element does none of them.
+/// before it leave them, without the filters whose value comes out empty. None when one can't be
+/// written: then the element does none of them.
 fn written(b: &Binder, acts: &[Act]) -> Option<Vec<Act>> {
     let mut vars = b.desk.and_then(|d| d.vars).cloned().unwrap_or_default();
-    acts.iter()
-        .map(|act| {
-            let act = act.bound(&mut |text| b.with_vars(&vars).resolve(text, false).into_owned())?;
-            act.set_vars(&mut vars);
-            Some(act)
-        })
-        .collect()
+    let mut out = Vec::with_capacity(acts.len());
+    for act in acts {
+        let act = act.bound(&mut |text| b.with_vars(&vars).resolve(text, false).into_owned())?;
+        act.set_vars(&mut vars);
+        if !act.filters_by_nothing() {
+            out.push(act);
+        }
+    }
+    Some(out)
 }
 
 /// The tip of an element: the theme's text, and where a link goes, each on its own line.

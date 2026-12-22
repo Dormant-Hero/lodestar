@@ -68,7 +68,7 @@ fn filter_reads_every_field_with_a_value_or_without() {
     ];
     for (word, field) in fields {
         assert_eq!(act(&format!("filter:{word}")), Act::Filter(field, None), "{word}");
-        assert_eq!(act(&format!("filter:{word}:")), Act::Filter(field, None), "{word}");
+        assert_eq!(refused(&format!("filter:{word}:")), Problem::Unknown(format!("filter:{word}:")), "{word}");
         assert_eq!(act(&format!("filter:{word}:{{each}}")), Act::Filter(field, Some("{each}".into())), "{word}");
     }
     assert_eq!(act("filter:developer:Id: Software"), Act::Filter(FilterField::Developer, Some("Id: Software".into())));
@@ -141,5 +141,7 @@ fn bindings_are_written_when_clicked_and_a_link_is_checked_again() {
     let mut good = |_: &str| "https://store.example/game".to_string();
     assert_eq!(link.bound(&mut good), Some(Act::Link("https://store.example/game".into())));
     let mut blank = |_: &str| String::new();
-    assert_eq!(act("filter:genre:{each}").bound(&mut blank), Some(Act::Filter(FilterField::Genre, None)));
+    let empty = act("filter:genre:{each}").bound(&mut blank).unwrap();
+    assert!(empty.filters_by_nothing(), "not the game's own value: {empty:?}");
+    assert!(!act("filter:genre").filters_by_nothing() && !act("play").filters_by_nothing());
 }

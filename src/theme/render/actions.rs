@@ -33,7 +33,7 @@ pub(crate) enum Act {
     Favorite,
     /// The game's install folder in the file manager.
     InstallFolder,
-    /// Filter the library by a value of a field; without one, by the game's own value.
+    /// Filter the library by a value of a field; without one written, by the game's own value.
     Filter(FilterField, Option<String>),
     /// Open the address in the browser.
     Link(String),
@@ -186,10 +186,11 @@ fn one(text: &str, at: Context) -> Result<Act, Problem> {
         ("cycle" | "sound", Some(_)) => return Err(Problem::Later(text.to_string())),
         ("filter", Some(rest)) => {
             let (field, value) = match rest.split_once(':') {
+                Some((_, "")) => return Err(unknown()),
                 Some((f, v)) => (f, Some(v.to_string())),
                 None => (rest, None),
             };
-            Act::Filter(FilterField::read(field).ok_or_else(unknown)?, value.filter(|v| !v.is_empty()))
+            Act::Filter(FilterField::read(field).ok_or_else(unknown)?, value)
         }
         ("link", Some(url)) => link(url, at)?,
         ("open", Some(target)) => Act::Open(match target {
@@ -259,12 +260,18 @@ impl Act {
         true
     }
 
+    /// It filters by a value that came out empty: there is nothing to filter by, and the game's
+    /// own value isn't what the theme asked for.
+    pub(crate) fn filters_by_nothing(&self) -> bool {
+        matches!(self, Act::Filter(_, Some(v)) if v.trim().is_empty())
+    }
+
     /// The action with its texts written for the element clicked (`write` writes a template
     /// with the element's bindings). A link's address is checked again: it may have come from
     /// a store.
     pub(crate) fn bound(&self, write: &mut dyn FnMut(&str) -> String) -> Option<Act> {
         Some(match self {
-            Act::Filter(field, Some(v)) => Act::Filter(*field, Some(write(v)).filter(|v| !v.is_empty())),
+            Act::Filter(field, Some(v)) => Act::Filter(*field, Some(write(v))),
             Act::Link(url) => Act::Link(web(&write(url))?.to_string()),
             Act::Set(name, v) => Act::Set(name.clone(), write(v)),
             act => act.clone(),

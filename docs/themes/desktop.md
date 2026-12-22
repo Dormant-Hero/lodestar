@@ -92,6 +92,8 @@ Lodestar outlines the one that has it, and Enter or Space clicks it.
 
 The fields `filter:` takes are `genre`, `platform`, `developer`, `publisher`, `tag`, `source`, `year`,
 `completion`, `score`, `playtime`, `size`, `feature` and `timetobeat`. Holding Ctrl or Shift adds to the filter.
+A value written with something in braces that comes out empty filters by nothing: `filter:developer:{game.publisher}`
+leaves the filter alone for a game without a publisher.
 
 A `link:` is the element's only action. Its address is written out, at most 2,048 characters, with no values in
 braces, except `link:{each.url}` in a box repeated over `{game.links}`, which opens that link. Resting the
