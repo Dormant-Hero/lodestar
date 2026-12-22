@@ -9,7 +9,9 @@
 //! * Lodestar's entry is the one install.sh and the AppImage carry (packaging/lodestar.desktop)
 //!   plus `X-Lodestar-AppImage`, the AppImage it starts, which marks it as Lodestar's own. Only an
 //!   entry with it is ever changed or removed.
-//! * The updater replaces the AppImage in place, so the entry stays right.
+//! * The updater replaces the AppImage in place, so the entry stays right. When the file is gone
+//!   from where the entry says (moved, renamed), the next start points the entry at the AppImage
+//!   that runs ([`follow`]).
 //! * What the player changed in the entry stays. One they hid, or made start something else, is only
 //!   ever removed, when they ask.
 //!
@@ -297,6 +299,24 @@ pub fn remove(places: &Places, record: &menu::Record, known: &[Art]) -> Result<(
     });
     menu::announce(&places.hicolor, record);
     done
+}
+
+/// At a start: Lodestar's own entry whose AppImage is gone starts `appimage`, the one that runs.
+/// Returns whether it was changed. An entry that starts another copy that is still there stays.
+/// Not for the UI thread: the old place may be on a network drive that doesn't answer.
+pub fn follow(places: &Places, appimage: &Path) -> Result<bool, Error> {
+    let Own::Ours(text, was) = read_own(places) else { return Ok(false) };
+    // Can't tell (no access): as if it were there.
+    if was == appimage || was.try_exists().unwrap_or(true) {
+        return Ok(false);
+    }
+    let (Some(old), Some(new)) = (was.to_str(), appimage.to_str()) else { return Err(Error::Path) };
+    let Some(text) = repoint(&text, old, new) else {
+        log::info!("app menu: the entry starts something else than {old} now, so it stays");
+        return Ok(false);
+    };
+    write_atomic(&places.entry(), text.as_bytes()).map_err(|e| Error::io(&places.own, &e))?;
+    Ok(true)
 }
 
 /// An entry's text with the program `new` for `old` in what it starts, and everything else as it

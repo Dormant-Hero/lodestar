@@ -166,6 +166,7 @@ fn other_entries_are_left_alone() {
         assert_eq!(look(&rig.places, &app), State::Theirs(p.clone()), "{who}");
         assert!(matches!(rig.add(&app), Err(Error::Theirs)), "{who}");
         rig.remove().unwrap();
+        assert!(!follow(&rig.places, &app).unwrap(), "{who}");
         assert_eq!(std::fs::read_to_string(&p).unwrap(), text, "{who}");
         std::fs::remove_file(&p).unwrap();
         assert_eq!(rig.files(), Vec::<PathBuf>::new(), "{who}");
@@ -175,6 +176,7 @@ fn other_entries_are_left_alone() {
     for to in ["/nonexistent", rig.write(rig.dir.path(), "dotfile", &entry("/gone")).to_str().unwrap()] {
         std::os::unix::fs::symlink(to, own.join(FILE)).unwrap();
         assert_eq!(look(&rig.places, &app), State::Theirs(own.join(FILE)), "{to}");
+        assert!(!follow(&rig.places, &app).unwrap());
         rig.remove().unwrap();
         std::fs::remove_file(own.join(FILE)).unwrap();
     }
@@ -274,6 +276,63 @@ fn other_programs_are_not_lodestar() {
     }
     rig.write(&rig.places.own, "gone.desktop", "[Desktop Entry]\nStartupWMClass=lodestar\nHidden=true\n");
     assert_eq!(look(&rig.places, &app), State::Missing);
+}
+
+/// The AppImage moved: the entry starts it at its new place, with what the player changed kept.
+/// Another copy started once leaves an entry that still works as it is.
+#[test]
+fn the_entry_follows_an_appimage_that_moved() {
+    let rig = Rig::new();
+    let (old, new) = (rig.appimage("Lodestar.AppImage"), rig.appimage("My Games/Lodestar 100%.AppImage"));
+    assert!(!follow(&rig.places, &new).unwrap(), "no entry: none is made");
+    assert!(rig.files().is_empty());
+    rig.add(&old).unwrap();
+    let text = rig.text();
+    assert!(!follow(&rig.places, &new).unwrap(), "the other copy is still there");
+    assert_eq!(rig.text(), text);
+    std::fs::remove_file(&old).unwrap();
+    // A menu editor's changes, field codes and a comment among them.
+    let was = exec(old.to_str().unwrap());
+    let edited = text.replacen(&format!("Exec={was} --desktop"), &format!("Exec=env A=1 {was} --tray %U"), 1);
+    let edited = edited.replacen("Name=Lodestar", &format!("TryExec={}\nName=My games\n# mine", old.display()), 1);
+    std::fs::write(rig.places.entry(), &edited).unwrap();
+    assert!(follow(&rig.places, &new).unwrap());
+    let now = exec(new.to_str().unwrap());
+    let (from, to) = (old.display().to_string(), new.display().to_string());
+    let line = |l: &str| if l.starts_with("Exec=") { l.replace(&was, &now) } else { l.replace(&from, &to) };
+    let want: String = edited.split_inclusive('\n').map(line).collect();
+    assert_eq!(rig.text(), want);
+    assert_eq!(look(&rig.places, &new), State::Ours(new.clone()));
+    assert!(!follow(&rig.places, &new).unwrap(), "once");
+}
+
+/// The player made the entry start something of their own: not Lodestar's to correct.
+#[test]
+fn an_entry_that_starts_something_else_now_is_not_followed() {
+    let rig = Rig::new();
+    let text = entry("/gone/L.AppImage").replacen("Exec=/gone/L.AppImage --desktop", "Exec=/home/a/my-script", 1);
+    rig.write(&rig.places.own, FILE, &text);
+    assert!(!follow(&rig.places, &rig.appimage("L.AppImage")).unwrap());
+    assert_eq!(rig.text(), text);
+}
+
+/// A path that begins with the old one, or an editor's own quoting.
+#[test]
+fn only_the_whole_program_is_replaced() {
+    let r = |v: &str| replace_program(v, "/a/L", "/b c/L");
+    assert_eq!(r("/a/L.old --desktop"), None);
+    assert_eq!(r("/a/L.old /a/L").as_deref(), Some("/a/L.old \"/b c/L\""));
+    assert_eq!(r("\"/a/L\" --desktop").as_deref(), Some("\"/b c/L\" --desktop"));
+    // To and from a path that `sh` has to start, also when an editor wrote it another way.
+    let odd = replace_program("A \"/a/L\" --tray", "/a/L", "/5%/L").unwrap();
+    assert_eq!(odd, format!("A {} --tray", exec("/5%/L")));
+    // KDE's menu editor writes single quotes; field codes stay.
+    let kde = r#"sh -c 'exec "$0" "$@"' /5%%/L --desktop %U"#;
+    assert_eq!(replace_program(kde, "/5%/L", "/a/L").as_deref(), Some("/a/L --desktop %U"));
+    assert_eq!(replace_program(kde, "/5%/L", "/6%/L"), Some(format!("{} --desktop %U", exec("/6%/L"))));
+    let kde = "env 'A=1 2' '/My Games/L' --desktop";
+    assert_eq!(replace_program(kde, "/My Games/L", "/a/L").as_deref(), Some("env \"A=1 2\" /a/L --desktop"));
+    assert_eq!(r("/a/L 'not closed"), None);
 }
 
 /// The icons stay for another entry that shows them.

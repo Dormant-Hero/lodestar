@@ -1,5 +1,6 @@
 //! The app side of Lodestar's app menu entry (app_menu.rs): what Settings offers and says when
-//! Lodestar runs from its AppImage, and adding and removing the entry off the UI thread.
+//! Lodestar runs from its AppImage, adding and removing the entry off the UI thread, and pointing
+//! it at an AppImage that moved.
 
 use crate::app::AppState;
 use crate::app_icon_app::{known_icons, on_menu_thread};
@@ -93,6 +94,8 @@ pub enum Do {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Job {
     Look,
+    /// Correct Lodestar's own entry after the AppImage moved.
+    Follow,
     Click(Do),
 }
 
@@ -163,6 +166,14 @@ impl AppState {
                 let known = known_icons(&icon);
                 let last = match job {
                     Job::Look => None,
+                    Job::Follow => {
+                        match app_menu::follow(&places, &appimage) {
+                            Ok(true) => log::info!("app menu: now starts {}", appimage.display()),
+                            Ok(false) => {}
+                            Err(e) => log::warn!("app menu: the entry can't follow the AppImage: {e}"),
+                        }
+                        None
+                    }
                     Job::Click(Do::Add) => Some(match app_menu::add(&places, &appimage, &record, &icon.art, &known) {
                         Ok(icon) => {
                             log::info!("app menu: added, starting {}", appimage.display());
@@ -200,6 +211,12 @@ impl AppState {
             self.app_menu.shown.lock().busy = false;
         }
     }
+
+    /// At a start: Lodestar's own entry follows an AppImage that was moved, and what the menu has
+    /// is looked at, off the UI thread. Nothing is ever added here. A screenshot run changes nothing.
+    pub(crate) fn follow_in_app_menu(&self, opts: &crate::app::LaunchOptions) {
+        self.app_menu_job(if opts.screenshot.is_none() { Job::Follow } else { Job::Look });
+    }
 }
 
 #[cfg(test)]
@@ -225,13 +242,13 @@ mod tests {
     fn only_an_appimage_is_offered_it() {
         let dir = tempfile::tempdir().unwrap();
         let st = AppState::for_test(dir.path());
-        st.look_at_app_menu();
+        st.follow_in_app_menu(&Default::default());
         st.change_app_menu(Do::Add);
         assert_eq!((st.app_menu(), st.missing_from_app_menu()), (None, false));
         assert!(!st.app_menu.places.own.exists());
         let st = from_appimage(dir.path());
         assert!(!st.missing_from_app_menu(), "not looked at yet");
-        st.look_at_app_menu();
+        st.follow_in_app_menu(&Default::default());
         assert!(st.missing_from_app_menu());
         assert!(!st.app_menu.places.own.exists() && !st.app_menu.places.hicolor.exists());
     }
@@ -260,7 +277,7 @@ mod tests {
     fn an_entry_added_meanwhile_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         let st = from_appimage(dir.path());
-        st.look_at_app_menu();
+        st.follow_in_app_menu(&Default::default());
         let theirs = st.app_menu.places.own.join(app_menu::FILE);
         std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
         std::fs::write(&theirs, "[Desktop Entry]\nExec=x\n").unwrap();
@@ -269,5 +286,22 @@ mod tests {
         assert_eq!(shown.state, Some(State::Theirs(theirs.clone())));
         assert!(matches!(&shown.last, Some(Outcome::Failed(why)) if why.contains("stays as it is")), "{shown:?}");
         assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "[Desktop Entry]\nExec=x\n");
+    }
+
+    /// Moved: the next start corrects the entry; a screenshot run doesn't.
+    #[test]
+    fn a_start_after_a_move_corrects_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = from_appimage(dir.path());
+        st.change_app_menu(Do::Add);
+        let old = st.app_menu.appimage.clone().unwrap();
+        let new = dir.path().join("Lodestar.AppImage");
+        std::fs::rename(&old, &new).unwrap();
+        st.app_menu.appimage = Some(new.clone());
+        let screenshot = crate::app::LaunchOptions { screenshot: Some(dir.path().join("x.png")), ..Default::default() };
+        st.follow_in_app_menu(&screenshot);
+        assert_eq!(state(&st), Some(State::Ours(old)));
+        st.follow_in_app_menu(&Default::default());
+        assert_eq!(state(&st), Some(State::Ours(new)));
     }
 }

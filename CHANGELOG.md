@@ -13,7 +13,8 @@
   shows up there with the icon you chose, and on KDE Plasma the window has that icon too, instead of a yellow W. The
   same place removes it again.
 - Nothing is added unless you ask, and if Lodestar is in your menu already, through Gear Lever or AppImageLauncher for
-  example, that entry stays as it is. Updates keep working.
+  example, that entry stays as it is. Updates keep working, and if you move the AppImage, open it once from its new
+  place and the menu follows.
 
 ### Gamer card
 - See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of

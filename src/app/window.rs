@@ -141,8 +141,8 @@ impl App {
         st.init_updates(opts.screenshot.is_none());
         // Starting at login starts this Lodestar, wherever it was started from now.
         st.refresh_autostart(&opts);
-        // Whether an AppImage is in the app menu (Settings offers to add it).
-        st.look_at_app_menu();
+        // Its entry in the app menu starts the AppImage where it is now.
+        st.follow_in_app_menu(&opts);
         // A theme named in the config that isn't there (deleted, typo): say so once, for the
         // mode it shows in first (the other one's message would be a stale toast by then).
         if let Some(p) = theme_problem {
