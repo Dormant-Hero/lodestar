@@ -95,7 +95,8 @@ impl DesktopUi {
             }
         }
         let pal = self.pal;
-        let running = st.running_game();
+        let running = crate::ui::launching::running_game(st);
+        let paused = running.filter(|&r| crate::ui::launching::is_paused(st, r));
         let look = super::style::CoverLook::of(&st.desktop_theme.file.desktop, &pal);
         // Store / console banners of an imported Playnite theme (its themeExtras.yaml).
         let theme = st.desktop_theme.clone();
@@ -201,6 +202,7 @@ impl DesktopUi {
                             &lay,
                             sel_pos == Some(pos) || self.in_multi(g.id),
                             running == Some(g.id),
+                            paused == Some(g.id),
                             badge && g.controller() == Some(ControllerSupport::Full),
                             counts.get(&g.id).copied(),
                             (&pal, &look, title, banners),
@@ -256,6 +258,7 @@ impl DesktopUi {
         lay: &GridLayout,
         selected: bool,
         running: bool,
+        paused: bool,
         controller_badge: bool,
         achievements: Option<(u32, u32)>,
         (pal, look, title, banners): (
@@ -348,7 +351,9 @@ impl DesktopUi {
             let corner = pos2(cover.right() - 8.0, cover.bottom() - 8.0 - 3.0 * s - strip_h * over - banner_h);
             gamepad_badge(p, corner, 17.0 * s);
         }
-        if running {
+        if running && paused {
+            pill(p, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Paused", 11.0 * s, pal.text, pal.surface_alt);
+        } else if running {
             pill(p, cover.left_top() + vec2(8.0, 8.0 + banner_top), "Running", 11.0 * s, pal.accent_text, pal.accent);
         }
         let mut low = cover.bottom() - 8.0 - 3.0 * s - strip_h * over - banner_h;
@@ -407,7 +412,7 @@ impl DesktopUi {
                 let ids = self.multi_ids_in(lib, view);
                 multi_menu(ui, lib, &ids, cur, pal, &mut acts)
             } else {
-                game_menu(ui, g, running, caps.as_ref(), (lib, cur), pal, &mut acts)
+                game_menu(ui, g, running, paused, caps.as_ref(), (lib, cur), pal, &mut acts)
             }
         });
         self.actions.extend(acts);

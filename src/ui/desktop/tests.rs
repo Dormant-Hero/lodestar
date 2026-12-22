@@ -2165,7 +2165,16 @@ fn save_backups_appear_only_when_switched_on() {
         let mut acts = vec![];
         let mut out = ctx.run_ui(Default::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                menus::game_menu(ui, &g, false, Some(&caps), (&st.library, None), &DesktopUi::new().pal, &mut acts);
+                menus::game_menu(
+                    ui,
+                    &g,
+                    false,
+                    false,
+                    Some(&caps),
+                    (&st.library, None),
+                    &DesktopUi::new().pal,
+                    &mut acts,
+                );
                 explorer::games_menu_items(ui, 2, saves_on);
             });
         });
@@ -2763,4 +2772,56 @@ fn a_page_over_the_games_closes_the_others() {
     ui.push(Action::Statistics);
     ui.apply_actions(&ctx, &mut st);
     assert_eq!(open(&ui), (true, false, false));
+}
+
+/// Pause game in the library: a paused game's cover says "Paused", not "Running", and its
+/// right-click menu offers Resume instead of the greyed-out "Running". A running game that isn't
+/// paused looks as it always did.
+#[test]
+fn a_paused_game_says_paused_on_its_cover_and_offers_resume_in_its_menu() {
+    let cover_words = |paused: bool| {
+        let mut st = sort_lib();
+        st.config.desktop.view = crate::config::DesktopView::Grid;
+        if paused {
+            st.launcher.pretend_paused(1);
+        } else {
+            st.launcher.pretend_running(1);
+        }
+        let ctx = st.ctx().clone();
+        let mut ui = DesktopUi::new();
+        let mut shapes = vec![];
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            shapes = out.shapes;
+        }
+        let words: Vec<String> = texts(&shapes).into_iter().map(|(_, g)| g.text().to_string()).collect();
+        (words.iter().any(|w| w == "Running"), words.iter().any(|w| w == "Paused"))
+    };
+    assert_eq!(cover_words(false), (true, false), "running: the pill as before");
+    assert_eq!(cover_words(true), (false, true), "paused: the pill says so");
+    let menu_first = |running: bool, paused: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam)]);
+        let g = st.library.get(1).unwrap().clone();
+        let caps = StoreCaps::compute(&st, 1);
+        let ctx = egui::Context::default();
+        let mut acts = vec![];
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let lib = (&st.library, None);
+                menus::game_menu(ui, &g, running, paused, Some(&caps), lib, &DesktopUi::new().pal, &mut acts);
+            });
+        });
+        out.textures_delta.clear();
+        texts(&out.shapes).first().map(|(_, g)| g.text().to_string()).unwrap()
+    };
+    assert_eq!(menu_first(false, false), "Play");
+    assert_eq!(menu_first(true, false), "Running");
+    assert_eq!(menu_first(true, true), "Resume");
 }

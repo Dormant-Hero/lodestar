@@ -281,6 +281,12 @@ pub(crate) fn pause_offered(st: &AppState, id: GameId) -> bool {
         && !st.launcher.stop_asked(id)
 }
 
+/// The game the library marks as running: the launcher's latest, or in a screenshot run the
+/// faked running or paused one.
+pub(crate) fn running_game(st: &AppState) -> Option<GameId> {
+    st.running_game().or_else(|| fake(st).filter(|f| f.kind.playing()).map(|f| f.id))
+}
+
 /// `id` is paused (Pause game).
 pub(crate) fn is_paused(st: &AppState, id: GameId) -> bool {
     match fake(st) {
