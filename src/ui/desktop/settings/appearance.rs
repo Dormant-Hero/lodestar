@@ -20,18 +20,20 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch |= section(ui, st, d, pal, Section::open("appearance.themes", "Themes"), |ui, st, d| themes(ui, st, d, pal));
     if super::theme_options::offered(st) {
         let opts = Section::open("appearance.theme_options", "Theme options").bare();
-        section(ui, st, d, pal, opts, |ui, st, _| {
+        ch |= section(ui, st, d, pal, opts, |ui, st, _| {
             super::theme_options::show(ui, st, pal);
             false
         });
     }
     if let Some(title) = super::your_choices::title_shown(st) {
         let mine = Section::open("appearance.your_choices", &title);
-        section(ui, st, d, pal, mine, |ui, st, _| {
+        ch |= section(ui, st, d, pal, mine, |ui, st, _| {
             super::your_choices::show(ui, st, pal, desk);
             false
         });
     }
+    // A picture being read finishes also while its section is folded.
+    super::app_icon::poll(ui.ctx(), st, &mut d.icon);
     let icon = st.app_icon_choice().name;
     ch |= section(ui, st, d, pal, Section::closed("appearance.app_icon", "App icon").summary(icon), |ui, st, d| {
         emulation_ui::indented(ui, |ui| {
@@ -83,12 +85,12 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         0 => "everything shown".to_string(),
         n => format!("{n} in the More menu"),
     };
-    ch |= section(ui, st, d, pal, Section::closed("appearance.topbar", "Top bar").summary(bar), |ui, st, d| {
-        super::topbar::block(ui, st, d, pal)
+    ch |= section(ui, st, d, pal, Section::closed("appearance.topbar", "Top bar").summary(bar), |ui, st, _d| {
+        super::topbar::block(ui, st, pal)
     });
-    let side = super::sidebar::summary(st);
-    ch |= section(ui, st, d, pal, Section::closed("appearance.sidebar", "Sidebar").summary(side), |ui, st, d| {
-        super::sidebar::block(ui, st, d, pal, desk)
+    let side = super::sidebar::summary(st, desk);
+    ch |= section(ui, st, d, pal, Section::closed("appearance.sidebar", "Sidebar").summary(side), |ui, st, _d| {
+        super::sidebar::block(ui, st, pal, desk)
     });
     ch
 }

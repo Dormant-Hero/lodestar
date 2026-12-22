@@ -6,7 +6,7 @@ use super::*;
 use crate::config::{TopBarChoice, TopBarItem};
 use crate::ui::desktop::emulation_ui::row_separator;
 
-pub(super) fn block(ui: &mut Ui, st: &mut AppState, _d: &mut SettingsDlg, pal: &Pal) -> bool {
+pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     rows::note(
         ui,
         pal,

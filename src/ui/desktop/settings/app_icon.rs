@@ -35,7 +35,6 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, pal: &P
         page.looked = true;
         st.check_menu_icon(false);
     }
-    poll(ui.ctx(), st, page);
     let chosen = st.app_icon_choice();
     let choices = st.app_icon_choices();
     let busy = page.pick.is_some() || page.reading.is_some();
@@ -81,7 +80,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, pal: &P
 }
 
 /// A picked picture is read off the UI thread; then it is the icon.
-fn poll(ctx: &egui::Context, st: &mut AppState, page: &mut IconPage) {
+pub(super) fn poll(ctx: &egui::Context, st: &mut AppState, page: &mut IconPage) {
     if let Some(paths) = page.pick.as_ref().and_then(|p| p.poll()) {
         page.pick = None;
         if let Some(path) = paths.into_iter().next() {

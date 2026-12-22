@@ -8,9 +8,14 @@ use crate::ui::desktop::emulation_ui::row_separator;
 use crate::ui::desktop::explorer::choice;
 
 /// What the Sidebar section says while closed: how many entries and sections it leaves out.
-pub(super) fn summary(st: &AppState) -> String {
+/// Counts only what the block offers: not All games (always shown), nor an entry it leaves out
+/// because it has no games.
+pub(super) fn summary(st: &AppState, desk: &DesktopUi) -> String {
     let shown = &st.config.desktop.sidebar;
-    let entries = choice::LIB_ENTRIES.iter().filter(|(sel, _)| !choice::shows_entry(shown, *sel)).count();
+    let entries = choice::LIB_ENTRIES
+        .iter()
+        .filter(|(sel, _)| offered(desk, *sel) && *sel != LibSel::All && !choice::shows_entry(shown, *sel))
+        .count();
     let sections = choice::sections().filter(|(key, _)| !shown.shows_section(key)).count();
     match entries + sections {
         0 => "everything shown".to_string(),
@@ -19,16 +24,21 @@ pub(super) fn summary(st: &AppState) -> String {
     }
 }
 
-pub(super) fn block(ui: &mut Ui, st: &mut AppState, _d: &mut SettingsDlg, pal: &Pal, desk: &mut DesktopUi) -> bool {
+/// Is `sel` in the block? "Not in your Steam library" only while it has games.
+fn offered(desk: &DesktopUi, sel: LibSel) -> bool {
+    sel != LibSel::NotInSteamLibrary || choice::lib_count(&desk.counts, sel).0 > 0
+}
+
+pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal, desk: &mut DesktopUi) -> bool {
     rows::note(ui, pal, "Only the sidebar changes: no game gets hidden by this.");
     let mut ch = false;
     let shown = &mut st.config.desktop.sidebar;
     rows::pills(ui, Some("Library"), |ui| {
         for (sel, name) in choice::LIB_ENTRIES {
-            let n = choice::lib_count(&desk.counts, sel).0;
-            if sel == LibSel::NotInSteamLibrary && n == 0 {
+            if !offered(desk, sel) {
                 continue;
             }
+            let n = choice::lib_count(&desk.counts, sel).0;
             let label = format!("{name} ({n})");
             if sel == LibSel::All {
                 rows::pill(ui, pal, &label, true, false).on_hover_text(
@@ -84,7 +94,6 @@ mod tests {
     struct Page {
         st: AppState,
         desk: DesktopUi,
-        dlg: SettingsDlg,
         _dir: tempfile::TempDir,
     }
 
@@ -100,8 +109,7 @@ mod tests {
                 g
             });
             st.library = crate::library::Library::new(games.collect());
-            let dlg = SettingsDlg::new(super::super::Tab::Appearance);
-            Page { st, desk: DesktopUi::new(), dlg, _dir: dir }
+            Page { st, desk: DesktopUi::new(), _dir: dir }
         }
 
         /// Draw the block with `events`: each text drawn, and where its middle is.
@@ -115,14 +123,14 @@ mod tests {
                     _ => {}
                 }
             }
-            let Page { st, desk, dlg, .. } = self;
+            let Page { st, desk, .. } = self;
             desk.counts = Counts::compute(&st.library);
             let ctx = st.ctx().clone();
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 1200.0));
             let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
             let pal = desk.pal;
             let mut full = ctx.run_ui(input, |ui| {
-                block(ui, st, dlg, &pal, desk);
+                block(ui, st, &pal, desk);
             });
             // Nothing renders here: unapplied texture changes would trip epaint's debug check.
             full.textures_delta.clear();
@@ -166,6 +174,19 @@ mod tests {
         p.st.config.desktop.show_hidden = false;
         p.st.library.games.iter_mut().for_each(|g| g.hidden = false);
         assert!(!p.shows(STILL_LISTED), "no hidden games");
+    }
+
+    /// The closed section's summary counts only the pills the block shows: not "Not in your
+    /// Steam library" while no game is in it.
+    #[test]
+    fn the_summary_counts_only_what_the_block_offers() {
+        let mut p = Page::new();
+        p.desk.counts = Counts::compute(&p.st.library);
+        assert_eq!(choice::lib_count(&p.desk.counts, LibSel::NotInSteamLibrary).0, 0);
+        p.st.config.desktop.sidebar.set_entry(LibSel::NotInSteamLibrary.key(), false);
+        assert_eq!(summary(&p.st, &p.desk), "everything shown");
+        p.st.config.desktop.sidebar.set_entry("hidden", false);
+        assert_eq!(summary(&p.st, &p.desk), "1 left out");
     }
 
     /// Unticking a section or an entry here drops its picks, like Hide this section does,
