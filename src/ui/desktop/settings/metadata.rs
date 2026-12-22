@@ -9,14 +9,6 @@ use crate::ui::desktop::sources_ui;
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     let mut ch = false;
-    // "Needs an API key — set it up below" in a list: open the section with that key.
-    match sources_ui::scroll_wanted(ui).as_deref() {
-        Some(n) if n == SourceKind::SteamGridDb.name() => d.reveal = Some("metadata.steamgriddb".into()),
-        Some(n) if n == SourceKind::Igdb.name() || n == SourceKind::TheGamesDb.name() => {
-            d.opened.insert("metadata.keys".into());
-        }
-        _ => {}
-    }
     ch |= section(ui, st, d, pal, Section::open("metadata.online", "Online metadata"), |ui, st, _| online(ui, st, pal));
     let lead = "Where a game's description, genres, companies and release date come from, asked in this \
                 order: the first store that knows the game fills them. IGDB and Wikipedia (above) fill \
@@ -44,7 +36,18 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     } else {
         "no key"
     };
-    let sgdb_wanted = sources_ui::take_scroll(ui, SourceKind::SteamGridDb);
+    // "Needs an API key — set it up below" in the list above (this frame or an earlier one):
+    // open the section with that key and bring it into view.
+    let wanted = sources_ui::scroll_wanted(ui);
+    let sgdb_wanted = wanted.as_deref() == Some(SourceKind::SteamGridDb.name());
+    if sgdb_wanted {
+        sources_ui::take_scroll(ui, SourceKind::SteamGridDb);
+        d.reveal = Some("metadata.steamgriddb".into());
+    }
+    if wanted.as_deref().is_some_and(|n| n == SourceKind::Igdb.name() || n == SourceKind::TheGamesDb.name()) {
+        // Opened here; the key's own part scrolls itself into view once it has opened.
+        d.opened.insert("metadata.keys".into());
+    }
     ch |= section(ui, st, d, pal, Section::closed("metadata.steamgriddb", "SteamGridDB").summary(sgdb), |ui, st, d| {
         steamgriddb(ui, st, d, sgdb_wanted, pal)
     });
@@ -305,6 +308,31 @@ mod tests {
         })
         .textures_delta
         .clear();
+    }
+
+    /// "Needs an API key — set it up below" on SteamGridDB in the artwork list opens the
+    /// SteamGridDB section (folded, as it starts) and shows the key field, for this visit only.
+    #[test]
+    fn the_set_it_up_link_opens_the_steamgriddb_section() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        let mut d = SettingsDlg::new(Tab::Metadata);
+        let shows_field = |st: &mut AppState, d: &mut SettingsDlg| {
+            let ctx = st.ctx().clone();
+            let pal = Pal::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                page(ui, st, d, &pal);
+            });
+            out.textures_delta.clear();
+            out.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.job.text == "API key"))
+        };
+        assert!(!shows_field(&mut st, &mut d), "folded at first");
+        // What the link does, in the middle of a frame drawn before this one.
+        let ctx = st.ctx().clone();
+        super::sources_ui::request_scroll(&ctx, SourceKind::SteamGridDb);
+        assert!(shows_field(&mut st, &mut d), "the link opens the section");
+        assert!(super::sources_ui::scroll_wanted_ctx(&ctx).is_none(), "the request is used up");
+        assert!(st.config.desktop.settings_open.is_empty(), "how it starts is unchanged");
     }
 
     /// Opening the page must not send the saved key to SteamGridDB: only an edit or Check does.
