@@ -197,8 +197,8 @@ impl<'u> Hits<'u> {
 
     /// Report in `f` the limits that `p`, just looked at, was the first to pass.
     fn note_cuts(&mut self, f: &mut Frame, p: &Piece) {
-        if f.base.read_out() {
-            f.out.cut(self.part, self.reads_up_to, p.kind(), &p.common().id);
+        if let Some(limit) = f.base.stopped_by(self.reads_up_to) {
+            f.out.cut(self.part, limit, p.kind(), &p.common().id);
         }
         if std::mem::take(&mut self.tally.over) {
             f.out.cut(self.part, Limit::Looks, p.kind(), &p.common().id);
@@ -390,10 +390,6 @@ impl Renderer {
         let base = f.painter.clone();
         let shows = base.clip_rect();
         for i in 0..pieces.len() {
-            if f.base.read_out() {
-                hits.note_cuts(f, &pieces[i]);
-                break;
-            }
             let (rect, drawn) = spot(shows, pieces, placed, i, at);
             // Where its scroll boxes put it.
             let (corner, cut) = placed.map_or((pieces[i].rect, pieces[i].clip), |m| (m[i].rect, m[i].clip));
@@ -430,9 +426,10 @@ impl Renderer {
                     f.screen = screen;
                 }
             }
-        }
-        if let Some(last) = pieces.last() {
-            hits.note_cuts(f, last);
+            hits.note_cuts(f, &pieces[i]);
+            if f.base.read_out() {
+                break;
+            }
         }
         f.painter = base;
     }

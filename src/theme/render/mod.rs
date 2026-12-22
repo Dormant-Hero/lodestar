@@ -22,6 +22,7 @@ mod elements;
 pub(crate) mod expr;
 pub mod gradient;
 mod items;
+mod letters;
 mod lists;
 mod motion;
 mod plan;
@@ -55,6 +56,7 @@ pub use backdrop::picks as backdrop_picks;
 use draw::*;
 use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use elements::*;
+use letters::Letters;
 use lists::*;
 pub use motion::desktop_reduces_motion;
 use motion::*;
@@ -261,6 +263,8 @@ pub struct Renderer {
     once: HashMap<*const Element, Rc<states::Once>>,
     /// What each part has used of its limits in the frame it was last drawn in.
     tallies: HashMap<DeskPart, states::Tally>,
+    /// The letters those parts have drawn in this frame, all of them together.
+    letters: Letters,
     /// The pointer's states that place an element and held in the last frame, by the element's
     /// state key (states.rs): what the next layout of its part places it by. In key order, as
     /// the arrangement key hashes them.
@@ -574,6 +578,7 @@ impl Renderer {
             vars: HashMap::new(),
             once: HashMap::new(),
             tallies: HashMap::new(),
+            letters: Letters::default(),
             pointed: Default::default(),
             unsettled: HashMap::new(),
             slot_sizes: HashMap::new(),
@@ -701,11 +706,13 @@ impl Renderer {
             self.sweep_states();
             self.trim_arrangements(last);
             self.trim_looks(last);
+            self.letters.next_frame(ui.input(|i| i.max_texture_side));
         }
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);
         painter.multiply_opacity(scene.opacity.clamp(0.0, 1.0));
         let reading = Reading::default();
+        let letters = std::mem::take(&mut self.letters);
         let base = Binder {
             game: scene.game,
             collection: scene.collection,
@@ -719,6 +726,7 @@ impl Renderer {
                 ui: d.ui,
                 place: d.place,
                 reading: Some(&reading),
+                letters: Some(&letters),
                 ..Default::default()
             }),
         };
@@ -797,7 +805,9 @@ impl Renderer {
         if let Some(opts) = controller_opts {
             self.opts = opts;
         }
-        f.out
+        let out = f.out;
+        self.letters = letters;
+        out
     }
 
     fn state(&mut self, kind: ViewKind, i: usize) -> &mut ElemState {
@@ -951,6 +961,9 @@ impl Renderer {
             let family = f.fonts.family(f.theme, style.font.as_deref());
             let color = fade(style.color.get().to_egui(), common.opacity.get());
             let px = (style.font_size.get() * sh * f.ts).max(4.0);
+            if !parts.iter().all(|(p, _)| f.letters_fit(p, style, px)) {
+                return;
+            }
             self.draw_chips(f, common, &parts, style, background.as_ref().map(Brush::average), px, pad, family, color);
             return;
         }

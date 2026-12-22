@@ -128,6 +128,11 @@ fn finding(cut: &Cut, game: Option<&str>) -> Finding {
              gradients and tiled pictures, once for every copy. It is cut off at {element}, and nothing after it is \
              drawn. Shorten its texts and conditions, or repeat fewer elements."
         ),
+        Limit::Letters => format!(
+            "its texts, with those of the other parts, take more letters than Lodestar draws in one frame. A letter \
+             counts once for every font and size it is shown in, a large one for more. It is cut off at {element}, \
+             and nothing after it is drawn. Use fewer text sizes, or smaller ones."
+        ),
         Limit::Looks => format!(
             "states give its elements more than 6,000 different looks at once. From {element} on, elements that \
              need another look are drawn without their states. Give fewer elements states."

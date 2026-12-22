@@ -172,12 +172,13 @@ in the file:
 | looks for the pointer (hover and press) made ahead in a part, its copies counted | 1,000; past them each is made the first time it is needed ([desktop.md](desktop.md), "States") |
 | what a part reads and draws: its texts, conditions and lists, and its gradients, tiled pictures, badges and stars, once for every copy | about 4 MB, with a text it shows counted 16 times (so 250 KB of text to show) |
 | what all the tiles, all the list rows or all the group headers in the window read and draw together | about 16 MB |
+| letters all the desktop parts in the window draw in one frame, a letter counted once for every font and size it shows in | about 3,500 at sizes for reading (14,000 in Japanese or Chinese), fewer of large ones |
 
-A part with too many elements or too much to read or draw is cut off, at the same place in every frame: what comes after isn't
-drawn. When tiles together have too much, the last ones stay empty. The creator's Check page says which part
-is cut off, at which element and by which limit, for the game the preview shows and for a window full of tiles.
-It also notes a part whose looks for the pointer aren't all made ahead, though nothing of that part is left out.
-Players see no message.
+A part with too many elements, too much to read or draw or too many letters is cut off, at the same place in every
+frame: what comes after isn't drawn. When tiles together have too much, the last ones stay empty. The creator's Check
+page says which part is cut off, at which element and by which limit, for the game the preview shows and for a window
+full of tiles. It also notes a part whose looks for the pointer aren't all made ahead, though nothing of that part is
+left out. Players see no message.
 
 A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over
 ([boxes.md](boxes.md)); pictures still short of room after that stay where they are.

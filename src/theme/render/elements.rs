@@ -319,12 +319,21 @@ impl Renderer {
         };
         // At most a fifth of a screen; a desktop part's frame is only as tall as the picture.
         let most = if f.base.desk.is_some() { inner.height() } else { sh * 0.2 };
-        let mut px = wanted.clamp(6.0, most.max(6.0));
+        // In a desktop part in steps of two points, so tiles without a picture share a few sizes
+        // rather than each have its own (letters.rs).
+        let step = |px: f32| if f.base.desk.is_some() { (px / 2.0).floor() * 2.0 } else { px };
+        let mut px = step(wanted.clamp(6.0, most.max(6.0)));
+        if !f.letters_fit(text, &st, px) {
+            return;
+        }
         let longest = text
             .split_whitespace()
             .map(|w| layout(&f.painter, w, fam.clone(), px, color, &st, None, None).size().x)
             .fold(0.0f32, f32::max);
-        px = word_fit_px(px, longest, inner.width()).max(6.0);
+        px = step(word_fit_px(px, longest, inner.width()).max(6.0));
+        if !f.letters_fit(text, &st, px) {
+            return;
+        }
         let rows = if line_height(px, st.line_spacing.get()) * 2.0 <= inner.height() { 2 } else { 1 };
         let g = layout(&f.painter, text, fam, px, color, &st, Some(inner.width()), Some(rows));
         let pos = galley_pos(inner, &g, Align::Center, VAlign::Center);
@@ -373,6 +382,9 @@ impl Renderer {
     ) {
         let (sw, sh) = (f.sw(), f.sh());
         let px = (style.font_size.get() * sh * f.ts).max(4.0);
+        if !f.letters_fit(text, style, px) {
+            return;
+        }
         let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
         let family = f.fonts.family(f.theme, style.font.as_deref());
         let color = fade(style.color.get().to_egui(), common.opacity.get());

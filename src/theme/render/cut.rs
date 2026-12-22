@@ -12,6 +12,8 @@ pub enum Limit {
     Elements,
     /// It reads no more texts, lists and conditions (`reading::READING`).
     Reading,
+    /// The window's parts together draw no more letters of new sizes (`letters::LETTERS`).
+    Letters,
     /// It draws no more looks from states (`states::LOOKS`).
     Looks,
     /// It makes no more looks for the pointer before they are needed (`states::AHEAD`).

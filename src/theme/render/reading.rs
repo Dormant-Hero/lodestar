@@ -68,9 +68,19 @@ impl<'a> Binder<'a> {
         }
     }
 
-    /// Nothing more may be read: values come out empty from here on.
+    /// The pass stops here: nothing more may be read, so values come out empty from here on, or a
+    /// text's letters don't fit (letters.rs).
     pub(super) fn read_out(&self) -> bool {
-        self.desk.and_then(|d| d.reading).is_some_and(|r| r.left() == 0)
+        self.desk.and_then(|d| d.reading).is_some_and(|r| r.left() == 0) || self.letters_over()
+    }
+
+    /// The limit the pass stops at, `reading` when it has read all it may.
+    pub(super) fn stopped_by(&self, reading: Limit) -> Option<Limit> {
+        self.read_out().then(|| if self.letters_over() { Limit::Letters } else { reading })
+    }
+
+    fn letters_over(&self) -> bool {
+        self.desk.and_then(|d| d.letters).is_some_and(|l| l.over.get())
     }
 }
 

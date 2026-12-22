@@ -303,6 +303,8 @@ pub struct DeskValues<'a> {
     pub this: SelfState,
     /// What may still be read (None: as much as there is).
     pub reading: Option<&'a super::Reading>,
+    /// The letters the window's parts have drawn in this frame.
+    pub letters: Option<&'a super::Letters>,
 }
 
 impl<'a> Binder<'a> {

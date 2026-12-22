@@ -1,0 +1,144 @@
+//! The limit on the letters a window's parts draw in one frame (`letters`).
+
+use super::*;
+
+const SIZE: Vec2 = vec2(1600.0, 1000.0);
+
+/// A stack of `n` elements of `kind`, called `t0`, `t1` …, with these keys for each.
+fn stack(n: usize, kind: &str, keys: impl Fn(usize) -> String) -> String {
+    let kids: String =
+        (0..n).map(|i| child(&format!("t{i}"), &keys(i)).replace("\"rect\"", &format!("\"{kind}\""))).collect();
+    format!("{PAGE}type = \"box\"\nlayout = \"stack\"\n{kids}")
+}
+
+fn font_size(i: usize) -> String {
+    format!("style = {{ font_size = {} }}", 100.0 + i as f32 / 10.0)
+}
+
+/// The sizes of the texts painted.
+fn sizes(out: &egui::FullOutput) -> Vec<f32> {
+    let size = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.font_id.size),
+        _ => None,
+    };
+    out.shapes.iter().filter_map(size).collect()
+}
+
+/// How full the texture is that all text is drawn into: emptied past 0.8.
+fn fill(h: &Harness) -> f32 {
+    h.ctx.fonts(|f| f.font_atlas_fill_ratio())
+}
+
+fn cuts(h: &Harness) -> Vec<(DeskPart, Limit, &str)> {
+    h.last_output.cuts.iter().map(|c| (c.part, c.limit, c.kind)).collect()
+}
+
+#[test]
+fn texts_in_many_sizes_stop_at_the_same_one_in_every_frame() {
+    let viewboxes: String = (0..400)
+        .map(|i| {
+            let inner = "[[desktop.views.page.elements.children.children]]\ntype = \"text\"\ntext = \"Words in it\"\n";
+            child("v", &format!("layout = \"viewbox\"\nwidth = {}\nheight = 200", 300 + i)).replace("rect", "box")
+                + inner
+        })
+        .collect();
+    let parts = [
+        ("text", stack(900, "text", |i| format!("text = \"Some words\"\n{}", font_size(i)))),
+        ("text", stack(900, "text", |i| format!("text = \"One | Two\"\nchips = true\n{}", font_size(i)))),
+        ("datetime", stack(900, "datetime", |i| format!("value = \"1999-12-31\"\n{}", font_size(i)))),
+        (
+            "image",
+            stack(900, "image", |i| {
+                format!("fallback_text = \"Some words\"\nfallback_style = {{ font_size = 400 }}\nheight = {}", 100 + i)
+            }),
+        ),
+        // Drawn at other sizes than the one they are measured in.
+        ("text", format!("{PAGE}type = \"box\"\nlayout = \"stack\"\n{viewboxes}")),
+    ];
+    for (i, (kind, src)) in parts.iter().enumerate() {
+        let mut h = Harness::new(src);
+        h.settle_fonts();
+        let mut painted = vec![];
+        for _ in 0..3 {
+            painted.push(h.draw(SIZE).shapes.len());
+            assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Letters, *kind)], "part {i}");
+            assert!(fill(&h) < 0.8, "part {i}: the texture is {} full", fill(&h));
+        }
+        assert!(painted[0] > 5 && painted.iter().all(|n| *n == painted[0]), "part {i}: {painted:?}");
+    }
+}
+
+#[test]
+fn a_text_that_doesnt_fit_isnt_drawn_at_all() {
+    // The texture has room for twenty of these letters at 320 points.
+    let letters: String = ('A'..='Z').chain('a'..='z').collect();
+    // Measured at 40 points, and drawn eight times as large.
+    let scaled = |keys: &str| {
+        let text = format!("text = \"{letters}\"\nstyle = {{ font_size = 40 }}\nwidth = 200\nheight = 100\n{keys}");
+        format!(
+            "{PAGE}type = \"box\"\nlayout = \"viewbox\"\nwidth = 1600\nheight = 800\n{}",
+            child("k", &text).replace("\"rect\"", "\"text\"")
+        )
+    };
+    let in_place_of_a_picture = |text: &str, width: usize| {
+        let style = "fallback_style = { font_size = 400 }";
+        format!("{PAGE}type = \"image\"\nfallback_text = \"{text}\"\n{style}\nwidth = {width}\nheight = 900\n")
+    };
+    for (what, src) in [
+        ("a text", scaled("")),
+        ("pills", scaled("chips = true")),
+        ("a name too large", in_place_of_a_picture(&letters, 1_600)),
+        // Its letters fit once, but not a second time in the size the width leaves them.
+        ("a name made smaller", in_place_of_a_picture(&letters[..11], 1_300)),
+    ] {
+        let mut h = Harness::new(&src);
+        h.settle_fonts();
+        let out = h.draw(SIZE);
+        assert_eq!((h.last_output.cuts.len(), h.last_output.cuts[0].limit), (1, Limit::Letters), "{what}");
+        assert_eq!(sizes(&out).len(), 0, "{what}");
+        assert!(fill(&h) < 0.5, "{what}: the texture is {} full", fill(&h));
+    }
+}
+
+#[test]
+fn the_parts_of_a_window_share_the_letters_of_a_frame() {
+    let page = stack(900, "text", |i| format!("text = \"Some words\"\n{}", font_size(i)));
+    let panel =
+        "[[desktop.views.panel.elements]]\ntype = \"text\"\nid = \"p\"\ntext = \"Q\"\nstyle = { font_size = 40 }\n";
+    let mut h = Harness::new(&format!("{page}{panel}"));
+    h.settle_fonts();
+    let drawn = |h: &mut Harness, parts: &[DeskPart]| {
+        h.draw_parts(SIZE, parts);
+        h.last_output.cuts.iter().map(|c| (c.part, c.limit)).collect::<Vec<_>>()
+    };
+    assert_eq!(drawn(&mut h, &[DeskPart::Panel]), []);
+    let both = [(DeskPart::Page, Limit::Letters), (DeskPart::Panel, Limit::Letters)];
+    assert_eq!(drawn(&mut h, &[DeskPart::Page, DeskPart::Panel]), both);
+    assert_eq!(drawn(&mut h, &[DeskPart::Panel]), [], "each frame has its own");
+}
+
+#[test]
+fn tiles_that_show_names_in_place_of_pictures_share_a_few_sizes() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"image\"\nfallback_text = \"{game.name}\"\n\
+        fallback_style = { font_size = 60 }\n";
+    let mut h = Harness::new(src);
+    h.settle_fonts();
+    h.part = DeskPart::Tile;
+    let games: Vec<Game> = (0..800)
+        .map(|i| Game { id: i + 1, ..Game::blank(&"abcdefghijklmnopqrstuvwxyz"[..3 + i as usize % 20]) })
+        .collect();
+    let out = h.draw_items(vec2(100.0, 150.0), &games);
+    assert_eq!(cuts(&h), []);
+    let mut sizes: Vec<u32> = sizes(&out).iter().map(|s| *s as u32).collect();
+    assert_eq!(sizes.len(), 800);
+    sizes.sort_unstable();
+    sizes.dedup();
+    assert!(sizes.iter().all(|s| s % 2 == 0) && sizes.len() > 5, "{sizes:?}");
+}
+
+#[test]
+fn a_name_in_place_of_a_small_picture_keeps_its_size() {
+    let mut h = Harness::new(&format!("{PAGE}type = \"image\"\nfallback_text = \"Abc\"\nheight = 40\n"));
+    h.settle_fonts();
+    assert_eq!(sizes(&h.draw(SIZE)), [14.0]);
+}

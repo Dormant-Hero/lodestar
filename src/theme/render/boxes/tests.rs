@@ -299,6 +299,7 @@ impl Harness {
         self.fonts.ensure(&self.ctx, &[&self.theme]);
         let desk_ui = self.ui;
         let (r, theme, fonts, images, game) = (&mut self.r, &self.theme, &self.fonts, &mut self.images, &self.game);
+        let mut said = Output::default();
         let mut out = self.ctx.run_ui(input, |ui| {
             for (part, prepared) in parts.iter().zip(&prepared) {
                 let scene = Scene {
@@ -317,9 +318,10 @@ impl Harness {
                         ..Default::default()
                     },
                 };
-                r.draw(ui, ui.max_rect(), theme, prepared, fonts, images, &scene);
+                said.cuts.append(&mut r.draw(ui, ui.max_rect(), theme, prepared, fonts, images, &scene).cuts);
             }
         });
+        self.last_output = said;
         out.textures_delta.clear();
     }
 
@@ -2336,6 +2338,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
 mod actions;
 mod each;
 mod fixture;
+mod letters;
 mod limits;
 mod slots;
 mod states;

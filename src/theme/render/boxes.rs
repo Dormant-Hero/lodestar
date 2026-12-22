@@ -424,6 +424,10 @@ impl Renderer {
         hits.tally.read += f.read_of(allowance);
         f.read_up_to(allowance);
         for step in &steps {
+            // What comes after the element the part is cut off at isn't there, slots too.
+            if f.base.read_out() {
+                break;
+            }
             match step {
                 Step::Paint(range) => {
                     let placed = placed.as_deref().map(|p| &p[range.clone()]);
@@ -598,11 +602,17 @@ impl Renderer {
             }
         };
         let ran_out = |f: &mut Frame, at: &mut Build, el: &Element| {
-            if b.read_out() {
+            let stopped = b.stopped_by(Limit::Reading);
+            if let Some(limit) = stopped {
                 at.left += 1;
-                f.out.cut(at.part, Limit::Reading, el.kind(), &el.common().id);
+                f.out.cut(at.part, limit, el.kind(), &el.common().id);
             }
-            b.read_out()
+            stopped.is_some()
+        };
+        // Whether a text that is measured fits is asked first, at the size it is measured in: the
+        // pass stops at one that doesn't (`ran_out`).
+        let fits = |f: &Frame, text: &str, style: &TextStyle| {
+            f.letters_fit(text.trim_end(), style, style.font_size.get().max(4.0));
         };
         for &(i, el) in els {
             if b.read_out() {
@@ -660,20 +670,30 @@ impl Renderer {
                     continue;
                 }
                 // Words that no item changes are measured.
-                Element::Text { text, .. } if repeated && !text.contains('{') => {
+                Element::Text { text, style, .. } if repeated && !text.contains('{') => {
                     b.charge(text.len() * reading::SHOWN);
+                    fits(f, text, style);
                 }
-                Element::DateTime { value, clock, format, .. } if !repeated || *clock || !value.contains('{') => {
-                    datetime_text(&b, value, *clock, format, crate::model::now_unix()).hash(h);
+                Element::DateTime { value, clock, format, style, .. }
+                    if !repeated || *clock || !value.contains('{') =>
+                {
+                    let text = datetime_text(&b, value, *clock, format, crate::model::now_unix());
+                    fits(f, &text, style);
+                    text.hash(h);
                 }
                 _ if repeated => {}
                 // What a pill holds and whether it has an icon or a bar change its size.
-                Element::Text { text, .. } if c.chips => {
+                Element::Text { text, style, .. } if c.chips => {
                     for (part, icon) in stack::chip_parts(&b, text) {
+                        fits(f, &part, style);
                         (part, icon.map(|i| std::mem::discriminant(&i))).hash(h);
                     }
                 }
-                Element::Text { text, .. } => b.resolve(text, false).hash(h),
+                Element::Text { text, style, .. } => {
+                    let text = b.resolve(text, false);
+                    fits(f, &text, style);
+                    text.hash(h);
+                }
                 Element::Image { fallback_text, .. } => {
                     let sizes = Sizes { binder: &b, palette: &f.theme.file.palette };
                     let fixed = |l: &Option<Length>| l.as_ref().and_then(|l| sizes.points(l)).is_some();
@@ -1023,6 +1043,9 @@ impl<'a, 'b> Frame<'a, 'b> {
     pub(super) fn read_up_to(&self, most: usize) {
         if let Some(reading) = self.base.desk.and_then(|d| d.reading) {
             reading.refill(most);
+        }
+        if let Some(letters) = self.base.desk.and_then(|d| d.letters) {
+            letters.over.set(false);
         }
     }
 
