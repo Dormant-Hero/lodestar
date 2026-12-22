@@ -43,7 +43,7 @@ children = [
     { type = "slot", id = "filters", slot = "filters_toggle", width = 32 },
     { type = "slot", id = "progress", slot = "progress", width = 120 },
     { type = "slot", id = "zoom", slot = "zoom", width = 120 },
-    { type = "datetime", id = "clock", value = "now", clock = true, format = "%H:%M" },
+    { type = "datetime", id = "clock", value = "now", style = { font_size = 14.0 }, clock = true, format = "%H:%M" },
     { type = "rect", id = "random", width = 24, height = 24, color = "#606060", action = "random", tooltip = "Pick a game for me" },
 ]
 
@@ -66,7 +66,7 @@ states = [
     { when = "{game.favorite}", set = { shadow = { color = "#ffcc0080", blur = 8 } } },
 ]
 children = [
-    { type = "text", id = "name", text = "{game.name}", dock = "bottom", visible_if = "{ui.show_names}" },
+    { type = "text", id = "name", text = "{game.name}", style = { font_size = 14.0 }, dock = "bottom", visible_if = "{ui.show_names}" },
     { type = "box", id = "art", layout = "overlay", height = "{ui.cover_height}", children = [
         { type = "slot", id = "cover", slot = "cover" },
         { type = "slot", id = "badges", slot = "badges", height = 20, valign = "top" },
@@ -83,7 +83,7 @@ background = "#202020"
 states = [{ when = "{item.alt}", set = { background = "#262626" } }]
 children = [
     { type = "image", id = "icon", path = "{art.icon}", width = 24, height = 24, cell = [0, 0] },
-    { type = "text", id = "name", text = "{game.name}", cell = [0, 1], valign = "center" },
+    { type = "text", id = "name", text = "{game.name}", style = { font_size = 14.0 }, cell = [0, 1], valign = "center" },
     { type = "rating", id = "score", value = "{game.score}", height = 12, cell = [0, 2], valign = "center" },
     { type = "rect", id = "star", width = 12, height = 12, color = "#ffcc00", visible_if = "{game.favorite}", action = "favorite", cell = [0, 3], valign = "center" },
 ]
@@ -152,9 +152,9 @@ children = [
     { type = "slot", id = "notices", slot = "notices", height = 24 },
     { type = "slot", id = "description", slot = "description", height = "auto" },
     { type = "slot", id = "features", slot = "features", height = 24 },
-    { type = "text", id = "notes", text = "{game.notes}" },
-    { type = "text", id = "more-header", text = "More details", action = "toggle:var.more" },
-    { type = "text", id = "more-body", text = "{game.series} {game.version} {game.region}", visible_if = "{var.more}" },
+    { type = "text", id = "notes", text = "{game.notes}", style = { font_size = 14.0 } },
+    { type = "text", id = "more-header", text = "More details", style = { font_size = 14.0 }, action = "toggle:var.more" },
+    { type = "text", id = "more-body", text = "{game.series} {game.version} {game.region}", style = { font_size = 14.0 }, visible_if = "{var.more}" },
 ]
 
 [[desktop.views.page.elements.children.children]]
@@ -166,7 +166,7 @@ direction = "horizontal"
 gap = 4
 repeat = "{game.genres}"
 children = [
-    { type = "text", id = "genre", text = "{each}", action = "filter:genre:{each}", tooltip = "Show {each} games" },
+    { type = "text", id = "genre", text = "{each}", style = { font_size = 14.0 }, action = "filter:genre:{each}", tooltip = "Show {each} games" },
 ]
 
 [[desktop.views.page.elements.children.children]]
@@ -177,7 +177,7 @@ layout = "stack"
 gap = 2
 repeat = "{game.links}"
 children = [
-    { type = "text", id = "link", text = "{each.name}", action = "link:{each.url}" },
+    { type = "text", id = "link", text = "{each.name}", style = { font_size = 14.0 }, action = "link:{each.url}" },
 ]
 
 [[desktop.views.page.elements.children.children]]
@@ -188,12 +188,12 @@ layout = "grid"
 row_sizes = ["auto", "auto", "auto"]
 column_sizes = [120, "*"]
 children = [
-    { type = "text", id = "developer-label", text = "Developer", cell = [0, 0] },
-    { type = "text", id = "developer", text = "{game.developer}", cell = [0, 1], action = "filter:developer" },
-    { type = "text", id = "platform-label", text = "Platform", cell = [1, 0] },
-    { type = "text", id = "platform", text = "{game.platform}", cell = [1, 1], action = "filter:platform" },
-    { type = "text", id = "year-label", text = "Released", cell = [2, 0] },
-    { type = "datetime", id = "released", value = "{game.releasedate}", format = "%Y", cell = [2, 1], action = "filter:year" },
+    { type = "text", id = "developer-label", text = "Developer", style = { font_size = 14.0 }, cell = [0, 0] },
+    { type = "text", id = "developer", text = "{game.developer}", style = { font_size = 14.0 }, cell = [0, 1], action = "filter:developer" },
+    { type = "text", id = "platform-label", text = "Platform", style = { font_size = 14.0 }, cell = [1, 0] },
+    { type = "text", id = "platform", text = "{game.platform}", style = { font_size = 14.0 }, cell = [1, 1], action = "filter:platform" },
+    { type = "text", id = "year-label", text = "Released", style = { font_size = 14.0 }, cell = [2, 0] },
+    { type = "datetime", id = "released", value = "{game.releasedate}", style = { font_size = 14.0 }, format = "%Y", cell = [2, 1], action = "filter:year" },
 ]
 
 [[desktop.views.page.elements.children.children]]
@@ -205,7 +205,7 @@ gap = 6
 children = [
     { type = "slot", id = "achievements", slot = "achievements", height = 60 },
     { type = "slot", id = "completion", slot = "completion", width = "auto", height = 24, halign = "left" },
-    { type = "text", id = "playtime", text = "{game.playtime}", action = "filter:playtime" },
+    { type = "text", id = "playtime", text = "{game.playtime}", style = { font_size = 14.0 }, action = "filter:playtime" },
     { type = "badges", id = "badges" },
 ]
 
@@ -217,15 +217,15 @@ layout = "stack"
 gap = 6
 children = [
     { type = "slot", id = "extras", slot = "extras", height = 80 },
-    { type = "text", id = "tags", text = "{game.tags}", action = "filter:tag" },
-    { type = "text", id = "source", text = "{game.source}", action = "filter:source" },
-    { type = "text", id = "publisher", text = "{game.publisher}", action = "filter:publisher" },
-    { type = "text", id = "completion-status", text = "{game.completion}", action = "filter:completion" },
-    { type = "text", id = "score", text = "{game.score}", action = "filter:score" },
-    { type = "text", id = "size", text = "{game.size}", action = "filter:size" },
-    { type = "text", id = "feature", text = "{game.controller}", action = "filter:feature" },
-    { type = "text", id = "time-to-beat", text = "Time to beat", action = "filter:timetobeat" },
-    { type = "text", id = "wiki", text = "Lodestar's home page", action = "link:https://example.com/lodestar" },
+    { type = "text", id = "tags", text = "{game.tags}", style = { font_size = 14.0 }, action = "filter:tag" },
+    { type = "text", id = "source", text = "{game.source}", style = { font_size = 14.0 }, action = "filter:source" },
+    { type = "text", id = "publisher", text = "{game.publisher}", style = { font_size = 14.0 }, action = "filter:publisher" },
+    { type = "text", id = "completion-status", text = "{game.completion}", style = { font_size = 14.0 }, action = "filter:completion" },
+    { type = "text", id = "score", text = "{game.score}", style = { font_size = 14.0 }, action = "filter:score" },
+    { type = "text", id = "size", text = "{game.size}", style = { font_size = 14.0 }, action = "filter:size" },
+    { type = "text", id = "feature", text = "{game.controller}", style = { font_size = 14.0 }, action = "filter:feature" },
+    { type = "text", id = "time-to-beat", text = "Time to beat", style = { font_size = 14.0 }, action = "filter:timetobeat" },
+    { type = "text", id = "wiki", text = "Lodestar's home page", style = { font_size = 14.0 }, action = "link:https://example.com/lodestar" },
 ]
 
 [[desktop.views.panel.elements]]
@@ -235,7 +235,7 @@ layout = "grid"
 row_sizes = ["auto", "*", "auto"]
 padding = [8, 8, 8, 8]
 children = [
-    { type = "text", id = "title", text = "{game.name}", cell = [0, 0] },
+    { type = "text", id = "title", text = "{game.name}", style = { font_size = 14.0 }, cell = [0, 0] },
     { type = "image", id = "cover", path = ["{art.cover}", "{art.icon}"], cell = [1, 0], width = "{ui.cover_width}", fit = "contain" },
     { type = "box", id = "go", cell = [2, 0], layout = "stack", direction = "horizontal", gap = 4, children = [
         { type = "rect", id = "library", width = 20, height = 20, color = "#404040", action = "open:library" },
