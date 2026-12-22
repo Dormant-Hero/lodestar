@@ -48,6 +48,14 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &P
                 .changed();
         }
     });
+    ch |= ui
+        .checkbox(&mut st.config.desktop.topbar.more, "Show the More button (•••)")
+        .on_hover_text(
+            "Off: right-click the bar, or ☰ → Top bar, for what you took off. On a bar too short for \
+             everything it comes back by itself.",
+        )
+        .changed();
+    let tb = &mut st.config.desktop.topbar;
     if any_hidden(tb) && ui.button("Show them all").clicked() {
         show_all(tb);
         ch = true;

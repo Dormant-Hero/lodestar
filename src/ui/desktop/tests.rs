@@ -2506,6 +2506,54 @@ fn an_arranged_bar_gives_way_without_overlapping() {
     assert!(ui.targets.centre(F("group")).is_some(), "back on the bar");
 }
 
+/// With the More button switched off, the controls taken off the bar are still in the bar's
+/// right-click menu and in ☰ → Top bar, with "Show the More button again".
+#[test]
+fn controls_off_the_bar_stay_in_reach_without_the_more_button() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    st.config.desktop.topbar.set(I::Sort, false);
+    st.config.desktop.topbar.more = false;
+    let (_, mut ui) = bar_ui(&mut st, 1480.0);
+    assert_eq!(ui.targets.centre(F("more")), None, "switched off");
+    let at = egui::pos2(420.0, 18.0);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+    frame_with(&mut ui, &mut st, vec![press(true)]);
+    frame_with(&mut ui, &mut st, vec![press(false)]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Sort: Name").is_some(), "{:?}", shown.iter().map(|(_, g)| g.text()).collect::<Vec<_>>());
+    let again = drawn_at(&shown, "Show the More button again").expect("offered");
+    click_at(&mut ui, &mut st, again);
+    assert!(st.config.desktop.topbar.more);
+    let (_, ui) = bar_ui(&mut st, 1480.0);
+    assert!(ui.targets.centre(F("more")).is_some(), "back");
+}
+
+/// ☰ → Top bar lists "Customise top bar…".
+#[test]
+fn the_app_menu_has_the_top_bar() {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    let shown = top_bar_texts(&mut ui, &mut st);
+    assert!(!shown.is_empty());
+    let menu = egui::Rect::from_center_size(egui::pos2(20.0, 18.0), egui::Vec2::ZERO);
+    let shown = click_at(&mut ui, &mut st, menu);
+    let top = drawn_at(&shown, "Top bar").expect("in the menu");
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(top.center())]);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let item = drawn_at(&shown, "Customise top bar…").expect("in the submenu");
+    click_at(&mut ui, &mut st, item);
+    assert_eq!(ui.dlg.settings.as_ref().map(|d| d.tab), Some(settings::Tab::Appearance));
+}
+
 /// The input of a 1400 × 900 window at `time` seconds.
 fn window_at(time: f64) -> egui::RawInput {
     egui::RawInput { time: Some(time), ..window(1400.0) }

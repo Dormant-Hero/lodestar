@@ -73,7 +73,7 @@ impl DesktopUi {
                 self.bar_today(ui, st, &tb, fit);
             }
         });
-        self.top_bar_menu(ui, &bg);
+        self.top_bar_menu(ui, st, &bg);
     }
 
     /// Everything after ☰ in today's order, without what was taken off the bar.
@@ -172,8 +172,9 @@ impl DesktopUi {
         });
     }
 
-    /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar).
-    fn top_bar_menu(&mut self, ui: &mut Ui, bg: &Response) {
+    /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar), then
+    /// the controls taken off the bar, each with its choices.
+    fn top_bar_menu(&mut self, ui: &mut Ui, st: &mut AppState, bg: &Response) {
         let right = ui.input(|i| i.pointer.secondary_clicked()) && ui.rect_contains_pointer(bg.rect);
         let open = right.then_some(egui::SetOpenCommand::Bool(true));
         egui::Popup::menu(bg).at_pointer_fixed().open_memory(open).show(|ui| {
@@ -181,7 +182,27 @@ impl DesktopUi {
             if ui.button("Customise top bar…").clicked() {
                 self.push(Action::TopBarSettings);
             }
+            self.taken_off_items(ui, st);
         });
+    }
+
+    /// The controls taken off the bar, each with its choices, and "Show the More button again"
+    /// while it is switched off: in the bar's right-click menu and ☰ → Top bar, so a keyboard or
+    /// pad user without the More button is never stuck.
+    fn taken_off_items(&mut self, ui: &mut Ui, st: &mut AppState) {
+        let d = &mut st.config.desktop;
+        let more = More::taken_off(&d.topbar, d.view);
+        if more.any() {
+            ui.separator();
+            self.more_contents(ui, d, more);
+        }
+        if !d.topbar.more {
+            ui.separator();
+            if ui.button("Show the More button again").clicked() {
+                d.topbar.more = true;
+                self.mark_config_dirty();
+            }
+        }
     }
 
     /// A search is on, asked for (Ctrl+F) or being typed: the search box shows even when taken
@@ -259,6 +280,18 @@ impl DesktopUi {
                 self.push(Action::GamerCard);
             }
             ui.separator();
+            ui.menu_button("Top bar", |ui| {
+                ui.set_min_width(200.0);
+                self.taken_off_items(ui, st);
+                if More::taken_off(&st.config.desktop.topbar, st.config.desktop.view).any()
+                    || !st.config.desktop.topbar.more
+                {
+                    ui.separator();
+                }
+                if ui.button("Customise top bar…").clicked() {
+                    self.push(Action::TopBarSettings);
+                }
+            });
             if ui.button("Settings…").clicked() {
                 self.push(Action::Settings(Tab::General));
             }
