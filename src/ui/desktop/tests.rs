@@ -2449,6 +2449,240 @@ fn the_playing_on_launch_link_opens_its_section() {
     assert_eq!(st.config.desktop.settings_open.get("general.playing"), Some(&false), "still folded next time");
 }
 
+/// A top bar arranged in three parts: `left` after ☰, `middle` centred, `right` at the edge.
+fn arranged(
+    st: &mut AppState,
+    left: &[crate::config::TopBarItem],
+    middle: &[crate::config::TopBarItem],
+    right: &[crate::config::TopBarItem],
+) {
+    let lanes = crate::config::Lanes { left: left.to_vec(), middle: middle.to_vec(), right: right.to_vec() };
+    st.config.desktop.topbar.set_lanes(&lanes);
+}
+
+/// The top bar in a window `width` wide after a few frames: its texts and the drawing's targets.
+fn bar_ui(st: &mut AppState, width: f32) -> (Vec<String>, DesktopUi) {
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    let mut shown = vec![];
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+        out.textures_delta.clear();
+        shown = texts(&out.shapes);
+    }
+    let bar = shown.into_iter().filter(|(r, _)| r.center().y < 40.0).map(|(_, g)| g.text().to_owned()).collect();
+    (bar, ui)
+}
+
+/// An arranged bar draws each part where it belongs: the middle search exactly in the window's
+/// centre, the left part after ☰ and the right part at the edge, in the order given.
+#[test]
+fn an_arranged_bar_keeps_its_parts() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Views], &[I::Search], &[I::Sort, I::Reverse, I::Details]);
+    let (bar, ui) = bar_ui(&mut st, 1480.0);
+    let at = |name| ui.targets.centre(F(name)).unwrap_or_else(|| panic!("{name} on the bar: {bar:?}"));
+    assert!((at("search").x - 740.0).abs() < 1.0, "centred: {:?}", at("search"));
+    assert!(at("views").x < at("search").x && at("search").x < at("sort").x);
+    assert!(at("sort").x < at("reverse").x && at("reverse").x < at("panel_toggle").x);
+    for gone in ["group", "show", "random", "explorer_toggle"] {
+        assert_eq!(ui.targets.centre(F(gone)), None, "{gone} is off the bar");
+    }
+    assert!(at("more").x > at("search").x && at("more").x < at("sort").x, "More holds them, before Sort");
+    assert!(!bar.iter().any(|t| t.starts_with("Group:") || t.starts_with("Show:")), "{bar:?}");
+}
+
+/// The top bar's controls as the last frame drew them, by name (the view buttons as one).
+fn bar_rects(ui: &DesktopUi) -> Vec<(&'static str, egui::Rect)> {
+    ui.targets
+        .last
+        .iter()
+        .filter_map(|(t, r)| match t {
+            targets::Target::Feature(n) if r.center().y < 40.0 => Some((*n, *r)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// On a bar too narrow for everything, the middle search narrows, then joins the right part,
+/// then the extras go into More, so that no two controls are drawn over each other, at any
+/// width, narrowing or widening, wherever the search, the level and the chips are, on today's
+/// bar too; a bar that stays the same width stays as it is; and a wider window brings it all
+/// back.
+#[test]
+fn an_arranged_bar_gives_way_without_overlapping() {
+    use crate::config::{GroupBy, QuickPreset, TopBarItem as I};
+    use targets::Target::Feature as F;
+    let all_right = [I::Show, I::Random, I::Group, I::Sort, I::Reverse, I::Sidebar, I::Details];
+    type Layout<'a> = (&'a str, &'a [I], &'a [I], &'a [I]);
+    let layouts: [Layout; 7] = [
+        ("full", &[I::Name, I::Views, I::CoverSize], &[I::Search], &all_right),
+        ("search left", &[I::Views, I::Search], &[], &[I::Show, I::Group, I::Sort, I::Details]),
+        ("search in the right part", &[I::Views], &[], &[I::Sort, I::Search, I::Details]),
+        ("level right", &[I::Views], &[I::Search], &[I::Card, I::Sort, I::Reverse, I::Details]),
+        ("level in the middle", &[I::Views, I::CoverSize], &[I::Card, I::Search], &[I::Sort, I::Details]),
+        ("chips", &[I::Views], &[I::Search], &[I::Random, I::Reverse, I::Details]),
+        ("today's with chips", &[], &[], &[]),
+    ];
+    for (what, left, middle, right) in layouts {
+        let mut st = card_lib(true);
+        if what.contains("chips") {
+            st.config.desktop.topbar.set(I::Show, false);
+            st.config.desktop.topbar.set(I::Group, false);
+            st.config.desktop.preset = QuickPreset::Installed;
+            st.config.desktop.group_by = GroupBy::Source;
+        }
+        if what != "today's with chips" {
+            arranged(&mut st, left, middle, right);
+        }
+        let narrowing = (640..=1600).rev().step_by(40);
+        for width in narrowing.chain((640..=1600).step_by(40)) {
+            let w = width as f32;
+            let (_, ui) = bar_ui(&mut st, w);
+            let rects = bar_rects(&ui);
+            for (n, (a, ra)) in rects.iter().enumerate() {
+                assert!(ra.left() >= -0.5 && ra.right() <= w + 0.5, "{what}: {a} off the bar at {width} px: {rects:?}");
+                for (b, rb) in &rects[n + 1..] {
+                    assert!(
+                        !ra.shrink(0.5).intersects(rb.shrink(0.5)),
+                        "{what}: {a} and {b} drawn over each other at {width} px: {rects:?}"
+                    );
+                }
+            }
+            if !what.starts_with("today") {
+                assert!(ui.targets.centre(F("search")).is_some(), "{what}: the search stays at {width} px");
+            }
+            // Drawn again at the same width: nothing moves.
+            let (_, again) = bar_ui(&mut st, w);
+            assert_eq!(bar_rects(&again), rects, "{what}: the bar changed by itself at {width} px");
+        }
+    }
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Name, I::Views, I::CoverSize], &[I::Search], &all_right);
+    for width in [640.0, 1000.0, 1900.0] {
+        bar_ui(&mut st, width);
+    }
+    let (_, ui) = bar_ui(&mut st, 1900.0);
+    assert!((ui.targets.centre(F("search")).unwrap().x - 950.0).abs() < 1.0, "back in the middle");
+    assert!(ui.targets.centre(F("group")).is_some(), "back on the bar");
+}
+
+/// A search outside the middle takes what the rest of the bar leaves it, up to its widest, and
+/// on a short bar is a button.
+#[test]
+fn a_search_beside_other_controls_takes_the_room_they_leave() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Views, I::Search], &[], &[I::Sort, I::Details]);
+    let (_, ui) = bar_ui(&mut st, 1480.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    assert!((search.width() - 292.0).abs() < 1.0, "its widest, 280 px and its frame: {search:?}");
+    let (_, ui) = bar_ui(&mut st, 640.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    let more = ui.targets.last.iter().find(|(t, _)| *t == F("more")).unwrap().1;
+    assert!(search.width() > 100.0 && search.width() < 280.0, "narrower: {search:?}");
+    assert!(search.right() + 6.0 <= more.left() + 0.5, "clear of the right part: {search:?} {more:?}");
+    let (_, ui) = bar_ui(&mut st, 420.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    assert!(search.width() < 100.0, "a button on a short bar: {search:?}");
+}
+
+/// A filter or grouping that is on while its control is off the bar shows as a chip by the
+/// search; its ✕ switches it off. Sort never has one.
+#[test]
+fn a_filter_off_the_bar_shows_as_a_chip_by_the_search() {
+    use crate::config::{GroupBy, QuickPreset, TopBarItem as I};
+    use targets::Target::Feature as F;
+    for customised in [false, true] {
+        let mut st = sort_lib();
+        for item in [I::Show, I::Group, I::Sort] {
+            st.config.desktop.topbar.set(item, false);
+        }
+        if customised {
+            arranged(&mut st, &[I::Views], &[I::Search], &[I::Reverse, I::Details]);
+        }
+        let (bar, _) = bar_ui(&mut st, 1480.0);
+        assert!(!bar.iter().any(|t| t == "Installed" || t.starts_with("Grouped by")), "nothing on, no chip: {bar:?}");
+        st.config.desktop.preset = QuickPreset::Installed;
+        st.config.desktop.group_by = GroupBy::Source;
+        let mut ui = DesktopUi::new();
+        ui.targets.on = true;
+        let bar = top_bar_texts(&mut ui, &mut st);
+        assert!(bar.iter().any(|t| t == "Installed"), "{bar:?}");
+        assert!(bar.iter().any(|t| t == "Grouped by Source"), "{bar:?}");
+        let search = ui.targets.centre(F("search")).unwrap();
+        let chip = ui.targets.centre(F("chip:show")).unwrap();
+        if customised {
+            assert!((search.x - 700.0).abs() < 1.0, "the chips leave the search in the centre: {search:?}");
+        }
+        assert!(chip.x > search.x && chip.x - search.x < 300.0, "by the search: {search:?} {chip:?}");
+        // Its ✕, at its right end.
+        let x = ui.targets.centre(F("chip:show")).unwrap();
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let label = drawn_at(&shown, "Installed").unwrap();
+        let close = egui::Rect::from_center_size(egui::pos2(label.right() + 16.0, x.y), egui::Vec2::ZERO);
+        click_at(&mut ui, &mut st, close);
+        assert_eq!(st.config.desktop.preset, QuickPreset::All, "✕ switches it off (customised: {customised})");
+        assert_eq!(st.config.desktop.group_by, GroupBy::Source, "the other stays");
+    }
+}
+
+/// With the More button switched off, the controls taken off the bar are still in the bar's
+/// right-click menu and in ☰ → Top bar, with "Show the More button again".
+#[test]
+fn controls_off_the_bar_stay_in_reach_without_the_more_button() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    st.config.desktop.topbar.set(I::Sort, false);
+    st.config.desktop.topbar.more = false;
+    let (_, mut ui) = bar_ui(&mut st, 1480.0);
+    assert_eq!(ui.targets.centre(F("more")), None, "switched off");
+    let at = egui::pos2(420.0, 18.0);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+    frame_with(&mut ui, &mut st, vec![press(true)]);
+    frame_with(&mut ui, &mut st, vec![press(false)]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Sort: Name").is_some(), "{:?}", shown.iter().map(|(_, g)| g.text()).collect::<Vec<_>>());
+    let again = drawn_at(&shown, "Show the More button again").expect("offered");
+    click_at(&mut ui, &mut st, again);
+    assert!(st.config.desktop.topbar.more);
+    let (_, ui) = bar_ui(&mut st, 1480.0);
+    assert!(ui.targets.centre(F("more")).is_some(), "back");
+}
+
+/// ☰ → Top bar lists "Customise top bar…".
+#[test]
+fn the_app_menu_has_the_top_bar() {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    let shown = top_bar_texts(&mut ui, &mut st);
+    assert!(!shown.is_empty());
+    let menu = egui::Rect::from_center_size(egui::pos2(20.0, 18.0), egui::Vec2::ZERO);
+    let shown = click_at(&mut ui, &mut st, menu);
+    let top = drawn_at(&shown, "Top bar").expect("in the menu");
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(top.center())]);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let item = drawn_at(&shown, "Customise top bar…").expect("in the submenu");
+    click_at(&mut ui, &mut st, item);
+    assert_eq!(ui.dlg.settings.as_ref().map(|d| d.tab), Some(settings::Tab::Appearance));
+}
+
 /// The input of a 1400 × 900 window at `time` seconds.
 fn window_at(time: f64) -> egui::RawInput {
     egui::RawInput { time: Some(time), ..window(1400.0) }

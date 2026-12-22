@@ -11,7 +11,8 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         ui,
         pal,
         "Click a control to take it off the top bar. You can still reach it from the bar's More menu \
-         (the three dots); the cover size is under Grid above.",
+         (the three dots), or, with that switched off, from the bar's right-click menu and ☰ → Top bar; \
+         the cover size is under Grid above.",
     );
     let mut ch = false;
     let card = crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements);
@@ -35,8 +36,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
                 ch = true;
             }
         }
-        // An extra, off until it is asked for: not one of the bar's own controls, so "Show them
-        // all" leaves it as it is.
+        // An extra, off until it is asked for: not one of the bar's own controls.
         if card {
             let g = &mut st.config.gamer_card;
             let r = rows::pill(ui, pal, "Gamer card level", g.bar_chip, true)
@@ -44,16 +44,33 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
             if r.clicked() {
                 g.bar_chip = !g.bar_chip;
                 ch = true;
+                // On an arranged bar without it, it goes back to its place.
+                if g.bar_chip {
+                    tb.set(TopBarItem::Card, true);
+                }
             }
         }
     });
+    row_separator(ui, pal);
+    ch |= rows::switch(
+        ui,
+        pal,
+        "Show the More button (•••)",
+        "Off: right-click the bar, or ☰ → Top bar, for what you took off",
+        Some("On a bar too short for everything, it comes back by itself."),
+        &mut st.config.desktop.topbar.more,
+    );
     let tb = &mut st.config.desktop.topbar;
-    if any_hidden(tb) {
+    let level_off = st.config.gamer_card.bar_chip && !tb.shows(TopBarItem::Card);
+    if any_hidden(tb) || level_off {
         row_separator(ui, pal);
         let mut all = false;
         rows::row(ui, pal, "Everything back on the bar", "", None, |ui| all = ui.button("Show them all").clicked());
         if all {
             show_all(tb);
+            if level_off {
+                tb.set(TopBarItem::Card, true);
+            }
             ch = true;
         }
     }
@@ -78,7 +95,7 @@ mod tests {
     /// a newer version's choices alone.
     #[test]
     fn show_them_all_keeps_a_newer_versions_choices() {
-        let mut tb = TopBarChoice { hidden: vec!["badges".into()] };
+        let mut tb = TopBarChoice { hidden: vec!["badges".into()], ..Default::default() };
         assert!(!any_hidden(&tb), "nothing this version knows is hidden");
         tb.set(TopBarItem::Group, false);
         tb.set(TopBarItem::Search, false);

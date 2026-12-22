@@ -7,6 +7,8 @@ use crate::config::{DesktopConfig, DesktopView, GroupBy, QuickPreset, SortBy, To
 use crate::ui::widgets::{Icon, icon_button, paint_icon, readable_on};
 use egui::{Align, Color32, Layout, Response, RichText, Sense, Ui, vec2};
 
+mod arranged;
+
 /// The bar's height, and the size of the items on it.
 pub(super) const BAR_H: f32 = 28.0;
 
@@ -16,6 +18,9 @@ pub(super) const BAR_H: f32 = 28.0;
 fn search_width(room: f32) -> Option<f32> {
     (room >= 90.0).then(|| room.min(280.0))
 }
+
+/// The least room `search_box` draws a box in, rather than a button.
+const SEARCH_ROOM_MIN: f32 = 102.0;
 
 /// From this width on, the search box says what it searches and its key.
 const SEARCH_FULL_HINT: f32 = 200.0;
@@ -65,101 +70,126 @@ impl DesktopUi {
             let menu = self.app_menu(ui, st);
             self.targets.record(Target::Feature("menu"), menu.rect);
             ui.add_space(4.0);
-            if fit.wordmark && tb.shows(TopBarItem::Name) {
-                let name = self.wordmark(ui);
-                self.targets.record(Target::Feature("name"), name.rect);
-                ui.add_space(10.0);
+            if tb.customised() {
+                self.bar_arranged(ui, st, &tb);
+            } else {
+                self.bar_today(ui, st, &tb, fit);
             }
-            // The view this frame started with.
-            let view = st.config.desktop.view;
-            if tb.shows(TopBarItem::Views) {
-                let buttons = self.view_buttons(ui, &mut st.config.desktop, fit);
-                let views = buttons.iter().fold(buttons[0].rect, |all, b| all.union(b.rect));
-                self.targets.record(Target::Feature("views"), views);
-                for (b, action) in buttons.iter().zip(["view:details", "view:grid", "view:list"]) {
-                    self.targets.record(Target::Action(action), b.rect);
-                }
-            }
-            // Before the slider, so it stays where it is in every view.
-            let card_chip = crate::ui::gamer_card::in_top_bar(st);
-            let mut card_off = card_chip;
-            if card_chip && let Some(chip) = self.card_chip(ui, st, fit) {
-                self.targets.record(Target::Feature("gamer_card"), chip.rect);
-                card_off = false;
-            }
-            if view == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
-                ui.add_space(10.0);
-                let zoom = self.cover_size(ui, &mut st.config.desktop);
-                self.targets.record(Target::Feature("zoom"), zoom.rect);
-            }
-
-            // ---- right side, from the right edge
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                let d = &mut st.config.desktop;
-                if view != DesktopView::Details && tb.shows(TopBarItem::Details) {
-                    let panel = self.details_panel_button(ui, d);
-                    self.targets.record(Target::Feature("panel_toggle"), panel.rect);
-                }
-                if tb.shows(TopBarItem::Sidebar) {
-                    let sidebar = self.sidebar_button(ui, d);
-                    self.targets.record(Target::Feature("explorer_toggle"), sidebar.rect);
-                }
-                ui.add_space(4.0);
-                if tb.shows(TopBarItem::Reverse) {
-                    let reverse = self.reverse_button(ui, d);
-                    self.targets.record(Target::Feature("reverse"), reverse.rect);
-                }
-                if tb.shows(TopBarItem::Sort) {
-                    let sort = self.sort_combo(ui, d, fit);
-                    self.targets.record(Target::Feature("sort"), sort.rect);
-                }
-                // Group by (every view; shown anyway while grouping).
-                let group_w = (tb.shows(TopBarItem::Group) && (fit.group || d.group_by != GroupBy::None))
-                    .then(|| group_combo_width(fit));
-                let preset_w = if tb.shows(TopBarItem::Show) { self.preset_combo_width(d, fit) } else { None };
-                let mut more = More::taken_off(&tb, view);
-                let dice = tb.shows(TopBarItem::Random);
-                let buttons = usize::from(dice) + usize::from(more.any());
-                if extras_fit(ui.available_width(), group_w, preset_w, buttons) {
-                    if group_w.is_some() {
-                        let group = self.group_by_combo(ui, d, fit);
-                        self.targets.record(Target::Feature("group"), group.rect);
-                    }
-                    if dice {
-                        let random = self.random_button(ui);
-                        self.targets.record(Target::Feature("random"), random.rect);
-                    }
-                    ui.add_space(4.0);
-                    if tb.shows(TopBarItem::Show)
-                        && let Some(show) = self.quick_presets(ui, d, fit)
-                    {
-                        self.targets.record(Target::Feature("show"), show.rect);
-                    }
-                } else {
-                    // A bar too short for them (a small window at a large UI scale): in a menu
-                    // rather than over the view buttons.
-                    more.too_short();
-                }
-                // No room for the level: with what else is in the menu (☰ always has the card).
-                more.card = card_off && more.any();
-                if more.any() {
-                    let more = self.more_menu(ui, d, more);
-                    self.targets.record(Target::Feature("more"), more.rect);
-                }
-                ui.add_space(4.0);
-                // Taken off the bar: back while a search is on or being typed (Ctrl+F).
-                if tb.shows(TopBarItem::Search) || self.search_in_use(ui) {
-                    let search = self.search_box(ui);
-                    self.targets.record(Target::Feature("search"), search.rect);
-                }
-            });
         });
-        self.top_bar_menu(ui, &bg);
+        self.top_bar_menu(ui, st, &bg);
     }
 
-    /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar).
-    fn top_bar_menu(&mut self, ui: &mut Ui, bg: &Response) {
+    /// Everything after ☰ in today's order, without what was taken off the bar.
+    fn bar_today(&mut self, ui: &mut Ui, st: &mut AppState, tb: &TopBarChoice, fit: BarFit) {
+        if fit.wordmark && tb.shows(TopBarItem::Name) {
+            let name = self.wordmark(ui);
+            self.targets.record(Target::Feature("name"), name.rect);
+            ui.add_space(10.0);
+        }
+        // The view this frame started with.
+        let view = st.config.desktop.view;
+        if tb.shows(TopBarItem::Views) {
+            let buttons = self.view_buttons(ui, &mut st.config.desktop, fit);
+            let views = buttons.iter().fold(buttons[0].rect, |all, b| all.union(b.rect));
+            self.targets.record(Target::Feature("views"), views);
+            for (b, action) in buttons.iter().zip(["view:details", "view:grid", "view:list"]) {
+                self.targets.record(Target::Action(action), b.rect);
+            }
+        }
+        // Before the slider, so it stays where it is in every view.
+        let card_chip = crate::ui::gamer_card::in_top_bar(st) && tb.shows(TopBarItem::Card);
+        let mut card_off = card_chip;
+        let room = ui.available_width() - CHIP_GAP - self.room_after_views(ui, &st.config.desktop, fit);
+        if card_chip && let Some(chip) = self.card_chip(ui, st, room, false) {
+            self.targets.record(Target::Feature("gamer_card"), chip.rect);
+            card_off = false;
+        }
+        if view == DesktopView::Grid && fit.slider && tb.shows(TopBarItem::CoverSize) {
+            ui.add_space(10.0);
+            let zoom = self.cover_size(ui, &mut st.config.desktop);
+            self.targets.record(Target::Feature("zoom"), zoom.rect);
+        }
+
+        // ---- right side, from the right edge
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let d = &mut st.config.desktop;
+            if view != DesktopView::Details && tb.shows(TopBarItem::Details) {
+                let panel = self.details_panel_button(ui, d);
+                self.targets.record(Target::Feature("panel_toggle"), panel.rect);
+            }
+            if tb.shows(TopBarItem::Sidebar) {
+                let sidebar = self.sidebar_button(ui, d);
+                self.targets.record(Target::Feature("explorer_toggle"), sidebar.rect);
+            }
+            ui.add_space(4.0);
+            if tb.shows(TopBarItem::Reverse) {
+                let reverse = self.reverse_button(ui, d);
+                self.targets.record(Target::Feature("reverse"), reverse.rect);
+            }
+            if tb.shows(TopBarItem::Sort) {
+                let sort = self.sort_combo(ui, d, fit);
+                self.targets.record(Target::Feature("sort"), sort.rect);
+            }
+            // Group by (every view; shown anyway while grouping).
+            let group_w = (tb.shows(TopBarItem::Group) && (fit.group || d.group_by != GroupBy::None))
+                .then(|| group_combo_width(fit));
+            let preset_w = if tb.shows(TopBarItem::Show) { self.preset_combo_width(d, fit) } else { None };
+            let mut more = More::taken_off(tb, view);
+            // Taken off the bar: back while a search is on or being typed (Ctrl+F).
+            let search = tb.shows(TopBarItem::Search) || self.search_in_use(ui);
+            let dice = tb.shows(TopBarItem::Random);
+            let buttons = usize::from(dice) + usize::from(more.any() && tb.more);
+            let fits = extras_fit(ui.available_width(), group_w, preset_w, buttons);
+            if fits {
+                if group_w.is_some() {
+                    let group = self.group_by_combo(ui, d, fit);
+                    self.targets.record(Target::Feature("group"), group.rect);
+                }
+                if dice {
+                    let random = self.random_button(ui);
+                    self.targets.record(Target::Feature("random"), random.rect);
+                }
+                ui.add_space(4.0);
+                if tb.shows(TopBarItem::Show)
+                    && let Some(show) = self.quick_presets(ui, d, fit)
+                {
+                    self.targets.record(Target::Feature("show"), show.rect);
+                }
+            } else {
+                // A bar too short for them (a small window at a large UI scale): in a menu
+                // rather than over the view buttons.
+                more.too_short();
+            }
+            // No room for the level: with what else is in the menu (☰ always has the card).
+            more.card = card_off && more.any();
+            // The chips by the search, while they leave it room for its box (More counted
+            // as shown); else the More button, lit, says a filter is on.
+            let chips = chip_list(&st.config.desktop, tb);
+            let chips_w = chips_width(ui, &chips);
+            let search_need = if search { SEARCH_ROOM_MIN } else { 0.0 };
+            let chips_fit = chips_w == 0.0 || ui.available_width() - (BAR_H + 10.0) - chips_w >= search_need;
+            // Switched off, it still comes back on a bar too short for what it holds.
+            if more.any() && (tb.more || !fits || !chips_fit) {
+                let more = self.more_menu(ui, &mut st.config.desktop, more);
+                self.targets.record(Target::Feature("more"), more.rect);
+            }
+            ui.add_space(4.0);
+            if chips_fit {
+                // Right to left: drawn before the search, they show after it.
+                self.search_chips(ui, st, &chips);
+            }
+            // Taken off the bar: back while a search is on or being typed (Ctrl+F).
+            if search {
+                let search = self.search_box(ui, ui.available_width());
+                self.targets.record(Target::Feature("search"), search.rect);
+            }
+        });
+    }
+
+    /// The bar's right-click menu: "Customise top bar…" (Settings → Appearance → Top bar), then,
+    /// with the More button switched off, the controls taken off the bar, each with its choices.
+    fn top_bar_menu(&mut self, ui: &mut Ui, st: &mut AppState, bg: &Response) {
         let right = ui.input(|i| i.pointer.secondary_clicked()) && ui.rect_contains_pointer(bg.rect);
         let open = right.then_some(egui::SetOpenCommand::Bool(true));
         egui::Popup::menu(bg).at_pointer_fixed().open_memory(open).show(|ui| {
@@ -167,7 +197,30 @@ impl DesktopUi {
             if ui.button("Customise top bar…").clicked() {
                 self.push(Action::TopBarSettings);
             }
+            // With the More button switched off, what it would hold.
+            if !st.config.desktop.topbar.more {
+                self.taken_off_items(ui, st);
+            }
         });
+    }
+
+    /// The controls taken off the bar, each with its choices, and "Show the More button again"
+    /// while it is switched off: in the bar's right-click menu and ☰ → Top bar, so a keyboard or
+    /// pad user without the More button is never stuck.
+    fn taken_off_items(&mut self, ui: &mut Ui, st: &mut AppState) {
+        let d = &mut st.config.desktop;
+        let more = More::taken_off(&d.topbar, d.view);
+        if more.any() {
+            ui.separator();
+            self.more_contents(ui, d, more);
+        }
+        if !d.topbar.more {
+            ui.separator();
+            if ui.button("Show the More button again").clicked() {
+                d.topbar.more = true;
+                self.mark_config_dirty();
+            }
+        }
     }
 
     /// A search is on, asked for (Ctrl+F) or being typed: the search box shows even when taken
@@ -245,6 +298,18 @@ impl DesktopUi {
                 self.push(Action::GamerCard);
             }
             ui.separator();
+            ui.menu_button("Top bar", |ui| {
+                ui.set_min_width(200.0);
+                self.taken_off_items(ui, st);
+                if More::taken_off(&st.config.desktop.topbar, st.config.desktop.view).any()
+                    || !st.config.desktop.topbar.more
+                {
+                    ui.separator();
+                }
+                if ui.button("Customise top bar…").clicked() {
+                    self.push(Action::TopBarSettings);
+                }
+            });
             if ui.button("Settings…").clicked() {
                 self.push(Action::Settings(Tab::General));
             }
@@ -331,8 +396,10 @@ impl DesktopUi {
     }
 
     /// The gamer card's level (Settings → Achievements): opens the card, or closes it again. It
-    /// only shows what is worked out already; None on a bar too narrow for it.
-    fn card_chip(&mut self, ui: &mut Ui, st: &mut AppState, fit: BarFit) -> Option<Response> {
+    /// only shows what is worked out already: "Level 12" when `room` (what is left for it on the
+    /// bar) has room for it, else the number only, else nothing (None). `short_only`: the number
+    /// only, whatever the room.
+    fn card_chip(&mut self, ui: &mut Ui, st: &mut AppState, room: f32, short_only: bool) -> Option<Response> {
         use crate::ui::gamer_card::{self as gc, paint};
         const MARK: f32 = 18.0;
         let level = gc::card(st).map(|c| c.level);
@@ -343,8 +410,8 @@ impl DesktopUi {
         let short = level.map(|l| text(l.level.to_string()));
         let width = |text_w: f32| 8.0 + MARK + 6.0 + text_w + 10.0;
         let short_w = short.as_ref().map_or(8.0 + MARK + 8.0, |g| width(g.size().x));
-        let room = ui.available_width() - CHIP_GAP - self.room_after_views(ui, &st.config.desktop, fit);
-        let (w, label) = match ChipForm::for_room(room, width(full.size().x), short_w)? {
+        let full_w = if short_only { f32::INFINITY } else { width(full.size().x) };
+        let (w, label) = match ChipForm::for_room(room, full_w, short_w)? {
             ChipForm::Full => (width(full.size().x), Some(full)),
             ChipForm::Short => (short_w, short),
         };
@@ -623,6 +690,13 @@ impl DesktopUi {
     fn more_menu(&mut self, ui: &mut Ui, d: &mut DesktopConfig, more: More) -> Response {
         let on = (more.group && d.group_by != GroupBy::None) || (more.show && d.preset != QuickPreset::All);
         let btn = icon_button(ui, Icon::More, on, BAR_H, &more.tip());
+        egui::Popup::menu(&btn).show(|ui| self.more_contents(ui, d, more));
+        btn
+    }
+
+    /// What the More menu holds: `more`'s controls, each with the choices it has on the bar. A
+    /// choice applies at once.
+    fn more_contents(&mut self, ui: &mut Ui, d: &mut DesktopConfig, more: More) {
         let (group_before, preset_before, sort_before, view_before) = (d.group_by, d.preset, d.sort, d.view);
         let mut preset = d.preset;
         let show_text = self.preset_text(d.preset);
@@ -630,79 +704,77 @@ impl DesktopUi {
         let locked_tip = self.sort_lock_tip(d);
         let (mut random, mut search, mut reverse, mut sidebar, mut details) = (false, false, false, false, false);
         let mut view = d.view;
-        egui::Popup::menu(&btn).show(|ui| {
-            if more.views {
-                let name = VIEWS.iter().find(|v| v.0 == view).map_or("", |v| v.2);
-                ui.menu_button(format!("View: {name}"), |ui| {
-                    for (v, _, label) in VIEWS {
-                        ui.selectable_value(&mut view, v, label);
-                    }
-                });
-            }
-            if more.search {
-                search = ui.add(egui::Button::new("Search").shortcut_text("Ctrl+F")).clicked();
-            }
-            if more.sort {
-                let text = if locked {
-                    format!("Sort: {} (locked)", eff_sort.label())
-                } else {
-                    format!("Sort: {}", eff_sort.label())
-                };
-                ui.add_enabled_ui(!locked, |ui| {
-                    ui.menu_button(text, |ui| {
-                        let max_h = ui.ctx().content_rect().height() - 40.0;
-                        egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            for s in SortBy::ALL {
-                                ui.selectable_value(&mut d.sort, s, s.label());
-                            }
-                        });
-                    })
-                    .response
-                    .on_disabled_hover_text(locked_tip);
-                });
-            }
-            if more.reverse {
-                let mut rev = eff_rev;
-                reverse = ui
-                    .add_enabled(!locked, egui::Checkbox::new(&mut rev, "Reverse order"))
-                    .on_disabled_hover_text(locked_tip)
-                    .changed();
-            }
-            if more.group {
-                ui.menu_button(format!("Group: {}", d.group_by.label()), |ui| {
-                    // A short window: the list scrolls rather than run off the screen.
+        if more.views {
+            let name = VIEWS.iter().find(|v| v.0 == view).map_or("", |v| v.2);
+            ui.menu_button(format!("View: {name}"), |ui| {
+                for (v, _, label) in VIEWS {
+                    ui.selectable_value(&mut view, v, label);
+                }
+            });
+        }
+        if more.search {
+            search = ui.add(egui::Button::new("Search").shortcut_text("Ctrl+F")).clicked();
+        }
+        if more.sort {
+            let text = if locked {
+                format!("Sort: {} (locked)", eff_sort.label())
+            } else {
+                format!("Sort: {}", eff_sort.label())
+            };
+            ui.add_enabled_ui(!locked, |ui| {
+                ui.menu_button(text, |ui| {
                     let max_h = ui.ctx().content_rect().height() - 40.0;
                     egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 3.0;
-                        for g in GroupBy::ALL {
-                            ui.selectable_value(&mut d.group_by, g, g.label());
+                        for s in SortBy::ALL {
+                            ui.selectable_value(&mut d.sort, s, s.label());
                         }
                     });
-                });
-            }
-            if more.show {
-                ui.menu_button(show_text, |ui| {
-                    for p in QuickPreset::ALL {
-                        ui.selectable_value(&mut preset, p, p.label()).on_hover_text(p.tip());
+                })
+                .response
+                .on_disabled_hover_text(locked_tip);
+            });
+        }
+        if more.reverse {
+            let mut rev = eff_rev;
+            reverse = ui
+                .add_enabled(!locked, egui::Checkbox::new(&mut rev, "Reverse order"))
+                .on_disabled_hover_text(locked_tip)
+                .changed();
+        }
+        if more.group {
+            ui.menu_button(format!("Group: {}", d.group_by.label()), |ui| {
+                // A short window: the list scrolls rather than run off the screen.
+                let max_h = ui.ctx().content_rect().height() - 40.0;
+                egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    for g in GroupBy::ALL {
+                        ui.selectable_value(&mut d.group_by, g, g.label());
                     }
                 });
-            }
-            if more.random {
-                random = ui.button("Random game (Ctrl+R)").clicked();
-            }
-            if more.sidebar {
-                let mut on = d.show_sidebar;
-                sidebar = ui.checkbox(&mut on, "Sidebar").changed();
-            }
-            if more.details {
-                let mut on = d.show_details_panel;
-                details = ui.checkbox(&mut on, "Details panel").changed();
-            }
-            if more.card && ui.button("Gamer card").clicked() {
-                self.push(Action::GamerCard);
-            }
-        });
+            });
+        }
+        if more.show {
+            ui.menu_button(show_text, |ui| {
+                for p in QuickPreset::ALL {
+                    ui.selectable_value(&mut preset, p, p.label()).on_hover_text(p.tip());
+                }
+            });
+        }
+        if more.random {
+            random = ui.button("Random game (Ctrl+R)").clicked();
+        }
+        if more.sidebar {
+            let mut on = d.show_sidebar;
+            sidebar = ui.checkbox(&mut on, "Sidebar").changed();
+        }
+        if more.details {
+            let mut on = d.show_details_panel;
+            details = ui.checkbox(&mut on, "Details panel").changed();
+        }
+        if more.card && ui.button("Gamer card").clicked() {
+            self.push(Action::GamerCard);
+        }
         if d.group_by != group_before {
             self.scroll_to_sel = true;
             self.mark_config_dirty();
@@ -734,7 +806,6 @@ impl DesktopUi {
             d.show_details_panel = !d.show_details_panel;
             self.mark_config_dirty();
         }
-        btn
     }
 
     pub(super) fn set_preset(&mut self, d: &mut DesktopConfig, p: QuickPreset) {
@@ -743,9 +814,10 @@ impl DesktopUi {
         self.mark_config_dirty();
     }
 
-    /// The search box, or on a short bar a search button that opens it below.
-    fn search_box(&mut self, ui: &mut Ui) -> Response {
-        if let Some(width) = search_width(ui.available_width() - 12.0) {
+    /// The search box in `room`, or with too little of it a search button that opens the box
+    /// below.
+    fn search_box(&mut self, ui: &mut Ui, room: f32) -> Response {
+        if let Some(width) = search_width(room - 12.0) {
             return self.search_field(ui, width).response;
         }
         let q = self.filter.search.trim();
@@ -980,6 +1052,81 @@ fn seg_button(ui: &mut Ui, icon: Icon, label: &str, show_label: bool, selected: 
         );
     }
     resp.on_hover_text(format!("{label} view"))
+}
+
+/// A chip by the search: a filter or grouping that is on while its control is off the bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FilterChip {
+    Show,
+    Group,
+}
+
+/// The chips the search has by it now, with their labels ("Installed", "Grouped by Source").
+/// None while nothing is on; sort never has one, every list has a sort.
+fn chip_list(d: &DesktopConfig, tb: &TopBarChoice) -> Vec<(FilterChip, String)> {
+    let mut chips = vec![];
+    if !tb.shows(TopBarItem::Show) && d.preset != QuickPreset::All {
+        chips.push((FilterChip::Show, d.preset.label().to_string()));
+    }
+    if !tb.shows(TopBarItem::Group) && d.group_by != GroupBy::None {
+        chips.push((FilterChip::Group, format!("Grouped by {}", d.group_by.label())));
+    }
+    chips
+}
+
+const CHIP_FONT: f32 = 12.5;
+/// The ✕ part of a chip, and the gap between two chips.
+const CHIP_X_W: f32 = 22.0;
+const CHIPS_GAP: f32 = 6.0;
+
+/// A chip's width for `label`.
+fn chip_width(ui: &Ui, label: &str) -> f32 {
+    let g = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(CHIP_FONT), Color32::WHITE);
+    g.size().x + 20.0 + CHIP_X_W
+}
+
+/// What `chips` take of the bar, the spacing after them too; 0 for none.
+fn chips_width(ui: &Ui, chips: &[(FilterChip, String)]) -> f32 {
+    chips.iter().map(|(_, l)| chip_width(ui, l) + CHIPS_GAP).sum()
+}
+
+/// One chip in `pill`: an accent pill with `label` and a ✕ at its right end. The body is a button
+/// (it opens the control's choices), read out as `spoken`; the ✕ switches it off. Returns the
+/// body and whether the ✕ was clicked. The body comes first for Tab, whatever the layout.
+fn filter_chip(ui: &mut Ui, pill: egui::Rect, label: &str, spoken: &str, pal: &super::Pal) -> (Response, bool) {
+    let g = ui.painter().layout_no_wrap(label.to_owned(), egui::FontId::proportional(CHIP_FONT), pal.text);
+    let h = pill.height();
+    let x_rect = egui::Rect::from_min_max(egui::pos2(pill.right() - CHIP_X_W, pill.top()), pill.max);
+    let body_rect = egui::Rect::from_min_max(pill.min, egui::pos2(x_rect.left(), pill.bottom()));
+    let id = egui::Id::unique(("ls_filter_chip", label));
+    let body = ui.interact(body_rect, id, Sense::click());
+    let x = ui.interact(x_rect, id.with("x"), Sense::click());
+    if ui.is_rect_visible(pill) {
+        let p = ui.painter();
+        let fill = if body.hovered() || x.hovered() { 70 } else { 46 };
+        p.rect_filled(pill, h / 2.0, crate::ui::widgets::with_alpha(pal.accent, fill));
+        p.rect_stroke(
+            pill,
+            h / 2.0,
+            egui::Stroke::new(1.0, crate::ui::widgets::with_alpha(pal.accent, 170)),
+            egui::StrokeKind::Inside,
+        );
+        p.galley(egui::pos2(body_rect.left() + 12.0, body_rect.center().y - g.size().y / 2.0), g, pal.text);
+        let c = x_rect.center() - vec2(3.0, 0.0);
+        if x.hovered() {
+            p.circle_filled(c, 8.0, crate::ui::widgets::with_alpha(pal.text, 40));
+        }
+        paint_icon(p, egui::Rect::from_center_size(c, vec2(10.0, 10.0)), Icon::Close, pal.text);
+    }
+    if body.has_focus() || x.has_focus() {
+        let r = if body.has_focus() { body_rect } else { x_rect };
+        ui.painter().rect_stroke(r.expand(1.0), h / 2.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
+    }
+    let x = x.on_hover_text("Switch it off");
+    x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Switch off {spoken}")));
+    let body = body.on_hover_cursor(egui::CursorIcon::PointingHand);
+    body.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, spoken));
+    (body, x.clicked())
 }
 
 /// Toggle "chip": outlined when off, accent-filled when on.
