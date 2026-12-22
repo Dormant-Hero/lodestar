@@ -235,11 +235,12 @@ fn choice_of(b: &'static icon::Builtin) -> Choice {
     Choice { id: b.id.into(), name: b.name.into(), art: Art::Builtin(b) }
 }
 
-/// An app menu that still has an icon Lodestar no longer offers gets `now`, the one in use, when
-/// every file there is Lodestar's own. Called before the window opens, so that the desktop never
-/// shows the old icon for it; only the first start after an update has anything to do.
-pub fn replace_retired_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
-    if !menu::shows_retired(hicolor) {
+/// An app menu that an update left with an icon Lodestar no longer offers, or with older drawings
+/// of the one in use, gets `now`, the one in use, when every file there is Lodestar's own. Called
+/// before the window opens, so that the desktop never shows the old icon for it; only the first
+/// start after an update has anything to do.
+pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
+    if !menu::outdated(hicolor, &now.art) {
         return;
     }
     let record = menu::Record::new(data_dir);
@@ -430,7 +431,7 @@ mod tests {
 
     fn start(st: &AppState) {
         let now = choice_for(&st.config.app_icon, &st.paths.data_dir);
-        replace_retired_menu_icon(&hicolor(st), &st.paths.data_dir, &now);
+        update_menu_icon(&hicolor(st), &st.paths.data_dir, &now);
     }
 
     /// The first start after an update: a menu that still has Classic gets the icon in use (the
@@ -472,6 +473,26 @@ mod tests {
         start(&st);
         st.check_menu_icon(false);
         assert_eq!(st.menu_icon(), MenuIcon::Shows("aurora".into()));
+    }
+
+    /// The icon in use with small sizes drawn again since: the menu gets the new ones, when
+    /// Lodestar wrote the old ones.
+    #[test]
+    fn redrawn_small_sizes_reach_the_menu_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = AppState::for_test(dir.path());
+        icon::export(&hicolor(&st)).unwrap();
+        let png = hicolor(&st).join("16x16/apps/lodestar.png");
+        let new = std::fs::read(&png).unwrap();
+        let old = icon::png(&Art::Builtin(icon::builtin("dusk").unwrap()), 16).unwrap();
+        std::fs::write(&png, &old).unwrap();
+        start(&st);
+        assert!(std::fs::read(&png).unwrap() == old, "not known as Lodestar's: left alone");
+        use sha2::Digest as _;
+        let hash: String = sha2::Sha256::digest(&old).iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::write(st.paths.data_dir.join("menu-icon.sha256"), hash).unwrap();
+        start(&st);
+        assert!(std::fs::read(&png).unwrap() == new);
     }
 
     /// Any other menu icon stays at start: one of Lodestar's that is still offered, someone

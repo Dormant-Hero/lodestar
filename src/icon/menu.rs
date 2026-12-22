@@ -166,11 +166,20 @@ pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
     Found::Ours(all)
 }
 
-/// Whether the menu still has an icon Lodestar no longer offers ([`super::RETIRED`]), by its
-/// scalable file alone: quick enough for every start.
-pub fn shows_retired(hicolor: &Path) -> bool {
-    custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg")))
-        .is_ok_and(|svg| super::RETIRED.iter().any(|r| r.svg() == svg))
+/// Whether an update left the menu behind, by a few of its files: quick enough for every start.
+/// It still has an icon Lodestar no longer offers ([`super::RETIRED`]), or `now`, the one in use,
+/// as it was drawn for small sizes before. ([`check`] says whether the files are Lodestar's.)
+pub fn outdated(hicolor: &Path, now: &Art) -> bool {
+    let Ok(svg) = custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg"))) else { return false };
+    if super::RETIRED.iter().any(|r| r.svg() == svg) {
+        return true;
+    }
+    let same = |n: u32| {
+        let Ok(bytes) = custom::read_limited(&hicolor.join(format!("{n}x{n}/apps/{NAME}.png"))) else { return true };
+        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok();
+        shows(&bytes, img.map(|i| i.into_rgba8()).as_ref(), Some(n), now)
+    };
+    matches!(now, Art::Builtin(b) if b.svg() == svg) && !(same(16) && same(32))
 }
 
 /// Write `art` over Lodestar's own icons in `hicolor` (only after [`check`] found them ours):

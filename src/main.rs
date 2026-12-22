@@ -196,7 +196,7 @@ fn run_window(paths: Paths, mut config: Config, opts: LaunchOptions, size: Optio
     if opts.screenshot.is_none()
         && let Some(home) = dirs::home_dir()
     {
-        app_icon_app::replace_retired_menu_icon(&icon::menu::user_hicolor(&home), &paths.data_dir, &app_icon);
+        app_icon_app::update_menu_icon(&icon::menu::user_hicolor(&home), &paths.data_dir, &app_icon);
     }
     icon::set_current(app_icon.art);
     if let Some(ic) = icon::window_icon(&icon::current()) {
