@@ -240,7 +240,7 @@ impl ControllerUi {
         };
         items.push(Item::value("Launch options", lo, Act::LaunchOptions(id)));
         // Only once save backups are switched on (Settings). Every game but a streamed one has the
-        // line (an emulated game's says its saves aren't backed up yet).
+        // line (one that isn't downloaded says so).
         if st.config.save_backups.enabled
             && let Some(status) = st.save_status(id).filter(|s| *s != crate::saves_app::SaveStatus::Streamed)
         {

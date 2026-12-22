@@ -89,6 +89,8 @@ pub struct Found {
     pub roots: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     /// Links and special files met (never followed or read).
     pub skipped: Vec<PathBuf>,
+    /// Files of an emulated game that the last check (`emu::guard`) refused.
+    pub refused: usize,
     /// The walk stopped at [`MAX_FILES`].
     pub too_many: bool,
     /// Never walked, nor counted: the folders the player left out, Lodestar's own.
