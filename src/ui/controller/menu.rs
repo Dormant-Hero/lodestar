@@ -436,6 +436,8 @@ pub struct Menu {
     pub hints: Option<Vec<crate::theme::render::draw::Hint>>,
     /// The row under the pointer last frame: the help panel is sized for the help it shows.
     hovered: Option<usize>,
+    /// Where the pointer was last frame (None: not drawn yet).
+    pointer_at: Option<Option<Pos2>>,
     /// Room kept under the list for something its owner draws there (`MenuOut::reserved`).
     pub reserve: f32,
     scroll: f32,
@@ -445,6 +447,8 @@ pub struct Menu {
 #[derive(Default)]
 pub struct MenuOut {
     pub clicked: Option<usize>,
+    /// The row the pointer has just moved on; not one that only lies under a resting pointer.
+    pub pointed: Option<usize>,
     pub animating: bool,
     /// Click outside the panel.
     pub dismissed: bool,
@@ -471,6 +475,7 @@ impl Menu {
             tab: 0,
             hints: None,
             hovered: None,
+            pointer_at: None,
             reserve: 0.0,
             scroll: 0.0,
             scroll_init: false,
@@ -556,11 +561,6 @@ impl Menu {
 
     pub fn selected_act(&self) -> Option<&Act> {
         self.items.get(self.sel).and_then(|i| i.act.as_ref())
-    }
-
-    /// The row pointed at with the mouse, else the selected one's action.
-    pub fn pointed_act(&self) -> Option<&Act> {
-        self.hovered.and_then(|i| self.items.get(i)).and_then(|i| i.act.as_ref()).or(self.selected_act())
     }
 
     /// The screen left of the panel (one sliding in from the right).
@@ -650,6 +650,9 @@ impl Menu {
                 p.galley(pos2(r.left() + look.h(0.02), r.top() + look.h(0.0175)), g.clone(), look.text);
             }
         }
+        let at = pointer.map(|(pos, _)| pos);
+        out.pointed = hovered.filter(|_| self.pointer_at.is_some_and(|before| before != at));
+        self.pointer_at = Some(at);
         if hovered != self.hovered {
             // The next frame sizes the help panel for the row now under the pointer.
             self.hovered = hovered;

@@ -1428,8 +1428,13 @@ impl ControllerUi {
         if choosing_card {
             m.reserve = card_choice::reserve(m, ui.max_rect(), look);
         }
-        let out = m.draw(ui.painter(), ui.max_rect(), look, now, dt, pointer);
+        let mut out = m.draw(ui.painter(), ui.max_rect(), look, now, dt, pointer);
         if choosing_card {
+            // The mouse moves the highlight too: what is shown is always what A keeps.
+            if let Some(i) = out.pointed.filter(|i| *i != m.sel) {
+                m.sel = i;
+                out.animating = true;
+            }
             card_choice::draw(ui.painter(), st, m, out.reserved, ui.max_rect(), look, now);
         }
         if let Some(t) = out.tab {

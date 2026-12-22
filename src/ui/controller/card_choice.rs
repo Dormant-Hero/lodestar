@@ -103,7 +103,7 @@ pub(super) fn draw(
 ) {
     let cfg = &st.config.gamer_card;
     let (mut style, mut value, mut tiers) = (gc::style(&cfg.style), cfg.icons.clone(), false);
-    match menu.pointed_act() {
+    match menu.selected_act() {
         Some(Act::SetCardLook(id)) => style = gc::style(id),
         Some(Act::SetCardIcons(v)) => (value, tiers) = (v.clone(), inside.is_none()),
         _ => return,
@@ -174,13 +174,43 @@ mod tests {
         assert_eq!(m.selected_act(), Some(&Act::SetCardLook("starfall")), "opens on the one in use");
         let before = st.config.gamer_card.clone();
         m.move_sel(1);
-        assert_eq!(m.pointed_act(), Some(&Act::SetCardLook("neon-drive")));
+        assert_eq!(m.selected_act(), Some(&Act::SetCardLook("neon-drive")));
         ui.pop_menu(&mut st);
         assert_eq!(st.config.gamer_card, before, "B: as it was");
         ui.menu_act(&mut st, Act::CardLooksMenu, 0.0);
         ui.menu_act(&mut st, Act::SetCardLook("abyss"), 0.0);
         assert_eq!(st.config.gamer_card.style, "abyss");
         assert_eq!(ui.menus.last().unwrap().kind, MenuKind::Settings, "back in Settings");
+    }
+
+    /// The mouse moves the highlight, and one left lying on the list doesn't hold it: the choice
+    /// shown is the one A keeps.
+    #[test]
+    fn a_resting_pointer_leaves_the_highlight_to_the_pad() {
+        let (_dir, mut st) = state();
+        let mut ui = ui_in_settings(&st);
+        ui.menu_act(&mut st, Act::CardLooksMenu, 0.0);
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 800.0));
+        let look = Look::new(&st, screen);
+        let ctx = st.ctx().clone();
+        let mut frame = |ui: &mut ControllerUi, y: f32| {
+            let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+            let mut out = ctx.run_ui(input, |eui| {
+                ui.draw_top_menu(eui, &mut st, &look, Some((pos2(1100.0, y), false)), 1.0, 0.016);
+            });
+            out.textures_delta.clear();
+            ui.menus.last().unwrap().sel
+        };
+        // Opened under a pointer lying there: the one in use stays highlighted.
+        assert_eq!(frame(&mut ui, 400.0), 0);
+        assert_eq!(frame(&mut ui, 400.0), 0);
+        // It moves: the row under it is highlighted, and shown.
+        let pointed = frame(&mut ui, 403.0);
+        assert!(pointed > 1, "{pointed}");
+        // The pad takes over while it lies still.
+        ui.menus.last_mut().unwrap().move_sel(-1);
+        assert_eq!(frame(&mut ui, 403.0), pointed - 1);
+        assert_eq!(frame(&mut ui, 403.0), pointed - 1);
     }
 
     #[test]
