@@ -14,6 +14,11 @@
 - Your level can be shown in the desktop top bar, after the view buttons, and opens the card when clicked. It is off
   until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise top bar….
 
+### Fixes
+- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, game icon or
+  theme picture that would take all the memory or never finish now simply doesn't show, like any other broken
+  picture, and one you pick or download as artwork is refused with a message.
+
 ## 0.18.22 — 21 December 2026
 
 ### Save backups
