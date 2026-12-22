@@ -145,6 +145,10 @@ fn every_part_lays_out_at_three_sizes_with_each_of_its_slots_once() {
     let mut seen = std::collections::BTreeSet::new();
     for part in DeskPart::ALL {
         h.part = part;
+        // What Lodestar's controls come out at, for the slots that take their size from them.
+        for slot in crate::theme::SLOTS {
+            h.r.slot_size(part, slot, vec2(90.0, 30.0));
+        }
         let tabs: &[i64] = if part == DeskPart::Page { &[1, 2, 3] } else { &[1] };
         for size in [vec2(320.0, 200.0), vec2(800.0, 600.0), vec2(1600.0, 1000.0)] {
             for &tab in tabs {
@@ -157,10 +161,65 @@ fn every_part_lays_out_at_three_sizes_with_each_of_its_slots_once() {
                 once.sort();
                 once.dedup();
                 assert_eq!(once.len(), slots.len(), "{part:?} {size:?} {slots:?}");
+                if size.y >= 600.0 {
+                    let gone = h.last_output.slots.iter().find(|s| !s.rect.is_positive());
+                    assert_eq!(gone, None, "{part:?} {size:?}: no room for the control");
+                }
                 seen.extend(slots.into_iter().map(String::from));
             }
         }
     }
     let all: std::collections::BTreeSet<String> = crate::theme::SLOTS.map(String::from).into();
     assert_eq!(seen, all);
+}
+
+#[test]
+fn no_two_elements_of_a_part_have_the_same_id() {
+    let file = ThemeFile::parse(&source()).unwrap();
+    for part in DeskPart::ALL {
+        let elements = &file.desktop.views.get(part).unwrap().elements;
+        assert_eq!(crate::theme::model::ident::duplicate_ids(elements), Vec::<String>::new(), "{part:?}");
+    }
+}
+
+/// The colour of each text the last frame drew.
+fn text_colours(out: &egui::FullOutput) -> Vec<(String, Color32)> {
+    let texts = out.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.galley.job.sections.first()?.format.color)),
+        _ => None,
+    });
+    texts.collect()
+}
+
+#[test]
+fn the_shown_tab_the_rows_name_and_a_favourites_glow_can_be_seen() {
+    let mut h = Harness::new(&source());
+    h.game = game();
+    h.settle_fonts();
+    for (tab, name) in [(1, "About"), (2, "Progress"), (3, "Extras")] {
+        h.draw(vec2(800.0, 600.0));
+        h.r.vars.get_mut(&DeskPart::Page).unwrap().insert("tab".into(), crate::theme::VarValue::Integer(tab));
+        let texts = text_colours(&h.draw(vec2(800.0, 600.0)));
+        let white: Vec<&str> =
+            texts.iter().take(3).filter(|(_, c)| *c == Color32::WHITE).map(|(t, _)| t.as_str()).collect();
+        assert_eq!(white, [name], "{texts:?}");
+    }
+    h.part = DeskPart::Row;
+    assert_eq!(texts_drawn(&h.draw(vec2(800.0, 30.0))), ["Celeste"]);
+    assert!(rect_of("name").width() > 600.0, "it takes the room the rest leaves");
+    h.part = DeskPart::Tile;
+    (h.ui.cover_width, h.ui.cover_height, h.ui.show_names) = (120.0, 160.0, true);
+    let out = h.draw(vec2(160.0, 240.0));
+    let glow = out.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r) if r.blur_width > 0.0 => Some((s.clip_rect, r.rect.expand(r.blur_width))),
+        _ => None,
+    });
+    let (clip, glow) = glow.expect("a favourite glows");
+    assert!(clip.contains_rect(glow), "{glow:?} cut to {clip:?}");
+    let (tile, name) = (rect_of("tile"), rect_of("name"));
+    assert_eq!(h.last_output.slots.len(), 2, "the cover and the badges");
+    for s in &h.last_output.slots {
+        assert!(s.rect.is_positive() && tile.contains_rect(s.rect), "{s:?} in {tile:?}");
+        assert!(!name.intersects(s.rect.shrink(0.5)), "{s:?} over {name:?}");
+    }
 }

@@ -56,6 +56,7 @@ slot = "strip_items"
 type = "box"
 id = "tile"
 layout = "dock"
+margin = [8, 8, 8, 8]
 corner_radius = 6
 background = "#303030"
 action = ["select", "play"]
@@ -66,23 +67,25 @@ states = [
 ]
 children = [
     { type = "text", id = "name", text = "{game.name}", dock = "bottom", visible_if = "{ui.show_names}" },
-    { type = "slot", id = "cover", slot = "cover", width = "{ui.cover_width}", height = "{ui.cover_height}" },
-    { type = "slot", id = "badges", slot = "badges", dock = "top", height = 20 },
+    { type = "box", id = "art", layout = "overlay", height = "{ui.cover_height}", children = [
+        { type = "slot", id = "cover", slot = "cover" },
+        { type = "slot", id = "badges", slot = "badges", height = 20, valign = "top" },
+    ] },
 ]
 
 [[desktop.views.row.elements]]
 type = "box"
 id = "row"
-layout = "stack"
-direction = "horizontal"
+layout = "grid"
+column_sizes = [24, "*", "auto", 12]
 gap = 6
 background = "#202020"
 states = [{ when = "{item.alt}", set = { background = "#262626" } }]
 children = [
-    { type = "image", id = "icon", path = "{art.icon}", width = 24, height = 24 },
-    { type = "text", id = "name", text = "{game.name}", width = "*" },
-    { type = "rating", id = "score", value = "{game.score}", height = 12 },
-    { type = "rect", id = "star", width = 12, height = 12, color = "#ffcc00", visible_if = "{game.favorite}", action = "favorite" },
+    { type = "image", id = "icon", path = "{art.icon}", width = 24, height = 24, cell = [0, 0] },
+    { type = "text", id = "name", text = "{game.name}", cell = [0, 1], valign = "center" },
+    { type = "rating", id = "score", value = "{game.score}", height = 12, cell = [0, 2], valign = "center" },
+    { type = "rect", id = "star", width = 12, height = 12, color = "#ffcc00", visible_if = "{game.favorite}", action = "favorite", cell = [0, 3], valign = "center" },
 ]
 
 [[desktop.views.group.elements]]
@@ -126,9 +129,9 @@ layout = "stack"
 direction = "horizontal"
 gap = 4
 children = [
-    { type = "text", id = "tab-about", text = "About", action = "set:var.tab=1", active_if = "{var.tab} == 1", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }, { when = "{self.hovered}", set = { style = { letter_spacing = 1.0 } } }] },
-    { type = "text", id = "tab-progress", text = "Progress", action = "set:var.tab=2", active_if = "{var.tab} == 2", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }, { when = "{self.pressed}", set = { opacity = 0.6 } }] },
-    { type = "text", id = "tab-extras", text = "Extras", action = "set:var.tab=3", active_if = "{var.tab} == 3", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }] },
+    { type = "text", id = "tab-about", text = "About", style = { color = "#a0a0a0", font_size = 14.0 }, action = "set:var.tab=1", active_if = "{var.tab} == 1", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }, { when = "{self.hovered}", set = { style = { letter_spacing = 1.0 } } }] },
+    { type = "text", id = "tab-progress", text = "Progress", style = { color = "#a0a0a0", font_size = 14.0 }, action = "set:var.tab=2", active_if = "{var.tab} == 2", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }, { when = "{self.pressed}", set = { opacity = 0.6 } }] },
+    { type = "text", id = "tab-extras", text = "Extras", style = { color = "#a0a0a0", font_size = 14.0 }, action = "set:var.tab=3", active_if = "{var.tab} == 3", states = [{ when = "{self.active}", set = { style = { color = "#ffffff" } } }] },
 ]
 
 [[desktop.views.page.elements.children]]
@@ -201,14 +204,14 @@ layout = "stack"
 gap = 6
 children = [
     { type = "slot", id = "achievements", slot = "achievements", height = 60 },
-    { type = "slot", id = "completion", slot = "completion", width = "auto" },
+    { type = "slot", id = "completion", slot = "completion", width = "auto", height = 24, halign = "left" },
     { type = "text", id = "playtime", text = "{game.playtime}", action = "filter:playtime" },
     { type = "badges", id = "badges" },
 ]
 
 [[desktop.views.page.elements.children.children]]
 type = "box"
-id = "extras"
+id = "other"
 visible_if = "{var.tab} == 3"
 layout = "stack"
 gap = 6
@@ -233,7 +236,7 @@ row_sizes = ["auto", "*", "auto"]
 padding = [8, 8, 8, 8]
 children = [
     { type = "text", id = "title", text = "{game.name}", cell = [0, 0] },
-    { type = "image", id = "cover", path = ["{art.cover}", "{art.icon}"], cell = [1, 0], fit = "contain" },
+    { type = "image", id = "cover", path = ["{art.cover}", "{art.icon}"], cell = [1, 0], width = "{ui.cover_width}", fit = "contain" },
     { type = "box", id = "go", cell = [2, 0], layout = "stack", direction = "horizontal", gap = 4, children = [
         { type = "rect", id = "library", width = 20, height = 20, color = "#404040", action = "open:library" },
         { type = "rect", id = "stats", width = 20, height = 20, color = "#404040", action = "open:stats" },
