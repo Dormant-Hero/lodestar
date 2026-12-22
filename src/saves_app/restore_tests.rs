@@ -146,6 +146,58 @@ fn a_restore_follows_the_game_to_its_new_prefix() {
     assert_eq!(files(&old), before);
 }
 
+/// The other half of the report: a first start in the new prefix is backed up too, so the newest
+/// backup holds next to nothing. Restoring it says so and names the earlier one, and the question
+/// before it does too.
+#[test]
+fn a_nearly_empty_newest_backup_names_the_earlier_one() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    put(&old.join(ROAMING).join("MadeUpValley").join(FARM), &[b'f'; 5000]);
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let real = w.st.latest_backup(id).unwrap();
+    assert_eq!(w.st.fuller_backup_note(id, &real.path), None);
+    let id = w.game(&new, None);
+    put(&new.join(ROAMING).join("MadeUpValley/startup_preferences"), b"prefs");
+    w.back_up(id, Kind::AfterPlay);
+    let newest = w.st.latest_backup(id).unwrap();
+    assert_ne!(newest.path, real.path);
+    let said = w.restore(id, newest.path.clone()).unwrap();
+    assert!(said.contains("already the ones in this backup. An earlier backup, from "), "{said}");
+    assert!(said.contains("holds more: 1 file, 5 KB (this one: 1 file, 5 bytes). It is from when"), "{said}");
+    assert_eq!(w.st.fuller_backups_note(&[id]).unwrap().split(':').next(), Some("Made-up Valley"));
+    // The earlier one brings the saves back.
+    w.restore(id, real.path).unwrap();
+    assert_eq!(fs::read(new.join(ROAMING).join("MadeUpValley").join(FARM)).unwrap(), [b'f'; 5000]);
+}
+
+/// In the same folder, an earlier backup is named only when most of the saves are gone since.
+#[test]
+fn an_earlier_backup_of_about_the_same_size_is_not_named() {
+    let b = |path: &str, created, bytes, root: &str| crate::saves::store::Backup {
+        path: path.into(),
+        game: Default::default(),
+        created,
+        kind: Kind::AfterPlay,
+        size: bytes,
+        files: 1,
+        saves_bytes: bytes,
+        newer: false,
+        list: String::new(),
+        roots: vec![root.into()],
+    };
+    let of = |v: &[crate::saves::store::Backup]| fuller(v, &v[0]).map(|b| b.path.clone());
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 300, "/a")]), None);
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 500, "/a")]), Some("old".into()));
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 201, "/b")]), Some("old".into()));
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 150, "/b")]), None);
+    let undo = crate::saves::store::Backup { kind: Kind::BeforeRestore, ..b("undo", 1, 500, "/a") };
+    assert_eq!(of(&[b("new", 9, 100, "/a"), undo]), None);
+}
+
 /// The prefix was renamed or moved: the old one is gone.
 #[test]
 fn a_renamed_prefix_is_followed() {

@@ -151,7 +151,11 @@ impl DesktopUi {
                 Ask::Many { ids, .. } => ids.clone(),
             };
             let cloud = st.restore_cloud_note(&ids);
-            match ask(ui.ctx(), &a, cloud.as_deref(), blocked, &pal, &bold) {
+            let fuller = match &a {
+                Ask::One { id, backup, .. } => st.fuller_backup_note(*id, &backup.path),
+                Ask::Many { ids, .. } => st.fuller_backups_note(ids),
+            };
+            match ask(ui.ctx(), &a, (cloud.as_deref(), fuller.as_deref()), blocked, &pal, &bold) {
                 Some(true) => {
                     page.ask = None;
                     click = Some(Click::Restore(a));
@@ -835,7 +839,7 @@ fn note(k: LeftOut) -> String {
 fn ask(
     ctx: &egui::Context,
     a: &Ask,
-    cloud: Option<&str>,
+    (cloud, fuller): (Option<&str>, Option<&str>),
     blocked: bool,
     pal: &Pal,
     fam: &egui::FontFamily,
@@ -864,6 +868,10 @@ fn ask(
         };
         title(ui, &head, sub.as_deref(), pal, fam);
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        if let Some(note) = fuller {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
+        }
         if let Some(note) = cloud {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());

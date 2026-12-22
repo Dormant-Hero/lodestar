@@ -29,6 +29,8 @@ pub struct Backup {
     pub newer: bool,
     /// The save-location list's name for the game (`Index::list`; empty in older backups).
     pub list: String,
+    /// Its save folders, as they were when it was made.
+    pub roots: Vec<String>,
 }
 
 impl Backup {
@@ -43,6 +45,7 @@ impl Backup {
             saves_bytes: idx.bytes(),
             newer: idx.format > archive::FORMAT,
             list: idx.list.clone(),
+            roots: idx.roots.iter().map(|r| r.path.clone()).collect(),
         }
     }
 }

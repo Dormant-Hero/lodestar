@@ -36,6 +36,9 @@ pub struct SavesState {
     pub list: Option<Meta>,
     /// A restore is running for this game.
     pub restoring: Option<GameId>,
+    /// What to add when the backup being restored turns out to be the saves there already: an
+    /// earlier one holds more.
+    fuller: Option<String>,
     /// The last restore's outcome for the open view (Ok = done, Err = why not).
     pub restored: Option<(GameId, Result<String, String>)>,
     /// "Over your total limit" was said this session (it is said once).
@@ -88,6 +91,51 @@ impl BackedUp {
 pub fn latest_of(backups: &[crate::saves::store::Backup]) -> Option<&crate::saves::store::Backup> {
     let usable = || backups.iter().filter(|b| !b.newer);
     usable().find(|b| b.kind != Kind::BeforeRestore).or_else(|| usable().next())
+}
+
+/// An earlier backup that holds clearly more than `b`, so a restore of `b` may not bring back the
+/// saves the player is after: the game was started in a new, empty place (another Wine prefix), or
+/// began again, and what it wrote there was backed up since. The newest of them; None for the
+/// copies a restore kept.
+pub fn fuller<'a>(
+    backups: &'a [crate::saves::store::Backup],
+    b: &crate::saves::store::Backup,
+) -> Option<&'a crate::saves::store::Backup> {
+    backups
+        .iter()
+        .filter(|o| {
+            let real = !o.newer && o.kind != Kind::BeforeRestore && b.kind != Kind::BeforeRestore;
+            real && o.created < b.created && {
+                if o.roots.iter().any(|r| b.roots.contains(r)) {
+                    // The same folders: saves grow and shrink, so only when most of it is gone.
+                    o.saves_bytes > b.saves_bytes.saturating_mul(4)
+                } else {
+                    // Another folder: when it has clearly more.
+                    o.saves_bytes > b.saves_bytes.saturating_mul(2)
+                }
+            }
+        })
+        .max_by_key(|o| o.created)
+}
+
+/// [`fuller`], as the question before a restore says it.
+fn fuller_note(backups: &[crate::saves::store::Backup], b: &crate::saves::store::Backup) -> Option<String> {
+    use crate::saves::{contents::files_label, size_label};
+    let o = fuller(backups, b)?;
+    let elsewhere = if o.roots.iter().any(|r| b.roots.contains(r)) {
+        ""
+    } else {
+        " It is from when the game kept its saves in another folder."
+    };
+    Some(format!(
+        "An earlier backup, from {}, holds more: {}, {} (this one: {}, {}).{elsewhere} If the saves you want aren't in this \
+         one, restore the earlier one.",
+        crate::saves::store::when_in_text(o.created),
+        files_label(o.files),
+        size_label(o.saves_bytes),
+        files_label(b.files),
+        size_label(b.saves_bytes),
+    ))
 }
 
 /// What a game page's Saves section says about a game, first.
@@ -643,6 +691,7 @@ impl AppState {
             return;
         }
         let game = self.game_info_adopting(g);
+        self.saves.fuller = self.fuller_backup_note(id, &backup);
         self.saves.restoring = Some(id);
         self.saves.restored = None;
         self.saves_send(Job::Restore { game, backup });
@@ -745,6 +794,37 @@ impl AppState {
     /// A game's newest backup this Lodestar can restore.
     pub fn latest_backup(&self, id: GameId) -> Option<crate::saves::store::Backup> {
         latest_of(&self.backups_of(id)).cloned()
+    }
+
+    /// What to say before restoring `backup` when an earlier backup of the game holds more.
+    pub fn fuller_backup_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let mut list = self.backups_of(id);
+        if list.is_empty()
+            && let Some((_, Some(v))) = self.saves.view.as_ref().filter(|(v, _)| *v == id)
+        {
+            list = v.backups.clone();
+        }
+        let b = list.iter().find(|b| b.path == backup)?;
+        fuller_note(&list, b)
+    }
+
+    /// The same for the newest backup of several games: which of them to look at first.
+    pub fn fuller_backups_note(&self, ids: &[GameId]) -> Option<String> {
+        let of: Vec<&str> = ids
+            .iter()
+            .filter(|id| {
+                let list = self.backups_of(**id);
+                latest_of(&list).is_some_and(|b| fuller(&list, b).is_some())
+            })
+            .filter_map(|id| self.library.get(*id).map(Game::display_name))
+            .collect();
+        (!of.is_empty()).then(|| {
+            format!(
+                "{}: an earlier backup holds more than the newest one. If the saves you want are in that one, restore it \
+                 from the game's own backups instead.",
+                names(&of)
+            )
+        })
     }
 
     /// "Restore latest" for these games, one after the other: each game's newest backup goes back
@@ -1037,7 +1117,10 @@ impl AppState {
             Done::Restored { id, name, result, tidy } => {
                 self.saves.restoring = None;
                 let line = match &result {
-                    Ok(r) if r.same => Ok(format!("{name}'s saves are already the ones in this backup.")),
+                    Ok(r) if r.same => {
+                        let note = self.saves.fuller.take().map(|n| format!(" {n}")).unwrap_or_default();
+                        Ok(format!("{name}'s saves are already the ones in this backup.{note}"))
+                    }
                     Ok(r) => {
                         let mut t = format!("Saves restored for {name}.");
                         if r.undo.is_some() {
@@ -1396,6 +1479,7 @@ mod tests {
             saves_bytes: 0,
             newer,
             list: String::new(),
+            roots: vec![],
         };
         let v = [
             b("newer.zip", Kind::Manual, true),

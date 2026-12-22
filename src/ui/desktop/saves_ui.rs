@@ -158,7 +158,8 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         asked.close = f.primary;
     });
     if let Some(b) = d.confirm.clone() {
-        match confirm_restore(ctx, &b, &d.name, none_here, blocked, pal, fam) {
+        let fuller = st.fuller_backup_note(d.id, &b.path);
+        match confirm_restore(ctx, &b, &d.name, (none_here, fuller.as_deref()), blocked, pal, fam) {
             Some(true) => {
                 d.confirm = None;
                 asked.restore = Some(b);
@@ -471,7 +472,7 @@ fn confirm_restore(
     ctx: &egui::Context,
     b: &Backup,
     name: &str,
-    none_here: bool,
+    (none_here, fuller): (bool, Option<&str>),
     blocked: bool,
     pal: &Pal,
     fam: &egui::FontFamily,
@@ -486,6 +487,10 @@ fn confirm_restore(
         };
         let text = format!("Restore the backup from {}? {note}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        if let Some(note) = fuller {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
+        }
         let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
         if f.primary {
