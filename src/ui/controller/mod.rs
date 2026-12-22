@@ -149,7 +149,7 @@ pub struct ControllerUi {
     achievements: Option<achievements::AchievementList>,
     /// A game's play sessions (the game menu's "Play history").
     history: Option<history::HistoryList>,
-    /// The gamer card (Library → Gamer card, or the level chip).
+    /// The gamer card (Menu → Gamer card, or the level chip).
     card: Option<card::CardView>,
     /// Where the level chip was drawn (a click opens the card).
     card_chip: Option<Rect>,

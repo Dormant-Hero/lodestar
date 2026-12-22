@@ -5,9 +5,9 @@ use super::*;
 
 impl ControllerUi {
     /// The quick menu (Start), Playnite Fullscreen's right menu, short enough not to scroll:
-    /// the running game, the theme, Library (library.rs's page), Lodestar's update, Settings
-    /// (settings.rs; its Lodestar tab has going back and About), desktop mode, Power (the power
-    /// options' page) and quit.
+    /// the running game, the theme, Library (library.rs's page), the gamer card once it is on,
+    /// Lodestar's update, Settings (settings.rs; its Lodestar tab has going back and About),
+    /// desktop mode, Power (the power options' page) and quit.
     pub(super) fn quick_items(&self, st: &AppState) -> Vec<Item> {
         let c = &st.config.controller;
         let mut v = vec![];
@@ -17,6 +17,10 @@ impl ControllerUi {
         }
         v.push(Item::value("Theme", st.controller_theme.file.theme.name.clone(), Act::ThemeMenu));
         v.push(Item::action("Library", Act::LibraryMenu));
+        if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
+            let level = crate::ui::gamer_card::card(st).map(|c| format!("Level {}", c.level.level)).unwrap_or_default();
+            v.push(Item::value("Gamer card", level, Act::GamerCard));
+        }
         v.push(Self::update_item(st));
         v.push(Item::action("Settings", Act::SettingsMenu));
         // While the hints show the keyboard's keys, the row names its key too (with the pad's
@@ -81,10 +85,6 @@ impl ControllerUi {
         }
         if !st.library.games.is_empty() {
             v.push(Item::action("Random game", Act::RandomGame));
-        }
-        if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
-            let level = crate::ui::gamer_card::card(st).map(|c| format!("Level {}", c.level.level)).unwrap_or_default();
-            v.push(Item::value("Gamer card", level, Act::GamerCard));
         }
         v
     }
