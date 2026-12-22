@@ -596,12 +596,19 @@ impl Launcher {
     }
 
     /// Continue a paused game (SIGCONT). Its clock goes on whatever the monitor answers: it
-    /// continues the game in any case once it gets the request.
+    /// continues the game in any case once it gets the request, so a late answer is no failure
+    /// (asking again would change nothing).
     pub fn resume_game(&mut self, id: GameId) -> Result<(), PauseError> {
         if let Some(c) = self.pauses.get_mut(&id) {
             c.resume(Instant::now());
         }
-        self.ask_pause(id, false)
+        match self.ask_pause(id, false) {
+            Err(PauseError::NoAnswer) => {
+                log::warn!("game {id}: the launch monitor is slow to answer; it continues the game when it gets to it");
+                Ok(())
+            }
+            r => r,
+        }
     }
 
     /// Send the monitor a pause / resume request and wait (briefly) for its answer.
