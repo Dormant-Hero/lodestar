@@ -6,13 +6,14 @@ use super::chips::Chips;
 use super::cond::Cond;
 use super::template::Template;
 use super::walk::Use;
+use crate::theme::model::limits::{ELEMENTS_PER_VIEW, STATES};
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 /// The store the renderer uses.
-pub(super) static STORE: LazyLock<Store> = LazyLock::new(|| Store::new(65_536, 16 << 20));
+pub(super) static STORE: LazyLock<Store> = LazyLock::new(Store::for_views);
 
 pub(super) struct Store {
     max_entries: usize,
@@ -100,6 +101,12 @@ impl Kept for Chips {
 }
 
 impl Store {
+    /// A store with room for every text of a view with as many elements as one may have, each
+    /// with all its states: a view that didn't fit would be compiled again each frame.
+    fn for_views() -> Store {
+        Store::new(ELEMENTS_PER_VIEW * (STATES + 8), 16 << 20)
+    }
+
     pub(super) fn new(max_entries: usize, max_bytes: usize) -> Store {
         Store {
             max_entries,
@@ -211,6 +218,17 @@ mod tests {
         assert_eq!((store.len(), store.clears()), (1, 0), "one text is kept, whatever its length");
         store.template("{art.cover}");
         assert_eq!((store.len(), store.clears()), (1, 1), "22 bytes is past a 10 byte bound");
+    }
+
+    #[test]
+    fn the_largest_view_is_compiled_once() {
+        let store = Store::for_views();
+        for _ in 0..2 {
+            for i in 0..ELEMENTS_PER_VIEW * STATES {
+                store.prepare::<Cond>(&format!("{{item.index}} == {i}"));
+            }
+        }
+        assert_eq!((store.len(), store.clears()), (ELEMENTS_PER_VIEW * STATES, 0));
     }
 
     #[test]
