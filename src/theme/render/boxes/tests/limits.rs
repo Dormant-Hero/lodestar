@@ -27,6 +27,10 @@ fn repeated(kids: &str) -> String {
     format!("{PAGE}type = \"box\"\nid = \"tags\"\nlayout = \"wrap\"\nrepeat = \"{{game.tags}}\"\n{kids}")
 }
 
+fn cuts(h: &Harness) -> Vec<(DeskPart, Limit, &str, &str)> {
+    h.last_output.cuts.iter().map(|c| (c.part, c.limit, c.kind, c.id.as_str())).collect()
+}
+
 /// Draw the page of `src` for a game with `tags` tags three times: what each frame painted and
 /// how much it read.
 fn frames(src: &str, tag_count: usize) -> (Harness, Vec<(usize, usize)>) {
@@ -53,10 +57,12 @@ fn stays_within(frames: &[(usize, usize)], most: usize) {
 fn conditions_over_long_lists_stop_at_what_a_part_may_read() {
     let cond = vec!["{game.tags} contains zz"; 100].join(" || ");
     let src = repeated(&child("k", &format!("width = 5\nheight = 5\nhidden_if = \"{cond}\"")).repeat(9));
-    let (_, drawn) = frames(&src, 10_000);
+    let (h, drawn) = frames(&src, 10_000);
     // A list is read to its end once started: 170,000 at most here.
     stays_within(&drawn, 3 * READING + 1_000_000);
     assert!(drawn[0].0 < 4_500);
+    assert_eq!(cuts(&h)[0], (DeskPart::Page, Limit::Copies, "box", "tags"));
+    assert_eq!(cuts(&h)[1], (DeskPart::Page, Limit::Reading, "rect", "k"));
 }
 
 #[test]
@@ -71,9 +77,10 @@ fn a_part_shows_the_texts_before_the_one_that_is_too_long() {
         kid("long", &long),
         kid("after", "After")
     );
-    let (_, drawn) = frames(&src, 0);
+    let (h, drawn) = frames(&src, 0);
     stays_within(&drawn, 2 * READING + 1_000_000);
     assert_eq!(drawn[0].0, 1, "the name alone");
+    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "text", "long")]);
 }
 
 /// A stack of 2,000 rects 1 point tall, `tag-0` first, with these keys of its own.
@@ -146,6 +153,7 @@ fn tiles_draw_a_set_number_of_looks_and_make_none_again() {
         looks.push(filled(&out).iter().filter(|(_, c)| *c != Color32::WHITE).count());
     }
     assert_eq!(looks, [LOOKS; 3]);
+    assert_eq!(cuts(&h)[0], (DeskPart::Tile, Limit::Looks, "rect", "k"));
 }
 
 #[test]
@@ -178,6 +186,22 @@ fn tiles_share_what_they_may_read() {
         painted.push(out.shapes.len());
     }
     assert!(painted[0] > 20_000 && painted.iter().all(|n| *n == painted[0]), "{painted:?}");
+    assert!(cuts(&h).iter().all(|(part, limit, ..)| (*part, *limit) == (DeskPart::Tile, Limit::Tiles)));
+    assert!(!cuts(&h).is_empty());
+    // As many games as fit are drawn whole, and nothing is said of them.
+    h.draw_items(vec2(16.0, 10.0), &games[..20]);
+    assert_eq!(cuts(&h), []);
+}
+
+#[test]
+fn a_part_with_too_many_elements_names_the_first_left_out() {
+    let inner = "[[desktop.views.page.elements.children]]\ntype = \"box\"\nid = \"inner\"\nrepeat = \"{game.tags}\"\n\
+                 [[desktop.views.page.elements.children.children]]\ntype = \"rect\"\nid = \"k\"\n";
+    let (h, drawn) = frames(&repeated(inner), 80);
+    stays_within(&drawn, 3 * READING);
+    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Elements, "rect", "k")]);
+    let (h, _) = frames(&repeated(inner), 60);
+    assert_eq!(cuts(&h), [], "3,661 elements");
 }
 
 #[test]

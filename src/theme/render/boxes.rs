@@ -80,6 +80,15 @@ impl Piece {
         }
     }
 
+    /// Its element's kind, as a theme's file names it.
+    pub(super) fn kind(&self) -> &'static str {
+        match &self.what {
+            What::Leaf { el } => el.kind(),
+            What::Box { room: Some(_), .. } => "scroll",
+            What::Box { .. } => "box",
+        }
+    }
+
     pub(super) fn is_slot(&self) -> bool {
         matches!(&self.what, What::Leaf { el } if matches!(**el, Element::Slot { .. }))
     }
@@ -348,6 +357,7 @@ impl Renderer {
         let mut tally = tally.copied().unwrap_or(Tally::new(self.frame_nr));
         let tiles_left = reading::TILES.saturating_sub(tally.read);
         if repeats(part) && tiles_left == 0 {
+            f.out.cut(part, Limit::Tiles, "box", "");
             return;
         }
         let key = self.arrangement_key(f, view, part, size, true);
@@ -361,6 +371,9 @@ impl Renderer {
         let at = rect.min.to_vec2();
         let mut hits = plan::Hits::new(ui, part, f.scene.interactive, desk.item);
         hits.tally = tally;
+        if allowance < READING {
+            hits.reads_up_to = Limit::Tiles;
+        }
         // A repeated part's scroll boxes stay at their start.
         let game = f.base.game.map(|g| g.id);
         let offset = |hits: &plan::Hits, key| if repeats(part) { Vec2::ZERO } else { hits.offset(key, game) };
@@ -555,8 +568,19 @@ impl Renderer {
                 h.write(b.resolve(tpl, true).as_bytes());
             }
         };
+        let ran_out = |f: &mut Frame, at: &mut Build, el: &Element| {
+            if b.read_out() {
+                at.left += 1;
+                f.out.cut(at.part, Limit::Reading, el.kind(), &el.common().id);
+            }
+            b.read_out()
+        };
         for &(i, el) in els {
-            if at.left == 0 || b.read_out() {
+            if b.read_out() {
+                break;
+            }
+            if at.left == 0 {
+                f.out.cut(at.part, Limit::Elements, el.kind(), &el.common().id);
                 break;
             }
             at.left -= 1;
@@ -568,8 +592,10 @@ impl Renderer {
             let c = el.common();
             let shows = shows(&b, c, repeated);
             shows.hash(h);
+            if ran_out(f, at, el) {
+                break;
+            }
             if !shows {
-                at.left += usize::from(b.read_out());
                 continue;
             }
             for l in [&c.width, &c.height].into_iter().flatten() {
@@ -585,25 +611,23 @@ impl Renderer {
                     if keys.order.is_some() {
                         kids.iter().for_each(|(i, _)| i.hash(h));
                     }
-                    let items = keys.repeat.as_ref().map(|r| copies(&b, r, children, repeated));
-                    if b.read_out() {
-                        at.left += 1;
+                    let copies = keys.repeat.as_ref().map(|r| copies(&b, r, children, repeated));
+                    if ran_out(f, at, el) {
                         break;
                     }
-                    let Some(items) = items else {
+                    let Some(Copies { items, more }) = copies else {
                         self.hash_layout_data(f, at, &kids, key, h);
                         continue;
                     };
+                    if more {
+                        f.out.cut(at.part, Limit::Copies, el.kind(), &c.id);
+                    }
                     // What each copy lays out reads its own item.
                     for item in items {
-                        if at.left == 0 || b.read_out() {
-                            break;
-                        }
                         item.hash(h);
                         let (base, key) = (b.with_each(&item), child_key(key, item.index));
                         f.with_base(base, |f| self.hash_layout_data(f, at, &kids, key, h));
                     }
-                    // What ran out did so on an element in it, which isn't counted.
                     continue;
                 }
                 // Words that no item changes are measured.
@@ -631,7 +655,7 @@ impl Renderer {
                 }
                 _ => {}
             }
-            at.left += usize::from(b.read_out());
+            ran_out(f, at, el);
         }
     }
 
@@ -748,7 +772,7 @@ impl Renderer {
             return self.nodes(f, b, &kids, |i| child_key(key, i), 0);
         };
         let mut out = vec![];
-        for item in copies(&f.base, repeat, children, repeated) {
+        for item in copies(&f.base, repeat, children, repeated).items {
             if b.left == 0 {
                 break;
             }
@@ -1271,17 +1295,29 @@ fn in_order<'v>(b: &Binder, keys: &BoxKeys, children: &'v [Element], repeated: b
     kids
 }
 
-/// The items a box repeated for `repeat` lays its children out for, at most `COPIES`. None in a
-/// repeated part, where the box keeps its own rect, as the list may follow item data.
-fn copies(b: &Binder, repeat: &str, children: &[Element], repeated: bool) -> Vec<EachItem> {
+/// The items a repeated box lays its children out for, at most `COPIES`, and whether its list
+/// has more.
+#[derive(Default)]
+struct Copies {
+    items: Vec<EachItem>,
+    more: bool,
+}
+
+/// The copies of a box repeated for `repeat`. None in a repeated part, where the box keeps its
+/// own rect, as the list may follow item data.
+fn copies(b: &Binder, repeat: &str, children: &[Element], repeated: bool) -> Copies {
     if repeated || children.is_empty() {
-        return vec![];
+        return Copies::default();
     }
     #[cfg(test)]
     if let Some(n) = tests::forced_copies() {
-        return (0..n.min(COPIES)).map(|index| EachItem { index, ..EachItem::default() }).collect();
+        let items = (0..n.min(COPIES)).map(|index| EachItem { index, ..EachItem::default() }).collect();
+        return Copies { items, more: n > COPIES };
     }
-    b.list_items(repeat, COPIES)
+    let mut items = b.list_items(repeat, COPIES + 1);
+    let more = items.len() > COPIES;
+    items.truncate(COPIES);
+    Copies { items, more }
 }
 
 /// A tile, a row or a group header: one part drawn for many items, laid out once for all.

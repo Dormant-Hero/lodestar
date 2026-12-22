@@ -103,6 +103,8 @@ pub(super) struct Tally {
     ahead: usize,
     /// Read by a repeated part's tiles (`reading::TILES`).
     pub read: usize,
+    /// An element was drawn without its states, as `LOOKS` were.
+    pub over: bool,
 }
 
 impl Tally {
@@ -305,6 +307,7 @@ impl Looks {
         let kept = self.find(mix);
         if kept.is_err() || kept.is_ok_and(|i| self.copies[i].used != tally.frame) {
             if tally.looks == LOOKS {
+                tally.over = true;
                 return None;
             }
             tally.looks += 1;

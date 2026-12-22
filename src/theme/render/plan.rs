@@ -48,6 +48,9 @@ pub(super) struct Hits<'u> {
     pub pointed: Vec<(usize, u16)>,
     /// What the part has used of its limits this frame.
     pub tally: Tally,
+    part: DeskPart,
+    /// The limit on what is left for the part to read.
+    pub reads_up_to: Limit,
 }
 
 impl<'u> Hits<'u> {
@@ -71,6 +74,8 @@ impl<'u> Hits<'u> {
             outline: None,
             pointed: vec![],
             tally: Tally::default(),
+            part,
+            reads_up_to: Limit::Reading,
         }
     }
 
@@ -182,6 +187,16 @@ impl<'u> Hits<'u> {
         (!b.read_out()).then(|| opacity.clamp(0.0, 1.0))
     }
 
+    /// Report in `f` the limits that `p`, just looked at, was the first to pass.
+    fn note_cuts(&mut self, f: &mut Frame, p: &Piece) {
+        if f.base.read_out() {
+            f.out.cut(self.part, self.reads_up_to, p.kind(), &p.common().id);
+        }
+        if std::mem::take(&mut self.tally.over) {
+            f.out.cut(self.part, Limit::Looks, p.kind(), &p.common().id);
+        }
+    }
+
     /// Note the pointer's states that place `p` and hold.
     fn note_pointed(&mut self, p: &Piece) {
         let places = p.looks.as_ref().map_or(0, |l| p.holding & l.states.pointer & l.states.places);
@@ -288,7 +303,7 @@ impl Renderer {
     /// conditions, opacity 0) leaves out everything in it, slots too.
     pub(super) fn plan(
         &self,
-        f: &Frame,
+        f: &mut Frame,
         hits: &mut Hits,
         pieces: &mut [Piece],
         placed: Option<&[Placed]>,
@@ -296,6 +311,8 @@ impl Renderer {
         steps: &mut Vec<Step>,
     ) {
         steps.clear();
+        // `register` went through the same pieces: the first one past the limit comes again.
+        hits.tally.over = false;
         let mut start = 0;
         let mut i = 0;
         let close = |steps: &mut Vec<Step>, start: usize, end: usize| {
@@ -318,6 +335,7 @@ impl Renderer {
             let b = f.binder_with(each.as_deref());
             let found_at = hits.found_at(p, drawn);
             let opacity = hits.settle(&b, p, found_at, &f.theme.file.palette);
+            hits.note_cuts(f, p);
             hits.note_pointed(p);
             p.alpha = open.last().map_or(1.0, |(_, alpha)| *alpha);
             let Some(opacity) = opacity.filter(|o| *o > 0.0) else {
@@ -356,6 +374,7 @@ impl Renderer {
         let shows = base.clip_rect();
         for i in 0..pieces.len() {
             if f.base.read_out() {
+                hits.note_cuts(f, &pieces[i]);
                 break;
             }
             let (rect, drawn) = spot(shows, pieces, placed, i, at);
@@ -391,6 +410,9 @@ impl Renderer {
                     f.screen = screen;
                 }
             }
+        }
+        if let Some(last) = pieces.last() {
+            hits.note_cuts(f, last);
         }
         f.painter = base;
     }

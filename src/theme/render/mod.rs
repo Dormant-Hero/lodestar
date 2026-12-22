@@ -16,6 +16,7 @@ pub(crate) mod actions;
 mod backdrop;
 pub mod bind;
 mod boxes;
+mod cut;
 pub mod draw;
 mod elements;
 pub(crate) mod expr;
@@ -37,6 +38,7 @@ mod video;
 
 use bind::Vars;
 pub use bind::{Binder, CollectionItem, DeskValues};
+pub use cut::{Cut, Limit};
 pub use rows::{pick_rows, rail_entries};
 pub use scene::{DeskScene, DeskUi, ItemPlace, Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_element, prepare_view.
@@ -85,6 +87,8 @@ pub struct Output {
     pub acted: Vec<actions::Acted>,
     /// Desktop parts: where an element can be clicked, in paint order.
     pub action_rects: Vec<Rect>,
+    /// Desktop parts: where a limit cut them off.
+    pub cuts: Vec<Cut>,
 }
 
 /// Where Lodestar draws its control for a slot.
