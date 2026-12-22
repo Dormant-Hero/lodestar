@@ -269,3 +269,34 @@ fn a_tile_that_reads_its_place_in_the_list_still_shares_one_arrangement() {
     assert_eq!(colours.iter().filter(|c| **c == Color32::from_rgb(0, 255, 1)).count(), 1, "the tile under the pointer");
     assert_eq!(colours.iter().filter(|c| **c == Color32::from_rgb(0, 255, 2)).count(), 50, "every other tile");
 }
+
+#[test]
+fn a_click_on_a_tile_is_that_tiles_and_gives_only_it_the_pointers_looks() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"box\"\nlayout = \"stack\"\naction = [\"select\", \"play\"]\n\
+        [[desktop.views.tile.elements.children]]\ntype = \"slot\"\nslot = \"cover\"\nheight = 60\n\
+        [[desktop.views.tile.elements.children]]\ntype = \"rect\"\nid = \"star\"\nheight = 20\ncolor = \"#010000\"\n\
+        action = \"favorite\"\nstates = [{ when = \"{self.hovered}\", set = { color = \"#020000\" } }, \
+        { when = \"{self.pressed}\", set = { color = \"#030000\" } }]\n";
+    let mut h = Harness::new(src);
+    h.part = DeskPart::Tile;
+    let (tile, all) = (vec2(100.0, 80.0), games(3));
+    let reds = |out: &egui::FullOutput| filled(out).iter().map(|(_, c)| c.r()).collect::<Vec<_>>();
+    assert_eq!(reds(&h.draw_items(tile, &all)), [1, 1, 1]);
+    assert_eq!(h.last_output.action_rects.len(), 6, "each tile and its star");
+    let mut click = |at: Pos2| {
+        h.events.push(egui::Event::PointerMoved(at));
+        let hovered = reds(&h.draw_items(tile, &all));
+        let mut button = |pressed| {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            h.events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+            reds(&h.draw_items(tile, &all))
+        };
+        let held = button(true);
+        button(false);
+        let acted: Vec<_> = h.last_output.acted.iter().map(|a| (a.item, a.acts.clone())).collect();
+        (hovered, held, acted)
+    };
+    assert_eq!(click(pos2(150.0, 70.0)), (vec![1, 2, 1], vec![1, 3, 1], vec![(Some(2), vec![Act::Favorite])]));
+    // On the cover, which the test draws no control for, the tile itself.
+    assert_eq!(click(pos2(250.0, 30.0)), (vec![1; 3], vec![1; 3], vec![(Some(3), vec![Act::Select, Act::Play])]));
+}

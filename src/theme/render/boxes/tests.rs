@@ -235,7 +235,8 @@ impl Harness {
     }
 
     /// Draw the part once in each of `rects` in one frame, for each game in turn, each tile at
-    /// its place in the list and the second one under the pointer.
+    /// its place in the list and the second one the hovered item. What they said of clicks is
+    /// put together.
     pub fn draw_tiles(&mut self, rects: &[Rect], games: &[Game]) -> egui::FullOutput {
         let part = self.part;
         let prepared = self.r.prepare(&self.theme, ViewRef::Desktop(part), None, None).unwrap();
@@ -243,13 +244,15 @@ impl Harness {
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
+            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         self.time += 1.0 / 60.0;
         self.images.begin_frame();
         self.fonts.ensure(&self.ctx, &[&self.theme]);
-        let desk_ui = self.ui;
+        let (desk_ui, interactive) = (self.ui, self.interactive);
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
+        let mut said = Output::default();
         let mut out = self.ctx.run_ui(input, |ui| {
             for (i, (rect, g)) in rects.iter().zip(games.iter().cycle()).enumerate() {
                 let place = ItemPlace { hovered: i == 1, selected: false, index: i, count: rects.len() };
@@ -263,15 +266,18 @@ impl Harness {
                     hints: &[],
                     prompts: Default::default(),
                     opacity: 1.0,
-                    interactive: false,
+                    interactive,
                     extra: SceneExtra {
                         desk: Some(DeskScene { item: Some(g.id as u64), ui: desk_ui, place, ..DeskScene::new(part) }),
                         ..Default::default()
                     },
                 };
-                r.draw(ui, *rect, theme, &prepared, fonts, images, &scene);
+                let mut tile = r.draw(ui, *rect, theme, &prepared, fonts, images, &scene);
+                said.acted.append(&mut tile.acted);
+                said.action_rects.append(&mut tile.action_rects);
             }
         });
+        self.last_output = said;
         out.textures_delta.clear();
         out
     }
