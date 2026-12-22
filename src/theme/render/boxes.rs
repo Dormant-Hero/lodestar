@@ -82,6 +82,11 @@ impl Piece {
         }
     }
 
+    /// Whether it does something when clicked or shows a tip.
+    pub(super) fn takes_pointer(&self) -> bool {
+        self.acts.is_some() || self.common().tooltip.is_some()
+    }
+
     /// Its element's kind, as a theme's file names it.
     pub(super) fn kind(&self) -> &'static str {
         match &self.what {
@@ -444,6 +449,10 @@ impl Renderer {
             }
         }
         hits.tally.read += f.read_of(allowance);
+        if let Some(from) = hits.cut_at.and_then(|key| pieces.iter().position(|p| p.key == key)) {
+            let undrawn = pieces[from..].iter().filter(|p| p.takes_pointer()).map(|p| p.key).collect();
+            self.undrawn.insert((part, desk.item), (self.frame_nr, undrawn));
+        }
         f.painter.set_layer_id(hits.layer(0));
         self.steps = steps;
         if !repeats(part) {

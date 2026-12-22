@@ -263,6 +263,9 @@ pub struct Renderer {
     once: HashMap<*const Element, Rc<states::Once>>,
     /// What each part has used of its limits in the frame it was last drawn in.
     tallies: HashMap<DeskPart, states::Tally>,
+    /// What can be clicked or has a tip in a part and wasn't drawn in the last frame, as a limit cut
+    /// the part off before it, by its item and state keys: it takes no clicks in the next one.
+    undrawn: HashMap<(DeskPart, Option<u64>), (u64, HashSet<usize>)>,
     /// The letters those parts have drawn in this frame, all of them together.
     letters: Letters,
     /// The pointer's states that place an element and held in the last frame, by the element's
@@ -578,6 +581,7 @@ impl Renderer {
             vars: HashMap::new(),
             once: HashMap::new(),
             tallies: HashMap::new(),
+            undrawn: HashMap::new(),
             letters: Letters::default(),
             pointed: Default::default(),
             unsettled: HashMap::new(),
@@ -601,6 +605,7 @@ impl Renderer {
             self.arranged.clear();
             self.vars.clear();
             self.once.clear();
+            self.undrawn.clear();
             self.pointed.clear();
             self.unsettled.clear();
             self.slot_sizes.clear();
@@ -706,6 +711,7 @@ impl Renderer {
             self.sweep_states();
             self.trim_arrangements(last);
             self.trim_looks(last);
+            self.undrawn.retain(|_, (drawn, _)| Some(*drawn) == last);
             self.letters.next_frame(ui.input(|i| i.max_texture_side));
         }
         let frame = view_frame(&prepared.view, screen);

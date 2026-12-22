@@ -40,6 +40,8 @@ pub(super) struct Hits<'u> {
     /// The pieces painted have been settled for this frame (`Renderer::register`), as they look
     /// with none held down.
     settled: bool,
+    /// The state key of the element the part is cut off at while it is painted.
+    pub cut_at: Option<usize>,
     /// The state key of the element held down.
     pressed: Option<usize>,
     /// The clickable element that has the keyboard's focus and the layer it is on.
@@ -73,6 +75,7 @@ impl<'u> Hits<'u> {
             acted: vec![],
             free: None,
             settled: false,
+            cut_at: None,
             pressed: None,
             focused: None,
             outline: None,
@@ -282,13 +285,13 @@ impl Renderer {
         placed: Option<&[Placed]>,
         at: Vec2,
     ) {
-        let acts = |p: &Piece| p.acts.is_some() || p.common().tooltip.is_some();
-        if !hits.on || (hits.free.is_none() && !pieces.iter().any(acts)) {
+        if !hits.on || (hits.free.is_none() && !pieces.iter().any(Piece::takes_pointer)) {
             return;
         }
         // The pieces painted are settled here, those of a layout made only to find the pointer
         // (`Hits::free`) for this alone.
         hits.settled = hits.free.is_none();
+        let undrawn = self.undrawn.get(&(hits.part, hits.item)).map(|(_, keys)| keys);
         let shows = f.painter.clip_rect();
         let mut i = 0;
         while i < pieces.len() {
@@ -308,7 +311,7 @@ impl Renderer {
                 i = p.end(i);
                 continue;
             }
-            if !p.is_slot() {
+            if !p.is_slot() && undrawn.is_none_or(|keys| !keys.contains(&p.key)) {
                 hits.interact(&b, p, rect);
             }
             i += 1;
@@ -428,6 +431,7 @@ impl Renderer {
             }
             hits.note_cuts(f, &pieces[i]);
             if f.base.read_out() {
+                hits.cut_at = Some(pieces[i].key);
                 break;
             }
         }

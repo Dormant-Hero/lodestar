@@ -416,6 +416,29 @@ fn a_part_with_too_many_elements_names_the_first_left_out() {
 }
 
 #[test]
+fn what_a_part_is_cut_off_before_takes_no_clicks() {
+    let act = "action = \"play\"\n";
+    let stops = (0..64).map(|i| format!("[\"#0000{i:02x}\", {:.2}]", i as f32 / 63.0)).collect::<Vec<_>>().join(", ");
+    let gradient = format!("height = 2\nbackground = {{ radial = [0.5, 0.5, 0.5, 0.5], stops = [{stops}] }}\n{act}");
+    let page = format!(
+        "{PAGE}type = \"box\"\nlayout = \"stack\"\n{}",
+        child("g", &gradient).replace("rect", "box").repeat(140)
+    );
+    let slot = format!("{PAGE}type = \"slot\"\nslot = \"play\"\nheight = 20\nvalign = \"bottom\"\n");
+    let mut h = Harness::new(&format!("{page}{slot}"));
+    h.settle_fonts();
+    h.draw(SIZE);
+    let out = h.draw(SIZE);
+    let meshes = out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Mesh(_))).count();
+    assert!(meshes > 5 && meshes < 100, "{meshes} drawn");
+    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "box", "g")]);
+    assert_eq!(h.last_output.action_rects.len(), meshes - 1, "those before the one it is cut off at");
+    assert_eq!(h.last_output.slots.len(), 0);
+    let mut acted = |y: f32| h.click(SIZE, pos2(50.0, y)).acted.len();
+    assert_eq!([acted(1.0), acted(meshes as f32 * 2.0 + 21.0)], [1, 0]);
+}
+
+#[test]
 fn a_click_that_would_write_too_much_does_nothing() {
     let doubled = vec!["\"set:var.a={var.a}{var.a}\""; 60].join(", ");
     let button = |acts: &str| format!("{PAGE}type = \"rect\"\nheight = 20\nvalign = \"top\"\naction = [{acts}]\n");
