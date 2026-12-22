@@ -50,11 +50,13 @@ pub(super) struct Section<'a> {
     pub summary: String,
     /// A line between the heading and the card, shown while it's open.
     pub lead: Option<&'a str>,
+    /// The body draws its own frames (lists with a look of their own): no card around it.
+    pub bare: bool,
 }
 
 impl<'a> Section<'a> {
     pub fn open(key: &'a str, title: &'a str) -> Section<'a> {
-        Section { key, title, start_open: true, summary: String::new(), lead: None }
+        Section { key, title, start_open: true, summary: String::new(), lead: None, bare: false }
     }
 
     pub fn closed(key: &'a str, title: &'a str) -> Section<'a> {
@@ -68,6 +70,11 @@ impl<'a> Section<'a> {
 
     pub fn lead(mut self, s: &'a str) -> Section<'a> {
         self.lead = Some(s);
+        self
+    }
+
+    pub fn bare(mut self) -> Section<'a> {
+        self.bare = true;
         self
     }
 }
@@ -106,7 +113,11 @@ pub(super) fn section(
         ui.add(egui::Label::new(egui::RichText::new(l).size(12.0).color(pal.dim)).wrap());
         ui.add_space(4.0);
     }
-    emulation_ui::card(ui, pal, |ui| ch |= body(ui, st, d));
+    if s.bare {
+        ch |= body(ui, st, d);
+    } else {
+        emulation_ui::card(ui, pal, |ui| ch |= body(ui, st, d));
+    }
     ch
 }
 

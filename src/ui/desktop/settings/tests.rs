@@ -66,3 +66,40 @@ fn every_display_setting_is_still_there() {
     );
     assert!(gone.is_empty(), "{gone:?} in {t:?}");
 }
+
+/// Metadata: every switch, both source lists and both key sections.
+#[test]
+fn every_metadata_setting_is_still_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.metadata.wikipedia = true;
+    st.config.metadata.steam_store = true;
+    st.config.metadata.store_clips = true;
+    let t = texts(
+        |ui, st, d, _| {
+            let _ = metadata::page(ui, st, d, &pal());
+        },
+        &mut st,
+    );
+    let gone = missing(
+        &t,
+        &[
+            "Online metadata",
+            "Fetch missing covers and descriptions from the Steam store",
+            "Find artwork for new games without any after a scan",
+            "Fill in missing descriptions, genres, release dates, scores and series from IGDB",
+            "Fill in missing descriptions from Wikipedia",
+            "Prefer Wikipedia's description",
+            "Metadata sources",
+            "Also match non-Steam games by exact title",
+            "Show store descriptions with their pictures and clips",
+            "Download a short store clip for each Steam game, for themes that play game videos",
+            "Prefer",
+            "Artwork sources",
+            "SteamGridDB",
+            "Open steamgriddb.com → API ↗",
+            "More sources with your own key",
+        ],
+    );
+    assert!(gone.is_empty(), "{gone:?} in {t:?}");
+}

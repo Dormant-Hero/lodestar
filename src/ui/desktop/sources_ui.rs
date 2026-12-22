@@ -27,6 +27,11 @@ fn request_scroll(ctx: &egui::Context, k: SourceKind) {
     ctx.data_mut(|d| d.insert_temp(scroll_id(), k.name().to_string()));
 }
 
+/// A key section a "set it up below" asked for, not yet scrolled to (the request stays).
+pub(super) fn scroll_wanted(ui: &Ui) -> Option<String> {
+    ui.ctx().data(|d| d.get_temp::<String>(scroll_id()))
+}
+
 /// Is `k`'s key section to be scrolled into view now? (Consumes the request.)
 pub(super) fn take_scroll(ui: &Ui, k: SourceKind) -> bool {
     let hit = ui.ctx().data(|d| d.get_temp::<String>(scroll_id())).is_some_and(|n| n == k.name());
