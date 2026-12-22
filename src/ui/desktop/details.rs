@@ -54,6 +54,14 @@ pub(crate) fn play_state(g: &Game, running: Option<crate::model::GameId>, caps: 
     }
 }
 
+/// The game page's Pause / Resume button beside Stop, by the status bar's rules: shown while the
+/// game itself runs with Pause game on (not while it starts or closes), and while it is paused
+/// even if Pause game was turned off since. Some(paused) when it shows.
+pub(crate) fn pause_button(st: &AppState, g: &Game, state: PlayState) -> Option<bool> {
+    let paused = crate::ui::launching::is_paused(st, g.id);
+    (state == PlayState::Running && (paused || crate::ui::launching::pause_offered(st, g.id))).then_some(paused)
+}
+
 /// `play_state`, telling a launch still on its way from a running game.
 fn play_state_now(
     st: &AppState,
@@ -184,7 +192,7 @@ impl DesktopUi {
             let g = &st.library.games[gi];
             let caps = self.caps_now(st, g.id);
             let state = play_state_now(st, g, running, Some(&caps));
-            self.play_row(ui, g, state, 42.0);
+            self.play_row(ui, g, (state, pause_button(st, g, state)), 42.0);
             if launch_status_line(ui, st, g.id, &pal) {
                 self.push(Action::ShowSteam(g.id));
             }
@@ -498,7 +506,7 @@ impl DesktopUi {
         let running = crate::ui::launching::running(st);
         let caps = self.caps_now(st, g.id);
         let state = play_state_now(st, g, running, Some(&caps));
-        self.play_row(ui, g, state, 44.0);
+        self.play_row(ui, g, (state, pause_button(st, g, state)), 44.0);
         if launch_status_line(ui, st, g.id, &pal) {
             self.push(Action::ShowSteam(g.id));
         }
@@ -641,12 +649,16 @@ impl DesktopUi {
 
     /// The action row: big Play button (with a drop-down for the game's other actions) ·
     /// pencil (Edit Game Details) · ••• (More).
-    fn play_row(&mut self, ui: &mut Ui, g: &Game, state: PlayState, h: f32) {
+    /// `pause`: the Pause / Resume button beside Stop ([`pause_button`]), Some(paused) when shown.
+    fn play_row(&mut self, ui: &mut Ui, g: &Game, (state, pause): (PlayState, Option<bool>), h: f32) {
         // Wraps instead of clipping when the panel is very narrow (big UI scale, small window).
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let s = h - 6.0;
-            self.play_button(ui, g, state, h);
+            self.play_button(ui, g, state, h, pause.is_some());
+            if let Some(paused) = pause {
+                self.pause_toggle(ui, g, paused, h);
+            }
             let pencil = icon_button(ui, Icon::Pencil, false, s, "Edit game details (F3)");
             if pencil.clicked() {
                 self.push(Action::Edit(g.id, edit::Tab::General));
@@ -659,9 +671,34 @@ impl DesktopUi {
         });
     }
 
+    /// Pause game's square button beside Stop, as tall as it: two bars to pause, a triangle to
+    /// resume (Stop keeps its place and look). The status bar's Pause / Resume action.
+    fn pause_toggle(&mut self, ui: &mut Ui, g: &Game, paused: bool, h: f32) {
+        let pal = self.pal;
+        let (rect, resp) = ui.allocate_exact_size(vec2(h, h), Sense::click());
+        let br = ui.visuals().widgets.inactive.corner_radius.nw.saturating_add(1);
+        let p = ui.painter();
+        p.rect_filled(rect, br, pal.surface_alt);
+        if resp.is_pointer_button_down_on() {
+            p.rect_filled(rect, br, Color32::from_black_alpha(30));
+        } else if resp.hovered() || resp.has_focus() {
+            p.rect_filled(rect, br, Color32::from_white_alpha(26));
+        }
+        let icon = if paused { Icon::Play } else { Icon::Pause };
+        paint_icon(p, Rect::from_center_size(rect.center(), vec2(18.0, 18.0)), icon, pal.text);
+        let tip = if paused {
+            "Resume".to_string()
+        } else {
+            format!("Pause\n\n{}", crate::ui::controller::settings::PAUSE_GAME_WARNING)
+        };
+        if resp.on_hover_text(tip).clicked() {
+            self.push(Action::Pause(g.id, !paused));
+        }
+    }
+
     /// The Play / Stop / Install button, split with a ▾ for the other ways to start the game
     /// when there are any.
-    fn play_button(&mut self, ui: &mut Ui, g: &Game, state: PlayState, h: f32) {
+    fn play_button(&mut self, ui: &mut Ui, g: &Game, state: PlayState, h: f32, pause_beside: bool) {
         let pal = self.pal;
         let (label, fill, fg, enabled) = match state {
             PlayState::Play => ("Play", pal.play, pal.play_text, true),
@@ -680,7 +717,12 @@ impl DesktopUi {
         let font = FontId::new(17.0, self.fonts.bold.clone());
         let gal = ui.painter().layout_no_wrap(label.to_owned(), font, fg);
         let s = h - 6.0;
-        let others = 3.0 * (s + ui.spacing().item_spacing.x);
+        let mut others = 3.0 * (s + ui.spacing().item_spacing.x);
+        if pause_beside {
+            // The Pause / Resume button takes its room from the Play button first, so the icons
+            // after it keep their place (the row wraps only where it did before).
+            others += h + ui.spacing().item_spacing.x;
+        }
         let min_w = gal.size().x + 60.0 + arrow_w;
         let bw = (ui.available_width() - others).clamp(min_w, 210.0_f32.max(min_w));
         let (rect, _) = ui.allocate_exact_size(vec2(bw, h), Sense::hover());

@@ -2825,3 +2825,31 @@ fn a_paused_game_says_paused_on_its_cover_and_offers_resume_in_its_menu() {
     assert_eq!(menu_first(true, false), "Running");
     assert_eq!(menu_first(true, true), "Resume");
 }
+
+/// The game page's Pause / Resume button beside Stop shows by the status bar's rules: only with
+/// Pause game on and once the game itself runs (not while it starts), and a paused game keeps
+/// its Resume even with Pause game turned off since. Off and not paused: nothing new shows.
+#[test]
+fn the_game_pages_pause_button_follows_pause_games_rules() {
+    use crate::launch::LaunchEvent;
+    use details::{PlayState, pause_button};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam)]);
+    let g = st.library.get(1).unwrap().clone();
+    st.config.controller.pause_game = true;
+    assert_eq!(pause_button(&st, &g, PlayState::Play), None, "not running");
+    st.launcher.pretend_running(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Starting), None, "still starting");
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "not seen running yet");
+    st.launcher.pretend_event(LaunchEvent::Started { id: 1 });
+    st.launcher.poll();
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(false), "Pause");
+    st.config.controller.pause_game = false;
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "switched off: as before");
+    st.launcher.pretend_stopped(1);
+    st.launcher.pretend_paused(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true), "Resume stays while paused");
+    st.config.controller.pause_game = true;
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true));
+}
