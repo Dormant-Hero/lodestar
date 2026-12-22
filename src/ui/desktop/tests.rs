@@ -2869,6 +2869,99 @@ fn a_page_over_the_games_closes_the_others() {
     assert_eq!(open(&ui), (true, false, false));
 }
 
+/// With the gamer card shown, a click anywhere in the sidebar goes back to the games: to those
+/// picked, also when they were picked already; Enter in the sidebar does too. A right-click, a
+/// click that only closes its menu, the scroll bar and the card itself leave the card open.
+#[test]
+fn a_click_in_the_sidebar_leaves_the_gamer_card() {
+    let on_card = |st: &mut AppState| {
+        let mut ui = DesktopUi::new();
+        ui.push(Action::GamerCard);
+        let mut shown = vec![];
+        for _ in 0..3 {
+            shown = frame_with(&mut ui, st, vec![]);
+        }
+        assert!(ui.card.is_some());
+        (ui, shown)
+    };
+    let mut st = card_lib(false);
+    let coll = |id, name: &str| crate::library::UserCollection { id, name: name.into(), ..Default::default() };
+    st.library.set_user_collections(vec![coll(7, "Picked")]);
+    // Rows (All games is the one shown already), a heading, and the room beside the hint.
+    for text in ["All games", "Favourites", "Steam", "Picked", "SOURCES", "Ctrl+click to pick several"] {
+        let (mut ui, shown) = on_card(&mut st);
+        let at = drawn_at(&shown, text).unwrap_or_else(|| panic!("{text} is drawn"));
+        let shown = click_at(&mut ui, &mut st, at);
+        assert!(ui.card.is_none(), "{text}");
+        assert!(drawn_at(&shown, "Back to games").is_none(), "{text}");
+    }
+    // What is picked already stays picked.
+    let (mut ui, shown) = on_card(&mut st);
+    ui.coll_sel = Some(7);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Picked").unwrap());
+    assert!(ui.card.is_none() && ui.coll_sel == Some(7));
+    let (mut ui, shown) = on_card(&mut st);
+    let steam = SrcKey::source(Source::Steam);
+    ui.src_sel = vec![steam];
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Steam").unwrap());
+    assert!(ui.card.is_none() && ui.src_sel == [steam]);
+    // The card itself, and a right-click with the click that closes its menu.
+    let (mut ui, shown) = on_card(&mut st);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Gamer card").unwrap());
+    assert!(ui.card.is_some());
+    let at = drawn_at(&shown, "Steam").unwrap().center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+    frame_with(&mut ui, &mut st, vec![press(true)]);
+    frame_with(&mut ui, &mut st, vec![press(false)]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(ui.card.is_some() && ui.menu_open);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "LIBRARY").unwrap());
+    assert!(ui.card.is_some() && !ui.menu_open, "that click closed the menu");
+    // The keyboard: into the sidebar, then Enter.
+    ui.side_nav.active = true;
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Enter)]);
+    assert!(ui.card.is_none());
+}
+
+fn key_press(key: egui::Key) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }
+}
+
+/// Esc with a menu open closes the menu, not the page behind it; the next Esc closes the page.
+#[test]
+fn esc_closes_an_open_menu_before_the_page_behind_it() {
+    let mut st = card_lib(false);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::GamerCard);
+    let mut shown = vec![];
+    for _ in 0..3 {
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    let at = drawn_at(&shown, "Steam").unwrap().center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+    frame_with(&mut ui, &mut st, vec![press(true)]);
+    frame_with(&mut ui, &mut st, vec![press(false)]);
+    frame_with(&mut ui, &mut st, vec![]);
+    assert!(ui.menu_open);
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+    frame_with(&mut ui, &mut st, vec![]);
+    assert!(!ui.menu_open && ui.card.is_some(), "only the menu is gone");
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+    assert!(ui.card.is_none());
+}
+
 /// Pause game in the library: a paused game's cover says "Paused", not "Running", and its
 /// right-click menu offers Resume instead of the greyed-out "Running". A running game that isn't
 /// paused looks as it always did.

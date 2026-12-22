@@ -1,5 +1,14 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Gamer card
+- With the gamer card open, a click anywhere in the sidebar takes you back to your games: those you clicked, if you
+  clicked a store, platform or collection. With the keyboard, Enter in the sidebar does the same.
+
+### Fixes
+- Esc with a menu open closes only the menu, not also the page behind it.
+
 ## 0.18.23 — 22 December 2026
 
 ### A new icon
