@@ -496,6 +496,39 @@ fn results_scrolled_past_are_not_uploaded() {
     assert!(pump(&mut cache, &paths[3], ImgSize::Icon).is_some());
 }
 
+/// An SVG that would end or stall Lodestar fails like any broken picture, other covers still
+/// load, and the next start doesn't work on it again until the file changes.
+#[test]
+fn a_hostile_svg_cover_fails_like_a_broken_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let thumbs = tmp.path().join("thumbs");
+    let ctx = egui::Context::default();
+    let mut cache = ImageCache::new(&ctx, thumbs.clone());
+    let head = r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">"#;
+    let bad = tmp.path().join("cover.svg");
+    let tile = r##"<pattern id="p" width="30000" height="30000" patternUnits="userSpaceOnUse"><rect width="9"
+        height="9"/></pattern><rect width="64" height="64" fill="url(#p)"/>"##;
+    std::fs::write(&bad, format!("{head}{tile}</svg>")).unwrap();
+    let good = tmp.path().join("logo.svg");
+    std::fs::write(&good, format!(r#"{head}<rect width="64" height="64" fill="red"/></svg>"#)).unwrap();
+    assert!(pump(&mut cache, &bad, ImgSize::Thumb).is_none());
+    assert!(cache.is_failed(&bad, ImgSize::Thumb));
+    assert!(pump(&mut cache, &good, ImgSize::Thumb).is_some());
+
+    // Remembered in the thumbnail's place; tried again once that is old or the file is new.
+    let kept = thumb_cache_path(&thumbs, &bad, 512).unwrap();
+    let note = std::fs::read(&kept).unwrap();
+    assert_eq!(load_pixels(&thumbs, &bad, 512).err(), Some(DecodeError::TooComplex));
+    std::fs::copy(&good, &bad).unwrap();
+    assert!(load_pixels(&thumbs, &bad, 512).is_ok());
+    let kept = thumb_cache_path(&thumbs, &good, 256).unwrap();
+    std::fs::write(&kept, &note).unwrap();
+    assert_eq!(load_pixels(&thumbs, &good, 256).err(), Some(DecodeError::TooComplex), "not drawn again");
+    let old = std::time::SystemTime::now() - Duration::from_secs(31 * 86_400);
+    std::fs::File::options().write(true).open(&kept).unwrap().set_modified(old).unwrap();
+    assert!(load_pixels(&thumbs, &good, 256).is_ok());
+}
+
 /// Pictures on screen are decoded before prefetched ones; a prefetched picture that comes on
 /// screen while still queued is moved up and decoded once; `waiting` counts what is on screen
 /// and still loading.

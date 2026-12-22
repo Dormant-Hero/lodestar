@@ -246,6 +246,10 @@ fn validate_accepts_images_and_rejects_others() {
     broken.truncate(40);
     assert!(validate_image(&broken).is_err(), "truncated PNG");
     assert!(validate_image(b"<svg nonsense").is_err());
+    // Checking a hostile SVG doesn't end or stall Lodestar either.
+    let nested = format!("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>{}", "<g>".repeat(1_000));
+    let nested = format!("{nested}<rect width='9' height='9'/>{}</svg>", "</g>".repeat(1_000));
+    assert_eq!(validate_image(nested.as_bytes()), Err("SVG too complicated to draw".into()));
 }
 
 #[test]

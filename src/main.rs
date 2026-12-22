@@ -35,6 +35,7 @@ mod instance;
 mod launch;
 mod launchtest;
 mod library;
+mod limited;
 mod logs;
 mod logs_app;
 mod main_window;
@@ -78,6 +79,7 @@ use app::{LaunchOptions, Mode};
 use config::{Config, Paths};
 
 fn main() {
+    images::serve_if_asked();
     icon::child::serve_if_asked();
     images::tune_allocator();
     logs::init();
