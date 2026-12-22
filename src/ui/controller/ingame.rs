@@ -349,19 +349,22 @@ impl ControllerUi {
     /// largest of its processes' windows, never its store client's (a Steam Lodestar started for
     /// the launch is among the game's processes; its store window used to win). When none is
     /// found, Lodestar stays and says so ([`Self::resume_missed`]) if it can tell what happened,
-    /// else it steps aside ([`after_no_window`]).
+    /// else it steps aside ([`after_no_window`]). A paused game continues first, before its
+    /// window is looked for (the continue waits for the launch monitor's answer, a moment at
+    /// most); a paused game's windows are there all along, so the pause is never taken for none.
     fn resume(&mut self, st: &mut AppState) {
+        if let Some(id) = crate::ui::launching::running(st).filter(|&id| crate::ui::launching::is_paused(st, id)) {
+            self.continue_game(st, id);
+        }
         self.back_to_game(st, true);
     }
 
-    /// [`Self::resume`]; `tell` false (a screenshot): no message when no window is found.
+    /// [`Self::resume`] without continuing a paused game; `tell` false (a screenshot): no message
+    /// when no window is found. A screenshot of a paused game shows it as it stopped.
     fn back_to_game(&mut self, st: &mut AppState, tell: bool) {
         self.sys.menus.retain(|m| on_top(&m.kind));
         self.sys.library = false;
         let Some(id) = crate::ui::launching::running(st) else { return };
-        if crate::ui::launching::is_paused(st, id) {
-            self.continue_game(st, id);
-        }
         if st.no_launch {
             log::info!("screenshot run: not switching to game {id}");
             return;
@@ -1563,6 +1566,32 @@ mod tests {
         assert!(!st.launcher.is_paused(a));
         assert!(!ui.sys.menus[0].items.iter().any(|i| i.act == Some(Act::ResumeOther(a))));
         assert!(crate::ui::launching::running(&st).is_some_and(|r| r == b), "the menu stays on the newer game");
+    }
+
+    /// Resume continues a paused game before it looks for the game's window (a paused game's
+    /// window is there all along, so the pause never reads as "can't find its window"); a
+    /// screenshot from the menu shows the game as it stopped and leaves it paused.
+    #[test]
+    fn resume_continues_a_paused_game_first_and_a_screenshot_keeps_it_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        st.config.controller.menu_button_asked = true;
+        st.config.controller.pause_game = true;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ui = ControllerUi::new();
+        assert!(crate::ui::launching::debug_fake(&st, id, "paused"));
+        ui.on_guide(&mut st, false, 0.0);
+        ui.back_to_game(&mut st, false);
+        assert!(crate::ui::launching::is_paused(&st, id), "a screenshot isn't a resume");
+        ui.on_guide(&mut st, false, 1.0);
+        ui.sys_act(&mut st, Act::Resume, 0, 1.1);
+        assert!(!crate::ui::launching::is_paused(&st, id), "continued");
+        assert!(ui.sys.menus.is_empty());
+        ui.sys_tick(&mut st, 1.2);
+        assert!(ui.sys.resume_missed.lock().is_none() && ui.sys.menus.is_empty(), "no message about its window");
+        crate::ui::launching::stop(&mut st, id);
     }
 
     #[test]
