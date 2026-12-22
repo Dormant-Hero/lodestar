@@ -54,7 +54,7 @@ fn a_key_of_another_place_is_left_out_and_one_of_another_kind_has_no_row() {
         assert_eq!(verdict("text", key, in_box, ""), Verdict::Applies, "{key}");
         assert_eq!(verdict("text", key, TOP, ""), Verdict::Absent("takes effect when this sits in a box".into()));
     }
-    for key in ["action", "tooltip"] {
+    for key in ["action", "tooltip", "states", "active_if"] {
         assert_eq!(verdict("text", key, in_box, ""), Verdict::Applies);
         assert!(matches!(verdict("text", key, TOP, ""), Verdict::Absent(_)));
     }
@@ -110,9 +110,9 @@ fn each_kind_has_this_many_settings_on_a_screen() {
             ("badges", 21),
             ("stack", 25),
             ("helpbar", 23),
-            ("box", 31),
-            ("scroll", 31),
-            ("slot", 16),
+            ("box", 33),
+            ("scroll", 33),
+            ("slot", 18),
         ]
     );
 }

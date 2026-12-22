@@ -338,6 +338,13 @@ fn every_shared_block_has_one_row_per_key_and_no_more() {
     assert_described("gradient", common::GRADIENT, &table_of(&g));
 }
 
+#[test]
+fn every_shared_row_is_shown_for_some_kind() {
+    let unused = |r: &&Row| !kinds::KINDS.iter().any(|k| k.uses(r.path));
+    let paths: Vec<&str> = common::COMMON.iter().filter(unused).map(|r| r.path).collect();
+    assert!(paths.is_empty(), "{paths:?}");
+}
+
 /// A row whose control moves in steps under a whole number starts the key as a decimal: a
 /// key that holds a whole number stays one when the control changes it, so "1" would only ever
 /// move to 0, 1, 2 ….

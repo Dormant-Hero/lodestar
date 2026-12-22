@@ -94,6 +94,8 @@ const ANY: &[&str] = &[
     "shrink",
     "action",
     "tooltip",
+    "states",
+    "active_if",
     "dock",
     "cell",
     "width",
