@@ -195,6 +195,8 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
         return std::borrow::Cow::Borrowed(g);
     };
     let mut out = g.clone();
+    // A prefix set in Lodestar isn't the one whose games Lutris can count: taken as shared.
+    let elsewhere = out.launch_prefix.is_some() && out.launch_prefix != l.prefix;
     out.launch_prefix = out.launch_prefix.or(l.prefix);
     // Steam's own folder (a "Steam for Windows" game's .exe is Steam's) holds every game's and
     // Steam's own files: never the game's folder.
@@ -206,7 +208,7 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     }
     let folders: Vec<PathBuf> = folders.into_iter().filter(|d| !steamy(d)).collect();
     out.bases = folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
-    out.prefix_games = l.prefix_games.max(1);
+    out.prefix_games = if elsewhere { 2 } else { l.prefix_games.max(1) };
     if let Some((service, id)) = &l.service {
         (out.stores, out.syncs) = lutris_store(service);
         // A GOG game Lutris installed: its GOG id finds it in the list.
@@ -277,6 +279,30 @@ pub fn launcher_saves(source: crate::model::Source, install_dir: Option<&Path>) 
     }
 }
 
+/// The prefix the player set in the game's own launch options or command (`WINEPREFIX=… %command%`):
+/// Lodestar starts the game in it, whatever its launcher says. Not when only a launcher is started
+/// (Steam, Heroic, Lutris): the launcher starts the game, in the prefix of its own settings.
+fn options_prefix(g: &crate::model::Game) -> Option<PathBuf> {
+    let o = g.launch_override.as_ref()?;
+    let program = match (o.command.as_deref().filter(|c| !c.trim().is_empty()), &g.launch) {
+        // (Its first word that isn't a variable.)
+        (Some(c), _) => c.split_whitespace().find(|w| !w.contains('='))?,
+        (None, Some(crate::model::LaunchSpec::Command { program, .. })) => program,
+        _ => return None,
+    };
+    let name = Path::new(program).file_name()?.to_string_lossy().to_lowercase();
+    if ["lutris", "heroic", "flatpak", "xdg-open", "steam"].contains(&name.as_str()) {
+        return None;
+    }
+    let names = |s: &str| s.contains("WINEPREFIX") || s.contains("STEAM_COMPAT_DATA_PATH");
+    if !names(&o.options) && !o.command.as_deref().is_some_and(names) {
+        return None;
+    }
+    let env = crate::launch::resolve(g).ok()?.env;
+    let get = |k: &str| env.iter().rev().find(|(n, v)| n == k && !v.is_empty()).map(|(_, v)| PathBuf::from(v));
+    get("WINEPREFIX").or_else(|| get("STEAM_COMPAT_DATA_PATH").map(|p| p.join("pfx")))
+}
+
 impl GameInfo {
     /// The game, with the player's own folders and the ones they left out from the settings.
     pub fn of(g: &crate::model::Game, c: &super::SavesConfig) -> GameInfo {
@@ -303,7 +329,7 @@ impl GameInfo {
             install_dir: g.install_dir.clone(),
             steam_appid: g.steam_appid().map(u64::from),
             gog_id: (g.source == Source::Gog).then(|| g.source_id.parse().ok()).flatten(),
-            launch_prefix: crate::launch::ActionVars::of(g).prefix.map(PathBuf::from),
+            launch_prefix: options_prefix(g).or(crate::launch::ActionVars::of(g).prefix.map(PathBuf::from)),
             heroic_app: heroic,
             epic_launcher: g.source == Source::Epic && is_epic_launcher(g),
             own,
@@ -1436,21 +1462,60 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     out
 }
 
-/// The game's prefix: its launch's, Steam's compat data for its app id, Heroic's setting, else the
-/// prefix its install folder is in.
+/// The game's prefix: the one set for it ([`set_prefix`]), else the prefix its install folder is in.
 pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
-    let is_prefix = |p: &Path| p.join("drive_c").is_dir();
+    set_prefix(g, env).ok().or_else(|| install_prefix(g))
+}
+
+/// The prefix a game runs in now, for a restore.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PrefixNow {
+    At(PathBuf),
+    /// It is set to run in this one, which isn't there yet (made when the game first starts):
+    /// never taken for the one its install folder may still be in.
+    NotYet(PathBuf),
+    Unknown,
+}
+
+pub fn prefix_now(g: &GameInfo, env: &Env) -> PrefixNow {
+    // The one it is started in (Steam's: in the library it is installed in) is it, there or not:
+    // one of an earlier library or of its install folder isn't.
+    if let Some(p) = &g.launch_prefix {
+        let there = [p.clone(), p.join("pfx")].into_iter().find(|p| is_prefix(p));
+        return there.map_or_else(|| PrefixNow::NotYet(p.clone()), PrefixNow::At);
+    }
+    match set_prefix(g, env) {
+        Ok(p) => PrefixNow::At(p),
+        Err(Some(p)) => PrefixNow::NotYet(p),
+        Err(None) => install_prefix(g).map_or(PrefixNow::Unknown, PrefixNow::At),
+    }
+}
+
+fn is_prefix(p: &Path) -> bool {
+    p.join("drive_c").is_dir()
+}
+
+/// The prefix the game's install folder is in.
+fn install_prefix(g: &GameInfo) -> Option<PathBuf> {
+    let dir = g.install_dir.as_ref()?;
+    crate::addgame::prefix_of(&dir.join("x")).filter(|p| is_prefix(p))
+}
+
+/// The prefix set for the game: its launch's, Steam's compat data for its app id, Heroic's setting.
+/// Err: the one Heroic has for it but isn't there, if any.
+fn set_prefix(g: &GameInfo, env: &Env) -> Result<PathBuf, Option<PathBuf>> {
+    let mut missing = None;
     // umu and Proton keep Wine's prefix in `pfx`.
     if let Some(p) =
         g.launch_prefix.as_ref().and_then(|p| [p.clone(), p.join("pfx")].into_iter().find(|p| is_prefix(p)))
     {
-        return Some(p);
+        return Ok(p);
     }
     if let Some(id) = g.steam_appid {
         for lib in &env.steam_libraries {
             let p = lib.join("steamapps/compatdata").join(id.to_string()).join("pfx");
             if is_prefix(&p) {
-                return Some(p);
+                return Ok(p);
             }
         }
     }
@@ -1459,24 +1524,27 @@ pub fn prefix_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
         for dir in &env.epic {
             let p = epic_launcher_prefix(dir, app);
             if is_prefix(&p) {
-                return Some(p);
+                return Ok(p);
             }
         }
     }
     if let Some(app) = &g.heroic_app {
         for dir in &env.heroic {
             if let Some(p) = heroic_prefix(&dir.join("GamesConfig").join(format!("{app}.json")), app, env) {
-                // Heroic's Proton prefixes keep Wine's in `pfx`.
-                for cand in [p.join("pfx"), p] {
+                // Heroic's Proton prefixes keep Wine's in `pfx`; umu makes that a link to the prefix
+                // itself, and nothing is ever restored through a link.
+                let pfx = p.join("pfx");
+                let linked = walk::kind_of(&pfx) == walk::Kind::Other && is_prefix(&p);
+                for cand in if linked { [p.clone(), pfx] } else { [pfx, p.clone()] } {
                     if is_prefix(&cand) {
-                        return Some(cand);
+                        return Ok(cand);
                     }
                 }
+                missing.get_or_insert(p);
             }
         }
     }
-    let dir = g.install_dir.as_ref()?;
-    crate::addgame::prefix_of(&dir.join("x")).filter(|p| is_prefix(p))
+    Err(missing)
 }
 
 /// The Proton prefix Epic's own launcher (data folder `dir`) runs the game `app` in.
@@ -1484,8 +1552,21 @@ fn epic_launcher_prefix(dir: &Path, app: &str) -> PathBuf {
     dir.join("compat/compatdata").join(app).join("pfx")
 }
 
-/// The user folders in a prefix (`steamuser`, the login name, any other but Public).
+/// The user folders in a prefix (`steamuser`, the login name, any other but Public); the names
+/// Wine and Proton use when it has none yet.
 fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
+    let mut v = user_dirs(prefix);
+    if v.is_empty() {
+        v.push("steamuser".into());
+        if !env.user.is_empty() {
+            v.push(env.user.clone());
+        }
+    }
+    v
+}
+
+/// The user folders that are in a prefix (any but Public; a link to one isn't another).
+pub(crate) fn user_dirs(prefix: &Path) -> Vec<String> {
     let users = prefix.join("drive_c/users");
     let mut v: Vec<String> = std::fs::read_dir(&users)
         .into_iter()
@@ -1496,12 +1577,6 @@ fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
         .filter(|n| !n.eq_ignore_ascii_case("public"))
         .collect();
     v.sort();
-    if v.is_empty() {
-        v.push("steamuser".into());
-        if !env.user.is_empty() {
-            v.push(env.user.clone());
-        }
-    }
     v
 }
 
@@ -1562,6 +1637,19 @@ pub(crate) fn shell_dir(user: &Path, parts: &[&str]) -> Option<PathBuf> {
             return None;
         };
     }
+    Some(p)
+}
+
+/// [`shell_dir`], and when the folder (or its last parts) isn't there yet, where Windows would make
+/// it. None when something that isn't a folder is in its place.
+pub(crate) fn shell_place(user: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let (n, mut p) =
+        (0..=parts.len()).rev().find_map(|n| Some((n, shell_dir(user, &parts[..n]).filter(|d| d.is_dir())?)))?;
+    let Some(next) = parts.get(n) else { return Some(p) };
+    if walk::kind_of(&p.join(next)) != walk::Kind::Missing || walk::find_ci(&p, next).is_some() {
+        return None;
+    }
+    p.extend(&parts[n..]);
     Some(p)
 }
 
@@ -1735,7 +1823,8 @@ fn patterns(
                         // `<home>/Documents/…`: Windows' own folder, which Wine may have made a link.
                         let (first, after) = rest.split_once('/').unwrap_or((rest.as_str(), ""));
                         if SHELL.iter().any(|s| s.eq_ignore_ascii_case(first)) {
-                            add(shell_dir(&user, &[first]).into_iter().collect(), after, true, u, &mut broad);
+                            let dir = shell_place(&user, &[first]);
+                            add(dir.into_iter().collect(), after, true, u, &mut broad);
                         } else {
                             add(vec![user], &rest, true, u, &mut broad);
                         }
@@ -1761,6 +1850,12 @@ fn patterns(
                             if let Some(b) = shell_dir(&user, &parts).filter(|b| !bases.contains(b)) {
                                 bases.push(b);
                             }
+                        }
+                        // Not made yet: where Windows makes it, so a restore may.
+                        if bases.is_empty()
+                            && let Some(s) = per_user.first()
+                        {
+                            bases.extend(shell_place(&user, &s.split('/').collect::<Vec<_>>()));
                         }
                         add(bases, &rest, true, u, &mut broad);
                     }
@@ -3313,6 +3408,55 @@ mod tests {
         .unwrap();
         let g = GameInfo { heroic_app: Some("abc123".into()), ..Default::default() };
         assert_eq!(prefix_of(&g, &h.env), Some(pfx));
+    }
+
+    /// umu keeps `pfx` in a prefix as a link to the prefix: the folder itself is taken.
+    #[test]
+    fn a_heroic_prefix_made_by_umu_is_the_folder_itself() {
+        let h = home();
+        let pfx = h.env.home.join("Games/Heroic/Thing");
+        fs::create_dir_all(pfx.join("drive_c")).unwrap();
+        std::os::unix::fs::symlink(".", pfx.join("pfx")).unwrap();
+        let file = h.env.heroic[0].join("GamesConfig/abc123.json");
+        touch(&file);
+        fs::write(&file, r#"{"abc123":{"winePrefix":"~/Games/Heroic/Thing"}}"#).unwrap();
+        let g = GameInfo { heroic_app: Some("abc123".into()), ..Default::default() };
+        assert_eq!(prefix_of(&g, &h.env), Some(pfx.clone()));
+        assert!(own_prefix(&g, &h.env, &pfx));
+        // Proton's own layout: a real `pfx` folder.
+        fs::remove_file(pfx.join("pfx")).unwrap();
+        fs::create_dir_all(pfx.join("pfx/drive_c")).unwrap();
+        assert_eq!(prefix_of(&g, &h.env), Some(pfx.join("pfx")));
+    }
+
+    /// `WINEPREFIX` in the options counts when Lodestar starts the game itself; a launcher starts
+    /// it in the prefix of its own settings.
+    #[test]
+    fn launch_options_set_the_prefix_only_of_a_game_started_directly() {
+        use crate::model::{Game, LaunchOverride, LaunchSpec};
+        let of = |program: &str, command: Option<&str>| {
+            let g = Game {
+                launch: Some(LaunchSpec::Command {
+                    program: program.into(),
+                    args: vec!["x.exe".into()],
+                    cwd: None,
+                    env: vec![],
+                }),
+                launch_override: Some(LaunchOverride {
+                    options: "WINEPREFIX=/games/p %command%".into(),
+                    command: command.map(str::to_string),
+                    ..Default::default()
+                }),
+                ..Game::blank("x")
+            };
+            options_prefix(&g)
+        };
+        assert_eq!(of("wine", None), Some("/games/p".into()));
+        assert_eq!(of("/usr/bin/lutris", None), None);
+        assert_eq!(of("flatpak", None), None);
+        assert_eq!(of("lutris", Some("wine x.exe")), Some("/games/p".into()));
+        assert_eq!(of("lutris", Some(" ")), None);
+        assert_eq!(of("wine", Some("A=1 lutris lutris:rungameid/1")), None);
     }
 
     #[test]

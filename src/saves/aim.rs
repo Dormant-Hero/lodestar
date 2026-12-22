@@ -1,0 +1,778 @@
+//! Where the save folders of a backup are now: a restore puts them where the game saves today, not
+//! where it saved when they were backed up.
+//!
+//! A backup names each folder by its path then and by its portable name (`<prefix>/drive_c/…`,
+//! `<base>/…`, `<home>/…`, `archive::RootRec`). The portable name is followed with the game's Wine
+//! prefix, install folder and home as they are now. In a prefix, the Windows user may have another
+//! name, and Windows' own folders (`Documents`, `AppData/Roaming` …) another name or be a link:
+//! they are looked up as the search for saves does (`find::shell_dir`). The path then is used only
+//! when nothing in it moved, or when it has no portable name and is still one of the game's save
+//! folders; never one in a prefix the game no longer runs in, unless the player set that very
+//! folder for the game.
+//!
+//! Nothing is guessed: where more than one place would do, it is taken only when the player's own
+//! folders or the saves the game has now single one out; failing that, nothing is restored and the
+//! player is told why and what to do. The places found go through every check of a restore
+//! (`restore`) like any other.
+
+use super::archive::{Index, RootRec, plain_rel};
+use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
+use super::manifest::Manifest;
+use super::restore::Error;
+use super::walk::{self, Kind};
+use std::path::{Component, Path, PathBuf};
+
+/// Where a backup's save folders go, and what the restore's checks go by.
+pub struct Aim {
+    /// The backup's save folders as they are now, in its order; or why one can't be told.
+    pub roots: Result<Vec<RootRec>, Error>,
+    /// Where the game may keep its saves ([`find::places`]), with the player's own folders in an
+    /// earlier prefix followed to the one it runs in now.
+    pub places: Places,
+}
+
+/// The game as it is now, for one restore.
+struct Now<'a> {
+    name: &'a str,
+    env: &'a Env,
+    prefix: PrefixNow,
+    located: Located,
+    /// The game's own folders: its install folder, a Lutris game's .exe folder.
+    bases: Vec<PathBuf>,
+    install: Option<PathBuf>,
+    /// The player's own folders for the game, as they set them.
+    own: &'a [PathBuf],
+    /// The backup holds saves of more than one Windows user.
+    many_users: bool,
+    /// The backup has a folder named by the game's prefix: it was known when it was made.
+    known_then: bool,
+}
+
+/// Windows' own folders in a user folder: today's name, then Windows XP's.
+const SHELL: &[(&[&str], &[&str])] = &[
+    (&["AppData", "Roaming"], &["Application Data"]),
+    (&["AppData", "Local"], &["Local Settings", "Application Data"]),
+    (&["AppData", "LocalLow"], &[]),
+    (&["Documents"], &["My Documents"]),
+    (&["Saved Games"], &[]),
+];
+
+pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
+    let g = &*find::resolved(g, env);
+    let located = find::locate(g, env, m);
+    let now = Now {
+        name: &g.game.name,
+        env,
+        prefix: find::prefix_now(g, env),
+        bases: find::game_folders(&located, env),
+        install: g.install_dir.clone(),
+        own: &g.own,
+        many_users: users_in(index) > 1,
+        known_then: index.roots.iter().any(|r| r.portable.starts_with("<prefix>")),
+        located,
+    };
+    let moved = GameInfo { own: now.own(&g.own, index), ..g.clone() };
+    let places = find::places(&moved, env, m);
+    let roots = index
+        .roots
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let files: Vec<PathBuf> =
+                index.files.iter().filter(|f| f.root == i).filter_map(|f| plain_rel(&f.rel)).collect();
+            let path = now.place(r, &files, &places)?;
+            let prefix = if let PrefixNow::At(p) = &now.prefix { Some(p.as_path()) } else { None };
+            let portable = find::portable(&path, prefix, now.install.as_deref(), &env.home);
+            let path = path.to_str().ok_or_else(|| Error::NotAllowed(path.clone()))?.to_string();
+            Ok(RootRec { path, portable })
+        })
+        .collect::<Result<Vec<_>, Error>>()
+        .and_then(|roots| apart(index, roots));
+    Aim { roots, places }
+}
+
+/// How many Windows users (but Public) the backup holds saves of.
+fn users_in(index: &Index) -> usize {
+    let user = |r: &RootRec| {
+        let (_, rel) = at_drive(Path::new(&r.path))?;
+        let mut parts = rel.components().skip(1).map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+        parts.next().filter(|d| d == "users")?;
+        parts.next().filter(|u| u != "public")
+    };
+    index.roots.iter().filter_map(user).collect::<std::collections::BTreeSet<_>>().len()
+}
+
+/// Two folders of the backup that would go to one place hold the same files (a folder once found
+/// by two names), or it can't be told which is meant.
+fn apart(index: &Index, roots: Vec<RootRec>) -> Result<Vec<RootRec>, Error> {
+    let files = |i: usize| {
+        index
+            .files
+            .iter()
+            .filter(|f| f.root == i)
+            .map(|f| (f.rel.as_str(), f.sha256.as_str()))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    for (i, r) in roots.iter().enumerate() {
+        for j in 0..i {
+            if roots[j].path == r.path && index.roots[i].path != index.roots[j].path && files(i) != files(j) {
+                return Err(Error::Unplaced(format!(
+                    "This backup holds two different sets of saves ({} and {}) that would both go to {} now. Put back \
+                     the one you want by hand: the backup is a zip file.",
+                    index.roots[j].path, index.roots[i].path, r.path
+                )));
+            }
+        }
+    }
+    Ok(roots)
+}
+
+/// A folder's name relative to a named one: `<prefix>/a/b` → (the folder `<prefix>` was, `a/b`).
+/// None when the name doesn't fit the path (then it says nothing).
+fn named(r: &RootRec, name: &str) -> Option<(PathBuf, PathBuf)> {
+    let rel = match r.portable.strip_prefix(name)? {
+        "" => PathBuf::new(),
+        s => plain_rel(s.strip_prefix('/')?)?,
+    };
+    let path = Path::new(&r.path);
+    let was = path.ends_with(&rel).then(|| path.ancestors().nth(rel.components().count()))??;
+    Some((was.to_path_buf(), rel))
+}
+
+/// `path` split at its Wine prefix: (the prefix, `drive_c/…`).
+fn at_drive(path: &Path) -> Option<(PathBuf, PathBuf)> {
+    let parts: Vec<Component> = path.components().collect();
+    let i = parts.iter().position(|c| c.as_os_str() == "drive_c").filter(|i| *i > 0)?;
+    Some((parts[..i].iter().collect(), parts[i..].iter().collect()))
+}
+
+fn same_dir(a: &Path, b: &Path) -> bool {
+    a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// The first parts of `parts` are `names`, whatever their case.
+fn starts_ci(parts: &[String], names: &[&str]) -> bool {
+    !names.is_empty()
+        && parts.len() >= names.len()
+        && parts.iter().zip(names).all(|(p, n)| p.to_lowercase() == n.to_lowercase())
+}
+
+/// A save folder is the game's by `places`, as a restore checks it: a shared one file by file.
+fn fits(places: &Places, root: &Path, files: &[PathBuf]) -> bool {
+    if places.shared_root(root) {
+        !files.is_empty() && files.iter().all(|f| places.holds_file(&root.join(f)))
+    } else {
+        places.hold(root)
+    }
+}
+
+impl Now<'_> {
+    /// Where the folder `r` with `files` goes.
+    fn place(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
+        let path = PathBuf::from(&r.path);
+        if let Some((was, rel)) = named(r, "<prefix>") {
+            return self.in_prefix(&path, &was, &rel, files, places);
+        }
+        let home = named(r, "<home>").map(|(_, rel)| rel);
+        let at = home.as_ref().map_or_else(|| path.clone(), |rel| self.env.home.join(rel));
+        // The player's own folder, in another prefix than the game's (or it has none).
+        if let Some((was, _)) = at_drive(&at)
+            && self.is_own(&at)
+            && fits(places, &at, files)
+        {
+            return match &self.prefix {
+                // Backed up when the game's prefix wasn't known, and it has saves in that one now.
+                PrefixNow::At(p) if !same_dir(&was, p) && !self.known_then && self.saves_in(p) => {
+                    Err(Error::Unplaced(format!(
+                        "Lodestar can't tell where {} saves now: it runs in the Wine prefix {} and has saves there, and \
+                         the folder set for it ({}) is in another one. If it no longer saves in that folder, take it \
+                         out of its Save backups, then restore again.",
+                        self.name,
+                        p.display(),
+                        at.display()
+                    )))
+                }
+                _ => Ok(at),
+            };
+        }
+        if let Some((was, rel)) = named(r, "<base>") {
+            let to = self.in_install(&path, &was, &rel, files, places)?;
+            // An install folder that holds the prefix (which wasn't known then).
+            return match at_drive(&to).filter(|_| !self.installed_at(&to)) {
+                Some((p, rel)) if self.prefix != PrefixNow::Unknown => self.in_prefix(&to, &p, &rel, files, places),
+                _ => Ok(to),
+            };
+        }
+        if let Some((was, rel)) = at_drive(&at).filter(|_| !self.installed_at(&at)) {
+            return self.in_prefix(&at, &was, &rel, files, places);
+        }
+        if fits(places, &at, files) {
+            return Ok(at);
+        }
+        // Wine made the prefix's Documents a link to the home folder's; now it is a real folder.
+        let docs = crate::emulation::detect::xdg_user_dir(&self.env.home, "xdg-documents");
+        if let (PrefixNow::At(p), Some(rel)) =
+            (&self.prefix, docs.and_then(|d| Some(at.strip_prefix(d).ok()?.to_path_buf())))
+        {
+            let to = self.in_user(p, &find::user_dirs(p), None, &Path::new("Documents").join(rel))?;
+            if fits(places, &to, files) {
+                return Ok(to);
+            }
+        }
+        // (A folder others share, or Lodestar's, never becomes the game's by adding it.)
+        let never = places.shared_root(&at) || self.env.never.iter().any(|n| at.starts_with(n));
+        let help = if never {
+            "The backup is a zip file: you can put the files back by hand."
+        } else {
+            "If the game does save there, add that folder in its Save backups (Advanced → Add folder…), then restore again. \
+             If not, put the files back by hand: the backup is a zip file."
+        };
+        Err(Error::Unplaced(format!(
+            "This backup would write to {}, which isn't one of the game's save folders. {help}",
+            at.display()
+        )))
+    }
+
+    /// `path` is one of the player's own folders for the game, is in one, or holds their own file.
+    fn is_own(&self, path: &Path) -> bool {
+        self.own.iter().any(|o| path.starts_with(o) || (o.parent() == Some(path) && walk::kind_of(o) != Kind::Dir))
+    }
+
+    /// Where the player's own folders say the saves of `path` go, for a place that can't be worked
+    /// out otherwise: the one folder of theirs, elsewhere than `path`, with its name or that of a
+    /// folder it is in. A name alone says little, so only one where the game is now: in its prefix
+    /// (in any, when which is its isn't known) or one of its own folders; and in the same one of
+    /// Windows' folders (not `AppData/Local` for `AppData/Roaming`).
+    fn told(&self, path: &Path, files: &[PathBuf], places: &Places) -> Option<PathBuf> {
+        let here = |o: &Path| {
+            self.installed_at(o)
+                || match (at_drive(o), &self.prefix) {
+                    (Some((w, _)), PrefixNow::At(p)) => same_dir(&w, p),
+                    (Some(_), PrefixNow::Unknown) => true,
+                    _ => false,
+                }
+        };
+        let shell = |p: &Path| {
+            let (_, rel) = at_drive(p)?;
+            let users = rel.components().nth(1)?.as_os_str().eq_ignore_ascii_case("users");
+            users.then(|| shell_of(&rel.components().skip(3).collect::<PathBuf>()).map(|(names, _)| names))
+        };
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        let mut to: Vec<PathBuf> = vec![];
+        for o in self.own.iter().filter(|o| !path.starts_with(o) && !o.starts_with(path) && here(o)) {
+            if walk::kind_of(o) == Kind::File || shell(path) != shell(o) {
+                continue;
+            }
+            let Some(a) = path.ancestors().find(|a| name(a).is_some() && name(a) == name(o)) else { continue };
+            let t: PathBuf = o.components().chain(path.components().skip(a.components().count())).collect();
+            if !to.contains(&t) && fits(places, &t, files) {
+                to.push(t);
+            }
+        }
+        (to.len() == 1).then(|| to.remove(0))
+    }
+
+    /// In the game's install folder: as it is now.
+    fn in_install(
+        &self,
+        path: &Path,
+        was: &Path,
+        rel: &Path,
+        files: &[PathBuf],
+        places: &Places,
+    ) -> Result<PathBuf, Error> {
+        match &self.install {
+            Some(b) if same_dir(was, b) => Ok(b.join(rel)),
+            Some(b) if walk::kind_of(b) == Kind::Dir => {
+                let to = b.join(rel);
+                // Only the folder the library has for it may be another one (`Game/bin` for `Game`).
+                let within = b.starts_with(was) || was.starts_with(b);
+                if within && self.is_own(path) {
+                    return Ok(path.to_path_buf());
+                }
+                let gone = |p: &Path| walk::kind_of(p) == Kind::Missing;
+                let named = |f: &PathBuf| places.patterns.iter().any(|x| x.base == *b && x.takes(&to.join(f)));
+                let listed = !files.is_empty() && files.iter().all(named);
+                let own = self.is_own(path);
+                if self.saves_in(&to) || gone(was) || (!within && !own && (gone(path) || listed)) {
+                    return Ok(to);
+                }
+                // The player's own folder didn't move with the library's.
+                if own {
+                    return Ok(path.to_path_buf());
+                }
+                if let Some(to) = self.told(path, files, places) {
+                    return Ok(to);
+                }
+                Err(Error::Unplaced(format!(
+                    "These saves were in {}, and {}'s install folder is {} now. Lodestar can't tell where the game saves \
+                     now. If it still saves there, or in its install folder, add the folder with the saves to its \
+                     Save backups (Advanced → Add folder…), then restore again. If not, put the files back by hand: \
+                     the backup is a zip file.",
+                    path.display(),
+                    self.name,
+                    b.display()
+                )))
+            }
+            Some(b) => Err(Error::Unplaced(format!(
+                "These saves go in {}'s install folder, and {} isn't there. Install the game, then restore again.",
+                self.name,
+                b.display()
+            ))),
+            None if fits(places, path, files) => Ok(path.to_path_buf()),
+            None => Err(Error::Unplaced(format!(
+                "These saves go in {}'s install folder, and Lodestar doesn't know where that is now. Install the game, \
+                 then restore again.",
+                self.name
+            ))),
+        }
+    }
+
+    /// `path` is in one of the game's own folders as they are now. One that holds the prefix the
+    /// path is in, or its whole drive (a game right in `drive_c`), doesn't count: that prefix may be
+    /// one the game no longer runs in.
+    fn installed_at(&self, path: &Path) -> bool {
+        let drive = at_drive(path).map(|(p, _)| p.join("drive_c"));
+        self.bases.iter().any(|b| path.starts_with(b) && drive.as_ref().is_none_or(|d| !d.starts_with(b)))
+    }
+
+    /// In a Wine prefix: `rel` (`drive_c/…`) of the prefix `was`.
+    fn in_prefix(
+        &self,
+        path: &Path,
+        was: &Path,
+        rel: &Path,
+        files: &[PathBuf],
+        places: &Places,
+    ) -> Result<PathBuf, Error> {
+        // Beside the game's program, which stayed where it was.
+        if self.installed_at(path) {
+            return Ok(path.to_path_buf());
+        }
+        let p = match &self.prefix {
+            PrefixNow::At(p) => p,
+            PrefixNow::NotYet(p) => {
+                return Err(Error::Unplaced(format!(
+                    "{} runs in the Wine prefix {} now, which isn't there yet. Start the game once so it is made, close \
+                     it, then restore again. If it no longer runs with Wine or Proton, put the files back by hand: the \
+                     backup is a zip file.",
+                    self.name,
+                    p.display()
+                )));
+            }
+            PrefixNow::Unknown if fits(places, path, files) => return Ok(path.to_path_buf()),
+            PrefixNow::Unknown => {
+                if let Some(to) = self.told(path, files, places) {
+                    return Ok(to);
+                }
+                return Err(Error::Unplaced(format!(
+                    "These saves were in a Wine prefix ({}), and Lodestar doesn't know which one {} uses now. Add the \
+                     folder it saves in now, in that prefix and with the same name, to its Save backups \
+                     (Advanced → Add folder…), then restore again. If that doesn't help, put the files back by \
+                     hand: the backup is a zip file.",
+                    was.display(),
+                    self.name
+                )));
+            }
+        };
+        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        let is = |i: usize, n: &str| parts.get(i).is_some_and(|p| p.eq_ignore_ascii_case(n));
+        if is(0, "drive_c") && is(1, "users") && parts.len() > 2 && !is(2, "public") {
+            let tail: PathBuf = rel.components().skip(3).collect();
+            let user = p.join("drive_c/users").join(&parts[2]);
+            if same_dir(was, p) && walk::kind_of(&user) == Kind::Dir {
+                // Nothing moved: the same prefix, with the same user and Windows folder.
+                let shell = shell_of(&tail).map_or(0, |(_, used)| used);
+                let there = |n: usize| walk::kind_of(&tail.components().take(n).fold(user.clone(), |d, c| d.join(c)));
+                if (1..=shell).all(|n| there(n) == Kind::Dir) {
+                    return Ok(p.join(rel));
+                }
+                return self.in_user(p, &parts[2..3], Some(&parts[2]), &tail);
+            }
+            return self.in_user(p, &find::user_dirs(p), Some(&parts[2]), &tail);
+        }
+        if is(0, "drive_c") && (is(1, "users") || is(1, "programdata") || is(1, "windows")) {
+            return Ok(p.join(rel));
+        }
+        self.beside_the_program(path, p, was, rel, files, places)
+    }
+
+    /// In a Windows user's folder (`tail`: below it) of the prefix `p`, one of `users`: the user
+    /// `was` may have another name here, and Windows' folders another name or be links.
+    fn in_user(&self, p: &Path, users: &[String], was: Option<&str>, tail: &Path) -> Result<PathBuf, Error> {
+        let (names, used) = shell_of(tail).unwrap_or((vec![], 0));
+        let rest: PathBuf = tail.components().skip(used).collect();
+        let mut cands: Vec<(&String, PathBuf)> = vec![];
+        for u in users {
+            let user = p.join("drive_c/users").join(u);
+            if names.is_empty() {
+                cands.push((u, user));
+                continue;
+            }
+            let mut dirs: Vec<PathBuf> = vec![];
+            for n in names.iter().filter(|n| !n.is_empty()) {
+                if let Some(d) = find::shell_dir(&user, n).filter(|d| !dirs.contains(d)) {
+                    dirs.push(d);
+                }
+            }
+            if dirs.is_empty() {
+                // Not made yet; something else in its place is refused by the restore's own check.
+                let by_name = || names[0].iter().fold(user.clone(), |d, n| d.join(n));
+                dirs.push(find::shell_place(&user, names[0]).unwrap_or_else(by_name));
+            }
+            cands.extend(dirs.into_iter().map(|d| (u, d)));
+        }
+        // The same folder by two names, or for two users (both linked to the home folder's).
+        let mut places: Vec<(&String, PathBuf)> = vec![];
+        for (u, d) in cands {
+            let to = if rest.as_os_str().is_empty() { d } else { d.join(&rest) };
+            if !places.iter().any(|(_, x)| *x == to) {
+                places.push((u, to));
+            }
+        }
+        if places.len() > 1 {
+            // Where the game has saves now: there, else anywhere in that user's folder.
+            let mut has: Vec<_> = places.iter().filter(|(_, to)| self.saves_in(to)).cloned().collect();
+            if has.is_empty() {
+                let user = |u: &String| p.join("drive_c/users").join(u);
+                has = places.iter().filter(|(u, _)| self.saves_in(&user(u))).cloned().collect();
+            }
+            // The player says which.
+            let own: Vec<_> = places
+                .iter()
+                .filter(|(_, to)| self.own.iter().any(|o| to.starts_with(o) || o.starts_with(to)))
+                .cloned()
+                .collect();
+            if own.len() == 1 {
+                places = own;
+            } else if has.len() == 1 {
+                places = has;
+            } else if self.many_users {
+                // Each user's own, as they were backed up.
+                let same: Vec<_> = has.iter().filter(|(u, _)| was.is_some_and(|w| w == u.as_str())).cloned().collect();
+                if same.len() == 1 {
+                    places = same;
+                }
+            }
+        }
+        match places.as_slice() {
+            [(_, to)] => Ok(to.clone()),
+            [] if users.is_empty() => Err(Error::Unplaced(format!(
+                "{}'s Wine prefix ({}) has no user folder yet. Start the game once so it is made, close it, then restore \
+                 again.",
+                self.name,
+                p.display()
+            ))),
+            _ => Err(Error::Unplaced(format!(
+                "Lodestar can't tell which folder {} saves in now: its Wine prefix ({}) has more than one that could be \
+                 it ({}). Add the folder it saves in to its Save backups (Advanced → Add folder…), then restore again.",
+                self.name,
+                p.display(),
+                users.iter().map(|u| format!("the Windows user {u}")).collect::<Vec<_>>().join(", ")
+            ))),
+        }
+    }
+
+    /// The game has saves in `dir` now.
+    fn saves_in(&self, dir: &Path) -> bool {
+        self.located.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(dir)))
+    }
+
+    /// Elsewhere on a prefix's drive (`drive_c/GOG Games/…`): mostly the game's own folder, whose
+    /// name and place may have changed too. The save-location list says which of the folders is
+    /// its save folder now.
+    fn beside_the_program(
+        &self,
+        path: &Path,
+        p: &Path,
+        was: &Path,
+        rel: &Path,
+        files: &[PathBuf],
+        places: &Places,
+    ) -> Result<PathBuf, Error> {
+        let to = p.join(rel);
+        if self.installed_at(&to) {
+            return Ok(to);
+        }
+        // What says so must be more than being somewhere in the prefix.
+        let known = Places {
+            dirs: places.dirs.iter().filter(|d| !p.starts_with(d) && !was.starts_with(d)).cloned().collect(),
+            ..places.clone()
+        };
+        let mut cands: Vec<PathBuf> = vec![];
+        if fits(&known, &to, files) {
+            cands.push(to.clone());
+        }
+        let depth = rel.components().count();
+        for b in self.bases.iter().filter(|b| !p.starts_with(b)) {
+            for n in 0..depth {
+                let at = rel.components().skip(depth - n).fold(b.clone(), |d, c| d.join(c));
+                let named = |f: &PathBuf| places.patterns.iter().any(|x| x.base == *b && x.takes(&at.join(f)));
+                if !files.is_empty() && files.iter().all(named) && !cands.contains(&at) {
+                    cands.push(at);
+                }
+            }
+        }
+        if cands.len() > 1 {
+            let has: Vec<PathBuf> = cands.iter().filter(|c| self.saves_in(c)).cloned().collect();
+            if has.len() == 1 {
+                cands = has;
+            }
+        }
+        if let [one] = cands.as_slice() {
+            return Ok(one.clone());
+        }
+        // The same prefix, and no sign that the game's folder moved in it.
+        if cands.is_empty()
+            && same_dir(was, p)
+            && (self.bases.is_empty() || walk::kind_of(&to) == Kind::Dir)
+            && fits(places, &to, files)
+        {
+            return Ok(to);
+        }
+        if let Some(to) = self.told(path, files, places) {
+            return Ok(to);
+        }
+        Err(Error::Unplaced(format!(
+            "These saves were beside the game's program ({}), and Lodestar can't tell where that folder is now. Start {}, \
+             save once, close it, then restore again; or add the folder it saves in now to its Save backups (Advanced \
+             → Add folder…). If that doesn't help, put the files back by hand: the backup is a zip file.",
+            path.display(),
+            self.name
+        )))
+    }
+
+    /// The player's own folders for the game: one in the prefix a folder of the backup was in, when
+    /// the game runs in another now, is followed there (left out when it can't be told where).
+    fn own(&self, own: &[PathBuf], index: &Index) -> Vec<PathBuf> {
+        let PrefixNow::At(p) = &self.prefix else { return own.to_vec() };
+        let was: Vec<PathBuf> = index
+            .roots
+            .iter()
+            .filter_map(|r| named(r, "<prefix>"))
+            .map(|(was, _)| was)
+            .filter(|w| !same_dir(w, p))
+            .collect();
+        own.iter()
+            .filter_map(|o| {
+                let Some(w) = was.iter().find(|w| o.starts_with(w)).filter(|_| !self.installed_at(o)) else {
+                    return Some(o.clone());
+                };
+                let rel = o.strip_prefix(w).ok()?;
+                let mut parts = rel.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
+                let (drive, dir, user) = (parts.next()?, parts.next()?, parts.next());
+                let to = match (drive.as_str(), dir.as_str(), user) {
+                    ("drive_c", "users", Some(u)) if u != "public" => {
+                        let u = rel.components().nth(2)?.as_os_str().to_string_lossy().into_owned();
+                        self.in_user(p, &find::user_dirs(p), Some(&u), &rel.components().skip(3).collect::<PathBuf>())
+                            .ok()?
+                    }
+                    ("drive_c", "users" | "programdata" | "windows", _) => p.join(rel),
+                    _ => Some(p.join(rel)).filter(|t| walk::kind_of(t) != Kind::Missing)?,
+                };
+                Some(to)
+            })
+            .collect()
+    }
+}
+
+/// The Windows folder `tail` (below a user's folder) starts with: its names (today's first), and
+/// how many parts of `tail` name it.
+fn shell_of(tail: &Path) -> Option<(Vec<&'static [&'static str]>, usize)> {
+    let parts: Vec<String> = tail.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    SHELL.iter().find_map(|(new, old)| {
+        let used = [new, old].into_iter().find(|n| starts_ci(&parts, n))?.len();
+        Some((vec![*new, *old], used))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::archive::FileRec;
+    use super::*;
+    use std::fs;
+
+    fn index(path: &Path, portable: &str) -> Index {
+        Index {
+            roots: vec![RootRec { path: path.to_string_lossy().into_owned(), portable: portable.into() }],
+            files: vec![FileRec { root: 0, rel: "slot.sav".into(), ..Default::default() }],
+            ..Default::default()
+        }
+    }
+
+    fn user(prefix: &Path) -> PathBuf {
+        let d = prefix.join("drive_c/users/player/AppData/Roaming/Valley");
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// A game whose .exe is right in the old prefix's drive: that drive isn't "beside the program"
+    /// for its users' folders.
+    #[test]
+    fn a_program_right_in_drive_c_does_not_hold_on_to_the_old_prefix() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (old, new) = (home.join("old"), home.join("new"));
+        let (from, to) = (user(&old), user(&new));
+        let env = Env { home, ..Default::default() };
+        let g = GameInfo {
+            lutris_id: Some("1".into()),
+            prefix_games: 1,
+            launch_prefix: Some(new),
+            bases: vec![old.join("drive_c")],
+            ..Default::default()
+        };
+        let roots = aim(&g, &env, None, &index(&from, "<prefix>/drive_c/users/player/AppData/Roaming/Valley")).roots;
+        assert_eq!(roots.unwrap()[0].path, to.to_string_lossy());
+    }
+
+    /// Backed up when the prefix wasn't known, by the install folder that holds it: followed too.
+    #[test]
+    fn an_install_folder_holding_the_prefix_is_followed_to_the_new_one() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (install, new) = (home.join("game"), home.join("new"));
+        let (from, to) = (user(&install), user(&new));
+        let env = Env { home, ..Default::default() };
+        let g = GameInfo { launch_prefix: Some(new), install_dir: Some(install), ..Default::default() };
+        let roots = aim(&g, &env, None, &index(&from, "<base>/drive_c/users/player/AppData/Roaming/Valley")).roots;
+        assert_eq!(roots.unwrap()[0].path, to.to_string_lossy());
+    }
+
+    /// The player's own folder in some prefix counts whatever the game's prefix is said to be: not
+    /// made yet, or another one.
+    #[test]
+    fn an_own_folder_that_did_not_move_is_taken() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (install, known) = (home.join("game"), home.join("known"));
+        let mine = user(&install.join("pfx"));
+        user(&known);
+        let env = Env { home: home.clone(), ..Default::default() };
+        let rel = "pfx/drive_c/users/player/AppData/Roaming/Valley";
+        for prefix in [known, home.join("not made")] {
+            for portable in [format!("<base>/{rel}"), format!("<home>/game/{rel}")] {
+                let g = GameInfo {
+                    launch_prefix: Some(prefix.clone()),
+                    install_dir: Some(install.clone()),
+                    own: vec![mine.clone()],
+                    ..Default::default()
+                };
+                let roots = aim(&g, &env, None, &index(&mine, &portable)).roots;
+                assert_eq!(roots.unwrap()[0].path, mine.to_string_lossy(), "{portable}");
+            }
+        }
+    }
+
+    /// Following a refusal's advice works: the folder the player adds is where the saves go, when
+    /// only one of theirs can be meant.
+    #[test]
+    fn an_added_folder_says_where_saves_beside_the_program_go() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (old, new) = (home.join("old"), home.join("new"));
+        user(&old);
+        user(&new);
+        let from = old.join("drive_c/Games/Valley/Saves");
+        let (a, b) = (new.join("drive_c/GOG/Valley/Saves"), new.join("drive_c/Other/Saves"));
+        for d in [&from, &a, &b] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let env = Env { home, ..Default::default() };
+        let of = |own: Vec<PathBuf>| {
+            let g = GameInfo { launch_prefix: Some(new.clone()), own, ..Default::default() };
+            aim(&g, &env, None, &index(&from, "<prefix>/drive_c/Games/Valley/Saves")).roots
+        };
+        assert!(matches!(of(vec![]), Err(Error::Unplaced(_))));
+        assert_eq!(of(vec![a.clone()]).unwrap()[0].path, a.to_string_lossy());
+        assert!(matches!(of(vec![a, b]), Err(Error::Unplaced(_))), "two could be meant");
+        // A name says little: not a folder outside the prefix, nor a Windows user's.
+        for other in [env.home.join("mods/Valley"), user(&new)] {
+            fs::create_dir_all(&other).unwrap();
+            assert!(matches!(of(vec![other]), Err(Error::Unplaced(_))));
+        }
+    }
+
+    /// Which prefix the game uses isn't known: only a folder in one can stand for the old one's.
+    #[test]
+    fn windows_saves_go_to_no_folder_outside_a_prefix() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (from, to) = (user(&home.join("old")), user(&home.join("new")));
+        fs::remove_dir_all(home.join("old")).unwrap();
+        let env = Env { home: home.clone(), ..Default::default() };
+        let of = |own: &Path| {
+            fs::create_dir_all(own).unwrap();
+            let g = GameInfo { own: vec![own.to_path_buf()], ..Default::default() };
+            aim(&g, &env, None, &index(&from, "<prefix>/drive_c/users/player/AppData/Roaming/Valley")).roots
+        };
+        for own in [".local/share/Valley", "mods/Valley", "new/drive_c/Valley"] {
+            assert!(matches!(of(&home.join(own)), Err(Error::Unplaced(_))), "{own}");
+        }
+        assert_eq!(of(&to).unwrap()[0].path, to.to_string_lossy());
+    }
+
+    /// A folder the player added is never taken for another: not while the prefix isn't there yet
+    /// or has no user, not another of Windows' folders, not one with another name.
+    #[test]
+    fn an_unrelated_own_folder_is_not_taken() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (old, new) = (home.join("old"), home.join("new"));
+        let from = user(&old);
+        let env = Env { home: home.clone(), ..Default::default() };
+        let refused = |own: PathBuf| {
+            fs::create_dir_all(&own).unwrap();
+            let g = GameInfo { launch_prefix: Some(new.clone()), own: vec![own], ..Default::default() };
+            let i = index(&from, "<prefix>/drive_c/users/player/AppData/Roaming/Valley");
+            matches!(aim(&g, &env, None, &i).roots, Err(Error::Unplaced(_)))
+        };
+        let in_old = old.join("drive_c/users/player/AppData/Local/Valley");
+        assert!(refused(home.join("ValleyMods")) && refused(home.join("mods/Valley")) && refused(in_old));
+        fs::create_dir_all(new.join("drive_c")).unwrap();
+        assert!(refused(home.join("mods/Valley")), "no user yet");
+        for u in ["player", "steamuser"] {
+            fs::create_dir_all(new.join("drive_c/users").join(u)).unwrap();
+        }
+        assert!(refused(new.join("drive_c/users/steamuser/AppData/Local/Valley")), "two users");
+    }
+
+    /// The library's folder for the game became another one, and the player's own folder in the
+    /// old one is still there: it is where they say.
+    #[test]
+    fn an_own_folder_in_the_old_install_folder_stands() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (saves, other) = (home.join("Valley/Saves"), home.join("launcher"));
+        let (beside, inside) = (home.join("Valley 2/Saves"), other.join("game/Saves"));
+        for d in [&saves, &beside, &inside] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let env = Env { home, ..Default::default() };
+        let of = |own: Vec<PathBuf>| {
+            let g = GameInfo { install_dir: Some(other.clone()), own, ..Default::default() };
+            aim(&g, &env, None, &index(&saves, "<base>/Saves")).roots.map(|r| r[0].path.clone())
+        };
+        assert_eq!(of(vec![saves.clone()]).unwrap(), saves.to_string_lossy());
+        assert_eq!(of(vec![saves.clone(), beside.clone()]).unwrap(), saves.to_string_lossy());
+        // Not theirs any more: one in the install folder is where the game saves, no other.
+        assert!(matches!(of(vec![beside]), Err(Error::Unplaced(_))));
+        assert_eq!(of(vec![inside.clone()]).unwrap(), inside.to_string_lossy());
+    }
+
+    /// A folder at home that isn't the game's any more: another of the player's with its name
+    /// (`~/.local/share/valley` for `~/.config/valley`) isn't it.
+    #[test]
+    fn a_home_folder_is_not_swapped_for_another_with_its_name() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let (config, data) = (home.join(".config/valley"), home.join(".local/share/valley"));
+        let env = Env { home, ..Default::default() };
+        let of = |own: &Path| {
+            let g = GameInfo { own: vec![own.to_path_buf()], ..Default::default() };
+            aim(&g, &env, None, &index(&config, "<home>/.config/valley")).roots
+        };
+        assert!(matches!(of(&data), Err(Error::Unplaced(_))));
+        assert_eq!(of(&config).unwrap()[0].path, config.to_string_lossy());
+    }
+}

@@ -33,21 +33,40 @@ impl Pattern {
 }
 
 impl Pattern {
+    /// `path` below [`Pattern::base`] (its names compared as the pattern's are); None elsewhere.
+    fn below(&self, path: &Path) -> Option<PathBuf> {
+        if !self.ci {
+            return path.strip_prefix(&self.base).ok().map(Path::to_path_buf);
+        }
+        let want: Vec<String> =
+            self.base.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
+        let have: Vec<_> = path.components().collect();
+        let same = have.len() >= want.len()
+            && have.iter().zip(&want).all(|(c, w)| c.as_os_str().to_string_lossy().to_lowercase() == *w);
+        same.then(|| have[want.len()..].iter().collect())
+    }
+
+    /// Whether the pattern names `file`, or a folder it is in: the whole pattern, not only its
+    /// first parts as for [`Pattern::holds`].
+    pub fn takes(&self, file: &Path) -> bool {
+        fn go(rest: &[String], parts: &[String], ci: bool) -> bool {
+            match rest.split_first() {
+                None => true,
+                Some((p, after)) if p == "**" => (0..=parts.len()).any(|i| go(after, &parts[i..], ci)),
+                Some((p, after)) => {
+                    parts.split_first().is_some_and(|(n, more)| glob_match(p, n, ci) && go(after, more, ci))
+                }
+            }
+        }
+        let Some(rel) = self.below(file).filter(|_| !self.rest.is_empty()) else { return false };
+        let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+        !parts.is_empty() && go(&self.rest, &parts, self.ci)
+    }
+
     /// Whether `root` is a folder this pattern can give as a save folder: below `base`, each part
     /// after it matching the pattern's part there (a `**` matches the rest).
     pub fn holds(&self, root: &Path) -> bool {
-        let base_ci = |root: &Path| -> Option<PathBuf> {
-            if !self.ci {
-                return root.strip_prefix(&self.base).ok().map(Path::to_path_buf);
-            }
-            let want: Vec<String> =
-                self.base.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect();
-            let have: Vec<_> = root.components().collect();
-            let same = have.len() >= want.len()
-                && have.iter().zip(&want).all(|(c, w)| c.as_os_str().to_string_lossy().to_lowercase() == *w);
-            same.then(|| have[want.len()..].iter().collect())
-        };
-        let Some(rel) = base_ci(root) else { return false };
+        let Some(rel) = self.below(root) else { return false };
         let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
         if parts.is_empty() {
             return false;
@@ -438,6 +457,15 @@ mod tests {
         assert!(glob_match("*", ".hidden", false));
         assert!(glob_match("a*b*c", "aXXbYYc", false));
         assert!(!glob_match("a*b*c", "aXXbYY", false));
+    }
+
+    #[test]
+    fn a_pattern_takes_only_what_it_names_in_full() {
+        let takes = |rest: &str, file: &str| Pattern::new("/g", rest, true).takes(Path::new(file));
+        assert!(takes("Saves", "/g/saves/a/b.sav") && takes("a/b.sav", "/g/A/b.sav"));
+        assert!(takes("*/s*", "/g/x/slot.sav") && takes("**/x.sav", "/g/a/b/x.sav") && takes("a/**", "/g/a/b/c"));
+        assert!(!takes("a/b", "/g/a/x") && !takes("a/b", "/g/a") && !takes("*.sav", "/g/x.txt"));
+        assert!(!takes("a", "/h/a/x") && !takes("", "/g/a"));
     }
 
     #[test]
