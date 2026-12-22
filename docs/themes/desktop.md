@@ -147,6 +147,14 @@ they are drawn, except that the pointer finds everything where it is without the
 `{self.hovered}` or `{self.pressed}`: growing under the pointer doesn't make an element flicker. In a tile,
 list row or group header those keys stay as they are.
 
+Lodestar makes the looks for the pointer ahead, so that they show at once, up to 1,000 in one part. An element
+with one state that reads `{self.hovered}`, `{self.pressed}` or `{item.hovered}` has one such look, with two it
+has three (each alone, and both together), with three seven, and with four or more fifteen. Every copy a `repeat`
+makes counts; the elements of a tile, list row or group header count once, however many of them the window shows.
+A state that only moves, resizes or hides its element doesn't count. Nothing is left out past 1,000: a look is
+then made the first time the pointer needs it, and kept. To stay under the limit, repeat fewer elements, give
+fewer of them such states, or give the look to the box around them instead of to each one.
+
 ## Variables
 
 A part can keep values of its own while its theme is shown, for tabs and sections that open and close:

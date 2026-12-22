@@ -169,6 +169,7 @@ in the file:
 | copies a repeated box lays out | 500 |
 | elements of a part, its copies counted | 5,000 |
 | different looks that states give a part's elements in one frame, all tiles together | 6,000; past them an element is drawn without its states |
+| looks for the pointer (hover and press) made ahead in a part, its copies counted | 1,000; past them each is made the first time it is needed ([desktop.md](desktop.md), "States") |
 | what a part reads and draws: its texts, conditions and lists, and its gradients, tiled pictures, badges and stars, once for every copy | about 4 MB, with a text it shows counted 16 times (so 250 KB of text to show) |
 | what all the tiles, all the list rows or all the group headers in the window read and draw together | about 6 MB |
 
