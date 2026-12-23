@@ -330,6 +330,40 @@ fn a_file_the_player_added_goes_back() {
     assert_eq!(w.st.own_save_folders(id), [new.join(file)]);
 }
 
+/// A backup that names a folder in a Wine prefix in the home folder no game here uses: it goes to the same
+/// place in the prefix the game has now, never into that one, and the question says where.
+#[test]
+fn a_folder_in_an_unknown_prefix_goes_to_the_games_own() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (p, unknown) = (w.home.join("Games/new"), w.home.join("Games/other"));
+    prefix(&p, "player");
+    prefix(&unknown, "player");
+    let [_, id] = two_games(&mut w, &p);
+    let game = w.st.game_info(w.st.library.get(id).unwrap()).game;
+    let root = unknown.join(ODD);
+    put(&root.join("slot.sav"), b"first");
+    let plan = archive::Plan {
+        game: game.clone(),
+        kind: Kind::Manual,
+        created: 1_000,
+        roots: vec![archive::RootIn {
+            path: root.clone(),
+            portable: format!("<home>/Games/other/{ODD}"),
+            files: vec!["slot.sav".into()],
+        }],
+        skipped: vec![],
+    };
+    let b = store::new_path(&store::game_dir(w.st.config.save_backups.folder.as_ref().unwrap(), &game), 1_000);
+    archive::write(&b, &plan).unwrap();
+    put(&root.join("slot.sav"), b"another's");
+    let says = asked(&mut w, id, &b).unwrap();
+    assert!(says.contains("~/Games/new/drive_c/users/player/Documents/Odd Place"), "{says}");
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(p.join(ODD).join("slot.sav")).unwrap(), b"first");
+    assert_eq!(fs::read(root.join("slot.sav")).unwrap(), b"another's");
+    assert_eq!(w.st.own_save_folders(id), [p.join(ODD)]);
+}
+
 /// A backup from anywhere, naming places no save folder is: never asked about, never written to, also
 /// when the yes is made up.
 #[test]
@@ -337,7 +371,7 @@ fn a_crafted_backup_is_refused() {
     let mut w = world(&["<winAppData>/MadeUpValley"]);
     let p = w.home.join("Games/new");
     prefix(&p, "player");
-    let [_, id] = two_games(&mut w, &p);
+    let [other, id] = two_games(&mut w, &p);
     let folder = w.st.config.save_backups.folder.clone().unwrap();
     let game = w.st.game_info(w.st.library.get(id).unwrap()).game;
     let user = "<prefix>/drive_c/users/player";
@@ -356,7 +390,6 @@ fn a_crafted_backup_is_refused() {
         "<home>/Desktop/things".into(),
         "<home>/Documents".into(),
         "<home>/Games/../.ssh/keys".into(),
-        "<home>/Games/other/drive_c/users/player/Documents/Odd Place".into(),
         "<prefix>/drive_c/windows/system32".into(),
         "<prefix>/drive_c/Windows/System32".into(),
         "<prefix>/drive_c".into(),
@@ -372,10 +405,29 @@ fn a_crafted_backup_is_refused() {
         format!("{user}/Documents/Made-up Valley"),
         "<prefix>/drive_c/Program Files/Common Files/Odd".into(),
         "<prefix>/drive_c/ProgramData".into(),
+        "<home>/go/bin".into(),
+        // Another game's folder but for capitals, and whole prefixes.
+        format!("{user}/Documents/its PLACE"),
+        "<home>/Games/another pfx".into(),
+        "<home>/Prefixes/all".into(),
+        // (These by the files.)
+        "<home>/Prefixes/brought".into(),
+        "<prefix>/drive_c/Odd".into(),
     ];
+    let file = |portable: &str| match portable {
+        "<home>/Prefixes/brought" => "drive_c/users/player/Documents/slot.sav",
+        "<prefix>/drive_c/Odd" => "Start Menu/Programs/Startup/slot.sav",
+        _ => "slot.sav",
+    };
+    w.st.add_own_save_folder(other, p.join("drive_c/users/player/Documents/Its place"));
+    for d in ["Games/another pfx/drive_c", "Prefixes/all/one/pfx/drive_c"] {
+        fs::create_dir_all(w.home.join(d)).unwrap();
+    }
     for (n, portable) in bad.iter().enumerate() {
-        let source = w.home.join(format!("made/{n}"));
-        put(&source.join("slot.sav"), b"planted");
+        // (A path that fits the name, as in a real backup: else the name says nothing.)
+        let below = portable.split_once(">/").map_or("etc", |(_, rel)| rel);
+        let source = w.home.join(format!("made/{n}")).join(below);
+        put(&source.join(file(portable)), b"planted");
         let now = [("<home>", &w.home), ("<prefix>", &p)];
         let at = now.iter().find_map(|(name, d)| Some(d.join(portable.strip_prefix(*name)?.trim_start_matches('/'))));
         let at = at.unwrap_or_else(|| portable.into());
@@ -385,7 +437,7 @@ fn a_crafted_backup_is_refused() {
             let roots = vec![archive::RootIn {
                 path: source.clone(),
                 portable: portable.clone(),
-                files: vec!["slot.sav".into()],
+                files: vec![file(portable).into()],
             }];
             let plan = archive::Plan { game: game.clone(), kind: Kind::Manual, created: when, roots, skipped: vec![] };
             let b = store::new_path(&store::game_dir(&folder, &game), when);
@@ -396,7 +448,7 @@ fn a_crafted_backup_is_refused() {
             w.st.saves.newer.as_mut().unwrap().2.as_mut().unwrap().offers = vec![offer];
             w.restore(id, b).unwrap_err();
             settle(&mut w.st);
-            assert!(!at.join("slot.sav").exists(), "{portable}");
+            assert!(!at.join(file(portable)).exists(), "{portable}");
             assert!(w.st.own_save_folders(id).is_empty(), "{portable}");
         }
     }

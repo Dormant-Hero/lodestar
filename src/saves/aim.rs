@@ -1175,6 +1175,21 @@ mod tests {
         assert_eq!(asked(Some(&list), &[by_list[0], docs]), [at(docs)], "not beside the list's");
     }
 
+    /// A folder at home is offered, but not one programs are run from.
+    #[test]
+    fn a_folder_of_the_players_programs_is_not_offered() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let env = Env { programs: vec![home.join("tools/of mine")], ..env_in(&home) };
+        let g = GameInfo { others: Some(Default::default()), ..Default::default() };
+        let offered =
+            |rel: &str| !aim(&g, &env, None, &index(&home.join(rel), &format!("<home>/{rel}"))).offers.is_empty();
+        assert!(offered("tools/saves") && offered("Games/Valley/bin/saves"));
+        for rel in ["tools/of mine", "tools/of mine/deeper", "go/bin", "Games/Valley/sbin"] {
+            assert!(!offered(rel), "{rel}");
+        }
+    }
+
     /// Nothing moved: they go back where they were.
     #[test]
     fn a_hand_added_game_that_did_not_move_keeps_its_folder() {

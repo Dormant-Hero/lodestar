@@ -149,6 +149,14 @@ impl Taken {
             || self.patterns.iter().any(|p| p.meets(dir))
     }
 
+    /// `dir` is in or around another game's folder but for capitals (one folder to Wine).
+    pub fn has_in_any_case(&self, dir: &Path) -> bool {
+        let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        let at = [lower(dir), lower(&real(dir))];
+        let meets = |d: PathBuf| at.iter().any(|a| a.starts_with(&d) || d.starts_with(a));
+        self.dirs.iter().any(|d| meets(lower(d)) || meets(lower(&real(d))))
+    }
+
     /// `number` is another game's of the library.
     pub fn number(&self, number: &str) -> bool {
         self.numbers.contains(number)

@@ -10,6 +10,7 @@ use super::super::archive::{Added, RootRec};
 use super::super::find::others::{Others, Taken, user_places};
 use super::super::find::{self, Env, GameInfo, LAUNCHERS, LAUNCHERS_TOP, NOT_SAVES, SHARED_DRIVE_FOLDERS};
 use super::super::manifest::Manifest;
+use super::super::walk;
 use super::{at_drive, same_dir, shell_of};
 use crate::saves_app::name_key;
 use std::path::{Component, Path, PathBuf};
@@ -41,7 +42,11 @@ impl Offer {
             Added::Files => return None,
             _ => vec![to.to_path_buf()],
         };
-        let ok = named(r) && !at.is_empty() && at.iter().all(|p| may_ask(g, env, m, prefix, p));
+        let ok = named(r)
+            && !at.is_empty()
+            && !files.iter().any(|f| started_from(&to.join(f)))
+            && at.iter().all(|p| may_ask(g, env, m, prefix, p))
+            && (at_drive(to).is_some() || !files.iter().any(|f| in_a_drive(f)) && !holds_prefix(to));
         ok.then(|| Offer { at, added: r.added != Added::No, files: r.added == Added::Files })
     }
 }
@@ -74,11 +79,44 @@ const NOT_IN_USER: &[&str] = &[
 /// Folders in the home folder that programs are run from.
 const NOT_IN_HOME: &[&str] = &["applications", "bin", "desktop", "sbin"];
 
+/// Windows starts what is in such a folder (`…/Start Menu/Programs/Startup`).
+fn started_from(file: &Path) -> bool {
+    let dirs = file.parent().map(names).unwrap_or_default();
+    dirs.iter().any(|n| ["start menu", "startup"].contains(&n.as_str()))
+}
+
+fn in_a_drive(rel: &Path) -> bool {
+    names(rel).iter().any(|n| n == "drive_c" || n == "dosdevices")
+}
+
+/// `dir` is a Wine prefix, or one is in it: it holds all the saves and settings of what runs there. One too
+/// big to look through may.
+fn holds_prefix(dir: &Path) -> bool {
+    let (mut left, mut at) = (2_000, vec![dir.to_path_buf()]);
+    for _ in 0..4 {
+        let mut next = vec![];
+        for e in at.iter().flat_map(std::fs::read_dir).flatten().flatten() {
+            if left == 0 {
+                return true;
+            }
+            left -= 1;
+            if walk::kind_of(&e.path()) == walk::Kind::Dir {
+                if in_a_drive(Path::new(&e.file_name())) {
+                    return true;
+                }
+                next.push(e.path());
+            }
+        }
+        at = next;
+    }
+    false
+}
+
 /// Whether `at` is where the game may keep saves, for all that can be told.
 fn may_ask(g: &GameInfo, env: &Env, m: Option<&Manifest>, prefix: Option<&Path>, at: &Path) -> bool {
     let plain = at.is_absolute() && at.components().all(|c| matches!(c, Component::RootDir | Component::Normal(_)));
     if !plain
-        || env.never.iter().any(|n| at.starts_with(n) || n.starts_with(at))
+        || env.never.iter().chain(&env.programs).any(|n| at.starts_with(n) || n.starts_with(at))
         || find::shared_folder(env, at)
         || g.off.iter().any(|o| at.starts_with(o))
         || g.others.as_ref().is_none_or(|o| anothers(g, env, m, prefix, o, at))
@@ -135,7 +173,8 @@ fn in_home(g: &GameInfo, rel: &[String]) -> bool {
         [".local", "share", _, ..] => 2,
         [n, ..] if n.starts_with('.') => 0,
         [n, _, ..] => {
-            return !NOT_IN_HOME.contains(n) && !rel.iter().any(|n| n.starts_with('.'));
+            let programs = rel.last().is_some_and(|n| ["bin", "sbin"].contains(&n.as_str()));
+            return !programs && !NOT_IN_HOME.contains(n) && !rel.iter().any(|n| n.starts_with('.'));
         }
         _ => return false,
     };
@@ -153,6 +192,6 @@ fn anothers(g: &GameInfo, env: &Env, m: Option<&Manifest>, prefix: Option<&Path>
     let nowhere = Path::new("/");
     let bases = prefix.map(|p| user_places(p, env)).unwrap_or_default();
     let parts: Vec<String> = at.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
-    Taken::of(g, entry, others, m, (prefix.unwrap_or(nowhere), &bases), env).has(at, &parts)
-        || others.named_for_another(g, &parts)
+    let taken = Taken::of(g, entry, others, m, (prefix.unwrap_or(nowhere), &bases), env);
+    taken.has(at, &parts) || taken.has_in_any_case(at) || others.named_for_another(g, &parts)
 }

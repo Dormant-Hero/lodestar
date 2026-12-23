@@ -458,6 +458,8 @@ pub struct Env {
     pub backups: Option<PathBuf>,
     /// The numbered folders of each prefix looked through so far.
     pub numbered: numbered::Seen,
+    /// The folders in the home folder programs are run from by their name (`PATH`).
+    pub programs: Vec<PathBuf>,
 }
 
 /// One of a Steam game's Auto-Cloud rules (`ufs/savefiles` in Steam's app info): Steam Cloud keeps
@@ -585,6 +587,8 @@ impl Env {
             steam_cloud: Default::default(),
             backups: None,
             numbered: Default::default(),
+            programs: std::env::var_os("PATH")
+                .map_or(vec![], |p| std::env::split_paths(&p).filter(|d| d != home && d.starts_with(home)).collect()),
         }
     }
 }
