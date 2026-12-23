@@ -1,8 +1,9 @@
 //! Settings → Appearance → Top bar: where each control of the desktop top bar goes. Every
 //! control is a tile in the bar's LEFT, MIDDLE or RIGHT part, or in "Not on the bar". A tile is
 //! dragged with the mouse, or picked up with Enter (A on a pad), carried with the arrows (the
-//! D-pad) and put down again; Delete (X) takes it off the bar. ☰ stays first, always. A bar that
-//! is still in today's order writes no layout, just what was taken off.
+//! D-pad) and put down again; Delete (X) takes it off the bar. Each part is one column of tiles
+//! of the same width, so ↑ ↓ move a tile within its part and ← → to the part beside it. ☰ stays
+//! first, always. A bar that is still in today's order writes no layout, just what was taken off.
 
 use super::rows;
 use super::*;
@@ -109,36 +110,31 @@ impl Board {
         v.insert(index.min(v.len()), item);
     }
 
-    /// ← / →: one place along; at the end of a part, into the next part (never off the bar).
-    pub fn step(&mut self, item: TopBarItem, forward: bool) {
+    /// A carried tile one step in `dir`, as the areas are drawn. In a part of the bar (a column):
+    /// ↑ ↓ within it, ↓ past its end off the bar, ← → into the part beside it on the same row. Off
+    /// the bar (a row): ← → along it, ↑ back onto the bar where today's order has it.
+    pub fn carry(&mut self, item: TopBarItem, dir: Dir) {
         let Some((a, n)) = self.find(item) else { return };
-        let Some(pos) = BAR.iter().position(|&b| b == a) else { return };
         let len = self.area(a).len();
-        if forward && n + 1 < len {
-            self.area_mut(a).swap(n, n + 1);
-        } else if !forward && n > 0 {
-            self.area_mut(a).swap(n, n - 1);
-        } else if forward && pos + 1 < BAR.len() {
-            self.place(item, BAR[pos + 1], 0);
-        } else if !forward && pos > 0 {
-            let to = BAR[pos - 1];
-            let end = self.area(to).len();
-            self.place(item, to, end);
+        match (a, dir) {
+            (Area::Off, Dir::Left) if n > 0 => self.off.swap(n, n - 1),
+            (Area::Off, Dir::Right) if n + 1 < len => self.off.swap(n, n + 1),
+            (Area::Off, Dir::Up) => self.home(item),
+            (Area::Off, _) => {}
+            (_, Dir::Up) if n > 0 => self.area_mut(a).swap(n, n - 1),
+            (_, Dir::Up) => {}
+            (_, Dir::Down) if n + 1 < len => self.area_mut(a).swap(n, n + 1),
+            (_, Dir::Down) => self.place(item, Area::Off, usize::MAX),
+            (_, Dir::Left | Dir::Right) => {
+                let pos = BAR.iter().position(|&b| b == a).unwrap_or(0);
+                let to = if dir == Dir::Left { pos.checked_sub(1) } else { Some(pos + 1).filter(|&p| p < BAR.len()) };
+                if let Some(to) = to.map(|p| BAR[p]) {
+                    // The same row: on the left, ☰ takes the first.
+                    let row = n + usize::from(a == Area::Left);
+                    self.place(item, to, row.saturating_sub(usize::from(to == Area::Left)));
+                }
+            }
         }
-    }
-
-    /// ↑ / ↓: into the area before / after (left, middle, right, not on the bar): at its start
-    /// going down, at its end going up.
-    pub fn jump(&mut self, item: TopBarItem, down: bool) {
-        let Some((a, _)) = self.find(item) else { return };
-        let pos = AREAS.iter().position(|&b| b == a).unwrap_or(0);
-        let to = match (down, pos) {
-            (true, p) if p + 1 < AREAS.len() => AREAS[p + 1],
-            (false, p) if p > 0 => AREAS[p - 1],
-            _ => return,
-        };
-        let at = if down { 0 } else { self.area(to).len() };
-        self.place(item, to, at);
     }
 
     /// Back onto the bar where today's order has it (Enter on a tile off the bar).
@@ -185,6 +181,15 @@ impl Board {
     }
 }
 
+/// Which way a carried tile goes (an arrow key, the D-pad).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Dir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
 /// The tile carried with the keyboard or a pad (egui's temporary data).
 fn carried_id() -> Id {
     Id::unique("ls_topbar_carried")
@@ -208,8 +213,7 @@ fn tile_tip(item: TopBarItem) -> Option<&'static str> {
 /// A change to the board this frame.
 enum Move {
     Place(TopBarItem, Area, usize),
-    Step(TopBarItem, bool),
-    Jump(TopBarItem, bool),
+    Carry(TopBarItem, Dir),
     Home(TopBarItem),
 }
 
@@ -234,29 +238,37 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         ui.add_space(10.0);
         let gap = 10.0;
         let w = ((ui.available_width() - 2.0 * gap) / 3.0).floor();
-        if side_by_side(w, widest_tile(ui)) {
+        let side = side_by_side(w);
+        // Every tile is as wide as a part's column allows, off the bar too.
+        let tile_w = (if side { w } else { ui.available_width() } - 2.0 * (AREA_PAD + 1.0)).floor();
+        let mut look = Look { tile_w, min_h: 0.0 };
+        if side {
+            // The three parts equally tall: the middle is as easy to drop onto as the others.
+            let rows = BAR.iter().map(|&a| board.area(a).len() + usize::from(a == Area::Left)).max().unwrap_or(1);
+            look.min_h = rows as f32 * TILE_H + rows.saturating_sub(1) as f32 * TILE_GAP;
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for a in BAR {
                     ui.vertical(|ui| {
                         ui.set_width(w);
                         caption(ui, pal, a);
-                        area(ui, pal, &board, a, &mut carried, &mut moves);
+                        area(ui, pal, &board, a, look, &mut carried, &mut moves);
                     });
                 }
             });
         } else {
             // Too narrow for three columns (Settings in a small window of its own): one under
-            // another, so no tile runs out of its area.
+            // another, the full width each.
             for a in BAR {
                 caption(ui, pal, a);
-                area(ui, pal, &board, a, &mut carried, &mut moves);
+                area(ui, pal, &board, a, look, &mut carried, &mut moves);
                 ui.add_space(6.0);
             }
         }
         ui.add_space(8.0);
         caption(ui, pal, Area::Off);
-        area(ui, pal, &board, Area::Off, &mut carried, &mut moves);
+        look.min_h = 0.0;
+        area(ui, pal, &board, Area::Off, look, &mut carried, &mut moves);
         ui.add_space(6.0);
         key_hints(ui, pal);
     });
@@ -264,8 +276,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     for m in moves {
         match m {
             Move::Place(i, a, n) => next.place(i, a, n),
-            Move::Step(i, f) => next.step(i, f),
-            Move::Jump(i, d) => next.jump(i, d),
+            Move::Carry(i, d) => next.carry(i, d),
             Move::Home(i) => next.home(i),
         }
     }
@@ -322,26 +333,77 @@ fn caption(ui: &mut Ui, pal: &Pal, a: Area) {
     ui.label(egui::RichText::new(a.caption()).size(11.0).color(pal.dim));
 }
 
-/// One area: its tiles in a drop zone, in the bar's order from left to right. (A right part
-/// filled from the right would read backwards once its tiles wrap onto a second row.)
-fn area(ui: &mut Ui, pal: &Pal, board: &Board, a: Area, carried: &mut Option<TopBarItem>, moves: &mut Vec<Move>) {
-    let frame = egui::Frame::new().inner_margin(8).corner_radius(6).stroke(Stroke::new(1.0, with_alpha(pal.dim, 90)));
+/// A tile's height, the room between tiles and an area's margin inside its frame.
+const TILE_H: f32 = 30.0;
+const TILE_GAP: f32 = 6.0;
+const AREA_PAD: f32 = 8.0;
+const TILE_FONT: egui::FontId = egui::FontId::proportional(13.0);
+/// Narrower parts go one under another.
+const MIN_COLUMN: f32 = 150.0;
+
+/// How the areas are drawn this time: every tile's width, and the parts' height.
+#[derive(Clone, Copy)]
+struct Look {
+    tile_w: f32,
+    min_h: f32,
+}
+
+/// Whether the three parts fit side by side in columns `column` wide.
+fn side_by_side(column: f32) -> bool {
+    column >= MIN_COLUMN
+}
+
+/// Where a tile let go at `p` lands among the tiles drawn at `rects`: in a column before the
+/// first tile whose middle is below the pointer, in a row (off the bar) before the first one
+/// the pointer is before.
+fn drop_index(rects: &[Rect], p: egui::Pos2, column: bool) -> usize {
+    rects
+        .iter()
+        .position(
+            |r| if column { p.y < r.center().y } else { p.y < r.top() || (p.y <= r.bottom() && p.x < r.center().x) },
+        )
+        .unwrap_or(rects.len())
+}
+
+/// One area: its tiles in a drop zone, in the bar's order. A part of the bar is one column, top
+/// to bottom; "Not on the bar" is a row that wraps.
+fn area(
+    ui: &mut Ui,
+    pal: &Pal,
+    board: &Board,
+    a: Area,
+    look: Look,
+    carried: &mut Option<TopBarItem>,
+    moves: &mut Vec<Move>,
+) {
+    let column = a != Area::Off;
+    let frame = egui::Frame::new()
+        .inner_margin(AREA_PAD as i8)
+        .corner_radius(6)
+        .stroke(Stroke::new(1.0, with_alpha(pal.dim, 90)));
     let items = board.area(a).clone();
-    let (inner, dropped) = ui.dnd_drop_zone::<TopBarItem, Vec<(TopBarItem, Rect)>>(frame, |ui| {
-        ui.set_min_size(vec2(ui.available_width(), 34.0));
-        let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true);
+    // A drop zone of its own: egui's fills the area with a strong colour that hides the line.
+    let mut zone = frame.begin(ui);
+    let rects = {
+        let ui = &mut zone.content_ui;
+        ui.set_min_size(vec2(ui.available_width(), look.min_h.max(TILE_H)));
+        let layout = if column {
+            egui::Layout::top_down(egui::Align::Min)
+        } else {
+            egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true)
+        };
         // One row high to start with, as egui's own wrapping rows: a taller start would centre
         // the tiles in all the height there is.
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), 30.0), layout, |ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), TILE_H), layout, |ui| {
+            ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
             if a == Area::Left {
-                locked_menu_tile(ui, pal);
+                locked_menu_tile(ui, pal, look.tile_w);
             }
-            let mut rects: Vec<(TopBarItem, Rect)> = vec![];
+            let mut rects = vec![];
             for &item in &items {
-                let r = tile(ui, pal, item, *carried == Some(item));
+                let r = tile(ui, pal, item, *carried == Some(item), look.tile_w);
                 keys(ui, &r, item, a, carried, moves);
-                rects.push((item, r.rect));
+                rects.push(r.rect);
             }
             if items.is_empty() && a == Area::Off {
                 ui.label(egui::RichText::new("Nothing taken off").color(pal.dim));
@@ -349,41 +411,59 @@ fn area(ui: &mut Ui, pal: &Pal, board: &Board, a: Area, carried: &mut Option<Top
             rects
         })
         .inner
-    });
-    let rects = inner.inner;
-    // Where a tile let go over the area goes: before the first tile the pointer is before.
-    let at = |p: egui::Pos2| {
-        rects
-            .iter()
-            .position(|(_, r)| p.y < r.top() || (p.y <= r.bottom() && p.x < r.center().x))
-            .unwrap_or(rects.len())
     };
+    let response = zone.allocate_space(ui);
+    let carrying = egui::DragAndDrop::has_payload_of_type::<TopBarItem>(ui.ctx());
+    if carrying && response.contains_pointer() {
+        zone.frame.fill = with_alpha(pal.accent, 18);
+        zone.frame.stroke = Stroke::new(1.5, pal.accent);
+    }
+    zone.paint(ui);
+    let dropped = response.dnd_release_payload::<TopBarItem>();
+    // Over the dragged tile, which is drawn on the tooltip layer.
+    let line_painter =
+        ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Debug, Id::unique("ls_topbar_drop_line")));
     if let Some(p) = ui.ctx().pointer_interact_pos()
-        && inner.response.contains_pointer()
-        && egui::DragAndDrop::has_payload_of_type::<TopBarItem>(ui.ctx())
+        && response.contains_pointer()
+        && carrying
     {
-        // A line where it would land.
-        let n = at(p);
-        let line = match (rects.get(n), n.checked_sub(1).and_then(|m| rects.get(m))) {
-            (Some((_, r)), _) => Some((r.left() - 3.0, r.y_range())),
-            (None, Some((_, r))) => Some((r.right() + 3.0, r.y_range())),
-            _ => None,
-        };
-        if let Some((x, y)) = line {
-            ui.painter().vline(x, y, Stroke::new(2.0, pal.accent));
+        // A line where it would land: between two rows in a column, between two tiles in a row.
+        let n = drop_index(&rects, p, column);
+        let (next, before) = (rects.get(n), n.checked_sub(1).and_then(|m| rects.get(m)));
+        let stroke = Stroke::new(2.0, pal.accent);
+        if column {
+            let y = match (before, next) {
+                (Some(b), Some(r)) => Some((b.bottom() + r.top()) / 2.0),
+                (None, Some(r)) => Some(r.top() - TILE_GAP / 2.0),
+                (Some(b), None) => Some(b.bottom() + TILE_GAP / 2.0),
+                _ => None,
+            };
+            if let Some(y) = y {
+                let x = response.rect.shrink(AREA_PAD + 1.0).x_range();
+                line_painter.hline(x, y, stroke);
+            }
+        } else {
+            let line = match (next, before) {
+                (Some(r), _) => Some((r.left() - 3.0, r.y_range())),
+                (None, Some(r)) => Some((r.right() + 3.0, r.y_range())),
+                _ => None,
+            };
+            if let Some((x, y)) = line {
+                line_painter.vline(x, y, stroke);
+            }
         }
     }
     if let Some(item) = dropped {
-        let p = ui.ctx().pointer_interact_pos().unwrap_or(inner.response.rect.right_bottom());
-        moves.push(Move::Place(*item, a, at(p)));
+        let p = ui.ctx().pointer_interact_pos().unwrap_or(response.rect.right_bottom());
+        moves.push(Move::Place(*item, a, drop_index(&rects, p, column)));
         *carried = None;
     }
 }
 
-/// ☰, always first on the left: shown, never moved.
-fn locked_menu_tile(ui: &mut Ui, pal: &Pal) {
-    let g = ui.painter().layout_no_wrap("Menu".into(), egui::FontId::proportional(13.0), pal.dim);
-    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 50.0, 30.0), Sense::hover());
+/// ☰, always first on the left: shown, never moved; its padlock at the right edge.
+fn locked_menu_tile(ui: &mut Ui, pal: &Pal, width: f32) {
+    let g = ui.painter().layout_no_wrap("Menu".into(), TILE_FONT, pal.dim);
+    let (rect, r) = ui.allocate_exact_size(vec2(width, TILE_H), Sense::hover());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
         p.rect_stroke(rect, 6.0, Stroke::new(1.0, with_alpha(pal.dim, 70)), egui::StrokeKind::Inside);
@@ -399,28 +479,15 @@ fn locked_menu_tile(ui: &mut Ui, pal: &Pal) {
     r.on_hover_text("☰ stays first on the bar: it is the way to Settings");
 }
 
-/// One tile: a grip and its name. `carried`: picked up with the keyboard or a pad. Dragged with
-/// the mouse it follows the pointer and leaves a faint copy where it was.
-/// A tile's width: its name, the grip and the margins.
-fn tile_width(ui: &Ui, item: TopBarItem) -> f32 {
-    ui.painter().layout_no_wrap(item.label().into(), TILE_FONT, egui::Color32::WHITE).size().x + 32.0
-}
-
-const TILE_FONT: egui::FontId = egui::FontId::proportional(13.0);
-
-/// The widest tile there can be, with its area's margins.
-fn widest_tile(ui: &Ui) -> f32 {
-    TopBarItem::ALL.iter().map(|&i| tile_width(ui, i)).fold(0.0, f32::max) + 18.0
-}
-
-/// Whether the three parts fit side by side in columns `column` wide.
-fn side_by_side(column: f32, widest: f32) -> bool {
-    column >= widest
-}
-
-fn tile(ui: &mut Ui, pal: &Pal, item: TopBarItem, carried: bool) -> Response {
-    let g = ui.painter().layout_no_wrap(item.label().into(), TILE_FONT, pal.text);
-    let (rect, _) = ui.allocate_exact_size(vec2(tile_width(ui, item), 30.0), Sense::hover());
+/// One tile, `width` wide: a grip and its name, cut with "…" when it doesn't fit (the full name
+/// shows on hover). `carried`: picked up with the keyboard or a pad. Dragged with the mouse it
+/// follows the pointer and leaves a faint copy where it was.
+fn tile(ui: &mut Ui, pal: &Pal, item: TopBarItem, carried: bool, width: f32) -> Response {
+    let mut job = egui::text::LayoutJob::simple_singleline(item.label().into(), TILE_FONT, pal.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((width - 30.0).max(10.0));
+    let g = ui.painter().layout_job(job);
+    let cut = g.elided;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, TILE_H), Sense::hover());
     let r = ui.interact(rect, tile_id(item), Sense::click_and_drag());
     let spoken = if carried { format!("{}, picked up", item.label()) } else { item.label().to_string() };
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &spoken));
@@ -445,7 +512,10 @@ fn tile(ui: &mut Ui, pal: &Pal, item: TopBarItem, carried: bool) -> Response {
     }
     if dragged && let (Some(now), Some(from)) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin())) {
         let layer = egui::LayerId::new(egui::Order::Tooltip, tile_id(item).with("dragged"));
-        paint(&ui.ctx().layer_painter(layer), rect.translate(now - from), false);
+        // See-through, so the rows under it and the line where it would land show.
+        let mut floating = ui.ctx().layer_painter(layer);
+        floating.set_opacity(0.6);
+        paint(&floating, rect.translate(now - from), false);
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     } else if r.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
@@ -453,7 +523,13 @@ fn tile(ui: &mut Ui, pal: &Pal, item: TopBarItem, carried: bool) -> Response {
     if r.has_focus() {
         ui.painter().rect_stroke(rect.expand(2.0), 8.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
     }
-    match tile_tip(item) {
+    let tip = match (tile_tip(item), cut) {
+        (Some(t), true) => Some(format!("{}. {t}", item.label())),
+        (Some(t), false) => Some(t.to_string()),
+        (None, true) => Some(item.label().to_string()),
+        (None, false) => None,
+    };
+    match tip {
         Some(t) if !dragged => r.on_hover_text(t),
         _ => r,
     }
@@ -492,12 +568,13 @@ fn keys(ui: &Ui, r: &Response, item: TopBarItem, a: Area, carried: &mut Option<T
             if pressed(k) {
                 // Had egui already taken the arrow as a move of the focus, it stays here.
                 ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
-                moves.push(match k {
-                    Key::ArrowLeft => Move::Step(item, false),
-                    Key::ArrowRight => Move::Step(item, true),
-                    Key::ArrowUp => Move::Jump(item, false),
-                    _ => Move::Jump(item, true),
-                });
+                let dir = match k {
+                    Key::ArrowLeft => Dir::Left,
+                    Key::ArrowRight => Dir::Right,
+                    Key::ArrowUp => Dir::Up,
+                    _ => Dir::Down,
+                };
+                moves.push(Move::Carry(item, dir));
             }
         }
         let off = pressed(Key::Delete) || pressed(Key::Backspace);
@@ -534,15 +611,15 @@ type Hint = (&'static [&'static str], &'static str);
 fn hints(pad: bool) -> [Hint; 4] {
     if pad {
         [
-            (&["D-pad ← →"], "move along"),
-            (&["D-pad ↑ ↓"], "to another area"),
+            (&["D-pad ↑ ↓"], "move up · down"),
+            (&["D-pad ← →"], "to the part beside"),
             (&["A"], "pick up · put down"),
             (&["X"], "take off the bar"),
         ]
     } else {
         [
-            (&["←", "→"], "move along"),
-            (&["↑", "↓"], "to another area"),
+            (&["↑", "↓"], "move up · down"),
+            (&["←", "→"], "to the part beside"),
             (&["Enter"], "pick up · put down"),
             (&["Delete"], "take off the bar"),
         ]
@@ -665,29 +742,58 @@ mod tests {
         assert_eq!(Board::of(&tb, true, true).lanes.left, [I::Name, I::Views, I::Card, I::CoverSize]);
     }
 
-    /// ← → move along a part and on into the next at its end; ↑ ↓ go to the area before or after,
-    /// down to "Not on the bar"; Enter on a tile off the bar puts it back where today's order has
-    /// it.
+    /// As the parts are drawn, one column each: ↑ ↓ within a part and off the bar past its end,
+    /// ← → to the same row of the part beside (☰ is the left part's first row); off the bar ← →
+    /// along the row and ↑ back where today's order has it.
     #[test]
     fn tiles_move_with_the_keys() {
-        let mut b = Board::of(&TopBarChoice::default(), false, false);
-        b.step(I::Search, false);
-        assert_eq!(b.lanes.middle, [I::Search], "from the start of the right part into the middle");
-        b.step(I::Search, false);
-        assert_eq!(b.lanes.left.last(), Some(&I::Search), "on to the end of the left part");
-        b.step(I::Search, true);
-        b.step(I::Search, true);
-        assert_eq!(b.lanes.right.first(), Some(&I::Search));
-        b.step(I::Details, true);
-        assert_eq!(b.lanes.right.last(), Some(&I::Details), "the bar's end: it stays");
-        b.jump(I::Sort, true);
-        assert_eq!(b.off, [I::Sort], "down from the right part: off the bar");
-        b.jump(I::Sort, true);
-        assert_eq!(b.off, [I::Sort], "nothing below");
-        b.home(I::Sort);
-        assert_eq!(b, Board::of(&TopBarChoice::default(), false, false), "back in its place");
-        b.jump(I::Name, false);
-        assert_eq!(b.lanes.left[0], I::Name, "nothing above the left part");
+        let today = || Board::of(&TopBarChoice::default(), false, false);
+        let mut b = today();
+        b.carry(I::Search, Dir::Left);
+        assert_eq!(b.lanes.middle, [I::Search], "from the right part into the middle");
+        b.carry(I::Search, Dir::Left);
+        assert_eq!(b.lanes.left, [I::Search, I::Name, I::Views, I::CoverSize], "row 1 is ☰'s: just under it");
+        b.carry(I::Search, Dir::Up);
+        assert_eq!(b.lanes.left[0], I::Search, "nothing above but ☰: it stays");
+        b.carry(I::Search, Dir::Down);
+        assert_eq!(b.lanes.left, [I::Name, I::Search, I::Views, I::CoverSize], "down within the part");
+        b.carry(I::Views, Dir::Right);
+        assert_eq!(b.lanes.middle, [I::Views], "the same row, or the end of a shorter part");
+        b.carry(I::Details, Dir::Right);
+        assert_eq!(b.lanes.right.last(), Some(&I::Details), "no part right of the right one");
+        b.carry(I::Details, Dir::Down);
+        assert_eq!(b.off, [I::Details], "down past the end: off the bar");
+        b.carry(I::Sidebar, Dir::Down);
+        b.carry(I::Details, Dir::Right);
+        assert_eq!(b.off, [I::Sidebar, I::Details], "along the row off the bar");
+        b.carry(I::Details, Dir::Down);
+        assert_eq!(b.off, [I::Sidebar, I::Details], "nothing below");
+        b.carry(I::Details, Dir::Up);
+        assert_eq!(b.lanes.right.last(), Some(&I::Details), "up: back where today's order has it");
+        for i in [I::Sidebar, I::Search, I::Views] {
+            b.home(i);
+        }
+        assert_eq!(b, today(), "all back in place");
+    }
+
+    /// A tile let go over a column lands before the first tile whose middle is below the pointer;
+    /// over the row off the bar, before the first one it is left of.
+    #[test]
+    fn a_drop_lands_where_the_line_shows() {
+        let row = |y: f32| Rect::from_min_size(egui::pos2(0.0, y), vec2(150.0, TILE_H));
+        let col = [row(0.0), row(36.0), row(72.0)];
+        let at = |x: f32, y: f32| drop_index(&col, egui::pos2(x, y), true);
+        assert_eq!(at(140.0, 5.0), 0, "the top half of the first: before it");
+        assert_eq!(at(140.0, 20.0), 1, "its bottom half: after it, wherever across");
+        assert_eq!(at(10.0, 60.0), 2);
+        assert_eq!(at(10.0, 200.0), 3, "below them all: at the end");
+        let off = [
+            Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(150.0, TILE_H)),
+            Rect::from_min_size(egui::pos2(156.0, 0.0), vec2(150.0, TILE_H)),
+        ];
+        assert_eq!(drop_index(&off, egui::pos2(100.0, 10.0), false), 1);
+        assert_eq!(drop_index(&off, egui::pos2(160.0, 10.0), false), 1);
+        assert_eq!(drop_index(&off, egui::pos2(300.0, 10.0), false), 2);
     }
 
     /// Dropped further along its own area, a tile lands where it was dropped.
@@ -756,8 +862,8 @@ mod tests {
 
     #[test]
     fn narrow_columns_put_the_parts_one_under_another() {
-        assert!(side_by_side(180.0, 175.0));
-        assert!(!side_by_side(113.0, 175.0), "Settings at its own window's smallest");
+        assert!(side_by_side(180.0));
+        assert!(!side_by_side(113.0), "Settings at its own window's smallest");
     }
 
     #[test]
