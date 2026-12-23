@@ -439,9 +439,10 @@ impl Renderer {
                     self.paint_range(f, &mut hits, &mut pieces[range.clone()], placed, at, desk.item);
                 }
                 Step::Slot { piece, rect, clip } => {
-                    // Each control once, where its slot first shows, however often a box repeats it.
+                    // Each control once, in its first slot in view, however often a box repeats it.
                     if let What::Leaf { el, .. } = &pieces[*piece].what
                         && let Element::Slot { slot, .. } = &**el
+                        && self.slot_in_view(part, el, slot, *rect, *clip)
                     {
                         if !f.out.slots.iter().any(|s| s.slot == *slot) {
                             let layer = hits.layer(pieces[*piece].level);
@@ -472,6 +473,16 @@ impl Renderer {
         f.out.acted.append(&mut hits.acted);
         // Most recently used last.
         self.arranged.push((key.hash, self.frame_nr, pieces));
+    }
+
+    /// Whether any of a slot is in view: scrolled away or outside its part, it leaves the control
+    /// to the next slot for it. One with an `"auto"` side of no length shows while its control's
+    /// size isn't known, and then where it is.
+    fn slot_in_view(&self, part: DeskPart, el: &Element, slot: &str, rect: Rect, clip: Rect) -> bool {
+        let c = el.common();
+        let empty = is_auto(&c.width) && rect.width() == 0.0 || is_auto(&c.height) && rect.height() == 0.0;
+        let known = || self.slot_sizes.get(&part).is_some_and(|sizes| sizes.get(slot).is_some());
+        rect.intersect(clip).is_positive() || empty && (!known() || clip.intersects(rect))
     }
 
     /// Keep the pointer's states that place the elements of `part` as this frame drew them

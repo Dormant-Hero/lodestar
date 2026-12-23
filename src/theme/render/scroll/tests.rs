@@ -341,3 +341,33 @@ fn the_wheel_scrolls_over_a_button_painted_after_a_slot_in_the_box() {
     wheel(&mut h, pos2(200.0, 225.0), -60.0);
     assert_eq!(top_of(&settle(&mut h), 4), Some(140.0));
 }
+
+#[test]
+fn a_control_scrolled_out_of_sight_shows_in_the_next_slot_for_it() {
+    for size in ["width = 100\nheight = 40", "width = \"auto\"\nheight = \"auto\""] {
+        let slot = format!("type = \"slot\"\nslot = \"play\"\nhalign = \"left\"\n{size}\n");
+        let src = format!(
+            "[[desktop.views.page.elements]]\ntype = \"scroll\"\nid = \"list\"\nheight = 200\nvalign = \"top\"\n\
+             [[desktop.views.page.elements.children]]\n{slot}\
+             [[desktop.views.page.elements.children]]\ntype = \"rect\"\nheight = 2000\n\
+             [[desktop.views.page.elements]]\ntype = \"slot\"\nslot = \"play\"\nheight = 30\nvalign = \"bottom\"\n"
+        );
+        let mut h = Harness::new(&src);
+        h.settle_fonts();
+        let tops = |h: &Harness| h.last_output.slots.iter().map(|s| s.rect.top().round()).collect::<Vec<_>>();
+        h.draw(SIZE);
+        assert_eq!(tops(&h), [0.0], "{size}: even while its size isn't known");
+        h.r.slot_size(DeskPart::Page, "play", vec2(100.0, 40.0));
+        h.draw(SIZE);
+        assert_eq!(tops(&h), [0.0], "{size}");
+        wheel(&mut h, pos2(200.0, 100.0), -30.0);
+        settle(&mut h);
+        assert_eq!(tops(&h), [-30.0], "{size}: some of it still shows");
+        wheel(&mut h, pos2(200.0, 100.0), -30.0);
+        settle(&mut h);
+        assert_eq!((tops(&h), &h.last_output.cuts), (vec![270.0], &vec![]), "{size}: in the bar");
+        wheel(&mut h, pos2(200.0, 100.0), 60.0);
+        settle(&mut h);
+        assert_eq!(tops(&h), [0.0], "{size}: and back");
+    }
+}

@@ -163,7 +163,7 @@ fn finding(cut: &Cut, game: Option<&str>) -> Finding {
         ),
         Limit::Control(name) => format!(
             "this part has more than one slot for “{name}”. Lodestar draws each of its controls once in a part, a \
-             tile, a row or a header, in the first slot that shows. The others stay empty, from {element} on. Remove \
+             tile, a row or a header, in the first slot in view. The others stay empty, from {element} on. Remove \
              them, or let only one show at a time."
         ),
         Limit::Looks => format!(

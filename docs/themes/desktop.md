@@ -77,8 +77,10 @@ have none. (The desktop window doesn't draw part views yet; see [boxes.md](boxes
 
 Any slot takes the size the theme gives it, and a side set to `"auto"` is as long as Lodestar's control comes out
 ([boxes.md](boxes.md), "Slots"). The last column says which suits the control. A part shows each control once (every
-tile, list row and group header has its own): when more slots for it show, as in the copies of a repeated box, the
-first one in paint order holds it and the others stay empty. The creator's Check page names those.
+tile, list row and group header has its own): of the slots for it that are in view, the first in paint order holds
+it and the others stay empty, as in the copies of a repeated box. A slot scrolled out of sight, or placed outside
+its part, leaves the control to the next one, so a control at the top of a `scroll` box can also have a slot in a
+bar that stays. The creator's Check page names the slots that stay empty.
 
 | Slot | For | What Lodestar draws there | Size |
 |---|---|---|---|

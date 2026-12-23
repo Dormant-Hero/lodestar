@@ -33,7 +33,7 @@ fn a_control_shows_once_however_often_a_part_has_its_slot() {
     h.game.tags = (0..500).map(|i| format!("tag {i}")).collect();
     h.draw(vec2(400.0, 800.0));
     let slots: Vec<(&str, f32)> = h.last_output.slots.iter().map(|s| (s.slot.as_str(), s.rect.top())).collect();
-    assert_eq!(slots, [("more", 0.0), ("play", 20.0)], "the first of each that shows");
+    assert_eq!(slots, [("more", 0.0), ("play", 20.0)], "the first of each in view");
     let cuts: Vec<(Limit, &str)> = h.last_output.cuts.iter().map(|c| (c.limit, c.id.as_str())).collect();
     assert_eq!(cuts, [(Limit::Control("play"), "s"), (Limit::Control("more"), "s")]);
     // Every tile has its own.
@@ -41,6 +41,27 @@ fn a_control_shows_once_however_often_a_part_has_its_slot() {
     h.part = DeskPart::Tile;
     h.draw_items(vec2(100.0, 150.0), &[Game::blank("A"), Game { id: 2, ..Game::blank("B") }]);
     assert_eq!((h.last_output.slots.len(), &h.last_output.cuts), (2, &vec![]));
+}
+
+#[test]
+fn a_slot_nobody_can_see_leaves_its_control_to_the_next_one() {
+    let slot =
+        |keys: &str| format!("{PAGE}type = \"slot\"\nslot = \"play\"\n{keys}\nhalign = \"left\"\nvalign = \"top\"\n");
+    let fixed = "width = 100\nheight = 40";
+    for (first, holds) in [
+        (fixed.to_string(), 0.0),
+        (format!("{fixed}\nmargin = [-900, 0, 0, 0]"), 50.0),
+        ("width = 0\nheight = 0".into(), 50.0),
+        // A control that has nothing to show now may have something later.
+        ("width = \"auto\"\nheight = \"auto\"".into(), 0.0),
+    ] {
+        let mut h = Harness::new(&(slot(&first) + &slot(&format!("{fixed}\nmargin = [0, 50, 0, 0]"))));
+        h.settle_fonts();
+        h.r.slot_size(DeskPart::Page, "play", Vec2::ZERO);
+        h.draw(SIZE);
+        let slots: Vec<f32> = h.last_output.slots.iter().map(|s| s.rect.top()).collect();
+        assert_eq!(slots, [holds], "{first}");
+    }
 }
 
 #[test]

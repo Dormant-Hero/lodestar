@@ -102,7 +102,7 @@ fn a_control_with_more_than_one_slot_is_named() {
     assert_eq!(
         lines(&part("page", &(slot("one") + &slot("two") + &slot("three"))), 1, 0),
         ["[desktop.views.page] With “Game 000” shown, this part has more than one slot for “play”. Lodestar draws \
-          each of its controls once in a part, a tile, a row or a header, in the first slot that shows. The others stay \
+          each of its controls once in a part, a tile, a row or a header, in the first slot in view. The others stay \
           empty, from “two” on. Remove them, or let only one show at a time."]
     );
     assert_eq!(lines(&part("tile", &slot("one")), 300, 0), Vec::<String>::new());
