@@ -305,10 +305,17 @@ impl Spot {
         dirs.into_iter().map(|d| join(&d, &self.rel)).collect()
     }
 
-    /// The same folder of the game's as `other`, in another place.
+    /// The same folder of the game's as `other` (or one of them is in the other), in another place. Two
+    /// folders of the game's side by side in one place aren't.
     pub fn beside(&self, other: &Spot) -> bool {
-        let first = |s: &Spot| s.rel.components().next().map(|c| c.as_os_str().to_os_string());
-        self.what == other.what && first(self) == first(other) && self.own != other.own
+        let place = |s: &Spot| {
+            let own = s.own.as_ref()?;
+            own.ancestors().nth(s.rel.components().count()).map(Path::to_path_buf)
+        };
+        let whole = |s: &Spot| s.rel.as_os_str().is_empty();
+        let same = self.rel == other.rel
+            || !whole(self) && !whole(other) && (self.rel.starts_with(&other.rel) || other.rel.starts_with(&self.rel));
+        self.what == other.what && same && place(self) != place(other)
     }
 }
 

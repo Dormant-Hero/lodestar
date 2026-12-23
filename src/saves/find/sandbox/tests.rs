@@ -336,3 +336,27 @@ fn a_launchers_own_files_are_never_a_games() {
         assert!(!super::super::shared_folder(&env, &p.home.join(V[1]).join("data/Valley")));
     }
 }
+
+/// A game with two save folders in one folder of its maker's: they are two folders, not one from two places,
+/// so both go to the launcher that runs the game now.
+#[test]
+fn two_save_folders_side_by_side_both_follow_the_launcher() {
+    let below = ["Maker/Valley/Autosaves", "Maker/Valley/Saves"];
+    let m = list(&below.map(|b| format!("<xdgConfig>/{b}")).each_ref().map(|s| s.as_str()));
+    let config = |launcher: usize, flatpak: bool| {
+        let of = if flatpak { PLACES[launcher][1] } else { NORMAL[1] };
+        of.strip_suffix("/Valley").unwrap()
+    };
+    for launcher in 0..3 {
+        for from_flatpak in [false, true] {
+            let (then, now) = (pc(from_flatpak), pc(!from_flatpak));
+            let at = |flatpak: bool| below.map(|b| format!("{}/{b}", config(launcher, flatpak)));
+            for d in at(from_flatpak) {
+                put(&then.home.join(d).join("slot.sav"), "x");
+            }
+            let i = then.backup(launcher, &m);
+            assert_eq!(i.roots.len(), 2);
+            assert_eq!(now.aimed(launcher, &m, &i).unwrap(), at(!from_flatpak), "{launcher} {from_flatpak}");
+        }
+    }
+}
