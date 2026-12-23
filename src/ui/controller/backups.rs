@@ -52,6 +52,7 @@ impl ControllerUi {
         }
         match s.totals.as_ref() {
             None => v.push(Item::info("Backups", "Reading the backup folder…")),
+            Some(t) if t.away.is_some() => v.extend(super::saves::folder_away(st).into_iter().flatten()),
             Some(_) if games.is_empty() => {
                 v.push(Item::info("Backups", "None yet. \"Back up all saves now\" makes the first ones."))
             }

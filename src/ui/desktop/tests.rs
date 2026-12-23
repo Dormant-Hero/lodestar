@@ -2350,6 +2350,59 @@ fn the_saves_chip_offers_to_back_up() {
     assert_eq!(settings(&mut ui, &mut st).0, [true, false, false]);
 }
 
+/// The backup folder isn't there: said with its path on the game's page, the Save backups page and in Settings,
+/// each with the ways on; none of them says that the game is backed up, or not yet.
+#[test]
+fn a_backup_folder_that_is_away_is_said() {
+    use crate::saves::away::{AGAIN, ANOTHER};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    crate::test_support::write_file(&saves.join("slot.sav"), b"first");
+    let folder = dir.path().join("drive/backups");
+    saves_on_offline(&mut st, folder.clone());
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    std::fs::rename(dir.path().join("drive"), dir.path().join("away")).unwrap();
+    st.count_saves();
+    saves_settle(&mut st);
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let says = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], page: &str| {
+        let all: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+        let line = |t: &&str| t.starts_with("The backup folder isn't there: ") && t.contains("drive/backups");
+        assert!(all.iter().any(line), "{page}: {all:?}");
+        for t in [ANOTHER, AGAIN] {
+            assert!(all.contains(&t), "{page}: {t}: {all:?}");
+        }
+        let wrong = ["Backed up", "Not backed up yet", "No backups yet", "Saves changed since backup"];
+        assert!(!all.iter().any(|t| wrong.iter().any(|w| t.starts_with(w))), "{page}: {all:?}");
+    };
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    says(&frames(&mut ui, &mut st), "the game's page");
+    ui.push(Action::BackupsPage);
+    says(&frames(&mut ui, &mut st), "the Save backups page");
+    let mut ui = DesktopUi::new();
+    ui.push(Action::Settings(settings::Tab::SaveBackups));
+    let shown = frames(&mut ui, &mut st);
+    says(&shown, "Settings");
+    assert!(!folder.exists());
+    click_at(&mut ui, &mut st, drawn_last_at(&shown, AGAIN).unwrap());
+    saves_settle(&mut st);
+    assert!(folder.is_dir());
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, AGAIN).is_none() && drawn_at(&shown, "No backups yet").is_some());
+}
+
 /// The question before a restore is drawn over the list of backups however often it is opened,
 /// from the game's page or the list, with the backups listed before the window shows or after; and
 /// the second click of a double-click doesn't answer it.

@@ -68,6 +68,8 @@ enum Click {
     BackUpAll,
     OpenFolder,
     Settings,
+    /// One of the ways on when the backup folder isn't there.
+    Away(Action),
     Select(String),
     Tick(String, bool),
     TickNone,
@@ -109,7 +111,17 @@ impl DesktopUi {
                 ui.add_space(10.0);
                 last_all(ui, st, &pal, &mut click);
                 batch_result(ui, st, &pal);
-                if entries.is_empty() {
+                if let Some(line) = st.backup_folder_away(None) {
+                    card(ui, &pal, |ui| {
+                        empty_row(ui, &format!("{line}. {}", crate::saves::away::CONNECT), false, &pal);
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            let clicked = super::details::saves::folder_away_buttons(ui);
+                            click = clicked.map(Click::Away).or(click.take());
+                        });
+                        ui.add_space(8.0);
+                    });
+                } else if entries.is_empty() {
                     card(ui, &pal, |ui| {
                         empty_row(ui, "No backups yet. \"Back up all saves now\" makes the first ones.", false, &pal)
                     });
@@ -208,6 +220,7 @@ impl DesktopUi {
             Click::Close => self.backups = None,
             Click::BackUpAll => st.back_up_all_saves(),
             Click::OpenFolder => st.open_saves_folder(None),
+            Click::Away(a) => self.push(a),
             Click::Settings => {
                 self.backups = None;
                 self.push(Action::Settings(Tab::SaveBackups));
@@ -337,6 +350,7 @@ fn header(
     ui.add_space(4.0);
     let line = match st.saves.totals.as_ref() {
         None => "Reading the backup folder…".to_string(),
+        Some(t) if t.away.is_some() => "Your backups can't be read now".to_string(),
         Some(t) => format!(
             "{} of {} · {} · {}",
             backups_word(t.backups),

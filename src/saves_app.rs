@@ -287,6 +287,8 @@ pub enum SaveStatus {
     Registry,
     /// An emulated game whose emulator's save place can't be told.
     Unplaced(crate::saves::emu::Unplaced),
+    /// The backup folder isn't there, so nothing is known of its backups: that line, with its path.
+    FolderAway(String),
 }
 
 impl SaveStatus {
@@ -298,6 +300,7 @@ impl SaveStatus {
             SaveStatus::Off => "Save backups are off (Settings → Save backups).".into(),
             SaveStatus::NoRom => "Not on this computer, so there are no saves here to back up.".into(),
             SaveStatus::Unplaced(why) => why.line(),
+            SaveStatus::FolderAway(line) => format!("{line}. {}", crate::saves::away::CONNECT),
             SaveStatus::Streamed => "A streamed game's saves stay where it runs.".into(),
             SaveStatus::Looking => "Looking for its saves…".into(),
             SaveStatus::Locked => crate::saves::LOCKED_NOTE.into(),
@@ -363,6 +366,7 @@ impl SaveStatus {
             SaveStatus::NoWorlds => "No worlds yet".into(),
             SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
             SaveStatus::NotPlayed => "Not played yet".into(),
+            SaveStatus::FolderAway(_) => "Backup folder isn't there".into(),
             SaveStatus::Registry => "Can't be backed up yet".into(),
             SaveStatus::LeftOut { .. } => "Left out".into(),
             SaveStatus::OnlySettings { .. } => "Only settings found".into(),
@@ -1551,6 +1555,9 @@ impl AppState {
         if crate::saves::online::left_out(g, &self.config.save_backups) {
             return Some(SaveStatus::Online);
         }
+        if let Some(line) = self.backup_folder_away(Some(id)) {
+            return Some(SaveStatus::FolderAway(line));
+        }
         let dialog = self.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(v) = self.page_saves(id).or(dialog) else {
             // While it looks: what the backup folder says.
@@ -1793,6 +1800,21 @@ impl AppState {
         } else {
             self.saves_send(Job::Folder { dir: dir.to_path_buf(), again: false });
         }
+    }
+
+    /// The backup folder isn't there now: the line that says so, with its path. `id`: also as this game's own
+    /// look found.
+    pub fn backup_folder_away(&self, id: Option<GameId>) -> Option<String> {
+        let c = &self.config.save_backups;
+        let shown = self.saves.page_view.iter().chain(&self.saves.view);
+        let looked = shown.filter(|(v, _)| Some(*v) == id).any(|(_, v)| v.as_ref().is_some_and(|v| v.away));
+        let away = c.enabled && (looked || self.saves.totals.as_ref().is_some_and(|t| t.away.is_some()));
+        away.then(|| crate::saves::away::line(&c.folder(&self.paths), &self.paths.home))
+    }
+
+    /// The player deleted the backup folder, or starts afresh: it is made again, empty.
+    pub fn start_backups_again(&mut self) {
+        self.saves_send(Job::Folder { dir: self.config.save_backups.folder(&self.paths), again: true });
     }
 
     /// Ask for the folder the backups go to, with the system's own folder picker.
@@ -2817,12 +2839,23 @@ mod tests {
             settle(&mut st);
             assert!(!mount.exists(), "nor when that place is gone");
 
+            st.look_for_page(id);
+            settle(&mut st);
+            let status = st.save_status(id).unwrap();
+            let line = status.line(0);
+            assert!(line.contains("The backup folder isn't there: ") && line.contains("mnt/usb"), "{line}");
+            assert!(!status.backed_up() && !st.needs_backup(id));
+            assert_eq!(mark_of(&st.saves, &st.config.save_backups, &st.library.games[0]), None);
+
             // Connected again: nothing was lost, and backups go on.
             std::fs::rename(&drive, &mount).unwrap();
             st.count_saves();
             settle(&mut st);
             assert_eq!(st.saves.totals.as_ref().unwrap().away, None);
             assert_eq!(st.backups_of(id)[0].path, first);
+            let status = st.save_status(id);
+            assert!(matches!(status, Some(SaveStatus::Changed { .. })), "the page is right again: {status:?}");
+            assert!(st.needs_backup(id), "and offers the backup");
             st.back_up_game_saves(id);
             settle(&mut st);
             assert_eq!(st.backups_of(id).len(), 2, "round {n}");
@@ -2835,6 +2868,23 @@ mod tests {
         st.back_up_game_saves(id);
         settle(&mut st);
         assert!(!never.exists() && !never.parent().unwrap().exists());
+        // The player starts afresh there.
+        st.start_backups_again();
+        settle(&mut st);
+        assert!(never.is_dir());
+        assert_eq!((st.backup_folder_away(Some(id)), &st.config.save_backups.folder), (None, &Some(never.clone())));
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        assert_eq!(st.backups_of(id).len(), 1);
+        // One that had backups and was emptied, too.
+        std::fs::remove_dir_all(&never).unwrap();
+        std::fs::create_dir(&never).unwrap();
+        st.count_saves();
+        settle(&mut st);
+        assert!(st.backup_folder_away(None).is_some_and(|l| l.contains("elsewhere/backups")));
+        st.start_backups_again();
+        settle(&mut st);
+        assert_eq!(st.backup_folder_away(Some(id)), None);
         // The usual one is made when needed.
         st.config.save_backups.folder = None;
         st.back_up_game_saves(id);

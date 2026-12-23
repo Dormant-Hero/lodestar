@@ -412,6 +412,8 @@ impl ControllerUi {
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
             Act::BackUpAllSaves => st.back_up_all_saves(),
+            Act::ChooseBackupFolder => st.pick_backup_folder(),
+            Act::StartBackupsAgain => st.start_backups_again(),
             Act::BackUpCategorySaves => self.back_up_category_saves(st),
             Act::BackupsPageMenu => self.open_backups_page(st, now),
             Act::BackupsGame(key) => self.open_backups_game(st, key, now),

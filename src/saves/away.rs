@@ -53,6 +53,14 @@ pub fn make(data: &Path, folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The two ways on beside it, and what each does.
+pub const ANOTHER: &str = "Choose another folder";
+pub const ANOTHER_HELP: &str = "Backups go there from now on. The earlier ones stay where they are.";
+pub const AGAIN: &str = "Start again here";
+pub const AGAIN_HELP: &str = "Makes the folder again, without the earlier backups: for when you deleted it.";
+/// What to do about it.
+pub const CONNECT: &str = "If it is on a drive, connect the drive: your backups are in it.";
+
 /// "The backup folder isn't there: ~/Drive/Backups".
 pub fn line(folder: &Path, home: &Path) -> String {
     format!("The backup folder isn't there: {}", super::short_path(folder, home))

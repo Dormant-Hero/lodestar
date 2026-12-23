@@ -17,7 +17,7 @@ use egui::{Align, Color32, FontId, Rect, RichText, Sense, Ui, UiBuilder, pos2, v
 
 mod achievements;
 mod arrange;
-mod saves;
+pub(crate) mod saves;
 mod sessions;
 pub(crate) use achievements::show_all_id;
 pub(crate) use arrange::{Arrange, Layout, save_layout};
@@ -1166,6 +1166,7 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
         ),
         SaveStatus::InBackups { when, settings: true } => ("Only settings in your backups", tip(when), false),
         SaveStatus::InBackups { when, .. } => ("Saves in your backups", tip(when), true),
+        SaveStatus::FolderAway(line) => ("Backup folder isn't there", line, false),
         SaveStatus::NotYet if st.needs_backup(id) => {
             ("Not backed up yet", "This game has saves and no backup. Click to back up now.".into(), false)
         }

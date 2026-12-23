@@ -19,6 +19,23 @@ pub(super) fn menu_value(st: &AppState, g: &Game) -> String {
     }
 }
 
+/// The ways on when the backup folder isn't there.
+fn folder_away_items() -> [Item; 2] {
+    use crate::saves::away::{AGAIN, AGAIN_HELP, ANOTHER, ANOTHER_HELP};
+    [
+        Item::action(ANOTHER, Act::ChooseBackupFolder).with_help(ANOTHER_HELP),
+        Item::action(AGAIN, Act::StartBackupsAgain).with_help(AGAIN_HELP),
+    ]
+}
+
+/// The same, with the line that says it isn't there.
+pub(super) fn folder_away(st: &AppState) -> Option<Vec<Item>> {
+    let line = st.backup_folder_away(None)?;
+    let mut v = vec![Item::info("Backup folder", format!("{line}. {}", crate::saves::away::CONNECT))];
+    v.extend(folder_away_items());
+    Some(v)
+}
+
 impl ControllerUi {
     /// The game menu → Save backups: its side menu, filled once the backup thread has looked.
     pub(super) fn open_save_backups(&mut self, st: &mut AppState, id: GameId, now: f64) {
@@ -42,6 +59,10 @@ impl ControllerUi {
             v.push(Item::info("Saves", status.line(crate::model::now_unix())));
             if matches!(status, crate::saves_app::SaveStatus::NoRom | crate::saves_app::SaveStatus::Registry) {
                 return v;
+            }
+            // (That line says it.)
+            if matches!(status, crate::saves_app::SaveStatus::FolderAway(_)) {
+                v.extend(folder_away_items());
             }
             if let (crate::saves_app::SaveStatus::InBackups { .. }, Some(b)) = (status, st.latest_backup(id)) {
                 v.push(
@@ -121,7 +142,9 @@ impl ControllerUi {
             v.push(Item::info("Add its save folder", ADD_FOLDER));
             v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         }
-        if view.backups.is_empty() {
+        if matches!(status, Some(crate::saves_app::SaveStatus::FolderAway(_))) {
+            // Nothing is known of its backups.
+        } else if view.backups.is_empty() {
             v.push(Item::info("Backups", "None yet."));
         } else {
             v.push(Item::heading("Backups"));
@@ -315,8 +338,9 @@ impl ControllerUi {
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
+        let away = folder_away(st);
         let mut text = String::new();
-        if let Some(t) = &st.saves.totals {
+        if let Some(t) = st.saves.totals.as_ref().filter(|_| away.is_none()) {
             text = format!("Backups use {}", size_label(t.bytes));
             if let Some(mb) = c.total_limit_mb {
                 text.push_str(&format!(" (of {})", crate::saves::mb_label(mb)));
@@ -331,6 +355,7 @@ impl ControllerUi {
             "The backup folder, the space for backups and a game's own save folders are in desktop mode: Settings → Save \
              backups.",
         );
+        v.extend(away.into_iter().flatten());
         v.push(Item::info("Backups", text));
         // Every game's backups: the newest ten here, all on the Save backups page.
         let games = st.backed_up_games();
@@ -467,7 +492,13 @@ impl ControllerUi {
         let s = &st.saves;
         let view = s.view.as_ref().map(|(id, v)| {
             let v = v.as_ref().map(|v| {
-                (v.backups.len(), v.backups.first().map(|b| (b.created, b.path.clone())), v.folders.len(), v.known)
+                (
+                    v.backups.len(),
+                    v.backups.first().map(|b| (b.created, b.path.clone())),
+                    v.folders.len(),
+                    v.known,
+                    v.away,
+                )
             });
             (*id, v)
         });
@@ -477,7 +508,7 @@ impl ControllerUi {
             view,
             s.restoring,
             &s.restored,
-            s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games, t.all.len())),
+            s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games, t.all.len(), t.away.is_some())),
             (
                 // The page names games: a renamed or removed one shows at once.
                 (hash_of((&s.batch, &s.last_all, &s.left_out)), st.library.generation),

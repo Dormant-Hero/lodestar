@@ -39,6 +39,8 @@
 - **Nothing is backed up while the drive with your backup folder isn't connected.** Lodestar made the folder again on
   another disk, and your earlier backups seemed gone. Now it says that the game wasn't backed up and why, and your
   backups are back as soon as the drive is. A folder you choose is made when you choose it, never later.
+- **Lodestar says when the backup folder isn't there**, and where it should be: on the game's page, the Save backups page
+  and in Settings, in both modes. If you deleted the folder, "Start again here" makes it again, or choose another one.
 - The limits no longer remove a backup you are restoring, nor the one each game was last restored from.
 - **The limits always keep a game's newest backup that has its saves.** When the saves were gone and only the settings
   went on changing, the backups of the settings could push it out.

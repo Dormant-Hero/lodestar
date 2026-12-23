@@ -6,7 +6,8 @@
 use super::*;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{short_path, size_label};
-use crate::ui::desktop::emulation_ui::{card, empty_row, experimental_tag, plural, row, row_separator, tone};
+use crate::ui::desktop::Action;
+use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, experimental_tag, plural, row, row_separator, tone};
 
 /// Choices for the limit per game and in total, in MB.
 const GAME_LIMITS_MB: [u64; 5] = [512, 1024, 2048, 5 * 1024, 10 * 1024];
@@ -120,8 +121,18 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     let picking = st.picking_backup_folder();
     let (uses, sub) = uses_line(st);
     let progress = st.saves.progress.clone();
+    let away = st.backup_folder_away(None);
+    let mut act = None;
     card(ui, pal, |ui| {
-        row(ui, pal, "Backup folder", &[(shown, pal.dim)], |ui| {
+        let folder = match &away {
+            Some(line) => (format!("{line}. {}", crate::saves::away::CONNECT), tone(ChipTone::Warn, pal)),
+            None => (shown, pal.dim),
+        };
+        row(ui, pal, "Backup folder", &[folder], |ui| {
+            if away.is_some() {
+                act = crate::ui::desktop::details::saves::folder_away_buttons(ui);
+                return;
+            }
             change = ui
                 .add_enabled(!picking, egui::Button::new("Change…"))
                 .on_hover_text(
@@ -167,6 +178,11 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     if let Some(n) = &st.saves.notice {
         ui.add_space(4.0);
         hint_text(ui, n, pal);
+    }
+    match act {
+        Some(Action::StartBackupsAgain) => st.start_backups_again(),
+        Some(_) => change = !picking,
+        None => {}
     }
     if open {
         st.open_saves_folder(None);
@@ -319,6 +335,9 @@ fn uses_line(st: &AppState) -> (String, String) {
     let Some(t) = &st.saves.totals else {
         return ("Adding up your backups…".into(), String::new());
     };
+    if t.away.is_some() {
+        return ("Your backups can't be read now".into(), "The backup folder isn't there".into());
+    }
     if t.backups == 0 {
         return ("No backups yet".into(), "Play a game, or back up all saves now".into());
     }

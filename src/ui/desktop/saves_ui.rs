@@ -581,7 +581,10 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
     card(ui, pal, |ui| {
         if v.backups.is_empty() {
             // A game with nothing but registry keys: no backup can be made of it.
-            let none = if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
+            let away = st.backup_folder_away(Some(id));
+            let none = if let Some(line) = &away {
+                line.as_str()
+            } else if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
                 "No backups."
             } else {
                 "No backups yet. Back up saves now makes the first one."

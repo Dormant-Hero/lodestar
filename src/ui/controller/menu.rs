@@ -224,6 +224,9 @@ pub enum Act {
     RestoreSaves(GameId, std::path::PathBuf),
     /// Settings → General: back up every game's saves now.
     BackUpAllSaves,
+    /// The backup folder isn't there: choose another, or make it again.
+    ChooseBackupFolder,
+    StartBackupsAgain,
     /// Menu → Library: back up the saves of the category the player is in.
     BackUpCategorySaves,
     /// Menu → Library → Save backups: the page of every game's backups (backups.rs).

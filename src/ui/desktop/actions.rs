@@ -76,6 +76,9 @@ pub(crate) enum Action {
     RestoreBackup(GameId, std::path::PathBuf),
     /// A game's Saves section: Back up now (also when its store's cloud keeps its saves).
     BackUpGame(GameId),
+    /// The backup folder isn't there: choose another, or make it again.
+    ChooseBackupFolder,
+    StartBackupsAgain,
     /// A game's Saves section: when it is backed up, how long its backups are kept (None: the
     /// same as all games).
     SavesWhen(GameId, Option<crate::saves::rules::When>),
@@ -348,6 +351,8 @@ impl DesktopUi {
                 }
             }
             Action::BackUpGame(id) => st.back_up_game_saves(id),
+            Action::ChooseBackupFolder => st.pick_backup_folder(),
+            Action::StartBackupsAgain => st.start_backups_again(),
             Action::SavesWhen(id, w) => st.set_game_when(id, w),
             Action::SavesKeep(id, k) => st.set_game_keep(id, k),
             Action::SavesNumber(id, of, same) => st.answer_number(id, &of, same),

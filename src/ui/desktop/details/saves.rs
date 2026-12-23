@@ -105,6 +105,14 @@ impl Saves {
     }
 }
 
+/// The ways on when the backup folder isn't there: which was clicked.
+pub(crate) fn folder_away_buttons(ui: &mut Ui) -> Option<Action> {
+    use crate::saves::away::{AGAIN, AGAIN_HELP, ANOTHER, ANOTHER_HELP};
+    let another = ui.button(ANOTHER).on_hover_text(ANOTHER_HELP).clicked();
+    let again = ui.button(AGAIN).on_hover_text(AGAIN_HELP).clicked();
+    another.then_some(Action::ChooseBackupFolder).or(again.then_some(Action::StartBackupsAgain))
+}
+
 /// Draw the section (spacing above it first). Returns what was clicked.
 pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_above: f32) -> Vec<Action> {
     let mut acts = vec![];
@@ -118,7 +126,9 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let (icon, colour) = match &s.status {
         _ if s.unread.is_some() => (Icon::Save, tone(ChipTone::Warn, pal)),
         SaveStatus::BackedUp { .. } => (Icon::SavedCheck, tone(ChipTone::Good, pal)),
-        SaveStatus::Changed { .. } | SaveStatus::NotYet => (Icon::Save, tone(ChipTone::Warn, pal)),
+        SaveStatus::Changed { .. } | SaveStatus::NotYet | SaveStatus::FolderAway(_) => {
+            (Icon::Save, tone(ChipTone::Warn, pal))
+        }
         SaveStatus::InBackups { settings: true, .. } => (Icon::Save, tone(ChipTone::Warn, pal)),
         SaveStatus::InBackups { .. } => (Icon::SavedCheck, pal.accent),
         _ => (Icon::Save, pal.dim),
@@ -153,6 +163,9 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         ui.spacing_mut().item_spacing.y = 8.0;
         match &s.status {
             SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Registry => {}
+            SaveStatus::FolderAway(_) => {
+                acts.extend(folder_away_buttons(ui));
+            }
             SaveStatus::Off => {
                 if ui.button("Settings…").on_hover_text("Settings → Save backups").clicked() {
                     acts.push(Action::Settings(Tab::SaveBackups));

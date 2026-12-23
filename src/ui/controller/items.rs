@@ -67,7 +67,9 @@ impl ControllerUi {
         }
         if st.config.save_backups.enabled {
             let n = st.saves.totals.as_ref().map_or(0, |t| t.games);
-            let value = if n == 0 {
+            let value = if st.backup_folder_away(None).is_some() {
+                "Folder isn't there".into()
+            } else if n == 0 {
                 String::new()
             } else if n == 1 {
                 "1 game".into()

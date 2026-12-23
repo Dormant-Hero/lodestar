@@ -2387,6 +2387,31 @@ fn backups_listed(st: &mut AppState) {
     });
 }
 
+/// The backup folder isn't there: said with its path in the game's Saves menu, on the Save backups page and in
+/// Settings, each with the ways on.
+#[test]
+fn a_backup_folder_that_is_away_is_said() {
+    let (dir, mut st, ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    let folder = dir.path().join("drive/backups");
+    st.config.save_backups.folder = Some(folder.clone());
+    let away = crate::saves::worker::Totals { away: Some(folder), ..Default::default() };
+    st.saves.totals = Some(away);
+    let mut settings = vec![];
+    ControllerUi::saves_settings_items(&st, &mut settings);
+    let game = ControllerUi::save_backup_items(&st, 1);
+    for (page, items) in [("game", game), ("page", ui.backups_page_items(&st)), ("settings", settings)] {
+        let line = |v: &str| v.starts_with("The backup folder isn't there: ") && v.contains("drive/backups");
+        assert_eq!(items.iter().filter(|i| i.value.as_deref().is_some_and(line)).count(), 1, "{page}");
+        for act in [Act::ChooseBackupFolder, Act::StartBackupsAgain] {
+            assert!(items.iter().any(|i| i.act.as_ref() == Some(&act)), "{page}: {act:?}");
+        }
+        assert!(!items.iter().any(|i| i.value.as_deref().is_some_and(|v| v.contains("None yet"))), "{page}");
+    }
+    let line = ui.library_items(&st).into_iter().find(|i| i.label == "Save backups").expect("the Library line");
+    assert_eq!(line.value.as_deref(), Some("Folder isn't there"));
+}
+
 /// Menu → Library → Save backups: the games with backups, newest first; a game's Restore saves
 /// (its newest backup) asks first, naming the game; each backup shows what it holds.
 #[test]
