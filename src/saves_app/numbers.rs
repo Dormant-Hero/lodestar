@@ -505,6 +505,25 @@ mod tests {
         }
     }
 
+    /// How long the game's backups are kept is for those it was given too.
+    #[test]
+    fn a_games_own_limit_is_for_the_backups_it_was_given() {
+        use crate::saves::rules::Keep;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, other, ..) = one_folder_for_two(dir.path());
+        st.answer_number(other, "12", true);
+        st.config.save_backups.set_keep_rule(Keep::Last(1));
+        st.set_game_keep(other, Some(Keep::Last(0)));
+        settle(&mut st);
+        let folder = st.config.save_backups.folder.clone().unwrap();
+        let tidy = crate::saves::store::enforce(&folder, &st.saves_limits(), &[], 1_800_000_000);
+        assert!(tidy.removed.is_empty(), "{:?}", tidy.removed);
+        st.answer_number(other, "12", false);
+        settle(&mut st);
+        let tidy = crate::saves::store::enforce(&folder, &st.saves_limits(), &[], 1_800_000_000);
+        assert_eq!(tidy.removed.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Made-up Quest"]);
+    }
+
     /// Folders added in 0.18.23, which kept no name with them: the game that has the number now gets
     /// none of the other's, whatever the answer was before.
     #[test]

@@ -565,6 +565,11 @@ impl AppState {
             for g in &self.library.games {
                 let key = c.key(g);
                 let own = limits.games.get(&key).copied();
+                if let Some(keep) = own {
+                    for k in c.linked(&key).into_iter().skip(1) {
+                        limits.linked.entry(k).or_default().push(keep);
+                    }
+                }
                 for n in game_names(c, g) {
                     match own {
                         Some(keep) => limits.named.entry(n).or_default().push(keep),

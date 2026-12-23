@@ -490,6 +490,9 @@ pub struct Limits {
     /// Choices that may be meant for a game of the library without one of its own (by its key):
     /// made for a game of its name the library no longer has.
     pub maybe: std::collections::HashMap<String, Vec<Keep>>,
+    /// The choices of the library's games for their backups under another id (the player said those
+    /// are theirs): by that id's key.
+    pub linked: std::collections::HashMap<String, Vec<Keep>>,
     /// Choices that may be meant for backups of a game the library no longer has, by its names
     /// (`saves_app::name_key`).
     pub named: std::collections::HashMap<String, Vec<Keep>>,
@@ -525,6 +528,7 @@ impl Limits {
         let Some(key) = list.first().map(|b| b.game.key()) else { return vec![self.keep] };
         let own = self.games.get(&key).copied();
         let mut v = vec![own.unwrap_or(self.keep)];
+        v.extend(self.linked.get(&key).into_iter().flatten());
         if !self.owned.contains(&key) {
             let names: std::collections::HashSet<String> =
                 list.iter().flat_map(|b| [name_key(&b.game.name), name_key(&b.list)]).collect();
