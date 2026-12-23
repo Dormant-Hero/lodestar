@@ -1171,6 +1171,22 @@ pub(crate) fn tone(t: ChipTone, pal: &Pal) -> Color32 {
     }
 }
 
+/// The "Experimental" tag of Save backups, right of the heading drawn at `heading`: it takes no room
+/// of its own, so nothing on a page moves for it. Returns where it is.
+pub(crate) fn experimental_tag(ui: &mut Ui, heading: egui::Rect, pal: &Pal) -> egui::Rect {
+    let c = tone(ChipTone::Warn, pal);
+    let gal = ui.painter().layout_no_wrap(crate::saves::EXPERIMENTAL.to_string(), egui::FontId::proportional(11.5), c);
+    let size = vec2(gal.size().x + 16.0, 20.0);
+    let rect = egui::Rect::from_min_size(pos2(heading.right() + 10.0, heading.center().y - size.y / 2.0), size);
+    let r = ui.interact(rect, ui.scope_id().with("ls_experimental"), Sense::hover());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, crate::saves::EXPERIMENTAL));
+    let p = ui.painter();
+    p.rect_filled(rect, 10.0, with_alpha(c, 26));
+    p.galley(rect.center() - gal.size() / 2.0, gal, c);
+    r.on_hover_text(crate::saves::EXPERIMENTAL_NOTE);
+    rect
+}
+
 /// A small rounded status chip (icon + text) that can be clicked.
 fn chip_button(ui: &mut Ui, text: &str, t: ChipTone, open: bool, pal: &Pal) -> egui::Response {
     let c = tone(t, pal);

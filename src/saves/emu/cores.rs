@@ -35,6 +35,7 @@ const CORES: &[Core] = &[
     core!("mesen", "Mesen", [".srm", ".ips"]),
     core!("mesen-s", "Mesen-S", [".srm", ".bs"]),
     core!("nestopia", "Nestopia", [".srm", ".sav", ".ups", ".ips"]),
+    // For a Famicom Disk System game its `.srm` is the whole disk, the player's changes in it.
     core!("fceumm", "FCEUmm", [".srm"]),
     // Mega CD games share `scd_U.brm` and the like, unless its settings say otherwise.
     Core {
@@ -51,6 +52,7 @@ const CORES: &[Core] = &[
     },
     core!("picodrive", "PicoDrive", [".srm"]),
     core!("mupen64plus_next", "Mupen64Plus-Next", [".srm"]),
+    // With a 64DD disk, its `.srm` holds that whole disk too.
     core!("parallel_n64", "ParaLLEl N64", [".srm"]),
     core!("melonds", "melonDS", [".sav"]),
     core!("melondsds", "melonDS DS", [".srm", ".public.sav", ".private.sav", ".banner.sav"]),
@@ -96,15 +98,31 @@ pub fn of(core: &str) -> Option<&'static Core> {
     CORES.iter().find(|c| c.id == id)
 }
 
+/// Whether the core RetroArch names the save folder `folder` after plays `console`'s games. None: it
+/// isn't a core's.
+pub fn plays(folder: &str, console: &str) -> Option<bool> {
+    let known = CORES.iter().find(|c| c.library.eq_ignore_ascii_case(folder));
+    let profiles = crate::emulation::defs::by_id("retroarch")?.profiles.iter();
+    // (A core here that Lodestar doesn't offer is another build of one it does: `desmume2015`.)
+    let of = profiles.filter(|p| match known {
+        Some(c) => p.core.and_then(|n| n.strip_suffix("_libretro")).is_some_and(|n| c.id.starts_with(n)),
+        None => p.name.eq_ignore_ascii_case(folder),
+    });
+    Some(of.max_by_key(|p| p.core.map_or(0, str::len))?.platforms.contains(&console))
+}
+
 /// Endings of save files that emulators and flash cartridges also use, for a folder the player adds.
 const OTHERS: &[&str] = &[
     ".sa1", ".sa2", ".save", ".nv", ".nvram", ".hi", ".eep", ".fla", ".sra", ".mpk", ".mcr", ".mcd", ".mc", "_1.mcd",
     "_2.mcd",
 ];
 
-/// Every ending of a save file, after the game's name. Not `.ips` and `.ups`: beside a ROM, those
-/// are patches for it.
+/// Beside a ROM, a file with its name and one of these is a patch RetroArch applies to it.
+pub const PATCHES: &[&str] = &[".ips", ".ups"];
+
+/// Every ending of a save file, after the game's name. Not [`PATCHES`]: in a folder the player
+/// adds, they may be just that.
 pub fn endings() -> impl Iterator<Item = &'static str> {
     let of_cores = CORES.iter().flat_map(|c| c.files.iter().map(|(_, end)| *end));
-    of_cores.filter(|e| !matches!(*e, ".ips" | ".ups")).chain(OTHERS.iter().copied())
+    of_cores.filter(|e| !PATCHES.contains(e)).chain(OTHERS.iter().copied())
 }

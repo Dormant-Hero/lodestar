@@ -5,8 +5,9 @@
 use super::walk::{self, Found, Kind, Pattern};
 use crate::emulation::detect::{Emulator, InstallKind, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
-use crate::emulation::roms;
+use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -93,6 +94,13 @@ pub struct Saves {
     names: Vec<String>,
     /// The player's own folders and files for it, links followed.
     own: Vec<PathBuf>,
+    /// Its console.
+    console: String,
+    /// Folders (lower case) named like the game, its ROM's folder or its core: what is in them may
+    /// be its own, whatever else they are named like.
+    home: HashSet<String>,
+    /// Folders (lower case) where the library has another game of its name.
+    others: HashSet<String>,
     /// The programs of its emulator, every install of it: a Flatpak by its folder in `~/.var/app`.
     pub programs: Vec<PathBuf>,
 }
@@ -103,6 +111,25 @@ const MOVES_SAVES: &[&str] = &["-c", "--config", "--appendconfig", "-s", "--save
 fn moves_saves(word: &str) -> bool {
     let short = |f: &str| word.starts_with(f) && !word.starts_with("--");
     MOVES_SAVES.contains(&word.split('=').next().unwrap_or(word)) || short("-c") || short("-s")
+}
+
+const FAMICOM_DISK: &str = "nintendo_famicom_disk";
+
+/// Whether people keep games of the consoles `a` and `b` in one folder: a console's disks with its
+/// cartridges, a handheld's colour games with its others.
+fn same_shelf(a: &str, b: &str) -> bool {
+    const SHELVES: &[[&str; 2]] = &[["nintendo_gameboy", "nintendo_gameboycolor"], ["nintendo_nes", FAMICOM_DISK]];
+    a == b || SHELVES.iter().any(|s| s.contains(&a) && s.contains(&b))
+}
+
+/// The core `words` start RetroArch with. None: none, or more than one.
+fn only_core(words: &[String]) -> Option<&str> {
+    let given = words.iter().enumerate().filter_map(|(i, w)| match w.as_str() {
+        "-L" | "--libretro" => Some(words.get(i + 1).map_or("", String::as_str)),
+        w => w.strip_prefix("--libretro=").or_else(|| w.strip_prefix("-L")),
+    });
+    let mut given = given.collect::<Vec<_>>();
+    given.pop().filter(|_| given.is_empty())
 }
 
 /// The game's own launch options may send its saves elsewhere: a command of its own, another home
@@ -143,8 +170,26 @@ impl EmuGame {
     /// own way first, then its other ROMs and the player's actions. `own`: the player's folders and
     /// files for it.
     pub fn saves(&self, own: &[PathBuf]) -> Saves {
+        let mut out = self.ways(own);
+        // Only needed to tell files apart in the player's own folders.
+        if !out.own.is_empty() {
+            let folders = self.game.emu.iter().flat_map(|e| std::iter::once(&e.rom).chain(&e.files));
+            let folders = folders.filter_map(|p| p.parent()?.file_name()).map(|n| n.to_string_lossy());
+            let cores = out.files.iter().map(|f| f.core);
+            out.home = folders
+                .chain(cores.map(Into::into))
+                .chain(out.names.iter().map(Into::into))
+                .map(|n| n.to_lowercase())
+                .collect();
+            let mine = guard::Roms::of([&*self.game]);
+            out.others = self.roms.as_ref().map(|r| r.namesakes(&out.names, &mine)).unwrap_or_default();
+        }
+        out
+    }
+
+    fn ways(&self, own: &[PathBuf]) -> Saves {
         let own = own.iter().filter(|p| p.is_absolute() && p.parent().is_some()).map(|p| real(p.as_path())).collect();
-        let mut out = Saves { own, ..Default::default() };
+        let mut out = Saves { own, console: self.console().to_string(), ..Default::default() };
         // Without an emulator to say more, the player's own folders still have files named like the ROM.
         let named = |e: &EmuRef| {
             let n = if e.rom.is_dir() { e.rom.file_name() } else { e.rom.file_stem() };
@@ -208,10 +253,9 @@ impl EmuGame {
             &e.platform,
             &BuildOpts { fullscreen: None, game: Some(&*self.game), action },
         );
-        // (One `-L` is the profile's own.)
-        let cores =
-            |words: &[String]| words.iter().filter(|w| w.starts_with("-L") || w.starts_with("--libretro")).count();
-        if typed.is_none_or(|words| words.iter().any(|w| moves_saves(w)) || cores(&words) > 1)
+        let own =
+            |words: &[String]| only_core(words).is_some_and(|c| c == "{core}" || Some(c) == profile.core.as_deref());
+        if typed.is_none_or(|words| words.iter().any(|w| moves_saves(w)) || !own(&words))
             || launch_moves_saves(&self.game)
         {
             return Err(Unplaced::Arguments);
@@ -230,7 +274,14 @@ impl EmuGame {
                 return Err(Unplaced::Away);
             }
             let Some(dir) = filing.dir(core.library, f) else { continue };
-            for (sub, end) in core.files.iter().filter(|(_, end)| !shared || *end != ".srm") {
+            // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
+            let disk = e.platform == FAMICOM_DISK
+                || f.extension().is_some_and(|x| x.eq_ignore_ascii_case("fds") || x.eq_ignore_ascii_case("qd"));
+            let patch_place = !disk && f.parent().is_some_and(|d| real(d) == dir);
+            for (sub, end) in core.files {
+                if (shared && *end == ".srm") || (patch_place && cores::PATCHES.contains(end)) {
+                    continue;
+                }
                 let file = Path::new(sub).join(format!("{name}{end}"));
                 known |= walk::kind_of(&dir.join(&file)) == Kind::File;
                 out.files.push(SaveFile { dir: dir.clone(), file, core: core.library });
@@ -267,7 +318,7 @@ impl EmuGame {
             let whole = walk::kind_of(p) == Kind::Dir;
             out.too_many |= there.too_many;
             for (root, files) in &there.roots {
-                for f in files.iter().filter(|f| !whole || saves.named(f)) {
+                for f in files.iter().filter(|f| !whole || saves.owns(p, &root.join(f))) {
                     one(root, f, out);
                 }
             }
@@ -293,7 +344,7 @@ impl Saves {
     /// `file` (there or not) is one of the game's save files.
     pub fn holds(&self, file: &Path) -> bool {
         self.files.iter().any(|f| f.dir.join(&f.file) == file)
-            || self.own.iter().any(|o| o == file || (file.starts_with(o) && self.named(file)))
+            || self.own.iter().any(|o| o == file || self.owns(o, file))
     }
 
     /// The cores its files are of.
@@ -342,6 +393,21 @@ impl Saves {
     /// The folders its saves may be in.
     pub fn dirs(&self) -> impl Iterator<Item = &PathBuf> {
         self.files.iter().map(|f| &f.dir).chain(&self.own)
+    }
+
+    /// `file` is the game's in `folder`, one the player added for it: named like it, and in no folder
+    /// there that says it is another console's or another game's (`saves/FCEUmm`, `saves/nes`). The
+    /// folder they chose itself isn't asked.
+    fn owns(&self, folder: &Path, file: &Path) -> bool {
+        let Some(dirs) = file.strip_prefix(folder).ok().and_then(Path::parent) else { return false };
+        let anothers = |d: &std::ffi::OsStr| {
+            let d = d.to_string_lossy().to_lowercase();
+            !self.home.contains(&d)
+                && (self.others.contains(&d)
+                    || cores::plays(&d, &self.console) == Some(false)
+                    || platforms::by_folder_name(&d).is_some_and(|p| !same_shelf(p.id, &self.console)))
+        };
+        self.named(file) && !dirs.iter().any(anothers)
     }
 
     /// `file` has the game's name and the ending of a save: nothing else tells `Quest v1`'s files

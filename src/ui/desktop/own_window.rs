@@ -466,10 +466,10 @@ impl DesktopUi {
             .corner_radius(10)
             .inner_margin(egui::Margin::same(16));
         let mut show = false;
-        let resp = egui::Modal::new(Id::unique("ls_own_window_veil").with(ctx.viewport_id()))
-            .frame(frame)
-            .backdrop_color(egui::Color32::from_black_alpha(70))
-            .show(ctx, |ui| {
+        let id = Id::unique("ls_own_window_veil").with(ctx.viewport_id());
+        super::dialogs::opened_last(ctx, id);
+        let resp =
+            egui::Modal::new(id).frame(frame).backdrop_color(egui::Color32::from_black_alpha(70)).show(ctx, |ui| {
                 ui.set_width(320.0);
                 ui.label(
                     egui::RichText::new(format!("{} is open in its own window", top.name()))

@@ -85,7 +85,7 @@ impl Schedule {
         let wait = match r {
             Outcome::Failed(_) | Outcome::Changing(_) => Some(FAILED),
             Outcome::NoSaves { .. } => Some(NO_SAVES),
-            Outcome::Made(_) | Outcome::Same | Outcome::Cloud(..) => None,
+            Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same | Outcome::Cloud(..) => None,
         };
         match wait {
             Some(s) => self.again.insert(key, now + s),
@@ -217,7 +217,7 @@ impl AppState {
                 self.schedule().done(key, r, now);
             }
             match r {
-                Outcome::Made(_) => self.look_again(*id),
+                Outcome::Made(_) | Outcome::Settings(_) => self.look_again(*id),
                 Outcome::Failed(why) if !self.saves.timer.told => {
                     self.saves.timer.told = true;
                     self.notify_error_unlogged(format!("Save backup failed: {name}: {why}"));

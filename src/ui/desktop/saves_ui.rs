@@ -5,14 +5,18 @@
 //! one is never hidden).
 
 use super::add::{Pick, PickKind};
-use super::dialogs::{Buttons, body_height, footer, hint_text, modal, title};
+use super::dialogs::{Buttons, body_height, footer, hint_text, modal, modal_esc_only, title};
 use super::emulation_ui::{ChipTone, card, empty_row, group_title, row, row_separator, row_short, tone};
 use super::{DesktopUi, Pal};
 use crate::app::AppState;
 use crate::model::GameId;
+use crate::saves::find::InRegistry;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
-use crate::saves::{RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
+use crate::saves::{
+    NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path,
+    size_label,
+};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -112,20 +116,21 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         Some((id, v)) if *id == d.id => v.clone(),
         _ => None,
     };
-    if d.ask_latest
-        && let Some(b) = view.as_ref().and_then(|v| crate::saves_app::latest_of(&v.backups))
-    {
-        d.ask_latest = false;
-        d.confirm = Some(b.clone());
-    }
-    if let Some(p) = d.ask_backup.clone()
-        && let Some(b) = view.as_ref().and_then(|v| v.backups.iter().find(|b| b.path == p))
-    {
-        d.ask_backup = None;
-        d.confirm = Some(b.clone());
+    // Asked once, when the backups are listed: with none to ask about, not later either (after a
+    // backup made meanwhile). An answer to an earlier look may not have them yet.
+    if let Some(v) = &view {
+        let latest = crate::saves_app::latest_of(&v.backups).filter(|_| d.ask_latest);
+        let one = v.backups.iter().find(|b| d.ask_backup.as_ref() == Some(&b.path));
+        let found = one.or(latest).cloned();
+        if found.is_some() || st.saves.looks == 0 {
+            (d.ask_latest, d.ask_backup) = (false, None);
+        }
+        if found.is_some() {
+            d.confirm = found;
+        }
     }
     // Nothing of it here now: nothing to keep first (the question says so).
-    let none_here = view.as_ref().is_some_and(|v| v.folders.is_empty() || v.shipped);
+    let none_here = view.as_ref().is_some_and(|v| v.folders.is_empty() && !v.left_out);
     let blocked = st.restore_waits(d.id);
     let mut asked = Asked::default();
     let (_, close) = modal(ctx, "ls_save_backups", pal, 600.0, |ui| {
@@ -158,8 +163,13 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         asked.close = f.primary;
     });
     if let Some(b) = d.confirm.clone() {
-        let fuller = st.fuller_backup_note(d.id, &b.path);
-        match confirm_restore(ctx, &b, &d.name, (none_here, fuller.as_deref()), blocked, pal, fam) {
+        st.count_newer(d.id, &b.path);
+        let notes = [st.newer_note(d.id, &b.path), st.fuller_backup_note(d.id, &b.path)];
+        let answer = confirm_restore(ctx, &b, &d.name, (none_here, &notes), blocked, pal, fam);
+        if answer.is_some() {
+            st.saves.newer = None;
+        }
+        match answer {
             Some(true) => {
                 d.confirm = None;
                 asked.restore = Some(b);
@@ -220,18 +230,28 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     ui.add_space(4.0);
     let home = &st.paths.home;
     let prefix = v.prefix.as_deref();
+    let new = !v.known && st.library.get(d.id).is_some_and(crate::saves_app::never_played);
     card(ui, pal, |ui| {
+        if v.folders.is_empty() && v.registry == Some(InRegistry::All) && d.own.is_empty() && d.off.is_empty() {
+            let more = [("Lodestar can't back that up yet.".to_string(), pal.dim)];
+            row(ui, pal, "This game keeps its progress in the Windows registry, not in files.", &more, |_| {});
+            return;
+        }
         if v.folders.is_empty() {
+            let mut more = vec![];
             let text = if !d.own.is_empty() {
                 "No saves in your folders for it yet."
             } else if !d.off.is_empty() {
                 "You left out every folder Lodestar found (Advanced)."
             } else if v.known || v.unplaced.is_some() {
                 "No saves of this game were found on this computer."
+            } else if new {
+                more.push((NOT_PLAYED_ADD.to_string(), pal.dim));
+                NOT_PLAYED
             } else {
                 UNKNOWN_GAME
             };
-            row(ui, pal, text, &[], |ui| {
+            row(ui, pal, text, &more, |ui| {
                 // Right by the message (the same button is under Advanced).
                 if ui
                     .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
@@ -242,6 +262,18 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 }
             });
             return;
+        }
+        if v.only_settings {
+            let registry = v.registry == Some(InRegistry::All);
+            let sub = (crate::saves::only_settings_more(registry).to_string(), pal.dim);
+            row(ui, pal, crate::saves::ONLY_SETTINGS, &[sub], |ui| {
+                asked.add_folder = !registry
+                    && ui
+                        .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
+                        .on_hover_text("A folder with this game's saves that Lodestar should back up")
+                        .clicked();
+            });
+            row_separator(ui, pal);
         }
         for (i, f) in v.folders.iter().enumerate() {
             if i > 0 {
@@ -259,7 +291,13 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
         }
     });
-    if v.folders.is_empty() && !v.known && v.prefix_shared && d.own.is_empty() && d.off.is_empty() {
+    if !v.folders.is_empty() && v.registry.is_some() && !(v.only_settings && v.registry == Some(InRegistry::All)) {
+        ui.add_space(4.0);
+        hint_text(ui, REGISTRY_TOO, pal);
+    }
+    let registry = v.registry == Some(InRegistry::All);
+    if v.folders.is_empty() && !v.known && !new && !registry && v.prefix_shared && d.own.is_empty() && d.off.is_empty()
+    {
         // Said under the row: a row's text is cut to one line.
         ui.add_space(4.0);
         hint_text(ui, SHARED_PREFIX_NOTE, pal);
@@ -437,7 +475,13 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
     let any_restoring = st.saves.restoring.is_some();
     card(ui, pal, |ui| {
         if v.backups.is_empty() {
-            empty_row(ui, "No backups yet. Back up saves now makes the first one.", false, pal);
+            // A game with nothing but registry keys: no backup can be made of it.
+            let none = if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
+                "No backups."
+            } else {
+                "No backups yet. Back up saves now makes the first one."
+            };
+            empty_row(ui, none, false, pal);
             return;
         }
         for (i, b) in v.backups.iter().enumerate() {
@@ -487,13 +531,14 @@ fn confirm_restore(
     ctx: &egui::Context,
     b: &Backup,
     name: &str,
-    (none_here, fuller): (bool, Option<&str>),
+    (none_here, notes): (bool, &[Option<String>]),
     blocked: bool,
     pal: &Pal,
     fam: &egui::FontFamily,
 ) -> Option<bool> {
     let mut answer = None;
-    let (_, close) = modal(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
+    // (Not answered by the second click of a double-click on Restore….)
+    let (_, close) = modal_esc_only(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
         title(ui, "Restore saves?", Some(name), pal, fam);
         let note = if none_here {
             "There are no saves of it on this computer now, so there is nothing to keep first."
@@ -502,7 +547,7 @@ fn confirm_restore(
         };
         let text = format!("Restore the backup from {}? {note}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
-        if let Some(note) = fuller {
+        for note in notes.iter().flatten() {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
         }

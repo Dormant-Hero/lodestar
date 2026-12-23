@@ -762,7 +762,7 @@ fn moved_roots(index: &Index, then: &[String]) -> Vec<(PathBuf, PathBuf)> {
 /// real path is another folder of the same backup with exactly the same files, is left out: those
 /// files are restored once, through the real folder. Any other folder with a link on its way is
 /// still refused ([`check_root`]).
-fn without_link_twins(mut index: archive::Index) -> archive::Index {
+pub(super) fn without_link_twins(mut index: archive::Index) -> archive::Index {
     let files_of = |i: usize| -> std::collections::BTreeSet<(&str, &str)> {
         index.files.iter().filter(|f| f.root == i).map(|f| (f.rel.as_str(), f.sha256.as_str())).collect()
     };
@@ -893,7 +893,7 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 /// `p` as a Windows game sees it: inside a Wine prefix (after `drive_c`), each existing part is
 /// found whatever its case, so a restore never adds `Save1.sav` beside the game's `save1.sav`.
 /// Two parts that differ only in case: Ambiguous.
-fn resolve_ci(p: &Path) -> Result<PathBuf, Error> {
+pub(super) fn resolve_ci(p: &Path) -> Result<PathBuf, Error> {
     let mut out = PathBuf::new();
     let mut in_prefix = false;
     let mut exists = true;

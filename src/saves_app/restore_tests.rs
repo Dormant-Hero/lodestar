@@ -46,7 +46,7 @@ pub(super) fn world(paths: &[&str]) -> World {
                 .collect(),
             ..Default::default()
         }],
-        aliases: vec![],
+        ..Default::default()
     };
     put(&st.paths.cache_dir.join("save-backups/manifest.json"), &serde_json::to_vec(&data).unwrap());
     let home = st.paths.home.clone();
@@ -135,7 +135,7 @@ fn a_restore_follows_the_game_to_its_new_prefix() {
          ~/Games/valley/drive_c/users/player/AppData/Roaming/MadeUpValley, where the game keeps them today."
     );
     // Again: they are there. And an undo of a restore goes to the new prefix as well.
-    assert!(w.restore(id, b.clone()).unwrap().contains("already the ones in this backup"));
+    assert!(w.restore(id, b.clone()).unwrap().contains("already has every save in this backup"));
     put(&new.join(ROAMING).join("MadeUpValley").join(FARM), b"played on");
     w.restore(id, b).unwrap();
     w.st.count_saves();
@@ -166,7 +166,7 @@ fn a_nearly_empty_newest_backup_names_the_earlier_one() {
     let newest = w.st.latest_backup(id).unwrap();
     assert_ne!(newest.path, real.path);
     let said = w.restore(id, newest.path.clone()).unwrap();
-    assert!(said.contains("already the ones in this backup. An earlier backup, from "), "{said}");
+    assert!(said.contains("already has every save in this backup. An earlier backup, from "), "{said}");
     assert!(said.contains("holds more: 1 file, 5 KB (this one: 1 file, 5 bytes). It is from when"), "{said}");
     assert_eq!(w.st.fuller_backups_note(&[id]).unwrap().split(':').next(), Some("Made-up Valley"));
     // The earlier one brings the saves back.
@@ -187,6 +187,7 @@ fn an_earlier_backup_of_about_the_same_size_is_not_named() {
         saves_bytes: bytes,
         newer: false,
         list: String::new(),
+        settings: false,
         console: String::new(),
         roots: vec![(root.into(), bytes)],
     };
@@ -596,4 +597,344 @@ fn a_prefix_in_the_launch_options_counts() {
     w.restore(id, b).unwrap();
     assert_eq!(fs::read(new.join(ROAMING).join(slot)).unwrap(), b"first");
     assert_eq!(fs::read(old.join(ROAMING).join(slot)).unwrap(), b"second");
+}
+
+impl World {
+    /// The game's page is open: what it says of its saves.
+    fn page(&mut self, id: GameId) -> SaveStatus {
+        self.st.look_for_page(id);
+        settle(&mut self.st);
+        self.st.save_status(id).unwrap()
+    }
+}
+
+/// Two backups of the farm, spring then summer, the saves lost since, and its page open.
+fn two_seasons() -> (World, GameId, PathBuf, [PathBuf; 2]) {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let farm = p.join(ROAMING).join("MadeUpValley").join(FARM);
+    let id = w.game(&p, None);
+    let made = [&b"spring"[..], b"summer, later"].map(|b| {
+        put(&farm, b);
+        w.back_up(id, Kind::AfterPlay);
+        w.st.latest_backup(id).unwrap().path
+    });
+    assert_ne!(made[0], made[1]);
+    put(&farm, b"lost it all");
+    assert!(matches!(w.page(id), SaveStatus::Changed { .. }));
+    (w, id, farm, made)
+}
+
+/// The game's page follows a restore of its newest backup, also one of several games.
+#[test]
+fn the_page_says_backed_up_after_restoring_the_newest() {
+    let (mut w, id, farm, [_, summer]) = two_seasons();
+    w.restore(id, summer).unwrap();
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    put(&farm, b"autumn");
+    w.st.restore_latest(&[id]);
+    settle(&mut w.st);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+}
+
+/// … and of an earlier one, or of the saves from before a restore: they are in a backup as well.
+#[test]
+fn the_page_says_backed_up_after_restoring_an_earlier_one() {
+    let (mut w, id, farm, [spring, _]) = two_seasons();
+    w.restore(id, spring.clone()).unwrap();
+    // The time said is that of the backup that has these saves.
+    let made = w.st.backups_of(id).into_iter().find(|b| b.path == spring).unwrap().created;
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::BackedUp { when, .. }) if when == made));
+    w.st.count_saves();
+    settle(&mut w.st);
+    let undo = w.st.backups_of(id).into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap();
+    w.restore(id, undo.path).unwrap();
+    assert_eq!(fs::read(&farm).unwrap(), b"lost it all");
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    // Of the same size as spring's, but not what any backup has.
+    put(&farm, b"winter");
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::Changed { .. })));
+}
+
+/// The size limits leave the backup just restored, though it is the oldest.
+#[test]
+fn the_limits_leave_the_backup_just_restored() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let farm = p.join(ROAMING).join("MadeUpValley").join(FARM);
+    let id = w.game(&p, None);
+    w.st.config.save_backups.game_limit_mb = Some(1);
+    let mut x = 7u64;
+    let mut noise = || -> Vec<u8> {
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        };
+        (0..300_000).map(|_| next()).collect()
+    };
+    for _ in 0..3 {
+        put(&farm, &noise());
+        w.back_up(id, Kind::AfterPlay);
+    }
+    put(&farm, &noise());
+    let oldest = w.st.backups_of(id).last().unwrap().path.clone();
+    assert_eq!(w.st.backups_of(id).len(), 3);
+    w.restore(id, oldest.clone()).unwrap();
+    assert!(oldest.exists(), "the one just restored");
+    // Nor do later backups, of any game and also after Lodestar was closed: the save may be spoiled
+    // once more.
+    w.st.saves = SavesState::default();
+    for _ in 0..2 {
+        put(&farm, &noise());
+        w.back_up(id, Kind::AfterPlay);
+        assert!(oldest.exists());
+    }
+    // Until another one is restored.
+    let newest = w.st.latest_backup(id).unwrap().path;
+    put(&farm, &noise());
+    w.restore(id, newest).unwrap();
+    assert!(!oldest.exists(), "only the last one");
+}
+
+/// A restore asked for while a backup is being made waits for it: the limits applied after that
+/// backup leave the one it is to restore.
+#[test]
+fn a_backup_that_waits_to_be_restored_is_not_removed_first() {
+    let (mut w, id, farm, [spring, _]) = two_seasons();
+    w.st.config.save_backups.set_keep_rule(crate::saves::rules::Keep::Last(2));
+    put(&farm, b"spoiled");
+    w.st.back_up_as(&[id], Kind::Manual, true);
+    w.st.restore_saves(id, spring.clone());
+    settle(&mut w.st);
+    assert!(matches!(&w.st.saves.restored, Some((_, Ok(_)))), "{:?}", w.st.saves.restored);
+    assert_eq!(fs::read(&farm).unwrap(), b"spring");
+    assert!(spring.exists());
+    // Also while the question about it is open, and no longer once it is answered.
+    let wanted = |w: &World| w.st.saves_limits().wanted.contains(&spring);
+    assert!(!wanted(&w));
+    w.st.count_newer(id, &spring);
+    assert!(wanted(&w));
+    settle(&mut w.st);
+}
+
+/// The page of a game added again shows its backups though it was open before they were listed.
+#[test]
+fn a_page_open_before_the_backups_are_listed_finds_an_added_again_games() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    put(&old.join(ROAMING).join("MadeUpValley").join(FARM), b"the farm");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    // Added again: another id, in a new prefix.
+    let mut g = ScannedGame::new(Source::Desktop, "valley-2.desktop", "Made-up Valley");
+    g.launch = Some(LaunchSpec::Command {
+        program: "wine".into(),
+        args: vec!["valley.exe".into()],
+        cwd: None,
+        env: vec![("WINEPREFIX".into(), new.to_string_lossy().into_owned())],
+    });
+    let mut db = crate::db::Db::open(&w.st.paths.db_file()).unwrap();
+    db.merge_scan(&[g], &[Source::Desktop]).unwrap();
+    w.st.reload_library();
+    let id = w.st.library.games.iter().find(|g| g.source_id == "valley-2.desktop").unwrap().id;
+    w.st.saves.totals = None;
+    w.page(id);
+    w.st.count_saves();
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::InBackups { .. })), "{:?}", w.st.save_status(id));
+    assert_eq!(w.st.page_saves(id).unwrap().backups.len(), 1);
+}
+
+/// Save backups switched off and on: the page looks again.
+#[test]
+fn the_page_looks_again_after_save_backups_were_off() {
+    let (mut w, id, farm, [_, summer]) = two_seasons();
+    w.restore(id, summer).unwrap();
+    assert!(w.page(id).backed_up());
+    for on in [false, true] {
+        w.st.config.save_backups.enabled = on;
+        w.st.saves_switched();
+        put(&farm, b"played while they were off");
+    }
+    settle(&mut w.st);
+    assert!(matches!(w.page(id), SaveStatus::Changed { .. }));
+}
+
+/// A made-up game with saves in two folders, both in a backup.
+fn two_folders() -> (World, GameId, [PathBuf; 2]) {
+    let mut w = world(&["<winAppData>/MadeUpValley", "<winDocuments>/Valley"]);
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let (a, b) = (p.join(ROAMING).join("MadeUpValley"), p.join("drive_c/users/player/Documents/Valley"));
+    put(&a.join(FARM), b"the farm");
+    put(&b.join("photo.sav"), b"a photo");
+    let id = w.game(&p, None);
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.page(id).backed_up());
+    (w, id, [a, b])
+}
+
+/// One of its save folders left out: what a backup has from it isn't a change.
+#[test]
+fn a_folder_left_out_after_a_backup_is_no_change() {
+    let (mut w, id, [_, b]) = two_folders();
+    w.st.leave_out_save_folder(id, b);
+    settle(&mut w.st);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+}
+
+/// Every save folder left out: said as that, not as having no saves here.
+#[test]
+fn a_game_whose_folders_are_left_out_still_has_saves() {
+    let (mut w, id, folders) = two_folders();
+    for f in &folders {
+        w.st.leave_out_save_folder(id, f.clone());
+        settle(&mut w.st);
+    }
+    let said = w.st.save_status(id).unwrap().line(0);
+    assert!(said.contains("you left out every folder") && said.starts_with("No longer"), "{said}");
+    // They really are gone: they are in the backups.
+    for f in &folders {
+        fs::remove_dir_all(f).unwrap();
+    }
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::InBackups { .. })));
+}
+
+/// One folder left out, and the saves in the other lost: they are in the backups, whatever is left
+/// in the folder that was left out.
+#[test]
+fn lost_saves_are_said_to_be_in_the_backups_beside_a_left_out_folder() {
+    let (mut w, id, [a, b]) = two_folders();
+    w.st.leave_out_save_folder(id, b);
+    settle(&mut w.st);
+    fs::remove_dir_all(&a).unwrap();
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::InBackups { .. })), "{:?}", w.st.save_status(id));
+}
+
+/// Its prefix was made again and only its settings are there: the saves are in the backups.
+#[test]
+fn a_game_with_only_settings_left_has_its_saves_in_the_backups() {
+    let mut w = world(&["<winDocuments>/Maker/Valley/SaveData", "<winDocuments>/Maker/Valley/Config"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].files[1].tags = vec!["config".into()];
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    let p = w.home.join("Games/shared");
+    prefix(&p, "player");
+    let valley = p.join("drive_c/users/player/Documents/Maker/Valley");
+    put(&valley.join("Config/UserEngine.ini"), b"[engine]");
+    put(&valley.join("SaveData/1.qsd"), b"the save");
+    let id = w.game(&p, None);
+    w.back_up(id, Kind::AfterPlay);
+    fs::remove_dir_all(valley.join("SaveData")).unwrap();
+    let said = w.page(id);
+    assert!(matches!(said, SaveStatus::InBackups { .. }), "{said:?}");
+    // Also once its settings were backed up again: that backup isn't of its saves.
+    let saves = w.st.latest_backup(id).unwrap();
+    put(&valley.join("Config/UserEngine.ini"), b"[engine] changed");
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.st.backups_of(id)[0].settings && !saves.settings);
+    let said = w.page(id);
+    assert!(matches!(said, SaveStatus::InBackups { when } if when == saves.created), "{said:?}");
+    assert_eq!(w.st.latest_backup(id).unwrap().path, saves.path, "what \"Restore saves\" puts back");
+}
+
+/// In another prefix than when it was backed up, the page compares the saves there, as a restore
+/// does: the same ones are backed up.
+#[test]
+fn the_page_and_a_restore_agree_after_a_move_to_another_prefix() {
+    let mut w = world(&["<winDocuments>/Maker/Valley", "<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "steamuser");
+    let docs = "Documents/Maker/Valley";
+    put(&old.join("drive_c/users/player").join(docs).join("Config/User.ini"), b"[user]");
+    put(&old.join(ROAMING).join("MadeUpValley").join(FARM), b"the farm");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+
+    let id = w.game(&new, None);
+    let user = new.join("drive_c/users/steamuser");
+    // The game wrote its folder's name in another case there.
+    put(&user.join("Documents/maker/valley/Config/User.ini"), b"[user]");
+    w.restore(id, b.clone()).unwrap();
+    let said = w.page(id);
+    assert!(said.backed_up(), "{said:?}");
+    assert_eq!(
+        w.restore(id, b.clone()).unwrap(),
+        "Nothing to restore: Made-up Valley already has every save in this backup."
+    );
+    assert!(w.st.save_status(id).unwrap().backed_up());
+    // A save the backup has, played on under other capitals: replaced, so it isn't said to stay.
+    let valley = user.join("AppData/Roaming/MadeUpValley");
+    fs::remove_dir_all(&valley).unwrap();
+    put(&valley.join("saves/farm_1/farm_1"), b"played on");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    fs::File::options().write(true).open(valley.join("saves/farm_1/farm_1")).unwrap().set_modified(later).unwrap();
+    w.st.count_newer(id, &b);
+    settle(&mut w.st);
+    assert_eq!(w.st.newer_note(id, &b), None);
+    w.restore(id, b.clone()).unwrap();
+    assert_eq!(fs::read(valley.join("saves/farm_1/farm_1")).unwrap(), b"the farm");
+    assert!(w.page(id).backed_up(), "{:?}", w.st.save_status(id));
+    // A save made since: worth a backup, and the restore doesn't say they are the same.
+    put(&valley.join("saves/Farm_2/Farm_2"), b"another");
+    assert_eq!(
+        w.restore(id, b).unwrap(),
+        "Nothing to restore: Made-up Valley already has every save in this backup. 1 other file(s) in the save \
+         folders that the backup doesn't have were left as they are."
+    );
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::Changed { .. })));
+    // The scheduled backup keeps them from where they are now.
+    w.back_up(id, Kind::Timed);
+    assert_eq!(w.st.backups_of(id).iter().filter(|b| b.kind == Kind::Timed).count(), 1);
+}
+
+/// Reported: the list knows where a game keeps its settings and its saves, and its saves are
+/// elsewhere (a program that stands in for its store keeps them). Settings alone aren't its saves:
+/// said, and still backed up.
+#[test]
+fn a_game_with_only_settings_found_is_not_said_to_be_backed_up() {
+    let mut w = world(&["<winDocuments>/Maker/Valley/SaveData", "<winDocuments>/Maker/Valley/Config"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].files[1].tags = vec!["config".into()];
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    let p = w.home.join("Games/shared");
+    prefix(&p, "player");
+    let valley = p.join("drive_c/users/player/Documents/Maker/Valley");
+    put(&valley.join("Config/UserEngine.ini"), b"[engine]");
+    let id = w.game(&p, None);
+    w.back_up(id, Kind::AfterPlay);
+    assert_eq!(w.st.backups_of(id).len(), 1, "the settings are backed up");
+    let mark = |w: &World| mark_of(&w.st.saves, &w.st.config.save_backups, w.st.library.get(id).unwrap());
+    w.st.config.save_backups.show_mark = true;
+    assert_eq!(mark(&w), None, "nor marked as backed up in the lists");
+    let said = w.page(id);
+    assert!(!said.backed_up() && said.line(0).starts_with("Only this game's settings were found"), "{said:?}");
+    // The player adds the folder, or the game saves where the list says: backed up.
+    let own = p.join("drive_c/users/player/AppData/Local/SomeEmu/41410");
+    put(&own.join("save0.qsd"), b"the save");
+    w.st.add_own_save_folder(id, own.clone());
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    w.st.remove_own_save_folder(id, &own);
+    settle(&mut w.st);
+    assert!(!w.st.save_status(id).unwrap().backed_up());
+    put(&valley.join("SaveData/1.qsd"), b"the save");
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
 }

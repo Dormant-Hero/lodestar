@@ -3,12 +3,42 @@
 ## Unreleased
 
 ### Save backups
+- **Save backups are now marked Experimental.** They are new, and Lodestar may miss some games' saves, so keep a copy of
+  your own of any save you can't lose. Your backups and settings stay as they are.
 - **Saves of games you play in RetroArch are backed up too.** Lodestar follows your RetroArch settings to each game's
   own save files and backs them up on the schedule you chose, like any other game's. Restoring puts back only that
-  game's saves, and asks you to close RetroArch first. ROMs, BIOS files, keys and save states are never part of a
-  backup.
-- Where Lodestar can't find an emulated game's saves yet (other emulators, and the few RetroArch cores that keep all
-  games in one memory card), its Saves section says why, and you can add the folder yourself.
+  game's saves, and asks you to close RetroArch first. BIOS files, keys and save states are never part of a backup.
+  Nor are ROMs, unless the save itself holds the game: the FCEUmm core saves a Famicom Disk System game as a copy of
+  its whole disk, for example.
+- Where Lodestar can't find an emulated game's saves yet (other emulators, RetroArch cores it doesn't know yet, and
+  Mega CD and Dreamcast games whose core keeps all games' saves in the same files), its Saves section says why, and you
+  can add the folder yourself.
+- **Lodestar says when a game keeps its progress in the Windows registry**, not in files, instead of asking for a save
+  folder that doesn't exist. That can't be backed up yet. A game that has save files as well is backed up as before,
+  with a note that part of its progress isn't in the backups.
+- A game you haven't played yet is no longer said to save somewhere Lodestar doesn't know: it says it hasn't seen the
+  game played yet.
+- **Restore… always asks its question where you can see it.** "Restore saves?" could open behind the list of backups,
+  so that Restore… seemed to do nothing. It also no longer opens by itself later, after a backup.
+- **After you put back an earlier backup, the game's page says its saves are backed up**, not that they changed.
+- **After you moved a game to another Wine prefix, its page compares its saves where they are now.** It said they had
+  changed since the backup even when they were the same ones.
+- **The question before a restore says exactly what happens**: the save files the backup replaces are backed up first,
+  and any others stay. When newer saves will stay beside the restored ones, it says how many, as some games carry on
+  from the newest.
+- When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
+  other files there are that the backup doesn't have.
+- The limits no longer remove a backup you are restoring, nor the one each game was last restored from.
+- A game's page is up to date after you change the backup folder or switch save backups off and on, and shows the
+  backups of a game you added again from the start.
+- **Lodestar says when it found only a game's settings, not its saves**, and offers to add the save folder. Such a game
+  was shown as backed up. Its settings are still backed up.
+- Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
+  them no longer shows the saves as changed since the backup.
+
+### Settings
+- **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under
+  headings you can fold, with a short explanation under a setting's name and its switch or choice at the right.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also

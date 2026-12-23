@@ -5,7 +5,7 @@
 //! same list as the Save backups page's (`backups::backup_list`).
 
 use super::super::backups::{BackupClick, Read, backup_list};
-use super::super::emulation_ui::{ChipTone, tone};
+use super::super::emulation_ui::{ChipTone, experimental_tag, tone};
 use super::super::settings::Tab;
 use super::super::settings::saves::pick_combo;
 use super::super::{Action, Pal};
@@ -104,7 +104,9 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let mut acts = vec![];
     let id = s.id;
     ui.add_space(space_above);
-    ui.label(RichText::new("Saves").family(look.bold.clone()).size(look.heading_pt).strong().color(pal.text));
+    let title = RichText::new("Saves").family(look.bold.clone()).size(look.heading_pt).strong().color(pal.text);
+    let title = ui.label(title);
+    experimental_tag(ui, title.rect, pal);
     ui.add_space(6.0);
     // The status, with its mark.
     let (icon, colour) = match &s.status {
@@ -126,13 +128,13 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         match &s.status {
-            SaveStatus::NoRom | SaveStatus::Streamed => {}
+            SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Registry => {}
             SaveStatus::Off => {
                 if ui.button("Settings…").on_hover_text("Settings → Save backups").clicked() {
                     acts.push(Action::Settings(Tab::SaveBackups));
                 }
             }
-            SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => {
+            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed | SaveStatus::Unplaced(_) => {
                 if ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked() {
                     acts.push(Action::SaveBackups(id));
                 }
@@ -150,10 +152,16 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 }
             }
             _ => {
-                if ui
-                    .add_enabled(!s.busy, egui::Button::new("Back up now"))
-                    .on_hover_text("Back up this game's saves now")
-                    .clicked()
+                if s.status == (SaveStatus::OnlySettings { registry: false })
+                    && ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked()
+                {
+                    acts.push(Action::SaveBackups(id));
+                }
+                if !matches!(s.status, SaveStatus::LeftOut { .. })
+                    && ui
+                        .add_enabled(!s.busy, egui::Button::new("Back up now"))
+                        .on_hover_text("Back up this game's saves now")
+                        .clicked()
                 {
                     acts.push(Action::BackUpGame(id));
                 }

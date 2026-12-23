@@ -1859,6 +1859,7 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
         saves_bytes: 0,
         newer,
         list: String::new(),
+        settings: false,
         console: String::new(),
         roots: vec![],
     }
@@ -1874,6 +1875,8 @@ fn save_backups_show_nothing_until_switched_on() {
     assert!(!ui.library_items(&st).iter().any(|i| i.act == Some(Act::BackUpCategorySaves)));
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
     assert!(general.iter().any(|l| l == "Back up game saves"));
+    let switch = ControllerUi::settings_items(&st, 0).into_iter().find(|i| i.label == "Back up game saves");
+    assert!(switch.and_then(|i| i.help).is_some_and(|h| h.contains(crate::saves::EXPERIMENTAL_NOTE)));
     assert!(!general.iter().any(|l| l == "When to back up" || l == "Back up all saves now"), "{general:?}");
     // Switched on (the switch's own step; `saves_switched` would also check the list online).
     settings::apply(&mut st.config, menu::Setting::SaveBackups);
@@ -2058,7 +2061,8 @@ fn an_unknown_game_points_to_desktop_mode() {
     st.saves.view = Some((1, Some(View::default())));
     let items = ControllerUi::save_backup_items(&st, 1);
     let says = |l: &str| items.iter().find(|i| i.label == l).and_then(|i| i.value.clone()).unwrap_or_default();
-    assert!(says("Saves").starts_with("Lodestar doesn't know where this game saves."), "{}", says("Saves"));
+    // (Alpha was never played.)
+    assert!(says("Saves").starts_with("Lodestar hasn't seen this game played yet."), "{}", says("Saves"));
     assert!(says("Add its save folder").starts_with("In desktop mode:"), "why is said once");
     assert!(items.iter().any(|i| i.act == Some(Act::SwitchDesktop)));
     assert!(items.iter().any(|i| i.label == "Backups" && i.value.as_deref() == Some("None yet.")));

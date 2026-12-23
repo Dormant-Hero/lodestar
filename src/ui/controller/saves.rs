@@ -40,7 +40,7 @@ impl ControllerUi {
         let status = st.save_status(id);
         if let Some(status) = &status {
             v.push(Item::info("Saves", status.line(crate::model::now_unix())));
-            if matches!(status, crate::saves_app::SaveStatus::NoRom) {
+            if matches!(status, crate::saves_app::SaveStatus::NoRom | crate::saves_app::SaveStatus::Registry) {
                 return v;
             }
             if let (crate::saves_app::SaveStatus::InBackups { .. }, Some(b)) = (status, st.latest_backup(id)) {
@@ -83,12 +83,12 @@ impl ControllerUi {
             v.push(Item::info("Backups", crate::saves::LOCKED_NOTE));
             return v;
         }
-        if !view.known && view.folders.is_empty() {
-            let how = "In desktop mode: right-click the game → Save backups… → Add folder…";
+        if !view.known && view.folders.is_empty() && !view.left_out {
+            let how = ADD_FOLDER;
             // Why it isn't known is in the status line above, unless that has something else to say
             // (its backups).
-            use crate::saves_app::SaveStatus::{Unknown, Unplaced};
-            v.push(if matches!(status, Some(Unknown { .. } | Unplaced(_))) {
+            use crate::saves_app::SaveStatus::{NotPlayed, Unknown, Unplaced};
+            v.push(if matches!(status, Some(Unknown { .. } | NotPlayed | Unplaced(_))) {
                 Item::info("Add its save folder", how)
             } else if let Some(u) = &view.unplaced {
                 Item::info("Where are its saves?", format!("{} {how}", u.line()))
@@ -97,6 +97,10 @@ impl ControllerUi {
                     if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() };
                 Item::info("Where are its saves?", format!("{UNKNOWN_GAME}{shared} {how}"))
             });
+            v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+        }
+        if matches!(status, Some(crate::saves_app::SaveStatus::OnlySettings { registry: false })) {
+            v.push(Item::info("Add its save folder", ADD_FOLDER));
             v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         }
         if view.backups.is_empty() {
@@ -139,6 +143,11 @@ impl ControllerUi {
                 })
                 .collect();
             v.push(Item::info("Where its saves are", lines.join("\n")));
+            if view.registry.is_some()
+                && !matches!(status, Some(crate::saves_app::SaveStatus::OnlySettings { registry: true }))
+            {
+                v.push(Item::info("Windows registry", crate::saves::REGISTRY_TOO));
+            }
         }
         v
     }
@@ -157,13 +166,9 @@ impl ControllerUi {
         let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)).or(listed).cloned() else {
             return;
         };
-        let mut text = RESTORE_NOTE.to_string();
-        if let Some(note) = st.fuller_backup_note(id, &b.path) {
-            text = format!("{note}\n\n{text}");
-        }
-        if let Some(note) = st.restore_cloud_note(&[id]) {
-            text = format!("{text}\n\n{note}");
-        }
+        st.saves.newer = None;
+        st.count_newer(id, &b.path);
+        let text = restore_text(st, id, &b.path);
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),
             format!("Restore the backup from {}?", store::when_in_text(b.created)),
@@ -193,8 +198,21 @@ impl ControllerUi {
     fn refresh_save_backups(&mut self, st: &AppState) {
         self.refresh_backups_page(st);
         for m in &mut self.menus {
-            if let MenuKind::SaveBackups(id) = m.kind {
-                m.replace_items(Self::save_backup_items(st, id));
+            match m.kind {
+                MenuKind::SaveBackups(id) => m.replace_items(Self::save_backup_items(st, id)),
+                // The saves that will stay are counted while it asks.
+                MenuKind::RestoreSaves(id) => {
+                    let mut items = m.items.clone();
+                    let asked = items.iter().find_map(|i| match &i.act {
+                        Some(Act::RestoreSaves(_, path)) => Some(path.clone()),
+                        _ => None,
+                    });
+                    if let (Some(path), Some(first)) = (asked, items.first_mut()) {
+                        *first = Item::info("Restore", restore_text(st, id, &path));
+                        m.replace_items(items);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -205,7 +223,11 @@ impl ControllerUi {
         v.push(Item::heading("Save backups"));
         v.push(
             Item::value("Back up game saves", settings::on(c.enabled), Act::Setting(menu::Setting::SaveBackups))
-                .with_help("Lodestar keeps copies of your games' saves, so you can go back to an earlier one."),
+                .with_help(format!(
+                    "Lodestar keeps copies of your games' saves, so you can go back to an earlier one. {}: {}",
+                    crate::saves::EXPERIMENTAL,
+                    crate::saves::EXPERIMENTAL_NOTE
+                )),
         );
         if !c.enabled {
             return;
@@ -359,6 +381,7 @@ impl ControllerUi {
             matches!(
                 k,
                 MenuKind::SaveBackups(_)
+                    | MenuKind::RestoreSaves(_)
                     | MenuKind::Settings
                     | MenuKind::GameOptions(_)
                     | MenuKind::Library
@@ -391,7 +414,7 @@ impl ControllerUi {
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
-            &s.notice,
+            (&s.notice, &s.newer),
             (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),
@@ -412,6 +435,19 @@ impl ControllerUi {
         }
         self.refresh_quick(st);
     }
+}
+
+const ADD_FOLDER: &str = "In desktop mode: right-click the game → Save backups… → Add folder…";
+
+/// What the question before a restore says.
+fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
+    let notes = [
+        st.fuller_backup_note(id, backup),
+        Some(RESTORE_NOTE.to_string()),
+        st.newer_note(id, backup),
+        st.restore_cloud_note(&[id]),
+    ];
+    notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// The game's own choices.

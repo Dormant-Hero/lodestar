@@ -1,6 +1,9 @@
 //! The last check before an emulator's save goes into a backup, and before a restore writes one:
 //! never a game file, BIOS file, firmware, key or settings file, whatever found it. Only for
 //! emulated games: a PC game may have a real save called `keys.txt`.
+//!
+//! A save that holds the game itself (some cores write the whole changed disk or cartridge) is
+//! still a save: a file is a game's by where it is and its ending, never by what is in it.
 
 use super::EmuGame;
 use crate::emulation::{bios, detect::Emulator, registry::Registry, roms as rom_list, roots};
@@ -14,6 +17,10 @@ use std::sync::{Arc, OnceLock};
 
 /// No save file is larger: the biggest cartridge saves (Nintendo DS) are 8 MB.
 pub const LARGEST: u64 = 16 * 1024 * 1024;
+
+/// … but a Nintendo 64 `.srm`: ParaLLEl N64's holds the whole disk of a 64DD game (70,924,480
+/// bytes in all).
+pub const LARGEST_N64: u64 = 72 * 1024 * 1024;
 
 /// Why a file may not be in a backup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +102,18 @@ impl Roms {
         out
     }
 
+    /// The names (lower case) of the folders with a file of another game named like one of `names`,
+    /// without its ending. `own`: the game's own files.
+    pub fn namesakes(&self, names: &[String], own: &Roms) -> HashSet<String> {
+        let names: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        let alike = |p: &Path| {
+            p.file_stem().is_some_and(|s| names.contains(&s.to_string_lossy().to_lowercase()))
+                || lower_name(p).is_some_and(|n| names.contains(&n))
+        };
+        let files = self.by_name.values().flatten().filter(|p| alike(p) && !own.hold(p));
+        files.filter_map(|p| lower_name(p.parent()?)).collect()
+    }
+
     /// `file` is one of them, or in a game that is a folder. Names compare without case (a
     /// restore finds a file whatever its case) and through links to the folders.
     fn hold(&self, file: &Path) -> bool {
@@ -131,6 +150,8 @@ pub struct Guard {
     /// BIOS folders: nothing right in them. The player can choose any folder for these, so one
     /// inside it may be for saves.
     bios: Vec<PathBuf>,
+    /// The game is a Nintendo 64 one.
+    n64: bool,
 }
 
 impl Guard {
@@ -141,7 +162,12 @@ impl Guard {
                 system_folders(e, reg, &mut closed, &mut bios);
             }
         }
-        Guard { roms: g.roms.clone(), closed, bios }
+        Guard { roms: g.roms.clone(), closed, bios, n64: g.console() == "nintendo_64" }
+    }
+
+    /// The most bytes a save file called `name` (lower case) may have.
+    fn largest(&self, name: &str) -> u64 {
+        if self.n64 && name.ends_with(".srm") { LARGEST_N64 } else { LARGEST }
     }
 
     /// Why `file` may not be backed up, or written by a restore (it needn't be there then).
@@ -170,7 +196,7 @@ impl Guard {
         if roms.hold_inode(&m) {
             return Some(Refused::GameFile);
         }
-        if m.len() > LARGEST {
+        if m.len() > self.largest(&name) {
             return Some(Refused::TooLarge);
         }
         bios::identify_file(file).map(|_| Refused::Bios)
@@ -182,7 +208,8 @@ impl Guard {
     pub fn allows_restore(&self, roots: &[RootRec], files: &[FileRec]) -> Result<(), Error> {
         for f in files {
             let to = roots.get(f.root).map(|r| Path::new(&r.path).join(&f.rel)).unwrap_or_default();
-            if f.size > LARGEST || self.refuses(&to).is_some() {
+            let largest = self.largest(&lower_name(&to).unwrap_or_default());
+            if f.size > largest || self.refuses(&to).is_some() {
                 return Err(Error::NotAllowed(to));
             }
         }

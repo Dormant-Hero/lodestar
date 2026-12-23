@@ -36,6 +36,13 @@ pub struct FileEntry {
     pub when: Vec<When>,
 }
 
+impl FileEntry {
+    /// It holds progress, not only settings.
+    pub fn is_save(&self) -> bool {
+        self.tags.is_empty() || self.tags.iter().any(|t| t == "save")
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct When {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,6 +72,9 @@ pub struct Entry {
     /// uplay …). Lists cached before this was read have only [`Entry::steam_cloud`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cloud: Vec<String>,
+    /// Keys of the Windows registry the game keeps its progress in (not those with only settings).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registry: Vec<FileEntry>,
 }
 
 impl Entry {
@@ -79,7 +89,7 @@ impl Entry {
 const CLOUDS: &[&str] = &["steam", "gog", "gogGalaxy", "epic", "legendary", "origin", "ea", "uplay", "prime"];
 
 /// The cache's format: lists cached in an older one are fetched again in full, once.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 /// The compact cache.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,21 +98,32 @@ pub struct Data {
     /// (alias, the title it stands for).
     #[serde(default)]
     pub aliases: Vec<(String, String)>,
+    /// Games without save paths that keep their progress in the Windows registry (no `files`).
+    /// Apart from `games`, so none of them is ever taken for a game whose files are known.
+    #[serde(default)]
+    pub registry_only: Vec<Entry>,
 }
 
 /// The list in memory, with lookups.
 #[derive(Default)]
 pub struct Manifest {
     pub data: Data,
+    files: Index,
+    registry_only: Index,
+}
+
+/// Where each game is in a list of them.
+#[derive(Default)]
+struct Index {
     by_steam: HashMap<u64, usize>,
     by_gog: HashMap<u64, usize>,
     by_name: HashMap<String, usize>,
 }
 
-impl Manifest {
-    pub fn new(data: Data) -> Manifest {
-        let mut m = Manifest { data, ..Default::default() };
-        for (i, g) in m.data.games.iter().enumerate() {
+impl Index {
+    fn new(games: &[Entry], aliases: &[(String, String)]) -> Index {
+        let mut m = Index::default();
+        for (i, g) in games.iter().enumerate() {
             for id in &g.steam {
                 m.by_steam.entry(*id).or_insert(i);
             }
@@ -111,12 +132,29 @@ impl Manifest {
             }
             m.by_name.entry(fold(&g.name)).or_insert(i);
         }
-        for (alias, target) in &m.data.aliases {
+        for (alias, target) in aliases {
             if let Some(&i) = m.by_name.get(&fold(target)) {
                 m.by_name.entry(fold(alias)).or_insert(i);
             }
         }
         m
+    }
+
+    /// By Steam id, else GOG id, else by name (case, punctuation and ™ ignored).
+    fn find(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<(usize, Match)> {
+        steam
+            .and_then(|id| self.by_steam.get(&id))
+            .map(|i| (*i, Match::SteamId))
+            .or_else(|| gog.and_then(|id| self.by_gog.get(&id)).map(|i| (*i, Match::GogId)))
+            .or_else(|| names.iter().filter_map(|n| self.by_name.get(&fold(n))).next().map(|i| (*i, Match::Title)))
+    }
+}
+
+impl Manifest {
+    pub fn new(data: Data) -> Manifest {
+        let files = Index::new(&data.games, &data.aliases);
+        let registry_only = Index::new(&data.registry_only, &data.aliases);
+        Manifest { data, files, registry_only }
     }
 
     /// The game by Steam id, else GOG id, else by name (case, punctuation and ™ ignored).
@@ -126,12 +164,13 @@ impl Manifest {
 
     /// [`Manifest::find`], and what matched.
     pub fn find_how(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<(&Entry, Match)> {
-        let (i, how) = steam
-            .and_then(|id| self.by_steam.get(&id))
-            .map(|i| (i, Match::SteamId))
-            .or_else(|| gog.and_then(|id| self.by_gog.get(&id)).map(|i| (i, Match::GogId)))
-            .or_else(|| names.iter().filter_map(|n| self.by_name.get(&fold(n))).next().map(|i| (i, Match::Title)))?;
-        Some((self.data.games.get(*i)?, how))
+        let (i, how) = self.files.find(steam, gog, names)?;
+        Some((self.data.games.get(i)?, how))
+    }
+
+    /// [`Manifest::find`] among the games that have no save paths, only registry keys.
+    pub fn find_registry_only(&self, steam: Option<u64>, gog: Option<u64>, names: &[&str]) -> Option<&Entry> {
+        self.data.registry_only.get(self.registry_only.find(steam, gog, names)?.0)
     }
 }
 
@@ -197,6 +236,19 @@ impl Node {
     }
 }
 
+/// The paths of a game under `key` ("files", "registry").
+fn paths(game: &Node, key: &str) -> Vec<FileEntry> {
+    let one = |(path, info): &(String, Node)| {
+        let tags = info.get("tags").map(Node::items).unwrap_or(&[]).iter().filter_map(Node::str);
+        let when = info.get("when").map(Node::items).unwrap_or(&[]).iter().map(|w| When {
+            os: w.get("os").and_then(Node::str).map(str::to_string),
+            store: w.get("store").and_then(Node::str).map(str::to_string),
+        });
+        FileEntry { path: path.clone(), tags: tags.map(str::to_string).collect(), when: when.collect() }
+    };
+    game.get(key).map(Node::pairs).unwrap_or(&[]).iter().map(one).collect()
+}
+
 /// Builds one top-level entry at a time, turning it into an [`Entry`] and dropping the tree.
 #[derive(Default)]
 struct Reader {
@@ -233,19 +285,10 @@ impl Reader {
             return;
         }
         let mut e = Entry { name, ..Default::default() };
-        for (path, info) in n.get("files").map(Node::pairs).unwrap_or(&[]) {
-            let tags = info.get("tags").map(Node::items).unwrap_or(&[]).iter().filter_map(Node::str);
-            let when = info.get("when").map(Node::items).unwrap_or(&[]).iter().map(|w| When {
-                os: w.get("os").and_then(Node::str).map(str::to_string),
-                store: w.get("store").and_then(Node::str).map(str::to_string),
-            });
-            e.files.push(FileEntry {
-                path: path.clone(),
-                tags: tags.map(str::to_string).collect(),
-                when: when.collect(),
-            });
-        }
-        if e.files.is_empty() {
+        e.files = paths(&n, "files");
+        e.registry = paths(&n, "registry");
+        e.registry.retain(FileEntry::is_save);
+        if e.files.is_empty() && e.registry.is_empty() {
             return;
         }
         e.install_dirs = n.get("installDir").map(Node::pairs).unwrap_or(&[]).iter().map(|(k, _)| k.clone()).collect();
@@ -264,7 +307,7 @@ impl Reader {
             .filter(|(_, v)| v.str() == Some("true"))
             .map(|(k, _)| k.clone())
             .collect();
-        self.out.games.push(e);
+        if e.files.is_empty() { self.out.registry_only.push(e) } else { self.out.games.push(e) }
     }
 }
 
@@ -514,8 +557,26 @@ mod tests {
   steam:
     id: 123
 No Saves Game:
+  registry:
+    HKEY_CURRENT_USER/Software/NoSaves/Settings:
+      tags:
+        - config
   steam:
     id: 5
+Made-up Climb:
+  registry:
+    HKEY_CURRENT_USER/Software/Climb/Settings:
+      tags:
+        - config
+    HKEY_CURRENT_USER/Software/Climb/Progress:
+      tags:
+        - save
+      when:
+        - store: steam
+  steam:
+    id: 77
+"MC":
+  alias: Made-up Climb
 "MQ":
   alias: Made-up Quest
 "Gog Thing™":
@@ -544,13 +605,23 @@ No Saves Game:
         assert_eq!(g.files[0].tags, ["save"]);
         assert_eq!(g.files[0].when, [When { os: Some("windows".into()), store: None }]);
         assert_eq!(g.files[1].when[0].store.as_deref(), Some("steam"));
-        assert_eq!(d.aliases, [("MQ".to_string(), "Made-up Quest".to_string())]);
+        let alias = |a: &str, of: &str| (a.to_string(), of.to_string());
+        assert_eq!(d.aliases, [alias("MC", "Made-up Climb"), alias("MQ", "Made-up Quest")]);
+        // One with only registry keys is kept apart, with the keys that hold progress.
+        assert_eq!(d.registry_only.len(), 1);
+        assert_eq!(d.registry_only[0].registry.len(), 1);
+        assert_eq!(d.registry_only[0].registry[0].path, "HKEY_CURRENT_USER/Software/Climb/Progress");
         let m = Manifest::new(d);
         assert_eq!(m.find(Some(999), None, &[]).unwrap().name, "Made-up Quest");
         assert_eq!(m.find(None, Some(1207658924), &[]).unwrap().name, "Gog Thing™");
         assert_eq!(m.find(None, None, &["gog thing"]).unwrap().name, "Gog Thing™");
         assert_eq!(m.find(None, None, &["mq"]).unwrap().name, "Made-up Quest");
         assert!(m.find(Some(5), None, &["Nothing"]).is_none());
+        assert!(m.find(Some(77), None, &["Made-up Climb"]).is_none(), "no files of it are known");
+        for (steam, name) in [(Some(77), ""), (None, "made-up climb"), (None, "MC")] {
+            assert_eq!(m.find_registry_only(steam, None, &[name]).unwrap().name, "Made-up Climb");
+        }
+        assert!(m.find_registry_only(Some(5), None, &["Made-up Quest"]).is_none());
     }
 
     #[test]
@@ -645,7 +716,13 @@ No Saves Game:
         let text = std::fs::read_to_string(p).unwrap();
         let t = std::time::Instant::now();
         let d = parse(&text).unwrap();
-        eprintln!("{} games with saves, {} aliases, {:?}", d.games.len(), d.aliases.len(), t.elapsed());
+        eprintln!(
+            "{} games with saves, {} only in the registry, {} aliases, {:?}",
+            d.games.len(),
+            d.registry_only.len(),
+            d.aliases.len(),
+            t.elapsed()
+        );
         assert!(d.games.len() > 10_000);
         // And a cache of it, as a download would write it, for a test home (LODESTAR_TEST_MANIFEST_OUT:
         // its cache folder), so checks there use this reader without going online.
