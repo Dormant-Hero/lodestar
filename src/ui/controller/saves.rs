@@ -98,6 +98,9 @@ impl ControllerUi {
             v.push(Item::info("Backups", crate::saves::LOCKED_NOTE));
             return v;
         }
+        if let Some(note) = crate::saves_app::unread_note(&view.unread, &st.paths.home) {
+            v.push(Item::info("Not complete", note));
+        }
         if !view.known && view.folders.is_empty() && !view.left_out {
             let how = ADD_FOLDER;
             // Why it isn't known is in the status line above, unless that has something else to say
@@ -129,7 +132,7 @@ impl ControllerUi {
                     v.push(Item { act: None, ..Item::value(label, "Made by a newer Lodestar", Act::Read) });
                     continue;
                 }
-                let what = if b.settings { " · only its settings" } else { "" };
+                let what = b.lacks();
                 let value = format!("{} · {}{what}", size_label(b.size), b.kind.label());
                 // What it holds, and Restore this backup (asked first).
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));

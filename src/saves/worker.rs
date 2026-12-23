@@ -272,6 +272,8 @@ pub struct View {
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
+    /// Its folders that can't be read: what is in them isn't backed up.
+    pub unread: Vec<PathBuf>,
     /// … and what else to know of its saves.
     pub emulated: Vec<String>,
 }
@@ -317,6 +319,8 @@ pub enum Done {
         results: Vec<(GameId, String, Outcome)>,
         /// The games whose emulator was still open then: it may hold a newer save in memory.
         open: Vec<GameId>,
+        /// The folders of a game's saves that couldn't be read: what is in them isn't backed up.
+        unread: Vec<(GameId, Vec<PathBuf>)>,
         tidy: Tidy,
     },
     Restored {
@@ -707,6 +711,7 @@ fn do_job(
             let mut last = None;
             let mut open = vec![];
             let mut seen = vec![];
+            let mut unread = vec![];
             for (i, g) in games.iter().enumerate() {
                 // A game started, or the player asked for something: the rest another time.
                 if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
@@ -732,7 +737,8 @@ fn do_job(
                     results.push((g.id, g.game.name.clone(), Outcome::Online));
                     continue;
                 }
-                let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made, &mut seen);
+                let mut r =
+                    back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made, &mut seen, &mut unread);
                 if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
                     std::thread::sleep(std::time::Duration::from_secs(3));
@@ -740,7 +746,7 @@ fn do_job(
                         break;
                     }
                     let m = the_list(ctx, list);
-                    r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made, &mut seen);
+                    r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made, &mut seen, &mut unread);
                 }
                 // (Backed up when its saves change: the next look has it.)
                 if !(quiet && g.on_change)
@@ -768,7 +774,7 @@ fn do_job(
             keep_seen(&ctx.journal_dir(), seen);
             // This job's backups are kept whatever their time says (a clock set back).
             let tidy = ctx.tidy(the_list(ctx, list), &made);
-            send(Done::BackedUp { kind, results, open, tidy });
+            send(Done::BackedUp { kind, results, open, unread, tidy });
         }
         Job::Restore { mut game, backup, agreed } => {
             let mut env = ctx.env();
@@ -911,11 +917,12 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
     match job {
         // Tried again later; the player asked for nothing.
         Job::Backup { kind: Kind::Timed, .. } => {
-            send(Done::BackedUp { kind: Kind::Timed, results: vec![], open: vec![], tidy: Tidy::default() });
+            let (results, open, unread) = Default::default();
+            send(Done::BackedUp { kind: Kind::Timed, results, open, unread, tidy: Tidy::default() });
         }
         Job::Backup { games, kind, .. } => {
             let results = games.iter().map(|g| (g.id, g.game.name.clone(), Outcome::Failed(LOCKED.into()))).collect();
-            send(Done::BackedUp { kind, results, open: vec![], tidy: Tidy::default() });
+            send(Done::BackedUp { kind, results, open: vec![], unread: vec![], tidy: Tidy::default() });
         }
         Job::Restore { game, .. } => send(Done::Restored {
             id: game.id,
@@ -1093,6 +1100,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         left_out: files == 0 && left && !gone,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
+        unread: l.found.unread,
         emulated,
     }
 }
@@ -1224,7 +1232,7 @@ pub fn back_up(
     skip_cloud: bool,
 ) -> Outcome {
     let backed: &[CloudSource] = if skip_cloud { &[] } else { &CloudSource::ALL };
-    back_up_into(g, env, m, folder, kind, now, backed, &mut vec![], &mut vec![])
+    back_up_into(g, env, m, folder, kind, now, backed, &mut vec![], &mut vec![], &mut vec![])
 }
 
 /// How the saves of the games looked at in full were then ([`Job::Changes`] compares with it).
@@ -1278,8 +1286,8 @@ fn played_elsewhere(g: &GameInfo, env: &Env, l: &find::Located, seen: &Seen) -> 
 }
 
 /// Back up one game's saves (not when its store's cloud keeps them, unless the source is in
-/// `backed`: see [`find::left_out`]), adding the backup it made to `made`, and how its saves were to `seen`
-/// (for a game backed up when they change).
+/// `backed`: see [`find::left_out`]), adding the backup it made to `made`, how its saves were to `seen`
+/// (for a game backed up when they change), and its folders that can't be read to `unread`.
 #[allow(clippy::too_many_arguments)]
 fn back_up_into(
     g: &GameInfo,
@@ -1291,8 +1299,13 @@ fn back_up_into(
     backed: &[CloudSource],
     made: &mut Vec<PathBuf>,
     seen: &mut Vec<(String, Seen)>,
+    unread: &mut Vec<(GameId, Vec<PathBuf>)>,
 ) -> Outcome {
     let l = find::locate(g, env, m);
+    unread.retain(|(id, _)| *id != g.id);
+    if !l.found.unread.is_empty() && find::left_out(&l, g, backed).is_none() {
+        unread.push((g.id, l.found.unread.clone()));
+    }
     if !g.on_change {
         return back_up_found(g, env, &l, folder, kind, now, backed, made, None);
     }
@@ -1330,6 +1343,9 @@ fn back_up_found(
     }
     if l.found.refused > 0 {
         said.push_str(&format!(" ({} file(s) left out: too large, or not saves)", l.found.refused));
+    }
+    if !l.found.unread.is_empty() {
+        said.push_str(&format!(" ({} folder(s) can't be read)", l.found.unread.len()));
     }
     // (Thousands of ROMs may never have been played.)
     if g.emu.is_some() && kind != Kind::Manual && l.found.file_count() == 0 {
@@ -1402,7 +1418,9 @@ fn back_up_found(
         plan.roots.retain(|r| !r.files.is_empty());
     }
     let dir = store::game_dir(folder, &g.game);
-    let newest = listed.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    // (One without a folder that couldn't be read then doesn't stand for the saves now that all can.)
+    let as_whole = |b: &Backup| !b.partial || !l.found.unread.is_empty();
+    let newest = listed.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer).filter(|b| as_whole(b));
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
         && let Some(n) = newest
@@ -1417,6 +1435,7 @@ fn back_up_found(
         let read = Hashes::default();
         let holds = |b: &&Backup| {
             !b.newer
+                && as_whole(b)
                 && b.files == l.found.file_count()
                 && b.saves_bytes == bytes
                 && archive::read_index(&b.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[], &read))
@@ -1442,6 +1461,7 @@ fn back_up_found(
         settings: l.only_settings,
         store_name: g.store_name(),
         added: added_roots(g, l),
+        partial: !l.found.unread.is_empty(),
     };
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {
@@ -1974,7 +1994,8 @@ mod tests {
         let env = env_at(&home);
         let folder = home.join("backups");
         let after = |backed: &[CloudSource], now| {
-            back_up_into(&g, &env, Some(&m), &folder, Kind::AfterPlay, now, backed, &mut vec![], &mut vec![])
+            let (mut made, mut seen, mut unread) = Default::default();
+            back_up_into(&g, &env, Some(&m), &folder, Kind::AfterPlay, now, backed, &mut made, &mut seen, &mut unread)
         };
         assert_eq!(after(&[], 100), Outcome::Cloud("origin", CloudSource::Ea));
         // Another source chosen: still left out.
@@ -2194,6 +2215,52 @@ mod tests {
         assert_eq!(kept.len(), 1);
         let idx = archive::read_index(&kept[0].path).unwrap();
         assert_eq!(idx.created, 5_001);
+    }
+
+    /// A save folder that can't be read: the rest is backed up, it is named, and the backup says it isn't
+    /// complete. Once it can be read, one that is complete is made.
+    #[test]
+    fn a_folder_that_cant_be_read_is_named() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().join("home");
+        let saves = home.join("saves");
+        let deep = saves.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(saves.join("a.sav"), b"one").unwrap();
+        fs::write(deep.join("b.sav"), b"two").unwrap();
+        let mode = |m| fs::set_permissions(&deep, fs::Permissions::from_mode(m)).unwrap();
+        let g = GameInfo {
+            game: archive::GameRef { source: "manual".into(), source_id: "1".into(), name: "Made-up".into() },
+            own: vec![saves.clone()],
+            ..Default::default()
+        };
+        let (env, folder) = (env_at(&home), home.join("backups"));
+        let list = || store::list_game(&folder, &g.game, &g.split);
+        // (0o400: its names can be read, what is behind them can't.)
+        for (m, now) in [(0o000, 5_000), (0o400, 6_000)] {
+            mode(m);
+            if fs::metadata(deep.join("b.sav")).is_ok() {
+                return mode(0o755); // Root reads everything.
+            }
+            let (mut made, mut seen, mut unread) = Default::default();
+            let r = back_up_into(&g, &env, None, &folder, Kind::Manual, now, &[], &mut made, &mut seen, &mut unread);
+            assert!(if now == 5_000 { matches!(r, Outcome::Made(_)) } else { r == Outcome::Same }, "{r:?}");
+            assert_eq!(unread, [(g.id, vec![deep.clone()])]);
+            assert_eq!(look(&g, &env, None, &folder, false).unread, std::slice::from_ref(&deep));
+            assert_eq!(list().iter().map(|b| (b.files, b.partial)).collect::<Vec<_>>(), [(1, true)]);
+        }
+        mode(0o755);
+        // Nothing in it after all: complete all the same.
+        fs::remove_file(deep.join("b.sav")).unwrap();
+        assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 7_000, true), Outcome::Made(_)));
+        assert_eq!(list().iter().map(|b| (b.files, b.partial)).collect::<Vec<_>>(), [(1, false), (1, true)]);
+        assert!(look(&g, &env, None, &folder, false).unread.is_empty());
+        // Folders in folders without end.
+        let last = (0..40).fold(saves.clone(), |d, i| d.join(format!("d{i}")));
+        fs::create_dir_all(&last).unwrap();
+        fs::write(last.join("c.sav"), b"three").unwrap();
+        assert_eq!(look(&g, &env, None, &folder, false).unread.len(), 1);
     }
 
     /// Save folders over the file limit are read only in part: no backup is made from them, and

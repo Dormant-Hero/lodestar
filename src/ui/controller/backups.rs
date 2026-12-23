@@ -142,7 +142,7 @@ impl ControllerUi {
             let value = if b.newer {
                 "Made by a newer Lodestar".to_string()
             } else {
-                let what = if b.settings { " · only its settings" } else { "" };
+                let what = b.lacks();
                 format!("{} · {} · {}{what}", b.kind.label(), files_label(b.files), size_label(b.size))
             };
             v.push(Item::value(store::when_label(b.created), value, Act::BackupContents(b.path.clone())));
@@ -440,6 +440,7 @@ fn last_all_lines(l: &crate::saves_app::LastAll) -> String {
         let names: Vec<String> = l.failed.iter().map(|(_, n, why)| format!("{n} ({why})")).collect();
         lines.push(format!("Couldn't be backed up ({}): {}", l.failed.len(), names.join("; ")));
     }
+    lines.extend(l.unread.iter().map(|(_, n, note)| format!("{n}: {note}")));
     if !l.left.is_empty() {
         lines.push(format!("Left out: {}, listed below with why.", games_word(l.left.len())));
     }

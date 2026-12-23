@@ -495,6 +495,7 @@ mod tests {
             kind: Kind::Manual,
             results: results.clone(),
             open,
+            unread: vec![],
             tidy: Default::default(),
         };
         st.saves_done(done(vec![id]));

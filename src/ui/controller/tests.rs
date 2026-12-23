@@ -1860,6 +1860,7 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
         newer,
         list: String::new(),
         settings: false,
+        partial: false,
         store_name: String::new(),
         console: String::new(),
         roots: vec![],

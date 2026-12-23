@@ -168,15 +168,13 @@ pub fn fuller<'a>(
         .iter()
         .filter(|o| {
             let real = !o.newer && o.kind != Kind::BeforeRestore && b.kind != Kind::BeforeRestore;
-            real && o.created < b.created && {
-                if o.shares_a_folder(b) {
-                    // The same folders: saves grow and shrink, so only when most of it is gone.
-                    o.saves_bytes > b.saves_bytes.saturating_mul(crate::saves::store::FAR_MORE)
-                } else {
-                    // Another folder: when it has clearly more.
-                    o.saves_bytes > b.saves_bytes.saturating_mul(2)
-                }
-            }
+            // The same folders: saves grow and shrink, so only when most of it is gone. Another folder: when
+            // it has clearly more.
+            let times = if o.shares_a_folder(b) { crate::saves::store::FAR_MORE } else { 2 };
+            let more = o.saves_bytes > b.saves_bytes.saturating_mul(times);
+            // (A folder couldn't be read then.)
+            let whole = b.partial && !o.partial && o.saves_bytes > b.saves_bytes;
+            real && o.created < b.created && (more || whole)
         })
         .max_by_key(|o| o.created)
 }
@@ -211,6 +209,17 @@ fn open_note(open: &[GameId], name: Option<&str>) -> Option<String> {
              those too.",
             if n == 1 { "1 game".to_string() } else { format!("{n} games") }
         ),
+    })
+}
+
+/// The folders of a game's saves that Lodestar can't read, for its page and after a backup.
+pub fn unread_note(folders: &[PathBuf], home: &Path) -> Option<String> {
+    let shown: Vec<String> = folders.iter().map(|p| crate::saves::short_path(p, home)).collect();
+    let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+    Some(match shown.as_slice() {
+        [] => return None,
+        [one] => format!("Lodestar can't read the folder {one}, so nothing in it is backed up."),
+        more => format!("Lodestar can't read these folders, so nothing in them is backed up: {}.", names(more)),
     })
 }
 
@@ -497,6 +506,8 @@ pub struct LastAll {
     pub left: Vec<(GameId, String, Outcome)>,
     /// Couldn't be backed up, with why.
     pub failed: Vec<(GameId, String, String)>,
+    /// Backed up without the folders that couldn't be read, with which.
+    pub unread: Vec<(GameId, String, String)>,
 }
 
 /// What a restore asks about the backup's folders that aren't known as the game's here.
@@ -2023,7 +2034,7 @@ impl AppState {
                     self.count_saves();
                 }
             }
-            Done::BackedUp { kind, results, open, tidy } => {
+            Done::BackedUp { kind, results, open, unread, tidy } => {
                 let one = results.len() == 1;
                 let mut made = 0;
                 let mut bytes = 0;
@@ -2110,9 +2121,16 @@ impl AppState {
                         self.look_again(id);
                     }
                 }
+                let of = |id: &GameId| unread.iter().find(|(i, _)| i == id).map(|(_, v)| v.as_slice()).unwrap_or(&[]);
+                let without: Vec<(GameId, String, String)> = (results.iter())
+                    .filter(|(_, _, r)| !matches!(r, Outcome::Failed(_) | Outcome::Changing(_)))
+                    .filter_map(|(id, n, _)| Some((*id, n.clone(), unread_note(of(id), &self.paths.home)?)))
+                    .collect();
+                let one_unread = without.first().filter(|_| one).map(|(_, n, note)| format!("{n}: {note}"));
                 if !one {
                     let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();
-                    let last = last_all(&results, |id| only_settings(&self.backups_of(id)));
+                    let mut last = last_all(&results, |id| only_settings(&self.backups_of(id)));
+                    last.unread = without;
                     let mut text = summary(&outcomes, made, bytes, failed.len(), &last);
                     self.saves.left_out = Some(last.left.clone());
                     self.saves.last_all = Some(last);
@@ -2126,6 +2144,9 @@ impl AppState {
                             std::time::Duration::from_secs(12),
                         );
                     }
+                }
+                if let Some(note) = one_unread {
+                    self.notify_long(note);
                 }
                 if let Some(note) = open_note(&open, one.then(|| results[0].1.as_str())) {
                     self.notify_long(note);
@@ -2283,6 +2304,10 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
     if failed > 0 {
         t.push_str(&format!(" {} couldn't be backed up.", games(failed)));
     }
+    if !last.unread.is_empty() {
+        let who: Vec<&str> = last.unread.iter().map(|(_, n, _)| n.as_str()).collect();
+        t.push_str(&format!(" Not complete, as Lodestar can't read a folder of its saves: {}.", names(&who)));
+    }
     let mut out = vec![];
     if cloud > 0 {
         out.push(format!(
@@ -2412,6 +2437,7 @@ mod tests {
             newer,
             list: String::new(),
             settings: false,
+            partial: false,
             store_name: String::new(),
             console: String::new(),
             roots: vec![],
@@ -2499,6 +2525,7 @@ mod tests {
             newer: false,
             list: String::new(),
             settings: false,
+            partial: false,
             store_name: String::new(),
             console: console.into(),
             roots: vec![],
@@ -3047,6 +3074,44 @@ mod tests {
         settle(&mut st);
         assert_ne!(st.save_status(id), Some(SaveStatus::Locked));
         assert!(st.saves.locked_at.is_none());
+    }
+
+    /// A folder of its saves can't be read: the result of a backup and the game's page name it.
+    #[test]
+    fn a_folder_that_cant_be_read_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let two = [("other.desktop", "Other Game"), ("madeup.desktop", "Made-up Quest")];
+        let two = two.map(|(id, name)| ScannedGame::new(Source::Desktop, id, name));
+        crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&two, &[Source::Desktop]).unwrap();
+        st.reload_library();
+        let id = st.library.games.iter().find(|g| g.name == "Made-up Quest").unwrap().id;
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let deep = st.paths.home.join("saves/deep");
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(st.paths.home.join("saves/a.sav"), b"one").unwrap();
+        st.add_own_save_folder(id, st.paths.home.join("saves"));
+        std::fs::set_permissions(&deep, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&deep).is_ok() {
+            return; // Root reads everything.
+        }
+        let note = "Lodestar can't read the folder ~/saves/deep, so nothing in it is backed up.";
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        assert!(st.toasts.iter().any(|t| t.text.ends_with(note)), "after a backup");
+        st.look_for_page(id);
+        settle(&mut st);
+        let home = st.paths.home.clone();
+        assert_eq!(unread_note(&st.page_saves(id).unwrap().unread, &home).as_deref(), Some(note));
+        assert_eq!(st.latest_backup(id).unwrap().lacks(), " · a folder couldn't be read");
+        st.back_up_all_saves();
+        settle(&mut st);
+        let toast = st.toasts.iter().last().unwrap().text.clone();
+        assert!(toast.contains("Not complete, as Lodestar can't read a folder of its saves"), "{toast}");
+        assert_eq!(st.saves.last_all.as_ref().unwrap().unread.len(), 1);
+        std::fs::set_permissions(&deep, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
     /// The question before a restore counts the saves that are newer than the backup and not in it.

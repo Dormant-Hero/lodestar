@@ -36,6 +36,8 @@ pub struct Backup {
     /// their names (a backup from before that was told by them too). The list may know better
     /// ([`Backup::check_settings`]).
     pub settings: bool,
+    /// A folder of its saves couldn't be read (`Index::partial`).
+    pub partial: bool,
     /// The launcher's name for it, when the player gave it another (`Index::store_name`).
     pub store_name: String,
     /// An emulated game's console (`Index::console`).
@@ -59,6 +61,15 @@ pub struct ByName {
 }
 
 impl Backup {
+    /// What is missing in it, for a list of backups (nothing for most).
+    pub fn lacks(&self) -> &'static str {
+        match (self.settings, self.partial) {
+            (true, _) => " · only its settings",
+            (_, true) => " · a folder couldn't be read",
+            _ => "",
+        }
+    }
+
     /// How many Steam accounts it holds saves of (`…/userdata/<account>/…`, one for each).
     pub fn steam_accounts(&self) -> usize {
         let account = |p: &PathBuf| {
@@ -99,6 +110,7 @@ impl Backup {
             store_name: idx.store_name.clone(),
             console: idx.console.clone(),
             settings,
+            partial: idx.partial,
             roots: held(&|_| true),
             save_roots: held(&|f| !settings && !no_save(f)),
             by_name: (idx.files.iter().filter(|f| no_save(f)))
@@ -746,6 +758,11 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
     let own: Vec<PathBuf> = limits.own.iter().cloned().chain(real).collect();
     let mut kept: std::collections::HashSet<PathBuf> =
         games.iter().flat_map(|list| always_kept(list, &own, m)).collect();
+    // A backup without a folder that couldn't be read stands for none that has all.
+    for list in games.iter().filter(|l| l.iter().any(|b| b.partial)) {
+        let whole: Vec<Backup> = list.iter().filter(|b| !b.partial).cloned().collect();
+        kept.extend(always_kept(&whole, &own, m));
+    }
     for list in games.iter().filter(|l| l.first().is_some_and(|b| limits.unsure.contains(&b.game.key()))) {
         let mut names: Vec<String> = list.iter().map(|b| crate::saves_app::name_key(b.launcher_name())).collect();
         names.sort();
@@ -773,10 +790,14 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
     for list in &mut games {
         // How long they are kept (regular ones; "before a restore" ones always stay).
         let regular: Vec<&Backup> = list.iter().filter(|b| b.kind != Kind::BeforeRestore).collect();
-        let times: Vec<i64> = regular.iter().map(|b| b.created).collect();
-        let mut stays = vec![false; times.len()];
-        for keep in limits.keeps(list) {
-            stays.iter_mut().zip(keep.stays(&times, now)).for_each(|(s, k)| *s |= k);
+        let mut stays = vec![false; regular.len()];
+        // (The complete ones are counted without the others too: none goes because of those.)
+        for whole in [false, true] {
+            let of: Vec<usize> = (0..regular.len()).filter(|i| !whole || !regular[*i].partial).collect();
+            let times: Vec<i64> = of.iter().map(|i| regular[*i].created).collect();
+            for keep in limits.keeps(list) {
+                of.iter().zip(keep.stays(&times, now)).for_each(|(i, k)| stays[*i] |= k);
+            }
         }
         let gone: Vec<Backup> = regular
             .into_iter()
@@ -789,10 +810,14 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
                 list.retain(|x| x.path != b.path);
             }
         }
-        // The size per game: oldest first.
+        // The size per game: oldest first (those without a folder before the complete ones, which go only
+        // when they are too big by themselves).
         if let Some(max) = limits.per_game {
             while list.iter().map(|b| b.size).sum::<u64>() > max {
-                let Some(old) = list.iter().rev().find(|b| !protected(b)).cloned() else { break };
+                let whole: u64 = list.iter().filter(|b| !b.partial).map(|b| b.size).sum();
+                let free = || list.iter().rev().filter(|b| !protected(b));
+                let old = free().find(|b| b.partial).or_else(|| free().next().filter(|_| whole > max));
+                let Some(old) = old.cloned() else { break };
                 if !remove(&old, &mut tidy) {
                     break;
                 }
@@ -813,11 +838,13 @@ pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: 
             if total <= max {
                 break;
             }
+            let whole: u64 = games.iter().flatten().filter(|b| !b.partial).map(|b| b.size).sum();
+            let free = |b: &&Backup| !protected(b) && (b.partial || whole > max);
             let oldest = games
                 .iter()
                 .enumerate()
-                .flat_map(|(gi, list)| list.iter().filter(|b| !protected(b)).map(move |b| (gi, b.clone())))
-                .min_by_key(|(_, b)| b.created);
+                .flat_map(|(gi, list)| list.iter().filter(free).map(move |b| (gi, b.clone())))
+                .min_by_key(|(_, b)| (!b.partial, b.created));
             let Some((gi, b)) = oldest else {
                 tidy.over_total = Some(total);
                 break;
@@ -1059,6 +1086,42 @@ mod tests {
             always_kept(&[b("3", true), b("2", false), b("1", false)], &[], None),
             [PathBuf::from("3"), "2".into()]
         );
+    }
+
+    /// Backups made while a folder couldn't be read take no complete one's place, under any limit.
+    #[test]
+    fn a_backup_without_a_folder_pushes_out_no_complete_one() {
+        let size = {
+            let f = folder();
+            fs::metadata(from(&f, 1_000, Kind::Manual, &[(&f.saves, "", 5_000)])).unwrap().len()
+        };
+        let limits = [
+            last(2),
+            Limits { keep: Keep::Thinned, ..Default::default() },
+            Limits { keep: Keep::Last(0), per_game: Some(size * 5 / 2), ..Default::default() },
+            Limits { keep: Keep::Last(0), total: Some(size * 5 / 2), ..Default::default() },
+        ];
+        for l in &limits {
+            let f = folder();
+            let mut paths = vec![];
+            for i in 1..=6 {
+                let when = 1_000 + i;
+                // The two complete ones, then four without a folder.
+                let p = from(&f, when, Kind::AfterPlay, &[(&f.saves, "", 5_000)]);
+                if i > 2 {
+                    let mut plan = plan_of(&f.saves, &["s.sav"]);
+                    plan.game.source_id = "1".into();
+                    (plan.kind, plan.created) = (Kind::AfterPlay, when);
+                    fs::remove_file(&p).unwrap();
+                    archive::write_about(&p, &plan, &archive::About { partial: true, ..Default::default() }).unwrap();
+                }
+                paths.push(p);
+                enforce(&f.folder, None, l, &paths[i as usize - 1..], when);
+            }
+            assert!(paths[0].exists() || l.keep == Keep::Thinned, "{l:?}");
+            assert!(paths[1].exists() && paths[5].exists(), "{l:?}");
+            assert!(paths[2..].iter().filter(|p| p.exists()).count() < 4, "they have limits too: {l:?}");
+        }
     }
 
     #[test]

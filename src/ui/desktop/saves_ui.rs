@@ -395,6 +395,10 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             pal,
         );
     }
+    if let Some(note) = crate::saves_app::unread_note(&v.unread, home) {
+        ui.add_space(4.0);
+        hint_text(ui, &note, pal);
+    }
     if v.refused > 0 {
         ui.add_space(4.0);
         let text = format!(
@@ -592,7 +596,7 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
             let sub = if b.newer {
                 format!("{} · Made by a newer Lodestar: update Lodestar to restore it", size_label(b.size))
             } else {
-                let what = if b.settings { " · only its settings" } else { "" };
+                let what = b.lacks();
                 format!("{} · {}{what}", size_label(b.size), b.kind.label())
             };
             row(ui, pal, &when_label(b.created), &[(sub, pal.dim)], |ui| {

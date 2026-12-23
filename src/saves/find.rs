@@ -928,6 +928,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     for f in [own, now] {
         out.found.too_many |= f.too_many;
         out.found.skipped.extend(f.skipped);
+        out.found.unread.extend(f.unread);
         for (root, files) in f.roots {
             out.found.roots.entry(root).or_default().extend(files);
         }
@@ -942,6 +943,8 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             }
         }
     }
+    out.found.unread.sort();
+    out.found.unread.dedup();
     // Never Steam's login files, wherever they are (Steam for Windows in a prefix).
     for files in out.found.roots.values_mut() {
         files.retain(|f| !steam_secret(f));
@@ -1482,6 +1485,9 @@ fn guess(prefix: &Path, env: &Env, names: &[String], out: &mut walk::Found) {
                         "save backups: a big folder in a game's own prefix isn't taken for saves: {bytes} bytes"
                     );
                     continue;
+                }
+                if !one.roots.is_empty() {
+                    out.unread.extend(one.unread);
                 }
                 for (root, files) in one.roots {
                     out.roots.entry(root).or_default().extend(files);

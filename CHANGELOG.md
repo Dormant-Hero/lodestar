@@ -100,6 +100,8 @@
 - A game you removed from Lutris and added again gets back the save folders you added for it and those you left out.
 - **Two games with long names that begin alike no longer share one backup folder**, where only one of them was on the
   Save backups page. Games with very long Japanese or Chinese names, which couldn't be backed up, now can.
+- **When Lodestar can't read one of a game's save folders, it says so** on the game's page and after the backup, and
+  names the folder. The rest is backed up, and such a backup never takes the place of a complete one.
 
 ### Top bar
 - **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or

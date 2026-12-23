@@ -38,6 +38,8 @@ pub(crate) struct Saves {
     blocked: bool,
     restoring: bool,
     restored: Option<Result<String, String>>,
+    /// Its folders that can't be read ([`crate::saves_app::unread_note`]).
+    unread: Option<String>,
     /// The game's own choices, and what all games have.
     own: (Option<When>, Option<Keep>),
     all: (When, Keep),
@@ -96,6 +98,7 @@ impl Saves {
             blocked: st.restore_waits(id),
             restoring: st.saves.restoring == Some(id),
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
+            unread: (st.page_saves(id)).and_then(|v| crate::saves_app::unread_note(&v.unread, &st.paths.home)),
             own: (own.when(), own.keep()),
             all: (c.when(), c.keep_rule()),
         })
@@ -113,6 +116,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     ui.add_space(6.0);
     // The status, with its mark.
     let (icon, colour) = match &s.status {
+        _ if s.unread.is_some() => (Icon::Save, tone(ChipTone::Warn, pal)),
         SaveStatus::BackedUp { .. } => (Icon::SavedCheck, tone(ChipTone::Good, pal)),
         SaveStatus::Changed { .. } | SaveStatus::NotYet => (Icon::Save, tone(ChipTone::Warn, pal)),
         SaveStatus::InBackups { settings: true, .. } => (Icon::Save, tone(ChipTone::Warn, pal)),
@@ -125,6 +129,10 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         let text = RichText::new(s.status.line(s.now)).size(look.text_pt).color(pal.text);
         ui.add(egui::Label::new(text).wrap());
     });
+    if let Some(note) = &s.unread {
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(note).size(look.text_pt - 1.0).color(tone(ChipTone::Warn, pal))).wrap());
+    }
     if let Some(q) = &s.number {
         ui.add_space(6.0);
         ui.add(egui::Label::new(RichText::new(q.text()).size(look.text_pt).color(pal.text)).wrap());

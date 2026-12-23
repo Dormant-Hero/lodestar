@@ -387,6 +387,9 @@ fn last_all(ui: &mut Ui, st: &AppState, pal: &Pal, click: &mut Option<Click>) {
                 let text: Vec<String> = l.failed.iter().map(|(_, n, why)| format!("{n} ({why})")).collect();
                 line(ui, format!("Couldn't be backed up ({}):", l.failed.len()), pal.danger, text.join("; "));
             }
+            for (_, name, note) in &l.unread {
+                line(ui, format!("{name}:"), tone(ChipTone::Warn, pal), note.clone());
+            }
             if !l.left.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -756,7 +759,7 @@ fn backup_row(ui: &mut Ui, b: &Backup, shown: bool, restore: bool, blocked: bool
                 let sub = if b.newer {
                     format!("{} · made by a newer Lodestar: update Lodestar to restore it", size_label(b.size))
                 } else {
-                    let what = if b.settings { " · only its settings" } else { "" };
+                    let what = b.lacks();
                     format!("{} · {} · {}{what}", b.kind.label(), files_label(b.files), size_label(b.size))
                 };
                 ui.label(RichText::new(sub).size(12.0).color(pal.dim));
