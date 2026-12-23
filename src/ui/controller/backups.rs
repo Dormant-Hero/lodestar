@@ -253,7 +253,7 @@ impl ControllerUi {
         let cloud = st.restore_cloud_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let fuller = st.fuller_backups_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let text = format!(
-            "{}.\n\nEach game's newest backup goes back, and the saves it has now are backed up first. While a game is \
+            "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
              running, nothing is restored.{fuller}{cloud}",
             names.join(", ")
         );

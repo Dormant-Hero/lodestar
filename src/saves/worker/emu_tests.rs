@@ -250,3 +250,73 @@ fn everything_waits_while_the_emulator_is_open() {
     restore_now(&h, b).unwrap();
     assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "save");
 }
+
+/// Restoring follows the same rules as for other games: only the file it replaces is copied
+/// first, what the backup doesn't have stays, and the page doesn't say "changed" of saves that are
+/// in a backup.
+#[test]
+fn a_restore_copies_what_it_replaces_and_the_page_agrees() {
+    let h = quest();
+    let dir = h.ra.join("saves/mGBA");
+    let quest = dir.join("Quest.srm");
+    let made = ["first", "second"].map(|s| {
+        fs::write(&quest, s).unwrap();
+        assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)), "{s}");
+        newest(&h).path
+    });
+    fs::write(&quest, "the third").unwrap();
+    assert_eq!(view(&h).changed, Some(true));
+    // An earlier one put back, then the saves from before that.
+    let r = restore_now(&h, made[0].clone()).unwrap();
+    assert_eq!((read(&quest).as_str(), view(&h).changed), ("first", Some(false)));
+    let undo = r.undo.expect("the save it replaced");
+    let kept = archive::read_index(&undo).unwrap();
+    assert_eq!(kept.files.iter().map(|f| f.rel.clone()).collect::<Vec<_>>(), ["Quest.srm"]);
+    restore_now(&h, undo).unwrap();
+    assert_eq!((read(&quest).as_str(), view(&h).changed), ("the third", Some(false)));
+    // The game made another file since: counted before, left there, and worth a backup.
+    let clock = write(&dir.join("Quest.rtc"), b"clock");
+    let soon = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    for p in [&clock, &dir.join("Other.srm")] {
+        fs::File::options().write(true).open(p).unwrap().set_modified(soon).unwrap();
+    }
+    let count = job(&h, Job::Newer { game: h.info(), backup: made[1].clone() });
+    assert!(matches!(count[..], [Done::Newer { count: 1, .. }]), "{count:?}");
+    let r = restore_now(&h, made[1].clone()).unwrap();
+    // (Other games save there too, so the files left aren't counted after it.)
+    assert_eq!((read(&quest).as_str(), read(&clock).as_str(), r.left_alone), ("second", "clock", 0));
+    assert_eq!(view(&h).changed, Some(true));
+}
+
+/// Two saves of one size written within a second are two saves.
+#[test]
+fn a_save_of_the_same_second_is_not_taken_for_an_earlier_one() {
+    let h = quest();
+    let quest = h.ra.join("saves/mGBA/Quest.srm");
+    let at = |text: &str, nanos: u32| {
+        fs::write(&quest, text).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, nanos);
+        fs::File::options().write(true).open(&quest).unwrap().set_modified(time).unwrap();
+    };
+    at("first", 1_000);
+    back_up_now(&h, Kind::Manual);
+    at("again", 2_000);
+    assert_eq!(view(&h).changed, Some(true));
+    at("first", 3_000);
+    assert_eq!(view(&h).changed, Some(false), "written again, the same");
+}
+
+/// … and where RetroArch keeps them now, once its save folder was changed.
+#[test]
+fn the_page_agrees_after_the_save_folder_moved() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::create_dir_all(h.home.join("Elsewhere")).unwrap();
+    write(&h.ra.join("retroarch.cfg"), b"savefile_directory = \"~/Elsewhere\"\n");
+    restore_now(&h, b.clone()).unwrap();
+    assert_eq!(view(&h).changed, Some(false));
+    assert!(restore_now(&h, b).unwrap().same);
+    write(&h.home.join("Elsewhere/mGBA/Quest.srm"), b"played on");
+    assert_eq!(view(&h).changed, Some(true));
+}

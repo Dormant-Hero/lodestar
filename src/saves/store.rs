@@ -5,7 +5,8 @@
 //! The limits (how long each game's are kept: `rules::Keep`, a size per game, a size in total) remove the oldest
 //! backups first and say what they removed. Never removed: the backup just made, a game's newest
 //! backup, the newest from each place it kept saves in and one that held far more there than those
-//! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), any
+//! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), the
+//! one it was last restored from (`worker`), any
 //! "before a restore" backup (it may hold the only copy of saves the player had; a restore never
 //! keeps two the same, and only the player removes them), and anything that isn't a readable
 //! Lodestar backup of the game in its own folder (an unreadable zip is never taken for an old one).
@@ -30,6 +31,8 @@ pub struct Backup {
     pub newer: bool,
     /// The save-location list's name for the game (`Index::list`; empty in older backups).
     pub list: String,
+    /// It has only the game's settings (`Index::settings`).
+    pub settings: bool,
     /// An emulated game's console (`Index::console`).
     pub console: String,
     /// Its save folders, as they were when it was made, and the bytes it holds from each.
@@ -58,6 +61,7 @@ impl Backup {
             newer: idx.format > archive::FORMAT,
             list: idx.list.clone(),
             console: idx.console.clone(),
+            settings: idx.settings,
             roots,
         }
     }
@@ -382,6 +386,8 @@ pub struct Limits {
     pub named: std::collections::HashMap<String, Vec<Keep>>,
     pub per_game: Option<u64>,
     pub total: Option<u64>,
+    /// Kept whatever the limits say: those the player is about to restore, and those last restored.
+    pub wanted: std::collections::HashSet<PathBuf>,
 }
 
 impl Limits {
@@ -464,12 +470,16 @@ impl Tidy {
     }
 }
 
-/// Bring the folder within the limits (see the module notes). `just_made` is never removed.
+/// Bring the folder within the limits (see the module notes). `just_made` is never removed, nor one
+/// that waits to be restored ([`Limits::wanted`]).
 pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
     let mut tidy = Tidy::default();
     let mut games = list_all(folder);
     let kept: std::collections::HashSet<PathBuf> = games.iter().flat_map(|list| always_kept(list)).collect();
-    let protected = |b: &Backup| just_made.contains(&b.path) || b.kind == Kind::BeforeRestore || kept.contains(&b.path);
+    let protected = |b: &Backup| {
+        let asked = just_made.contains(&b.path) || limits.wanted.contains(&b.path);
+        asked || b.kind == Kind::BeforeRestore || kept.contains(&b.path)
+    };
     let remove = |b: &Backup, tidy: &mut Tidy| -> bool {
         match std::fs::remove_file(&b.path) {
             Ok(()) => {

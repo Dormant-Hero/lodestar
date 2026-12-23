@@ -110,7 +110,7 @@ fn poll_pick(st: &mut AppState, p: &mut SavesPage) -> bool {
     }
     let c = &mut st.config.save_backups;
     c.folder = (dir != crate::saves::default_folder(&st.paths)).then_some(dir);
-    st.count_saves();
+    st.saves_folder_changed();
     true
 }
 
@@ -347,8 +347,8 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     hint_text(
         ui,
         "Over a limit, the oldest backups go first. Always kept: each game's newest backup from each place it has \
-         saved in, one that held far more than the later ones, and those made before a restore. This page notes the \
-         latest removal until Lodestar closes.",
+         saved in, one that held far more than the later ones, the one you last restored, and those made before a \
+         restore. This page notes the latest removal until Lodestar closes.",
         pal,
     );
     ui.add_space(8.0);

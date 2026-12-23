@@ -170,8 +170,19 @@ pub const EXPERIMENTAL: &str = "Experimental";
 pub const EXPERIMENTAL_NOTE: &str = "Save backups are new, and Lodestar may miss some games' saves. Keep a copy of your \
                                      own of any save you can't lose.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
-pub const RESTORE_NOTE: &str = "Your current saves are backed up first: restoring that backup puts them back. Files \
-                                 this backup adds stay.";
+pub const RESTORE_NOTE: &str = "The save files it replaces are backed up first: restoring that backup puts them back. \
+                                 Files it adds stay, and so do save files here that it doesn't have.";
+
+/// Everything found of a game is what the save-location list calls settings.
+pub const ONLY_SETTINGS: &str = "Only this game's settings were found, not its saves.";
+/// … and what about its saves (`registry`: its progress is in the Windows registry).
+pub fn only_settings_more(registry: bool) -> &'static str {
+    if registry {
+        "Its progress is in the Windows registry, which Lodestar can't back up yet."
+    } else {
+        "If you have saved in it, add its save folder."
+    }
+}
 
 /// Settings → Save backups (`[save_backups]` in config.toml).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

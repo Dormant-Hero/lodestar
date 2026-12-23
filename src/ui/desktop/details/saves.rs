@@ -152,10 +152,16 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 }
             }
             _ => {
-                if ui
-                    .add_enabled(!s.busy, egui::Button::new("Back up now"))
-                    .on_hover_text("Back up this game's saves now")
-                    .clicked()
+                if s.status == (SaveStatus::OnlySettings { registry: false })
+                    && ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked()
+                {
+                    acts.push(Action::SaveBackups(id));
+                }
+                if !matches!(s.status, SaveStatus::LeftOut { .. })
+                    && ui
+                        .add_enabled(!s.busy, egui::Button::new("Back up now"))
+                        .on_hover_text("Back up this game's saves now")
+                        .clicked()
                 {
                     acts.push(Action::BackUpGame(id));
                 }

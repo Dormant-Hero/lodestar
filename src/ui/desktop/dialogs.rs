@@ -141,6 +141,7 @@ fn modal_closing<R>(
         .corner_radius(10)
         .inner_margin(egui::Margin::same(MODAL_PAD))
         .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(120) });
+    opened_last(ctx, Id::unique(id));
     let resp =
         egui::Modal::new(Id::unique(id)).frame(frame).backdrop_color(Color32::from_black_alpha(140)).show(ctx, |ui| {
             ui.set_width(width);
@@ -155,6 +156,22 @@ fn modal_closing<R>(
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
     };
     (resp.inner, close)
+}
+
+/// Called before each showing of the modal `id`: one that just opened goes over those open
+/// already. egui leaves two that appear in the same pass in the order they had when they were last
+/// open (or pressed), so the one drawn later, a question of the other's, could stay hidden beneath
+/// it. The last one that opened is brought to the top once more in its second pass.
+pub(super) fn opened_last(ctx: &egui::Context, id: Id) {
+    let layer = egui::Modal::default_area(id).layer();
+    let key = Id::unique("ls_modal_opened_last").with(ctx.viewport_id());
+    if !ctx.memory(|m| m.areas().visible_last_frame(&layer)) {
+        ctx.data_mut(|d| d.insert_temp(key, layer));
+        ctx.request_repaint();
+    } else if ctx.data(|d| d.get_temp::<egui::LayerId>(key)) == Some(layer) {
+        ctx.data_mut(|d| d.remove::<egui::LayerId>(key));
+        ctx.move_to_top(layer);
+    }
 }
 
 pub(crate) fn title(ui: &mut Ui, text: &str, sub: Option<&str>, pal: &Pal, family: &egui::FontFamily) {

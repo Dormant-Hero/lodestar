@@ -18,6 +18,23 @@
   with a note that part of its progress isn't in the backups.
 - A game you haven't played yet is no longer said to save somewhere Lodestar doesn't know: it says it hasn't seen the
   game played yet.
+- **Restore… always asks its question where you can see it.** "Restore saves?" could open behind the list of backups,
+  so that Restore… seemed to do nothing. It also no longer opens by itself later, after a backup.
+- **After you put back an earlier backup, the game's page says its saves are backed up**, not that they changed.
+- **After you moved a game to another Wine prefix, its page compares its saves where they are now.** It said they had
+  changed since the backup even when they were the same ones.
+- **The question before a restore says exactly what happens**: the save files the backup replaces are backed up first,
+  and any others stay. When newer saves will stay beside the restored ones, it says how many, as some games carry on
+  from the newest.
+- When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
+  other files there are that the backup doesn't have.
+- The limits no longer remove a backup you are restoring, nor the one each game was last restored from.
+- A game's page is up to date after you change the backup folder or switch save backups off and on, and shows the
+  backups of a game you added again from the start.
+- **Lodestar says when it found only a game's settings, not its saves**, and offers to add the save folder. Such a game
+  was shown as backed up. Its settings are still backed up.
+- Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
+  them no longer shows the saves as changed since the backup.
 
 ### Settings
 - **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under

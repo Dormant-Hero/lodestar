@@ -6,7 +6,7 @@
 //! did, and the games it leaves out with why. Shown in place of the games, like Statistics; Esc
 //! or "Back to games" closes it.
 
-use super::dialogs::{Buttons, footer, modal, title};
+use super::dialogs::{Buttons, footer, modal_esc_only, title};
 use super::emulation_ui::{ChipTone, card, empty_row, experimental_tag, group_title, row_separator, tone};
 use super::settings::Tab;
 use super::{Action, DesktopUi, Pal};
@@ -151,11 +151,18 @@ impl DesktopUi {
                 Ask::Many { ids, .. } => ids.clone(),
             };
             let cloud = st.restore_cloud_note(&ids);
-            let fuller = match &a {
-                Ask::One { id, backup, .. } => st.fuller_backup_note(*id, &backup.path),
-                Ask::Many { ids, .. } => st.fuller_backups_note(ids),
+            let notes = match &a {
+                Ask::One { id, backup, .. } => {
+                    st.count_newer(*id, &backup.path);
+                    [st.newer_note(*id, &backup.path), st.fuller_backup_note(*id, &backup.path)]
+                }
+                Ask::Many { ids, .. } => [None, st.fuller_backups_note(ids)],
             };
-            match ask(ui.ctx(), &a, (cloud.as_deref(), fuller.as_deref()), blocked, &pal, &bold) {
+            let answer = ask(ui.ctx(), &a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
+            if answer.is_some() {
+                st.saves.newer = None;
+            }
+            match answer {
                 Some(true) => {
                     page.ask = None;
                     click = Some(Click::Restore(a));
@@ -843,13 +850,13 @@ fn note(k: LeftOut) -> String {
 fn ask(
     ctx: &egui::Context,
     a: &Ask,
-    (cloud, fuller): (Option<&str>, Option<&str>),
+    (cloud, notes): (Option<&str>, &[Option<String>]),
     blocked: bool,
     pal: &Pal,
     fam: &egui::FontFamily,
 ) -> Option<bool> {
     let mut answer = None;
-    let (_, close) = modal(ctx, "ls_backups_ask", pal, 460.0, |ui| {
+    let (_, close) = modal_esc_only(ctx, "ls_backups_ask", pal, 460.0, |ui| {
         let (head, sub, text) = match a {
             Ask::One { name, backup, .. } => (
                 "Restore saves?".to_string(),
@@ -864,7 +871,7 @@ fn ask(
                 format!("Restore the latest saves of {}?", games_word(names.len())),
                 None,
                 format!(
-                    "{}: each game's newest backup goes back, and the saves it has now are backed up first. While a game is \
+                    "{}: each game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
                      running, nothing is restored.",
                     names.join(", ")
                 ),
@@ -872,7 +879,7 @@ fn ask(
         };
         title(ui, &head, sub.as_deref(), pal, fam);
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
-        if let Some(note) = fuller {
+        for note in notes.iter().flatten() {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
         }
