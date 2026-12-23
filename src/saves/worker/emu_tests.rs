@@ -369,3 +369,27 @@ fn the_page_agrees_after_the_save_folder_moved() {
     write(&h.home.join("Elsewhere/mGBA/Quest.srm"), b"played on");
     assert_eq!(view(&h).changed, Some(true));
 }
+
+/// What the question before restoring `backup` says of an emulated game's saves.
+fn said_before(h: &Home, backup: &Path) -> Vec<String> {
+    let got = job(h, Job::Newer { game: h.info(), backup: backup.to_path_buf() });
+    let found = got.into_iter().find_map(|d| if let Done::Newer { found, .. } = d { Some(found) } else { None });
+    found.expect("an answer").emulated
+}
+
+/// A save state that RetroArch loads by itself would bring back what a restore replaced.
+#[test]
+fn a_restore_says_that_retroarch_loads_a_save_state() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    assert_eq!(said_before(&h, &b), Vec::<String>::new(), "it doesn't, unless set to");
+    write(&h.ra.join("retroarch.cfg"), b"savestate_auto_load = \"true\"\n");
+    let said = said_before(&h, &b);
+    assert!(said.len() == 1 && said[0].contains("load a save state when this game starts"), "{said:?}");
+    write(&h.ra.join("saves/mGBA/Quest.srm"), b"played on");
+    assert_eq!(restore_now(&h, b.clone()).unwrap().emulated, said, "and after one of several games'");
+    // Set otherwise for this game alone.
+    write(&h.ra.join("config/mGBA/Quest.cfg"), b"savestate_auto_load = \"false\"\n");
+    assert_eq!(said_before(&h, &b), Vec::<String>::new());
+}

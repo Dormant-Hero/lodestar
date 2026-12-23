@@ -171,6 +171,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         let notes = [
             st.accounts_note(d.id, &b.path),
             st.left_note(d.id, &b.path),
+            st.emulated_note(d.id, &b.path),
             st.newer_note(d.id, &b.path),
             st.fuller_backup_note(d.id, &b.path),
         ];

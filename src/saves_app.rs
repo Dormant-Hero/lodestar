@@ -1243,6 +1243,13 @@ impl AppState {
         (!lines.is_empty()).then(|| lines.join(" "))
     }
 
+    /// What the question says of an emulated game's saves, once looked up.
+    pub fn emulated_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        let notes = &found.as_ref()?.emulated;
+        (!notes.is_empty()).then(|| notes.join(" "))
+    }
+
     /// What the question says of saves that will stay beside the restored ones, once counted.
     pub fn newer_note(&self, id: GameId, backup: &Path) -> Option<String> {
         let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
@@ -1410,7 +1417,13 @@ impl AppState {
                     Ok(r) if r.same => {
                         Went::Same { notes: left_folders_note(&r, &self.paths.home).unwrap_or_default() }
                     }
-                    Ok(r) => Went::Restored { notes: restore_notes(&r, &self.paths.home) },
+                    // (For one game, its question said the rest.)
+                    Ok(r) => {
+                        let mut notes = vec![restore_notes(&r, &self.paths.home)];
+                        notes.retain(|n| !n.is_empty());
+                        notes.extend(r.emulated);
+                        Went::Restored { notes: notes.join(" ") }
+                    }
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
                         Went::Not(why)

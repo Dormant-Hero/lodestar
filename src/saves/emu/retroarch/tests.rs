@@ -67,8 +67,14 @@ impl Home {
 fn without_settings_saves_are_in_its_own_folder_by_core() {
     let h = home();
     let f = h.filing();
-    let usual =
-        Filing { folder: h.own.join("saves"), beside_rom: false, by_rom_folder: false, by_core: true, away: false };
+    let usual = Filing {
+        folder: h.own.join("saves"),
+        beside_rom: false,
+        by_rom_folder: false,
+        by_core: true,
+        away: false,
+        loads_state: false,
+    };
     assert_eq!(f, usual);
     // Its own folder too when the setting says "default" or nothing.
     for v in ["default", "", "~/.config/retroarch/saves"] {

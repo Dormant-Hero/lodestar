@@ -459,6 +459,7 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
         Some(RESTORE_NOTE.to_string()),
         st.accounts_note(id, backup),
         st.left_note(id, backup),
+        st.emulated_note(id, backup),
         st.newer_note(id, backup),
         st.restore_cloud_note(&[id]),
     ];

@@ -101,6 +101,8 @@ pub struct Saves {
     home: HashSet<String>,
     /// Folders (lower case) where the library has another game of its name.
     others: HashSet<String>,
+    /// RetroArch is set to load a save state when it starts.
+    pub loads_state: bool,
     /// The programs of its emulator, every install of it: a Flatpak by its folder in `~/.var/app`.
     pub programs: Vec<PathBuf>,
 }
@@ -276,6 +278,7 @@ impl EmuGame {
             if filing.away {
                 return Err(Unplaced::Away);
             }
+            out.loads_state |= filing.loads_state;
             let Some(dir) = filing.dir(core.library, f) else { continue };
             // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
             let disk = e.platform == FAMICOM_DISK
@@ -332,6 +335,11 @@ impl EmuGame {
 /// Two cores that are one emulator, with the same save files.
 const SAME_SAVES: &[(&str, &str)] = &[("Beetle PSX", "Beetle PSX HW")];
 
+/// Said before a restore, and after one of several games'.
+const LOADS_STATE: &str = "RetroArch is set to load a save state when this game starts, which can bring back other \
+                           progress than the restored saves. To start from them, turn that off first (in RetroArch: \
+                           Settings → Saving → Load State Automatically).";
+
 /// What the installs of the emulator `def` run as.
 fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
     let paths = reg.emulators.iter().filter(|e| e.def == def).flat_map(|e| match &e.kind {
@@ -348,6 +356,11 @@ impl Saves {
     pub fn holds(&self, file: &Path) -> bool {
         self.files.iter().any(|f| f.dir.join(&f.file) == file)
             || self.own.iter().any(|o| o == file || self.owns(o, file))
+    }
+
+    /// What the player should know when a backup is restored.
+    pub fn restore_notes(&self) -> Vec<String> {
+        self.loads_state.then(|| LOADS_STATE.to_string()).into_iter().collect()
     }
 
     /// The cores its files are of.

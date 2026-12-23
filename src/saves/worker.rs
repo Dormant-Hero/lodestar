@@ -257,6 +257,8 @@ pub struct Beside {
     pub count: usize,
     /// The backup's folders that won't be put back, and why.
     pub left: Vec<(PathBuf, super::aim::Why)>,
+    /// What else to know of an emulated game's saves ([`super::emu::Saves::restore_notes`]).
+    pub emulated: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -558,11 +560,14 @@ fn do_job(
             env.read_steam_cloud(game.steam_appid);
             let m = the_list(ctx, list);
             let count = newer_beside(&game, &env, m, &backup);
-            let left = archive::read_index(&backup).map(|idx| {
-                let super::aim::Aim { roots, left, .. } = super::aim::aim(&game, &env, m, &idx);
-                left.into_iter().filter(|_| roots.is_ok()).map(|l| (l.at, l.why)).collect()
-            });
-            send(Done::Newer { id: game.id, backup, found: Beside { count, left: left.unwrap_or_default() } });
+            let mut found = Beside { count, ..Default::default() };
+            if let Ok(idx) = archive::read_index(&backup)
+                && let super::aim::Aim { roots: Ok(_), left, places } = super::aim::aim(&game, &env, m, &idx)
+            {
+                found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
+                found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+            }
+            send(Done::Newer { id: game.id, backup, found });
         }
         Job::Look { game } => {
             let mut env = ctx.env();
@@ -724,7 +729,10 @@ fn do_job(
                 idle: &idle,
                 now: now(),
             };
-            let result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
+            let mut result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
+            if let Ok(r) = &mut result {
+                r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+            }
             // The limits never take the backup just restored, nor the undo.
             let mut stay: Vec<PathBuf> = result.as_ref().ok().and_then(|r| r.undo.clone()).into_iter().collect();
             stay.push(backup.clone());
