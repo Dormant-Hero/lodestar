@@ -14,8 +14,8 @@ use crate::saves::find::InRegistry;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
 use crate::saves::{
-    NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path,
-    size_label,
+    NO_STATES, NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note,
+    short_path, size_label,
 };
 use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
 use egui::{RichText, vec2};
@@ -308,6 +308,10 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     if !v.folders.is_empty() && v.registry.is_some() && !(v.only_settings && v.registry == Some(InRegistry::All)) {
         ui.add_space(4.0);
         hint_text(ui, REGISTRY_TOO, pal);
+    }
+    if st.library.get(d.id).is_some_and(|g| g.emu.is_some()) {
+        ui.add_space(4.0);
+        hint_text(ui, NO_STATES, pal);
     }
     let registry = v.registry == Some(InRegistry::All);
     if v.folders.is_empty() && !v.known && !new && !registry && v.prefix_shared && d.own.is_empty() && d.off.is_empty()

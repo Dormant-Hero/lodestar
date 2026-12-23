@@ -411,6 +411,22 @@ mod tests {
         st.back_up_game_saves(id);
         settle(&mut st);
         assert!(st.schedule().plays.is_empty(), "a backup by hand counts");
+        // One made with the game's emulator still open may not have the newest save.
+        st.saves_after_play(id);
+        settle(&mut st);
+        let results = vec![(id, "Quest".to_string(), Outcome::Made(1))];
+        let done = |open| crate::saves::worker::Done::BackedUp {
+            kind: Kind::Manual,
+            results: results.clone(),
+            open,
+            tidy: Default::default(),
+        };
+        st.saves_done(done(vec![id]));
+        assert!(st.toasts.last().unwrap().text.contains("Quest's emulator is open"), "said");
+        assert!(!st.schedule().plays.is_empty(), "still due");
+        st.saves_done(done(vec![]));
+        assert!(st.schedule().plays.is_empty());
+        settle(&mut st);
         // Only by hand, or on a timer: nothing after playing.
         for w in [When::ByHand, When::Daily] {
             st.config.save_backups.set_when(w);

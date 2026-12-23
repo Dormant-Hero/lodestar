@@ -158,6 +158,22 @@ fn fuller_note(backups: &[crate::saves::store::Backup], b: &crate::saves::store:
     ))
 }
 
+/// Said after a backup made while the emulator of the games `open` was running (`name`: of one game).
+fn open_note(open: &[GameId], name: Option<&str>) -> Option<String> {
+    Some(match (open.len(), name) {
+        (0, _) => return None,
+        (1, Some(n)) => format!(
+            "{n}'s emulator is open, and may write a newer save when it closes. Close it, then back up again to have \
+             that one too."
+        ),
+        (n, _) => format!(
+            "An emulator is open, and may write newer saves of {} when it closes. Close it, then back up again to have \
+             those too.",
+            if n == 1 { "1 game".to_string() } else { format!("{n} games") }
+        ),
+    })
+}
+
 /// The emulators found (which look for them it was, 0: none yet), and the game's own choice of
 /// emulator, profile and arguments.
 type PageEmulators = Option<(usize, Option<String>, Option<String>, String)>;
@@ -1457,7 +1473,7 @@ impl AppState {
                 self.saves_tidied(tidy, false);
                 self.count_saves();
             }
-            Done::BackedUp { kind: Kind::Timed, results, tidy } => {
+            Done::BackedUp { kind: Kind::Timed, results, tidy, .. } => {
                 self.timed_done(&results);
                 let changed = !tidy.removed.is_empty()
                     || results.iter().any(|r| matches!(r.2, Outcome::Made(_) | Outcome::Settings(_)));
@@ -1466,7 +1482,7 @@ impl AppState {
                     self.count_saves();
                 }
             }
-            Done::BackedUp { kind, results, tidy } => {
+            Done::BackedUp { kind, results, open, tidy } => {
                 let one = results.len() == 1;
                 let mut made = 0;
                 let mut bytes = 0;
@@ -1537,7 +1553,8 @@ impl AppState {
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
                         _ => {}
                     }
-                    if matches!(r, Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same) {
+                    // (With its emulator open, a newer save may follow.)
+                    if matches!(r, Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same) && !open.contains(id) {
                         self.plays_backed_up(*id);
                     }
                     self.look_again(*id);
@@ -1566,6 +1583,9 @@ impl AppState {
                             std::time::Duration::from_secs(12),
                         );
                     }
+                }
+                if let Some(note) = open_note(&open, one.then(|| results[0].1.as_str())) {
+                    self.notify_long(note);
                 }
                 for f in failed.iter().take(3) {
                     // The worker logged each without the file it names.

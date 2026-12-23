@@ -282,6 +282,8 @@ pub enum Done {
     BackedUp {
         kind: Kind,
         results: Vec<(GameId, String, Outcome)>,
+        /// The games whose emulator was still open then: it may hold a newer save in memory.
+        open: Vec<GameId>,
         tidy: Tidy,
     },
     Restored {
@@ -585,6 +587,7 @@ fn do_job(
             let mut made = vec![];
             let quiet = kind == Kind::Timed;
             let mut last = None;
+            let mut open = vec![];
             for (i, g) in games.iter().enumerate() {
                 // A game started, or the player asked for something: the rest another time.
                 if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
@@ -627,11 +630,17 @@ fn do_job(
                     Outcome::Failed(_) => log::info!("save backups: {}: couldn't be backed up", g.game.name),
                     _ => {}
                 }
+                if !quiet
+                    && !matches!(r, Outcome::NoSaves { .. } | Outcome::Cloud(..))
+                    && emulator_open(g, &env.home, &mut last)
+                {
+                    open.push(g.id);
+                }
                 results.push((g.id, g.game.name.clone(), r));
             }
             // This job's backups are kept whatever their time says (a clock set back).
             let tidy = ctx.tidy(&made);
-            send(Done::BackedUp { kind, results, tidy });
+            send(Done::BackedUp { kind, results, open, tidy });
         }
         Job::Restore { game, backup } => {
             let mut env = ctx.env();
@@ -735,11 +744,11 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
     match job {
         // Tried again later; the player asked for nothing.
         Job::Backup { kind: Kind::Timed, .. } => {
-            send(Done::BackedUp { kind: Kind::Timed, results: vec![], tidy: Tidy::default() });
+            send(Done::BackedUp { kind: Kind::Timed, results: vec![], open: vec![], tidy: Tidy::default() });
         }
         Job::Backup { games, kind, .. } => {
             let results = games.iter().map(|g| (g.id, g.game.name.clone(), Outcome::Failed(LOCKED.into()))).collect();
-            send(Done::BackedUp { kind, results, tidy: Tidy::default() });
+            send(Done::BackedUp { kind, results, open: vec![], tidy: Tidy::default() });
         }
         Job::Restore { game, .. } => send(Done::Restored {
             id: game.id,

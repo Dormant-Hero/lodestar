@@ -163,6 +163,9 @@ impl ControllerUi {
                 v.push(Item::info("Windows registry", crate::saves::REGISTRY_TOO));
             }
         }
+        if st.library.get(id).is_some_and(|g| g.emu.is_some()) {
+            v.push(Item::info("Save states", crate::saves::NO_STATES));
+        }
         v
     }
 

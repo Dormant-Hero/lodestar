@@ -265,11 +265,17 @@ fn everything_waits_while_the_emulator_is_open() {
     let mut open = std::process::Command::new(&exe).arg("60").spawn().unwrap();
     let refused = restore_now(&h, b.clone());
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
+    // By hand it is copied as it is, and said that a newer save may still be in memory.
+    let id = h.info().id;
+    let by_hand = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Manual, by_hand: true });
+    assert!(matches!(&by_hand[..], [Done::BackedUp { open, .. }] if *open == [id]), "{by_hand:?}");
     open.kill().unwrap();
     open.wait().unwrap();
     assert!(refused.unwrap_err().contains("Close it first"));
     assert!(matches!(&timed[..], [Done::BackedUp { results, .. }] if results.is_empty()), "still due: {timed:?}");
     assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "new");
+    let closed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Manual, by_hand: true });
+    assert!(matches!(&closed[..], [Done::BackedUp { open, .. }] if open.is_empty()), "{closed:?}");
     restore_now(&h, b).unwrap();
     assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "save");
 }

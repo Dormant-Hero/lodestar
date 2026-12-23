@@ -11,7 +11,8 @@
 - Where Lodestar can't find an emulated game's saves yet (other emulators, RetroArch cores it doesn't know yet, and
   Mega CD and Dreamcast games whose core keeps all games' saves in the same files), its Saves section says why, and you
   can add the folder yourself.
-- Lodestar notices an open RetroArch however it was started, so a restore isn't undone when it closes.
+- Lodestar notices an open RetroArch however it was started, so a restore isn't undone when it closes. If you back up a
+  game yourself while its emulator is open, Lodestar says that a newer save may still follow.
 - **Lodestar says when a game keeps its progress in the Windows registry**, not in files, instead of asking for a save
   folder that doesn't exist. That can't be backed up yet. A game that has save files as well is backed up as before,
   with a note that part of its progress isn't in the backups.
