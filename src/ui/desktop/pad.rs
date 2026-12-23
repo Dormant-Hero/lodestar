@@ -50,6 +50,8 @@ pub(super) enum Focused {
     Value,
     /// A text field: A leaves it focused (Enter would end the typing and drop the focus).
     Text,
+    /// A tile that can be moved (Settings → Top bar): the D-pad is its arrow keys, X its Delete.
+    Tile,
     Other,
 }
 
@@ -57,6 +59,7 @@ impl Focused {
     fn of(role: Option<Role>) -> Focused {
         match role {
             Some(Role::Slider | Role::SpinButton) => Focused::Value,
+            Some(Role::ListItem) => Focused::Tile,
             _ => Focused::Other,
         }
     }
@@ -118,6 +121,12 @@ pub(super) fn plan(nav: Nav, mode: Mode, focused: Focused) -> PadAct {
         Mode::Dialog => match (nav, focused) {
             (Nav::Left, Focused::Value) => PadAct::Step(false),
             (Nav::Right, Focused::Value) => PadAct::Step(true),
+            // A tile moves the focus by place, or carries itself once picked up (A).
+            (Nav::Left, Focused::Tile) => PadAct::Key(Key::ArrowLeft),
+            (Nav::Right, Focused::Tile) => PadAct::Key(Key::ArrowRight),
+            (Nav::Up, Focused::Tile) => PadAct::Key(Key::ArrowUp),
+            (Nav::Down, Focused::Tile) => PadAct::Key(Key::ArrowDown),
+            (Nav::Favorite, Focused::Tile) => PadAct::Key(Key::Delete),
             (Nav::Up | Nav::Left, _) => PadAct::Focus(F::Previous),
             // A with nothing focused first shows where you are.
             (Nav::Down | Nav::Right, _) | (Nav::Accept, Focused::Nothing) => PadAct::Focus(F::Next),
