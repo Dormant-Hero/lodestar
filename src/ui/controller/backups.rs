@@ -309,7 +309,8 @@ impl ControllerUi {
             ],
             now,
         )
-        .centred();
+        .centred()
+        .wide();
         m.select_act(&Act::CloseMenu);
         self.menus.push(m);
     }
@@ -373,10 +374,14 @@ impl ControllerUi {
 
 /// What the question before "Restore latest for these" says.
 fn restore_latest_text(st: &AppState, names: &[String], ids: &[GameId]) -> String {
+    // (All of them were ticked in the menu under it.)
+    let shown = &names[..names.len().min(12)];
+    let more =
+        if names.len() > shown.len() { format!(" and {} more", names.len() - shown.len()) } else { String::new() };
     let head = format!(
         "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
          running, nothing is restored.",
-        names.join(", ")
+        shown.join(", ") + &more
     );
     let notes = [
         Some(head),

@@ -64,6 +64,7 @@
   are no worlds yet.
 - Restoring a Minecraft backup puts the worlds in the folder the instance uses now, also when that has another name than
   the one they were backed up from.
+- In controller mode, the question before a restore is no longer cut off when it has a lot to say.
 - **Shorter messages after "Restore latest".** The message says in one line how many games were restored and how many
   you need to start once first. The Save backups page lists the games to start in one line, with the folders when you
   point at it. Restore latest on a game's row also shows that game, so you can see how it went.

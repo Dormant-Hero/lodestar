@@ -202,7 +202,8 @@ impl ControllerUi {
             now,
         )
         .with_subtitle(crate::ui::game_name(st, id))
-        .centred();
+        .centred()
+        .wide();
         // A stray double press must not replace the saves.
         m.select_act(&Act::CloseMenu);
         self.menus.push(m);
@@ -480,9 +481,9 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
         st.settings_backup(backup).then(|| crate::saves::SETTINGS_BACKUP.to_string()),
         st.fuller_backup_note(id, backup),
         st.given_note(id, backup),
+        st.offers_note(id, backup),
         Some(RESTORE_NOTE.to_string()),
         st.accounts_note(id, backup),
-        st.offers_note(id, backup),
         st.left_note(id, backup),
         st.emulated_note(id, backup),
         st.newer_note(id, backup),
