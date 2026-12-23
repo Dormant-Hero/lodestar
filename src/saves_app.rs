@@ -2353,6 +2353,7 @@ mod tests {
             console: String::new(),
             roots: vec![],
             save_roots: vec![],
+            by_name: vec![],
         };
         let v = [
             b("newer.zip", Kind::Manual, true),
@@ -2439,6 +2440,7 @@ mod tests {
             console: console.into(),
             roots: vec![],
             save_roots: vec![],
+            by_name: vec![],
         };
         st.saves.totals = Some(crate::saves::worker::Totals {
             // The copy a restore keeps doesn't say the console; the others in its folder do.

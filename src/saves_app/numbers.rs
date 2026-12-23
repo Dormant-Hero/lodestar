@@ -792,11 +792,11 @@ mod tests {
         st.set_game_keep(other, Some(Keep::Last(0)));
         settle(&mut st);
         let folder = st.config.save_backups.folder.clone().unwrap();
-        let tidy = crate::saves::store::enforce(&folder, &st.saves_limits(), &[], 1_800_000_000);
+        let tidy = crate::saves::store::enforce(&folder, None, &st.saves_limits(), &[], 1_800_000_000);
         assert!(tidy.removed.is_empty(), "{:?}", tidy.removed);
         st.answer_number(other, "12", false);
         settle(&mut st);
-        let tidy = crate::saves::store::enforce(&folder, &st.saves_limits(), &[], 1_800_000_000);
+        let tidy = crate::saves::store::enforce(&folder, None, &st.saves_limits(), &[], 1_800_000_000);
         assert_eq!(tidy.removed.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Made-up Quest"]);
     }
 
@@ -1154,12 +1154,12 @@ mod tests {
         let mut fresh = crate::saves::store::Limits { keep: crate::saves::rules::Keep::Last(1), ..Default::default() };
         fresh.unsure.insert("lutris-12".into());
         let folder = st.config.save_backups.folder.clone().unwrap();
-        assert!(crate::saves::store::enforce(&folder, &fresh, &[], 1_800_000_000).removed.is_empty());
+        assert!(crate::saves::store::enforce(&folder, None, &fresh, &[], 1_800_000_000).removed.is_empty());
         // Told apart, each has its own: the newest of each stays.
         let limits = crate::saves::store::Limits { unsure: Default::default(), ..st.saves_limits() };
         assert!(st.saves_limits().unsure.is_empty() && st.backups_of(other).len() == 2);
         let limits = crate::saves::store::Limits { keep: crate::saves::rules::Keep::Last(1), ..limits };
-        crate::saves::store::enforce(&folder, &limits, &[], 1_800_000_000);
+        crate::saves::store::enforce(&folder, None, &limits, &[], 1_800_000_000);
         let left = crate::saves::store::list_all(&folder, &limits.split);
         assert_eq!(left.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
     }

@@ -12,6 +12,7 @@
 //! Lodestar backup of the game in its own folder (an unreadable zip is never taken for an old one).
 
 use super::archive::{self, GameRef, Index, Kind};
+use super::manifest::Manifest;
 use super::rules::Keep;
 use std::path::{Path, PathBuf};
 
@@ -43,6 +44,18 @@ pub struct Backup {
     pub roots: Vec<(PathBuf, u64)>,
     /// The same without the files that are settings or logs; none for one with only settings.
     pub save_roots: Vec<(PathBuf, u64)>,
+    /// Its files that are settings or logs by their names alone.
+    pub by_name: Vec<ByName>,
+}
+
+/// A file told to be settings or a log by its name alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ByName {
+    pub path: PathBuf,
+    pub bytes: u64,
+    /// The player added its folder, or the file itself, to the game's save folders (not known in older
+    /// backups).
+    pub added: archive::Added,
 }
 
 impl Backup {
@@ -88,25 +101,58 @@ impl Backup {
             settings,
             roots: held(&|_| true),
             save_roots: held(&|f| !settings && !no_save(f)),
+            by_name: (idx.files.iter().filter(|f| no_save(f)))
+                .filter_map(|f| {
+                    let r = idx.roots.get(f.root)?;
+                    Some(ByName { path: Path::new(&r.path).join(&f.rel), bytes: f.size, added: r.added })
+                })
+                .collect(),
         }
     }
 
     /// Told by the names of its files alone, it may be of the game's saves after all: where the list
     /// names such a file as one, and in the player's own folders (`own`), as they know best.
-    pub fn check_settings(&mut self, own: &[PathBuf], m: Option<&super::manifest::Manifest>) {
+    pub fn check_settings(&mut self, own: &[PathBuf], m: Option<&Manifest>) {
         if !self.settings || self.newer {
             return;
         }
         let chosen = self.roots.iter().any(|(r, _)| own.iter().any(|o| o.starts_with(r) || r.starts_with(o)));
-        let names = [&self.list, &self.store_name, &self.game.name].map(String::as_str);
-        let names: Vec<&str> = names.into_iter().filter(|n| !n.is_empty()).collect();
-        let entry = m.and_then(|m| m.find(None, None, &names));
+        let entry = self.entry(m);
         if (chosen || entry.is_some())
             && let Ok(idx) = archive::read_index(&self.path)
             && (chosen || idx.files.iter().any(|f| entry.is_some_and(|e| e.names_save(file_name(&f.rel)))))
         {
             self.settings = idx.settings;
         }
+    }
+
+    /// The list's entry for its game.
+    fn entry<'a>(&self, m: Option<&'a Manifest>) -> Option<&'a super::manifest::Entry> {
+        let names = [&self.list, &self.store_name, &self.game.name].map(String::as_str);
+        let names: Vec<&str> = names.into_iter().filter(|n| !n.is_empty()).collect();
+        m.and_then(|m| m.find(None, None, &names))
+    }
+
+    /// Of its files that are settings by their names, those that may be saves all the same, for the
+    /// limits: named as one by the list, or in a folder a player added (`own`: every game's, as a game
+    /// may have had another id then). Those of a game the list doesn't know, or while there is no list,
+    /// too: nothing says they aren't. A log only when the list or the player names that very file.
+    fn may_be_saves(&self, own: &[PathBuf], m: Option<&Manifest>) -> Vec<(PathBuf, u64)> {
+        if self.by_name.is_empty() {
+            return vec![];
+        }
+        let entry = self.entry(m);
+        let may = |f: &&ByName| {
+            let name = f.path.file_name().unwrap_or_default().to_string_lossy();
+            entry.is_some_and(|e| e.names_save(&name))
+                || f.added == archive::Added::Files
+                || own.contains(&f.path)
+                || !super::names::is_log(&name)
+                    && (entry.is_none()
+                        || f.added == archive::Added::Folder
+                        || own.iter().any(|o| f.path.starts_with(o)))
+        };
+        self.by_name.iter().filter(may).map(|f| (f.path.clone(), f.bytes)).collect()
     }
 
     /// What a restore of it puts back.
@@ -182,25 +228,29 @@ impl Most {
 /// [`BESIDE`] backups of a place.
 ///
 /// The same again for the saves alone: settings and logs, however many bytes, stand for no save that
-/// was there before.
-fn always_kept(list: &[Backup]) -> Vec<PathBuf> {
-    let mut kept = kept_by(list.iter(), |b| &b.roots);
-    kept.extend(kept_by(list.iter().filter(|b| !b.save_roots.is_empty()), |b| &b.save_roots));
+/// was there before. And for each file that looks like settings but may be a save
+/// ([`Backup::may_be_saves`]), as nothing beside it stands for it.
+fn always_kept(list: &[Backup], own: &[PathBuf], m: Option<&Manifest>) -> Vec<PathBuf> {
+    let mut kept = kept_by(list.iter().map(|b| (b, b.roots.clone())));
+    let saves = list.iter().map(|b| (b, b.save_roots.clone()));
+    kept.extend(kept_by(saves.filter(|(_, s)| !s.is_empty())));
+    let unsure = list.iter().map(|b| (b, b.may_be_saves(own, m)));
+    kept.extend(kept_by(unsure.filter(|(_, s)| !s.is_empty())));
     kept.sort_by(|a, b| b.cmp(a));
     kept.dedup();
     kept
 }
 
-/// Those no limit removes, going by the bytes each `holds` from its folders.
-fn kept_by<'a>(list: impl Iterator<Item = &'a Backup>, held: impl Fn(&Backup) -> &[(PathBuf, u64)]) -> Vec<PathBuf> {
+/// Those no limit removes, going by the bytes each holds from its folders (or files).
+fn kept_by<'a>(list: impl Iterator<Item = (&'a Backup, Vec<(PathBuf, u64)>)>) -> Vec<PathBuf> {
     use std::collections::HashMap;
     let (mut places, mut folders) = (Most::default(), Most::default());
     let mut beside: HashMap<Spot, usize> = HashMap::new();
     let mut kept = vec![];
-    for b in list.filter(|b| b.kind != Kind::BeforeRestore) {
+    for (b, held) in list.filter(|(b, _)| b.kind != Kind::BeforeRestore) {
         // By place: the bytes, and the save folders in it.
         let mut holds: HashMap<Spot, (u64, HashMap<Spot, u64>)> = HashMap::new();
-        for (root, bytes) in held(b) {
+        for (root, bytes) in &held {
             let (sum, folders) = holds.entry(spot(root.parent().unwrap_or(root))).or_default();
             *sum = sum.saturating_add(*bytes);
             let one = folders.entry(spot(root)).or_default();
@@ -560,6 +610,8 @@ pub struct Limits {
     pub unsure: std::collections::HashSet<String>,
     /// Kept whatever the limits say: those the player is about to restore, and those last restored.
     pub wanted: std::collections::HashSet<PathBuf>,
+    /// The save folders the player added, of every game.
+    pub own: Vec<PathBuf>,
 }
 
 impl Limits {
@@ -571,6 +623,7 @@ impl Limits {
             games,
             per_game: mb(c.game_limit_mb),
             total: mb(c.total_limit_mb),
+            own: c.own.values().flatten().cloned().collect(),
             ..Default::default()
         }
     }
@@ -644,11 +697,15 @@ impl Tidy {
 }
 
 /// Bring the folder within the limits (see the module notes). `just_made` is never removed, nor one
-/// that waits to be restored ([`Limits::wanted`]).
-pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
+/// that waits to be restored ([`Limits::wanted`]). `m`: the list, for what of a backup is saves.
+pub fn enforce(folder: &Path, m: Option<&Manifest>, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
     let mut tidy = Tidy::default();
     let mut games = list_all(folder, &limits.split);
-    let mut kept: std::collections::HashSet<PathBuf> = games.iter().flat_map(|list| always_kept(list)).collect();
+    // (Backups name the folders without links in them.)
+    let real = limits.own.iter().filter_map(|p| std::fs::canonicalize(p).ok());
+    let own: Vec<PathBuf> = limits.own.iter().cloned().chain(real).collect();
+    let mut kept: std::collections::HashSet<PathBuf> =
+        games.iter().flat_map(|list| always_kept(list, &own, m)).collect();
     for list in games.iter().filter(|l| l.first().is_some_and(|b| limits.unsure.contains(&b.game.key()))) {
         let mut names: Vec<String> = list.iter().map(|b| crate::saves_app::name_key(b.launcher_name())).collect();
         names.sort();
@@ -808,7 +865,7 @@ mod tests {
         let undo = make(&f, "1", 500, Kind::BeforeRestore, 10);
         let undo2 = make(&f, "1", 600, Kind::BeforeRestore, 10);
         let undo3 = make(&f, "1", 700, Kind::BeforeRestore, 10);
-        let t = enforce(&f.folder, &Limits { keep: Keep::Last(5), ..Default::default() }, &[], 10_000);
+        let t = enforce(&f.folder, None, &Limits { keep: Keep::Last(5), ..Default::default() }, &[], 10_000);
         assert_eq!(t.removed.len(), 2);
         assert!(!made[0].exists() && !made[1].exists() && made[2].exists());
         assert!(undo.exists() && undo2.exists() && undo3.exists(), "a restore's undo is never removed");
@@ -823,6 +880,7 @@ mod tests {
         let a3 = make(&f, "a", 3_000, Kind::Manual, 40_000);
         let t = enforce(
             &f.folder,
+            None,
             &Limits { keep: Keep::Last(0), per_game: Some(90_000), total: None, ..Default::default() },
             &[],
             10_000,
@@ -832,6 +890,7 @@ mod tests {
         let b2 = make(&f, "b", 4_000, Kind::Manual, 40_000);
         let t = enforce(
             &f.folder,
+            None,
             &Limits { keep: Keep::Last(0), per_game: None, total: Some(90_000), ..Default::default() },
             &[],
             10_000,
@@ -849,6 +908,7 @@ mod tests {
         let new = make(&f, "a", 2_000, Kind::Manual, 50_000);
         let t = enforce(
             &f.folder,
+            None,
             &Limits { keep: Keep::Last(1), per_game: Some(10), total: Some(10), ..Default::default() },
             std::slice::from_ref(&new),
             10_000,
@@ -909,13 +969,13 @@ mod tests {
             let at = |i: i64| now - 90 * day + i * day;
             let before: Vec<PathBuf> = (0..3).map(|i| from(&f, at(i), Kind::AfterPlay, &[(&old, "", 3_000)])).collect();
             let after: Vec<PathBuf> = (3..11).map(|i| from(&f, at(i), Kind::AfterPlay, &[(&new, "", 2_900)])).collect();
-            let t = enforce(&f.folder, &l, &[], now);
+            let t = enforce(&f.folder, None, &l, &[], now);
             assert!(before[2].exists() && after[7].exists(), "{l:?}: {t:?}");
             assert!(!before[0].exists() && !before[1].exists() || l.keep == Keep::Thinned, "{l:?}: {t:?}");
             assert_eq!(t.over_game.is_empty(), l.per_game.is_none());
             assert_eq!(t.over_total.is_none(), l.total.is_none());
             // Again: nothing more goes.
-            assert!(enforce(&f.folder, &l, &[], now).removed.is_empty(), "{l:?}");
+            assert!(enforce(&f.folder, None, &l, &[], now).removed.is_empty(), "{l:?}");
         }
     }
 
@@ -929,7 +989,7 @@ mod tests {
         let later: Vec<PathBuf> = (2..6)
             .map(|i| from(&f, i * 1_000, Kind::AfterPlay, &[(&base, "<base>", 9_000), (&new, "", 100)]))
             .collect();
-        enforce(&f.folder, &last(1), &[], 10_000);
+        enforce(&f.folder, None, &last(1), &[], 10_000);
         assert!(real.exists());
         assert_eq!(there(&later), [false, false, false, true]);
     }
@@ -944,7 +1004,7 @@ mod tests {
         let both = from(&f, 2_000, Kind::Manual, &[(&at("Saves"), "", 300), (&at("Settings"), "", 900)]);
         let later: Vec<PathBuf> =
             (3..9).map(|i| from(&f, i * 1_000, Kind::AfterPlay, &[(&at("Settings"), "", 900)])).collect();
-        enforce(&f.folder, &last(1), &[], 10_000);
+        enforce(&f.folder, None, &last(1), &[], 10_000);
         assert!(old.exists() && both.exists());
         assert_eq!(there(&later), [false, false, false, false, false, true]);
     }
@@ -955,7 +1015,10 @@ mod tests {
         let b =
             |path: &str, newer| Backup { path: path.into(), newer, ..Backup::of(PathBuf::new(), &Index::default(), 0) };
         let b = |path: &str, newer| Backup { roots: vec![("/s/a".into(), 9)], ..b(path, newer) };
-        assert_eq!(always_kept(&[b("3", true), b("2", false), b("1", false)]), [PathBuf::from("3"), "2".into()]);
+        assert_eq!(
+            always_kept(&[b("3", true), b("2", false), b("1", false)], &[], None),
+            [PathBuf::from("3"), "2".into()]
+        );
     }
 
     #[test]
@@ -984,12 +1047,12 @@ mod tests {
         std::os::unix::fs::symlink(&new, &old).unwrap();
         // The link leads to a folder that is gone since: the part that is there tells.
         fs::remove_dir_all(new.join("drive_c/users/steamuser")).unwrap();
-        enforce(&f.folder, &last(1), &[], 10_000);
+        enforce(&f.folder, None, &last(1), &[], 10_000);
         assert!(!first.exists() && second.exists());
         // Without the link they are two.
         fs::remove_file(&old).unwrap();
         let third = from(&f, 3_000, Kind::Manual, &[(&old.join(DOCS), "", 100)]);
-        enforce(&f.folder, &last(1), &[], 10_000);
+        enforce(&f.folder, None, &last(1), &[], 10_000);
         assert!(second.exists() && third.exists());
     }
 
@@ -1002,17 +1065,17 @@ mod tests {
         let make = |when: i64, bytes: usize| from(&f, when, Kind::AfterPlay, &[(&docs, "", bytes)]);
         let real = [make(1_000, 40_000), make(2_000, 40_000)];
         let small: Vec<PathBuf> = (3..12).map(|i| make(i * 1_000, 500)).collect();
-        enforce(&f.folder, &last(5), &[], 100_000);
+        enforce(&f.folder, None, &last(5), &[], 100_000);
         assert_eq!(there(&real), [false, true]);
         assert_eq!(small.iter().filter(|p| p.exists()).count(), 5);
         // Emptied twice: each time's stays, but not one in between with hardly more.
         let steps = [make(20_000, 200), make(21_000, 100)];
-        enforce(&f.folder, &last(1), &[], 100_000);
+        enforce(&f.folder, None, &last(1), &[], 100_000);
         assert!(real[1].exists() && small[8].exists());
         assert_eq!(there(&steps), [false, true]);
         // A fair part of it again: the old one is one of many.
         let grown = make(30_000, 10_000);
-        enforce(&f.folder, &last(1), &[], 100_000);
+        enforce(&f.folder, None, &last(1), &[], 100_000);
         assert!(!real[1].exists() && !small[8].exists() && grown.exists());
     }
 
@@ -1052,7 +1115,7 @@ mod tests {
             let saves: Vec<PathBuf> =
                 (1..3).map(|i| write(&f, i * 1_000, &[("a", "1.dat", 200), ("a", SETTINGS, 40_000)])).collect();
             let later: Vec<PathBuf> = (3..12).map(|i| write(&f, i * 1_000, &[("a", SETTINGS, 40_000)])).collect();
-            enforce(&f.folder, l, &[], 1_000_000);
+            enforce(&f.folder, None, l, &[], 1_000_000);
             assert!(saves[1].exists() && later[8].exists() && !later[0].exists(), "{l:?}");
             assert!(!saves[0].exists(), "{l:?}");
 
@@ -1060,8 +1123,55 @@ mod tests {
             let both = write(&f, 1_000, &[("x/a", "1.dat", 200), ("x/a", SETTINGS, 40_000), ("y/b", "2.dat", 200)]);
             let later: Vec<PathBuf> =
                 (2..12).map(|i| write(&f, i * 1_000, &[("x/a", SETTINGS, 40_000), ("y/b", "2.dat", 200)])).collect();
-            enforce(&f.folder, l, &[], 1_000_000);
+            enforce(&f.folder, None, l, &[], 1_000_000);
             assert!(both.exists() && later[9].exists() && !later[0].exists(), "{l:?}");
+        }
+    }
+
+    /// A file that is settings by its name is kept as a save unless the list knows better: where it names the
+    /// file, doesn't know the game, or isn't there. A folder the player added counts too, also in a backup from
+    /// before that was kept with it. A log beside it doesn't, unless the player added that very file.
+    #[test]
+    fn what_looks_like_settings_is_kept_when_it_may_be_a_save() {
+        use super::super::manifest::{Data, Entry, FileEntry};
+        let entry = |game: &str, path: &str| Entry {
+            name: game.into(),
+            files: vec![FileEntry { path: path.into(), tags: vec!["save".into()], ..Default::default() }],
+            ..Default::default()
+        };
+        let list = |e: Entry| Manifest::new(Data { games: vec![e], ..Default::default() });
+        const FILE: &str = "GameSettings.ini";
+        let game = plan_of(Path::new("/x"), &[]).game.name;
+        let (names, folder_only) = (list(entry(&game, &format!("<base>/{FILE}"))), list(entry(&game, "<base>/saves")));
+        let others = list(entry("Another", "<base>/saves"));
+        // (The list, the player's own folder or file, the file that goes away, whether it is kept.)
+        let cases: [(Option<&Manifest>, Option<&str>, &str, bool); 9] = [
+            (Some(&names), None, FILE, true),
+            (Some(&others), None, FILE, true),
+            (None, None, FILE, true),
+            (Some(&folder_only), None, FILE, false),
+            (Some(&folder_only), Some(""), FILE, true),
+            (Some(&folder_only), Some("elsewhere"), FILE, false),
+            (Some(&folder_only), Some(""), "Player-prev.log", false),
+            (Some(&folder_only), Some("Player-prev.log"), "Player-prev.log", true),
+            (None, None, "Player-prev.log", false),
+        ];
+        for (i, (m, own, file, stays)) in cases.into_iter().enumerate() {
+            let f = folder();
+            let write = |when: i64, files: &[&str]| {
+                files.iter().for_each(|n| fs::write(f.saves.join(n), vec![when as u8; 20_000]).unwrap());
+                let mut plan = plan_of(&f.saves, files);
+                plan.created = when;
+                let p = new_path(&game_dir(&f.folder, &plan.game), when);
+                archive::write(&p, &plan).unwrap();
+                p
+            };
+            let real = write(1_000, &[file, "Player.log"]);
+            let later: Vec<PathBuf> = (2..9).map(|i| write(i * 1_000, &["Player.log"])).collect();
+            let own = own.iter().map(|o| if o.is_empty() { f.saves.clone() } else { f.saves.join(o) }).collect();
+            enforce(&f.folder, m, &Limits { own, ..last(2) }, &[], 100_000);
+            assert_eq!(real.exists(), stays, "case {i}");
+            assert_eq!(later.iter().filter(|p| p.exists()).count(), 2, "case {i}");
         }
     }
 
@@ -1073,7 +1183,7 @@ mod tests {
         let made: Vec<PathBuf> = (1..9)
             .map(|i| from(&f, i * 1_000, Kind::AfterPlay, &[(&slots.join(format!("slot{i}")), "", 100)]))
             .collect();
-        enforce(&f.folder, &last(2), &[], 100_000);
+        enforce(&f.folder, None, &last(2), &[], 100_000);
         assert_eq!(made.iter().filter(|p| p.exists()).count(), 1 + BESIDE);
     }
 
@@ -1085,7 +1195,7 @@ mod tests {
         let real = from(&f, 1_000, Kind::Manual, &[(&old, "", 100)]);
         let undo = from(&f, 2_000, Kind::BeforeRestore, &[(&old, "", 100)]);
         let now = from(&f, 3_000, Kind::Manual, &[(&new, "", 100)]);
-        enforce(&f.folder, &last(1), &[], 10_000);
+        enforce(&f.folder, None, &last(1), &[], 10_000);
         assert!(real.exists() && undo.exists() && now.exists());
     }
 
@@ -1099,7 +1209,7 @@ mod tests {
         let undo = make(&f, "a", now - 39 * day, Kind::BeforeRestore, 10);
         let new = make(&f, "a", now - 2 * day, Kind::AfterPlay, 10);
         let only = make(&f, "b", now - 90 * day, Kind::Manual, 10);
-        let t = enforce(&f.folder, &Limits { keep: Keep::Days(30), ..Default::default() }, &[], now);
+        let t = enforce(&f.folder, None, &Limits { keep: Keep::Days(30), ..Default::default() }, &[], now);
         assert!(!old.exists() && undo.exists() && new.exists() && only.exists(), "{t:?}");
         assert_eq!(t.removed.len(), 1);
     }
@@ -1113,7 +1223,7 @@ mod tests {
         let key =
             list_all(&f.folder, &Split::default()).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
         let limits = Limits { keep: Keep::Last(1), games: [(key, Keep::Last(0))].into(), ..Default::default() };
-        let t = enforce(&f.folder, &limits, &[], 10_000);
+        let t = enforce(&f.folder, None, &limits, &[], 10_000);
         assert!(a.iter().all(|p| p.exists()), "{t:?}");
         assert_eq!(b.iter().map(|p| p.exists()).collect::<Vec<_>>(), [false, false, true]);
         // By its name, for backups of no game in the library (its id changed).
@@ -1128,9 +1238,9 @@ mod tests {
             named: names.into_iter().map(|n| (n, vec![Keep::Last(0)])).collect(),
             ..Default::default()
         };
-        assert!(enforce(&f.folder, &named, &[], 10_000).removed.is_empty());
+        assert!(enforce(&f.folder, None, &named, &[], 10_000).removed.is_empty());
         let owned = Limits { owned: [key].into(), ..named };
-        assert_eq!(enforce(&f.folder, &owned, &[], 10_000).removed.len(), 2, "another game of that name");
+        assert_eq!(enforce(&f.folder, None, &owned, &[], 10_000).removed.len(), 2, "another game of that name");
     }
 
     /// A choice found only by the game's name keeps more backups than the certain one, or changes
@@ -1143,7 +1253,7 @@ mod tests {
         }
         let first = list_all(&f.folder, &Split::default())[0][0].clone();
         let (key, name) = (first.game.key(), crate::saves_app::name_key(&first.game.name));
-        let removed = |l: &Limits| enforce(&f.folder, l, &[], 10_000).removed.len();
+        let removed = |l: &Limits| enforce(&f.folder, None, l, &[], 10_000).removed.len();
         let every = Limits::default();
         // The library has the game: a choice of a game of its name, now gone.
         let here = Limits { owned: [key.clone()].into(), ..every.clone() };
@@ -1197,6 +1307,7 @@ mod tests {
         let made = make(&f, "a", 1_000, Kind::Manual, 10);
         let t = enforce(
             &f.folder,
+            None,
             &Limits { keep: Keep::Last(1), ..Default::default() },
             std::slice::from_ref(&made),
             10_000,
@@ -1221,6 +1332,7 @@ mod tests {
         }
         enforce(
             &f.folder,
+            None,
             &Limits { keep: Keep::Last(1), per_game: Some(1), total: Some(1), ..Default::default() },
             &[],
             10_000,

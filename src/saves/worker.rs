@@ -47,11 +47,11 @@ impl Ctx {
     }
     /// Bring the backup folder within the limits. `stay` is kept whatever they say, and so is the
     /// backup each game was last restored from: a player who spoils the save once more goes back
-    /// to it.
-    fn tidy(&self, stay: &[PathBuf]) -> Tidy {
+    /// to it. `m`: the list.
+    fn tidy(&self, m: Option<&Manifest>, stay: &[PathBuf]) -> Tidy {
         let mut limits = self.limits.lock().clone();
         limits.wanted.extend(self.last_restored().values().map(|p| self.folder.join(p)));
-        store::enforce(&self.folder, &limits, stay, now())
+        store::enforce(&self.folder, m, &limits, stay, now())
     }
     /// By game (`GameRef::key`): the backup last restored, by its path in the backup folder.
     fn last_restored(&self) -> BTreeMap<String, PathBuf> {
@@ -756,7 +756,7 @@ fn do_job(
             }
             keep_seen(&ctx.journal_dir(), seen);
             // This job's backups are kept whatever their time says (a clock set back).
-            let tidy = ctx.tidy(&made);
+            let tidy = ctx.tidy(the_list(ctx, list), &made);
             send(Done::BackedUp { kind, results, open, tidy });
         }
         Job::Restore { mut game, backup, agreed } => {
@@ -868,7 +868,7 @@ fn do_job(
             if result.is_ok() {
                 ctx.remember_restored(&game.game, &backup);
             }
-            let tidy = ctx.tidy(&stay);
+            let tidy = ctx.tidy(the_list(ctx, list), &stay);
             let added = if result.is_ok() { added } else { vec![] };
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, added, start_first, tidy });
             // (Folders it made in the prefix weren't there when it was looked through.)
@@ -2170,6 +2170,7 @@ mod tests {
         assert_eq!(list.iter().map(|b| b.created).collect::<Vec<_>>(), [5_001, 5_000]);
         store::enforce(
             &folder,
+            None,
             &store::Limits { keep: super::super::rules::Keep::Last(1), ..Default::default() },
             &[],
             now(),

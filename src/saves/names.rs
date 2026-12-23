@@ -48,10 +48,14 @@ pub fn save_stem(stem: &str) -> bool {
 /// names such a file, its word counts ([`super::manifest::Entry::names_save`]).
 pub fn surely_no_save(name: &str) -> bool {
     let (stem, end) = split(name);
-    let log =
-        end == "log" || (end == "txt" && (stem == "log" || ["_log", "-log", " log"].iter().any(|l| stem.ends_with(l))));
     let settings = SETTINGS_ENDINGS.contains(&end.as_str()) && SETTINGS_NAMES.iter().any(|w| stem.contains(w));
-    !save_stem(&stem) && (log || settings)
+    !save_stem(&stem) && (settings || is_log(name))
+}
+
+/// A log by its ending, or by the end of its name.
+pub fn is_log(name: &str) -> bool {
+    let (stem, end) = split(name);
+    end == "log" || (end == "txt" && (stem == "log" || ["_log", "-log", " log"].iter().any(|l| stem.ends_with(l))))
 }
 
 #[cfg(test)]

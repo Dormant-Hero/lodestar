@@ -192,6 +192,7 @@ fn an_earlier_backup_of_about_the_same_size_is_not_named() {
         console: String::new(),
         roots: vec![(root.into(), bytes)],
         save_roots: vec![(root.into(), bytes)],
+        by_name: vec![],
     };
     let of = |v: &[crate::saves::store::Backup]| fuller(v, &v[0]).map(|b| b.path.clone());
     assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 300, "/a")]), None);
@@ -1086,6 +1087,36 @@ fn settings_and_logs_in_a_save_folder_are_not_said_to_be_saves() {
             assert!(mark(&w).is_some() && w.page(id).backed_up(), "{files:?} {from_before}");
             assert!(!w.st.backed_up_games()[0].only_settings());
         }
+    }
+}
+
+/// The save looks like settings by its name, and is gone while the log beside it goes on growing: the last
+/// backup with the save stays, whether the list names the save or the player added its folder.
+#[test]
+fn the_limits_keep_a_save_that_looks_like_settings() {
+    for own in [false, true] {
+        let mut w = world(&["<winDocuments>/Maker/Valley", "<winDocuments>/Maker/Valley/GameSettings.ini"]);
+        w.st.config.save_backups.set_keep_rule(crate::saves::rules::Keep::Last(2));
+        let p = w.home.join("Games/shared");
+        prefix(&p, "player");
+        let documents = p.join("drive_c/users/player/Documents");
+        let valley = documents.join(if own { "Elsewhere" } else { "Maker/Valley" });
+        let save = valley.join(if own { "AppConfig.ini" } else { "GameSettings.ini" });
+        put(&save, &[b's'; 20_000]);
+        put(&valley.join("Player.log"), &[b'0'; 40_000]);
+        let id = w.game(&p, None);
+        if own {
+            w.st.add_own_save_folder(id, valley.clone());
+        }
+        w.back_up(id, Kind::AfterPlay);
+        let real = w.st.latest_backup(id).unwrap().path;
+        fs::remove_file(&save).unwrap();
+        for i in 1..6 {
+            put(&valley.join("Player.log"), &[b'0' + i; 40_000]);
+            w.back_up(id, Kind::AfterPlay);
+        }
+        assert!(real.exists(), "own folder: {own}");
+        assert_eq!(w.st.backups_of(id).len(), 3, "own folder: {own}");
     }
 }
 

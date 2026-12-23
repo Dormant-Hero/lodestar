@@ -376,7 +376,7 @@ fn the_saves_you_had_stay_after_many_restores() {
         if done.same {
             assert_eq!(done.undo, None, "a restore that changes nothing keeps no undo");
         }
-        super::super::store::enforce(&f.folder, &limits, done.undo.as_slice(), 9_000);
+        super::super::store::enforce(&f.folder, None, &limits, done.undo.as_slice(), 9_000);
     }
     let undo = undo_backups(&f);
     assert_eq!(undo.len(), 1);
