@@ -80,7 +80,7 @@ impl When {
             When::AfterPlay => "A game's saves are backed up when it closes.".into(),
             When::OnChange => "A game's saves are backed up when it closes, and also when they change another way: \
                                played outside Lodestar, or files copied in. Lodestar looks every few minutes, while \
-                               it is open and no game runs."
+                               it is open and no game runs, and makes at most one such backup of a game in 6 hours."
                 .into(),
             When::EveryPlays(n) => {
                 format!(

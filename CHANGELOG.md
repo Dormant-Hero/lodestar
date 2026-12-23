@@ -61,7 +61,8 @@
   old prefix was backed up, and the page said "Backed up". Now both are.
 - **Saves can be backed up when they change.** The new choice "When its saves change" under When to back up also covers
   games you play outside Lodestar and save files you copy in. While Lodestar is open and no game runs, it looks every few
-  minutes and backs up only what really changed. You can choose it for all games or for one.
+  minutes and backs up only what really changed, a game at most once in 6 hours. You can choose it for all games or
+  for one.
 - **You choose where games are marked as backed up**: in the game list, on the game's page, or both. The switches are
   under Mark games that are backed up. In controller mode only the game's page has the mark.
 - **"Saves changed since backup" on a game's page now offers to back them up**: click it, then Back up now. In controller

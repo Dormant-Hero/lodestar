@@ -34,6 +34,9 @@ const EMULATED_AS_ONE: usize = 15;
 /// may not be there).
 const FAILED: i64 = 3_600;
 const NO_SAVES: i64 = 86_400;
+/// At least so long, in seconds, between two backups of a game made because its saves changed: a file that
+/// always changes (a folder kept the same with another computer's) would push out the earlier backups.
+const APART: i64 = 6 * 3_600;
 
 /// What is remembered between runs, by game key (`<data>/save-backups/schedule.json`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,6 +48,8 @@ pub struct Schedule {
     again: BTreeMap<String, i64>,
     /// Times played since its last backup (only for games backed up every few times).
     plays: BTreeMap<String, u32>,
+    /// When its last backup was made because its saves changed, for [`APART`].
+    made: BTreeMap<String, i64>,
 }
 
 fn file(data: &Path) -> PathBuf {
@@ -86,8 +91,18 @@ impl Schedule {
         self.again.get(key).is_some_and(|&t| now < t && t - now <= NO_SAVES)
     }
 
+    /// Its saves changed and were backed up a short while ago. (A time to come doesn't count: the clock was
+    /// set back.)
+    fn just_made(&self, key: &str, now: i64) -> bool {
+        self.made.get(key).is_some_and(|&t| (0..APART).contains(&(now - t)))
+    }
+
     /// The game was looked at `now`, with this outcome.
     fn done(&mut self, key: String, when: When, r: &Outcome, now: i64) {
+        if when == When::OnChange && matches!(r, Outcome::Made(_) | Outcome::Settings(_)) {
+            self.made.retain(|_, t| (0..APART).contains(&(now - *t)));
+            self.made.insert(key.clone(), now);
+        }
         let wait = match r {
             // Being played or written: soon. None here: whenever they come (back), or in a day.
             Outcome::Changing(_) if when == When::OnChange => Some(EVERY.as_secs() as i64),
@@ -201,9 +216,12 @@ impl AppState {
         if let Some(left) = self.saves.timer.looked.and_then(|t| EVERY.checked_sub(t.elapsed())) {
             return left;
         }
-        let c = &self.config.save_backups;
+        self.schedule();
+        let Some(s) = &self.saves.timer.schedule else { return EVERY };
+        let (c, now) = (&self.config.save_backups, crate::model::now_unix());
         let games = self.library.games.iter().filter(|g| super::can_back_up(g) && self.game_when(g) == When::OnChange);
-        let keys: Vec<String> = games.filter(|g| !crate::saves::online::left_out(g, c)).map(|g| c.key(g)).collect();
+        let keys = games.filter(|g| !crate::saves::online::left_out(g, c)).map(|g| c.key(g));
+        let keys: Vec<String> = keys.filter(|k| !s.just_made(k, now)).collect();
         if !keys.is_empty() {
             self.saves.timer.looked = Some(Instant::now());
             self.saves_send(Job::Changes { keys });
@@ -234,7 +252,8 @@ impl AppState {
             .filter(|g| {
                 let (key, when) = (self.config.save_backups.key(g), self.game_when(g));
                 let changed = when == When::OnChange && changed.contains(&key) && !s.waits(&key, now);
-                changed || s.due(&key, when, now)
+                let held = when == When::OnChange && s.just_made(&key, now);
+                !held && (changed || s.due(&key, when, now))
             })
             // Emulated games cost little (nothing is searched), and there may be thousands.
             .scan(0, |sum, g| {
@@ -566,8 +585,14 @@ mod tests {
         assert_eq!(crate::config::Config::load(&st.paths).save_backups, st.config.save_backups);
     }
 
-    /// Look at what changed now, and back up what did.
+    /// Look at what changed now, and back up what did, hours after the last such backup.
     fn look_now(st: &mut AppState) {
+        st.schedule().made.clear();
+        look_soon(st);
+    }
+
+    /// … a few minutes after it.
+    fn look_soon(st: &mut AppState) {
         st.saves.timer.looked = None;
         for _ in 0..4 {
             due_now(st);
@@ -639,6 +664,53 @@ mod tests {
         std::fs::write(saves.join("a.sav"), b"and once more").unwrap();
         look_now(&mut st);
         assert_eq!(kinds(&mut st, id).len(), 5);
+    }
+
+    /// A save that is different at every look makes one backup in six hours, and doesn't push the earlier ones
+    /// out. Closing the game and Back up now aren't held back, and its page says that the saves changed.
+    #[test]
+    fn saves_that_always_change_are_backed_up_once_in_six_hours() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id, saves) = setup(dir.path());
+        st.config.save_backups.set_when(When::OnChange);
+        st.config.save_backups.set_keep_rule(crate::saves::rules::Keep::Last(0));
+        st.back_up_as(&[id], Kind::Manual, true);
+        settle(&mut st);
+        let first = st.latest_backup(id).unwrap().path;
+        let mut n = 0;
+        let mut change = || {
+            n += 1;
+            std::fs::write(saves.join("a.sav"), format!("state {n}")).unwrap();
+        };
+        for _ in 0..12 {
+            change();
+            look_soon(&mut st);
+        }
+        assert_eq!(kinds(&mut st, id), [Kind::Timed, Kind::Manual]);
+        assert!(first.exists());
+        // Also after a new start of Lodestar.
+        st.saves.timer.schedule = None;
+        look_soon(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 2);
+        st.saves.page_view = None;
+        st.look_for_page(id);
+        settle(&mut st);
+        assert_eq!(st.page_saves(id).unwrap().changed, Some(true));
+        st.saves_after_play(id);
+        settle(&mut st);
+        change();
+        st.back_up_as(&[id], Kind::Manual, true);
+        settle(&mut st);
+        assert_eq!(kinds(&mut st, id), [Kind::Manual, Kind::AfterPlay, Kind::Timed, Kind::Manual]);
+        // The time is up; and the clock was set back.
+        for ago in [-APART, 3_600] {
+            change();
+            look_soon(&mut st);
+            let before = kinds(&mut st, id).len();
+            st.schedule().made.values_mut().for_each(|t| *t += ago);
+            look_soon(&mut st);
+            assert_eq!(kinds(&mut st, id).len(), before + 1, "{ago}");
+        }
     }
 
     /// One look is asked for every few minutes, not one after the other.
