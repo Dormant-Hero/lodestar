@@ -78,10 +78,13 @@ pub struct Ask {
     /// The added and left-out folders this game got with that.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gave: Vec<PathBuf>,
-    /// Lodestar saw the name of the game that is asked change (it was renamed, or is another game now):
-    /// a game added after this time isn't one that was there before. 0: it didn't.
+    /// When the last game was added before this was asked. Only one added later is surely a game that was
+    /// removed and added again: any other may have been beside this one before that was renamed.
     #[serde(skip_serializing_if = "is_zero")]
     pub since: i64,
+    /// Lodestar saw the name of the game that is asked change (it was renamed, or is another game now).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub renamed: bool,
 }
 
 /// A game that shared the number before, with what is kept for it in the settings.

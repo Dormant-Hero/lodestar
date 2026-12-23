@@ -198,9 +198,11 @@ impl AppState {
                 let before = all.iter().position(|o| o.id == h.id).map(|i| all.remove(i));
                 let new = before.is_none();
                 before.into_iter().for_each(|o| h.keep_answers(o));
-                let renamed = self.saves.renamed.get(&id).copied().unwrap_or_default();
+                let renamed = self.saves.renamed.contains(&id);
+                let last = self.library.games.iter().chain(&self.excl.games).map(|g| g.added).max();
                 for a in h.asks.iter_mut().filter(|a| !a.answered) {
-                    a.since = a.since.max(renamed);
+                    a.since = a.since.max(last.unwrap_or_default());
+                    a.renamed |= renamed;
                 }
                 all.push(h);
                 // What was set for this game under the number goes with it to its own id.
@@ -253,14 +255,12 @@ impl AppState {
     /// The games' names changed in Lutris, or another game got their number (which it is can't be told):
     /// remember it, for [`answer_anothers`](Self::answer_anothers). Before the library is replaced.
     pub(crate) fn note_renamed(&mut self, games: &[Game]) {
-        let before = || self.library.games.iter().chain(&self.excl.games);
+        let before = self.library.games.iter().chain(&self.excl.games);
         let was: std::collections::HashMap<GameId, &str> =
-            before().filter(|g| reuses(g.source)).map(|g| (g.id, g.name.as_str())).collect();
+            before.filter(|g| reuses(g.source)).map(|g| (g.id, g.name.as_str())).collect();
         let changed = |g: &&Game| was.get(&g.id).is_some_and(|n| name_key(n) != name_key(&g.name));
         let ids: Vec<GameId> = games.iter().filter(changed).map(|g| g.id).collect();
-        // (A game of the same scan was added after this.)
-        let last = before().map(|g| g.added).max().unwrap_or_default();
-        self.saves.renamed.extend(ids.into_iter().map(|id| (id, last)));
+        self.saves.renamed.extend(ids);
     }
 
     /// The backups and folders a game of the library is still asked about, by key: until then they
@@ -325,10 +325,10 @@ impl AppState {
                 // (Its own are filed under its own id, once they are listed anew.)
                 let theirs = |b: &&crate::saves::store::Backup| name_key(b.launcher_name()) != name_key(&g.name);
                 let mut bs = bs.into_iter().flat_map(|bs| bs.iter()).filter(theirs).peekable();
-                // The game came into the library after they were made, or the other one did (as it was
-                // added to Lutris again).
+                // The game came into the library after they were made (a new computer), or the other one did
+                // after this was asked (as it was added to Lutris again).
                 let new = |b: &crate::saves::store::Backup, o: &Game| {
-                    a.since == 0 && g.added > b.created || o.source == g.source && o.added > b.created.max(a.since)
+                    !a.renamed && g.added > b.created || o.source == g.source && o.added > b.created.max(a.since)
                 };
                 let numbered_anew = elsewhere(g);
                 let theirs = |b| of_one(b, g).is_some_and(|o| numbered_anew || new(b, o));
@@ -998,6 +998,86 @@ mod tests {
                 assert_eq!(st.own_save_folders(its), [folder], "{case}");
             }
         }
+    }
+
+    /// Two games "Made-up Quest", the first (12) with a backup and an added folder; then the first is
+    /// renamed. `twin`: when the second (30) was added, from the backup on (None: in the scan that finds
+    /// the rename). `new`: how long after the backup the first came into this library (below 0: before).
+    /// `seen`: whether Lodestar saw the rename. What it asks, and what each game has then.
+    fn renamed_beside_a_twin(twin: Option<i64>, new: i64, seen: bool) -> (bool, [(usize, usize); 2]) {
+        const MADE: i64 = 1_700_000_000;
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let added = |st: &mut AppState, number: &str, at: i64| {
+            let db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+            db.set_added(numbered(st, number), at).unwrap();
+            st.reload_library();
+        };
+        library(&mut st, &[("12", "Made-up Quest")]);
+        added(&mut st, "12", MADE + new);
+        let folder = saves(&st, "quest", b"one");
+        st.add_own_save_folder(numbered(&st, "12"), folder.clone());
+        old_backup(&st, "12", "Made-up Quest", &folder, MADE);
+        if let Some(at) = twin {
+            library(&mut st, &[("12", "Made-up Quest"), ("30", "Made-up Quest")]);
+            added(&mut st, "30", MADE + at);
+        }
+        let now = [("12", "Quest (old version)"), ("30", "Made-up Quest")];
+        if seen {
+            st.count_saves();
+            settle(&mut st);
+        } else {
+            let c = st.config.save_backups.clone();
+            let games = now.map(|(id, name)| ScannedGame::new(Source::Lutris, id, name));
+            crate::db::Db::open(&st.paths.db_file()).unwrap().merge_scan(&games, &[Source::Lutris]).unwrap();
+            st = AppState::for_test(dir.path());
+            st.config.save_backups = c;
+        }
+        library(&mut st, &now);
+        st.count_saves();
+        for _ in 0..3 {
+            settle(&mut st);
+        }
+        let ids = [numbered(&st, "12"), numbered(&st, "30")];
+        let asked = st.number_ask(ids[0]).is_some_and(|a| !a.answered);
+        (asked, ids.map(|id| (st.backups_of(id).len(), st.own_save_folders(id).len())))
+    }
+
+    fn numbered(st: &AppState, number: &str) -> GameId {
+        st.library.games.iter().find(|g| g.source_id == number).unwrap().id
+    }
+
+    /// A game renamed while another has its old name is asked about its backups, whenever the other was
+    /// added and also when Lodestar didn't see the rename: it was before an update, or Lodestar was closed.
+    #[test]
+    fn a_rename_lodestar_did_not_see_is_asked_about_too() {
+        for (twin, seen) in [
+            (Some(-500), true),
+            (Some(-500), false),
+            (Some(500), true),
+            (Some(500), false),
+            (None, true),
+            (None, false),
+        ] {
+            let (asked, [_, other]) = renamed_beside_a_twin(twin, -1000, seen);
+            assert!(asked, "{twin:?}, seen: {seen}");
+            assert_eq!(other, (0, 0), "{twin:?}, seen: {seen}: nothing goes to the other game meanwhile");
+        }
+    }
+
+    /// On a new computer both games came into the library after the backup: the one with its name gets it,
+    /// and nothing is asked. A rename seen there is asked about.
+    #[test]
+    fn a_new_computer_asks_nothing_about_numbers() {
+        for twin in [Some(1500), None] {
+            let (asked, [first, other]) = renamed_beside_a_twin(twin, 1000, false);
+            assert!(!asked, "{twin:?}");
+            assert_eq!((first.0, other.0), (0, 1), "{twin:?}");
+        }
+        let (asked, [_, other]) = renamed_beside_a_twin(Some(1500), 1000, true);
+        assert!(asked && other == (0, 0));
     }
 
     /// Renamed, renamed back, and renamed again with nothing backed up in between: what the player

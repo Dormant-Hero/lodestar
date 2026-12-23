@@ -95,9 +95,8 @@ pub struct SavesState {
     numbers_recount: bool,
     /// … and those it is known of.
     numbers_known: std::collections::HashSet<(GameId, String)>,
-    /// Lutris games whose name changed this session ([`AppState::note_renamed`]), and when the last game
-    /// before that was added.
-    renamed: std::collections::HashMap<GameId, i64>,
+    /// Lutris games whose name changed this session ([`AppState::note_renamed`]).
+    renamed: std::collections::HashSet<GameId>,
     /// When the saves of the game on the open page were last looked at (None: being looked at now).
     page_looked: Option<std::time::Instant>,
     /// The last look found another Lodestar busy with save backups.
