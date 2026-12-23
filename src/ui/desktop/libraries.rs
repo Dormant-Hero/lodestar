@@ -290,17 +290,13 @@ fn libraries_inner(
         c |= library_group(ui, st, d, group, last.as_deref(), in_library, pal);
     }
 
-    ui.add_space(14.0);
-    ui.label(RichText::new("HIDDEN & EXCLUDED").size(11.0).strong().color(pal.dim).extra_letter_spacing(0.8));
-    ui.add_space(4.0);
+    super::settings::page_heading(ui, "Hidden & excluded", pal);
     if super::hidden_ui::summary_card(ui, st, pal) {
         d.hidden_page = Some(Default::default());
     }
     ui.add_space(4.0);
     c.config |= ui.checkbox(&mut st.config.desktop.show_hidden, "Show hidden games in the library").changed();
-    ui.add_space(14.0);
-    ui.label(RichText::new("MISSING GAMES").size(11.0).strong().color(pal.dim).extra_letter_spacing(0.8));
-    ui.add_space(4.0);
+    super::settings::page_heading(ui, "Missing games", pal);
     if super::missing_ui::summary(ui, st, pal) {
         d.missing_page = Some(Default::default());
     }
@@ -315,7 +311,7 @@ fn libraries_inner(
 fn scan_header(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new("Libraries").size(15.0).strong().color(pal.text));
+            super::settings::page_heading(ui, "Libraries", pal);
             let line = match &st.scan.last {
                 _ if st.scan.running && st.scan.addons_pending => "Waiting for library add-ons…".to_string(),
                 _ if st.scan.running => "Scanning your libraries…".to_string(),
@@ -355,8 +351,7 @@ fn library_group(
     pal: &Pal,
 ) -> Changes {
     let mut c = Changes::default();
-    ui.add_space(14.0);
-    ui.label(RichText::new(group.title.to_uppercase()).size(11.0).strong().color(pal.dim).extra_letter_spacing(0.8));
+    super::settings::page_heading(ui, group.title, pal);
     if let Some(h) = group.hint {
         hint_text(ui, h, pal);
     }

@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Save backups
+- **Save backups are now marked Experimental.** They are new, and Lodestar may miss some games' saves, so keep a copy of
+  your own of any save you can't lose. Your backups and settings stay as they are.
 - **Saves of games you play in RetroArch are backed up too.** Lodestar follows your RetroArch settings to each game's
   own save files and backs them up on the schedule you chose, like any other game's. Restoring puts back only that
   game's saves, and asks you to close RetroArch first. BIOS files, keys and save states are never part of a backup.
@@ -49,6 +51,10 @@
   number to the next game you add. Lodestar now keeps the two apart and, when it can't tell whether the backups are the
   game's, asks you on its page. A game you renamed or moved keeps its backups. Nothing is deleted.
 - A game you removed from Lutris and added again gets back the save folders you added for it and those you left out.
+
+### Settings
+- **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under
+  headings you can fold, with a short explanation under a setting's name and its switch or choice at the right.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also

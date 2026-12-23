@@ -158,16 +158,13 @@ pub(super) fn update_dialog(ctx: &egui::Context, st: &mut AppState, pal: &Pal, f
     keep && !close
 }
 
-/// Settings → General → Updates. True when the setting changed.
-pub(super) fn settings_section(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
-    let ch = ui.checkbox(&mut st.config.check_updates, "Check for updates automatically").changed();
-    hint_text(
-        ui,
-        "Once a day Lodestar asks GitHub for the newest release. Nothing about you or your games is sent. \
-         Switched off, Lodestar only asks when you want: Check now here, or Check for updates… in the menu.",
-        pal,
-    );
-    ui.add_space(4.0);
+/// What "Check for updates automatically" does.
+pub(super) const AUTO_CHECK_HELP: &str = "Once a day Lodestar asks GitHub for the newest release. Nothing about you or your \
+     games is sent. Switched off, Lodestar only asks when you want: Check now here, or Check for updates… in the menu.";
+
+/// Settings → General → Updates under the switch: the version you have and Check now, or the
+/// update on its way, and Go back.
+pub(super) fn settings_status(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     let u = &st.update;
     let (latest, phase, can_install) = (u.latest.clone(), u.phase.clone(), u.can_install());
     let (checking, checked_at) = (u.checking, u.checked_at);
@@ -266,5 +263,4 @@ pub(super) fn settings_section(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> boo
         let p = st.update.page();
         st.open_url(&p);
     }
-    ch
 }

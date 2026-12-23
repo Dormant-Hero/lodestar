@@ -8,7 +8,8 @@
 //! * menus, drop-downs and pickers ("Choose what to play"): egui's own arrow keys; A on an
 //!   entry also closes the menu, as a click does (egui closes menus on pointer clicks only).
 //! * dialogs and their windows: ↑ ↓ ← → in Tab order (or adjusting a focused slider), Enter
-//!   presses the focused widget (a text field keeps the focus for typing), Esc closes.
+//!   presses the focused widget (a text field keeps the focus for typing), Esc closes, Y is F1
+//!   (a Settings row's explanation).
 //! * the Statistics page: like a dialog, through the page's own controls only; at either end
 //!   ↑ ↓ scroll the page instead.
 //!
@@ -122,6 +123,8 @@ pub(super) fn plan(nav: Nav, mode: Mode, focused: Focused) -> PadAct {
             (Nav::Down | Nav::Right, _) | (Nav::Accept, Focused::Nothing) => PadAct::Focus(F::Next),
             (Nav::Accept, Focused::Text) => PadAct::Nothing,
             (Nav::Accept, _) => PadAct::Key(Key::Enter),
+            // Y: a Settings row's explanation (F1 opens and hides it).
+            (Nav::Search, Focused::Other | Focused::Value) => PadAct::Key(Key::F1),
             _ => PadAct::Nothing,
         },
     }

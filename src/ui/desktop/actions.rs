@@ -89,6 +89,8 @@ pub(crate) enum Action {
     /// A sidebar entry's right-click → Back up saves of these games.
     BackUpSaves(Vec<GameId>),
     Settings(settings::Tab),
+    /// Settings at one section ("<page>.<section>"), opened for this visit.
+    SettingsAt(settings::Tab, &'static str),
     /// The Add-ons window on a page.
     Addons(addons::Section),
     /// The Add-ons window with an add-on's "Switch on?" prompt open.
@@ -372,6 +374,12 @@ impl DesktopUi {
                 self.apply(ctx, st, Action::Settings(settings::Tab::Appearance));
                 if let Some(d) = &mut self.dlg.settings {
                     d.to_topbar = true;
+                }
+            }
+            Action::SettingsAt(tab, section) => {
+                self.apply(ctx, st, Action::Settings(tab));
+                if let Some(d) = &mut self.dlg.settings {
+                    d.reveal = Some(section.to_string());
                 }
             }
             Action::Settings(tab) => match &mut self.dlg.settings {

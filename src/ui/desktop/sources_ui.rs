@@ -23,8 +23,17 @@ fn scroll_id() -> egui::Id {
 }
 
 /// "Set it up below" was clicked: bring that source's key section into view (next frame).
-fn request_scroll(ctx: &egui::Context, k: SourceKind) {
+pub(super) fn request_scroll(ctx: &egui::Context, k: SourceKind) {
     ctx.data_mut(|d| d.insert_temp(scroll_id(), k.name().to_string()));
+}
+
+/// A key section a "set it up below" asked for, not yet scrolled to (the request stays).
+pub(super) fn scroll_wanted(ui: &Ui) -> Option<String> {
+    scroll_wanted_ctx(ui.ctx())
+}
+
+pub(super) fn scroll_wanted_ctx(ctx: &egui::Context) -> Option<String> {
+    ctx.data(|d| d.get_temp::<String>(scroll_id()))
 }
 
 /// Is `k`'s key section to be scrolled into view now? (Consumes the request.)

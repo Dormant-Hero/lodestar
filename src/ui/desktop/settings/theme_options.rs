@@ -24,14 +24,19 @@ fn sections(st: &AppState) -> Vec<(String, &'static str)> {
     keys
 }
 
+/// Does the desktop theme or the controller theme offer options?
+pub(super) fn offered(st: &AppState) -> bool {
+    sections(st).iter().any(|(key, _)| jobs::spec_for(st, key).is_some())
+}
+
 /// The section for the desktop theme and, when it is another one, the controller theme.
 pub(super) fn show(ui: &mut Ui, st: &mut AppState, pal: &Pal) {
     for (key, role) in sections(st) {
         let Some(spec) = jobs::spec_for(st, &key) else { continue };
         let name =
             st.themes.list().iter().find(|i| i.key == key).map(|i| i.meta.name.clone()).unwrap_or_else(|| key.clone());
-        ui.add_space(8.0);
-        ui.label(RichText::new(format!("Theme options — {name}")).size(15.0).strong().color(pal.text));
+        ui.add_space(4.0);
+        ui.label(RichText::new(name).size(14.0).strong().color(pal.text));
         hint_text(ui, &format!("Choices the {role}'s author offers. Changes apply right away."), pal);
         ui.add_space(2.0);
         theme(ui, st, &key, &spec, pal);

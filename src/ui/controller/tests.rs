@@ -1876,6 +1876,8 @@ fn save_backups_show_nothing_until_switched_on() {
     assert!(!ui.library_items(&st).iter().any(|i| i.act == Some(Act::BackUpCategorySaves)));
     let general = labels_of(&ControllerUi::settings_items(&st, 0));
     assert!(general.iter().any(|l| l == "Back up game saves"));
+    let switch = ControllerUi::settings_items(&st, 0).into_iter().find(|i| i.label == "Back up game saves");
+    assert!(switch.and_then(|i| i.help).is_some_and(|h| h.contains(crate::saves::EXPERIMENTAL_NOTE)));
     assert!(!general.iter().any(|l| l == "When to back up" || l == "Back up all saves now"), "{general:?}");
     // Switched on (the switch's own step; `saves_switched` would also check the list online).
     settings::apply(&mut st.config, menu::Setting::SaveBackups);

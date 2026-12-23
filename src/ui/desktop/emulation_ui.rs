@@ -281,7 +281,7 @@ fn page(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, pal: &Pal) -> (bool, bo
 
     // ---- consoles with games but no emulator
     if !lists.needs.is_empty() {
-        group_title(ui, "NEEDS AN EMULATOR", pal);
+        super::settings::page_heading(ui, "Needs an emulator", pal);
         hint_text(ui, "These consoles have games, but no emulator was found for them.", pal);
         ui.add_space(4.0);
         card(ui, pal, |ui| {
@@ -295,7 +295,7 @@ fn page(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, pal: &Pal) -> (bool, bo
     }
     // ---- consoles several emulators can run
     if let Some(c) = cat.as_deref().filter(|_| !lists.choice.is_empty()) {
-        group_title_at(ui, p, "choice", "CONSOLES WITH A CHOICE", pal);
+        group_title_at(ui, p, "choice", "Consoles with a choice", pal);
         hint_text(ui, "Several of your emulators run these. A game can still have its own (Edit → Installation).", pal);
         ui.add_space(4.0);
         card(ui, pal, |ui| {
@@ -585,7 +585,7 @@ fn apply_program(st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, targ
 fn header(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, cat: Option<&Catalog>, pal: &Pal) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.label(RichText::new("Emulation").size(15.0).strong().color(pal.text));
+            super::settings::page_heading(ui, "Emulation", pal);
             let games: usize = p.facts.per_platform.values().sum();
             let line = match cat {
                 _ if st.scan.running => "Scanning your ROM folders…".to_string(),
@@ -1171,6 +1171,22 @@ pub(crate) fn tone(t: ChipTone, pal: &Pal) -> Color32 {
     }
 }
 
+/// The "Experimental" tag of Save backups, right of the heading drawn at `heading`: it takes no room
+/// of its own, so nothing on a page moves for it. Returns where it is.
+pub(crate) fn experimental_tag(ui: &mut Ui, heading: egui::Rect, pal: &Pal) -> egui::Rect {
+    let c = tone(ChipTone::Warn, pal);
+    let gal = ui.painter().layout_no_wrap(crate::saves::EXPERIMENTAL.to_string(), egui::FontId::proportional(11.5), c);
+    let size = vec2(gal.size().x + 16.0, 20.0);
+    let rect = egui::Rect::from_min_size(pos2(heading.right() + 10.0, heading.center().y - size.y / 2.0), size);
+    let r = ui.interact(rect, ui.scope_id().with("ls_experimental"), Sense::hover());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, crate::saves::EXPERIMENTAL));
+    let p = ui.painter();
+    p.rect_filled(rect, 10.0, with_alpha(c, 26));
+    p.galley(rect.center() - gal.size() / 2.0, gal, c);
+    r.on_hover_text(crate::saves::EXPERIMENTAL_NOTE);
+    rect
+}
+
 /// A small rounded status chip (icon + text) that can be clicked.
 fn chip_button(ui: &mut Ui, text: &str, t: ChipTone, open: bool, pal: &Pal) -> egui::Response {
     let c = tone(t, pal);
@@ -1207,11 +1223,11 @@ pub(super) fn group_title(ui: &mut Ui, text: &str, pal: &Pal) {
     ui.label(RichText::new(text).size(11.0).strong().color(pal.dim).extra_letter_spacing(0.8));
 }
 
-/// [`group_title`] that the page scrolls to once when the screenshot hook asks (`at:<what>`).
+/// A heading of the Emulation page (Settings' big heading) that the page scrolls to once when
+/// the screenshot hook asks (`at:<what>`).
 pub(super) fn group_title_at(ui: &mut Ui, p: &mut EmuPage, what: &str, text: &str, pal: &Pal) {
     let here = p.scroll_to.as_deref() == Some(what);
-    ui.add_space(14.0);
-    let r = ui.label(RichText::new(text).size(11.0).strong().color(pal.dim).extra_letter_spacing(0.8));
+    let r = super::settings::page_heading(ui, text, pal);
     if here {
         // Every frame while the hook is on: the sections above fill in as results arrive.
         r.scroll_to_me(Some(egui::Align::TOP));
@@ -1244,7 +1260,28 @@ pub(super) fn row_separator(ui: &mut Ui, pal: &Pal) {
 /// One row: title and a sub-line (coloured parts) on the left, `right` laid out from the right
 /// edge (first added = rightmost). The text is cut to the room the right part leaves.
 pub(super) fn row(ui: &mut Ui, pal: &Pal, title: &str, sub: &[(String, Color32)], right: impl FnOnce(&mut Ui)) {
-    row_inner(ui, pal, title, None, None, sub, right);
+    row_inner(ui, pal, title, None, None, None, sub, right);
+}
+
+/// What [`row_help`] drew.
+pub(super) struct RowShown {
+    /// One of the row's controls has the keyboard focus.
+    pub focused: bool,
+    /// The "?" after the title was clicked.
+    pub help_clicked: bool,
+}
+
+/// [`row`] with a small "?" after the title that shows `help` on hover (Settings rows whose
+/// explanation isn't on the sub-line).
+pub(super) fn row_help(
+    ui: &mut Ui,
+    pal: &Pal,
+    title: &str,
+    help: Option<&str>,
+    sub: &[(String, Color32)],
+    right: impl FnOnce(&mut Ui),
+) -> RowShown {
+    row_inner(ui, pal, title, None, None, help, sub, right)
 }
 
 /// [`row`] whose title has a shorter form for when the full one doesn't fit ("Sony
@@ -1257,7 +1294,7 @@ pub(super) fn row_short(
     sub: &[(String, Color32)],
     right: impl FnOnce(&mut Ui),
 ) {
-    row_inner(ui, pal, title, Some(short), None, sub, right);
+    row_inner(ui, pal, title, Some(short), None, None, sub, right);
 }
 
 /// [`row`] with a small tag after the title (an emulator's kind: "Flatpak", "AppImage").
@@ -1269,18 +1306,20 @@ pub(super) fn row_tagged(
     sub: &[(String, Color32)],
     right: impl FnOnce(&mut Ui),
 ) {
-    row_inner(ui, pal, title, None, tag, sub, right);
+    row_inner(ui, pal, title, None, tag, None, sub, right);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row_inner(
     ui: &mut Ui,
     pal: &Pal,
     title: &str,
     short: Option<&str>,
     tag: Option<&str>,
+    help: Option<&str>,
     sub: &[(String, Color32)],
     right: impl FnOnce(&mut Ui),
-) {
+) -> RowShown {
     let w = ui.available_width();
     // Narrow (a small Settings window): when the title wouldn't fit beside the controls even in
     // its short form, the row wraps — title and sub-line on their own line, the controls below.
@@ -1288,7 +1327,7 @@ fn row_inner(
     let font = egui::FontId::proportional(14.0);
     let tag_w = tag.map_or(0.0, |t| {
         ui.painter().layout_no_wrap(t.to_string(), egui::FontId::proportional(11.0), pal.dim).size().x + 16.0
-    });
+    }) + if help.is_some() { HELP_W } else { 0.0 };
     let title_need =
         ui.painter().layout_no_wrap(short.unwrap_or(title).to_string(), font.clone(), pal.text).size().x + tag_w;
     // A sub-line that warns ("No emulator found") is never cut either, nor an emulator's (where
@@ -1317,6 +1356,9 @@ fn row_inner(
     child.spacing_mut().item_spacing.x = 6.0;
     right(&mut child);
     let used = child.min_rect().width();
+    let focused = ui.ctx().memory(|m| m.focused()).is_some_and(|id| {
+        ui.ctx().read_response(id).is_some_and(|r| r.layer_id == ui.layer_id() && rect.contains_rect(r.rect))
+    });
     if prev != Some(used) {
         ui.data_mut(|d| d.insert_temp(key, used));
     }
@@ -1328,6 +1370,7 @@ fn row_inner(
     let max_w = if wrapped { rect.width() - 28.0 } else { (rect.width() - 28.0 - used - 16.0).max(40.0) };
     let p = ui.painter();
     let tag_g = tag.map(|t| p.layout_no_wrap(t.to_string(), egui::FontId::proportional(11.0), pal.dim));
+    let tag_g_w = tag_g.as_ref().map(|g| g.size().x);
     let title_w = (max_w - tag_w).max(40.0);
     let mut ng = crate::ui::widgets::truncated(p, title, font.clone(), pal.text, title_w);
     let mut shortened = false;
@@ -1356,13 +1399,44 @@ fn row_inner(
         p.rect_filled(r, 4.0, with_alpha(pal.dim, 34));
         p.galley(pos2(r.left() + 5.0, r.top() + 2.0), g, pal.dim);
     }
+    let after_x = text_x + ng.size().x + tag_g_w.map_or(0.0, |w| 8.0 + w + 10.0);
     if has_sub {
-        p.galley(pos2(text_x, y0 + ng.size().y + 1.0), sg, pal.dim);
+        let sub_rect = egui::Rect::from_min_size(pos2(text_x, y0 + ng.size().y + 1.0), sg.size());
+        let sub_cut = sg.elided;
+        p.galley(sub_rect.min, sg, pal.dim);
+        // A cut sub-line can still be read in full under the pointer.
+        if sub_cut {
+            let text: String = sub.iter().map(|(t, _)| t.as_str()).collect();
+            ui.interact(sub_rect, ui.scope_id().with(("ls_emu_row_sub_tip", &full)), Sense::hover())
+                .on_hover_text(text);
+        }
     }
     if cut {
         ui.interact(title_rect, ui.scope_id().with(("ls_emu_row_tip", &full)), Sense::hover()).on_hover_text(full);
     }
+    let mut help_clicked = false;
+    if let Some(h) = help {
+        let c = egui::Rect::from_center_size(pos2(after_x + 6.0 + 8.0, title_rect.center().y), vec2(16.0, 16.0));
+        // Not a focus stop of its own: the row's control has the focus and F1 / Y opens it.
+        let r = ui.interact(c.expand(3.0), ui.scope_id().with(("ls_row_help", title)), Sense::hover());
+        let lit = focused || r.hovered();
+        let col = if lit { pal.accent } else { pal.dim };
+        let p = ui.painter();
+        p.circle_stroke(c.center(), 7.5, egui::Stroke::new(1.2, with_alpha(col, if lit { 255 } else { 170 })));
+        p.text(c.center() + vec2(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", egui::FontId::proportional(11.0), col);
+        help_clicked = r.hovered() && ui.input(|i| i.pointer.primary_clicked());
+        if r.hovered() {
+            r.on_hover_cursor(egui::CursorIcon::Help).on_hover_ui(|ui| {
+                ui.set_max_width(320.0);
+                ui.label(h);
+            });
+        }
+    }
+    RowShown { focused, help_clicked }
 }
+
+/// Room the "?" after a row's title takes.
+const HELP_W: f32 = 26.0;
 
 /// Narrower than this, the Emulation page shortens its emulator pickers.
 const NARROW_PAGE: f32 = 560.0;

@@ -471,7 +471,7 @@ fn completion_hint(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         .on_hover_text("Lodestar can set a game to Playing by itself when you start it")
         .clicked()
     {
-        actions.push(Action::Settings(settings::Tab::General));
+        actions.push(Action::SettingsAt(settings::Tab::General, "general.playing"));
     }
 }
 
