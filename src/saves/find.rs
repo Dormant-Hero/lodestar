@@ -8,11 +8,14 @@
 //! names only a placeholder's whole folder (all of Documents) is never taken, nor anything
 //! inside the backup folder or Lodestar's own folders.
 
+pub mod copies;
 pub mod moved;
+pub mod numbered;
 pub mod others;
 
 use super::manifest::{Entry, Manifest};
 use super::walk::{self, Found, Pattern};
+use numbered::Numbered;
 use std::path::{Path, PathBuf};
 
 /// What the backup thread needs to know about a game (taken on the UI thread).
@@ -56,6 +59,8 @@ pub struct GameInfo {
     /// The library's games ([`others`]). None: not given, and then no folder is taken for its saves by
     /// the game's number.
     pub others: Option<std::sync::Arc<others::Others>>,
+    /// The other copies of it the library has ([`copies`]).
+    pub copies: Vec<copies::Copy>,
     /// Whether what is kept under its Lutris number is its own isn't settled yet.
     pub number: Option<super::number::Unsettled>,
     /// Whether what runs the game keeps its saves in the store's cloud.
@@ -257,6 +262,28 @@ fn steam_secret(f: &Path) -> bool {
     name.starts_with("ssfn") || ["loginusers.vdf", "config.vdf", "local.vdf", "registry.vdf"].contains(&name.as_str())
 }
 
+/// `word` is in `s` with no letter right before it (nor after it, when `whole`).
+fn has_word(s: &str, word: &str, whole: bool) -> bool {
+    s.match_indices(word).any(|(i, _)| {
+        !s[..i].ends_with(|c: char| c.is_alphabetic())
+            && !(whole && s[i + word.len()..].starts_with(|c: char| c.is_alphabetic()))
+    })
+}
+
+/// A file that may hold a login, by its name: never shown, kept or backed up by itself, and no folder
+/// with one anywhere in it is taken or offered.
+pub fn is_login(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ["cookie", "credential", "login", "password", "passwd", "token", "session id", "sessionid", "oauth"]
+        .iter()
+        .any(|w| n.contains(w))
+        || has_word(&n, "auth", true)
+        || has_word(&n, "account", false)
+        || [".pem", ".key", "key.txt", "keys.txt"].iter().any(|e| n.ends_with(e))
+        || n.contains("key4.db")
+        || n.contains("local state")
+}
+
 /// Whether `d` is Steam's own folder (Steam for Windows in a prefix): its `steam.exe` or
 /// `steamapps` is there.
 fn is_steam_root(d: &Path) -> bool {
@@ -360,6 +387,7 @@ impl GameInfo {
             steam_users: vec![],
             prefix_games: 0,
             others: None,
+            copies: vec![],
             number: c.unsettled(g),
             syncs,
             adopted: vec![],
@@ -394,6 +422,10 @@ pub struct Env {
     /// Steam games' Auto-Cloud rules, by app id ([`Env::read_steam_cloud`]); a game not in it, or
     /// with none: its cloud mark is taken for every file beside it.
     pub steam_cloud: std::collections::HashMap<u64, Vec<CloudRule>>,
+    /// The backup folder, for what is backed up already.
+    pub backups: Option<PathBuf>,
+    /// The numbered folders of each prefix looked through so far.
+    pub numbered: numbered::Seen,
 }
 
 /// One of a Steam game's Auto-Cloud rules (`ufs/savefiles` in Steam's app info): Steam Cloud keeps
@@ -519,6 +551,8 @@ impl Env {
             epic: vec![home.join(".local/share").join(crate::scan::epic_launcher::DATA_FOLDER)],
             never,
             steam_cloud: Default::default(),
+            backups: None,
+            numbered: Default::default(),
         }
     }
 }
@@ -566,9 +600,13 @@ pub struct Located {
     pub registry: Option<InRegistry>,
     /// An emulated game: where its emulator may keep its saves, or why that can't be told.
     pub emu: Option<super::emu::Saves>,
+    /// Where a folder named for the game's number may be.
+    pub numbered: Numbered,
     /// The player's own folders that are in another prefix than the game's, and where the same
     /// ones are in its own.
     pub moved: Vec<moved::Moved>,
+    /// Save folders that are another copy's, which looks after them: not taken.
+    pub theirs: Vec<(PathBuf, copies::Whose)>,
 }
 
 /// How much of a Windows game's progress is in the registry.
@@ -665,6 +703,15 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     for remote in &remotes {
         walk::walk(&Pattern { base: remote.clone(), rest: vec![], ci: false }, &[], &mut out.found);
     }
+    // What is another copy's of the game, and looked after there.
+    let prefix = out.prefix.clone();
+    out.found.roots.retain(|root, _| match copies::whose(g, env, manifest, prefix.as_deref(), root) {
+        Some(w) => {
+            out.theirs.push((root.clone(), w));
+            false
+        }
+        None => true,
+    });
     // 3. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
         && g.own.is_empty()
@@ -782,6 +829,17 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             out.cloud_unsynced = out.cloud.take();
         }
     }
+    // A folder named for the game's number, in its prefix. (Steam keeps its games' saves itself, and
+    // what a store's cloud keeps is looked after.)
+    if let (Some(m), Some(p)) = (manifest, out.prefix.as_deref())
+        && let Some(entry) = m.find(g.steam_appid, g.gog_id, &names)
+        && g.steam_appid.is_none()
+        && out.cloud.is_none()
+    {
+        let mut numbered = Numbered::of(m, entry, p, env);
+        numbered.find(g, entry, m, p, env, &mut out.found);
+        out.numbered = numbered;
+    }
     // Only empty placeholders, with or without settings: the files a game comes with (Rayman 2
     // ships `Data/SaveGame/dummy.txt` and its `ubi.ini`), not saves.
     if g.own.is_empty() && out.found.file_count() > 0 {
@@ -866,7 +924,7 @@ pub(super) fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
 
 /// Folders in a prefix's user folders that are Wine's, Windows' or a launcher's, never a game's
 /// saves (lower case; also anything named like [`NOT_SAVES_PARTS`]).
-const NOT_SAVES: &[&str] = &[
+pub(super) const NOT_SAVES: &[&str] = &[
     "microsoft",
     "temp",
     "crashdumps",
@@ -915,7 +973,7 @@ const NOT_SAVES: &[&str] = &[
 /// Stores' and launchers' own folders (lower case, whole names): their logins, sessions and
 /// caches, never a game's saves, wherever they are in a guessed folder ("Electronic Arts/EA
 /// Desktop", "Rockstar Games/Social Club").
-const LAUNCHERS: &[&str] = &[
+pub(super) const LAUNCHERS: &[&str] = &[
     "ea desktop",
     "eadesktop",
     "ea app",
@@ -940,7 +998,7 @@ const LAUNCHERS: &[&str] = &[
 /// Names that are a store's or a launcher's folder only as a guessed folder itself: deeper in a
 /// game's folder they are the game's own (`Saved/SaveGames/Steam/<id>`, Final Fantasy XV's
 /// `Origin/savestorage`, a publisher's `Blizzard Entertainment/<game>`).
-const LAUNCHERS_TOP: &[&str] = &[
+pub(super) const LAUNCHERS_TOP: &[&str] = &[
     "steam",
     "steamworks",
     "origin",
@@ -971,7 +1029,7 @@ const WEB_STORAGE: &[&str] = &[
 
 /// The folders of a Chromium profile (an Electron or NW.js game's own web view): its storage,
 /// caches and settings, never saves.
-const CHROMIUM_DIRS: &[&str] = &[
+pub(super) const CHROMIUM_DIRS: &[&str] = &[
     "network",
     "local storage",
     "session storage",
@@ -1079,7 +1137,8 @@ fn chromium_game_file(rel: &Path) -> bool {
 
 /// NetEase's game SDK (UniSDK) in a prefix: its web view's state, its account and consent folders,
 /// and its logs, next to the `UniSDK` folders (lower case). Its files may hold a login session.
-const NETEASE_SDK: &[&str] = &["unicompactview", "netease", "mpay", "cc", "ngconsentmanager", "cef", "unisdk"];
+pub(super) const NETEASE_SDK: &[&str] =
+    &["unicompactview", "netease", "mpay", "cc", "ngconsentmanager", "cef", "unisdk"];
 
 /// Whether NetEase's SDK is in this prefix user's folders (a `UniSDK…` or `netease` folder in
 /// AppData): then its other folders there are never a game's saves.
@@ -1093,7 +1152,8 @@ fn netease_sdk(user: &Path) -> bool {
 }
 
 /// Parts of a folder's name that say it is a launcher's, a library's or a log, not saves.
-const NOT_SAVES_PARTS: &[&str] = &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
+pub(super) const NOT_SAVES_PARTS: &[&str] =
+    &["cache", "crash", "launcher", "sdk", "consent", "telemetry", "analytics", "updater"];
 
 /// Files that mark a web browser's profile (a launcher's or an SDK's web view, with its cookies):
 /// the profile's folder is never taken.
@@ -1425,6 +1485,8 @@ pub struct Places {
     /// An emulated game: its emulator's folders hold other games' saves too, so every folder is
     /// its only file by file.
     pub emu: Option<super::emu::Saves>,
+    /// Its folders named for its number.
+    pub numbered: Numbered,
     /// This computer's shared folders (see [`shared_folder`]).
     pub env: Env,
 }
@@ -1434,7 +1496,9 @@ impl Places {
     /// one ([`Places::shared_root`]) never is: its files are checked one by one.
     pub fn hold(&self, root: &Path) -> bool {
         !self.shared_root(root)
-            && (self.dirs.iter().any(|d| root.starts_with(d)) || self.patterns.iter().any(|p| p.holds(root)))
+            && (self.dirs.iter().any(|d| root.starts_with(d))
+                || self.patterns.iter().any(|p| p.holds(root))
+                || self.numbered.holds(root))
     }
 
     /// A save folder that is the game's only file by file: each file a restore puts there must be
@@ -1456,6 +1520,7 @@ impl Places {
         file.parent().is_some_and(|d| {
             !shared_folder(&self.env, d)
                 && (self.dirs.iter().any(|x| d.starts_with(x))
+                    || self.numbered.holds(d)
                     || d.ancestors().any(|a| self.patterns.iter().any(|p| p.holds(a))))
         })
     }
@@ -1487,7 +1552,7 @@ fn in_shared_drive(prefix: &Path, d: &Path) -> bool {
 }
 
 /// Folders right in a prefix's drive that hold many programs (lower case).
-const SHARED_DRIVE_FOLDERS: &[&str] =
+pub(super) const SHARED_DRIVE_FOLDERS: &[&str] =
     &["program files", "program files (x86)", "programdata", "games", "gog games", "users", "windows"];
 
 /// Where `g` may keep its saves.
@@ -1530,6 +1595,13 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
         }
     }
     out.env = env.clone();
+    // (Whatever a store's cloud keeps now: a backup may have such a folder.)
+    if let (Some(m), Some(p)) = (manifest, l.prefix.as_deref())
+        && let Some(entry) = m.find(g.steam_appid, g.gog_id, &names).filter(|_| g.steam_appid.is_none())
+    {
+        out.numbered = Numbered::of(m, entry, p, env);
+        out.numbered.settle(g, entry, m, p, env);
+    }
     for (root, files) in l.found.roots {
         if out.shared_root(&root) {
             out.files.extend(files.iter().map(|f| root.join(f)));
@@ -1633,7 +1705,7 @@ fn epic_launcher_prefix(dir: &Path, app: &str) -> PathBuf {
 
 /// The user folders in a prefix (`steamuser`, the login name, any other but Public); the names
 /// Wine and Proton use when it has none yet.
-fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
+pub(super) fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
     let mut v = user_dirs(prefix);
     if v.is_empty() {
         v.push("steamuser".into());

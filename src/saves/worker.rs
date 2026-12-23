@@ -4,6 +4,7 @@
 
 use super::archive::{self, Kind};
 use super::find::{self, Env, GameInfo};
+use super::learn::look as learn;
 use super::manifest::{self, Checked, Manifest, Meta};
 use super::restore::{self, Recovered, Restored};
 use super::store::{self, Backup, Limits, Tidy};
@@ -86,6 +87,7 @@ impl Ctx {
         ctx.home = self.paths.home.clone();
         let roots = crate::scan::steam::find_roots(&ctx).into_iter().map(|r| r.path).collect();
         let mut env = Env::detect(&ctx.home, roots, self.never());
+        env.backups = Some(self.folder.clone());
         // Epic's own launcher, also where the player said it is (Settings → Libraries).
         for d in crate::scan::epic_launcher::data_dirs(&ctx) {
             if !env.epic.contains(&d) {
@@ -142,6 +144,18 @@ pub enum Job {
     },
     /// Finish an interrupted restore, tidy half-written backups.
     Recover,
+    /// A game whose saves aren't known was played: which folders changed (nothing is reported).
+    Learn(Box<learn::Play>),
+    /// A play of a game (all its entries) ended: what changes in its folders until then is its own.
+    LearnEnd {
+        games: Vec<super::archive::GameRef>,
+        until: i64,
+    },
+    /// It starts again: whether the folders noticed have changed since.
+    LearnStart {
+        game: super::archive::GameRef,
+        now: i64,
+    },
 }
 
 impl Job {
@@ -153,6 +167,8 @@ impl Job {
             }
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
             Job::Totals | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
+            // (Never of emulated games.)
+            Job::Learn(_) | Job::LearnEnd { .. } | Job::LearnStart { .. } => &mut [],
         }
     }
 }
@@ -219,6 +235,12 @@ pub struct View {
     pub own_before: Vec<PathBuf>,
     /// The folders were found in the game's own prefix (the list had nothing there).
     pub guessed: bool,
+    /// Folders were found by the game's number (`find::numbered`).
+    pub by_number: bool,
+    /// … and those that may hold its saves but weren't taken.
+    pub passed: Vec<(PathBuf, find::numbered::Passed)>,
+    /// Save folders left to another copy of the game.
+    pub theirs: Vec<(PathBuf, find::copies::Whose)>,
     /// The game has a Wine prefix other games use too: nothing is guessed in it.
     pub prefix_shared: bool,
     /// Links and special files skipped.
@@ -352,7 +374,7 @@ impl Worker {
                     let _ = out.send(d);
                     repaint();
                 };
-                if matches!(job, Job::Backup { kind: Kind::Timed, .. }) {
+                if matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Learn(_)) {
                     // On a thread of its own: one that was made to give way can't be hurried again.
                     std::thread::scope(|s| {
                         s.spawn(|| {
@@ -503,8 +525,9 @@ fn do_job(
         None
     };
     // An interrupted restore is settled before anything else reads or writes saves (never while
-    // anything may write them).
+    // anything may write them): not as a game starts, which may not be seen running yet.
     if needs_lock
+        && !matches!(job, Job::LearnStart { .. })
         && let Some(r) = restore::recover(&ctx.journal_dir(), &|w: &restore::Watched| {
             busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
         })
@@ -534,6 +557,24 @@ fn do_job(
             }
             send(Done::ListChecked { checked, meta: manifest::read_meta(&ctx.paths.cache_dir) });
         }
+        Job::Learn(play) => {
+            let mut env = ctx.env();
+            env.read_steam_cloud(play.game.steam_appid);
+            // A game started, or the player asked for something: not this time.
+            let stop = || asked() || !running.lock().is_empty();
+            // Without the list, a game it knows would look like one it doesn't.
+            if let Some(m) = the_list(ctx, list)
+                && let Some(n) = learn::after_play(&play, &env, m, &ctx.journal_dir(), &stop)
+            {
+                // Not which folders.
+                log::info!("save backups: {}: {n} folders may hold its saves", play.game.game.name);
+            }
+        }
+        Job::LearnEnd { games, until } => {
+            let keys: Vec<String> = games.iter().map(archive::GameRef::key).collect();
+            learn::play_ended(&keys, until, &ctx.journal_dir());
+        }
+        Job::LearnStart { game, now } => learn::before_play(&game.key(), now, &ctx.journal_dir()),
         Job::Totals => send(Done::Totals(totals(&ctx.folder))),
         Job::CloudCounts { games } => {
             let mut env = ctx.env();
@@ -745,6 +786,8 @@ fn do_job(
             }
             let tidy = ctx.tidy(&stay);
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
+            // (Folders it made in the prefix weren't there when it was looked through.)
+            env.numbered = Default::default();
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view, asked: false });
         }
@@ -913,6 +956,9 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         own_missing: l.own_missing,
         own_before,
         guessed: l.guessed,
+        by_number: !l.numbered.found.is_empty(),
+        passed: l.numbered.passed,
+        theirs: l.theirs,
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,
