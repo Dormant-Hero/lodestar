@@ -47,24 +47,29 @@ pub struct Letters {
 struct Rows {
     /// The pixels the texture has across, and down.
     side: usize,
-    /// Where the next letter goes, and how tall its row is so far.
+    /// Where the next letter goes in its row, how tall that is so far and how tall the last was.
     x: usize,
-    y: usize,
     height: usize,
+    last: usize,
+    /// The most the rows before those two take down.
+    y: usize,
 }
 
 impl Rows {
     /// Whether another letter fits. Half of the texture is for these, the rest for Lodestar's own.
-    /// Once one doesn't, no other does.
+    /// Once one doesn't, no other does. The real rows start after what the texture already
+    /// holds, so one may have letters of two rows here: each row counts as tall as the taller
+    /// of it and the next.
     fn add(&mut self, width: f32, height: f32) -> bool {
         // A letter is drawn over the pixels it touches, and one is left free after it.
         let [width, height] = [width, height].map(|n| (n.ceil() as usize + 1).min(LARGEST));
         if self.x + width > self.side {
-            (self.x, self.y, self.height) = (0, self.y + self.height + 1, 0);
+            self.y += self.last.max(self.height) + 1;
+            (self.x, self.last, self.height) = (0, self.height, 0);
         }
         self.x += width + 1;
         self.height = self.height.max(height);
-        self.y + self.height <= self.side / 2
+        self.y + self.last.max(self.height) <= self.side / 2
     }
 }
 
@@ -248,7 +253,7 @@ mod tests {
                 |(text, size): &&(String, f32)| letters.fit(text, FontId::proportional(*size), *size, None, painting);
             texts.iter().take_while(fits).count()
         };
-        for (side, texts) in [(8_192, 9), (16_384, 20), (32_768, 20)] {
+        for (side, texts) in [(8_192, 9), (16_384, 19), (32_768, 19)] {
             let mut letters = Letters::default();
             letters.next_frame(side);
             let mixed: Vec<_> = (0..12).flat_map(|i| [tall[i].clone(), small(i, side)]).collect();
@@ -259,6 +264,22 @@ mod tests {
             sorted.sort_by(|a, b| b.1.total_cmp(&a.1));
             assert_eq!(fit(&letters, &sorted, false), 24, "{side}");
             assert!(fit(&letters, &mixed, true) < 24, "{side}");
+        }
+    }
+
+    #[test]
+    fn rows_that_end_elsewhere_in_the_texture_are_no_taller_than_counted() {
+        // Two tall letters side by side in every other row, where those of the texture end when
+        // they start at 0.
+        let letters = |i: usize| if matches!(i % 318, 158 | 159) { (125, 950) } else { (50, 50) };
+        for start in [0, 90, 4_000, 8_050] {
+            let mut rows = Rows { side: 8_192, ..Default::default() };
+            let mut fits = (0..).map(letters).map_while(|(w, h)| rows.add(w as f32, h as f32).then_some((w, h)));
+            // Where they go in the texture: across, down and how tall the last row is.
+            let (_, y, height) = fits.by_ref().fold((start, 0, 0), |(x, y, height), (w, h)| {
+                if x + w > 8_192 { (w + 1, y + height + 1, h) } else { (x + w + 1, y, h.max(height)) }
+            });
+            assert!((2_000..8_192 / 2 + 1_000).contains(&(y + height)), "from {start}: {} down", y + height);
         }
     }
 
