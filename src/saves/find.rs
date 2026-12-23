@@ -12,6 +12,7 @@ pub mod copies;
 pub mod moved;
 pub mod numbered;
 pub mod others;
+pub mod sandbox;
 
 use super::manifest::{Entry, Manifest};
 use super::walk::{self, Found, Pattern};
@@ -458,6 +459,8 @@ pub struct Env {
     pub backups: Option<PathBuf>,
     /// The numbered folders of each prefix looked through so far.
     pub numbered: numbered::Seen,
+    /// The games the launchers' Flatpaks run ([`sandbox`]).
+    pub runs: sandbox::Runs,
     /// The folders in the home folder programs are run from by their name (`PATH`).
     pub programs: Vec<PathBuf>,
 }
@@ -576,6 +579,7 @@ impl Env {
             steam_users: users,
             home: home.to_path_buf(),
             lutris: super::lutris::installs(home, &xdg_data, &xdg_config),
+            runs: sandbox::Runs::of(home, &xdg_config, &steam_roots),
             xdg_data,
             xdg_config,
             steam_roots,
@@ -1507,6 +1511,7 @@ pub fn shared_folder(env: &Env, d: &Path) -> bool {
     env.home.starts_with(d)
         || env.xdg_config.starts_with(d)
         || env.xdg_data.starts_with(d)
+        || sandbox::shared(env, d)
         || env.never.iter().any(|n| n.starts_with(d))
 }
 
@@ -1935,6 +1940,12 @@ fn patterns(
 ) -> (Vec<Pattern>, Vec<PathBuf>) {
     let mut pats = vec![];
     let mut broad = vec![env.home.clone(), env.xdg_data.clone(), env.xdg_config.clone(), PathBuf::from("/")];
+    // (A Linux game's, in its launcher's Flatpak too.)
+    let app = sandbox::of(g, env, prefix);
+    let linux_at = |what: sandbox::In, players: &PathBuf, rest: &str| match app {
+        Some(a) => a.listed(env, what, rest),
+        None => vec![(players.clone(), rest.to_string())],
+    };
     let steam_users: Vec<&String> = env.steam_users.iter().chain(&g.steam_users).collect();
     let game_dir = entry
         .install_dirs
@@ -2036,11 +2047,21 @@ fn patterns(
                 }
             }
             "<root>" => add(roots.clone(), &rest, false, &env.user, &mut broad),
-            "<xdgData>" if linux => add(vec![env.xdg_data.clone()], &rest, false, &env.user, &mut broad),
-            "<xdgConfig>" if linux => add(vec![env.xdg_config.clone()], &rest, false, &env.user, &mut broad),
+            "<xdgData>" if linux => {
+                for (d, rest) in linux_at(sandbox::In::Data, &env.xdg_data, &rest) {
+                    add(vec![d], &rest, false, &env.user, &mut broad);
+                }
+            }
+            "<xdgConfig>" if linux => {
+                for (d, rest) in linux_at(sandbox::In::Config, &env.xdg_config, &rest) {
+                    add(vec![d], &rest, false, &env.user, &mut broad);
+                }
+            }
             "<home>" => {
                 if linux {
-                    add(vec![env.home.clone()], &rest, false, &env.user, &mut broad);
+                    for (d, rest) in linux_at(sandbox::In::Home, &env.home, &rest) {
+                        add(vec![d], &rest, false, &env.user, &mut broad);
+                    }
                 }
                 if win && let Some(p) = prefix {
                     for u in &users {
@@ -2103,6 +2124,20 @@ fn patterns(
         }
     }
     (pats, broad)
+}
+
+/// [`portable`], also for a folder in the Flatpak of the game's launcher (`app`): `<xdgData>/…`,
+/// `<xdgConfig>/…`, `<launcherHome>/…`.
+pub fn portable_in(
+    app: Option<&sandbox::App>,
+    root: &Path,
+    prefix: Option<&Path>,
+    base: Option<&Path>,
+    env: &Env,
+) -> String {
+    let named = [prefix, base].into_iter().flatten().any(|d| root.starts_with(d));
+    let its = app.filter(|_| !named).and_then(|a| a.portable(env, root));
+    its.unwrap_or_else(|| portable(root, prefix, base, &env.home))
 }
 
 /// `root` with the parts that differ between computers named: `<prefix>/…`, `<base>/…`,

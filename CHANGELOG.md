@@ -81,6 +81,9 @@
   latest on a game's row also shows that game, so you can see how it went.
 - **Saves in the own folder of a game you added to Lutris by hand can be restored** when that folder is somewhere else
   now, or on a new computer.
+- **Saves of Linux games started by a Flatpak Steam, Heroic or Lutris are found.** Those launchers give their games a
+  data folder of their own, and Lodestar looked only in your home folder. A backup also goes from a Flatpak launcher to
+  a normal one and back: Restore puts the saves where the launcher you have now looks for them.
 - **Most save folders you added yourself come back on a new computer too.** Restoring their backup there was refused
   until you added the same folder again. Now the question before the restore names the folder and where it goes, and
   Restore puts the saves back and adds the folder to the game's save folders. This works for folders in the game's Wine

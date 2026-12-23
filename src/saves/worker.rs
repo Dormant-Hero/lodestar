@@ -1356,6 +1356,7 @@ fn back_up_found(
         ));
     }
     let folders = find::game_folders(l, env);
+    let app = find::sandbox::of(g, env, l.prefix.as_deref());
     let base = |root: &Path| find::base_of(g.install_dir.as_deref(), &folders, root);
     let listed = store::list_game(folder, &g.game, &g.split);
     // Never older than the game's newest backup (a clock set back): the newest stays the one
@@ -1371,7 +1372,7 @@ fn back_up_found(
             .iter()
             .map(|(root, files)| archive::RootIn {
                 path: root.clone(),
-                portable: find::portable(root, l.prefix.as_deref(), base(root).as_deref(), &env.home),
+                portable: find::portable_in(app, root, l.prefix.as_deref(), base(root).as_deref(), env),
                 files: files.iter().cloned().collect(),
             })
             .collect(),

@@ -20,6 +20,7 @@ mod offer;
 pub use offer::Offer;
 
 use super::archive::{Added, Index, RootRec, plain_rel};
+use super::find::sandbox::Spot;
 use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
 use super::manifest::Manifest;
 use super::restore::Error;
@@ -108,6 +109,10 @@ struct Now<'a> {
     install: Option<PathBuf>,
     /// It is a Minecraft instance.
     minecraft: bool,
+    /// The Flatpak launcher that runs it, a Linux game.
+    app: Option<&'static find::sandbox::App>,
+    /// The backup's folders in the home folder, or in such a launcher's.
+    spots: Vec<Spot>,
     /// The backup has worlds from both of its game folders.
     both_worlds: bool,
     /// The player's own folders for the game, as they set them.
@@ -166,7 +171,10 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     }
     let g = &*find::resolved(g, env);
     let located = find::locate(g, env, m);
+    let app = find::sandbox::of(g, env, located.prefix.as_deref());
     let now = Now {
+        app,
+        spots: index.roots.iter().filter_map(|r| Spot::of(&r.portable, app, env)).collect(),
         name: &g.game.name,
         env,
         prefix: find::prefix_now(g, env),
@@ -246,7 +254,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                 )));
             }
             let base = find::base_of(now.install.as_deref(), &now.bases, &path);
-            let portable = find::portable(&path, prefix, base.as_deref(), &env.home);
+            let portable = find::portable_in(now.app, &path, prefix, base.as_deref(), env);
             let path = path.to_str().ok_or_else(|| Error::NotAllowed(path.clone()))?.to_string();
             Ok(RootRec { path, portable, added: r.added })
         })
@@ -413,6 +421,9 @@ impl Now<'_> {
                 _ => Ok(at),
             };
         }
+        if let Some(to) = self.in_linux_folders(r, files, places) {
+            return to;
+        }
         if let Some((was, rel)) = named(r, "<base>") {
             let to = self.in_install(&path, &was, &rel, files, places)?;
             // An install folder that holds the prefix (which wasn't known then).
@@ -445,6 +456,35 @@ impl Now<'_> {
         // (A folder others share, or Lodestar's, never becomes the game's by adding it.)
         let never = places.shared_root(&at) || self.env.never.iter().any(|n| at.starts_with(n));
         Err(not_its(&at, never))
+    }
+
+    /// A folder of a Linux game, when a launcher's Flatpak runs it now or did then: in that launcher's
+    /// folder or the player's own. Where it was if the game has saves there now, or if the backup has the same
+    /// folder from more than one place; else where the only saves are now; else where the launcher has it.
+    fn in_linux_folders(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Option<Result<PathBuf, Error>> {
+        let spot = Spot::of(&r.portable, self.app, self.env).filter(|s| s.flatpak || self.app.is_some())?;
+        let path = PathBuf::from(&r.path);
+        if self.is_own(&path) && fits(places, &path, files) {
+            return Some(Ok(path));
+        }
+        let all = spot.places(self.app, self.env);
+        let mut to: Vec<&PathBuf> = all.iter().filter(|d| fits(places, d, files)).collect();
+        // (In the order the list has them.)
+        let takes = |p: &walk::Pattern, d: &Path| files.iter().any(|f| p.takes(&d.join(f)) || p.holds(d));
+        to.sort_by_key(|d| places.patterns.iter().position(|p| takes(p, d)).unwrap_or(usize::MAX));
+        let own = spot.own.as_ref().filter(|o| to.contains(o));
+        if let Some(own) = own
+            && (self.saves_in(own) || self.spots.iter().any(|s| s.beside(&spot)))
+        {
+            return Some(Ok(own.clone()));
+        }
+        let has: Vec<&PathBuf> = to.iter().filter(|d| self.saves_in(d)).copied().collect();
+        match (has.as_slice(), to.first()) {
+            ([one], _) => Some(Ok((*one).clone())),
+            (_, Some(first)) => Some(Ok((*first).clone())),
+            // (One in the home folder is looked at as any other.)
+            _ => spot.flatpak.then(|| Err(not_its(all.first().unwrap_or(&path), false))),
+        }
     }
 
     /// Where the list has the save folder `path` in the game's own folder (`<base>/…`), which was elsewhere:
