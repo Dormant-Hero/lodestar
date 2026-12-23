@@ -41,7 +41,8 @@
   backups of a game you added again from the start.
 - **Lodestar says when it found only a game's settings, not its saves**, and offers to add the save folder. Such a game
   was shown as backed up. Its settings are still backed up. This also counts where only key bindings, a settings file or
-  a log lie in the save folder, and the Save backups page says it too.
+  a log lie in the save folder. A backup that has only settings says so everywhere: on the game's page, on the Save
+  backups page, and before and after you restore it, so you don't rely on it for a save it doesn't have.
 - Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
   them no longer shows the saves as changed since the backup.
 - **More saves are found for games that run with Wine or Proton outside Steam**, also in a prefix several games share:

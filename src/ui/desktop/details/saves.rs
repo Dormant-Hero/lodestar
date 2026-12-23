@@ -115,6 +115,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let (icon, colour) = match &s.status {
         SaveStatus::BackedUp { .. } => (Icon::SavedCheck, tone(ChipTone::Good, pal)),
         SaveStatus::Changed { .. } | SaveStatus::NotYet => (Icon::Save, tone(ChipTone::Warn, pal)),
+        SaveStatus::InBackups { settings: true, .. } => (Icon::Save, tone(ChipTone::Warn, pal)),
         SaveStatus::InBackups { .. } => (Icon::SavedCheck, pal.accent),
         _ => (Icon::Save, pal.dim),
     };
@@ -154,12 +155,13 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                     acts.push(Action::SaveBackups(id));
                 }
             }
-            SaveStatus::InBackups { .. } => {
-                let b =
-                    egui::Button::new(RichText::new("Restore saves").color(pal.accent_text).strong()).fill(pal.accent);
+            SaveStatus::InBackups { settings, .. } => {
+                let what = if *settings { "settings" } else { "saves" };
+                let b = egui::Button::new(RichText::new(format!("Restore {what}")).color(pal.accent_text).strong())
+                    .fill(pal.accent);
                 if ui
                     .add_enabled(can_restore, b)
-                    .on_hover_text("Put the saves from its newest backup back (asks first)")
+                    .on_hover_text(format!("Put the {what} from its newest backup back (asks first)"))
                     .on_disabled_hover_text(wait_text(s))
                     .clicked()
                 {

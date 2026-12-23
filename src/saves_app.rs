@@ -235,7 +235,7 @@ pub enum SaveStatus {
     /// Its store's cloud keeps them, and they aren't backed up here (left out of "Back up all").
     Cloud(&'static str),
     /// No saves here, and backups of them (from this game, or from when it had another id).
-    InBackups { when: i64 },
+    InBackups { when: i64, settings: bool },
     /// No saves here yet: `shipped`, only the files the game came with.
     NoSaves { shipped: bool },
     /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
@@ -287,7 +287,11 @@ impl SaveStatus {
                     .into()
             }
             SaveStatus::Cloud(c) => format!("Kept in {} (not backed up here)", crate::saves::cloud_name(c)),
-            SaveStatus::InBackups { when } => {
+            SaveStatus::InBackups { when, settings: true } => format!(
+                "No saves on this computer. Your backup from {} has only this game's settings, not its saves.",
+                when_in_text(*when)
+            ),
+            SaveStatus::InBackups { when, settings: false } => {
                 format!("No saves on this computer. Saves from {} are in your backups.", when_in_text(*when))
             }
             SaveStatus::NoSaves { shipped: true } => "No saves yet: only the files the game came with. If you \
@@ -315,6 +319,7 @@ impl SaveStatus {
             SaveStatus::Last { when, .. } => format!("Last backup {}", ago_label(*when, now)),
             SaveStatus::Changed { .. } => "Changed since the last backup".into(),
             SaveStatus::Cloud(c) => format!("In {}", crate::saves::cloud_name(c)),
+            SaveStatus::InBackups { settings: true, .. } => "Only settings in your backups".into(),
             SaveStatus::InBackups { .. } => "In your backups".into(),
             SaveStatus::NoSaves { .. } => "No saves yet".into(),
             SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
@@ -472,9 +477,10 @@ pub struct Batch {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Went {
     /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty).
-    Restored { notes: String },
+    /// `settings`: that backup has only its settings.
+    Restored { notes: String, settings: bool },
     /// It already had every save in its latest backup, but for those `notes` names (may be empty).
-    Same { notes: String },
+    Same { notes: String, settings: bool },
     /// Not restored, and why.
     Not(String),
 }
@@ -483,14 +489,28 @@ impl Went {
     /// "Saves restored for X" and the like, for the page's list.
     pub fn line(&self, name: &str) -> String {
         match self {
-            Went::Restored { notes } if notes.is_empty() => format!("Saves restored for {name}."),
-            Went::Restored { notes } => format!("Saves restored for {name}. {notes}"),
-            Went::Same { notes } if notes.is_empty() => {
+            Went::Restored { notes, settings } => {
+                let line = restored_line(name, *settings);
+                if notes.is_empty() { line } else { format!("{line} {notes}") }
+            }
+            Went::Same { settings: true, .. } => {
+                format!("{name}: already has everything in its latest backup, which has only its settings.")
+            }
+            Went::Same { notes, .. } if notes.is_empty() => {
                 format!("{name}: already has every save in its latest backup.")
             }
-            Went::Same { notes } => format!("{name}: already has every other save in its latest backup. {notes}"),
+            Went::Same { notes, .. } => format!("{name}: already has every other save in its latest backup. {notes}"),
             Went::Not(why) => format!("{name}: not restored ({why})."),
         }
+    }
+}
+
+/// "Saves restored for X.", or what a backup of its settings alone put back.
+fn restored_line(name: &str, settings: bool) -> String {
+    if settings {
+        format!("Settings restored for {name}. Its saves aren't in that backup.")
+    } else {
+        format!("Saves restored for {name}.")
     }
 }
 
@@ -1083,6 +1103,21 @@ impl AppState {
         })
     }
 
+    /// Whether the backup at `path` has only its game's settings.
+    pub fn settings_backup(&self, path: &Path) -> bool {
+        let shown = [&self.saves.view, &self.saves.page_view].into_iter().flatten().filter_map(|(_, v)| v.as_ref());
+        let listed = self.saves.totals.iter().flat_map(|t| t.all.iter().flatten());
+        shown.flat_map(|v| &v.backups).chain(listed).any(|b| b.path == path && b.settings)
+    }
+
+    /// What to say before restoring the newest backups of several games when some have only settings.
+    pub fn settings_backups_note(&self, ids: &[GameId]) -> Option<String> {
+        let only = |id: &&GameId| latest_of(&self.backups_of(**id)).is_some_and(|b| b.settings);
+        let of: Vec<&str> =
+            ids.iter().filter(only).filter_map(|id| self.library.get(*id).map(Game::display_name)).collect();
+        (!of.is_empty()).then(|| format!("{}: the backup has only settings, not the saves.", names(&of)))
+    }
+
     /// What to say before restoring `backup` when an earlier backup of the game holds more.
     pub fn fuller_backup_note(&self, id: GameId, backup: &Path) -> Option<String> {
         let list = self.backups_asked(id);
@@ -1146,6 +1181,7 @@ impl AppState {
                 Some(g) => {
                     let game = self.game_info_adopting(g);
                     self.saves.restoring = Some(id);
+                    self.saves.restoring_from = Some(path.clone());
                     self.saves_send(Job::Restore { game, backup: path });
                     return;
                 }
@@ -1223,7 +1259,7 @@ impl AppState {
         let dialog = self.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(v) = self.page_saves(id).or(dialog) else {
             // While it looks: what the backup folder says.
-            return Some(match latest_of(&self.backups_of(id)) {
+            return Some(match latest_of(&self.backups_of(id)).filter(|b| !b.settings) {
                 Some(b) => SaveStatus::Last { when: b.created, count: self.backups_of(id).len() },
                 None => SaveStatus::Looking,
             });
@@ -1246,7 +1282,7 @@ impl AppState {
         if v.only_settings && v.cloud.is_none() {
             // Its saves were here once: they are in the backups, no folder is missing.
             if let Some(b) = latest.filter(|b| v.gone && !b.settings) {
-                return Some(SaveStatus::InBackups { when: b.created });
+                return Some(SaveStatus::InBackups { when: b.created, settings: false });
             }
             let registry = v.registry == Some(crate::saves::find::InRegistry::All);
             return Some(SaveStatus::OnlySettings { registry });
@@ -1255,8 +1291,8 @@ impl AppState {
             return Some(SaveStatus::Cloud(c));
         }
         let found = !v.folders.is_empty() && !v.shipped;
-        // (A backup of its settings alone doesn't bring its saves back.)
-        Some(match (found, latest.filter(|b| found || !b.settings)) {
+        // (Saves found since a backup of its settings alone aren't backed up yet.)
+        Some(match (found, latest.filter(|b| !found || !b.settings || v.only_settings)) {
             (true, Some(b)) if v.changed == Some(true) => {
                 SaveStatus::Changed { when: b.created, count: v.backups.len() }
             }
@@ -1265,7 +1301,7 @@ impl AppState {
                 Some(c) => SaveStatus::Cloud(c),
                 None => SaveStatus::NotYet,
             },
-            (false, Some(b)) => SaveStatus::InBackups { when: b.created },
+            (false, Some(b)) => SaveStatus::InBackups { when: b.created, settings: b.settings },
             (false, None) if v.registry == Some(crate::saves::find::InRegistry::All) && !own => SaveStatus::Registry,
             (false, None) if v.shipped => SaveStatus::NoSaves { shipped: true },
             (false, None) if !v.known && !own && never_played(g) => SaveStatus::NotPlayed,
@@ -1499,17 +1535,17 @@ impl AppState {
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
                 self.saves.restoring = None;
-                self.saves.restoring_from = None;
+                let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
                 let went = match result {
                     Ok(r) if r.same => {
-                        Went::Same { notes: left_folders_note(&r, &self.paths.home).unwrap_or_default() }
+                        Went::Same { notes: left_folders_note(&r, &self.paths.home).unwrap_or_default(), settings }
                     }
                     // (For one game, its question said the rest.)
                     Ok(r) => {
                         let mut notes = vec![restore_notes(&r, &self.paths.home)];
                         notes.retain(|n| !n.is_empty());
                         notes.extend(r.emulated);
-                        Went::Restored { notes: notes.join(" ") }
+                        Went::Restored { notes: notes.join(" "), settings }
                     }
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
@@ -1532,12 +1568,15 @@ impl AppState {
             }
             Done::Restored { id, name, result, tidy } => {
                 self.saves.restoring = None;
-                self.saves.restoring_from = None;
+                let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
                 let line = match &result {
                     Ok(r) if r.same => {
                         let left = left_folders_note(r, &self.paths.home);
                         let every = if left.is_some() { "every other" } else { "every" };
                         let mut t = format!("Nothing to restore: {name} already has {every} save in this backup.");
+                        if settings {
+                            t = format!("Nothing to restore. {}", crate::saves::SETTINGS_BACKUP);
+                        }
                         for note in left.into_iter().chain(left_alone_note(r)).chain(self.saves.fuller.take()) {
                             t.push(' ');
                             t.push_str(&note);
@@ -1545,7 +1584,7 @@ impl AppState {
                         Ok(t)
                     }
                     Ok(r) => {
-                        let mut t = format!("Saves restored for {name}.");
+                        let mut t = restored_line(&name, settings);
                         if r.undo.is_some() {
                             t.push_str(
                                 " The saves you had are kept as a \"Before a restore\" backup: restore it to put them \
@@ -1792,9 +1831,14 @@ fn batch_summary(done: &[(GameId, String, Went)]) -> String {
     }
     if !same.is_empty() {
         parts.push(format!(
-            "Nothing to restore, they already have every save in their latest backup: {}.",
+            "Nothing to restore, they already have everything in their latest backup: {}.",
             names(&same)
         ));
+    }
+    let settings = |w: &Went| matches!(w, Went::Restored { settings: true, .. } | Went::Same { settings: true, .. });
+    let only: Vec<&str> = done.iter().filter(|(_, _, w)| settings(w)).map(|(_, n, _)| n.as_str()).collect();
+    if !only.is_empty() {
+        parts.push(format!("Only settings were in the backup, not the saves: {}.", names(&only)));
     }
     let not: Vec<String> = done
         .iter()
@@ -1803,7 +1847,7 @@ fn batch_summary(done: &[(GameId, String, Went)]) -> String {
     let notes: Vec<String> = done
         .iter()
         .filter_map(|(_, n, w)| match w {
-            Went::Restored { notes } if !notes.is_empty() => Some(format!("{n}: {notes}")),
+            Went::Restored { notes, .. } if !notes.is_empty() => Some(format!("{n}: {notes}")),
             _ => None,
         })
         .collect();
@@ -2090,15 +2134,19 @@ mod tests {
     #[test]
     fn restore_latest_says_how_each_game_went() {
         let done = vec![
-            (1, "Alpha".to_string(), Went::Restored { notes: String::new() }),
-            (2, "Beta".to_string(), Went::Same { notes: String::new() }),
+            (1, "Alpha".to_string(), Went::Restored { notes: String::new(), settings: false }),
+            (2, "Beta".to_string(), Went::Same { notes: String::new(), settings: false }),
             (3, "Gamma".to_string(), Went::Not("Delta is running".to_string())),
-            (4, "Omega".to_string(), Went::Restored { notes: "1 file(s) changed while restoring.".into() }),
+            (
+                4,
+                "Omega".to_string(),
+                Went::Restored { notes: "1 file(s) changed while restoring.".into(), settings: false },
+            ),
         ];
         assert_eq!(
             batch_summary(&done),
             "Latest backups restored: Alpha and Omega. The save files that were replaced are kept as \"Before a restore\" backups. \
-             Nothing to restore, they already have every save in their latest backup: Beta. Not restored: Gamma (Delta is running). Omega: 1 file(s) \
+             Nothing to restore, they already have everything in their latest backup: Beta. Not restored: Gamma (Delta is running). Omega: 1 file(s) \
              changed while restoring."
         );
         assert_eq!(done[0].2.line("Alpha"), "Saves restored for Alpha.");
@@ -2142,7 +2190,7 @@ mod tests {
             b.done,
             [
                 (other, "Other Game".to_string(), Went::Not("no backup this Lodestar can restore".to_string())),
-                (id, "Made-up Quest".to_string(), Went::Restored { notes: String::new() }),
+                (id, "Made-up Quest".to_string(), Went::Restored { notes: String::new(), settings: false }),
             ]
         );
         assert_eq!(st.saves.restoring, None);

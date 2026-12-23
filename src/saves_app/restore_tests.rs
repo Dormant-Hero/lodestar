@@ -895,7 +895,7 @@ fn a_game_with_only_settings_left_has_its_saves_in_the_backups() {
     w.back_up(id, Kind::AfterPlay);
     assert!(w.st.backups_of(id)[0].settings && !saves.settings);
     let said = w.page(id);
-    assert!(matches!(said, SaveStatus::InBackups { when } if when == saves.created), "{said:?}");
+    assert!(matches!(said, SaveStatus::InBackups { when, settings: false } if when == saves.created), "{said:?}");
     assert_eq!(w.st.latest_backup(id).unwrap().path, saves.path, "what \"Restore saves\" puts back");
 }
 
@@ -1031,9 +1031,24 @@ fn settings_and_logs_in_a_save_folder_are_not_said_to_be_saves() {
             w.back_up(id, Kind::Manual);
             let t = w.st.toasts.iter().last().unwrap().text.clone();
             assert!(t.ends_with("last backup. It has only its settings, no saves were found."), "{t}");
-            // Those gone too: its saves aren't in the backups.
+            // Those gone too (a new computer): what the backup has is said before and after a restore.
             files.iter().for_each(|f| fs::remove_file(valley.join(f)).unwrap());
-            assert_eq!(w.page(id), SaveStatus::NoSaves { shipped: false }, "{files:?} {from_before}");
+            w.st.saves.page_view = None;
+            let said = w.page(id);
+            assert!(matches!(said, SaveStatus::InBackups { settings: true, .. }), "{said:?}");
+            assert!(said.line(0).contains("has only this game's settings, not its saves"), "{}", said.line(0));
+            let latest = w.st.latest_backup(id).unwrap();
+            assert_eq!(latest.what(), "settings");
+            assert!(w.st.settings_backups_note(&[id]).is_some_and(|n| n.contains("only settings, not the saves")));
+            let done = w.restore(id, latest.path).unwrap();
+            assert!(done.starts_with("Settings restored for Made-up Valley. Its saves aren't in that"), "{done}");
+            w.st.restore_latest(&[id]);
+            settle(&mut w.st);
+            files.iter().for_each(|f| fs::remove_file(valley.join(f)).unwrap());
+            w.st.restore_latest(&[id]);
+            settle(&mut w.st);
+            let batch = w.st.saves.restored.clone().unwrap().1.unwrap();
+            assert!(batch.starts_with("Settings restored for"), "{batch}");
             // Then it is saved.
             put(&valley.join("saves/slot.dat"), b"the save");
             w.back_up(id, Kind::AfterPlay);

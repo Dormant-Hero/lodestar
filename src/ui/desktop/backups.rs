@@ -162,7 +162,9 @@ impl DesktopUi {
                         st.fuller_backup_note(*id, &backup.path),
                     ]
                 }
-                Ask::Many { ids, .. } => [None, None, None, st.accounts_notes(ids), st.fuller_backups_note(ids)],
+                Ask::Many { ids, .. } => {
+                    [st.settings_backups_note(ids), None, None, st.accounts_notes(ids), st.fuller_backups_note(ids)]
+                }
             };
             let answer = ask(ui.ctx(), &a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
             if answer.is_some() {
@@ -586,9 +588,11 @@ fn game_panel(
     match (e.id, e.latest()) {
         (Some(id), Some(b)) => {
             ui.horizontal(|ui| {
-                let btn = egui::Button::new(RichText::new("Restore saves").size(14.0).color(pal.accent_text).strong())
-                    .fill(pal.accent)
-                    .min_size(vec2(130.0, 32.0));
+                let btn = egui::Button::new(
+                    RichText::new(format!("Restore {}", b.what())).size(14.0).color(pal.accent_text).strong(),
+                )
+                .fill(pal.accent)
+                .min_size(vec2(130.0, 32.0));
                 if ui.add_enabled(!blocked && !busy, btn).clicked() {
                     *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
                 }
@@ -871,11 +875,13 @@ fn ask(
     let (_, close) = modal_esc_only(ctx, "ls_backups_ask", pal, 460.0, |ui| {
         let (head, sub, text) = match a {
             Ask::One { name, backup, .. } => (
-                "Restore saves?".to_string(),
+                format!("Restore {}?", backup.what()),
                 Some(name.clone()),
                 format!(
-                    "Restore {name}'s saves from the backup of {}? {}",
+                    "Restore {name}'s {} from the backup of {}? {}{}",
+                    backup.what(),
                     when_in_text(backup.created),
+                    if backup.settings { format!("{} ", crate::saves::SETTINGS_BACKUP) } else { String::new() },
                     crate::saves::RESTORE_NOTE
                 ),
             ),

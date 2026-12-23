@@ -1160,7 +1160,12 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
         SaveStatus::Changed { when, .. } => {
             Some(SavesChip { label: "Saves changed since backup", tip: tip(when), ok: false })
         }
-        SaveStatus::InBackups { when } => Some(SavesChip { label: "Saves in your backups", tip: tip(when), ok: true }),
+        SaveStatus::InBackups { when, settings: true } => {
+            Some(SavesChip { label: "Only settings in your backups", tip: tip(when), ok: false })
+        }
+        SaveStatus::InBackups { when, .. } => {
+            Some(SavesChip { label: "Saves in your backups", tip: tip(when), ok: true })
+        }
         _ => None,
     }
 }

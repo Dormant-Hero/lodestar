@@ -46,7 +46,7 @@ impl ControllerUi {
             if let (crate::saves_app::SaveStatus::InBackups { .. }, Some(b)) = (status, st.latest_backup(id)) {
                 v.push(
                     Item::value(
-                        "Restore saves",
+                        format!("Restore {}", b.what()),
                         format!("from {}", store::day_label(b.created)),
                         Act::AskRestoreSaves(id, b.path),
                     )
@@ -463,6 +463,7 @@ const ADD_FOLDER: &str = "In desktop mode: right-click the game → Save backups
 /// What the question before a restore says.
 fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
     let notes = [
+        st.settings_backup(backup).then(|| crate::saves::SETTINGS_BACKUP.to_string()),
         st.fuller_backup_note(id, backup),
         Some(RESTORE_NOTE.to_string()),
         st.accounts_note(id, backup),

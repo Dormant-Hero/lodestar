@@ -108,7 +108,7 @@ impl ControllerUi {
             (Some(id), Some(b)) => {
                 v.push(
                     Item::value(
-                        "Restore saves",
+                        format!("Restore {}", b.what()),
                         format!("from {}", store::when_in_text(b.created)),
                         Act::AskRestoreSaves(id, b.path.clone()),
                     )
@@ -157,6 +157,9 @@ impl ControllerUi {
         let mut v = vec![];
         if let Some(id) = g.id.filter(|_| !b.newer) {
             v.push(Item::action("Restore this backup", Act::AskRestoreSaves(id, b.path.clone())));
+            if b.settings {
+                v.push(Item::info("Only settings", crate::saves::SETTINGS_BACKUP));
+            }
             restored_lines(st, id, &mut v);
         } else if b.newer {
             v.push(Item::info("Made by a newer Lodestar", "Update Lodestar to restore it."));
@@ -223,6 +226,7 @@ impl ControllerUi {
             let Some(id) = g.id else { continue };
             let on = self.restore_ticked.contains(&id);
             let latest = g.latest().map(|b| store::day_label(b.created)).unwrap_or_default();
+            let latest = if g.only_settings() { format!("{latest} · only its settings") } else { latest };
             let value = if on { format!("✓ Ticked · {latest}") } else { latest };
             v.push(Item::value(&g.name, value, Act::RestoreTick(id)));
         }
@@ -257,10 +261,11 @@ impl ControllerUi {
         let ids: Vec<GameId> = self.restore_ticked.iter().copied().collect();
         let cloud = st.restore_cloud_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let fuller = st.fuller_backups_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
+        let settings = st.settings_backups_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let accounts = st.accounts_notes(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let text = format!(
             "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
-             running, nothing is restored.{accounts}{fuller}{cloud}",
+             running, nothing is restored.{settings}{accounts}{fuller}{cloud}",
             names.join(", ")
         );
         let mut m = Menu::new(

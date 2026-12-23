@@ -180,6 +180,8 @@ pub const RESTORE_NOTE: &str = "The save files it replaces are backed up first: 
 
 /// Everything found of a game is what the save-location list calls settings.
 pub const ONLY_SETTINGS: &str = "Only this game's settings were found, not its saves.";
+/// … and of a backup.
+pub const SETTINGS_BACKUP: &str = "This backup has only the game's settings, not its saves.";
 /// … and what about its saves (`registry`: its progress is in the Windows registry).
 pub fn only_settings_more(registry: bool) -> &'static str {
     if registry {

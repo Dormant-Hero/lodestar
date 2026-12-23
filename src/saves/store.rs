@@ -102,6 +102,11 @@ impl Backup {
         }
     }
 
+    /// What a restore of it puts back.
+    pub fn what(&self) -> &'static str {
+        if self.settings { "settings" } else { "saves" }
+    }
+
     /// The launcher's name for its game ([`launcher_name`]).
     pub fn launcher_name(&self) -> &str {
         launcher_name(&self.game, &self.store_name)

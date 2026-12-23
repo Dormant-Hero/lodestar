@@ -255,7 +255,7 @@ impl ControllerUi {
             if let Some(b) = st.latest_backup(id) {
                 let value = format!("from {}", crate::saves::store::day_label(b.created));
                 items.push(
-                    Item::value("Restore saves", value, Act::AskRestoreSaves(id, b.path))
+                    Item::value(format!("Restore {}", b.what()), value, Act::AskRestoreSaves(id, b.path))
                         .with_help("Puts its newest backup back. It asks first."),
                 );
             }

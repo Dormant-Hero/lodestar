@@ -609,13 +609,14 @@ fn confirm_restore(
     let mut answer = None;
     // (Not answered by the second click of a double-click on Restore….)
     let (_, close) = modal_esc_only(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
-        title(ui, "Restore saves?", Some(name), pal, fam);
+        title(ui, &format!("Restore {}?", b.what()), Some(name), pal, fam);
         let note = if none_here {
             "There are no saves of it on this computer now, so there is nothing to keep first."
         } else {
             RESTORE_NOTE
         };
-        let text = format!("Restore the backup from {}? {note}", when_in_text(b.created));
+        let only = if b.settings { format!("{} ", crate::saves::SETTINGS_BACKUP) } else { String::new() };
+        let text = format!("Restore the backup from {}? {only}{note}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
         for note in notes.iter().flatten() {
             ui.add_space(6.0);

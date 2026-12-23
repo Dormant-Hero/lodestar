@@ -231,6 +231,9 @@ fn backups_list(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pal) {
             plural(e.backups.len(), "backup", "backups"),
             size_label(e.bytes)
         );
+        if e.only_settings() {
+            sub.push_str(" · only its settings, not its saves");
+        }
         if e.id.is_none() {
             sub.push_str(" · not in your library");
         }
