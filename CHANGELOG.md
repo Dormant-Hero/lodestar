@@ -14,6 +14,8 @@
   with a note that part of its progress isn't in the backups.
 - A game you haven't played yet is no longer said to save somewhere Lodestar doesn't know: it says it hasn't seen the
   game played yet.
+- **Restore… always asks its question where you can see it.** "Restore saves?" could open behind the list of backups,
+  so that Restore… seemed to do nothing. It also no longer opens by itself later, after a backup.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also

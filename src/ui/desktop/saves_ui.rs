@@ -5,7 +5,7 @@
 //! one is never hidden).
 
 use super::add::{Pick, PickKind};
-use super::dialogs::{Buttons, body_height, footer, hint_text, modal, title};
+use super::dialogs::{Buttons, body_height, footer, hint_text, modal, modal_esc_only, title};
 use super::emulation_ui::{ChipTone, card, empty_row, group_title, row, row_separator, row_short, tone};
 use super::{DesktopUi, Pal};
 use crate::app::AppState;
@@ -116,17 +116,19 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         Some((id, v)) if *id == d.id => v.clone(),
         _ => None,
     };
-    if d.ask_latest
-        && let Some(b) = view.as_ref().and_then(|v| crate::saves_app::latest_of(&v.backups))
-    {
-        d.ask_latest = false;
-        d.confirm = Some(b.clone());
-    }
-    if let Some(p) = d.ask_backup.clone()
-        && let Some(b) = view.as_ref().and_then(|v| v.backups.iter().find(|b| b.path == p))
-    {
-        d.ask_backup = None;
-        d.confirm = Some(b.clone());
+    // Asked once, when the backups are listed: with none to ask about, not later either (after a
+    // backup made meanwhile).
+    if let Some(v) = &view {
+        if std::mem::take(&mut d.ask_latest)
+            && let Some(b) = crate::saves_app::latest_of(&v.backups)
+        {
+            d.confirm = Some(b.clone());
+        }
+        if let Some(p) = d.ask_backup.take()
+            && let Some(b) = v.backups.iter().find(|b| b.path == p)
+        {
+            d.confirm = Some(b.clone());
+        }
     }
     // Nothing of it here now: nothing to keep first (the question says so).
     let none_here = view.as_ref().is_some_and(|v| v.folders.is_empty() || v.shipped);
@@ -519,7 +521,8 @@ fn confirm_restore(
     fam: &egui::FontFamily,
 ) -> Option<bool> {
     let mut answer = None;
-    let (_, close) = modal(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
+    // (Not answered by the second click of a double-click on Restore….)
+    let (_, close) = modal_esc_only(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
         title(ui, "Restore saves?", Some(name), pal, fam);
         let note = if none_here {
             "There are no saves of it on this computer now, so there is nothing to keep first."
