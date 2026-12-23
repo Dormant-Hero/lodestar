@@ -80,6 +80,8 @@ pub(crate) enum Action {
     /// same as all games).
     SavesWhen(GameId, Option<crate::saves::rules::When>),
     SavesKeep(GameId, Option<crate::saves::rules::Keep>),
+    /// … whether the backups under its Lutris number, once another game's, are its own.
+    SavesNumber(GameId, bool),
     /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
     BackupsPage,
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
@@ -346,6 +348,7 @@ impl DesktopUi {
             Action::BackUpGame(id) => st.back_up_game_saves(id),
             Action::SavesWhen(id, w) => st.set_game_when(id, w),
             Action::SavesKeep(id, k) => st.set_game_keep(id, k),
+            Action::SavesNumber(id, same) => st.answer_number(id, same),
             Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),

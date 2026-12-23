@@ -293,7 +293,7 @@ impl AppState {
         if c.games.is_empty() {
             return None;
         }
-        let names = super::game_names(g);
+        let names = super::game_names(c, g);
         let (key, rules) = c
             .games
             .iter()

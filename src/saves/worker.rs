@@ -132,6 +132,10 @@ pub enum Job {
         game: GameInfo,
         backup: PathBuf,
     },
+    /// Whether what is kept under these games' numbers is theirs (`number`), and nothing else.
+    Numbers {
+        games: Vec<GameInfo>,
+    },
     /// Check the save-location list (`force`: "Check now").
     CheckList {
         force: bool,
@@ -144,7 +148,9 @@ impl Job {
     /// The games it is about.
     pub fn games_mut(&mut self) -> &mut [GameInfo] {
         match self {
-            Job::Backup { games, .. } | Job::CloudCounts { games } | Job::Survey { games } => games,
+            Job::Backup { games, .. } | Job::CloudCounts { games } | Job::Survey { games } | Job::Numbers { games } => {
+                games
+            }
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
             Job::Totals | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
         }
@@ -293,6 +299,11 @@ pub enum Done {
         id: GameId,
         backup: PathBuf,
         count: usize,
+    },
+    /// What is kept under a game's number is another's, or its own though it has another name.
+    Number {
+        id: GameId,
+        found: super::number::Found,
     },
     ListChecked {
         checked: Checked,
@@ -445,7 +456,7 @@ fn busy_check(running: &Mutex<HashSet<GameId>>, w: &Watch) -> Result<(), String>
 /// `asked`: another job waits (a timed backup of many games then leaves the rest for later).
 fn do_job(
     ctx: &Ctx,
-    job: Job,
+    mut job: Job,
     list: &mut Option<(PathBuf, Manifest)>,
     running: &Mutex<HashSet<GameId>>,
     send: &dyn Fn(Done),
@@ -459,6 +470,7 @@ fn do_job(
             | Job::Survey { .. }
             | Job::Contents { .. }
             | Job::Newer { .. }
+            | Job::Numbers { .. }
     );
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
@@ -483,7 +495,18 @@ fn do_job(
             None => send(Done::Recovered(r)),
         }
     }
+    // Before anything is read, written or restored under a game's number: whether it is its own.
+    if job.games_mut().iter().any(|g| g.number.is_some()) {
+        let env = ctx.env();
+        let m = the_list(ctx, list);
+        for g in job.games_mut() {
+            if let Some((id, found)) = super::number::settle(g, &ctx.folder, &env, m) {
+                send(Done::Number { id, found });
+            }
+        }
+    }
     match job {
+        Job::Numbers { .. } => {}
         Job::Recover => store::clean_parts(&ctx.folder),
         Job::CheckList { force } => {
             let checked = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), force);
@@ -655,6 +678,7 @@ fn do_job(
             let req = restore::Request {
                 backup: &backup,
                 game: game.game.clone(),
+                store_name: game.store_name(),
                 also: game.adopted.iter().map(archive::GameRef::key).collect(),
                 place: &place,
                 fits: &fits,
@@ -1062,6 +1086,7 @@ fn back_up_into(
         console: g.emu.as_ref().map_or("", super::emu::EmuGame::console).to_string(),
         cores: l.emu.as_ref().map(super::emu::Saves::cores).unwrap_or_default(),
         settings: l.only_settings,
+        store_name: g.store_name(),
     };
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {

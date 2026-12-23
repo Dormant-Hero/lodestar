@@ -54,6 +54,20 @@ impl ControllerUi {
                 );
             }
         }
+        // Its Lutris number was another game's: whether what is under it is its own (asked first,
+        // and the answer can be changed).
+        if let Some(ask) = st.number_ask(id) {
+            use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
+            v.push(Item::info(
+                if ask.answered { "Backups of another game" } else { "Are these its backups?" },
+                ask.text(),
+            ));
+            for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
+                if !(ask.answered && ask.same == same) {
+                    v.push(Item::action(label, Act::SavesNumber(id, same)));
+                }
+            }
+        }
         let blocked = st.restore_waits(id);
         if blocked {
             let name = crate::ui::launching::running(st).map(|r| crate::ui::game_name(st, r));
@@ -195,7 +209,7 @@ impl ControllerUi {
         self.refresh_save_backups(st);
     }
 
-    fn refresh_save_backups(&mut self, st: &AppState) {
+    pub(super) fn refresh_save_backups(&mut self, st: &AppState) {
         self.refresh_backups_page(st);
         for m in &mut self.menus {
             match m.kind {

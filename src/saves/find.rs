@@ -50,6 +50,8 @@ pub struct GameInfo {
     pub bases: Vec<PathBuf>,
     /// How many games of its launcher use its prefix (0: not known).
     pub prefix_games: usize,
+    /// Whether what is kept under its Lutris number is its own isn't settled yet.
+    pub number: Option<super::number::Unsettled>,
     /// Whether what runs the game keeps its saves in the store's cloud.
     pub syncs: Syncs,
     /// Backups made for this game while it had another id (removed from the library and added
@@ -306,6 +308,11 @@ fn options_prefix(g: &crate::model::Game) -> Option<PathBuf> {
 }
 
 impl GameInfo {
+    /// The name its launcher gives it, when the player gave it another; else empty.
+    pub fn store_name(&self) -> String {
+        self.names.get(1).cloned().unwrap_or_default()
+    }
+
     /// The game, with the player's own folders and the ones they left out from the settings.
     pub fn of(g: &crate::model::Game, c: &super::SavesConfig) -> GameInfo {
         let key = c.key(g);
@@ -346,6 +353,7 @@ impl GameInfo {
             steam_roots: vec![],
             steam_users: vec![],
             prefix_games: 0,
+            number: c.unsettled(g),
             syncs,
             adopted: vec![],
             emu: super::emu::EmuGame::of(g),

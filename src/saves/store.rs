@@ -33,6 +33,8 @@ pub struct Backup {
     pub list: String,
     /// It has only the game's settings (`Index::settings`).
     pub settings: bool,
+    /// The launcher's name for it, when the player gave it another (`Index::store_name`).
+    pub store_name: String,
     /// An emulated game's console (`Index::console`).
     pub console: String,
     /// Its save folders, as they were when it was made, and the bytes it holds from each.
@@ -73,6 +75,7 @@ impl Backup {
             saves_bytes: idx.bytes(),
             newer: idx.format > archive::FORMAT,
             list: idx.list.clone(),
+            store_name: idx.store_name.clone(),
             console: idx.console.clone(),
             settings: idx.settings,
             roots,

@@ -14,7 +14,7 @@ use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::rules::{Keep, When};
 use crate::saves::store::Backup;
-use crate::saves_app::{SaveStatus, latest_of};
+use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME, SaveStatus, latest_of};
 use crate::ui::widgets::{Icon, paint_icon};
 use egui::{RichText, Sense, Ui, vec2};
 use std::collections::HashSet;
@@ -24,6 +24,8 @@ use std::path::PathBuf;
 pub(crate) struct Saves {
     id: GameId,
     status: SaveStatus,
+    /// The question about its Lutris number, until it is answered.
+    number: Option<String>,
     now: i64,
     /// Newest first (its own, and those from when it had another id).
     backups: Vec<Backup>,
@@ -85,6 +87,7 @@ impl Saves {
         Some(Saves {
             id,
             status,
+            number: st.number_ask(id).filter(|a| !a.answered).map(|a| a.text()),
             now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
             backups,
             read,
@@ -119,6 +122,18 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         let text = RichText::new(s.status.line(s.now)).size(look.text_pt).color(pal.text);
         ui.add(egui::Label::new(text).wrap());
     });
+    if let Some(q) = &s.number {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(RichText::new(q).size(look.text_pt).color(pal.text)).wrap());
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
+                if ui.button(label).clicked() {
+                    acts.push(Action::SavesNumber(id, same));
+                }
+            }
+        });
+    }
     ui.add_space(6.0);
     let latest = latest_of(&s.backups);
     let all = ui.data(|d| d.get_temp::<bool>(all_id(id))).unwrap_or(false);

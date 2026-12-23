@@ -86,6 +86,7 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
         game: game(),
+        store_name: String::new(),
         also: vec![],
         place: &|i| Ok(i.roots.clone()),
         fits: &|_| true,

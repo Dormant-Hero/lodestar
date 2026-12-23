@@ -52,6 +52,8 @@ pub struct Request<'a> {
     pub backup: &'a Path,
     /// The game it is restored for: the backup must be this game's, or one of [`also`](Self::also).
     pub game: archive::GameRef,
+    /// The launcher's name for it (`archive::Index::store_name`), for the copy a restore keeps.
+    pub store_name: String,
     /// Keys (`GameRef::key`) of backups that are this game's too: made while it had another id
     /// (removed from the library and added again), found by its name.
     pub also: Vec<String>,
@@ -1064,7 +1066,12 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         let dir = super::store::game_dir(req.folder, &req.game);
         let path = super::store::new_path(&dir, req.now);
-        let about = archive::About { console: index.console.clone(), cores: index.cores.clone(), ..Default::default() };
+        let about = archive::About {
+            console: index.console.clone(),
+            cores: index.cores.clone(),
+            store_name: req.store_name.clone(),
+            ..Default::default()
+        };
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
         for f in &made.files {
             if let Some(d) = made.dest(f) {

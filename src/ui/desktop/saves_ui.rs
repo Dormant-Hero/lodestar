@@ -17,6 +17,7 @@ use crate::saves::{
     NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path,
     size_label,
 };
+use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -79,6 +80,8 @@ struct Asked {
     confirm: Option<Backup>,
     /// The question was answered with Restore.
     restore: Option<Backup>,
+    /// Whether the backups under its Lutris number, once another game's, are its own.
+    number: Option<bool>,
     close: bool,
 }
 
@@ -147,6 +150,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                     Some(v) if v.locked => card(ui, pal, |ui| empty_row(ui, crate::saves::LOCKED_NOTE, false, pal)),
                     Some(v) => {
                         folders(ui, st, d, v, pal, &mut asked);
+                        number(ui, st, d.id, pal, &mut asked);
                         backups(ui, st, d.id, v, blocked, pal, &mut asked);
                         ui.add_space(8.0);
                         own_folders(ui, st, d, v, pal, &mut asked);
@@ -219,6 +223,11 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     }
     if let Some(b) = asked.restore {
         st.restore_saves(d.id, b.path);
+    }
+    if let Some(same) = asked.number {
+        st.answer_number(d.id, same);
+        d.own = st.own_save_folders(d.id);
+        d.off = st.left_out_save_folders(d.id);
     }
     !asked.close
 }
@@ -460,6 +469,24 @@ fn in_prefix(path: &Path, prefix: Option<&Path>) -> Option<String> {
     let rest = path.strip_prefix(users).ok()?;
     let below_user: PathBuf = rest.components().skip(1).collect();
     (!below_user.as_os_str().is_empty()).then(|| format!("…/{}", below_user.display()))
+}
+
+/// The game's number in Lutris was another game's: whether what is kept under it is this game's
+/// (the answer can be changed here).
+fn number(ui: &mut egui::Ui, st: &AppState, id: GameId, pal: &Pal, asked: &mut Asked) {
+    let Some(ask) = st.number_ask(id) else { return };
+    card(ui, pal, |ui| {
+        ui.add(egui::Label::new(RichText::new(ask.text()).color(pal.text)).wrap());
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
+                if !(ask.answered && ask.same == same) && ui.button(label).clicked() {
+                    asked.number = Some(same);
+                }
+            }
+        });
+    });
+    ui.add_space(8.0);
 }
 
 /// Its backups, newest first, each with Restore…; the Steam Cloud note, what a restore did, and

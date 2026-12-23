@@ -36,6 +36,10 @@
   was shown as backed up. Its settings are still backed up.
 - Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
   them no longer shows the saves as changed since the backup.
+- **A game never gets another game's backups because Lutris gave it the same number.** Lutris can give a removed game's
+  number to the next game you add. Lodestar now keeps the two apart and, when it can't tell whether the backups are the
+  game's, asks you on its page. A game you renamed or moved keeps its backups. Nothing is deleted.
+- A game you removed from Lutris and added again gets back the save folders you added for it and those you left out.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also

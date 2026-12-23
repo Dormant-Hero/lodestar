@@ -399,6 +399,10 @@ impl ControllerUi {
             Act::SavesKeepMenu(id) => self.open_saves_keep(st, id, now),
             Act::SavesKeep(id, k) => self.pick_saves_keep(st, id, k),
             Act::BackUpSaves(id) => st.back_up_game_saves(id),
+            Act::SavesNumber(id, same) => {
+                st.answer_number(id, same);
+                self.refresh_save_backups(st);
+            }
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
             Act::BackUpAllSaves => st.back_up_all_saves(),
