@@ -339,7 +339,8 @@ impl ControllerUi {
             for g in games.iter().take(10) {
                 let n =
                     if g.backups.len() == 1 { "1 backup".to_string() } else { format!("{} backups", g.backups.len()) };
-                let value = format!("{} · {n} · {}", store::day_label(g.newest), size_label(g.bytes));
+                let what = if g.only_settings() { " · only its settings" } else { "" };
+                let value = format!("{} · {n} · {}{what}", store::day_label(g.newest), size_label(g.bytes));
                 v.push(Item::value(&g.name, value, Act::BackupsGame(g.key.clone())));
             }
             if games.len() > 10 {
