@@ -554,7 +554,7 @@ fn what_a_part_is_cut_off_before_takes_no_clicks() {
     let meshes = out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Mesh(_))).count();
     assert!(meshes > 5 && meshes < 100, "{meshes} drawn");
     assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "box", "g")]);
-    assert_eq!(h.last_output.action_rects.len(), meshes - 1, "those before the one it is cut off at");
+    assert_eq!(h.last_output.action_rects.len(), meshes, "those drawn");
     assert_eq!(h.last_output.slots.len(), 0);
     let mut acted = |y: f32| h.click(SIZE, pos2(50.0, y)).acted.len();
     assert_eq!([acted(1.0), acted(meshes as f32 * 2.0 + 21.0)], [1, 0]);

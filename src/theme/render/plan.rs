@@ -40,7 +40,8 @@ pub(super) struct Hits<'u> {
     /// The pieces painted have been settled for this frame (`Renderer::register`), as they look
     /// with none held down.
     settled: bool,
-    /// The state key of the element the part is cut off at while it is painted.
+    /// The state key of the first element that isn't drawn whole, as the part is cut off while it
+    /// is painted.
     pub cut_at: Option<usize>,
     /// The state key of the element held down.
     pressed: Option<usize>,
@@ -431,7 +432,9 @@ impl Renderer {
             }
             hits.note_cuts(f, &pieces[i]);
             if f.base.read_out() {
-                hits.cut_at = Some(pieces[i].key);
+                // A box is drawn, what is in it isn't.
+                let first = i + usize::from(matches!(pieces[i].what, What::Box { .. }));
+                hits.cut_at = pieces.get(first).map(|p| p.key);
                 break;
             }
         }
