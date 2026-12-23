@@ -168,7 +168,7 @@ fn a_nearly_empty_newest_backup_names_the_earlier_one() {
     let said = w.restore(id, newest.path.clone()).unwrap();
     assert!(said.contains("already has every save in this backup. An earlier backup, from "), "{said}");
     assert!(said.contains("holds more: 1 file, 5 KB (this one: 1 file, 5 bytes). It is from when"), "{said}");
-    assert_eq!(w.st.fuller_backups_note(&[id]).unwrap().split(':').next(), Some("Made-up Valley"));
+    assert_eq!(w.st.fuller_backups_note(&w.st.lists(&[id])).unwrap().split(':').next(), Some("Made-up Valley"));
     // The earlier one brings the saves back.
     w.restore(id, real.path).unwrap();
     assert_eq!(fs::read(new.join(ROAMING).join("MadeUpValley").join(FARM)).unwrap(), [b'f'; 5000]);
@@ -1067,7 +1067,10 @@ fn settings_and_logs_in_a_save_folder_are_not_said_to_be_saves() {
             assert!(said.line(0).contains("has only this game's settings, not its saves"), "{}", said.line(0));
             let latest = w.st.latest_backup(id).unwrap();
             assert_eq!(latest.what(), "settings");
-            assert!(w.st.settings_backups_note(&[id]).is_some_and(|n| n.contains("only settings, not the saves")));
+            assert!(
+                w.st.settings_backups_note(&w.st.lists(&[id]))
+                    .is_some_and(|n| n.contains("only settings, not the saves"))
+            );
             let done = w.restore(id, latest.path).unwrap();
             assert!(done.starts_with("Settings restored for Made-up Valley. Its saves aren't in that"), "{done}");
             w.st.restore_latest(&[id]);
@@ -1338,13 +1341,13 @@ fn a_backup_of_two_steam_accounts_says_so_before_a_restore() {
     put(&slot("77"), b"one player's");
     w.back_up(id, Kind::Manual);
     let one = w.st.latest_backup(id).unwrap().path;
-    assert_eq!((w.st.accounts_note(id, &one), w.st.accounts_notes(&[id])), (None, None));
+    assert_eq!((w.st.accounts_note(id, &one), w.st.accounts_notes(&w.st.lists(&[id]))), (None, None));
     put(&slot("88"), b"another's");
     w.back_up(id, Kind::Manual);
     let both = w.st.latest_backup(id).unwrap().path;
     assert_ne!(one, both);
     assert!(w.st.accounts_note(id, &both).unwrap().contains("2 Steam accounts"));
-    assert!(w.st.accounts_notes(&[id]).unwrap().starts_with("Made-up Valley: "));
+    assert!(w.st.accounts_notes(&w.st.lists(&[id])).unwrap().starts_with("Made-up Valley: "));
 }
 
 /// A folder the player added is in the prefix the game used before: the same folder in its new

@@ -163,15 +163,10 @@ impl DesktopUi {
                 Ask::One { id, .. } => st.restore_waits(*id).then_some("Close the game first"),
                 Ask::Many { .. } => None,
             };
-            let ids = match &a {
-                Ask::One { id, .. } => vec![*id],
-                Ask::Many { ids, .. } => ids.clone(),
-            };
-            let cloud = st.restore_cloud_note(&ids);
-            let notes = match &a {
+            let (notes, cloud) = match &a {
                 Ask::One { id, backup, .. } => {
                     st.count_newer(*id, &backup.path);
-                    [
+                    let notes = [
                         st.given_note(*id, &backup.path),
                         st.accounts_note(*id, &backup.path),
                         st.offers_note(*id, &backup.path),
@@ -179,19 +174,12 @@ impl DesktopUi {
                         st.emulated_note(*id, &backup.path),
                         st.newer_note(*id, &backup.path),
                         st.fuller_backup_note(*id, &backup.path),
-                    ]
+                    ];
+                    (notes.into_iter().flatten().collect::<Vec<_>>(), st.restore_cloud_note(&[*id]))
                 }
                 Ask::Many { ids, .. } => {
-                    st.look_for_offers(ids);
-                    [
-                        st.offers_notes(),
-                        st.settings_backups_note(ids),
-                        None,
-                        None,
-                        None,
-                        st.accounts_notes(ids),
-                        st.fuller_backups_note(ids),
-                    ]
+                    let all = st.latest_notes(ids);
+                    (all.notes.clone(), all.cloud.clone())
                 }
             };
             let blocked = blocked.or(st.restore_looks().then_some(super::saves_ui::LOOKING));
@@ -988,7 +976,7 @@ fn pick_game(
 fn ask(
     ctx: &egui::Context,
     a: &Ask,
-    (cloud, notes): (Option<&str>, &[Option<String>]),
+    (cloud, notes): (Option<&str>, &[String]),
     blocked: Option<&str>,
     pal: &Pal,
     fam: &egui::FontFamily,
@@ -1019,7 +1007,7 @@ fn ask(
         };
         title(ui, &head, sub.as_deref(), pal, fam);
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
-        for note in notes.iter().flatten() {
+        for note in notes {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
         }

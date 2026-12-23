@@ -9,7 +9,7 @@ use super::*;
 use crate::saves::contents::files_label;
 use crate::saves::store::{self, Backup};
 use crate::saves::{short_path, size_label};
-use crate::saves_app::BackedUp;
+use crate::saves_app::{BackedUp, LatestNotes};
 use std::path::PathBuf;
 
 fn backups_word(n: usize) -> String {
@@ -386,15 +386,8 @@ fn restore_latest_text(st: &AppState, names: &[String], ids: &[GameId]) -> Strin
          running, nothing is restored.",
         shown.join(", ") + &more
     );
-    let notes = [
-        Some(head),
-        st.offers_notes(),
-        st.settings_backups_note(ids),
-        st.accounts_notes(ids),
-        st.fuller_backups_note(ids),
-        st.restore_cloud_note(ids),
-    ];
-    notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
+    let LatestNotes { notes, cloud } = st.latest_notes_now(ids);
+    std::iter::once(head).chain(notes).chain(cloud).collect::<Vec<_>>().join("\n\n")
 }
 
 /// The game and backup at `path`.

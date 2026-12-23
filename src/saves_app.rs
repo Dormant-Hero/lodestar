@@ -83,6 +83,10 @@ pub struct SavesState {
     pub newer: Option<(GameId, PathBuf, Option<crate::saves::worker::Beside>)>,
     /// The same for the newest backups of several games: which of them have folders to ask about.
     offers: Option<Offers>,
+    /// … and what it says, by what that was worked out from ([`AppState::latest_notes`]).
+    latest_notes: Option<(LatestOf, std::sync::Arc<LatestNotes>)>,
+    /// How often the backups were sorted out by game ([`AppState::name_backups`]).
+    named: u64,
     /// Looks asked for and not answered: what is shown may still change.
     pub looks: usize,
     /// The games whose Lutris number was looked into this session, by the name Lutris gives them.
@@ -517,6 +521,19 @@ fn offers_line(offers: &[Offer], home: &Path) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n\n"))
 }
 
+/// What the question before a restore of several games says of their newest backups.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct LatestNotes {
+    pub notes: Vec<String>,
+    /// That a store's cloud may put newer saves back.
+    pub cloud: Option<String>,
+}
+
+/// What [`LatestNotes`] are worked out from: the games, the backups as sorted out, the library, and
+/// whether the folders to ask about are known.
+#[derive(PartialEq, Eq)]
+struct LatestOf(Vec<GameId>, u64, u64, Option<bool>);
+
 /// The question before a restore of several games.
 #[derive(Clone, Debug, Default)]
 struct Offers {
@@ -816,13 +833,18 @@ impl AppState {
     /// [`game_info`](Self::game_info), with the backups it made while it had another id
     /// ([`adopted_backups`](Self::adopted_backups)): for looking at one game, and restoring.
     fn game_info_adopting(&self, g: &Game) -> GameInfo {
+        self.game_info_in(&self.owned_keys(), g)
+    }
+
+    fn game_info_in(&self, owned: &std::collections::HashSet<String>, g: &Game) -> GameInfo {
         let mut info = self.game_info(g);
-        info.adopted = self.adopted_backups(g).iter().filter_map(|bs| bs.first()).map(|b| b.game.clone()).collect();
+        info.adopted = self.adopted_in(owned, g).iter().filter_map(|bs| bs.first()).map(|b| b.game.clone()).collect();
         info
     }
 
     /// The backup folder was listed, or the library changed: which backups are found by name.
     pub(crate) fn name_backups(&mut self) {
+        self.saves.named += 1;
         self.forget_old_names();
         // (A game added since may be the one asked about.)
         if self.answer_anothers() {
@@ -873,9 +895,19 @@ impl AppState {
     /// library has their store and id, and they are of a game of its name (removed from the
     /// library and added again: Lutris gives such a game a new id).
     pub fn adopted_backups(&self, g: &Game) -> Vec<&[crate::saves::store::Backup]> {
-        let Some(t) = self.saves.totals.as_ref() else { return vec![] };
+        self.adopted_in(&self.owned_keys(), g)
+    }
+
+    /// The keys backups aren't found by name under: those of the library's games and of the ones still
+    /// asked about. (Worked out once for several games: a library may have thousands.)
+    fn owned_keys(&self) -> std::collections::HashSet<String> {
         let mut owned = self.library_keys();
         owned.extend(self.undecided());
+        owned
+    }
+
+    fn adopted_in(&self, owned: &std::collections::HashSet<String>, g: &Game) -> Vec<&[crate::saves::store::Backup]> {
+        let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         let names = game_names(&self.config.save_backups, g);
         // Those games before it left under its Lutris number: only as the player said.
         let c = &self.config.save_backups;
@@ -903,6 +935,11 @@ impl AppState {
 
     /// A game's backups, its own and those from when it had another id, newest first.
     pub fn backups_of(&self, id: GameId) -> Vec<crate::saves::store::Backup> {
+        self.backups_in(&self.owned_keys(), id)
+    }
+
+    /// The same for several games ([`owned_keys`](Self::owned_keys)).
+    fn backups_in(&self, owned: &std::collections::HashSet<String>, id: GameId) -> Vec<crate::saves::store::Backup> {
         let Some(g) = self.library.get(id) else { return vec![] };
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         let key = self.config.save_backups.key(g);
@@ -914,7 +951,7 @@ impl AppState {
             .flatten()
             // (Not another's, while that isn't settled.)
             .filter(|b| !open || name_key(b.launcher_name()) == name_key(&g.name))
-            .chain(self.adopted_backups(g).into_iter().flatten())
+            .chain(self.adopted_in(owned, g).into_iter().flatten())
             .cloned()
             .collect();
         v.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
@@ -1225,11 +1262,43 @@ impl AppState {
         (n > 1).then(|| format!("This backup has the saves of {n} Steam accounts. All of them are put back."))
     }
 
-    /// The same for the newest backup of several games.
-    pub fn accounts_notes(&self, ids: &[GameId]) -> Option<String> {
-        let several = |id: &&GameId| latest_of(&self.backups_of(**id)).is_some_and(|b| b.steam_accounts() > 1);
-        let of: Vec<&str> =
-            ids.iter().filter(several).filter_map(|id| self.library.get(*id).map(Game::display_name)).collect();
+    /// What the open question before a restore of the newest backups of several games says. Asked each frame:
+    /// worked out again only when something it goes by changed.
+    pub fn latest_notes(&mut self, ids: &[GameId]) -> std::sync::Arc<LatestNotes> {
+        let known = self.saves.latest_notes.as_ref();
+        let of = |st: &Self| LatestOf(ids.to_vec(), st.saves.named, st.library.generation, st.offers_found());
+        if let Some((_, notes)) = known.filter(|(k, _)| *k == of(self) && k.3.is_some()) {
+            return notes.clone();
+        }
+        self.look_for_offers(ids);
+        let notes = std::sync::Arc::new(self.latest_notes_now(ids));
+        self.saves.latest_notes = Some((of(self), notes.clone()));
+        notes
+    }
+
+    /// The same, worked out now.
+    pub fn latest_notes_now(&self, ids: &[GameId]) -> LatestNotes {
+        let lists = self.lists(ids);
+        let notes = [
+            self.offers_notes(),
+            self.settings_backups_note(&lists),
+            self.accounts_notes(&lists),
+            self.fuller_backups_note(&lists),
+        ];
+        LatestNotes { notes: notes.into_iter().flatten().collect(), cloud: self.restore_cloud_note(ids) }
+    }
+
+    /// The backups of each of several games.
+    fn lists(&self, ids: &[GameId]) -> Vec<(&Game, Vec<crate::saves::store::Backup>)> {
+        let owned = self.owned_keys();
+        let games = ids.iter().filter_map(|id| self.library.get(*id));
+        games.map(|g| (g, self.backups_in(&owned, g.id))).collect()
+    }
+
+    /// [`accounts_note`](Self::accounts_note) for the newest backup of several games.
+    fn accounts_notes(&self, lists: &[(&Game, Vec<crate::saves::store::Backup>)]) -> Option<String> {
+        let several = lists.iter().filter(|(_, list)| latest_of(list).is_some_and(|b| b.steam_accounts() > 1));
+        let of: Vec<&str> = several.map(|(g, _)| g.display_name()).collect();
         (!of.is_empty()).then(|| {
             format!("{}: the backup has the saves of several Steam accounts. All of them are put back.", names(&of))
         })
@@ -1243,10 +1312,9 @@ impl AppState {
     }
 
     /// What to say before restoring the newest backups of several games when some have only settings.
-    pub fn settings_backups_note(&self, ids: &[GameId]) -> Option<String> {
-        let only = |id: &&GameId| latest_of(&self.backups_of(**id)).is_some_and(|b| b.settings);
-        let of: Vec<&str> =
-            ids.iter().filter(only).filter_map(|id| self.library.get(*id).map(Game::display_name)).collect();
+    fn settings_backups_note(&self, lists: &[(&Game, Vec<crate::saves::store::Backup>)]) -> Option<String> {
+        let only = lists.iter().filter(|(_, list)| latest_of(list).is_some_and(|b| b.settings));
+        let of: Vec<&str> = only.map(|(g, _)| g.display_name()).collect();
         (!of.is_empty()).then(|| format!("{}: the backup has only settings, not the saves.", names(&of)))
     }
 
@@ -1258,15 +1326,9 @@ impl AppState {
     }
 
     /// The same for the newest backup of several games: which of them to look at first.
-    pub fn fuller_backups_note(&self, ids: &[GameId]) -> Option<String> {
-        let of: Vec<&str> = ids
-            .iter()
-            .filter(|id| {
-                let list = self.backups_of(**id);
-                latest_of(&list).is_some_and(|b| fuller(&list, b).is_some())
-            })
-            .filter_map(|id| self.library.get(*id).map(Game::display_name))
-            .collect();
+    fn fuller_backups_note(&self, lists: &[(&Game, Vec<crate::saves::store::Backup>)]) -> Option<String> {
+        let more = lists.iter().filter(|(_, list)| latest_of(list).is_some_and(|b| fuller(list, b).is_some()));
+        let of: Vec<&str> = more.map(|(g, _)| g.display_name()).collect();
         (!of.is_empty()).then(|| {
             format!(
                 "{}: an earlier backup holds more than the newest one. If the saves you want are in that one, restore it \
@@ -1543,13 +1605,14 @@ impl AppState {
     /// The question before a restore of the newest backups of several games is open: look which of
     /// them have folders to ask about (once for each question).
     pub fn look_for_offers(&mut self, ids: &[GameId]) {
-        let of = |id: &GameId| self.latest_backup(*id).map(|b| (*id, b.path));
-        let asked: Vec<(GameId, PathBuf)> = ids.iter().filter_map(of).collect();
+        let of = |(g, list): &(&Game, Vec<_>)| latest_of(list).map(|b| (g.id, b.path.clone()));
+        let asked: Vec<(GameId, PathBuf)> = self.lists(ids).iter().filter_map(of).collect();
         if self.saves.offers.as_ref().is_some_and(|o| o.asked == asked) {
             return;
         }
         let games = asked.iter().filter_map(|(id, _)| self.library.get(*id));
-        let games: Vec<GameInfo> = games.map(|g| self.game_info_adopting(g)).collect();
+        let owned = self.owned_keys();
+        let games: Vec<GameInfo> = games.map(|g| self.game_info_in(&owned, g)).collect();
         let backups = asked.iter().map(|(_, b)| b.clone()).collect();
         let found = asked.is_empty().then(Vec::new);
         let look = found.is_none();
@@ -1595,7 +1658,7 @@ impl AppState {
     }
 
     /// The same for several games.
-    pub fn offers_notes(&self) -> Option<String> {
+    fn offers_notes(&self) -> Option<String> {
         let found = self.saves.offers.as_ref()?.found.as_ref()?;
         let line = |(id, _, o): &(GameId, PathBuf, Vec<Offer>)| {
             let name = self.library.get(*id)?.display_name();

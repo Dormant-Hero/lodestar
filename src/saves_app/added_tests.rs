@@ -205,6 +205,28 @@ fn restore_latest_names_the_games_with_such_folders() {
     assert_eq!(w.st.own_save_folders(id), [to]);
 }
 
+/// The question about several games stays open for many frames: what it says is worked out again only when
+/// there is something new.
+#[test]
+fn the_question_about_several_games_is_worked_out_once() {
+    let (mut w, [other, id], _, _) = new_computer();
+    let ids = [other, id];
+    let first = w.st.latest_notes(&ids);
+    assert!(std::sync::Arc::ptr_eq(&first, &w.st.latest_notes(&ids)), "nothing new");
+    assert!(!first.notes.iter().any(|n| n.contains("Odd Place")));
+    settle(&mut w.st);
+    let found = w.st.latest_notes(&ids);
+    assert!(found.notes.iter().any(|n| n.contains("Odd Place")), "{found:?}");
+    assert!(std::sync::Arc::ptr_eq(&found, &w.st.latest_notes(&ids)));
+    assert_eq!(*found, w.st.latest_notes_now(&ids));
+    // The backups were listed again; other games; asked anew.
+    w.st.name_backups();
+    assert!(!std::sync::Arc::ptr_eq(&found, &w.st.latest_notes(&ids)));
+    assert!(w.st.latest_notes(&[other]).notes.is_empty());
+    w.st.forget_offers();
+    assert!(!w.st.latest_notes(&ids).notes.iter().any(|n| n.contains("Odd Place")), "looked for again first");
+}
+
 /// A save file the player picked by itself goes back the same way, and only that file is added.
 #[test]
 fn a_file_the_player_added_goes_back() {
