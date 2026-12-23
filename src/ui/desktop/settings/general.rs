@@ -8,7 +8,7 @@ use crate::ui::desktop::zoom::{SCALE_MAX, SCALE_MIN};
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     let mut ch = false;
-    ch |= section(ui, st, d, pal, Section::open("general.startup", "Startup"), |ui, st, _| {
+    ch |= section(ui, st, d, pal, Section::open("general.startup", "Startup"), |ui, st, d| {
         let mut ch = false;
         let c = &mut st.config;
         rows::row(ui, pal, "Start in", "", None, |ui| {
@@ -18,6 +18,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         });
         row_separator(ui, pal);
         login_start(ui, st, pal);
+        app_menu::block(ui, st, &mut d.looked_at_menu, pal);
         ch
     });
     ch |= section(ui, st, d, pal, Section::open("general.updates", "Updates"), |ui, st, _| {

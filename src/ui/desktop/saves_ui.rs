@@ -158,7 +158,8 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         asked.close = f.primary;
     });
     if let Some(b) = d.confirm.clone() {
-        match confirm_restore(ctx, &b, &d.name, none_here, blocked, pal, fam) {
+        let fuller = st.fuller_backup_note(d.id, &b.path);
+        match confirm_restore(ctx, &b, &d.name, (none_here, fuller.as_deref()), blocked, pal, fam) {
             Some(true) => {
                 d.confirm = None;
                 asked.restore = Some(b);
@@ -225,7 +226,7 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 "No saves in your folders for it yet."
             } else if !d.off.is_empty() {
                 "You left out every folder Lodestar found (Advanced)."
-            } else if v.known {
+            } else if v.known || v.unplaced.is_some() {
                 "No saves of this game were found on this computer."
             } else {
                 UNKNOWN_GAME
@@ -247,7 +248,10 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 row_separator(ui, pal);
             }
             let mut sub = format!("{} · {}", files_word(f.files), size_label(f.bytes));
-            let own = d.own.iter().any(|o| o == &f.path || o.parent() == Some(f.path.as_path()));
+            let own = d.own.iter().any(|o| o == &f.path || o.parent() == Some(f.path.as_path()))
+                // An emulated game's files are listed one by one.
+                || st.library.get(d.id).is_some_and(|g| g.emu.is_some())
+                    && d.own.iter().any(|o| std::fs::canonicalize(o).is_ok_and(|o| f.path.starts_with(o)));
             if own {
                 sub.push_str(" · Yours (Advanced)");
             }
@@ -259,6 +263,10 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         // Said under the row: a row's text is cut to one line.
         ui.add_space(4.0);
         hint_text(ui, SHARED_PREFIX_NOTE, pal);
+    }
+    if let Some(why) = v.unplaced.as_ref().filter(|_| v.folders.is_empty()) {
+        ui.add_space(4.0);
+        hint_text(ui, &format!("{} You can add the folder yourself.", why.line()), pal);
     }
     if v.guessed {
         ui.add_space(4.0);
@@ -278,13 +286,21 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         );
         hint_text(ui, &text, pal);
     }
-    if !v.known && !v.have_list {
+    if !v.known && !v.have_list && v.unplaced.is_none() {
         ui.add_space(4.0);
         hint_text(
             ui,
             "Lodestar hasn't downloaded the list of save locations yet: Settings → Save backups → Advanced → Check now.",
             pal,
         );
+    }
+    if v.refused > 0 {
+        ui.add_space(4.0);
+        let text = format!(
+            "{} left out: larger than any save, or a game, BIOS or key file by its name or contents.",
+            files_word(v.refused)
+        );
+        hint_text(ui, &text, pal);
     }
     if v.skipped > 0 {
         ui.add_space(4.0);
@@ -471,7 +487,7 @@ fn confirm_restore(
     ctx: &egui::Context,
     b: &Backup,
     name: &str,
-    none_here: bool,
+    (none_here, fuller): (bool, Option<&str>),
     blocked: bool,
     pal: &Pal,
     fam: &egui::FontFamily,
@@ -486,6 +502,10 @@ fn confirm_restore(
         };
         let text = format!("Restore the backup from {}? {note}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        if let Some(note) = fuller {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
+        }
         let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
         if f.primary {

@@ -2,8 +2,10 @@
 //! saves are, or why none were found, in plain text a tester can send.
 //!
 //! Read-only: it reads the library (never migrating it), the cached save-location list, folder
-//! listings and file sizes. It never opens a save file, downloads anything, writes, or backs up.
+//! listings and file sizes. It never opens a save file (but an emulated game's, only to tell it from
+//! a BIOS file), downloads anything, writes, or backs up.
 
+use super::emu::Unplaced;
 use super::find::{self, GameInfo, Located};
 use super::manifest::{self, Manifest};
 use crate::config::{Config, Paths};
@@ -31,11 +33,17 @@ pub enum Why {
     /// Only files the game came with are at its save paths (empty placeholders, its default
     /// settings): no saves yet.
     Shipped,
+    /// An emulated game: Lodestar knows where its emulator saves, and nothing is there yet.
+    NotSaved,
+    /// An emulated game: Lodestar can't tell where its emulator saves.
+    Unplaced(Unplaced),
 }
 
 impl Why {
     pub fn of(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Why {
-        if l.found.file_count() > 0 && l.shipped {
+        if let Some(s) = l.emu.as_ref().filter(|_| l.found.file_count() == 0) {
+            s.unplaced.clone().map_or(Why::NotSaved, Why::Unplaced)
+        } else if l.found.file_count() > 0 && l.shipped {
             Why::Shipped
         } else if l.found.file_count() > 0 {
             if find::left_out(l, g, backed).is_some() { Why::Cloud } else { Why::Found }
@@ -63,6 +71,8 @@ impl Why {
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
             Why::NothingThere => "in the list, but nothing is at its save paths",
             Why::Shipped => "no saves yet: only files the game came with (empty placeholders, default settings)",
+            Why::NotSaved => "emulated, and no saves in its emulator's folder yet",
+            Why::Unplaced(_) => "emulated, and Lodestar can't tell where its emulator saves",
         }
     }
 }
@@ -78,11 +88,15 @@ pub struct Row {
 
 /// Every game "Back up all" looks at, located (read-only).
 pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifest>) -> Vec<Row> {
+    let roms = std::sync::Arc::new(super::emu::guard::Roms::of(games));
     games
         .iter()
         .filter(|g| crate::saves_app::can_back_up(g))
         .map(|g| {
-            let info = GameInfo::of(g, &config.save_backups);
+            let mut info = GameInfo::of(g, &config.save_backups);
+            if let Some(e) = &mut info.emu {
+                e.roms = Some(roms.clone());
+            }
             let located = find::locate(&info, env, m);
             Row {
                 name: g.display_name().to_string(),
@@ -121,9 +135,16 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             );
         }
     }
-    let count = |w: &Why| rows.iter().filter(|r| r.why == *w).count();
+    // (Each game's own line says why its place isn't known.)
+    let unplaced = Why::Unplaced(Unplaced::NoEmulator);
+    let is = |r: &Row, w: &Why| std::mem::discriminant(&r.why) == std::mem::discriminant(w);
+    let count = |w: &Why| rows.iter().filter(|r| is(r, w)).count();
     let _ = writeln!(out, "Games looked at: {}", rows.len());
-    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere, Why::Shipped] {
+    let emulated = [Why::NotSaved, unplaced];
+    let listed =
+        [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere, Why::Shipped];
+    // (The lines for emulated games only when there are some.)
+    for w in listed.into_iter().chain(emulated.iter().filter(|w| count(w) > 0).cloned()) {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
         if w == Why::Cloud && count(&w) > 0 {
             let _ = writeln!(
@@ -134,8 +155,10 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             );
         }
     }
-    for w in [Why::Found, Why::Cloud, Why::Shipped, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
-        let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
+    let groups =
+        [Why::Found, Why::Cloud, Why::Shipped, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry];
+    for w in groups.into_iter().chain(emulated) {
+        let mut group: Vec<&Row> = rows.iter().filter(|r| is(r, &w)).collect();
         if group.is_empty() {
             continue;
         }
@@ -162,6 +185,9 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             if let Some(p) = &l.prefix {
                 let shared = if l.prefix_own { "" } else { " (may hold other games)" };
                 let _ = writeln!(out, "    prefix: {}{shared}", super::short_path(p, home));
+            }
+            if let Some(u) = l.emu.as_ref().and_then(|s| s.unplaced.as_ref()) {
+                let _ = writeln!(out, "    {}", u.line());
             }
             for d in &l.folders {
                 let _ = writeln!(out, "    game folder: {}", super::short_path(d, home));
@@ -215,6 +241,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
     };
     let mut env = ctx.env();
     env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid().map(u64::from)));
+    crate::emulation::registry::refresh(&crate::scan::ScanContext::from_config(config));
     let m = manifest::load(&paths.cache_dir);
     let meta = m.as_ref().map(|_| manifest::read_meta(&paths.cache_dir));
     let rows = rows(&games, config, &env, m.as_ref());

@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "lodestar"
-version = "0.18.22"
+version = "0.18.23"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -1958,6 +1958,9 @@ dependencies = [
  "tokio",
  "toml",
  "ureq",
+ "wayland-client",
+ "wayland-protocols",
+ "winit",
  "x11rb",
  "yaml-rust2",
  "zbus",

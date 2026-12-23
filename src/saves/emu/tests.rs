@@ -1,0 +1,320 @@
+use super::*;
+use crate::emulation::detect::InstallKind;
+use crate::model::GameRom;
+use crate::saves::find::{self, Env, GameInfo, Located};
+use std::fs;
+
+pub(crate) fn write(p: &Path, content: &[u8]) -> PathBuf {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, content).unwrap();
+    p.to_path_buf()
+}
+
+/// A made-up home with RetroArch and its cores, and one game.
+pub(crate) struct Home {
+    _t: tempfile::TempDir,
+    pub(crate) home: PathBuf,
+    /// RetroArch's own folder.
+    pub(crate) ra: PathBuf,
+    pub(crate) reg: Registry,
+    pub(crate) game: Game,
+    pub(crate) own: Vec<PathBuf>,
+    pub(crate) off: Vec<PathBuf>,
+}
+
+pub(crate) fn home(platform: &str, rom: &str, cores: &[&str]) -> Home {
+    let t = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(t.path()).unwrap().join("home");
+    let ra = home.join(".config/retroarch");
+    fs::create_dir_all(ra.join("saves")).unwrap();
+    let emulator = Emulator {
+        id: "retroarch".into(),
+        def: "retroarch".into(),
+        name: "RetroArch".into(),
+        kind: InstallKind::Binary { path: home.join("bin/retroarch") },
+        how: String::new(),
+        user: false,
+        cores: cores.iter().map(|c| ra.join(format!("cores/{c}_libretro.so"))).collect(),
+        args: String::new(),
+        auto: true,
+        blocked: false,
+        missing: false,
+        replaces: vec![],
+        problem: None,
+        launcher: None,
+    };
+    let reg = Registry { emulators: vec![emulator], config: Default::default(), home: home.clone() };
+    let emu =
+        EmuRef { platform: platform.into(), rom: write(&home.join("roms").join(rom), b"rom"), ..Default::default() };
+    let game = Game { emu: Some(emu), source: crate::model::Source::Emulator, ..Game::blank("Quest") };
+    Home { _t: t, home, ra, reg, game, own: vec![], off: vec![] }
+}
+
+impl Home {
+    pub(crate) fn emu(&self) -> EmuGame {
+        EmuGame {
+            game: Arc::new(self.game.clone()),
+            reg: Some(Arc::new(self.reg.clone())),
+            roms: Some(Arc::new(guard::Roms::of([&self.game]))),
+        }
+    }
+    pub(crate) fn info(&self) -> GameInfo {
+        let mut g = GameInfo::of(&self.game, &Default::default());
+        (g.emu, g.own, g.off) = (Some(self.emu()), self.own.clone(), self.off.clone());
+        g
+    }
+    pub(crate) fn env(&self) -> Env {
+        Env { home: self.home.clone(), never: vec![self.home.join("backups")], ..Default::default() }
+    }
+    fn locate(&self) -> Located {
+        find::locate(&self.info(), &self.env(), None)
+    }
+    /// The save files found, by their path in the home folder.
+    fn found(&self) -> Vec<String> {
+        let l = self.locate();
+        let files = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
+        let mut v: Vec<String> =
+            files.map(|f| f.strip_prefix(&self.home).unwrap().to_str().unwrap().to_string()).collect();
+        v.sort();
+        v
+    }
+    fn unplaced(&self) -> Option<Unplaced> {
+        self.locate().emu.unwrap().unplaced
+    }
+    pub(crate) fn save(&self, rel: &str) {
+        write(&self.ra.join("saves").join(rel), b"save");
+    }
+}
+
+#[test]
+fn only_the_games_own_files_in_its_cores_folder() {
+    let h = home("nintendo_gameboyadvance", "gba/Quest v1.1.gba", &["mgba"]);
+    assert_eq!((h.found(), h.unplaced()), (vec![], None), "known, and nothing saved yet");
+    for f in [
+        "mGBA/Quest v1.1.srm",
+        "mGBA/Quest v1.1.rtc",
+        // Not its own, not a save, or not where this core's are.
+        "mGBA/Quest v1.srm",
+        "mGBA/Quest v1.1 (Hack).srm",
+        "mGBA/Quest v1.1.state",
+        "mGBA/Quest v1.1.sav",
+        "Gambatte/Quest v1.1.srm",
+        "Quest v1.1.srm",
+    ] {
+        h.save(f);
+    }
+    let saves = ".config/retroarch/saves/mGBA";
+    assert_eq!(h.found(), [format!("{saves}/Quest v1.1.rtc"), format!("{saves}/Quest v1.1.srm")]);
+}
+
+#[test]
+fn saves_beside_the_rom_come_without_the_rom() {
+    // The save has the ending of a ROM the library lists, and the ROM is right there.
+    let h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
+    write(
+        &h.ra.join("retroarch.cfg"),
+        b"savefiles_in_content_dir = \"true\"\nsort_savefiles_enable = \"false\"\ncheevos_token = \"made-up\"\n",
+    );
+    write(&h.home.join("roms/gba/Quest.srm"), b"save");
+    write(&h.home.join("roms/gba/Other.srm"), b"save");
+    assert_eq!(h.found(), ["roms/gba/Quest.srm"]);
+}
+
+#[test]
+fn a_core_that_makes_its_own_folder_or_uses_other_endings() {
+    let h = home("sega_saturn", "saturn/Quest.cue", &["kronos"]);
+    h.save("Kronos/kronos/saturn/Quest.ram");
+    h.save("Kronos/kronos/saturn/Quest-ext1M.ram");
+    h.save("Kronos/kronos/saturn/Quest 2.ram");
+    let l = h.locate();
+    let (root, files) = l.found.roots.first_key_value().unwrap();
+    assert_eq!((root, files.len()), (&h.ra.join("saves/Kronos"), 2), "the folder is the core's");
+    let h = home("sega_saturn", "saturn/Quest.cue", &["mednafen_saturn"]);
+    for f in ["Quest.bkr", "Quest.bcr", "Quest.smpc", "Quest.txt"] {
+        h.save(&format!("Beetle Saturn/{f}"));
+    }
+    assert_eq!(h.found().len(), 3);
+}
+
+#[test]
+fn why_a_games_place_isnt_known() {
+    // A core without a line in the table.
+    let mut h = home("atari_2600", "2600/Quest.a26", &["stella"]);
+    assert_eq!(h.unplaced(), Some(Unplaced::Core("Stella".into())));
+    // Its saves in files all games share.
+    let cd = home("sega_cd", "cd/Quest.cue", &["genesis_plus_gx"]);
+    assert_eq!(cd.unplaced(), Some(Unplaced::Shared("Genesis Plus GX".into())));
+    cd.save("Genesis Plus GX/Quest.brm");
+    assert_eq!((cd.unplaced(), cd.found().len()), (None, 1), "set to keep one per game");
+    // A `.srm` another core left there isn't what this one saves to.
+    let cd = home("sega_cd", "cd/Quest.cue", &["genesis_plus_gx"]);
+    cd.save("Genesis Plus GX/Quest.srm");
+    assert_eq!((cd.unplaced(), cd.found()), (Some(Unplaced::Shared("Genesis Plus GX".into())), vec![]));
+    // No emulator, or none looked for yet.
+    h.reg.emulators.clear();
+    assert_eq!(h.unplaced(), Some(Unplaced::NoEmulator));
+    let mut g = h.info();
+    g.emu.as_mut().unwrap().reg = None;
+    assert_eq!(find::locate(&g, &h.env(), None).emu.unwrap().unplaced, Some(Unplaced::NotLooked));
+    // Arguments of the player's that send saves elsewhere.
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
+    h.save("mGBA/Quest.srm");
+    for args in ["--save /x", "--appendconfig=/x.cfg", "-c /x.cfg", "-c/x.cfg", "-L /other_libretro.so"] {
+        h.game.edits.emulator_args = args.into();
+        assert_eq!((h.unplaced(), h.found()), (Some(Unplaced::Arguments), vec![]), "{args}");
+    }
+    h.game.edits.emulator_args = "--verbose".into();
+    assert_eq!((h.unplaced(), h.found().len()), (None, 1));
+    // The game's own launch options.
+    let set = |h: &mut Home, options: &str, command: Option<&str>| {
+        let (options, command) = (options.to_string(), command.map(str::to_string));
+        h.game.launch_override = Some(crate::model::LaunchOverride { options, command, cwd: None });
+    };
+    for o in ["%command% --appendconfig=/x.cfg", "XDG_CONFIG_HOME=/x %command%", "HOME=/x", "-s /x"] {
+        set(&mut h, o, None);
+        assert_eq!((h.unplaced(), h.found()), (Some(Unplaced::Arguments), vec![]), "{o}");
+    }
+    set(&mut h, "", Some("my-script"));
+    assert_eq!(h.unplaced(), Some(Unplaced::Arguments));
+    // (`-c` is the other program's here.)
+    set(&mut h, "MANGOHUD=1 nice -c 3 %command% --verbose", None);
+    assert_eq!((h.unplaced(), h.found().len()), (None, 1));
+}
+
+/// RetroArch falls back to its usual folder when the one in its settings isn't there, and what is
+/// left there would pass for the newest save.
+#[test]
+fn a_save_folder_that_isnt_there_now_is_said() {
+    let h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
+    h.save("mGBA/Quest.srm");
+    let card = h.home.join("card/saves");
+    write(&h.ra.join("retroarch.cfg"), format!("savefile_directory = \"{}\"\n", card.display()).as_bytes());
+    assert_eq!((h.unplaced(), h.found()), (Some(Unplaced::Away), vec![]));
+    write(&card.join("mGBA/Quest.srm"), b"save");
+    assert_eq!((h.unplaced(), h.found()), (None, vec!["card/saves/mGBA/Quest.srm".to_string()]));
+}
+
+/// A copy of a ROM that isn't in the library, and another version's save, in a folder the player
+/// added; which may be a link.
+#[test]
+fn a_folder_of_the_players_gives_only_saves_of_this_very_game() {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest v1.gba", &["mgba"]);
+    let card = h.home.join("card");
+    for f in ["Quest v1.srm", "Quest v1.SAV", "Quest v1.1.srm", "Quest v1.gba", "Quest v1.zip", "Quest v1.ips"] {
+        write(&card.join(f), b"x");
+    }
+    std::os::unix::fs::symlink(&card, h.home.join("linked")).unwrap();
+    h.own = vec![h.home.join("linked")];
+    assert_eq!(h.found(), ["card/Quest v1.SAV", "card/Quest v1.srm"]);
+    // Also when no emulator starts the game here.
+    h.reg.emulators.clear();
+    assert_eq!((h.unplaced(), h.found().len()), (Some(Unplaced::NoEmulator), 2));
+    // Even one they chose by itself is refused when it is a ROM, and that is counted.
+    h.own = vec![card.join("Quest v1.gba")];
+    assert_eq!((h.found(), h.locate().found.refused), (vec![], 1));
+}
+
+#[test]
+fn every_rom_and_disc_of_the_game_counts() {
+    let mut h = home("nintendo_gameboy", "gb/Quest Red.gb", &["gambatte"]);
+    let blue = write(&h.home.join("roms/gb/Quest Blue.gb"), b"rom");
+    h.game.edits.roms =
+        vec![GameRom::default(), GameRom { path: blue.to_string_lossy().into_owned(), ..Default::default() }];
+    h.save("Gambatte/Quest Red.srm");
+    h.save("Gambatte/Quest Blue.srm");
+    h.save("Gambatte/Quest Green.srm");
+    assert_eq!(h.found().len(), 2);
+    // Two discs and a core that gets no playlist from Lodestar: a save for each. With one that
+    // does, the playlist is named like the first disc.
+    let discs = |core: &str| {
+        let mut h = home("sega_cd", "cd/Quest (Disc 1).chd", &[core]);
+        let two = write(&h.home.join("roms/cd/Quest (Disc 2).chd"), b"rom");
+        h.game.emu.as_mut().unwrap().files = vec![two];
+        h
+    };
+    let h = discs("picodrive");
+    for n in 1..=3 {
+        h.save(&format!("PicoDrive/Quest (Disc {n}).srm"));
+    }
+    assert_eq!(h.found().len(), 2);
+}
+
+#[test]
+fn an_action_with_another_core_counts_too() {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba", "vbam"]);
+    h.game.edits.emulator = Some("retroarch".into());
+    h.game.edits.emulator_profile = Some("mgba".into());
+    h.save("mGBA/Quest.srm");
+    h.save("VBA-M/Quest.srm");
+    assert_eq!(h.found(), [".config/retroarch/saves/mGBA/Quest.srm"]);
+    h.game.edits.actions.push(GameAction {
+        kind: ActionKind::Emulator,
+        emulator: Some("retroarch".into()),
+        profile: Some("vbam".into()),
+        ..Default::default()
+    });
+    assert_eq!(h.found().len(), 2);
+}
+
+#[test]
+fn in_a_folder_of_the_players_only_files_named_like_the_game() {
+    // For a core whose files aren't known.
+    let mut h = home("atari_2600", "2600/Quest.a26", &["stella"]);
+    let mine = h.home.join("My Saves");
+    for f in ["Quest.sav", "deep/Quest.nv", "Quest 2.sav", "Quest.state1", "Quest.state.png", "quest.cfg", "Quest.key"]
+    {
+        write(&mine.join(f), b"save");
+    }
+    h.own = vec![mine.clone()];
+    assert_eq!(h.found(), ["My Saves/Quest.sav", "My Saves/deep/Quest.nv"]);
+    // One file they chose, whatever its name; and the folder with the ROM in it.
+    write(&h.home.join("elsewhere/slot.dat"), b"save");
+    write(&h.home.join("roms/2600/Quest.sav"), b"save");
+    h.own = vec![h.home.join("elsewhere/slot.dat"), h.home.join("roms/2600"), h.home.join("gone")];
+    assert_eq!(h.found(), ["elsewhere/slot.dat", "roms/2600/Quest.sav"]);
+    assert_eq!(h.locate().own_missing, [h.home.join("gone")]);
+}
+
+#[test]
+fn what_the_player_left_out_and_the_backup_folder_stay_out() {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
+    h.save("mGBA/Quest.srm");
+    h.save("mGBA/Quest.rtc");
+    h.off = vec![h.ra.join("saves/mGBA/Quest.rtc")];
+    assert_eq!(h.found(), [".config/retroarch/saves/mGBA/Quest.srm"]);
+    h.off = vec![h.ra.join("saves")];
+    assert_eq!(h.found(), Vec::<String>::new());
+    let copy = write(&h.home.join("backups/Quest.srm"), b"save");
+    h.own = vec![copy.parent().unwrap().to_path_buf()];
+    assert_eq!(h.found(), Vec::<String>::new());
+}
+
+#[test]
+fn the_save_location_list_is_never_used_for_an_emulated_game() {
+    use crate::saves::manifest::{Data, Entry, FileEntry, Manifest};
+    let h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
+    write(&h.home.join(".local/share/quest/pc.sav"), b"save");
+    let path = "<home>/.local/share/quest".to_string();
+    let files = vec![FileEntry { path, ..Default::default() }];
+    let m = Manifest::new(Data {
+        games: vec![Entry { name: "Quest".into(), files, ..Default::default() }],
+        ..Default::default()
+    });
+    assert_eq!(find::locate(&h.info(), &h.env(), Some(&m)).found.file_count(), 0);
+}
+
+#[test]
+fn cores_are_found_by_their_files_name() {
+    // Without a save file for each game, or named in a way that isn't sure.
+    const NOT: &[&str] = &["stella", "prosystem", "mednafen_lynx", "fbneo", "mame2003_plus"];
+    for c in NOT {
+        assert!(cores::of(&format!("/x/{c}_libretro.so")).is_none(), "{c}");
+    }
+    let def = crate::emulation::defs::by_id("retroarch").unwrap();
+    let ids: Vec<&str> = def.profiles.iter().filter_map(|p| p.core).collect();
+    assert!(ids.len() > 40);
+    for id in ["mgba_libretro", "snes9x_libretro", "mednafen_psx_hw_libretro", "mesen-s_libretro"] {
+        assert!(ids.contains(&id) && cores::of(id).is_some(), "{id}");
+    }
+    assert_eq!(cores::of("/c/mgba_libretro.dll").map(|c| c.library), Some("mGBA"));
+}

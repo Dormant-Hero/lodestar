@@ -253,8 +253,8 @@ fn store_clips(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         changed = rows::switch(
             ui,
             pal,
-            "Download a short store clip for each Steam game, for themes that play game videos",
-            if steam { "" } else { "Needs the Steam store switched on above" },
+            "Download a store clip for each Steam game",
+            if steam { "For themes that play game videos" } else { "Needs the Steam store switched on above" },
             Some(
                 "Steam games get a silent clip from their store page as their video: the short looping clip \
                  some store pages show, or 30 seconds of the trailer (up to 16 MB). Controller themes that \
