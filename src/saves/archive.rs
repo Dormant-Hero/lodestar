@@ -140,6 +140,9 @@ pub struct Index {
     /// The RetroArch cores its saves may be of: another core may not read them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cores: Vec<String>,
+    /// It has only the game's settings: no saves of it were found.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settings: bool,
 }
 
 /// What a backup says of its game besides its id and name, all empty when not known.
@@ -151,6 +154,8 @@ pub struct About {
     pub console: String,
     /// [`Index::cores`].
     pub cores: Vec<String>,
+    /// [`Index::settings`].
+    pub settings: bool,
 }
 
 impl Index {
@@ -341,6 +346,7 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         list: about.list.clone(),
         console: about.console.clone(),
         cores: about.cores.clone(),
+        settings: about.settings,
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;

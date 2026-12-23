@@ -126,6 +126,8 @@ impl Job {
 pub enum Outcome {
     /// A new backup (its zip size).
     Made(u64),
+    /// … of the game's settings alone: no saves of it were found.
+    Settings(u64),
     /// The saves are the same as the newest backup: none made.
     Same,
     /// No saves found (`why`: the list doesn't know the game, its prefix wasn't found, or
@@ -216,6 +218,8 @@ pub struct Totals {
     pub games: usize,
     /// By game (`GameRef::key`): how many backups, and when the newest was made.
     pub per_game: std::collections::HashMap<String, (usize, i64)>,
+    /// The games whose backups have only their settings.
+    pub settings: HashSet<String>,
     /// Every game's backups, each newest first (the Save backups page).
     pub all: Vec<Vec<store::Backup>>,
 }
@@ -543,7 +547,9 @@ fn do_job(
                     r = Outcome::Failed(why);
                 }
                 match &r {
-                    Outcome::Made(b) => log::info!("save backups: {}: backed up ({b} bytes)", g.game.name),
+                    Outcome::Made(b) | Outcome::Settings(b) => {
+                        log::info!("save backups: {}: backed up ({b} bytes)", g.game.name)
+                    }
                     Outcome::Same => log::info!("save backups: {}: no changes since the last backup", g.game.name),
                     // Not why: it may name a file in a folder of the player's settings.
                     Outcome::Failed(_) => log::info!("save backups: {}: couldn't be backed up", g.game.name),
@@ -722,7 +728,9 @@ fn totals(folder: &Path) -> Totals {
             Some((v[0].game.key(), (v.len(), newest)))
         })
         .collect();
+    let settings = all.iter().filter(|v| !v.is_empty() && v.iter().all(|b| b.settings)).map(|v| v[0].game.key());
     Totals {
+        settings: settings.collect(),
         bytes: all.iter().flatten().map(|b| b.size).sum(),
         backups: all.iter().map(Vec::len).sum(),
         games: all.len(),
@@ -1016,6 +1024,7 @@ fn back_up_into(
         list: l.entry.as_ref().map(|e| e.0.clone()).unwrap_or_default(),
         console: g.emu.as_ref().map_or("", super::emu::EmuGame::console).to_string(),
         cores: l.emu.as_ref().map(super::emu::Saves::cores).unwrap_or_default(),
+        settings: l.only_settings,
     };
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {
@@ -1028,7 +1037,7 @@ fn back_up_into(
             }
             let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             made.push(path);
-            Outcome::Made(size)
+            if l.only_settings { Outcome::Settings(size) } else { Outcome::Made(size) }
         }
         Err(e @ archive::Error::Changing(_)) => Outcome::Changing(e.to_string()),
         Err(e) => {

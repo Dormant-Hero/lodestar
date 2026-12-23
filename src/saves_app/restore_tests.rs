@@ -898,6 +898,9 @@ fn a_game_with_only_settings_found_is_not_said_to_be_backed_up() {
     let id = w.game(&p, None);
     w.back_up(id, Kind::AfterPlay);
     assert_eq!(w.st.backups_of(id).len(), 1, "the settings are backed up");
+    let mark = |w: &World| mark_of(&w.st.saves, &w.st.config.save_backups, w.st.library.get(id).unwrap());
+    w.st.config.save_backups.show_mark = true;
+    assert_eq!(mark(&w), None, "nor marked as backed up in the lists");
     let said = w.page(id);
     assert!(!said.backed_up() && said.line(0).starts_with("Only this game's settings were found"), "{said:?}");
     // The player adds the folder, or the game saves where the list says: backed up.

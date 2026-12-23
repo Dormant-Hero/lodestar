@@ -293,7 +293,12 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
         return None;
     }
     let key = format!("{}-{}", g.source.key(), g.source_id);
-    let own = s.totals.as_ref()?.per_game.get(&key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
+    let totals = s.totals.as_ref()?;
+    // (Its settings aren't its saves.)
+    if totals.settings.contains(&key) {
+        return None;
+    }
+    let own = totals.per_game.get(&key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
     // Else its backups from when it had another id (found by its name).
     own.or_else(|| {
         [g.display_name(), &g.name].iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied())
@@ -1368,7 +1373,8 @@ impl AppState {
             }
             Done::BackedUp { kind: Kind::Timed, results, tidy } => {
                 self.timed_done(&results);
-                let changed = !tidy.removed.is_empty() || results.iter().any(|r| matches!(r.2, Outcome::Made(_)));
+                let changed = !tidy.removed.is_empty()
+                    || results.iter().any(|r| matches!(r.2, Outcome::Made(_) | Outcome::Settings(_)));
                 self.saves_tidied(tidy, true);
                 if changed {
                     self.count_saves();
@@ -1386,6 +1392,14 @@ impl AppState {
                             bytes += b;
                             if one {
                                 self.notify(format!("Saves backed up: {name} ({})", crate::saves::size_label(*b)));
+                            }
+                        }
+                        Outcome::Settings(b) => {
+                            made += 1;
+                            bytes += b;
+                            if one {
+                                let size = crate::saves::size_label(*b);
+                                self.notify(format!("{name}: only its settings backed up ({size}), no saves found."));
                             }
                         }
                         Outcome::Same if one && kind == Kind::Manual => {
@@ -1437,7 +1451,7 @@ impl AppState {
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
                         _ => {}
                     }
-                    if matches!(r, Outcome::Made(_) | Outcome::Same) {
+                    if matches!(r, Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same) {
                         self.plays_backed_up(*id);
                     }
                     self.look_again(*id);
@@ -1530,6 +1544,7 @@ fn last_all(results: &[(GameId, String, Outcome)]) -> LastAll {
         let (id, name) = (*id, name.clone());
         match r {
             Outcome::Made(b) => l.made.push((id, name, *b)),
+            Outcome::Settings(b) => l.made.push((id, format!("{name} (only its settings)"), *b)),
             Outcome::Same => l.same.push((id, name)),
             Outcome::Cloud(..) | Outcome::NoSaves { .. } => l.left.push((id, name, r.clone())),
             Outcome::Failed(why) | Outcome::Changing(why) => l.failed.push((id, name, why.clone())),
@@ -1745,6 +1760,7 @@ mod tests {
             saves_bytes: 0,
             newer,
             list: String::new(),
+            settings: false,
             console: String::new(),
             roots: vec![],
         };
@@ -1828,6 +1844,7 @@ mod tests {
             saves_bytes: 0,
             newer: false,
             list: String::new(),
+            settings: false,
             console: console.into(),
             roots: vec![],
         };
