@@ -103,10 +103,12 @@ impl BackedUp {
 
 /// The backup "Restore saves" and "Restore latest" put back: the newest this Lodestar can
 /// restore, leaving out the copies a restore keeps of the saves it replaced ("Before a restore":
-/// putting one back would undo that restore), unless a game has nothing else.
+/// putting one back would undo that restore), unless a game has nothing else. Nor one of its settings
+/// alone while another has its saves.
 pub fn latest_of(backups: &[crate::saves::store::Backup]) -> Option<&crate::saves::store::Backup> {
     let usable = || backups.iter().filter(|b| !b.newer);
-    usable().find(|b| b.kind != Kind::BeforeRestore).or_else(|| usable().next())
+    let regular = || usable().filter(|b| b.kind != Kind::BeforeRestore);
+    regular().find(|b| !b.settings).or_else(|| regular().next()).or_else(|| usable().next())
 }
 
 /// An earlier backup that holds clearly more than `b`, so a restore of `b` may not bring back the

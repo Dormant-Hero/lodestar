@@ -187,6 +187,7 @@ fn an_earlier_backup_of_about_the_same_size_is_not_named() {
         saves_bytes: bytes,
         newer: false,
         list: String::new(),
+        settings: false,
         console: String::new(),
         roots: vec![(root.into(), bytes)],
     };
@@ -827,6 +828,14 @@ fn a_game_with_only_settings_left_has_its_saves_in_the_backups() {
     fs::remove_dir_all(valley.join("SaveData")).unwrap();
     let said = w.page(id);
     assert!(matches!(said, SaveStatus::InBackups { .. }), "{said:?}");
+    // Also once its settings were backed up again: that backup isn't of its saves.
+    let saves = w.st.latest_backup(id).unwrap();
+    put(&valley.join("Config/UserEngine.ini"), b"[engine] changed");
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.st.backups_of(id)[0].settings && !saves.settings);
+    let said = w.page(id);
+    assert!(matches!(said, SaveStatus::InBackups { when } if when == saves.created), "{said:?}");
+    assert_eq!(w.st.latest_backup(id).unwrap().path, saves.path, "what \"Restore saves\" puts back");
 }
 
 /// In another prefix than when it was backed up, the page compares the saves there, as a restore

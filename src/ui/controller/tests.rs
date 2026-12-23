@@ -1859,6 +1859,7 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
         saves_bytes: 0,
         newer,
         list: String::new(),
+        settings: false,
         console: String::new(),
         roots: vec![],
     }

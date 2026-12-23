@@ -201,7 +201,8 @@ pub struct View {
     /// Nothing was found, and a folder or file the player left out is there (and its newest backup
     /// has no saves that were elsewhere).
     pub left_out: bool,
-    /// Its newest backup has files that aren't here now (those in folders left out since aside).
+    /// Its newest backup (of its saves, when any is) has files that aren't here now, those in folders
+    /// left out since aside.
     pub gone: bool,
     /// Only settings were found, no saves (`Located::only_settings`).
     pub only_settings: bool,
@@ -724,7 +725,9 @@ fn totals(folder: &Path) -> Totals {
     let per_game = all
         .iter()
         .filter_map(|v| {
-            let newest = v.iter().map(|b| b.created).max()?;
+            // (Of those with saves in them, when any has.)
+            let saves = v.iter().filter(|b| !b.settings).map(|b| b.created).max();
+            let newest = saves.or_else(|| v.iter().map(|b| b.created).max())?;
             Some((v[0].game.key(), (v.len(), newest)))
         })
         .collect();
@@ -778,13 +781,16 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     });
     let changed = newest.filter(|_| files > 0 && !l.shipped).map(|_| held.is_none());
     let held = held.map(|b| b.created);
-    let gone = newest.filter(|(_, same)| !same).is_some_and(|(n, _)| {
-        archive::read_index(&n.path).is_ok_and(|idx| {
-            let idx = where_now(idx, &l.found, g, env, m);
-            let gone = |p: &PathBuf| super::walk::kind_of(p) == super::walk::Kind::Missing;
-            let left = |p: &PathBuf| g.off.iter().any(|o| p.starts_with(o));
-            idx.files.iter().filter_map(|f| file_now(&idx, f)).any(|p| gone(&p) && !left(&p))
-        })
+    // (One made since of its settings alone says nothing of its saves.)
+    let gone = crate::saves_app::latest_of(&backups).is_some_and(|n| {
+        let same = newest.is_some_and(|(b, same)| same && b.path == n.path);
+        !same
+            && archive::read_index(&n.path).is_ok_and(|idx| {
+                let idx = where_now(idx, &l.found, g, env, m);
+                let gone = |p: &PathBuf| super::walk::kind_of(p) == super::walk::Kind::Missing;
+                let left = |p: &PathBuf| g.off.iter().any(|o| p.starts_with(o));
+                idx.files.iter().filter_map(|f| file_now(&idx, f)).any(|p| gone(&p) && !left(&p))
+            })
     });
     let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
     View {
