@@ -424,14 +424,16 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
-            for (_, name, w) in b.others() {
+            for (w, text, more) in b.others() {
                 let colour = match w {
                     Went::Restored { .. } => tone(ChipTone::Good, pal),
                     Went::Same { .. } => pal.dim,
                     Went::Not(_) | Went::StartFirst(_) => pal.danger,
                 };
-                let text = w.line(name);
-                ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+                let r = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+                if let Some(more) = more {
+                    r.on_hover_text(more);
+                }
             }
             if let Some((line, why)) = b.start_first() {
                 let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));

@@ -75,7 +75,8 @@
 - In controller mode, the question before a restore is no longer cut off when it has a lot to say.
 - **Shorter messages after "Restore latest".** The message says in one line how many games were restored and how many
   you need to start once first. The Save backups page lists the games to start in one line, with the folders when you
-  point at it. Restore latest on a game's row also shows that game, so you can see how it went.
+  point at it, and each restored game in a short line; point at one to see where its saves were and are now. Restore
+  latest on a game's row also shows that game, so you can see how it went.
 - **A save folder you added yourself comes back on a new computer too.** Restoring its backup there was refused until you
   added the same folder again. Now the question before the restore names the folder and where it goes, and Restore puts
   the saves back and adds the folder to the game's save folders. This also works for backups you already have.

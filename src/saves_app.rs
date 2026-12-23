@@ -555,18 +555,24 @@ impl Batch {
         Some((line, why.join("\n\n")))
     }
 
-    /// How each other game went.
-    pub fn others(&self) -> impl Iterator<Item = &(GameId, String, Went)> {
-        self.done.iter().filter(|(_, _, w)| !matches!(w, Went::StartFirst(_)))
+    /// How each other game went: what to say, and what else there is to know. One game alone has it all
+    /// in what is said; of several, each has a short line ([`Went::short_line`]).
+    pub fn others(&self) -> impl Iterator<Item = (&Went, String, Option<&str>)> {
+        let alone = self.done.len() + self.queue.len() == 1;
+        self.done.iter().filter(|(_, _, w)| !matches!(w, Went::StartFirst(_))).map(move |(_, name, w)| {
+            let (line, more) = if alone { (w.line(name), None) } else { w.short_line(name) };
+            (w, line, more)
+        })
     }
 }
 
 /// How one game of "Restore latest for these" went.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Went {
-    /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty).
-    /// `settings`: that backup has only its settings.
-    Restored { notes: String, settings: bool },
+    /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty), and
+    /// `told`: what of it the list of games says too ([`notes_told`]). `settings`: that backup has only
+    /// its settings.
+    Restored { notes: String, told: String, settings: bool },
     /// It already had every save in its latest backup, but for those `notes` names (may be empty).
     Same { notes: String, settings: bool },
     /// Not restored, and why.
@@ -576,10 +582,21 @@ pub enum Went {
 }
 
 impl Went {
-    /// "Saves restored for X" and the like, for the page's list.
+    /// The same for a list of several games: short, and the rest of it (None: that is all).
+    pub fn short_line(&self, name: &str) -> (String, Option<&str>) {
+        let Went::Restored { notes, told, settings } = self else { return (self.line(name), None) };
+        let mut line =
+            format!("{name}: {}", if *settings { "only settings restored, no saves" } else { "saves restored" });
+        if !told.is_empty() {
+            line = format!("{line}. {told}");
+        }
+        (line, Some(notes.as_str()).filter(|n| !n.is_empty() && n != told))
+    }
+
+    /// "Saves restored for X" and the like, in full.
     pub fn line(&self, name: &str) -> String {
         match self {
-            Went::Restored { notes, settings } => {
+            Went::Restored { notes, settings, .. } => {
                 let line = restored_line(name, *settings);
                 if notes.is_empty() { line } else { format!("{line} {notes}") }
             }
@@ -621,16 +638,26 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
             short(now)
         ));
     }
-    if !r.kept.is_empty() {
-        t.push(format!(
-            "{} file(s) changed while restoring; the earlier version of each is kept beside it as \
-             \".before-restore\".",
-            r.kept.len()
-        ));
-    }
+    t.extend(kept_note(r));
     t.extend(left_folders_note(r, home));
     t.extend(left_alone_note(r));
     t.join(" ")
+}
+
+/// Of [`restore_notes`], what isn't as the player would expect.
+fn notes_told(r: &crate::saves::restore::Restored, home: &Path) -> String {
+    kept_note(r).into_iter().chain(left_folders_note(r, home)).collect::<Vec<_>>().join(" ")
+}
+
+/// The files that changed while it ran, when there are any.
+fn kept_note(r: &crate::saves::restore::Restored) -> Option<String> {
+    let n = r.kept.len();
+    (n > 0).then(|| {
+        format!(
+            "{n} file(s) changed while restoring; the earlier version of each is kept beside it as \
+             \".before-restore\"."
+        )
+    })
 }
 
 /// The save folders of the backup that weren't put back, when there are any.
@@ -1765,8 +1792,12 @@ impl AppState {
                     Ok(r) => {
                         let mut notes = vec![restore_notes(&r, &self.paths.home)];
                         notes.retain(|n| !n.is_empty());
-                        notes.extend(r.emulated);
-                        Went::Restored { notes: notes.join(" "), settings }
+                        let mut told = vec![notes_told(&r, &self.paths.home)];
+                        told.retain(|n| !n.is_empty());
+                        for all in [&mut notes, &mut told] {
+                            all.extend(r.emulated.iter().cloned());
+                        }
+                        Went::Restored { notes: notes.join(" "), told: told.join(" "), settings }
                     }
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
@@ -2348,16 +2379,54 @@ mod tests {
         assert_eq!(names(&["A", "B", "C", "D", "E"]), "A, B, C and 2 more");
     }
 
+    /// Of several games each has one short line: where the saves are now is for the hover, what the player
+    /// has to know is said. One game alone has all of it.
+    #[test]
+    fn several_restored_games_have_a_short_line_each() {
+        let moved = "They were backed up from ~/a and are now in ~/b, where the game keeps them today.";
+        let kept = "1 file(s) changed while restoring.";
+        let went =
+            |notes: &str, told: &str, settings| Went::Restored { notes: notes.into(), told: told.into(), settings };
+        let mut b = Batch {
+            done: vec![
+                (1, "Alpha".into(), went(moved, "", false)),
+                (2, "Beta".into(), went("", "", false)),
+                (3, "Gamma".into(), went(&format!("{moved} {kept}"), kept, false)),
+                (4, "Delta".into(), went(kept, kept, true)),
+            ],
+            ..Default::default()
+        };
+        let said = |b: &Batch| b.others().map(|(_, l, m)| (l, m.map(str::to_string))).collect::<Vec<_>>();
+        assert_eq!(
+            said(&b),
+            [
+                ("Alpha: saves restored".to_string(), Some(moved.to_string())),
+                ("Beta: saves restored".to_string(), None),
+                (format!("Gamma: saves restored. {kept}"), Some(format!("{moved} {kept}"))),
+                (format!("Delta: only settings restored, no saves. {kept}"), None),
+            ]
+        );
+        b.done.truncate(1);
+        assert_eq!(said(&b), [(format!("Saves restored for Alpha. {moved}"), None)]);
+        // While others wait, it is one of several.
+        b.queue = vec![(2, "Beta".into(), Default::default())];
+        assert_eq!(said(&b)[0].0, "Alpha: saves restored");
+    }
+
     #[test]
     fn restore_latest_says_how_each_game_went() {
         let done = vec![
-            (1, "Alpha".to_string(), Went::Restored { notes: String::new(), settings: false }),
+            (1, "Alpha".to_string(), Went::Restored { notes: String::new(), told: String::new(), settings: false }),
             (2, "Beta".to_string(), Went::Same { notes: String::new(), settings: false }),
             (3, "Gamma".to_string(), Went::Not("Delta is running".to_string())),
             (
                 4,
                 "Omega".to_string(),
-                Went::Restored { notes: "1 file(s) changed while restoring.".into(), settings: false },
+                Went::Restored {
+                    notes: "1 file(s) changed while restoring.".into(),
+                    told: String::new(),
+                    settings: false,
+                },
             ),
         ];
         assert_eq!(
@@ -2366,7 +2435,8 @@ mod tests {
         );
         // What the page has besides: every game but those to start once, which share a line.
         let first = |n: &str| (9, n.to_string(), Went::StartFirst(format!("no prefix at /p/{n}")));
-        let settings = (5, "Sigma".to_string(), Went::Restored { notes: String::new(), settings: true });
+        let settings =
+            (5, "Sigma".to_string(), Went::Restored { notes: String::new(), told: String::new(), settings: true });
         let mut b = Batch { done: vec![done[0].clone(), first("Pi"), settings], ..Default::default() };
         assert_eq!(
             batch_summary(&b.done),
@@ -2378,7 +2448,10 @@ mod tests {
         let (line, why) = b.start_first().unwrap();
         assert_eq!(line, "Start these games once, close them, then restore again: Pi, Rho, Tau.");
         assert_eq!(why, "Pi: no prefix at /p/Pi\n\nRho: no prefix at /p/Rho\n\nTau: no prefix at /p/Tau");
-        assert_eq!(b.others().map(|(_, n, _)| n.as_str()).collect::<Vec<_>>(), ["Alpha", "Sigma"]);
+        assert_eq!(
+            b.others().map(|(_, l, _)| l).collect::<Vec<_>>(),
+            ["Alpha: saves restored", "Sigma: only settings restored, no saves"]
+        );
         assert_eq!(done[0].2.line("Alpha"), "Saves restored for Alpha.");
         assert_eq!(done[2].2.line("Gamma"), "Gamma: not restored (Delta is running).");
         assert_eq!(batch_summary(&[]), "Nothing to restore.");
@@ -2420,7 +2493,11 @@ mod tests {
             b.done,
             [
                 (other, "Other Game".to_string(), Went::Not("no backup this Lodestar can restore".to_string())),
-                (id, "Made-up Quest".to_string(), Went::Restored { notes: String::new(), settings: false }),
+                (
+                    id,
+                    "Made-up Quest".to_string(),
+                    Went::Restored { notes: String::new(), told: String::new(), settings: false }
+                ),
             ]
         );
         assert_eq!(st.saves.restoring, None);
