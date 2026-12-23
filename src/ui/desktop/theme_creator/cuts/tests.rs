@@ -106,6 +106,9 @@ fn a_control_with_more_than_one_slot_is_named() {
           empty, from “two” on. Remove them, or let only one show at a time."]
     );
     assert_eq!(lines(&part("tile", &slot("one")), 300, 0), Vec::<String>::new());
+    // The second only shows in a window larger than most.
+    let far = slot("far").replace("width = 4,", "halign = \"left\", margin = [3000, 0, 0, 0], width = 4,");
+    assert_eq!(lines(&part("page", &(slot("one") + &far)), 1, 0).len(), 1);
 }
 
 /// A rect called `id` with one look for the pointer.
@@ -226,6 +229,24 @@ fn pictures_still_loading_are_looked_at_again_until_they_are_there() {
     let looks = LOOKED.get();
     look();
     assert_eq!(LOOKED.get(), looks, "all there");
+}
+
+#[test]
+fn a_picture_that_never_comes_isnt_waited_for_for_ever() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = library(dir.path(), 1, 0);
+    let folder = dir.path().join("t");
+    std::fs::create_dir_all(&folder).unwrap();
+    image::RgbaImage::new(4, 4).save(folder.join("t.png")).unwrap();
+    let doc = Doc::new("t".into(), folder, &part("page", "{ type = \"image\", path = \"t.png\" },")).unwrap();
+    let mut shown = Preview::default();
+    let before = LOOKED.get();
+    // No picture arrives without `ImageCache::begin_frame`.
+    for _ in 0..2 * LOOKS {
+        let ctx = st.ctx().clone();
+        ctx.run_ui(egui::RawInput::default(), |ui| drop(shown.cuts(ui, &mut st, &doc).to_vec())).textures_delta.clear();
+    }
+    assert_eq!(LOOKED.get() - before, 1 + usize::from(LOOKS));
 }
 
 #[test]

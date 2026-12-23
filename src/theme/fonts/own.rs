@@ -28,7 +28,7 @@ pub struct OwnFont {
 }
 
 impl OwnFont {
-    pub(super) fn new(data: Arc<FontData>, large: HashMap<u32, LetterSize>) -> Option<OwnFont> {
+    pub(in crate::theme) fn new(data: Arc<FontData>, large: HashMap<u32, LetterSize>) -> Option<OwnFont> {
         let shaper = Box::new(ShaperData::new(&font(&data)?));
         Some(OwnFont { data, shaper, large })
     }

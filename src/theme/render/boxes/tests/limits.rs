@@ -537,17 +537,18 @@ fn a_part_with_too_many_elements_names_the_first_left_out() {
     assert_eq!(cuts(&h), [], "3,661 elements");
 }
 
+/// A page of 140 boxes to click whose gradients are more than a part may draw.
+fn clickable_gradients() -> String {
+    let stops = (0..64).map(|i| format!("[\"#0000{i:02x}\", {:.2}]", i as f32 / 63.0)).collect::<Vec<_>>().join(", ");
+    let gradient = format!("background = {{ radial = [0.5, 0.5, 0.5, 0.5], stops = [{stops}] }}");
+    let boxed = child("g", &format!("height = 2\n{gradient}\naction = \"play\"\n")).replace("rect", "box");
+    format!("{PAGE}type = \"box\"\nlayout = \"stack\"\n{}", boxed.repeat(140))
+}
+
 #[test]
 fn what_a_part_is_cut_off_before_takes_no_clicks() {
-    let act = "action = \"play\"\n";
-    let stops = (0..64).map(|i| format!("[\"#0000{i:02x}\", {:.2}]", i as f32 / 63.0)).collect::<Vec<_>>().join(", ");
-    let gradient = format!("height = 2\nbackground = {{ radial = [0.5, 0.5, 0.5, 0.5], stops = [{stops}] }}\n{act}");
-    let page = format!(
-        "{PAGE}type = \"box\"\nlayout = \"stack\"\n{}",
-        child("g", &gradient).replace("rect", "box").repeat(140)
-    );
     let slot = format!("{PAGE}type = \"slot\"\nslot = \"play\"\nheight = 20\nvalign = \"bottom\"\n");
-    let mut h = Harness::new(&format!("{page}{slot}"));
+    let mut h = Harness::new(&(clickable_gradients() + &slot));
     h.settle_fonts();
     h.draw(SIZE);
     let out = h.draw(SIZE);
@@ -572,4 +573,76 @@ fn a_click_that_would_write_too_much_does_nothing() {
     };
     assert_eq!(after(&doubled), VarValue::Text("word".into()));
     assert_eq!(after("\"set:var.a={var.a}{var.a}\""), VarValue::Text("wordword".into()));
+}
+
+#[test]
+fn a_part_that_takes_clicks_tells_the_same_limits() {
+    // Each copy's words are read as it is found out how it looks.
+    let state = format!("{{ when = \"{{game.name}}\", set = {{ tooltip = \"{}\" }} }}", "x".repeat(20_000));
+    let page = repeated(&child("k", &format!("width = 5\nheight = 5\naction = \"play\"\nstates = [{state}]")));
+    for interactive in [true, false] {
+        let mut h = Harness::new(&page);
+        (h.interactive, h.game.tags) = (interactive, tags(500));
+        h.settle_fonts();
+        h.draw(SIZE);
+        assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "rect", "k")], "{interactive}");
+    }
+}
+
+#[test]
+fn a_long_word_counts_for_each_item_it_is_looked_for_in() {
+    let hides = format!("height = 1\nhidden_if = \"{{game.tags}} contains {}\"", "x".repeat(3_000));
+    let (h, _) = frames(&format!("{PAGE}type = \"rect\"\nid = \"k\"\n{hides}\n").repeat(5), 500);
+    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "rect", "k")]);
+}
+
+#[test]
+fn what_a_part_left_out_is_forgotten_with_it() {
+    let src = clickable_gradients() + "[[desktop.views.panel.elements]]\ntype = \"rect\"\n";
+    let mut h = Harness::new(&src);
+    h.settle_fonts();
+    let left_out = |h: &mut Harness, part: DeskPart| {
+        h.part = part;
+        h.draw(SIZE);
+        h.r.undrawn.len()
+    };
+    assert_eq!(left_out(&mut h, DeskPart::Page), 1);
+    // A frame keeps what the last one left out.
+    assert_eq!([(); 2].map(|_| left_out(&mut h, DeskPart::Panel)), [1, 0], "no longer drawn");
+    assert_eq!(left_out(&mut h, DeskPart::Page), 1);
+    let other = Harness::new(&src);
+    h.r.prepare(&other.theme, ViewRef::Desktop(DeskPart::Page), None, None);
+    assert_eq!(h.r.undrawn.len(), 0, "another theme");
+}
+
+#[test]
+fn tiles_drawn_for_other_settings_have_their_own_layout() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"rect\"\nwidth = \"{ui.cover_width}\"\ncolor = \"#010203\"\n";
+    let mut h = Harness::new(src);
+    h.part = DeskPart::Tile;
+    h.settle_fonts();
+    let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Tile), None, None).unwrap();
+    let (r, theme, fonts, images, game) = (&mut h.r, &h.theme, &h.fonts, &mut h.images, &h.game);
+    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), ..Default::default() };
+    let out = h.ctx.run_ui(input, |ui| {
+        for cover_width in [40.0, 70.0] {
+            let desk = DeskScene { ui: DeskUi { cover_width, ..DeskUi::default() }, ..DeskScene::new(DeskPart::Tile) };
+            let scene = Scene {
+                kind: ViewKind::Games,
+                game: Some(game),
+                collection: None,
+                items: Items::Games { games: &[], indices: &[] },
+                selected: 0,
+                list_id: 1,
+                hints: &[],
+                prompts: Default::default(),
+                opacity: 1.0,
+                interactive: false,
+                extra: SceneExtra { desk: Some(desk), ..SceneExtra::default() },
+            };
+            r.draw(ui, Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0)), theme, &prepared, fonts, images, &scene);
+        }
+    });
+    let widths: Vec<f32> = filled(&out).iter().map(|(rect, _)| rect.width()).collect();
+    assert_eq!(widths, [40.0, 70.0]);
 }

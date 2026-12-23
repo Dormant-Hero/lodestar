@@ -203,3 +203,51 @@ fn a_name_in_place_of_a_small_picture_keeps_its_size() {
     h.settle_fonts();
     assert_eq!(sizes(&h.draw(SIZE)), [14.0]);
 }
+
+#[test]
+fn another_font_under_the_same_name_is_shaped_anew() {
+    let text = format!("{PAGE}type = \"text\"\ntext = \"aaaa\"\n");
+    let mut h = with_font(&text, &font_that_swaps_a_for(&[7; 100]));
+    h.settle_fonts();
+    assert_eq!(sizes(&h.draw(SIZE)).len(), 0);
+    let folder = h.theme.dir().unwrap().to_path_buf();
+    std::fs::write(folder.join("other.ttf"), font_of_squares(500)).unwrap();
+    let mut file = h.theme.file.clone();
+    file.fonts.regular = Some("other.ttf".into());
+    h.theme = Theme::new("own", file, Some(crate::theme::paths::ThemeFolder::open(folder)));
+    // As a theme read anew, though it lies where the last one did.
+    h.fonts.ensure(&h.ctx, &[]);
+    h.settle_fonts();
+    assert_eq!(sizes(&h.draw(SIZE)).len(), 1);
+}
+
+/// Whether four texts of these letters, 20 points larger each, fit on a screen with `ppp` pixels
+/// to a point.
+fn four_fit(ppp: f32) -> bool {
+    let texts = |i: usize| format!("text = \"abcd\"\nstyle = {{ font_size = {} }}", 60 + 20 * i);
+    let mut h = Harness::new(&stack(4, "text", texts));
+    h.ctx.set_zoom_factor(ppp);
+    h.settle_fonts();
+    h.draw(SIZE);
+    assert_eq!(h.ctx.pixels_per_point(), ppp);
+    cuts(&h).is_empty()
+}
+
+#[test]
+fn letters_count_in_the_pixels_of_the_screen() {
+    assert!(four_fit(1.0) && !four_fit(4.0));
+}
+
+#[test]
+fn a_text_in_capitals_counts_as_it_is_drawn() {
+    let alphabet = |first: char| (first..).take(26).collect::<String>().repeat(4);
+    let fits = |upper: bool| {
+        let style = format!("font_size = 120, uppercase = {upper}");
+        let keys = format!("type = \"text\"\ntext = \"{}{}\"", alphabet('a'), alphabet('A'));
+        let mut h = Harness::new(&format!("{PAGE}{keys}\nstyle = {{ {style} }}\n"));
+        h.settle_fonts();
+        h.draw(SIZE);
+        cuts(&h).is_empty()
+    };
+    assert_eq!([true, false].map(fits), [true, false], "26 letters, or 52");
+}

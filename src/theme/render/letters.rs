@@ -229,6 +229,7 @@ mod tests {
         assert_eq!(taken(&["abc", "ab c"]), 6);
         assert_eq!(taken(&["aaaaaa", "aaa", "\u{e9}\u{e9}\u{e9}\u{e9}\u{e9}"]), 8, "four places in a pixel");
         assert_eq!(taken(&["\u{904a}\u{904a}\u{904a}", "\u{904a}"]), 1);
+        assert_eq!(taken(&[&"\u{3042}".repeat(5), &"\u{ac00}".repeat(5), &"\u{e123}".repeat(5)]), 9);
         assert_eq!(taken(&[&"a".repeat(1_000)]), 4);
     }
 
@@ -247,6 +248,49 @@ mod tests {
         letters.next_frame(8_192);
         let headings = [11.0, 12.0, 13.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 34.0, 48.0, 64.0, 96.0];
         assert!(headings.iter().all(|size| fits(&letters, &keyboard, *size)));
+    }
+
+    /// Whether a frame fits no more than `n` glyphs 10 pixels tall and like `size`, of a font of
+    /// large ones.
+    fn most_glyphs(n: usize, size: LetterSize) -> bool {
+        let data = crate::theme::fonts::font_of_squares(5_000);
+        let own = OwnFont::new(Arc::new(egui::FontData::from_owned(data)), (0..20_000).map(|g| (g, size)).collect());
+        let fits = |n: usize| {
+            let mut letters = Letters::default();
+            letters.next_frame(16_384);
+            // Drawn at whole pixels, with the "…" as another.
+            let glyphs: Rc<[_]> = (1..n as u32).map(|g| (Drawn::Glyph(g), '\u{4e00}')).collect();
+            let own = own.as_ref().map(|own| (own, Some(glyphs)));
+            letters.fit("", FontId::proportional(10.0), 10.0, own, true)
+        };
+        fits(n) && !fits(n + 1)
+    }
+
+    #[test]
+    fn a_glyph_counts_for_all_it_takes_to_draw() {
+        let ordinary = LetterSize::ORDINARY;
+        let ellipsis = LETTER + 100;
+        let most = |cost: usize| (LETTERS - ellipsis) / cost + 1;
+        assert!(most_glyphs(most(LETTER + 100), ordinary));
+        assert!(most_glyphs(most(LETTER + 200_000), LetterSize { width: 50.0, height: 40.0, ..ordinary }));
+        assert!(most_glyphs(most(LETTER + 200_100), LetterSize { outline: 1_000.0, ..ordinary }));
+        assert!(most_glyphs(most(LETTER + 10_000_100), LetterSize { time: 1e7, ..ordinary }));
+    }
+
+    #[test]
+    fn a_text_is_shaped_once_while_it_shows_and_not_past_the_limit() {
+        let data = crate::theme::fonts::font_of_squares(500);
+        let own = OwnFont::new(Arc::new(egui::FontData::from_owned(data)), HashMap::new()).unwrap();
+        let mut letters = Letters::default();
+        letters.next_frame(1024);
+        let shape = |letters: &Letters, text: &str| letters.shape(text, &own, "font", |_| true).is_some();
+        assert!(shape(&letters, "a") && shape(&letters, "b"));
+        letters.next_frame(1024);
+        assert!(shape(&letters, "a"));
+        letters.next_frame(1024);
+        assert_eq!(letters.shaped.borrow().len(), 1, "of the last frame");
+        letters.stop();
+        assert!(shape(&letters, "a") && !shape(&letters, "c"));
     }
 
     #[test]
