@@ -131,10 +131,14 @@ fn an_added_folder_in_the_games_own_folder_is_added_again() {
     w.back_up(id, Kind::Manual);
     let b = w.st.latest_backup(id).unwrap().path;
     assert_eq!(asked(&mut w, id, &b), None, "it is the game's here");
+    let before = made_before(&w, &b, 1_000);
     w.st.config.save_backups.own.clear();
     fs::remove_dir_all(w.home.join("Games/Hills")).unwrap();
     let (id, new) = install(&mut w, "Hills Again");
 
+    // (An earlier Lodestar's backup doesn't say whose the folder is.)
+    let says = asked(&mut w, id, &before).expect("named in the question");
+    assert!(says.contains("Lodestar doesn't know") && says.contains("~/Games/Hills Again/odd place"), "{says}");
     let says = asked(&mut w, id, &b).expect("named in the question");
     assert!(
         says.contains("a save folder you added yourself") && says.contains("~/Games/Hills Again/odd place"),

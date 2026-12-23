@@ -181,6 +181,9 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     let mut left = vec![];
     let mut all: Option<Places> = None;
     let mut offers: Vec<Offer> = vec![];
+    // Folders Lodestar's own look finds, but only while the list finds nothing.
+    let mut found_anyway: Vec<Offer> = vec![];
+    let mut listed = false;
     // (Each of them, so that all there is to ask about is found.)
     let roots: Vec<Result<RootRec, Error>> = index
         .roots
@@ -217,10 +220,17 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
             let whole = off.iter().any(|l| l.files.is_none());
             left.extend(off);
             // (One the player added goes back with a word also where it may anyway, in the game's own prefix
-            // or install folder: nothing here looks there any more.)
-            let known = r.added == Added::No || looked_in(&now.located, &moved.own, &path, &files);
+            // or install folder: nothing here looks there any more. An older backup doesn't say that they did.)
+            let named = by_the_list(g, env, &places, &path, &files);
+            listed |= named;
+            let known = looked_in(&now.located, &moved.own, &path, &files) || r.added == Added::No && named;
             if !whole && !(known && fits(&places, &path, &files)) {
-                offers.extend(Offer::of((g, env, m), prefix, r, &files, &path));
+                let offer = Offer::of((g, env, m), prefix, r, &files, &path);
+                if r.added == Added::No && fits(&places, &path, &files) && would_guess(g, env, &now.located, &path) {
+                    found_anyway.extend(offer);
+                } else {
+                    offers.extend(offer);
+                }
             }
             if !whole && !places.hold(&path) && places.numbered.unsure(&path) {
                 return Err(Error::Unplaced(format!(
@@ -238,6 +248,9 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         .collect();
     let roots = roots.into_iter().collect::<Result<Vec<_>, Error>>();
     let roots = roots.and_then(|roots| apart(index, roots, &left));
+    if listed {
+        offers.extend(found_anyway);
+    }
     Aim { roots, left, offers, places }
 }
 
@@ -248,6 +261,25 @@ fn looked_in(l: &Located, own: &[PathBuf], path: &Path, files: &[PathBuf]) -> bo
     l.found.roots.keys().any(|r| path.starts_with(r))
         || added(path)
         || !files.is_empty() && files.iter().all(|f| added(&path.join(f)))
+}
+
+/// The list, the game's launcher or Steam Cloud says that the saves `files` in `path` are the game's, so they
+/// are backed up once they are there.
+fn by_the_list(g: &GameInfo, env: &Env, places: &Places, path: &Path, files: &[PathBuf]) -> bool {
+    let takes = |p: &walk::Pattern, f: &Path| p.takes(f) || p.rest.is_empty() && f.starts_with(&p.base);
+    let named = |f: &PathBuf| places.patterns.iter().any(|p| takes(p, &path.join(f)));
+    !files.is_empty() && files.iter().all(named)
+        || places.numbered.holds(path)
+        || g.launcher_saves.iter().chain(&find::steam_cloud_dirs(g, env)).any(|d| path.starts_with(d))
+}
+
+/// Lodestar looks in the game's own prefix by itself and finds `path` there, as long as nothing else of
+/// the game's is found.
+fn would_guess(g: &GameInfo, env: &Env, l: &Located, path: &Path) -> bool {
+    let nothing_else = l.guessed || l.found.file_count() == 0;
+    let looks = l.prefix_own && !g.never_alone && g.own.is_empty() && nothing_else;
+    let below = |d: &PathBuf| path != d && path.starts_with(d);
+    looks && l.prefix.as_deref().is_some_and(|p| find::others::user_places(p, env).iter().any(below))
 }
 
 /// What of the backup's folder `root`, which goes to `path` with `files`, the player left out: all of it,
@@ -1081,6 +1113,56 @@ mod tests {
         let a = aim(&game(&[&new]), &env, Some(&valley(&["<xdgData>/Valley"])), &i);
         assert!(a.roots.is_err());
         assert_eq!(a.offers.iter().map(|o| &o.at[..]).collect::<Vec<_>>(), [std::slice::from_ref(&from)]);
+    }
+
+    /// A backup from before it was noted which folders the player had added: one that nothing here looks in is
+    /// asked about, also in the game's own prefix or folder. Those the list names aren't, nor what Lodestar
+    /// finds by itself while the list finds nothing.
+    #[test]
+    fn an_older_backups_added_folder_is_asked_about_in_the_games_own_folders_too() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let env = env_in(&home);
+        let (pfx, install) = (home.join("pfx"), home.join("Games/Valley"));
+        fs::create_dir_all(&install).unwrap();
+        let listed = user(&pfx);
+        fs::remove_dir(&listed).unwrap();
+        fs::create_dir_all(pfx.join("drive_c/users/player/Documents")).unwrap();
+        let g = GameInfo {
+            names: vec!["Valley".into()],
+            lutris_id: Some("1".into()),
+            prefix_games: 1,
+            launch_prefix: Some(pfx.clone()),
+            install_dir: Some(install),
+            others: Some(Default::default()),
+            ..Default::default()
+        };
+        let list = valley(&["<winAppData>/Valley", "<base>/saves"]);
+        let by_list = ["<prefix>/drive_c/users/player/AppData/Roaming/Valley", "<base>/saves"];
+        let (docs, odd) =
+            ("<prefix>/drive_c/users/player/Documents/Odd Place", "<prefix>/drive_c/users/player/Odd Place");
+        let at = |p: &str| match p.strip_prefix("<prefix>/") {
+            Some(rel) => pfx.join(rel),
+            None => home.join("Games/Valley").join(p.strip_prefix("<base>/").unwrap()),
+        };
+        let asked = |m: Option<&Manifest>, folders: &[&str]| {
+            let mut i = Index::default();
+            for (n, p) in folders.iter().enumerate() {
+                let one = index(&at(p), p);
+                i.roots.extend(one.roots);
+                i.files.extend(one.files.into_iter().map(|f| FileRec { root: n, ..f }));
+            }
+            let a = aim(&g, &env, m, &i);
+            assert!(a.roots.is_ok(), "{folders:?}: {:?}", a.roots);
+            a.offers.into_iter().flat_map(|o| o.at).collect::<Vec<_>>()
+        };
+        assert!(asked(Some(&list), &by_list).is_empty(), "the list's");
+        for p in [odd, "<base>/odd place"] {
+            assert_eq!(asked(Some(&list), &[by_list[0], p]), [at(p)]);
+            assert_eq!(asked(None, &[p]), [at(p)]);
+        }
+        assert!(asked(None, &[docs]).is_empty(), "found by itself");
+        assert_eq!(asked(Some(&list), &[by_list[0], docs]), [at(docs)], "not beside the list's");
     }
 
     /// Nothing moved: they go back where they were.
