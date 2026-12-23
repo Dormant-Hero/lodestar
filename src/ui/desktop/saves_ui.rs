@@ -350,6 +350,15 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         ui.add_space(4.0);
         hint_text(ui, &format!("{} {}", crate::saves::short_path(p, home), why.line()), pal);
     }
+    for (p, whose) in &v.theirs {
+        ui.add_space(4.0);
+        let text = format!(
+            "The saves in {} are those of {} of this game, and are looked after there.",
+            crate::saves::short_path(p, home),
+            whose.copy()
+        );
+        hint_text(ui, &text, pal);
+    }
     if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
         ui.add_space(4.0);
         let text = format!(

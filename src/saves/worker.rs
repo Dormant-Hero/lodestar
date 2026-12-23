@@ -86,6 +86,7 @@ impl Ctx {
         ctx.home = self.paths.home.clone();
         let roots = crate::scan::steam::find_roots(&ctx).into_iter().map(|r| r.path).collect();
         let mut env = Env::detect(&ctx.home, roots, self.never());
+        env.backups = Some(self.folder.clone());
         // Epic's own launcher, also where the player said it is (Settings → Libraries).
         for d in crate::scan::epic_launcher::data_dirs(&ctx) {
             if !env.epic.contains(&d) {
@@ -223,6 +224,8 @@ pub struct View {
     pub by_number: bool,
     /// … and those that may hold its saves but weren't taken.
     pub passed: Vec<(PathBuf, find::numbered::Passed)>,
+    /// Save folders left to another copy of the game.
+    pub theirs: Vec<(PathBuf, find::copies::Whose)>,
     /// The game has a Wine prefix other games use too: nothing is guessed in it.
     pub prefix_shared: bool,
     /// Links and special files skipped.
@@ -921,6 +924,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         guessed: l.guessed,
         by_number: !l.numbered.found.is_empty(),
         passed: l.numbered.passed,
+        theirs: l.theirs,
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,

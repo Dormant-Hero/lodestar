@@ -600,6 +600,12 @@ impl AppState {
             let games = &self.library.games;
             let others = std::sync::Arc::new(crate::saves::find::others::Others::of(games, &self.config.save_backups));
             for g in job.games_mut() {
+                let copies = others.copies(g.id).into_iter().filter_map(|id| self.library.get(id));
+                let copy = |c: &Game| crate::saves::find::copies::Copy {
+                    info: self.game_info(c),
+                    on: self.game_when(c) != crate::saves::rules::When::ByHand,
+                };
+                g.copies = copies.map(copy).collect();
                 g.others = Some(others.clone());
             }
         }

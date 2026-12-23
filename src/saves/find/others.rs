@@ -63,6 +63,13 @@ impl Others {
         };
         Others(games.into_iter().map(other).collect())
     }
+
+    /// The other games of the library with a title of the game `id`.
+    pub fn copies(&self, id: GameId) -> Vec<GameId> {
+        let Some(me) = self.0.iter().find(|o| o.id == id && o.listed) else { return vec![] };
+        let same = |o: &&Other| o.id != id && o.listed && o.titles.iter().any(|t| me.titles.contains(t));
+        self.0.iter().filter(same).map(|o| o.id).collect()
+    }
 }
 
 /// What in a prefix may be another game's than the one looked at.

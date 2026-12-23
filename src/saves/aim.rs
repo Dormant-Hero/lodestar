@@ -50,6 +50,8 @@ pub struct Left {
 pub enum Why {
     /// The player left it out: nothing is written there until they include it again.
     LeftOut,
+    /// It is another copy's of the game now, which looks after it.
+    Copy(find::copies::Whose),
 }
 
 impl Why {
@@ -57,6 +59,9 @@ impl Why {
     pub fn before(self, at: &str) -> String {
         match self {
             Why::LeftOut => format!("The files from {at} won't be put back: you left that folder out."),
+            Why::Copy(w) => {
+                format!("The saves in {at} won't be put back: they are those of {} of this game.", w.copy())
+            }
         }
     }
 
@@ -64,6 +69,10 @@ impl Why {
     pub fn line(self, at: &str) -> String {
         match self {
             Why::LeftOut => format!("The files from {at} weren't put back: you left that folder out."),
+            Why::Copy(w) => format!(
+                "The saves in {at} weren't put back: they are those of {} of this game. Restore them there.",
+                w.copy()
+            ),
         }
     }
 }
@@ -155,7 +164,13 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         .map(|(i, r)| {
             let files: Vec<PathBuf> =
                 index.files.iter().filter(|f| f.root == i).filter_map(|f| plain_rel(&f.rel)).collect();
+            // Another copy's, where it is: it isn't followed anywhere.
+            let there = PathBuf::from(&r.path);
             let prefix = if let PrefixNow::At(p) = &now.prefix { Some(p.as_path()) } else { None };
+            if let Some(w) = find::copies::whose(g, env, m, prefix, &there) {
+                left.push(Left { root: i, files: None, at: there, why: Why::Copy(w) });
+                return Ok(r.clone());
+            }
             let path = now.place(r, &files, &places).or_else(|why| {
                 // A left-out folder that only Lodestar's own look finds isn't known as the game's any more.
                 let all = all.get_or_insert_with(|| find::places(&GameInfo { off: vec![], ..moved.clone() }, env, m));

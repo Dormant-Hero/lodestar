@@ -8,6 +8,7 @@
 //! names only a placeholder's whole folder (all of Documents) is never taken, nor anything
 //! inside the backup folder or Lodestar's own folders.
 
+pub mod copies;
 pub mod moved;
 pub mod numbered;
 pub mod others;
@@ -58,6 +59,8 @@ pub struct GameInfo {
     /// The library's games ([`others`]). None: not given, and then no folder is taken for its saves by
     /// the game's number.
     pub others: Option<std::sync::Arc<others::Others>>,
+    /// The other copies of it the library has ([`copies`]).
+    pub copies: Vec<copies::Copy>,
     /// Whether what is kept under its Lutris number is its own isn't settled yet.
     pub number: Option<super::number::Unsettled>,
     /// Whether what runs the game keeps its saves in the store's cloud.
@@ -383,6 +386,7 @@ impl GameInfo {
             steam_users: vec![],
             prefix_games: 0,
             others: None,
+            copies: vec![],
             number: c.unsettled(g),
             syncs,
             adopted: vec![],
@@ -417,6 +421,8 @@ pub struct Env {
     /// Steam games' Auto-Cloud rules, by app id ([`Env::read_steam_cloud`]); a game not in it, or
     /// with none: its cloud mark is taken for every file beside it.
     pub steam_cloud: std::collections::HashMap<u64, Vec<CloudRule>>,
+    /// The backup folder, for what is backed up already.
+    pub backups: Option<PathBuf>,
     /// The numbered folders of each prefix looked through so far.
     pub numbered: numbered::Seen,
 }
@@ -544,6 +550,7 @@ impl Env {
             epic: vec![home.join(".local/share").join(crate::scan::epic_launcher::DATA_FOLDER)],
             never,
             steam_cloud: Default::default(),
+            backups: None,
             numbered: Default::default(),
         }
     }
@@ -597,6 +604,8 @@ pub struct Located {
     /// The player's own folders that are in another prefix than the game's, and where the same
     /// ones are in its own.
     pub moved: Vec<moved::Moved>,
+    /// Save folders that are another copy's, which looks after them: not taken.
+    pub theirs: Vec<(PathBuf, copies::Whose)>,
 }
 
 /// How much of a Windows game's progress is in the registry.
@@ -693,6 +702,15 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     for remote in &remotes {
         walk::walk(&Pattern { base: remote.clone(), rest: vec![], ci: false }, &[], &mut out.found);
     }
+    // What is another copy's of the game, and looked after there.
+    let prefix = out.prefix.clone();
+    out.found.roots.retain(|root, _| match copies::whose(g, env, manifest, prefix.as_deref(), root) {
+        Some(w) => {
+            out.theirs.push((root.clone(), w));
+            false
+        }
+        None => true,
+    });
     // 3. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
         && g.own.is_empty()
