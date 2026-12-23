@@ -314,6 +314,10 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         ui.add_space(4.0);
         hint_text(ui, NO_STATES, pal);
     }
+    for note in &v.emulated {
+        ui.add_space(4.0);
+        hint_text(ui, note, pal);
+    }
     let registry = v.registry == Some(InRegistry::All);
     if v.folders.is_empty() && !v.known && !new && !registry && v.prefix_shared && d.own.is_empty() && d.off.is_empty()
     {

@@ -166,6 +166,9 @@ impl ControllerUi {
         if st.library.get(id).is_some_and(|g| g.emu.is_some()) {
             v.push(Item::info("Save states", crate::saves::NO_STATES));
         }
+        if !view.emulated.is_empty() {
+            v.push(Item::info("Its save file", view.emulated.join(" ")));
+        }
         v
     }
 

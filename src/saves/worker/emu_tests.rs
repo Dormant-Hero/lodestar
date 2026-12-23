@@ -393,3 +393,38 @@ fn a_restore_says_that_retroarch_loads_a_save_state() {
     write(&h.ra.join("config/mGBA/Quest.cfg"), b"savestate_auto_load = \"false\"\n");
     assert_eq!(said_before(&h, &b), Vec::<String>::new());
 }
+
+/// RetroArch names a save after the game's file alone: a namesake on another console the same core
+/// plays has the same one.
+#[test]
+fn a_save_file_two_games_share_is_said() {
+    let mut h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    let mut other = h.game.clone();
+    other.id = h.game.id + 1;
+    other.name = "Quest DX".into();
+    let emu = other.emu.as_mut().unwrap();
+    emu.platform = "nintendo_gameboycolor".into();
+    emu.rom = write(&h.home.join("roms/gbc/quest.gbc"), b"rom");
+    // The library knows it by its file's name, whatever its case; not one named otherwise.
+    let mut third = other.clone();
+    third.id += 1;
+    third.emu.as_mut().unwrap().rom = write(&h.home.join("roms/gbc/Quest 2.gbc"), b"rom");
+    let library = [h.game.clone(), other.clone(), third];
+    let found = crate::saves::emu::Alike::of(&library).others(&h.game);
+    assert_eq!(found.iter().map(|g| g.id).collect::<Vec<_>>(), [other.id]);
+
+    // `quest.srm` is another file than `Quest.srm`.
+    h.alike = vec![other.clone()];
+    assert_eq!((view(&h).emulated, said_before(&h, &b)), (vec![], vec![]));
+    other.emu.as_mut().unwrap().rom = write(&h.home.join("roms/gbc/Quest.gbc"), b"rom");
+    h.alike = vec![other.clone()];
+    let said = view(&h).emulated;
+    assert!(said.len() == 1 && said[0].contains("Quest DX (Nintendo Game Boy Color)"), "{said:?}");
+    assert_eq!(said_before(&h, &b), said);
+    // With a folder for each console, each has its own again.
+    write(&h.ra.join("retroarch.cfg"), b"sort_savefiles_by_content_enable = \"true\"\n");
+    write(&h.ra.join("saves/gba/mGBA/Quest.srm"), b"save");
+    assert_eq!((view(&h).folders.len(), view(&h).emulated), (1, vec![]));
+}

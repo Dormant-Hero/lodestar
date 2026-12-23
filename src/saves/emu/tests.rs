@@ -20,6 +20,8 @@ pub(crate) struct Home {
     pub(crate) game: Game,
     pub(crate) own: Vec<PathBuf>,
     pub(crate) off: Vec<PathBuf>,
+    /// The library's other games with its file's name.
+    pub(crate) alike: Vec<Game>,
 }
 
 pub(crate) fn home(platform: &str, rom: &str, cores: &[&str]) -> Home {
@@ -47,7 +49,7 @@ pub(crate) fn home(platform: &str, rom: &str, cores: &[&str]) -> Home {
     let emu =
         EmuRef { platform: platform.into(), rom: write(&home.join("roms").join(rom), b"rom"), ..Default::default() };
     let game = Game { emu: Some(emu), source: crate::model::Source::Emulator, ..Game::blank("Quest") };
-    Home { _t: t, home, ra, reg, game, own: vec![], off: vec![] }
+    Home { _t: t, home, ra, reg, game, own: vec![], off: vec![], alike: vec![] }
 }
 
 impl Home {
@@ -56,6 +58,7 @@ impl Home {
             game: Arc::new(self.game.clone()),
             reg: Some(Arc::new(self.reg.clone())),
             roms: Some(Arc::new(guard::Roms::of([&self.game]))),
+            alike: self.alike.iter().cloned().map(Arc::new).collect(),
         }
     }
     pub(crate) fn info(&self) -> GameInfo {

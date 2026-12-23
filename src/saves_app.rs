@@ -592,7 +592,8 @@ impl AppState {
         let mut emulated = job.games_mut().iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
         if emulated.peek().is_some() {
             let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
-            emulated.for_each(|e| e.roms = Some(roms.clone()));
+            let alike = crate::saves::emu::Alike::of(&self.library.games);
+            emulated.for_each(|e| (e.roms, e.alike) = (Some(roms.clone()), alike.others(&e.game)));
         }
         // The library's games, for which folders may be another's.
         if !job.games_mut().is_empty() {
@@ -1673,7 +1674,7 @@ fn last_all(results: &[(GameId, String, Outcome)]) -> LastAll {
 }
 
 /// "Elden Ring, Hades and 3 more": the first few names.
-fn names(v: &[&str]) -> String {
+pub(crate) fn names(v: &[&str]) -> String {
     const SHOWN: usize = 3;
     match v.len() {
         0 => String::new(),

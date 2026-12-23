@@ -248,6 +248,8 @@ pub struct View {
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
+    /// … and what else to know of its saves.
+    pub emulated: Vec<String>,
 }
 
 /// What a restore of a backup leaves as it is, for the question before it.
@@ -562,10 +564,11 @@ fn do_job(
             let count = newer_beside(&game, &env, m, &backup);
             let mut found = Beside { count, ..Default::default() };
             if let Ok(idx) = archive::read_index(&backup)
-                && let super::aim::Aim { roots: Ok(_), left, places } = super::aim::aim(&game, &env, m, &idx)
+                && let super::aim::Aim { roots: Ok(roots), left, places } = super::aim::aim(&game, &env, m, &idx)
             {
-                found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
                 found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+                found.emulated.extend(shared_note(&game, idx, roots, &left));
+                found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
             }
             send(Done::Newer { id: game.id, backup, found });
         }
@@ -732,6 +735,7 @@ fn do_job(
             let mut result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
             if let Ok(r) = &mut result {
                 r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+                r.emulated.extend(now_at.ok().and_then(|at| shared_note(&game, index.clone(), at, &left)));
             }
             // The limits never take the backup just restored, nor the undo.
             let mut stay: Vec<PathBuf> = result.as_ref().ok().and_then(|r| r.undo.clone()).into_iter().collect();
@@ -887,6 +891,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
             })
     });
     let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
+    let found: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
+    let emulated = g.emu.iter().filter_map(|e| e.shared_note(&found)).collect();
     let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
@@ -913,7 +919,21 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         left_out: files == 0 && left && !gone,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
+        emulated,
     }
+}
+
+/// [`super::emu::EmuGame::shared_note`] of the files a restore of `idx` puts in `roots`, but `left`.
+fn shared_note(
+    g: &GameInfo,
+    idx: archive::Index,
+    roots: Vec<archive::RootRec>,
+    left: &[super::aim::Left],
+) -> Option<String> {
+    let emu = g.emu.as_ref().filter(|e| !e.alike.is_empty())?;
+    let (idx, _) = restore::without_left(archive::Index { roots, ..idx }, left);
+    let to = idx.files.iter().filter_map(|f| Some(Path::new(&idx.roots.get(f.root)?.path).join(&f.rel)));
+    emu.shared_note(&to.collect::<Vec<_>>())
 }
 
 /// The saves here that are newer than every file of `backup`, and not in it.
@@ -1547,13 +1567,16 @@ mod tests {
             v
         };
         let roms = Some(Arc::new(Roms::of([&*game])));
-        assert_eq!(backed_up(&info("emulator", Some(EmuGame { game: game.clone(), reg: None, roms }))), ["Quest.srm"]);
+        assert_eq!(
+            backed_up(&info("emulator", Some(EmuGame { game: game.clone(), reg: None, roms, alike: vec![] }))),
+            ["Quest.srm"]
+        );
         assert_eq!(
             backed_up(&info("manual", None)),
             ["Quest.gba", "Quest.srm", "keys.txt", "prod.keys", "scph5501.bin"]
         );
         // The library's game files not given: nothing is taken for a save.
-        let unknown = info("emulator", Some(EmuGame { game, reg: None, roms: None }));
+        let unknown = info("emulator", Some(EmuGame { game, reg: None, roms: None, alike: vec![] }));
         let before = store::list_all(&folder);
         assert!(matches!(back_up(&unknown, &env, None, &folder, Kind::Manual, 200, true), Outcome::NoSaves { .. }));
         assert_eq!(store::list_all(&folder), before);

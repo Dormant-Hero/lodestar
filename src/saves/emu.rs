@@ -7,7 +7,7 @@ use crate::emulation::detect::{Emulator, InstallKind, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,6 +24,37 @@ pub struct EmuGame {
     pub reg: Option<Arc<Registry>>,
     /// Every game file of the library. None: not given, and then nothing passes the last check.
     pub roms: Option<Arc<guard::Roms>>,
+    /// The library's other games with a game file of the same name ([`Alike`]): they may use the same
+    /// save file.
+    pub alike: Vec<Arc<Game>>,
+}
+
+/// The library's emulated games by the names of their game files, without the endings (lower case).
+pub struct Alike<'a>(HashMap<String, Vec<&'a Game>>);
+
+/// The names a game's files are saved under, as far as its own files tell.
+fn stems(g: &Game) -> HashSet<String> {
+    let stem = |r: roms::Rom| Some(r.path.file_stem()?.to_string_lossy().to_lowercase());
+    roms::list(g).into_iter().filter_map(stem).collect()
+}
+
+impl<'a> Alike<'a> {
+    pub fn of(games: &'a [Game]) -> Alike<'a> {
+        let mut by_name: HashMap<String, Vec<&Game>> = HashMap::new();
+        for g in games.iter().filter(|g| g.emu.is_some()) {
+            for s in stems(g) {
+                by_name.entry(s).or_default().push(g);
+            }
+        }
+        Alike(by_name)
+    }
+
+    /// The others named like `g`, each once.
+    pub fn others(&self, g: &Game) -> Vec<Arc<Game>> {
+        let mut seen = HashSet::from([g.id]);
+        let all = stems(g).into_iter().filter_map(|s| self.0.get(&s)).flatten();
+        all.filter(|o| seen.insert(o.id)).map(|o| Arc::new((*o).clone())).collect()
+    }
 }
 
 /// Why Lodestar can't tell where a game's emulator keeps its saves.
@@ -152,12 +183,40 @@ impl EmuGame {
     /// None: not an emulated game.
     pub fn of(g: &Game) -> Option<EmuGame> {
         g.emu.as_ref()?;
-        Some(EmuGame { game: Arc::new(g.clone()), reg: crate::emulation::registry::current(), roms: None })
+        Some(EmuGame {
+            game: Arc::new(g.clone()),
+            reg: crate::emulation::registry::current(),
+            roms: None,
+            alike: vec![],
+        })
     }
 
     /// The game's console (Playnite's id for it).
     pub fn console(&self) -> &str {
         self.game.emu.as_ref().map_or("", |e| &e.platform)
+    }
+
+    /// What the player should know when one of `files`, where they are or will be put, is another
+    /// game's save file too: RetroArch names them after the game's file alone.
+    pub fn shared_note(&self, files: &[PathBuf]) -> Option<String> {
+        let uses = |g: &&Arc<Game>| {
+            let other = EmuGame { game: (*g).clone(), reg: self.reg.clone(), roms: None, alike: vec![] };
+            other.ways(&[]).files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
+        };
+        let name = |g: &Arc<Game>| {
+            let console = g.emu.as_ref().and_then(|e| platforms::by_id(&e.platform)).map_or("", |p| p.name);
+            if console.is_empty() { g.display_name().into() } else { format!("{} ({console})", g.display_name()) }
+        };
+        let mut others: Vec<String> = self.alike.iter().filter(uses).map(name).collect();
+        others.sort();
+        let others: Vec<&str> = others.iter().map(String::as_str).collect();
+        (!others.is_empty()).then(|| {
+            format!(
+                "This game shares its save file with {}, because their game files have the same name. Saving in one, or \
+                 restoring it, replaces the progress of the other.",
+                crate::saves_app::names(&others)
+            )
+        })
     }
 
     /// Take out of `files` (in the folder `root`) what may not be in a backup: how many.

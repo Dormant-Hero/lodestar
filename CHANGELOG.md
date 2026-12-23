@@ -15,6 +15,7 @@
   game yourself while its emulator is open, Lodestar says that a newer save may still follow.
 - If RetroArch is set to load a save state when a game starts, Lodestar says so before a restore, as the state can bring
   back other progress than the saves you restore.
+- When two games share one RetroArch save file because their game files have the same name, both say so.
 - **Lodestar says when a game keeps its progress in the Windows registry**, not in files, instead of asking for a save
   folder that doesn't exist. That can't be backed up yet. A game that has save files as well is backed up as before,
   with a note that part of its progress isn't in the backups.
