@@ -25,9 +25,11 @@ impl AppState {
         }
         let mut owned = self.library_keys();
         owned.extend(self.undecided());
+        // (Not while it isn't known whose number it is: they may be the game's that had it before.)
         let its = |key: &str| {
             let keys = c.linked(key);
-            self.library.games.iter().find(|g| keys.contains(&c.key(g))).map(|g| g.id)
+            let g = self.library.games.iter().find(|g| keys.contains(&c.key(g)))?;
+            (!self.saves.numbers_open.contains(&g.id)).then_some(g.id)
         };
         let given = c.given.iter().filter(|(k, _)| !owned.contains(*k));
         given.filter_map(|(k, g)| Some((k.clone(), its(&g.to)?))).collect()
@@ -73,8 +75,8 @@ impl AppState {
         if let Some((key, _)) = self.stray(&backup).filter(|(key, _)| !waits && self.give_targets(key).contains(&id))
             && let Some(g) = self.library.get(id)
         {
-            let to = self.config.save_backups.key(g);
-            self.config.save_backups.given.insert(key.clone(), Given { to, ..Default::default() });
+            let (to, name) = (self.config.save_backups.key(g), g.name.clone());
+            self.config.save_backups.given.insert(key.clone(), Given { to, name, ..Default::default() });
             self.save_config();
             self.name_backups();
             self.saves.giving = Some(key);

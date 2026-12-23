@@ -84,7 +84,8 @@ fn an_instances_backup_is_restored_to_one_with_another_name() {
     give(&mut w, id, &backup).unwrap();
     assert_eq!(fs::read(level(dir, "Castle")).unwrap(), b"the castle");
     assert_eq!(fs::read(level(dir, "Here")).unwrap(), b"played here");
-    assert_eq!(w.st.given_to(id), [(key, "Minecraft: Old Pack".to_string())]);
+    assert_eq!(w.st.given_to(id), [(key.clone(), "Minecraft: Old Pack".to_string())]);
+    assert_eq!(w.st.config.save_backups.given[&key].name, "Minecraft: New Pack");
     assert!(w.st.backups_of(id).iter().any(|b| b.path == backup), "listed with its own");
     assert!(stray(&w).is_none(), "one entry for both");
     assert!(w.st.given_note(id, &backup).is_none(), "not asked about again");

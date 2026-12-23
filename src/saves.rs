@@ -260,8 +260,10 @@ pub struct SavesConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Given {
-    /// Its key.
+    /// Its key, and the name its launcher had for it: a Lutris number can be another game's later.
     pub to: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
     /// The save folders it got with them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<PathBuf>,
@@ -514,6 +516,11 @@ impl SavesConfig {
         self.names.insert(to.to_string(), name.to_string());
     }
 
+    /// Backups given to the game under `key`.
+    pub fn given_to(&self, key: &str) -> Option<&Given> {
+        self.given.values().find(|g| g.to == key)
+    }
+
     /// What still has to be settled about it: nothing for a game that is in the list.
     pub fn unsettled(&self, g: &crate::model::Game) -> Option<number::Unsettled> {
         if !number::reuses(g.source) || self.holder(g).is_some() {
@@ -522,6 +529,7 @@ impl SavesConfig {
         let key = self.key(g);
         let folders = self.own.contains_key(&key) || self.off.contains_key(&key);
         let of = self.names.get(&key).filter(|_| folders).or_else(|| self.games.get(&key).map(|r| &r.name));
+        let of = of.or_else(|| self.given_to(&key).map(|g| &g.name));
         let name_key = crate::saves_app::name_key;
         let unnamed = folders && !self.names.contains_key(&key);
         let before = match self.own.is_empty() && self.off.is_empty() {

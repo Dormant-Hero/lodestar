@@ -94,7 +94,7 @@ impl AppState {
         let Some((g, t)) = g.zip(self.saves.totals.as_ref()) else { return vec![] };
         let ask = |a: &Ask| {
             let key = format!("{}-{}", g.source.key(), a.of);
-            let backups = t.per_game.get(&key).is_some_and(|(n, _)| *n > 0);
+            let backups = t.per_game.get(&key).is_some_and(|(n, _)| *n > 0) || c.given_to(&key).is_some();
             let kept = c.own.contains_key(&key) || c.off.contains_key(&key) || c.games.contains_key(&key);
             let (of, was) = (a.of.clone(), a.was.clone());
             // All that a yes gives the game, but for its own.
@@ -187,6 +187,7 @@ impl AppState {
                 if let Some(r) = c.games.get_mut(&key) {
                     r.name = g.name.clone();
                 }
+                c.given.values_mut().filter(|b| b.to == key).for_each(|b| b.name = g.name.clone());
             }
             // (Renamed since it was asked: it is looked into again.)
             Found::Holder(h, _) if name_key(&h.name) != name_key(&g.name) || c.holder(g).is_some() => return,
@@ -577,6 +578,45 @@ mod tests {
         assert_eq!(st.backups_of(quest).len(), 1);
         assert_eq!(st.own_save_folders(quest), [quest_folder]);
         assert_eq!(st.backups_of(other).len(), 1);
+    }
+
+    /// Backups the player gave to a game go with it, not with its number: held back and asked about when
+    /// another game has that, though nothing else was kept under it.
+    #[test]
+    fn given_backups_do_not_follow_a_reused_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        library(&mut st, &[("12", "Made-up Quest")]);
+        let root = saves(&st, "old", b"old");
+        old_backup(&st, "99", "Old Quest", &root, 1_700_000_000);
+        let given = crate::saves::Given { to: "lutris-12".into(), name: "Made-up Quest".into(), ..Default::default() };
+        st.config.save_backups.given.insert("lutris-99".into(), given);
+        st.count_saves();
+        settle(&mut st);
+        assert_eq!(names_in(&st, id(&st, "Made-up Quest")), ["Old Quest"]);
+
+        library(&mut st, &[("12", "Another Quest")]);
+        let other = id(&st, "Another Quest");
+        let held = |st: &AppState| {
+            assert!(names_in(st, other).is_empty() && st.latest_backup(other).is_none());
+            assert!(st.given_to(other).is_empty());
+            assert_eq!(st.backed_up_games().iter().map(|b| b.id).collect::<Vec<_>>(), [None]);
+        };
+        held(&st);
+        let ask = st.number_ask(other).expect("asked");
+        assert_eq!((ask.was.as_str(), ask.backups, ask.answered), ("Made-up Quest", true, false));
+        // The same game after all, and not.
+        st.answer_number(other, "12", true);
+        settle(&mut st);
+        assert_eq!(names_in(&st, other), ["Old Quest"]);
+        st.answer_number(other, "12", false);
+        settle(&mut st);
+        held(&st);
+        // The one they were given to is back.
+        library(&mut st, &[("12", "Made-up Quest")]);
+        assert_eq!(names_in(&st, id(&st, "Made-up Quest")), ["Old Quest"]);
     }
 
     /// A backup as version 0.18.23 made it: under the number, whichever game has it, and with the
