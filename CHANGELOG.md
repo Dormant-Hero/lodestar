@@ -24,6 +24,7 @@
 - **The question before a restore says exactly what happens**: the save files the backup replaces are backed up first,
   and any others stay. When newer saves will stay beside the restored ones, it says how many, as some games carry on
   from the newest.
+- Before a restore, Lodestar says when the backup has the saves of several Steam accounts: all of them are put back.
 - When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
   other files there are that the backup doesn't have.
 - Restoring a backup from version 0.18.19 or 0.18.20 of a Proton game with several save folders could fail with "The

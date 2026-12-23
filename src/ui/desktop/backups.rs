@@ -154,9 +154,13 @@ impl DesktopUi {
             let notes = match &a {
                 Ask::One { id, backup, .. } => {
                     st.count_newer(*id, &backup.path);
-                    [st.newer_note(*id, &backup.path), st.fuller_backup_note(*id, &backup.path)]
+                    [
+                        st.accounts_note(*id, &backup.path),
+                        st.newer_note(*id, &backup.path),
+                        st.fuller_backup_note(*id, &backup.path),
+                    ]
                 }
-                Ask::Many { ids, .. } => [None, st.fuller_backups_note(ids)],
+                Ask::Many { ids, .. } => [None, st.accounts_notes(ids), st.fuller_backups_note(ids)],
             };
             let answer = ask(ui.ctx(), &a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
             if answer.is_some() {

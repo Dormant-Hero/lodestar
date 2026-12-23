@@ -938,3 +938,29 @@ fn a_game_with_only_settings_found_is_not_said_to_be_backed_up() {
     w.back_up(id, Kind::AfterPlay);
     assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
 }
+
+/// Two people's Steam accounts on this computer: one backup has the saves of both, and every
+/// question before a restore says so.
+#[test]
+fn a_backup_of_two_steam_accounts_says_so_before_a_restore() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let steam = w.home.join(".local/share/Steam");
+    fs::create_dir_all(steam.join("steamapps")).unwrap();
+    let mut g = ScannedGame::new(Source::Steam, "4242", "Made-up Valley");
+    g.launch = Some(LaunchSpec::Steam { appid: 4242 });
+    let mut db = crate::db::Db::open(&w.st.paths.db_file()).unwrap();
+    db.merge_scan(&[g], &[Source::Steam]).unwrap();
+    w.st.reload_library();
+    let id = w.st.library.games.iter().find(|g| g.source_id == "4242").unwrap().id;
+    let slot = |user: &str| steam.join("userdata").join(user).join("4242/remote/slot.sav");
+    put(&slot("77"), b"one player's");
+    w.back_up(id, Kind::Manual);
+    let one = w.st.latest_backup(id).unwrap().path;
+    assert_eq!((w.st.accounts_note(id, &one), w.st.accounts_notes(&[id])), (None, None));
+    put(&slot("88"), b"another's");
+    w.back_up(id, Kind::Manual);
+    let both = w.st.latest_backup(id).unwrap().path;
+    assert_ne!(one, both);
+    assert!(w.st.accounts_note(id, &both).unwrap().contains("2 Steam accounts"));
+    assert!(w.st.accounts_notes(&[id]).unwrap().starts_with("Made-up Valley: "));
+}

@@ -164,7 +164,8 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
     });
     if let Some(b) = d.confirm.clone() {
         st.count_newer(d.id, &b.path);
-        let notes = [st.newer_note(d.id, &b.path), st.fuller_backup_note(d.id, &b.path)];
+        let notes =
+            [st.accounts_note(d.id, &b.path), st.newer_note(d.id, &b.path), st.fuller_backup_note(d.id, &b.path)];
         let answer = confirm_restore(ctx, &b, &d.name, (none_here, &notes), blocked, pal, fam);
         if answer.is_some() {
             st.saves.newer = None;

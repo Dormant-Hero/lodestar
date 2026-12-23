@@ -918,14 +918,34 @@ impl AppState {
         latest_of(&self.backups_of(id)).cloned()
     }
 
+    /// The game's backups for a question about one: the open page's before the folder was listed.
+    fn backups_asked(&self, id: GameId) -> Vec<crate::saves::store::Backup> {
+        let list = self.backups_of(id);
+        match self.saves.view.as_ref().filter(|(v, _)| *v == id && list.is_empty()) {
+            Some((_, Some(v))) => v.backups.clone(),
+            _ => list,
+        }
+    }
+
+    /// What to say before restoring `backup` when it holds several Steam accounts' saves.
+    pub fn accounts_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let n = self.backups_asked(id).iter().find(|b| b.path == backup)?.steam_accounts();
+        (n > 1).then(|| format!("This backup has the saves of {n} Steam accounts. All of them are put back."))
+    }
+
+    /// The same for the newest backup of several games.
+    pub fn accounts_notes(&self, ids: &[GameId]) -> Option<String> {
+        let several = |id: &&GameId| latest_of(&self.backups_of(**id)).is_some_and(|b| b.steam_accounts() > 1);
+        let of: Vec<&str> =
+            ids.iter().filter(several).filter_map(|id| self.library.get(*id).map(Game::display_name)).collect();
+        (!of.is_empty()).then(|| {
+            format!("{}: the backup has the saves of several Steam accounts. All of them are put back.", names(&of))
+        })
+    }
+
     /// What to say before restoring `backup` when an earlier backup of the game holds more.
     pub fn fuller_backup_note(&self, id: GameId, backup: &Path) -> Option<String> {
-        let mut list = self.backups_of(id);
-        if list.is_empty()
-            && let Some((_, Some(v))) = self.saves.view.as_ref().filter(|(v, _)| *v == id)
-        {
-            list = v.backups.clone();
-        }
+        let list = self.backups_asked(id);
         let b = list.iter().find(|b| b.path == backup)?;
         fuller_note(&list, b)
     }

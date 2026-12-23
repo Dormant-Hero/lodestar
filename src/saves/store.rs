@@ -40,6 +40,19 @@ pub struct Backup {
 }
 
 impl Backup {
+    /// How many Steam accounts it holds saves of (`…/userdata/<account>/…`, one for each).
+    pub fn steam_accounts(&self) -> usize {
+        let account = |p: &PathBuf| {
+            let parts: Vec<_> = p.iter().map(|n| n.to_string_lossy()).collect();
+            // (A folder above Steam's may have that name too.)
+            let of = parts.windows(2).rfind(|w| {
+                w[0].eq_ignore_ascii_case("userdata") && !w[1].is_empty() && w[1].bytes().all(|b| b.is_ascii_digit())
+            })?;
+            Some(of[1].to_string())
+        };
+        self.roots.iter().filter_map(|(r, _)| account(r)).collect::<std::collections::BTreeSet<_>>().len()
+    }
+
     fn of(path: PathBuf, idx: &Index, size: u64) -> Backup {
         // (A folder none of whose files could go in the backup says nothing.)
         let mut roots: Vec<Option<u64>> = vec![None; idx.roots.len()];
@@ -775,6 +788,21 @@ mod tests {
             |path: &str, newer| Backup { path: path.into(), newer, ..Backup::of(PathBuf::new(), &Index::default(), 0) };
         let b = |path: &str, newer| Backup { roots: vec![("/s/a".into(), 9)], ..b(path, newer) };
         assert_eq!(always_kept(&[b("3", true), b("2", false), b("1", false)]), [PathBuf::from("3"), "2".into()]);
+    }
+
+    #[test]
+    fn steam_accounts_are_counted_by_their_folders() {
+        let b = |paths: &[&str]| Backup {
+            roots: paths.iter().map(|p| (PathBuf::from(p), 1)).collect(),
+            ..Backup::of(PathBuf::new(), &Index::default(), 0)
+        };
+        assert_eq!(b(&["/h/.local/share/madeup", "/h/userdata"]).steam_accounts(), 0);
+        assert_eq!(b(&["/h/Steam/userdata/77/4242/remote", "/h/Steam/userdata/77/4242/local"]).steam_accounts(), 1);
+        assert_eq!(b(&["/h/Steam/userdata/77/4242/remote", "/h/Steam/userdata/88/4242/remote"]).steam_accounts(), 2);
+        // The game's own folder of that name.
+        assert_eq!(b(&["/h/madeup/userdata/slots"]).steam_accounts(), 0);
+        let there = ["/mnt/userdata/Steam/userdata/77/4242/remote", "/mnt/userdata/Steam/userdata/88/4242/remote"];
+        assert_eq!(b(&there).steam_accounts(), 2);
     }
 
     /// One place by two spellings (a renamed prefix with a link at its old name) counts once.
