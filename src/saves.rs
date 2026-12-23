@@ -26,6 +26,7 @@ pub mod find;
 pub mod learn;
 pub mod lutris;
 pub mod manifest;
+pub mod names;
 pub mod number;
 pub mod report;
 pub mod restore;
