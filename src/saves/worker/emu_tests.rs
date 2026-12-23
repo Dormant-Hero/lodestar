@@ -428,3 +428,26 @@ fn a_save_file_two_games_share_is_said() {
     write(&h.ra.join("saves/gba/mGBA/Quest.srm"), b"save");
     assert_eq!((view(&h).folders.len(), view(&h).emulated), (1, vec![]));
 }
+
+/// Some cores save the whole disk with the changes in it: its backups hold the game, and the page
+/// says so.
+#[test]
+fn a_save_that_is_the_whole_disk_is_said() {
+    let side = 65_500;
+    for (console, rom, core, folder, bytes, said) in [
+        ("nintendo_famicom_disk", "fds/Quest.fds", "fceumm", "FCEUmm", 2 * side, true),
+        ("nintendo_nes", "nes/Quest.fds", "fceumm", "FCEUmm", side, true),
+        ("nintendo_nes", "nes/Quest.nes", "fceumm", "FCEUmm", side, false),
+        ("nintendo_famicom_disk", "fds/Quest.fds", "nestopia", "Nestopia", 8_192, false),
+        ("nintendo_64", "n64/Quest.z64", "parallel_n64", "ParaLLEl N64", 70_924_480, true),
+        ("nintendo_64", "n64/Quest.z64", "parallel_n64", "ParaLLEl N64", 296_960, false),
+    ] {
+        let mut h = home(console, rom, &[core]);
+        h.game.edits.emulator = Some("retroarch".into());
+        let save = write(&h.ra.join("saves").join(folder).join("Quest.srm"), b"");
+        fs::File::options().write(true).open(save).unwrap().set_len(bytes).unwrap();
+        let v = view(&h);
+        assert_eq!(v.folders.len(), 1, "{rom} {core}");
+        assert_eq!(v.emulated.iter().any(|n| n.contains("copy of the whole game disk")), said, "{rom} {core} {bytes}");
+    }
+}

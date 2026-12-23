@@ -148,6 +148,15 @@ fn moves_saves(word: &str) -> bool {
 
 const FAMICOM_DISK: &str = "nintendo_famicom_disk";
 
+/// One side of a Famicom disk, in bytes.
+const DISK_SIDE: u64 = 65_500;
+
+/// The game started from `file` on `console` is a Famicom disk (NES folders have them too).
+fn is_famicom_disk(console: &str, file: &Path) -> bool {
+    console == FAMICOM_DISK
+        || file.extension().is_some_and(|x| x.eq_ignore_ascii_case("fds") || x.eq_ignore_ascii_case("qd"))
+}
+
 /// Whether people keep games of the consoles `a` and `b` in one folder: a console's disks with its
 /// cartridges, a handheld's colour games with its others.
 fn same_shelf(a: &str, b: &str) -> bool {
@@ -217,6 +226,22 @@ impl EmuGame {
                 crate::saves_app::names(&others)
             )
         })
+    }
+
+    /// One of `files` is a save that holds the whole game: a Famicom disk's `.srm` is every side of it
+    /// ([`DISK_SIDE`] each), and a 64DD disk is far larger than any other Nintendo 64 save.
+    pub fn whole_game_note(&self, files: &[PathBuf]) -> Option<String> {
+        let least = match self.console() {
+            "nintendo_64" => guard::LARGEST + 1,
+            _ if self.game.emu.as_ref().is_some_and(|e| is_famicom_disk(&e.platform, &e.rom)) => DISK_SIDE,
+            _ => return None,
+        };
+        let whole = |f: &PathBuf| {
+            f.extension().is_some_and(|e| e.eq_ignore_ascii_case("srm"))
+                && std::fs::symlink_metadata(f).is_ok_and(|m| m.len() >= least)
+        };
+        let said = "This game's save is a copy of the whole game disk, so its backups hold the game too.";
+        files.iter().any(whole).then(|| said.to_string())
     }
 
     /// Take out of `files` (in the folder `root`) what may not be in a backup: how many.
@@ -340,8 +365,7 @@ impl EmuGame {
             out.loads_state |= filing.loads_state;
             let Some(dir) = filing.dir(core.library, f) else { continue };
             // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
-            let disk = e.platform == FAMICOM_DISK
-                || f.extension().is_some_and(|x| x.eq_ignore_ascii_case("fds") || x.eq_ignore_ascii_case("qd"));
+            let disk = is_famicom_disk(&e.platform, f);
             let patch_place = !disk && f.parent().is_some_and(|d| real(d) == dir);
             for (sub, end) in core.files {
                 if (shared && *end == ".srm") || (patch_place && cores::PATCHES.contains(end)) {

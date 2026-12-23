@@ -892,7 +892,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     });
     let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
     let found: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
-    let emulated = g.emu.iter().filter_map(|e| e.shared_note(&found)).collect();
+    let emulated = g.emu.iter().flat_map(|e| [e.shared_note(&found), e.whole_game_note(&found)]).flatten().collect();
     let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
