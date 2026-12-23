@@ -379,10 +379,6 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, h: f3
     toolbar(ui, st, d, pal);
     let Some(doc) = d.doc.as_ref() else { return };
     let theme = d.pv.ensure_theme(doc);
-    {
-        let (dt, ct) = (st.desktop_theme.clone(), st.controller_theme.clone());
-        st.fonts.ensure(ui.ctx(), &[&dt, &ct, &theme]);
-    }
     if theme.file.view(d.view).is_none() {
         d.view = ViewKind::Games;
     }
@@ -423,10 +419,6 @@ pub fn mini(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
         }
     });
     let theme = d.pv.ensure_theme(doc);
-    {
-        let (dt, ct) = (st.desktop_theme.clone(), st.controller_theme.clone());
-        st.fonts.ensure(ui.ctx(), &[&dt, &ct, &theme]);
-    }
     if theme.file.view(d.view).is_none() {
         d.view = ViewKind::Games;
     }

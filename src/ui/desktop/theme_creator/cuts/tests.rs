@@ -3,7 +3,7 @@ use crate::library::Library;
 use crate::model::Game;
 use crate::ui::desktop::Pal;
 use crate::ui::desktop::theme_creator::preview::Preview;
-use crate::ui::desktop::theme_creator::{CreatorDlg, top_bar};
+use crate::ui::desktop::theme_creator::{CreatorDlg, Page, editor, top_bar};
 
 thread_local! {
     static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -226,6 +226,44 @@ fn pictures_still_loading_are_looked_at_again_until_they_are_there() {
     let looks = LOOKED.get();
     look();
     assert_eq!(LOOKED.get(), looks, "all there");
+}
+
+#[test]
+fn a_themes_font_is_looked_at_once_it_is_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = library(dir.path(), 1, 0);
+    let folder = dir.path().join("t");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("own.ttf"), crate::theme::fonts::font_of_squares(7_900)).unwrap();
+    let text = |size: usize| {
+        format!("{{ type = \"text\", text = \"abc\", style = {{ font = \"own.ttf\", font_size = {size} }} }},")
+    };
+    let texts: String = (20..80).map(text).collect();
+    let stack = format!("{{ type = \"box\", layout = \"stack\", children = [{texts}] }},");
+    let doc = Doc::new("t".into(), folder, &part("page", &stack)).unwrap();
+    let mut d = CreatorDlg::new();
+    (d.doc, d.page) = (Some(doc), Page::Check);
+    let mut look = || {
+        let ctx = st.ctx().clone();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1480.0, 900.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            // The window has the fonts of the themes in use loaded, before anything is drawn.
+            let (desktop, controller) = (st.desktop_theme.clone(), st.controller_theme.clone());
+            st.fonts.ensure(&ctx, &[&desktop, &controller]);
+            editor(ui, &mut st, &mut d, &Pal::default(), &egui::FontFamily::Proportional, 900.0);
+        });
+        out.textures_delta.clear();
+        d.pv.cuts.found.len()
+    };
+    assert_eq!(look(), 0, "drawn in Lodestar's own font");
+    let found = (0..500).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        look() == 1
+    });
+    assert!(found);
 }
 
 #[test]

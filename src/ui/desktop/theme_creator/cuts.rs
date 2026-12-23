@@ -21,9 +21,9 @@ const ROWS: usize = 130;
 /// How often the parts are looked at again at most while pictures of theirs still load.
 const LOOKS: u8 = 60;
 
-/// What the lines were found for: the theme (its changes and colour scheme), the library, and
-/// the collection and game the preview shows.
-type FoundFor = (u64, Option<String>, u64, usize, usize);
+/// What the lines were found for: the theme (its changes and colour scheme), the library, the
+/// fonts loaded, and the collection and game the preview shows.
+type FoundFor = (u64, Option<String>, u64, u64, usize, usize);
 
 /// The lines of the last look, and what they were found for.
 #[derive(Default)]
@@ -39,9 +39,10 @@ pub struct Cuts {
 
 impl Preview {
     /// Where a limit cuts a desktop part off for the preview's game. Looked for again when the
-    /// theme or the game changes, but not during a drag, which changes the theme each frame.
+    /// theme, its fonts or the game change, but not during a drag, which changes the theme each frame.
     pub fn cuts(&mut self, ui: &mut Ui, st: &mut AppState, doc: &Doc) -> &[Finding] {
-        let found_for = (doc.rev, self.scheme.clone(), st.library.generation, self.game_coll, self.game_sel);
+        let generations = (st.library.generation, st.fonts.generation());
+        let found_for = (doc.rev, self.scheme.clone(), generations.0, generations.1, self.game_coll, self.game_sel);
         let known = self.cuts.found_for.as_ref() == Some(&found_for);
         let frame = ui.ctx().cumulative_frame_nr();
         let again = self.cuts.again > 0 && self.cuts.looked_in != frame;
