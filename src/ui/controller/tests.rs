@@ -2545,6 +2545,50 @@ fn restore_latest_for_several_games_asks_once_and_reports_each() {
     );
 }
 
+/// The backup's folders to ask about are found while the question is open: it names them at once, and a
+/// Restore pressed just before that agrees to nothing.
+#[test]
+fn restore_agrees_only_to_what_the_question_said() {
+    use crate::saves::aim::Offer;
+    let at = std::path::PathBuf::from("/made-up/Odd Place");
+    let said = |ui: &ControllerUi| ui.menus.last().unwrap().items[0].value.clone().unwrap().contains("Odd Place");
+    // Several games.
+    for drawn in [true, false] {
+        let (_d, mut st, mut ui) = saves_setup();
+        st.config.save_backups.enabled = true;
+        backups_listed(&mut st);
+        for a in [Act::BackupsPageMenu, Act::RestorePickMenu, Act::RestoreTick(1), Act::AskRestoreLatest] {
+            ui.menu_act(&mut st, a, 0.0);
+        }
+        ui.refresh_saves(&st);
+        assert!(!said(&ui));
+        st.pretend_offers(&at);
+        if drawn {
+            ui.refresh_saves(&st);
+        } else {
+            ui.menu_act(&mut st, Act::RestoreLatest, 0.0);
+            assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::RestoreLatestAsk), "asked again");
+            assert!(st.saves.restoring.is_none());
+        }
+        assert!(said(&ui), "drawn: {drawn}");
+        ui.menu_act(&mut st, Act::RestoreLatest, 0.0);
+        assert_eq!(st.saves.restoring, Some(1));
+    }
+    // One.
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    let b = std::path::PathBuf::from("/b/a-new.zip");
+    ui.menu_act(&mut st, Act::AskRestoreSaves(1, b.clone()), 0.0);
+    ui.refresh_saves(&st);
+    let offers = vec![Offer { at: vec![at], added: true, files: false }];
+    st.saves.newer.as_mut().unwrap().2 = Some(crate::saves::worker::Beside { offers, ..Default::default() });
+    ui.menu_act(&mut st, Act::RestoreSaves(1, b.clone()), 0.0);
+    assert!(st.saves.restoring.is_none() && said(&ui), "asked again");
+    ui.menu_act(&mut st, Act::RestoreSaves(1, b), 0.0);
+    assert_eq!(st.saves.restoring, Some(1));
+}
+
 /// A click on the level chip is the chip's alone (the theme and the top menu don't take it), and
 /// only while nothing is open over the screen.
 #[test]

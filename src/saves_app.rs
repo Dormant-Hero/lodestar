@@ -1559,6 +1559,19 @@ impl AppState {
         }
     }
 
+    /// Whether that is known (it changes what the question says).
+    pub fn offers_found(&self) -> Option<bool> {
+        self.saves.offers.as_ref().map(|o| o.found.is_some())
+    }
+
+    /// As if the answer had come: one folder `at` to ask about for each game.
+    #[cfg(test)]
+    pub(crate) fn pretend_offers(&mut self, at: &Path) {
+        let o = self.saves.offers.as_mut().expect("asked");
+        let offer = Offer { at: vec![at.to_path_buf()], added: true, files: false };
+        o.found = Some(o.asked.iter().map(|(id, b)| (*id, b.clone(), vec![offer.clone()])).collect());
+    }
+
     /// The question about several games was answered with no.
     pub fn forget_offers(&mut self) {
         self.saves.offers = None;
@@ -1566,6 +1579,8 @@ impl AppState {
 
     /// What the question says while that is looked up.
     pub const LOOKING: &str = "Looking at the game's save folders…";
+    /// Restore was pressed just as the question got more to say.
+    pub const SAYS_MORE: &str = "The question says more now: read it, then choose Restore again.";
 
     /// The question before a restore is open and what it has to name isn't known yet: Restore waits.
     pub fn restore_looks(&self) -> bool {

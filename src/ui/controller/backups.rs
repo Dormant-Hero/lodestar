@@ -322,6 +322,9 @@ impl ControllerUi {
             st.notify(AppState::LOOKING);
             return;
         }
+        if !self.asked_as_shown(st, &MenuKind::RestoreLatestAsk) {
+            return;
+        }
         let ids: Vec<GameId> = st
             .backed_up_games()
             .into_iter()

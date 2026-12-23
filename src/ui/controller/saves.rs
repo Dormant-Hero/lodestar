@@ -216,6 +216,9 @@ impl ControllerUi {
             st.notify(AppState::LOOKING);
             return;
         }
+        if !self.asked_as_shown(st, &MenuKind::RestoreSaves(id)) {
+            return;
+        }
         if self.menus.last().is_some_and(|m| m.kind == MenuKind::RestoreSaves(id)) {
             self.menus.pop();
         }
@@ -228,6 +231,22 @@ impl ControllerUi {
         }
         st.restore_to(id, path);
         self.refresh_save_backups(st);
+    }
+
+    /// The question `kind` on screen said all there is to say. Else it does from now on, and Restore has to
+    /// be chosen again: only what it said is agreed to.
+    pub(super) fn asked_as_shown(&mut self, st: &mut AppState, kind: &MenuKind) -> bool {
+        let text = |ui: &Self| {
+            let m = ui.menus.last().filter(|m| m.kind == *kind)?;
+            m.items.first()?.value.clone()
+        };
+        let shown = text(self);
+        self.refresh_save_backups(st);
+        let same = text(self) == shown;
+        if !same {
+            st.notify(AppState::SAYS_MORE);
+        }
+        same
     }
 
     pub(super) fn refresh_save_backups(&mut self, st: &AppState) {
@@ -461,7 +480,7 @@ impl ControllerUi {
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
-            (&s.notice, &s.newer),
+            (&s.notice, &s.newer, st.offers_found()),
             (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),
