@@ -52,6 +52,8 @@ pub struct Request<'a> {
     pub backup: &'a Path,
     /// The game it is restored for: the backup must be this game's, or one of [`also`](Self::also).
     pub game: archive::GameRef,
+    /// Which backups in another game's folder are its own.
+    pub split: super::store::Split,
     /// The launcher's name for it (`archive::Index::store_name`), for the copy a restore keeps.
     pub store_name: String,
     /// Keys (`GameRef::key`) of backups that are this game's too: made while it had another id
@@ -995,7 +997,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if index.format > archive::FORMAT {
         return Err(Error::Newer);
     }
-    if index.game.key() != req.game.key() && !req.also.contains(&index.game.key()) {
+    let of = req.split.game(&index.game, &index.store_name).key();
+    if of != req.game.key() && !req.also.contains(&of) {
         return Err(Error::OtherGame(index.game.name.clone()));
     }
     let mut index = index;
@@ -1121,7 +1124,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         // The same saves as an earlier "Before a restore" backup: that one is the undo.
         // Only one read back whole and checked now replaces the copy just made.
-        let earlier = super::store::list_game(req.folder, &req.game).into_iter().find(|b| {
+        let earlier = super::store::list_game(req.folder, &req.game, &req.split).into_iter().find(|b| {
             b.kind == Kind::BeforeRestore
                 && b.path != path
                 && archive::read_index(&b.path).is_ok_and(|i| i.same_saves(&made))

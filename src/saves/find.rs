@@ -58,6 +58,8 @@ pub struct GameInfo {
     pub others: Option<std::sync::Arc<others::Others>>,
     /// Whether what is kept under its Lutris number is its own isn't settled yet.
     pub number: Option<super::number::Unsettled>,
+    /// Which backups in another game's folder are whose.
+    pub split: super::store::Split,
     /// Whether what runs the game keeps its saves in the store's cloud.
     pub syncs: Syncs,
     /// Backups made for this game while it had another id (removed from the library and added
@@ -361,6 +363,7 @@ impl GameInfo {
             prefix_games: 0,
             others: None,
             number: c.unsettled(g),
+            split: c.split(),
             syncs,
             adopted: vec![],
             emu: super::emu::EmuGame::of(g),

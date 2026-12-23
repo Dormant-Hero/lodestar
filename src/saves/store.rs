@@ -82,6 +82,11 @@ impl Backup {
         }
     }
 
+    /// The launcher's name for its game ([`launcher_name`]).
+    pub fn launcher_name(&self) -> &str {
+        launcher_name(&self.game, &self.store_name)
+    }
+
     /// It holds saves from a folder `other` does too.
     pub fn shares_a_folder(&self, other: &Backup) -> bool {
         self.roots.iter().any(|(r, _)| other.roots.iter().any(|(o, _)| o == r))
@@ -249,27 +254,82 @@ pub fn safe_name(s: &str) -> String {
     if out.is_empty() { "Game".into() } else { out }
 }
 
-fn dir_suffix(game: &GameRef) -> String {
-    format!(" ({})", safe_name(&game.key()))
+fn dir_suffix(key: &str) -> String {
+    format!(" ({})", safe_name(key))
+}
+
+/// Backups in another game's folder that are a game's own: both had one Lutris number, before
+/// Lodestar told such games apart ([`super::number`]). They stay where they are and count as made
+/// under that game's own id, whatever their index says.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Split(Vec<Theirs>);
+
+/// Of the backups made under `key`, those of the game the launcher calls one of `names`
+/// (`name_key`s) are `id`'s.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Theirs {
+    key: String,
+    names: Vec<String>,
+    id: String,
+}
+
+impl Split {
+    pub fn add<'a>(&mut self, key: &str, names: impl IntoIterator<Item = &'a str>, id: &str) {
+        let names = names.into_iter().map(crate::saves_app::name_key).filter(|n| !n.is_empty()).collect();
+        let new = Theirs { key: key.to_string(), names, id: id.to_string() };
+        if !self.0.contains(&new) {
+            self.0.push(new);
+        }
+    }
+
+    pub fn extend(&mut self, other: Split) {
+        for t in other.0 {
+            if !self.0.contains(&t) {
+                self.0.push(t);
+            }
+        }
+    }
+
+    /// The game a backup is of, by its index: its game and the launcher's name for it.
+    pub fn game(&self, game: &GameRef, store_name: &str) -> GameRef {
+        let mut game = game.clone();
+        if !self.0.is_empty() {
+            let (key, name) = (game.key(), crate::saves_app::name_key(launcher_name(&game, store_name)));
+            if let Some(t) = self.0.iter().find(|t| t.key == key && t.names.contains(&name)) {
+                game.source_id = t.id.clone();
+            }
+        }
+        game
+    }
+
+    fn apply(&self, list: &mut [Backup]) {
+        for b in list.iter_mut().filter(|_| !self.0.is_empty()) {
+            b.game = self.game(&b.game, &b.store_name);
+        }
+    }
+}
+
+/// The name the launcher had for a backup's game (the player's own one in those from before that
+/// was kept).
+fn launcher_name<'a>(game: &'a GameRef, store_name: &'a str) -> &'a str {
+    if store_name.is_empty() { &game.name } else { store_name }
 }
 
 /// The game's folder in `folder`: the one already there for its key (the name may have
 /// changed since), else a new name.
 pub fn game_dir(folder: &Path, game: &GameRef) -> PathBuf {
-    let suffix = dir_suffix(game);
-    if let Ok(rd) = std::fs::read_dir(folder) {
-        let mut found: Vec<PathBuf> = rd
-            .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(&suffix))
-            .map(|e| e.path())
-            .filter(|p| super::walk::kind_of(p) == super::walk::Kind::Dir)
-            .collect();
-        found.sort();
-        if let Some(p) = found.into_iter().next() {
-            return p;
-        }
-    }
-    folder.join(format!("{}{suffix}", safe_name(&game.name)))
+    let suffix = dir_suffix(&game.key());
+    dir_of(folder, &suffix).unwrap_or_else(|| folder.join(format!("{}{suffix}", safe_name(&game.name))))
+}
+
+/// The folder in `folder` whose name ends in `suffix` ([`dir_suffix`]).
+fn dir_of(folder: &Path, suffix: &str) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(folder).ok()?;
+    rd.flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(suffix))
+        .map(|e| e.path())
+        .filter(|p| super::walk::kind_of(p) == super::walk::Kind::Dir)
+        .min()
 }
 
 /// A new backup's path in the game's folder (a second one in the same second gets `-2` …).
@@ -286,12 +346,26 @@ pub fn new_path(dir: &Path, created: i64) -> PathBuf {
 }
 
 /// The game's backups, newest first.
-pub fn list_game(folder: &Path, game: &GameRef) -> Vec<Backup> {
-    let dir = game_dir(folder, game);
+pub fn list_game(folder: &Path, game: &GameRef, split: &Split) -> Vec<Backup> {
     let key = game.key();
-    let mut v = list_dir(&dir);
+    let from = split.0.iter().filter(|t| t.id == game.source_id).map(|t| t.key.clone());
+    let mut keys: Vec<String> = std::iter::once(key.clone()).chain(from).collect();
+    keys.sort();
+    keys.dedup();
+    let mut v = vec![];
+    for k in keys {
+        let mut one = dir_of(folder, &dir_suffix(&k)).map(|d| list_dir(&d)).unwrap_or_default();
+        one.retain(|b| b.game.key() == k);
+        split.apply(&mut one);
+        v.extend(one);
+    }
     v.retain(|b| b.game.key() == key);
+    newest_first(&mut v);
     v
+}
+
+fn newest_first(v: &mut [Backup]) {
+    v.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
 }
 
 /// The readable backups in one game folder, newest first.
@@ -312,12 +386,12 @@ fn list_dir(dir: &Path) -> Vec<Backup> {
             Err(e) => log::info!("not a readable backup, left alone: {}: {e}", p.display()),
         }
     }
-    v.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
+    newest_first(&mut v);
     v
 }
 
 /// Every game's backups (each newest first).
-pub fn list_all(folder: &Path) -> Vec<Vec<Backup>> {
+pub fn list_all(folder: &Path, split: &Split) -> Vec<Vec<Backup>> {
     let Ok(rd) = std::fs::read_dir(folder) else { return vec![] };
     let mut dirs: Vec<PathBuf> = rd
         .flatten()
@@ -326,7 +400,8 @@ pub fn list_all(folder: &Path) -> Vec<Vec<Backup>> {
         .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(')')))
         .collect();
     dirs.sort();
-    dirs.iter()
+    let lists: Vec<Vec<Backup>> = dirs
+        .iter()
         .map(|d| {
             let mut v = list_dir(d);
             // A folder holds one game's backups; anything else in it is left alone.
@@ -341,7 +416,25 @@ pub fn list_all(folder: &Path) -> Vec<Vec<Backup>> {
             v
         })
         .filter(|v| !v.is_empty())
-        .collect()
+        .collect();
+    if split.0.is_empty() {
+        return lists;
+    }
+    // One list for each game, wherever its backups are.
+    let mut at: std::collections::HashMap<String, usize> = Default::default();
+    let mut all: Vec<Vec<Backup>> = vec![];
+    for mut v in lists {
+        split.apply(&mut v);
+        for b in v {
+            let i = *at.entry(b.game.key()).or_insert(all.len());
+            if i == all.len() {
+                all.push(vec![]);
+            }
+            all[i].push(b);
+        }
+    }
+    all.iter_mut().for_each(|v| newest_first(v));
+    all
 }
 
 /// Whether `name` is one [`new_path`] gives, half-written: `2026-12-17_20-15-04[-N].zip.part`.
@@ -402,6 +495,11 @@ pub struct Limits {
     pub named: std::collections::HashMap<String, Vec<Keep>>,
     pub per_game: Option<u64>,
     pub total: Option<u64>,
+    /// Backups in another game's folder.
+    pub split: Split,
+    /// Games (by key) whose number may have been another's, not looked into yet: with backups of
+    /// several launcher names under it, none is removed.
+    pub unsure: std::collections::HashSet<String>,
     /// Kept whatever the limits say: those the player is about to restore, and those last restored.
     pub wanted: std::collections::HashSet<PathBuf>,
 }
@@ -490,8 +588,16 @@ impl Tidy {
 /// that waits to be restored ([`Limits::wanted`]).
 pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
     let mut tidy = Tidy::default();
-    let mut games = list_all(folder);
-    let kept: std::collections::HashSet<PathBuf> = games.iter().flat_map(|list| always_kept(list)).collect();
+    let mut games = list_all(folder, &limits.split);
+    let mut kept: std::collections::HashSet<PathBuf> = games.iter().flat_map(|list| always_kept(list)).collect();
+    for list in games.iter().filter(|l| l.first().is_some_and(|b| limits.unsure.contains(&b.game.key()))) {
+        let mut names: Vec<String> = list.iter().map(|b| crate::saves_app::name_key(b.launcher_name())).collect();
+        names.sort();
+        names.dedup();
+        if names.len() > 1 {
+            kept.extend(list.iter().map(|b| b.path.clone()));
+        }
+    }
     let protected = |b: &Backup| {
         let asked = just_made.contains(&b.path) || limits.wanted.contains(&b.path);
         asked || b.kind == Kind::BeforeRestore || kept.contains(&b.path)
@@ -621,13 +727,13 @@ mod tests {
         make(&f, "2", 1_500, Kind::Manual, 10);
         let g = plan_of(&f.saves, &[]).game;
         let g1 = GameRef { source_id: "1".into(), ..g };
-        let list = list_game(&f.folder, &g1);
+        let list = list_game(&f.folder, &g1, &Split::default());
         assert_eq!(list.iter().map(|b| b.path.clone()).collect::<Vec<_>>(), [b.clone(), a.clone()]);
         assert!(a.parent().unwrap().file_name().unwrap().to_string_lossy().ends_with("(steam-1)"));
         // A renamed game keeps its folder.
         let renamed = GameRef { name: "New Name".into(), ..g1.clone() };
         assert_eq!(game_dir(&f.folder, &renamed), a.parent().unwrap());
-        assert_eq!(list_all(&f.folder).len(), 2);
+        assert_eq!(list_all(&f.folder, &Split::default()).len(), 2);
         // Two in the same second.
         let p = new_path(a.parent().unwrap(), 1_000);
         assert!(p.to_string_lossy().ends_with("-2.zip"));
@@ -896,15 +1002,19 @@ mod tests {
         let f = folder();
         let a: Vec<PathBuf> = (1..4).map(|i| make(&f, "a", i * 1_000, Kind::Manual, 10)).collect();
         let b: Vec<PathBuf> = (1..4).map(|i| make(&f, "b", i * 1_000, Kind::Manual, 10)).collect();
-        let key = list_all(&f.folder).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
+        let key =
+            list_all(&f.folder, &Split::default()).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
         let limits = Limits { keep: Keep::Last(1), games: [(key, Keep::Last(0))].into(), ..Default::default() };
         let t = enforce(&f.folder, &limits, &[], 10_000);
         assert!(a.iter().all(|p| p.exists()), "{t:?}");
         assert_eq!(b.iter().map(|p| p.exists()).collect::<Vec<_>>(), [false, false, true]);
         // By its name, for backups of no game in the library (its id changed).
-        let names: Vec<String> =
-            list_all(&f.folder).iter().map(|l| crate::saves_app::name_key(&l[0].game.name)).collect();
-        let key = list_all(&f.folder).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
+        let names: Vec<String> = list_all(&f.folder, &Split::default())
+            .iter()
+            .map(|l| crate::saves_app::name_key(&l[0].game.name))
+            .collect();
+        let key =
+            list_all(&f.folder, &Split::default()).iter().map(|l| l[0].game.key()).find(|k| k.ends_with("-a")).unwrap();
         let named = Limits {
             keep: Keep::Last(1),
             named: names.into_iter().map(|n| (n, vec![Keep::Last(0)])).collect(),
@@ -923,7 +1033,7 @@ mod tests {
         for i in 1..5 {
             make(&f, "a", i * 1_000, Kind::Manual, 10);
         }
-        let first = list_all(&f.folder)[0][0].clone();
+        let first = list_all(&f.folder, &Split::default())[0][0].clone();
         let (key, name) = (first.game.key(), crate::saves_app::name_key(&first.game.name));
         let removed = |l: &Limits| enforce(&f.folder, l, &[], 10_000).removed.len();
         let every = Limits::default();

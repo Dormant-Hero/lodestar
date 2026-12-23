@@ -42,7 +42,7 @@ fn back_up_now(h: &Home, kind: Kind) -> Outcome {
 }
 
 fn newest(h: &Home) -> store::Backup {
-    store::list_game(&h.home.join("backups"), &h.info().game).remove(0)
+    store::list_game(&h.home.join("backups"), &h.info().game, &Default::default()).remove(0)
 }
 
 fn restore_now(h: &Home, backup: PathBuf) -> Result<restore::Restored, String> {

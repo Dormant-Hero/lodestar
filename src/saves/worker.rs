@@ -317,10 +317,10 @@ pub enum Done {
         backup: PathBuf,
         found: Beside,
     },
-    /// What is kept under a game's number is another's, or its own though it has another name.
+    /// Whose what is kept under a game's number is (None: nothing to note).
     Number {
         id: GameId,
-        found: super::number::Found,
+        found: Option<super::number::Found>,
     },
     ListChecked {
         checked: Checked,
@@ -518,8 +518,14 @@ fn do_job(
     if job.games_mut().iter().any(|g| g.number.is_some()) {
         let m = the_list(ctx, list);
         for g in job.games_mut() {
-            if let Some((id, found)) = super::number::settle(g, &ctx.folder, m) {
-                send(Done::Number { id, found });
+            if g.number.is_some() {
+                let found = super::number::settle(g, &ctx.folder, m);
+                // (The limits after this job go by it already.)
+                ctx.limits.lock().split.extend(g.split.clone());
+                // (A backup folder that isn't there now says nothing.)
+                if found.is_some() || ctx.folder.is_dir() {
+                    send(Done::Number { id: g.id, found });
+                }
             }
         }
     }
@@ -533,7 +539,10 @@ fn do_job(
             }
             send(Done::ListChecked { checked, meta: manifest::read_meta(&ctx.paths.cache_dir) });
         }
-        Job::Totals => send(Done::Totals(totals(&ctx.folder))),
+        Job::Totals => {
+            let split = ctx.limits.lock().split.clone();
+            send(Done::Totals(totals(&ctx.folder, &split)));
+        }
         Job::CloudCounts { games } => {
             let mut env = ctx.env();
             env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
@@ -715,6 +724,7 @@ fn do_job(
             let req = restore::Request {
                 backup: &backup,
                 game: game.game.clone(),
+                split: game.split.clone(),
                 store_name: game.store_name(),
                 also: game.adopted.iter().map(archive::GameRef::key).collect(),
                 place: &place,
@@ -816,8 +826,8 @@ fn left_out(l: &find::Located, g: &GameInfo, backed: &[CloudSource], why: super:
     find::left_out(l, g, backed).zip(find::cloud_source(l, g)).map(|(store, source)| Outcome::Cloud(store, source))
 }
 
-fn totals(folder: &Path) -> Totals {
-    let all = store::list_all(folder);
+fn totals(folder: &Path, split: &store::Split) -> Totals {
+    let all = store::list_all(folder, split);
     let per_game = all
         .iter()
         .filter_map(|v| {
@@ -857,9 +867,9 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         }
     }
     // Its own backups, and those from when it had another id, newest first.
-    let mut backups = store::list_game(folder, &g.game);
+    let mut backups = store::list_game(folder, &g.game, &g.split);
     for other in &g.adopted {
-        backups.extend(store::list_game(folder, other));
+        backups.extend(store::list_game(folder, other, &g.split));
     }
     backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
@@ -1098,7 +1108,7 @@ fn back_up_into(
         ));
     }
     let base = g.install_dir.as_deref();
-    let listed = store::list_game(folder, &g.game);
+    let listed = store::list_game(folder, &g.game, &g.split);
     // Never older than the game's newest backup (a clock set back): the newest stays the one
     // made last, so the backups-kept limit never takes it.
     let created = listed.iter().map(|b| b.created.saturating_add(1)).max().map_or(now, |c| now.max(c));
@@ -1525,7 +1535,7 @@ mod tests {
         assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 260, true), Outcome::Made(_)));
         fs::write(saves.join("a.sav"), b"two").unwrap();
         assert!(matches!(back_up(&g, &env, None, &folder, Kind::AfterPlay, 300, true), Outcome::Made(_)));
-        assert_eq!(store::list_game(&folder, &g.game).len(), 4);
+        assert_eq!(store::list_game(&folder, &g.game, &g.split).len(), 4);
         let nothing = GameInfo { game: g.game.clone(), ..Default::default() };
         assert_eq!(
             back_up(&nothing, &env, None, &folder, Kind::Manual, 400, true),
@@ -1559,7 +1569,7 @@ mod tests {
         let folder = home.join("backups");
         let backed_up = |g: &GameInfo| {
             assert!(matches!(back_up(g, &env, None, &folder, Kind::Manual, 100, true), Outcome::Made(_)));
-            let made = store::list_game(&folder, &g.game).remove(0);
+            let made = store::list_game(&folder, &g.game, &g.split).remove(0);
             let mut v: Vec<String> =
                 archive::read_index(&made.path).unwrap().files.into_iter().map(|f| f.rel).collect();
             v.sort();
@@ -1576,9 +1586,9 @@ mod tests {
         );
         // The library's game files not given: nothing is taken for a save.
         let unknown = info("emulator", Some(EmuGame { game, reg: None, roms: None, alike: vec![] }));
-        let before = store::list_all(&folder);
+        let before = store::list_all(&folder, &Default::default());
         assert!(matches!(back_up(&unknown, &env, None, &folder, Kind::Manual, 200, true), Outcome::NoSaves { .. }));
-        assert_eq!(store::list_all(&folder), before);
+        assert_eq!(store::list_all(&folder, &Default::default()), before);
     }
 
     /// What a game came with isn't a save: Rayman 2 (GOG, through Heroic, never played) ships an
@@ -1632,7 +1642,7 @@ mod tests {
         let shipped = Outcome::NoSaves { known: true, why: super::super::report::Why::Shipped };
         assert_eq!(back_up(&g, &env, Some(&m), &folder, Kind::Manual, 100, true), shipped);
         assert_eq!(back_up(&g, &env, Some(&m), &folder, Kind::AfterPlay, 100, true), shipped);
-        assert!(store::list_game(&folder, &g.game).is_empty(), "no backup kept");
+        assert!(store::list_game(&folder, &g.game, &g.split).is_empty(), "no backup kept");
         assert_eq!(survey(std::slice::from_ref(&g), &env, Some(&m), &[]), [(0, g.game.name.clone(), shipped)]);
         // Only the settings it came with, no placeholder: backed up as before (a game may keep
         // nothing else).
@@ -1685,7 +1695,7 @@ mod tests {
         assert_eq!(after(&[], 100), Outcome::Cloud("origin", CloudSource::Ea));
         // Another source chosen: still left out.
         assert_eq!(after(&[CloudSource::Steam, CloudSource::Heroic], 150), Outcome::Cloud("origin", CloudSource::Ea));
-        assert!(store::list_game(&folder, &g.game).is_empty());
+        assert!(store::list_game(&folder, &g.game, &g.split).is_empty());
         assert!(matches!(back_up(&g, &env, Some(&m), &folder, Kind::Manual, 200, false), Outcome::Made(_)));
         // Its source chosen: backed up with the others.
         fs::write(saves.join("a.sav"), b"two").unwrap();
@@ -1859,7 +1869,7 @@ mod tests {
         assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 5_000, true), Outcome::Made(_)));
         fs::write(saves.join("a.sav"), b"two").unwrap();
         assert!(matches!(back_up(&g, &env, None, &folder, Kind::Manual, 1_000, true), Outcome::Made(_)));
-        let list = store::list_game(&folder, &g.game);
+        let list = store::list_game(&folder, &g.game, &g.split);
         assert_eq!(list.iter().map(|b| b.created).collect::<Vec<_>>(), [5_001, 5_000]);
         store::enforce(
             &folder,
@@ -1867,7 +1877,7 @@ mod tests {
             &[],
             now(),
         );
-        let kept = store::list_game(&folder, &g.game);
+        let kept = store::list_game(&folder, &g.game, &g.split);
         assert_eq!(kept.len(), 1);
         let idx = archive::read_index(&kept[0].path).unwrap();
         assert_eq!(idx.created, 5_001);
@@ -1907,12 +1917,12 @@ mod tests {
         let folder = home.join("backups");
         let r = back_up(&g, &env, Some(&m), &folder, Kind::Manual, 100, false);
         assert!(matches!(&r, Outcome::Failed(why) if why.contains("more than 50,000 files")), "{r:?}");
-        assert!(store::list_game(&folder, &g.game).is_empty());
+        assert!(store::list_game(&folder, &g.game, &g.split).is_empty());
         // Leaving out the big folder: backed up, without it.
         let made = |g: &GameInfo, at: i64| {
             let r = back_up(g, &env, Some(&m), &folder, Kind::Manual, at, false);
             assert!(matches!(r, Outcome::Made(_)), "{r:?}");
-            let b = store::list_game(&folder, &g.game).into_iter().find(|b| b.created == at).unwrap();
+            let b = store::list_game(&folder, &g.game, &g.split).into_iter().find(|b| b.created == at).unwrap();
             archive::read_index(&b.path).unwrap().files.len()
         };
         assert_eq!(made(&GameInfo { off: vec![mods.clone()], ..g.clone() }, 200), 1);

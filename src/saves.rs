@@ -389,6 +389,15 @@ impl SavesConfig {
         [if own { g.display_name() } else { &g.name }, &g.name]
     }
 
+    /// Which backups under a Lutris number are of a game that has an id of its own.
+    pub fn split(&self) -> store::Split {
+        let mut split = store::Split::default();
+        for (key, h) in self.numbers.iter().flat_map(|(k, v)| v.iter().map(move |h| (k, h))) {
+            split.add(key, h.names.iter().chain([&h.name]).map(String::as_str), &h.id);
+        }
+        split
+    }
+
     /// Keep the name the game's added and left-out folders are for ([`names`](Self::names)).
     pub fn name_folders(&mut self, g: &crate::model::Game) {
         let key = self.key(g);
@@ -397,6 +406,20 @@ impl SavesConfig {
         } else {
             self.names.insert(key, g.name.clone());
         }
+    }
+
+    /// The added and left-out folders under `from` are from now on those under `to`, for the game `name`.
+    pub fn move_folders(&mut self, from: &str, to: &str, name: &str) {
+        for all in [&mut self.own, &mut self.off] {
+            for p in all.remove(from).unwrap_or_default() {
+                let its = all.entry(to.to_string()).or_default();
+                if !its.contains(&p) {
+                    its.push(p);
+                }
+            }
+        }
+        self.names.remove(from);
+        self.names.insert(to.to_string(), name.to_string());
     }
 
     /// What still has to be settled about it: nothing for a game that is in the list.
@@ -411,6 +434,7 @@ impl SavesConfig {
         let of = of.filter(|n| !n.is_empty() && name_key(n) != name_key(&g.name)).cloned();
         Some(number::Unsettled {
             name: g.name.clone(),
+            its_folders: folders && of.is_none() && self.names.contains_key(&key),
             folders_of: of,
             others: self.numbers.get(&key).cloned().unwrap_or_default(),
         })

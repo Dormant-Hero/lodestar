@@ -7,12 +7,14 @@
 //!
 //! Only Lutris: other launchers' ids are store ids, names or random, never given out twice.
 
+use super::archive::GameRef;
 use super::find::GameInfo;
 use super::manifest::Manifest;
 use super::store::{self, Backup};
-use crate::model::{GameId, Source};
+use crate::model::Source;
 use crate::saves_app::name_key;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Whose backups and choices a game has, when its Lutris number was another game's (settings).
@@ -21,6 +23,9 @@ use std::path::Path;
 pub struct Holder {
     /// The name Lutris gives the game.
     pub name: String,
+    /// The names under which backups kept under the number are its own (with `name`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
     /// Its own id, for its backups from now on.
     pub id: String,
     /// The other game's name.
@@ -36,6 +41,8 @@ pub struct Holder {
 pub struct Unsettled {
     /// The name Lutris gives it, never the player's own.
     pub name: String,
+    /// Its added and left-out folders were set for a game of this name.
+    pub its_folders: bool,
     /// The name its added and left-out folders were set for, when it is another one.
     pub folders_of: Option<String>,
     /// The games that shared the number before.
@@ -63,67 +70,81 @@ pub fn reuses(source: Source) -> bool {
 }
 
 /// Check that what is kept under the game's number is its own; when it isn't, `g` gets an id of its
-/// own, with none of the other's folders. None: nothing to note.
-pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<(GameId, Found)> {
+/// own, with none of the other's folders. The backups are looked at by the name the launcher had for
+/// their game: with some of its own among them, those are filed under its own id too. None: nothing
+/// to note.
+pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<Found> {
     let n = g.number.take()?;
-    let backups = store::list_game(folder, &g.game);
+    let list = |g: &GameInfo, game: &GameRef| store::list_game(folder, game, &g.split);
+    let backups = list(g, &g.game);
     if backups.is_empty() && n.folders_of.is_none() && n.others.is_empty() {
         return None;
     }
-    let same = n.folders_of.as_ref().map(|_| (g.id, Found::Same));
-    if named(&n.name, &backups) {
+    let same = n.folders_of.as_ref().map(|_| Found::Same);
+    let its = its_names(g, &n.name, &backups, m);
+    let foreign = backups.iter().find(|b| !its.contains(&name_key(b.launcher_name())));
+    if foreign.is_none() && !its.is_empty() {
         return same;
     }
     // One of those that shared the number, renamed since.
-    for h in &n.others {
-        let game = super::archive::GameRef { source_id: h.id.clone(), ..g.game.clone() };
-        let theirs = store::list_game(folder, &game);
-        if !theirs.is_empty() && belongs(g, &n.name, &theirs, None, m) {
+    for h in n.others.iter().filter(|_| its.is_empty()) {
+        let game = GameRef { source_id: h.id.clone(), ..g.game.clone() };
+        if !its_names(g, &n.name, &list(g, &game), m).is_empty() {
             g.game = game;
             g.own.clear();
             g.off.clear();
-            return Some((g.id, Found::Holder(Holder { name: n.name, ..h.clone() })));
+            let names = h.names.iter().chain([&h.name]).cloned().collect();
+            return Some(Found::Holder(Holder { name: n.name, names, ..h.clone() }));
         }
     }
-    if backups.is_empty() && n.folders_of.is_none() || belongs(g, &n.name, &backups, n.folders_of.as_deref(), m) {
+    let folders_its = || n.folders_of.as_deref().is_none_or(|of| listed_as_one(g, &n.name, of, m));
+    if foreign.is_none() && folders_its() {
         return same;
     }
-    let was = backups.first().map(|b| b.game.name.clone()).or(n.folders_of).unwrap_or_default();
-    g.own.clear();
-    g.off.clear();
+    let was = foreign.map(|b| b.launcher_name().to_string()).or(n.folders_of).unwrap_or_default();
+    let mut names: Vec<String> = vec![];
+    for b in &backups {
+        let name = b.launcher_name().to_string();
+        if its.contains(&name_key(&name)) && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    if !n.its_folders {
+        g.own.clear();
+        g.off.clear();
+    }
+    let number = g.game.key();
     g.game.source_id = id_for(&g.game.source_id, &n.name);
     let id = g.game.source_id.clone();
-    Some((g.id, Found::Holder(Holder { name: n.name, id, was, ..Holder::default() })))
+    g.split.add(&number, names.iter().chain([&n.name]).map(String::as_str), &id);
+    Some(Found::Holder(Holder { name: n.name, names, id, was, ..Holder::default() }))
 }
 
-/// Whether a game the launcher calls `name` made some of these backups.
-fn named(name: &str, backups: &[Backup]) -> bool {
-    let name = name_key(name);
-    !name.is_empty() && backups.iter().any(|b| name_key(&b.game.name) == name || name_key(&b.store_name) == name)
-}
-
-/// Whether these backups (or, with none, the folders kept for the game `folders_of`) are of the
-/// game the launcher now calls `name`: made under that name, or both are one game in the
-/// save-location list. The place says nothing: another game may be in the first one's old prefix
-/// or folder. Nor does the name the player gave it: it may have come from the other game.
-fn belongs(g: &GameInfo, name: &str, backups: &[Backup], folders_of: Option<&str>, m: Option<&Manifest>) -> bool {
-    if named(name, backups) {
-        return true;
-    }
-    let listed = |steam, gog, name: &str| {
-        let m = m?;
-        m.find(steam, gog, &[name]).or_else(|| m.find_registry_only(steam, gog, &[name])).map(|e| e.name.clone())
-    };
-    let Some(now) = listed(g.steam_appid, g.gog_id, name) else { return false };
+/// The names (`name_key`s) in these backups that are of the game the launcher now calls `name`: its
+/// own, and those of a game that is the same one in the save-location list. The place says nothing:
+/// another game may be in the first one's old prefix or folder. Nor does the name the player gave
+/// it: it may have come from the other game.
+fn its_names(g: &GameInfo, name: &str, backups: &[Backup], m: Option<&Manifest>) -> HashSet<String> {
+    let (own, now) = (name_key(name), listed(g.steam_appid, g.gog_id, name, m));
     // (Backups from before the list's name was kept in them have only the game's.)
     let then = |b: &Backup| match b.list.is_empty() {
-        true => listed(None, None, if b.store_name.is_empty() { &b.game.name } else { &b.store_name }),
+        true => listed(None, None, b.launcher_name(), m),
         false => Some(b.list.clone()),
     };
-    match backups {
-        [] => folders_of.and_then(|n| listed(None, None, n)).is_some_and(|l| l == now),
-        b => b.iter().filter_map(then).any(|l| l == now),
-    }
+    let its = |b: &&Backup| name_key(b.launcher_name()) == own || now.is_some() && then(b) == now;
+    backups.iter().filter(its).map(|b| name_key(b.launcher_name())).filter(|n| !n.is_empty()).collect()
+}
+
+/// The save-location list's name for a game.
+fn listed(steam: Option<u64>, gog: Option<u64>, name: &str, m: Option<&Manifest>) -> Option<String> {
+    let m = m?;
+    let e = m.find(steam, gog, &[name]).or_else(|| m.find_registry_only(steam, gog, &[name]))?;
+    Some(e.name.clone())
+}
+
+/// Whether the list has the game now called `name` and one called `other` as one game.
+fn listed_as_one(g: &GameInfo, name: &str, other: &str, m: Option<&Manifest>) -> bool {
+    listed(g.steam_appid, g.gog_id, name, m).is_some_and(|l| listed(None, None, other, m) == Some(l))
 }
 
 #[cfg(test)]
@@ -131,7 +152,7 @@ mod tests {
     use super::*;
     use crate::model::Game;
     use crate::saves::SavesConfig;
-    use crate::saves::archive::{self, About, GameRef, Kind, Plan, RootIn};
+    use crate::saves::archive::{self, About, Kind, Plan, RootIn};
     use crate::saves::manifest::{Data, Entry, FileEntry};
 
     /// A backup folder with one backup of "Made-up Quest", number 12, whose saves were in `Quest`.
@@ -164,7 +185,7 @@ mod tests {
             let g = Game { id: 1, source: Source::Lutris, source_id: "12".into(), ..g };
             let mut info = GameInfo::of(&g, c);
             let found = settle(&mut info, &self.t.path().join("backups"), m);
-            (found.map(|f| f.1), info.game.source_id)
+            (found, info.game.source_id)
         }
 
         fn installed(&self, name: &str, dir: &str) -> Game {

@@ -77,6 +77,8 @@ pub struct SavesState {
     pub looks: usize,
     /// The games whose Lutris number was looked into this session, by the name Lutris gives them.
     numbers_checked: std::collections::HashSet<(GameId, String)>,
+    /// … and those it is known of.
+    numbers_known: std::collections::HashSet<(GameId, String)>,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
 }
@@ -532,7 +534,8 @@ impl AppState {
     /// The settings or the library changed: a job under way goes by them too.
     pub(crate) fn saves_limits_changed(&self) {
         if self.saves.busy {
-            *self.saves.limits.lock() = self.saves_limits();
+            let limits = self.saves_limits();
+            *self.saves.limits.lock() = limits;
         }
     }
 
@@ -544,6 +547,11 @@ impl AppState {
         let queued = s.batch.iter().flat_map(|b| b.queue.iter().map(|(_, _, p)| p));
         let asked = s.newer.iter().map(|(_, p, _)| p);
         limits.wanted = s.restoring_from.iter().chain(queued).chain(asked).cloned().collect();
+        // What the backup thread found and isn't in the settings yet stays.
+        limits.split = c.split();
+        limits.split.extend(self.saves.limits.lock().split.clone());
+        let unsure = |g: &&Game| c.unsettled(g).is_some() && !s.numbers_known.contains(&(g.id, g.name.clone()));
+        limits.unsure = self.library.games.iter().filter(unsure).map(|g| c.key(g)).collect();
         // A game's own choice may be for the backups from when it had another id too, and one made
         // then for its backups now (by its names, so it holds before the backup folder was listed
         // here).
@@ -575,7 +583,8 @@ impl AppState {
 
     fn saves_ctx(&self) -> Ctx {
         let c = &self.config.save_backups;
-        *self.saves.limits.lock() = self.saves_limits();
+        let limits = self.saves_limits();
+        *self.saves.limits.lock() = limits;
         Ctx {
             folder: c.folder(&self.paths),
             limits: self.saves.limits.clone(),
