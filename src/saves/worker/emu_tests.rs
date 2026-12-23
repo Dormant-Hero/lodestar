@@ -181,6 +181,43 @@ fn a_save_that_is_the_whole_game_is_backed_up_and_comes_back_whole() {
     }
 }
 
+/// A Game Boy and a NES game of one name, and RetroArch's whole save folder added for one.
+#[test]
+fn a_namesakes_save_isnt_in_the_backup_nor_written_by_a_restore() {
+    let mut h = home("nintendo_gameboy", "gb/Quest.gb", &["gambatte"]);
+    h.game.source_id = "quest".into();
+    h.game.edits.emulator_args = "--appendconfig=/x.cfg".into();
+    h.own = vec![h.ra.join("saves")];
+    h.save("Gambatte/Quest.srm");
+    h.save("FCEUmm/Quest.srm");
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h);
+    assert_eq!(b.files, 1);
+    let (mine, theirs) = (h.own[0].join("Gambatte/Quest.srm"), h.own[0].join("FCEUmm/Quest.srm"));
+    fs::write(&mine, b"worse").unwrap();
+    fs::write(&theirs, b"played on").unwrap();
+    restore_now(&h, b.path).unwrap();
+    assert_eq!((read(&mine), read(&theirs)), ("save".into(), "played on".into()));
+    // Nor by a backup that has it.
+    let info = h.info();
+    let plan = archive::Plan {
+        game: info.game.clone(),
+        kind: Kind::Manual,
+        created: 1_000,
+        roots: vec![archive::RootIn {
+            path: h.own[0].clone(),
+            portable: String::new(),
+            files: vec!["Gambatte/Quest.srm".into(), "FCEUmm/Quest.srm".into()],
+        }],
+        skipped: vec![],
+    };
+    let path = store::new_path(&store::game_dir(&h.home.join("backups"), &info.game), 1_000);
+    archive::write(&path, &plan).unwrap();
+    fs::write(&theirs, b"played further").unwrap();
+    assert!(restore_now(&h, path).is_err());
+    assert_eq!(read(&theirs), "played further");
+}
+
 #[test]
 fn a_game_whose_place_isnt_known_says_why() {
     let h = home("atari_2600", "2600/Quest.a26", &["stella"]);

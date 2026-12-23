@@ -98,6 +98,19 @@ pub fn of(core: &str) -> Option<&'static Core> {
     CORES.iter().find(|c| c.id == id)
 }
 
+/// Whether the core RetroArch names the save folder `folder` after plays `console`'s games. None: it
+/// isn't a core's.
+pub fn plays(folder: &str, console: &str) -> Option<bool> {
+    let known = CORES.iter().find(|c| c.library.eq_ignore_ascii_case(folder));
+    let profiles = crate::emulation::defs::by_id("retroarch")?.profiles.iter();
+    // (A core here that Lodestar doesn't offer is another build of one it does: `desmume2015`.)
+    let of = profiles.filter(|p| match known {
+        Some(c) => p.core.and_then(|n| n.strip_suffix("_libretro")).is_some_and(|n| c.id.starts_with(n)),
+        None => p.name.eq_ignore_ascii_case(folder),
+    });
+    Some(of.max_by_key(|p| p.core.map_or(0, str::len))?.platforms.contains(&console))
+}
+
 /// Endings of save files that emulators and flash cartridges also use, for a folder the player adds.
 const OTHERS: &[&str] = &[
     ".sa1", ".sa2", ".save", ".nv", ".nvram", ".hi", ".eep", ".fla", ".sra", ".mpk", ".mcr", ".mcd", ".mc", "_1.mcd",

@@ -102,6 +102,18 @@ impl Roms {
         out
     }
 
+    /// The names (lower case) of the folders with a file of another game named like one of `names`,
+    /// without its ending. `own`: the game's own files.
+    pub fn namesakes(&self, names: &[String], own: &Roms) -> HashSet<String> {
+        let names: HashSet<String> = names.iter().map(|n| n.to_lowercase()).collect();
+        let alike = |p: &Path| {
+            p.file_stem().is_some_and(|s| names.contains(&s.to_string_lossy().to_lowercase()))
+                || lower_name(p).is_some_and(|n| names.contains(&n))
+        };
+        let files = self.by_name.values().flatten().filter(|p| alike(p) && !own.hold(p));
+        files.filter_map(|p| lower_name(p.parent()?)).collect()
+    }
+
     /// `file` is one of them, or in a game that is a folder. Names compare without case (a
     /// restore finds a file whatever its case) and through links to the folders.
     fn hold(&self, file: &Path) -> bool {

@@ -327,6 +327,50 @@ fn in_a_folder_of_the_players_only_files_named_like_the_game() {
     assert_eq!(h.locate().own_missing, [h.home.join("gone")]);
 }
 
+/// The whole save folder of RetroArch, added because the game's place in it can't be told.
+#[test]
+fn a_namesake_of_another_console_is_left_alone() {
+    let mut h = home("nintendo_gameboy", "handheld/Quest.gb", &["gambatte"]);
+    h.game.edits.emulator_args = "--appendconfig=/x.cfg".into();
+    let mine =
+        ["Gambatte/Quest.srm", "mGBA/Quest.srm", "gb/Quest.srm", "handheld/Quest.srm", "old/Quest.srm", "Quest.srm"];
+    let others = [
+        "FCEUmm/Quest.srm",
+        "Genesis Plus GX Wide/Quest.srm",
+        // A core whose own files Lodestar doesn't know.
+        "QuickNES/Quest.sav",
+        "nes/Quest.srm",
+        "Super Nintendo/deep/Quest.srm",
+        // Another game of the library, in a folder whose name says nothing.
+        "tv games/Quest.srm",
+    ];
+    for f in mine.iter().chain(&others) {
+        h.save(f);
+    }
+    h.own = vec![h.ra.join("saves")];
+    let emu = EmuRef {
+        platform: "nintendo_nes".into(),
+        rom: write(&h.home.join("roms/TV Games/Quest.nes"), b"rom"),
+        ..Default::default()
+    };
+    let mut other = h.game.clone();
+    other.emu = Some(emu);
+    let mut info = h.info();
+    info.emu.as_mut().unwrap().roms = Some(Arc::new(guard::Roms::of([&h.game, &other])));
+    let l = find::locate(&info, &h.env(), None);
+    let (root, files) = l.found.roots.first_key_value().unwrap();
+    let mut want: Vec<PathBuf> = mine.iter().map(PathBuf::from).collect();
+    want.sort();
+    assert_eq!((root, files.iter().cloned().collect::<Vec<_>>()), (&h.own[0], want));
+    // What a restore may write is the same.
+    let saves = l.emu.unwrap();
+    assert!(mine.iter().all(|f| saves.holds(&h.own[0].join(f))));
+    assert!(others.iter().all(|f| !saves.holds(&h.own[0].join(f))));
+    // A folder they chose by itself is theirs to choose.
+    h.own = vec![h.ra.join("saves/FCEUmm")];
+    assert_eq!(h.found(), [".config/retroarch/saves/FCEUmm/Quest.srm"]);
+}
+
 #[test]
 fn what_the_player_left_out_and_the_backup_folder_stay_out() {
     let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
