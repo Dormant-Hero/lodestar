@@ -1142,7 +1142,9 @@ mod tests {
             }
             assert!(paths[0].exists() || l.keep == Keep::Thinned, "{l:?}");
             assert!(paths[1].exists() && paths[5].exists(), "{l:?}");
-            assert!(paths[2..].iter().filter(|p| p.exists()).count() < 4, "they have limits too: {l:?}");
+            // (That one keeps every backup from the last day.)
+            let some_gone = paths[2..].iter().any(|p| !p.exists());
+            assert!(some_gone || l.keep == Keep::Thinned, "they have limits too: {l:?}");
         }
     }
 
