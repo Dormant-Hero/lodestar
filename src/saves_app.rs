@@ -1768,6 +1768,25 @@ impl AppState {
         self.saves.restored = None;
     }
 
+    /// The player chose `dir` for the backups: a folder in it when it is in use ([`store::folder_in`]; in the
+    /// home folder, the usual one). False: refused, and said why.
+    ///
+    /// [`store::folder_in`]: crate::saves::store::folder_in
+    pub fn choose_backup_folder(&mut self, dir: &Path) -> bool {
+        let usual = crate::saves::default_folder(&self.paths);
+        let to = if usual.parent() == Some(dir) { usual.clone() } else { crate::saves::store::folder_in(dir) };
+        if !self.keepable(&to) {
+            return false;
+        }
+        if to != dir {
+            let shown = crate::saves::short_path(&to, &self.paths.home);
+            self.notify_long(format!("That folder has other things in it, so backups go to a folder in it: {shown}"));
+        }
+        self.config.save_backups.folder = (to != usual).then_some(to);
+        self.saves_folder_changed();
+        true
+    }
+
     /// The backup folder was changed (Settings): nothing known of the one before is shown.
     pub fn saves_folder_changed(&mut self) {
         self.saves.page_view = None;
@@ -3149,6 +3168,53 @@ mod tests {
             assert_eq!(note.is_some(), says.is_some(), "{note:?}");
             assert!(says.is_none_or(|s| note.unwrap().starts_with(s)));
         }
+    }
+
+    /// A backup folder chosen earlier that holds the game's saves (a games drive): they are backed up into it
+    /// and restored, never the backups themselves. One chosen now gets a folder of its own in it.
+    #[test]
+    fn a_backup_folder_that_holds_the_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        st.config.save_backups.enabled = true;
+        let drive = dir.path().join("drive");
+        let save = drive.join("Some Game (Europe)/saves/slot.sav");
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"one").unwrap();
+        st.config.save_backups.folder = Some(drive.clone());
+        st.add_own_save_folder(id, drive.clone());
+        for (text, count) in [(b"one", 1), (b"two", 2)] {
+            std::fs::write(&save, text).unwrap();
+            st.back_up_game_saves(id);
+            settle(&mut st);
+            let b = st.backups_of(id);
+            assert_eq!(b.len(), count);
+            assert!(b.iter().all(|b| b.files == 1 && b.path.starts_with(&drive)), "never the backups: {b:?}");
+        }
+        let first = st.backups_of(id).pop().unwrap().path;
+        st.restore_saves(id, first);
+        settle(&mut st);
+        assert_eq!(std::fs::read(&save).unwrap(), b"one", "{:?}", st.saves.restored);
+
+        // It has backups: chosen again, it is the same one.
+        assert!(st.choose_backup_folder(&drive));
+        assert_eq!(st.config.save_backups.folder, Some(drive.clone()));
+        let (used, empty) = (dir.path().join("used"), dir.path().join("empty"));
+        std::fs::create_dir_all(used.join("prefix")).unwrap();
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(st.choose_backup_folder(&empty));
+        assert_eq!(st.config.save_backups.folder, Some(empty));
+        for _ in 0..2 {
+            assert!(st.choose_backup_folder(&used));
+            assert_eq!(st.config.save_backups.folder, Some(used.join("Lodestar save backups")));
+        }
+        assert!(st.toasts.iter().any(|t| t.text.contains("Lodestar save backups")), "it is said");
+        // The home folder: the usual one.
+        let usual = crate::saves::default_folder(&st.paths);
+        assert!(st.choose_backup_folder(usual.parent().unwrap()));
+        assert_eq!(st.config.save_backups.folder, None);
+        settle(&mut st);
     }
 
     /// Another backup folder: the page shows what is in that one.

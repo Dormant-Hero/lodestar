@@ -73,12 +73,10 @@ impl Ctx {
         }
     }
     fn never(&self) -> Vec<PathBuf> {
-        vec![
-            self.folder.clone(),
-            self.paths.data_dir.clone(),
-            self.paths.config_dir.clone(),
-            self.paths.cache_dir.clone(),
-        ]
+        // (Not the whole backup folder: a player may have chosen one with saves in it.)
+        let mut never = store::game_dirs(&self.folder);
+        never.extend([&self.paths.data_dir, &self.paths.config_dir, &self.paths.cache_dir].map(PathBuf::clone));
+        never
     }
     /// This computer's folders, as the backups see them.
     pub fn env(&self) -> Env {
@@ -716,6 +714,12 @@ fn do_job(
             let mut seen = vec![];
             let mut unread = vec![];
             for (i, g) in games.iter().enumerate() {
+                // (A game's folder made just now is Lodestar's too.)
+                for d in made.iter().filter_map(|p: &PathBuf| p.parent()) {
+                    if !env.never.iter().any(|n| d.starts_with(n)) {
+                        env.never.push(d.to_path_buf());
+                    }
+                }
                 // A game started, or the player asked for something: the rest another time.
                 if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
                     break;

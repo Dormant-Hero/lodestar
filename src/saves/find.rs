@@ -1518,7 +1518,7 @@ pub fn shared_folder(env: &Env, d: &Path) -> bool {
         || env.xdg_config.starts_with(d)
         || env.xdg_data.starts_with(d)
         || sandbox::shared(env, d)
-        || env.never.iter().any(|n| n.starts_with(d))
+        || env.never.iter().chain(&env.backups).any(|n| n.starts_with(d))
 }
 
 /// The folders of the player's own files (`own`; not their folders): such a folder may hold

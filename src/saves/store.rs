@@ -611,6 +611,28 @@ fn is_our_part(name: &str) -> bool {
         && (n.is_empty() || n.strip_prefix('-').is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())))
 }
 
+/// The folders of games' backups in `folder`, by their names (`<name> (<source>-<id>)`): all of it that is
+/// Lodestar's. The rest may be anything, games' saves too, when the player chose a folder that was in use.
+pub fn game_dirs(folder: &Path) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(folder) else { return vec![] };
+    let ours = |name: &str| {
+        let source = |key: &str| key.split_once('-').is_some_and(|(s, _)| crate::model::Source::from_key(s).is_some());
+        name.ends_with(')') && name.match_indices(" (").any(|(i, _)| source(&name[i + 2..]))
+    };
+    rd.flatten()
+        .filter(|e| ours(&e.file_name().to_string_lossy()))
+        .map(|e| e.path())
+        .filter(|p| super::walk::kind_of(p) == super::walk::Kind::Dir)
+        .collect()
+}
+
+/// The folder a player's choice of `dir` for the backups means: `dir` itself when it is empty or has backups
+/// already, else one of their own in it, as what else is there may be saves.
+pub fn folder_in(dir: &Path) -> PathBuf {
+    let empty = std::fs::read_dir(dir).is_ok_and(|mut rd| rd.next().is_none());
+    if empty || !game_dirs(dir).is_empty() { dir.to_path_buf() } else { dir.join("Lodestar save backups") }
+}
+
 /// Half-written backups a crash left in the game folders (named as Lodestar names them, in
 /// folders named `<name> (<source>-<id>)`): removed. Only call it while no backup is being
 /// written (the worker holds the save-backups lock).
