@@ -249,6 +249,8 @@ pub enum SaveStatus {
     /// Only settings were found, no saves (they are backed up all the same); `registry`: its
     /// progress is in the Windows registry.
     OnlySettings { registry: bool },
+    /// An online game: not backed up by itself.
+    Online,
     /// The list doesn't know it, and it was never played as far as Lodestar knows.
     NotPlayed,
     /// It keeps its progress in the Windows registry, not in files.
@@ -289,6 +291,7 @@ impl SaveStatus {
                 "No longer backed up: you left out every folder its saves are in. Its backups from before are kept."
                     .into()
             }
+            SaveStatus::Online => crate::saves::online::NOTE.into(),
             SaveStatus::Cloud(c) => format!("Kept in {} (not backed up here)", crate::saves::cloud_name(c)),
             SaveStatus::InBackups { when, settings: true } => format!(
                 "No saves on this computer. Your backup from {} has only this game's settings, not its saves.",
@@ -321,6 +324,7 @@ impl SaveStatus {
             SaveStatus::BackedUp { when, .. } => format!("Backed up {}", ago_label(*when, now)),
             SaveStatus::Last { when, .. } => format!("Last backup {}", ago_label(*when, now)),
             SaveStatus::Changed { .. } => "Changed since the last backup".into(),
+            SaveStatus::Online => "Online game".into(),
             SaveStatus::Cloud(c) => format!("In {}", crate::saves::cloud_name(c)),
             SaveStatus::InBackups { settings: true, .. } => "Only settings in your backups".into(),
             SaveStatus::InBackups { .. } => "In your backups".into(),
@@ -362,7 +366,9 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
     }
     let own = c.linked(&key).iter().filter_map(|k| newest(k)).max();
     // Else its backups from when it had another id (found by its name).
-    own.or_else(|| c.names_of(g).iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied()))
+    let when = own.or_else(|| c.names_of(g).iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied()));
+    // (A backup of an online game isn't its progress.)
+    when.filter(|_| !crate::saves::online::left_out(g, c))
 }
 
 /// A name as backups are matched by once a game's id has changed (it was removed from the
@@ -413,6 +419,8 @@ fn backups_named(bs: &[crate::saves::store::Backup], names: &[String]) -> bool {
 pub enum LeftOut {
     /// Their store keeps their saves in its cloud.
     Cloud(crate::saves::CloudSource),
+    /// Online games: their progress is on their servers.
+    Online,
     /// The save-location list doesn't know them (and no folder was added).
     Unknown,
     /// In a Wine prefix other games may share: nothing is guessed there.
@@ -429,6 +437,7 @@ impl LeftOut {
     pub fn of(o: &Outcome) -> LeftOut {
         match o {
             Outcome::Cloud(_, s) => LeftOut::Cloud(*s),
+            Outcome::Online => LeftOut::Online,
             Outcome::NoSaves { why: crate::saves::report::Why::NoEntry, .. } => LeftOut::Unknown,
             Outcome::NoSaves { why: crate::saves::report::Why::SharedPrefix, .. } => LeftOut::SharedPrefix,
             Outcome::NoSaves { why: crate::saves::report::Why::Registry, .. } => LeftOut::Registry,
@@ -440,6 +449,7 @@ impl LeftOut {
     pub fn heading(self) -> String {
         match self {
             LeftOut::Cloud(s) => format!("{} keeps their saves in its cloud", s.name()),
+            LeftOut::Online => "Online games".into(),
             LeftOut::Unknown => "Lodestar doesn't know where their saves are".into(),
             LeftOut::SharedPrefix => "In a Wine prefix other games may share".into(),
             LeftOut::Registry => "Their progress is in the Windows registry".into(),
@@ -1308,6 +1318,9 @@ impl AppState {
         if !self.config.save_backups.enabled {
             return Some(SaveStatus::Off);
         }
+        if crate::saves::online::left_out(g, &self.config.save_backups) {
+            return Some(SaveStatus::Online);
+        }
         let dialog = self.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(v) = self.page_saves(id).or(dialog) else {
             // While it looks: what the backup folder says.
@@ -1910,7 +1923,7 @@ fn last_all(results: &[(GameId, String, Outcome)], only_settings: impl Fn(GameId
             Outcome::Settings(b) => l.made.push((id, format!("{name} (only its settings)"), *b)),
             Outcome::Same if only_settings(id) => l.same.push((id, format!("{name} (only its settings)"))),
             Outcome::Same => l.same.push((id, name)),
-            Outcome::Cloud(..) | Outcome::NoSaves { .. } => l.left.push((id, name, r.clone())),
+            Outcome::Cloud(..) | Outcome::Online | Outcome::NoSaves { .. } => l.left.push((id, name, r.clone())),
             Outcome::Failed(why) | Outcome::Changing(why) => l.failed.push((id, name, why.clone())),
         }
     }
@@ -1990,6 +2003,7 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
             (n > 0).then(|| format!("{} {n}", s.name()))
         })
         .collect();
+    let online = count(&|r| *r == Outcome::Online);
     let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
     let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
     let registry = count(&|r| matches!(r, Outcome::NoSaves { why: Why::Registry, .. }));
@@ -2019,6 +2033,10 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
             sources.join(", ")
         ));
     }
+    if online > 0 {
+        let they = if online == 1 { "online game, whose progress is" } else { "online games, whose progress is" };
+        out.push(format!("{online} {they} on servers"));
+    }
     if none > 0 {
         out.push(format!("{none} with no saves on this computer"));
     }
@@ -2047,6 +2065,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
 
 #[cfg(test)]
 mod added_tests;
+#[cfg(test)]
+mod online_tests;
 #[cfg(test)]
 mod restore_tests;
 

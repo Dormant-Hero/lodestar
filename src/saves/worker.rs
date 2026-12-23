@@ -177,6 +177,8 @@ pub enum Outcome {
     /// Left out: this store's cloud keeps its saves (the list's name for it), and the source the
     /// player may back up anyway.
     Cloud(&'static str, crate::saves::CloudSource),
+    /// Left out: an online game, its progress is on its servers.
+    Online,
     Failed(String),
     /// A save file changed while it was read (the game still writing): tried once more, then
     /// reported as failed.
@@ -677,6 +679,10 @@ fn do_job(
                 let m = the_list(ctx, list);
                 // By hand: every source's games.
                 let backed: &[CloudSource] = if by_hand { &CloudSource::ALL } else { &ctx.cloud_backed };
+                if g.online && !by_hand {
+                    results.push((g.id, g.game.name.clone(), Outcome::Online));
+                    continue;
+                }
                 let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made);
                 if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
@@ -894,6 +900,9 @@ fn survey(
     games
         .iter()
         .filter_map(|g| {
+            if g.online {
+                return Some((g.id, g.game.name.clone(), Outcome::Online));
+            }
             let l = find::locate(g, env, m);
             let why = super::report::Why::of(&l, g, backed);
             left_out(&l, g, backed, why).map(|o| (g.id, g.game.name.clone(), o))

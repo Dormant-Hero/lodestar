@@ -72,6 +72,10 @@ pub struct GameInfo {
     pub adopted: Vec<super::archive::GameRef>,
     /// An emulated game: its ROM and the emulators, for its emulator's saves.
     pub emu: Option<super::emu::EmuGame>,
+    /// An online game automatic backups leave out ([`super::online::left_out`]).
+    pub online: bool,
+    /// No folder is guessed to be its saves ([`super::online::never_alone`]).
+    pub never_alone: bool,
 }
 
 /// Whether what runs a game keeps its saves in its store's cloud: only then is it left out of
@@ -395,6 +399,8 @@ impl GameInfo {
             syncs,
             adopted: vec![],
             emu: super::emu::EmuGame::of(g),
+            online: super::online::left_out(g, c),
+            never_alone: super::online::never_alone(g),
         }
     }
 }
@@ -719,7 +725,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // 3. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
         && g.own.is_empty()
-        && let Some(p) = out.prefix.clone().filter(|_| out.prefix_own)
+        && let Some(p) = out.prefix.clone().filter(|_| out.prefix_own && !g.never_alone)
     {
         guess(&p, env, &g.names, &mut out.found);
         out.guessed = out.found.file_count() > 0;

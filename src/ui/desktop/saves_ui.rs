@@ -363,6 +363,14 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         );
         hint_text(ui, &text, pal);
     }
+    if st.save_status(d.id) == Some(crate::saves_app::SaveStatus::Online) {
+        ui.add_space(4.0);
+        let text = format!(
+            "{} Back up saves now still does, and so does a schedule of its own or a folder you add.",
+            crate::saves::online::NOTE
+        );
+        hint_text(ui, &text, pal);
+    }
     if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
         ui.add_space(4.0);
         let text = format!(

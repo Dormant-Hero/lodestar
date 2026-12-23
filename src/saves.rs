@@ -28,6 +28,7 @@ pub mod lutris;
 pub mod manifest;
 pub mod names;
 pub mod number;
+pub mod online;
 pub mod report;
 pub mod restore;
 pub mod rules;

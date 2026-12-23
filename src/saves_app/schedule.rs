@@ -85,7 +85,7 @@ impl Schedule {
         let wait = match r {
             Outcome::Failed(_) | Outcome::Changing(_) => Some(FAILED),
             Outcome::NoSaves { .. } => Some(NO_SAVES),
-            Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same | Outcome::Cloud(..) => None,
+            Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same | Outcome::Cloud(..) | Outcome::Online => None,
         };
         match wait {
             Some(s) => self.again.insert(key, now + s),

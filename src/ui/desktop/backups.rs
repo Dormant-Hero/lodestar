@@ -865,6 +865,7 @@ fn note(k: LeftOut) -> String {
         LeftOut::Cloud(s) => {
             format!("Tick {} under Settings → Save backups → Advanced to back them up here too.", s.name())
         }
+        LeftOut::Online => "Their progress is kept on their servers. Click a game to back it up yourself.".into(),
         LeftOut::Unknown => "Click a game to add its save folder.".into(),
         LeftOut::SharedPrefix => "Lodestar doesn't guess there: click a game to add its save folder.".into(),
         LeftOut::Registry => "Lodestar can't back that up yet.".into(),

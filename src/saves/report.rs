@@ -30,6 +30,8 @@ pub enum Why {
     NoPrefix,
     /// The list knows it, and nothing is at any of its save paths here.
     NothingThere,
+    /// An online game: automatic backups leave it out.
+    Online,
     /// Only its settings or logs are at its save paths. They are backed up all the same.
     Settings,
     /// Only files the game came with are at its save paths (empty placeholders, its default
@@ -45,6 +47,9 @@ pub enum Why {
 
 impl Why {
     pub fn of(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Why {
+        if g.online {
+            return Why::Online;
+        }
         let none = l.found.file_count() == 0 || l.shipped;
         if let Some(s) = l.emu.as_ref().filter(|_| l.found.file_count() == 0) {
             s.unplaced.clone().map_or(Why::NotSaved, Why::Unplaced)
@@ -76,6 +81,7 @@ impl Why {
         match self {
             Why::Found => "saves found",
             Why::Cloud => "saves found, left out: its store keeps them in the cloud",
+            Why::Online => "online games, left out: their progress is kept on their servers",
             Why::Settings => "only settings or logs found, not its saves (backed up all the same)",
             Why::NoEntry => "not in the save-location list",
             Why::SharedPrefix => {
@@ -168,6 +174,7 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     let listed = [
         Why::Found,
         Why::Cloud,
+        Why::Online,
         Why::Settings,
         Why::NoEntry,
         Why::SharedPrefix,
@@ -191,6 +198,7 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     let groups = [
         Why::Found,
         Why::Cloud,
+        Why::Online,
         Why::Settings,
         Why::Shipped,
         Why::NothingThere,
