@@ -455,8 +455,9 @@ impl Renderer {
             }
         }
         hits.tally.read += f.read_of(allowance);
-        if let Some(from) = hits.cut_at.and_then(|key| pieces.iter().position(|p| p.key == key)) {
-            let undrawn = pieces[from..].iter().filter(|p| p.takes_pointer()).map(|p| p.key).collect();
+        if let Some((key, drawn)) = hits.cut_at {
+            let undrawn = pieces.iter().skip_while(|p| p.key != key).skip(usize::from(drawn));
+            let undrawn = undrawn.filter(|p| p.takes_pointer()).map(|p| p.key).collect();
             self.undrawn.insert((part, desk.item), (self.frame_nr, undrawn));
         }
         f.painter.set_layer_id(hits.layer(0));

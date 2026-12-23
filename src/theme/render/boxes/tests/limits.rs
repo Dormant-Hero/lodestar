@@ -537,28 +537,33 @@ fn a_part_with_too_many_elements_names_the_first_left_out() {
     assert_eq!(cuts(&h), [], "3,661 elements");
 }
 
-/// A page of 140 boxes to click whose gradients are more than a part may draw.
-fn clickable_gradients() -> String {
+/// A page of 140 boxes to click whose gradients are more than a part may draw, each with the
+/// element `after` behind it.
+fn clickable_gradients(after: &str) -> String {
     let stops = (0..64).map(|i| format!("[\"#0000{i:02x}\", {:.2}]", i as f32 / 63.0)).collect::<Vec<_>>().join(", ");
     let gradient = format!("background = {{ radial = [0.5, 0.5, 0.5, 0.5], stops = [{stops}] }}");
     let boxed = child("g", &format!("height = 2\n{gradient}\naction = \"play\"\n")).replace("rect", "box");
-    format!("{PAGE}type = \"box\"\nlayout = \"stack\"\n{}", boxed.repeat(140))
+    format!("{PAGE}type = \"box\"\nlayout = \"stack\"\n{}", (boxed + after).repeat(140))
 }
 
 #[test]
 fn what_a_part_is_cut_off_before_takes_no_clicks() {
     let slot = format!("{PAGE}type = \"slot\"\nslot = \"play\"\nheight = 20\nvalign = \"bottom\"\n");
-    let mut h = Harness::new(&(clickable_gradients() + &slot));
-    h.settle_fonts();
-    h.draw(SIZE);
-    let out = h.draw(SIZE);
-    let meshes = out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Mesh(_))).count();
-    assert!(meshes > 5 && meshes < 100, "{meshes} drawn");
-    assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "box", "g")]);
-    assert_eq!(h.last_output.action_rects.len(), meshes, "those drawn");
-    assert_eq!(h.last_output.slots.len(), 0);
-    let mut acted = |y: f32| h.click(SIZE, pos2(50.0, y)).acted.len();
-    assert_eq!([acted(1.0), acted(meshes as f32 * 2.0 + 21.0)], [1, 0]);
+    let between = child("s", "slot = \"more\"\nheight = 0").replace("rect", "slot");
+    let hidden = child("h", "height = 0\nopacity = 0");
+    for after in ["", &between, &hidden] {
+        let mut h = Harness::new(&(clickable_gradients(after) + &slot));
+        h.settle_fonts();
+        h.draw(SIZE);
+        let out = h.draw(SIZE);
+        let meshes = out.shapes.iter().filter(|s| matches!(s.shape, egui::Shape::Mesh(_))).count();
+        assert!(meshes > 5 && meshes < 100, "{meshes} drawn");
+        assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Reading, "box", "g")]);
+        assert_eq!(h.last_output.action_rects.len(), meshes, "those drawn, with {after:?} after each");
+        assert_eq!(h.last_output.slots.len(), 0);
+        let mut acted = |y: f32| h.click(SIZE, pos2(50.0, y)).acted.len();
+        assert_eq!([acted(1.0), acted(meshes as f32 * 2.0 + 21.0)], [1, 0]);
+    }
 }
 
 #[test]
@@ -598,7 +603,7 @@ fn a_long_word_counts_for_each_item_it_is_looked_for_in() {
 
 #[test]
 fn what_a_part_left_out_is_forgotten_with_it() {
-    let src = clickable_gradients() + "[[desktop.views.panel.elements]]\ntype = \"rect\"\n";
+    let src = clickable_gradients("") + "[[desktop.views.panel.elements]]\ntype = \"rect\"\n";
     let mut h = Harness::new(&src);
     h.settle_fonts();
     let left_out = |h: &mut Harness, part: DeskPart| {
