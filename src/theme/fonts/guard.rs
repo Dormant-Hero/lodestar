@@ -179,7 +179,7 @@ impl FontRegistry {
     /// left for more in this frame.
     fn spend(&self, ctx: &Context, own: &OwnFont, took: Duration, steady: Duration) -> bool {
         let mut now = self.guard.frame.get();
-        own.spent.set(own.spent.get() + took);
+        own.spent.set(own.spent.get() + steady);
         now.spent += took;
         now.steady += steady;
         now.fill = ctx.fonts(|f| f.font_atlas_fill_ratio());
@@ -215,6 +215,10 @@ impl FontRegistry {
         self.guard.frame.set(now);
         if now.slow == FRAMES {
             self.give_up_dearest(ctx);
+            while self.own.values().filter(|own| !own.slow.get()).map(|own| own.spent.get()).sum::<Duration>() > STEADY
+            {
+                self.give_up_dearest(ctx);
+            }
         }
         for own in self.own.values() {
             own.spent.set(Duration::ZERO);
@@ -231,7 +235,7 @@ impl FontRegistry {
     fn give_up(&self, ctx: &Context, own: &OwnFont) {
         own.slow.set(true);
         let now = self.guard.frame.get();
-        self.guard.frame.set(Use { lost: now.lost + 1, losing: true, ..now });
+        self.guard.frame.set(Use { slow: 0, lost: now.lost + 1, losing: true, ..now });
         log::warn!("font {} is too slow: desktop parts use the built-in font instead", own.file.display());
         // What is laid out in the font is laid out again.
         self.fonts_changed();

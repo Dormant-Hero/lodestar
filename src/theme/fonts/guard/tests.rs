@@ -140,19 +140,8 @@ fn a_font_slow_in_each_of_a_few_frames_isnt_used_any_more() {
     let mut s = Shown::new(&["own.ttf"], 1, 0);
     let mut nr = 0;
     let mut slow = |s: &mut Shown| {
-        let texts: Vec<_> = (0..4)
-            .map(|_| {
-                text(
-                    "own.ttf",
-                    {
-                        nr += 1;
-                        nr
-                    },
-                    32,
-                )
-            })
-            .collect();
-        s.own(&texts)
+        nr += 4;
+        s.own(&[0, 1, 2, 3].map(|i| text("own.ttf", nr + i, 32)))
     };
     for _ in 0..3 {
         for _ in 0..FRAMES - 1 {
@@ -165,6 +154,34 @@ fn a_font_slow_in_each_of_a_few_frames_isnt_used_any_more() {
     }
     assert_eq!(slow(&mut s), [false; 4]);
     assert_eq!(s.slow(), ["own.ttf"]);
+}
+
+#[test]
+fn several_fonts_slow_in_each_of_a_few_frames_go_until_the_rest_is_quick() {
+    let mut s = Shown::new(&["a.ttf", "b.ttf", "c.ttf"], 1, 0);
+    let mut nr = 0;
+    // `a` takes 120 ms in a frame, `b` what is asked for and `c` 20.
+    let mut frame = |s: &mut Shown, b: usize| {
+        nr += 4;
+        let texts = [0, 1, 2, 3].map(|i| [text("a.ttf", nr + i, 30), text("b.ttf", nr + i, b)]);
+        s.frame(&[texts.concat(), vec![text("c.ttf", nr, 20)]].concat());
+        s.slow().join(" ")
+    };
+    for _ in 0..FRAMES {
+        assert_eq!(frame(&mut s, 28), "");
+    }
+    assert_eq!(frame(&mut s, 28), "a.ttf b.ttf", "both at once");
+    for _ in 0..3 * FRAMES {
+        assert_eq!(frame(&mut s, 28), "a.ttf b.ttf");
+    }
+    s.load(&["a.ttf"]);
+    s.load(&["a.ttf", "b.ttf", "c.ttf"]);
+    for _ in 0..FRAMES {
+        assert_eq!(frame(&mut s, 10), "");
+    }
+    for _ in 0..3 * FRAMES {
+        assert_eq!(frame(&mut s, 10), "a.ttf", "the others take 60 ms");
+    }
 }
 
 #[test]

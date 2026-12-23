@@ -15,8 +15,8 @@ pub struct OwnFont {
     /// What the glyphs out of the ordinary take.
     large: HashMap<u32, LetterSize>,
     pub(super) file: PathBuf,
-    /// What its texts in desktop parts took in this frame, and whether they took too long
-    /// (`guard`).
+    /// What its texts in desktop parts took in this frame that counts for every frame, and whether
+    /// they took too long (`guard`).
     pub(super) spent: Cell<Duration>,
     pub(super) slow: Cell<bool>,
 }
