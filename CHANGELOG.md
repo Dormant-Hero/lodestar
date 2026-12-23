@@ -79,9 +79,11 @@
   you need to start once first. The Save backups page lists the games to start in one line, with the folders when you
   point at it, and each restored game in a short line; point at one to see where its saves were and are now. Restore
   latest on a game's row also shows that game, so you can see how it went.
-- **A save folder you added yourself comes back on a new computer too.** Restoring its backup there was refused until you
-  added the same folder again. Now the question before the restore names the folder and where it goes, and Restore puts
-  the saves back and adds the folder to the game's save folders. This also works for backups you already have.
+- **Most save folders you added yourself come back on a new computer too.** Restoring their backup there was refused
+  until you added the same folder again. Now the question before the restore names the folder and where it goes, and
+  Restore puts the saves back and adds the folder to the game's save folders. This works for folders in the game's Wine
+  prefix or install folder, and for ordinary folders in your home folder, also with backups you already have. A folder
+  elsewhere, or in a hidden folder that doesn't have the game's name, you still add yourself first. Restore says so.
 - **A folder you left out is never written to by a restore**, also not from a backup made before you left it out. The
   question before a restore says so. Include the folder again to restore it too.
 - **Lodestar keeps the backups of a removed game apart from those of the game that got its Lutris number**, and asks you
