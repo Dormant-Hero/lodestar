@@ -93,6 +93,29 @@ pub struct RootRec {
     /// `<prefix>/drive_c/…`, `<base>/…`), for restoring on another computer later.
     #[serde(default)]
     pub portable: String,
+    /// The player added it to the game's save folders (not in older backups).
+    #[serde(default, skip_serializing_if = "Added::no")]
+    pub added: Added,
+}
+
+/// Whether a save folder is one the player added.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Added {
+    /// The folder, or one it is in.
+    Folder,
+    /// Its files, one by one.
+    Files,
+    /// (Or what a newer Lodestar says.)
+    #[default]
+    #[serde(other)]
+    No,
+}
+
+impl Added {
+    fn no(&self) -> bool {
+        *self == Added::No
+    }
 }
 
 /// A file in the backup.
@@ -161,6 +184,8 @@ pub struct About {
     pub settings: bool,
     /// [`Index::store_name`].
     pub store_name: String,
+    /// [`RootRec::added`], for the folders that aren't `No`.
+    pub added: Vec<(PathBuf, Added)>,
 }
 
 impl Index {
@@ -358,7 +383,9 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
     zip.start_file(README_NAME, opts).map_err(zerr)?;
     zip.write_all(readme(&plan.game.name).as_bytes()).map_err(Error::Write)?;
     for (ri, root) in plan.roots.iter().enumerate() {
-        index.roots.push(RootRec { path: root.path.to_string_lossy().into_owned(), portable: root.portable.clone() });
+        let added = about.added.iter().find(|(p, _)| *p == root.path).map(|(_, a)| *a).unwrap_or_default();
+        let path = root.path.to_string_lossy().into_owned();
+        index.roots.push(RootRec { path, portable: root.portable.clone(), added });
         if root.path.to_str().is_none() {
             index.skipped.push(format!("{} (a folder name Lodestar can't store)", root.path.display()));
             continue;

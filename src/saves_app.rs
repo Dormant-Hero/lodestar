@@ -4,6 +4,7 @@
 
 use crate::app::AppState;
 use crate::model::{Game, GameId, Source};
+use crate::saves::aim::Offer;
 use crate::saves::archive::Kind;
 use crate::saves::find::GameInfo;
 use crate::saves::manifest::{Checked, Meta};
@@ -76,6 +77,8 @@ pub struct SavesState {
     page_start: Option<PageStart>,
     /// The question before a restore: what it leaves as it is (None while that is looked up).
     pub newer: Option<(GameId, PathBuf, Option<crate::saves::worker::Beside>)>,
+    /// The same for the newest backups of several games: which of them have folders to ask about.
+    offers: Option<Offers>,
     /// Looks asked for and not answered: what is shown may still change.
     pub looks: usize,
     /// The games whose Lutris number was looked into this session, by the name Lutris gives them.
@@ -464,11 +467,46 @@ pub struct LastAll {
     pub failed: Vec<(GameId, String, String)>,
 }
 
+/// What a restore asks about the backup's folders that aren't known as the game's here.
+fn offers_line(offers: &[Offer], home: &Path) -> Option<String> {
+    let line = |o: &Offer| {
+        let at: Vec<String> = o.at.iter().map(|p| crate::saves::short_path(p, home)).collect();
+        let at = at.join(", ");
+        match (o.added, o.files) {
+            (true, false) => format!(
+                "This backup has a save folder you added yourself. It goes to {at} and is added to this game's save folders."
+            ),
+            (true, true) => {
+                format!(
+                    "This backup has save files you added yourself. They go to {at} and are added to this game's saves."
+                )
+            }
+            _ => format!(
+                "Lodestar doesn't know one of this backup's folders as this game's. It goes to {at} and is added to this \
+                 game's save folders. If that isn't where the game saves, cancel."
+            ),
+        }
+    };
+    let lines: Vec<String> = offers.iter().map(line).collect();
+    (!lines.is_empty()).then(|| lines.join("\n\n"))
+}
+
+/// The question before a restore of several games.
+#[derive(Clone, Debug, Default)]
+struct Offers {
+    /// The backups it is about.
+    asked: Vec<(GameId, PathBuf)>,
+    /// Those with folders to ask about (None while they are looked at).
+    found: Option<Vec<(GameId, PathBuf, Vec<Offer>)>>,
+}
+
 /// "Restore latest for these": the games still to do and how each went.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Batch {
     /// Still to restore, in order (the first is running).
     pub queue: Vec<(GameId, String, PathBuf)>,
+    /// The folders the question named (`aim::Offer`), by game.
+    pub agreed: std::collections::BTreeMap<GameId, Vec<PathBuf>>,
     /// How each game went.
     pub done: Vec<(GameId, String, Went)>,
 }
@@ -950,7 +988,12 @@ impl AppState {
     }
 
     /// Restore one of a game's backups (refused while it runs).
+    ///
+    /// The folders its question named ([`offers_note`](Self::offers_note)) are agreed to with it.
     pub fn restore_saves(&mut self, id: GameId, backup: PathBuf) {
+        let question = self.saves.newer.take().filter(|(i, b, _)| (*i, b) == (id, &backup));
+        let offers = question.and_then(|(_, _, found)| found).map(|f| f.offers).unwrap_or_default();
+        let agreed = offers.into_iter().flat_map(|o| o.at).collect();
         let Some(g) = self.library.get(id) else { return };
         if self.saves.restoring.is_some() {
             self.notify("One restore at a time: wait for the one running.");
@@ -967,7 +1010,7 @@ impl AppState {
         self.saves.restoring = Some(id);
         self.saves.restoring_from = Some(backup.clone());
         self.saves.restored = None;
-        self.saves_send(Job::Restore { game, backup });
+        self.saves_send(Job::Restore { game, backup, agreed });
     }
 
     /// The Save backups page opened: its backups are listed again, what a backup holds is read
@@ -1153,6 +1196,7 @@ impl AppState {
             return;
         }
         let mut batch = Batch::default();
+        let offers = self.saves.offers.take().and_then(|o| o.found).unwrap_or_default();
         for &id in ids {
             let Some(g) = self.library.get(id) else { continue };
             let name = g.display_name().to_string();
@@ -1165,7 +1209,14 @@ impl AppState {
                     };
                     batch.done.push((id, name, Went::Not(why)));
                 }
-                Some(b) => batch.queue.push((id, name, b.path)),
+                Some(b) => {
+                    let its = offers.iter().filter(|(i, p, _)| (*i, p) == (id, &b.path));
+                    let agreed: Vec<PathBuf> = its.flat_map(|(_, _, o)| o).flat_map(|o| o.at.clone()).collect();
+                    if !agreed.is_empty() {
+                        batch.agreed.insert(id, agreed);
+                    }
+                    batch.queue.push((id, name, b.path));
+                }
             }
         }
         self.saves.batch = Some(batch);
@@ -1177,12 +1228,13 @@ impl AppState {
         loop {
             let Some(b) = self.saves.batch.as_mut() else { return };
             let Some((id, _, path)) = b.queue.first().cloned() else { break };
+            let agreed = b.agreed.remove(&id).unwrap_or_default();
             match self.library.get(id) {
                 Some(g) => {
                     let game = self.game_info_adopting(g);
                     self.saves.restoring = Some(id);
                     self.saves.restoring_from = Some(path.clone());
-                    self.saves_send(Job::Restore { game, backup: path });
+                    self.saves_send(Job::Restore { game, backup: path, agreed });
                     return;
                 }
                 // Gone from the library meanwhile.
@@ -1364,6 +1416,63 @@ impl AppState {
         (!lines.is_empty()).then(|| lines.join(" "))
     }
 
+    /// The question before a restore of the newest backups of several games is open: look which of
+    /// them have folders to ask about (once for each question).
+    pub fn look_for_offers(&mut self, ids: &[GameId]) {
+        let of = |id: &GameId| self.latest_backup(*id).map(|b| (*id, b.path));
+        let asked: Vec<(GameId, PathBuf)> = ids.iter().filter_map(of).collect();
+        if self.saves.offers.as_ref().is_some_and(|o| o.asked == asked) {
+            return;
+        }
+        let games = asked.iter().filter_map(|(id, _)| self.library.get(*id));
+        let games: Vec<GameInfo> = games.map(|g| self.game_info_adopting(g)).collect();
+        let backups = asked.iter().map(|(_, b)| b.clone()).collect();
+        let found = asked.is_empty().then(Vec::new);
+        let look = found.is_none();
+        self.saves.offers = Some(Offers { asked, found });
+        if look {
+            self.saves_send(Job::Offers { games, backups });
+        }
+    }
+
+    /// The question about several games was answered with no.
+    pub fn forget_offers(&mut self) {
+        self.saves.offers = None;
+    }
+
+    /// What the question says while that is looked up.
+    pub const LOOKING: &str = "Looking at the game's save folders…";
+
+    /// The question before a restore is open and what it has to name isn't known yet: Restore waits.
+    pub fn restore_looks(&self) -> bool {
+        self.saves.newer.as_ref().is_some_and(|(_, _, found)| found.is_none())
+            || self.saves.offers.as_ref().is_some_and(|o| o.found.is_none())
+    }
+
+    /// What the question says of the backup's folders Lodestar doesn't know as the game's here.
+    pub fn offers_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        offers_line(&found.as_ref()?.offers, &self.paths.home)
+    }
+
+    /// The same for several games.
+    pub fn offers_notes(&self) -> Option<String> {
+        let found = self.saves.offers.as_ref()?.found.as_ref()?;
+        let line = |(id, _, o): &(GameId, PathBuf, Vec<Offer>)| {
+            let name = self.library.get(*id)?.display_name();
+            Some(format!("{name}: {}", offers_line(o, &self.paths.home)?))
+        };
+        let lines: Vec<String> = found.iter().filter_map(line).collect();
+        (!lines.is_empty()).then(|| lines.join("\n\n"))
+    }
+
+    /// A restore put saves in folders the player agreed to: they are the game's from now on.
+    fn keep_added(&mut self, id: GameId, added: Vec<PathBuf>) {
+        for p in added {
+            self.add_own_save_folder(id, p);
+        }
+    }
+
     /// What the question says of an emulated game's saves, once looked up.
     pub fn emulated_note(&self, id: GameId, backup: &Path) -> Option<String> {
         let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
@@ -1517,6 +1626,11 @@ impl AppState {
                     *n = Some(found);
                 }
             }
+            Done::Offers { asked, found } => {
+                if let Some(o) = self.saves.offers.as_mut().filter(|o| o.asked == asked) {
+                    o.found = Some(found);
+                }
+            }
             Done::Number { id, found } => self.number_settled(id, found),
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey(v) => self.saves.left_out = Some(v),
@@ -1531,10 +1645,11 @@ impl AppState {
                     self.notify_long(r.message());
                 }
             }
-            Done::Restored { id, name, result, tidy }
+            Done::Restored { id, name, result, added, tidy }
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
                 self.saves.restoring = None;
+                self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
                 let went = match result {
                     Ok(r) if r.same => {
@@ -1566,8 +1681,9 @@ impl AppState {
                 self.count_saves();
                 self.restore_next();
             }
-            Done::Restored { id, name, result, tidy } => {
+            Done::Restored { id, name, result, added, tidy } => {
                 self.saves.restoring = None;
+                self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
                 let line = match &result {
                     Ok(r) if r.same => {
@@ -1930,6 +2046,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
 }
 
 #[cfg(test)]
+mod added_tests;
+#[cfg(test)]
 mod restore_tests;
 
 #[cfg(test)]
@@ -2202,7 +2320,8 @@ mod tests {
         assert_eq!(st.saves.batch, Some(b), "the finished batch stays as it was");
         st.saves.restoring = None;
         // A game gone from the library while it waited is said so.
-        st.saves.batch = Some(Batch { queue: vec![(9_999, "Gone".to_string(), "/b/x.zip".into())], done: vec![] });
+        st.saves.batch =
+            Some(Batch { queue: vec![(9_999, "Gone".to_string(), "/b/x.zip".into())], ..Default::default() });
         st.restore_next();
         let b = st.saves.batch.clone().unwrap();
         assert_eq!(b.done, [(9_999, "Gone".to_string(), Went::Not("no longer in your library".to_string()))]);

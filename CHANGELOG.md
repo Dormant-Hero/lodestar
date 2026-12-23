@@ -53,6 +53,9 @@
   store's cloud. Restoring an earlier backup leaves such a folder as it is and says so.
 - **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
   old prefix was backed up, and the page said "Backed up". Now both are.
+- **A save folder you added yourself comes back on a new computer too.** Restoring its backup there was refused until you
+  added the same folder again. Now the question before the restore names the folder and where it goes, and Restore puts
+  the saves back and adds the folder to the game's save folders. This also works for backups you already have.
 - **A folder you left out is never written to by a restore**, also not from a backup made before you left it out. The
   question before a restore says so. Include the folder again to restore it too.
 - **Lodestar keeps the backups of a removed game apart from those of the game that got its Lutris number**, and asks you

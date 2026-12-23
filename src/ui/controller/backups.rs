@@ -259,15 +259,9 @@ impl ControllerUi {
             return;
         }
         let ids: Vec<GameId> = self.restore_ticked.iter().copied().collect();
-        let cloud = st.restore_cloud_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
-        let fuller = st.fuller_backups_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
-        let settings = st.settings_backups_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
-        let accounts = st.accounts_notes(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
-        let text = format!(
-            "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
-             running, nothing is restored.{settings}{accounts}{fuller}{cloud}",
-            names.join(", ")
-        );
+        st.forget_offers();
+        st.look_for_offers(&ids);
+        let text = restore_latest_text(st, &names, &ids);
         let mut m = Menu::new(
             MenuKind::RestoreLatestAsk,
             format!("Restore the latest saves of {}?", games_word(names.len())),
@@ -285,6 +279,11 @@ impl ControllerUi {
 
     /// The question's Restore: back to the page, which shows how each game goes.
     pub(super) fn restore_latest(&mut self, st: &mut AppState) {
+        // (What it asks about isn't on screen yet.)
+        if st.restore_looks() {
+            st.notify(AppState::LOOKING);
+            return;
+        }
         let ids: Vec<GameId> = st
             .backed_up_games()
             .into_iter()
@@ -304,10 +303,21 @@ impl ControllerUi {
         let games = st.backed_up_games();
         let page = self.backups_page_items(st);
         let pick = self.restore_pick_items(st);
+        let ticked: Vec<GameId> = self.restore_ticked.iter().copied().collect();
+        let names = games.iter().filter(|g| g.id.is_some_and(|id| ticked.contains(&id))).map(|g| g.name.clone());
+        let names: Vec<String> = names.collect();
         for m in &mut self.menus {
             match &m.kind {
                 MenuKind::BackupsPage => m.replace_items(page.clone()),
                 MenuKind::RestorePick => m.replace_items(pick.clone()),
+                // The folders to ask about are looked up while it asks.
+                MenuKind::RestoreLatestAsk => {
+                    let mut items = m.items.clone();
+                    if let Some(first) = items.first_mut() {
+                        *first = Item::info("Games", restore_latest_text(st, &names, &ticked));
+                        m.replace_items(items);
+                    }
+                }
                 MenuKind::BackupsGame(key) => {
                     if let Some(g) = games.iter().find(|g| &g.key == key) {
                         m.replace_items(Self::backups_game_items(st, g));
@@ -322,6 +332,24 @@ impl ControllerUi {
             }
         }
     }
+}
+
+/// What the question before "Restore latest for these" says.
+fn restore_latest_text(st: &AppState, names: &[String], ids: &[GameId]) -> String {
+    let head = format!(
+        "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
+         running, nothing is restored.",
+        names.join(", ")
+    );
+    let notes = [
+        Some(head),
+        st.offers_notes(),
+        st.settings_backups_note(ids),
+        st.accounts_notes(ids),
+        st.fuller_backups_note(ids),
+        st.restore_cloud_note(ids),
+    ];
+    notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// The game and backup at `path`.

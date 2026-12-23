@@ -1,0 +1,261 @@
+//! A backup's folders that this computer doesn't know as the game's: the question before a restore
+//! names them, and with the player's yes they are the game's here too. Made-up games in a test home.
+
+use super::restore_tests::{World, prefix, put, world};
+use super::tests::settle;
+use super::*;
+use crate::model::{LaunchSpec, ScannedGame};
+use crate::saves::{archive, store};
+use std::fs;
+
+const ODD: &str = "drive_c/users/player/Documents/Odd Place";
+
+/// Two games in one Wine prefix: "Made-up Valley" (in the list) and "Pretend Hills" (not in it).
+fn two_games(w: &mut World, prefix: &Path) -> [GameId; 2] {
+    let of = |id: &str, name: &str| {
+        let mut g = ScannedGame::new(Source::Desktop, id, name);
+        g.launch = Some(LaunchSpec::Command {
+            program: "wine".into(),
+            args: vec!["game.exe".into()],
+            cwd: None,
+            env: vec![("WINEPREFIX".into(), prefix.to_string_lossy().into_owned())],
+        });
+        g
+    };
+    let games = [of("valley.desktop", "Made-up Valley"), of("hills.desktop", "Pretend Hills")];
+    crate::db::Db::open(&w.st.paths.db_file()).unwrap().merge_scan(&games, &[Source::Desktop]).unwrap();
+    w.st.reload_library();
+    ["Made-up Valley", "Pretend Hills"].map(|n| w.st.library.games.iter().find(|g| g.name == n).unwrap().id)
+}
+
+/// The question before a restore of `b` is open: what it says of folders it doesn't know.
+fn asked(w: &mut World, id: GameId, b: &Path) -> Option<String> {
+    w.st.saves.newer = None;
+    w.st.count_newer(id, b);
+    assert!(w.st.restore_looks(), "Restore waits until the question says it all");
+    settle(&mut w.st);
+    assert!(!w.st.restore_looks());
+    w.st.offers_note(id, b)
+}
+
+/// As a backup by a Lodestar that didn't note whose folder it is.
+fn made_before(w: &World, b: &Path, when: i64) -> PathBuf {
+    let idx = archive::read_index(b).unwrap();
+    let roots = idx.roots.iter().enumerate().map(|(n, r)| archive::RootIn {
+        path: r.path.clone().into(),
+        portable: r.portable.clone(),
+        files: idx.files.iter().filter(|f| f.root == n).map(|f| f.rel.clone().into()).collect(),
+    });
+    let roots = roots.collect();
+    let plan = archive::Plan { game: idx.game.clone(), kind: Kind::Manual, created: when, roots, skipped: vec![] };
+    let path = store::new_path(&store::game_dir(w.st.config.save_backups.folder.as_ref().unwrap(), &idx.game), when);
+    archive::write(&path, &plan).unwrap();
+    path
+}
+
+/// "Pretend Hills" with a folder the player added in a shared prefix, backed up on the old computer: with
+/// a note of that, and as an earlier Lodestar did it. Then the new computer: another prefix, no settings.
+fn new_computer() -> (World, [GameId; 2], [PathBuf; 2], PathBuf) {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/new"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let [_, id] = two_games(&mut w, &old);
+    put(&old.join(ODD).join("slot.sav"), b"first");
+    w.st.add_own_save_folder(id, old.join(ODD));
+    settle(&mut w.st);
+    w.back_up(id, Kind::Manual);
+    let noted = w.st.latest_backup(id).unwrap().path;
+    let idx = archive::read_index(&noted).unwrap();
+    assert_eq!(idx.roots.iter().map(|r| r.added).collect::<Vec<_>>(), [archive::Added::Folder]);
+    let before = made_before(&w, &noted, 1_000);
+    assert!(!String::from_utf8_lossy(&fs::read(&before).unwrap()).contains("\"added\""));
+    w.st.config.save_backups.own.clear();
+    fs::remove_dir_all(&old).unwrap();
+    let ids = two_games(&mut w, &new);
+    (w, ids, [noted, before], new.join(ODD))
+}
+
+/// What was reported: on a new computer nothing knows the folder. The question names it and where it
+/// goes; Restore puts the saves there and adds the folder to the game's.
+#[test]
+fn a_folder_the_player_added_goes_back_on_a_new_computer() {
+    for (n, words) in ["a save folder you added yourself", "Lodestar doesn't know"].into_iter().enumerate() {
+        let (mut w, [other, id], backups, to) = new_computer();
+        let b = backups[n].clone();
+        // Without the question: refused, saying what to do.
+        let why = w.restore(id, b.clone()).unwrap_err();
+        assert!(why.contains("isn't one of the game's save folders") && why.contains("Add folder…"), "{why}");
+        assert!(!to.exists());
+        let says = asked(&mut w, id, &b).expect("named in the question");
+        assert!(
+            says.contains(words) && says.contains("~/Games/new/drive_c/users/player/Documents/Odd Place"),
+            "{says}"
+        );
+        w.restore(id, b.clone()).unwrap();
+        settle(&mut w.st);
+        assert_eq!(fs::read(to.join("slot.sav")).unwrap(), b"first");
+        assert_eq!(w.st.own_save_folders(id), std::slice::from_ref(&to));
+        assert!(w.st.own_save_folders(other).is_empty());
+        // Known from now on: nothing to ask.
+        put(&to.join("slot.sav"), b"second");
+        assert_eq!(asked(&mut w, id, &b), None);
+        w.restore(id, b).unwrap();
+        assert_eq!(fs::read(to.join("slot.sav")).unwrap(), b"first");
+        assert_eq!(w.st.own_save_folders(id).len(), 1);
+    }
+}
+
+/// The yes is for the backup the question was about, and gone with a no.
+#[test]
+fn a_yes_is_for_its_own_question() {
+    let (mut w, [_, id], [noted, before], to) = new_computer();
+    assert!(asked(&mut w, id, &noted).is_some());
+    w.restore(id, before).unwrap_err();
+    assert!(asked(&mut w, id, &noted).is_some());
+    w.st.saves.newer = None;
+    w.restore(id, noted).unwrap_err();
+    assert!(!to.exists() && w.st.own_save_folders(id).is_empty());
+}
+
+/// A folder left out stays so, and isn't asked about; one of another game's neither.
+#[test]
+fn a_folder_left_out_or_anothers_is_not_asked_about() {
+    let (mut w, [other, id], [noted, _], to) = new_computer();
+    w.st.leave_out_save_folder(id, to.clone());
+    settle(&mut w.st);
+    assert_eq!(asked(&mut w, id, &noted), None);
+    let _ = w.restore(id, noted.clone());
+    assert!(!to.exists());
+    w.st.config.save_backups.off.clear();
+    for p in [to.clone(), to.parent().unwrap().join("Odd Place/inside")] {
+        w.st.config.save_backups.own.clear();
+        w.st.add_own_save_folder(other, p);
+        settle(&mut w.st);
+        assert_eq!(asked(&mut w, id, &noted), None);
+        w.restore(id, noted.clone()).unwrap_err();
+        assert!(!to.exists());
+    }
+}
+
+/// "Restore latest" of several games: the question names each game with such a folder.
+#[test]
+fn restore_latest_names_the_games_with_such_folders() {
+    let (mut w, [other, id], _, to) = new_computer();
+    let slot = w.home.join("Games/new/drive_c/users/player/AppData/Roaming/MadeUpValley/slot.sav");
+    put(&slot, b"valley");
+    w.back_up(other, Kind::Manual);
+    put(&slot, b"later");
+    let ids = [other, id];
+    // Not asked: that game is left as it is, the other goes back.
+    w.st.restore_latest(&ids);
+    settle(&mut w.st);
+    assert!(!to.exists());
+    assert_eq!(fs::read(&slot).unwrap(), b"valley");
+    w.st.look_for_offers(&ids);
+    assert!(w.st.restore_looks());
+    settle(&mut w.st);
+    let says = w.st.offers_notes().unwrap();
+    assert!(says.starts_with("Pretend Hills: This backup has a save folder you added yourself."), "{says}");
+    assert!(!says.contains("Made-up Valley"), "{says}");
+    w.st.restore_latest(&ids);
+    settle(&mut w.st);
+    assert_eq!(fs::read(to.join("slot.sav")).unwrap(), b"first");
+    assert_eq!(w.st.own_save_folders(id), [to]);
+}
+
+/// A save file the player picked by itself goes back the same way, and only that file is added.
+#[test]
+fn a_file_the_player_added_goes_back() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/new"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let [_, id] = two_games(&mut w, &old);
+    let file = "drive_c/users/player/Documents/hills.sav";
+    put(&old.join(file), b"first");
+    w.st.add_own_save_folder(id, old.join(file));
+    settle(&mut w.st);
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    assert_eq!(archive::read_index(&b).unwrap().roots[0].added, archive::Added::Files);
+    w.st.config.save_backups.own.clear();
+    let [_, id] = two_games(&mut w, &new);
+    let says = asked(&mut w, id, &b).unwrap();
+    assert!(says.contains("save files you added yourself") && says.contains("Documents/hills.sav"), "{says}");
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(new.join(file)).unwrap(), b"first");
+    assert_eq!(w.st.own_save_folders(id), [new.join(file)]);
+}
+
+/// A backup from anywhere, naming places no save folder is: never asked about, never written to, also
+/// when the yes is made up.
+#[test]
+fn a_crafted_backup_is_refused() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let p = w.home.join("Games/new");
+    prefix(&p, "player");
+    let [_, id] = two_games(&mut w, &p);
+    let folder = w.st.config.save_backups.folder.clone().unwrap();
+    let game = w.st.game_info(w.st.library.get(id).unwrap()).game;
+    let user = "<prefix>/drive_c/users/player";
+    let bad = [
+        "/etc/made-up".to_string(),
+        "<home>/.config/autostart".into(),
+        "<home>/.config/autostart/deeper".into(),
+        "<home>/.config/systemd/user".into(),
+        "<home>/.config".into(),
+        "<home>/.local/bin".into(),
+        "<home>/.local/share/applications".into(),
+        "<home>/.local/share/lodestar".into(),
+        "<home>/.ssh".into(),
+        "<home>/.bashrc.d".into(),
+        "<home>/bin/tools".into(),
+        "<home>/Desktop/things".into(),
+        "<home>/Documents".into(),
+        "<home>/Games/../.ssh/keys".into(),
+        "<home>/Games/other/drive_c/users/player/Documents/Odd Place".into(),
+        "<prefix>/drive_c/windows/system32".into(),
+        "<prefix>/drive_c/Windows/System32".into(),
+        "<prefix>/drive_c".into(),
+        "<prefix>/dosdevices".into(),
+        "<prefix>/drive_c/users".into(),
+        user.into(),
+        format!("{user}/Documents"),
+        format!("{user}/AppData/Roaming"),
+        format!("{user}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"),
+        format!("{user}/Start Menu/Programs/Startup"),
+        format!("{user}/Desktop/Odd Place"),
+        format!("{user}/AppData/Roaming/MadeUpValley"),
+        format!("{user}/Documents/Made-up Valley"),
+        "<prefix>/drive_c/Program Files/Common Files/Odd".into(),
+        "<prefix>/drive_c/ProgramData".into(),
+    ];
+    for (n, portable) in bad.iter().enumerate() {
+        let source = w.home.join(format!("made/{n}"));
+        put(&source.join("slot.sav"), b"planted");
+        let now = [("<home>", &w.home), ("<prefix>", &p)];
+        let at = now.iter().find_map(|(name, d)| Some(d.join(portable.strip_prefix(*name)?.trim_start_matches('/'))));
+        let at = at.unwrap_or_else(|| portable.into());
+        // The zip names the forbidden place as its folder's; `added` says the player chose it.
+        for added in [archive::Added::No, archive::Added::Folder] {
+            let when = 1_000 + 2 * n as i64 + i64::from(added == archive::Added::Folder);
+            let roots = vec![archive::RootIn {
+                path: source.clone(),
+                portable: portable.clone(),
+                files: vec!["slot.sav".into()],
+            }];
+            let plan = archive::Plan { game: game.clone(), kind: Kind::Manual, created: when, roots, skipped: vec![] };
+            let b = store::new_path(&store::game_dir(&folder, &game), when);
+            let about = archive::About { added: vec![(source.clone(), added)], ..Default::default() };
+            archive::write_about(&b, &plan, &about).unwrap();
+            assert_eq!(asked(&mut w, id, &b), None, "{portable}");
+            let offer = Offer { at: vec![at.clone()], added: true, files: false };
+            w.st.saves.newer.as_mut().unwrap().2.as_mut().unwrap().offers = vec![offer];
+            w.restore(id, b).unwrap_err();
+            settle(&mut w.st);
+            assert!(!at.join("slot.sav").exists(), "{portable}");
+            assert!(w.st.own_save_folders(id).is_empty(), "{portable}");
+        }
+    }
+}

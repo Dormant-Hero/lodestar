@@ -2263,6 +2263,11 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
 
     let shown = click_at(&mut ui, &mut st, restore);
     let yes = drawn_at(&shown, "Restore").expect("the question's Restore");
+    // (Not before Lodestar knows all it has to ask.)
+    click_at(&mut ui, &mut st, yes);
+    assert_eq!(st.saves.restoring, None);
+    saves_settle(&mut st);
+    frame_with(&mut ui, &mut st, vec![]);
     click_at(&mut ui, &mut st, yes);
     saves_settle(&mut st);
     assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"first", "restored once answered");

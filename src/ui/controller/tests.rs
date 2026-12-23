@@ -2445,6 +2445,10 @@ fn restore_latest_for_several_games_asks_once_and_reports_each() {
     assert_eq!(c.title, "Restore the latest saves of 2 games?");
     assert!(c.items[0].value.as_deref().unwrap().starts_with("Bravo, Alpha."), "{:?}", c.items[0].value);
     assert_eq!(c.selected_act(), Some(&Act::CloseMenu));
+    // What it has to ask about is looked up first: Restore waits for it.
+    ui.menu_act(&mut st, Act::RestoreLatest, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::RestoreLatestAsk), "still asking");
+    st.forget_offers();
     // A game started while the question was open: every game is skipped, and said so.
     st.launcher.pretend_running(2);
     ui.menu_act(&mut st, Act::RestoreLatest, 0.0);

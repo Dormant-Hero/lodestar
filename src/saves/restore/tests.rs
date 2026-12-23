@@ -703,7 +703,7 @@ fn a_damaged_or_tampered_backup_is_refused() {
     let idx = Index {
         format: 1,
         game: game(),
-        roots: vec![archive::RootRec { path: g.saves.to_string_lossy().into(), portable: String::new() }],
+        roots: vec![archive::RootRec { path: g.saves.to_string_lossy().into(), ..Default::default() }],
         files: vec![archive::FileRec {
             root: 0,
             rel: "../../.bashrc".into(),

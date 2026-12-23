@@ -209,6 +209,11 @@ impl ControllerUi {
 
     /// The confirm's Restore: back to the Save backups menu, which shows how it goes.
     pub(super) fn restore_saves(&mut self, st: &mut AppState, id: GameId, path: PathBuf) {
+        // (What it asks about isn't on screen yet.)
+        if st.restore_looks() {
+            st.notify(AppState::LOOKING);
+            return;
+        }
         if self.menus.last().is_some_and(|m| m.kind == MenuKind::RestoreSaves(id)) {
             self.menus.pop();
         }
@@ -467,6 +472,7 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
         st.fuller_backup_note(id, backup),
         Some(RESTORE_NOTE.to_string()),
         st.accounts_note(id, backup),
+        st.offers_note(id, backup),
         st.left_note(id, backup),
         st.emulated_note(id, backup),
         st.newer_note(id, backup),

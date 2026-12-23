@@ -22,6 +22,8 @@ use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
 const CLOSE_GAME_FIRST: &str = "Close the game first";
+/// Why Restore waits a moment.
+pub(super) const LOOKING: &str = AppState::LOOKING;
 
 pub(crate) struct SavesDlg {
     pub id: GameId,
@@ -170,13 +172,15 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         st.count_newer(d.id, &b.path);
         let notes = [
             st.accounts_note(d.id, &b.path),
+            st.offers_note(d.id, &b.path),
             st.left_note(d.id, &b.path),
             st.emulated_note(d.id, &b.path),
             st.newer_note(d.id, &b.path),
             st.fuller_backup_note(d.id, &b.path),
         ];
+        let blocked = blocked.then_some(CLOSE_GAME_FIRST).or(st.restore_looks().then_some(LOOKING));
         let answer = confirm_restore(ctx, &b, &d.name, (none_here, &notes), blocked, pal, fam);
-        if answer.is_some() {
+        if answer == Some(false) {
             st.saves.newer = None;
         }
         match answer {
@@ -602,7 +606,7 @@ fn confirm_restore(
     b: &Backup,
     name: &str,
     (none_here, notes): (bool, &[Option<String>]),
-    blocked: bool,
+    blocked: Option<&str>,
     pal: &Pal,
     fam: &egui::FontFamily,
 ) -> Option<bool> {
@@ -622,7 +626,8 @@ fn confirm_restore(
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
         }
-        let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
+        let hint = blocked.unwrap_or_default();
+        let buttons = Buttons::primary("Restore", blocked.is_none()).danger().disabled_hint(hint).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
         if f.primary {
             answer = Some(true);

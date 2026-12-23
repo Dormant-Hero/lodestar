@@ -110,64 +110,47 @@ pub enum Job {
     Restore {
         game: GameInfo,
         backup: PathBuf,
+        /// The folders the player was asked about and agreed to (`aim::Offer`).
+        agreed: Vec<PathBuf>,
     },
     /// A game's save folders and backups (the Save backups dialog / menu).
-    Look {
-        game: GameInfo,
-    },
+    Look { game: GameInfo },
     /// What the backups use in all.
     /// `own`: the player's own folders, by game key.
-    Totals {
-        own: std::collections::BTreeMap<String, Vec<PathBuf>>,
-    },
+    Totals { own: std::collections::BTreeMap<String, Vec<PathBuf>> },
     /// How many of these games each cloud source keeps the saves of (Settings).
-    CloudCounts {
-        games: Vec<GameInfo>,
-    },
+    CloudCounts { games: Vec<GameInfo> },
     /// Which of these games a backup of many games leaves out, and why (the Save backups page).
-    Survey {
-        games: Vec<GameInfo>,
-    },
+    Survey { games: Vec<GameInfo> },
     /// What a backup holds (the Save backups page): from its index, nothing unpacked.
-    Contents {
-        backup: PathBuf,
-    },
+    Contents { backup: PathBuf },
     /// How many saves here are newer than a backup's and not in it: a restore leaves them there.
-    Newer {
-        game: GameInfo,
-        backup: PathBuf,
-    },
+    Newer { game: GameInfo, backup: PathBuf },
+    /// What a restore of these backups (one for each game) asks about first.
+    Offers { games: Vec<GameInfo>, backups: Vec<PathBuf> },
     /// Whether what is kept under these games' numbers is theirs (`number`), and nothing else.
-    Numbers {
-        games: Vec<GameInfo>,
-    },
+    Numbers { games: Vec<GameInfo> },
     /// Check the save-location list (`force`: "Check now").
-    CheckList {
-        force: bool,
-    },
+    CheckList { force: bool },
     /// Finish an interrupted restore, tidy half-written backups.
     Recover,
     /// A game whose saves aren't known was played: which folders changed (nothing is reported).
     Learn(Box<learn::Play>),
     /// A play of a game (all its entries) ended: what changes in its folders until then is its own.
-    LearnEnd {
-        games: Vec<super::archive::GameRef>,
-        until: i64,
-    },
+    LearnEnd { games: Vec<super::archive::GameRef>, until: i64 },
     /// It starts again: whether the folders noticed have changed since.
-    LearnStart {
-        game: super::archive::GameRef,
-        now: i64,
-    },
+    LearnStart { game: super::archive::GameRef, now: i64 },
 }
 
 impl Job {
     /// The games it is about.
     pub fn games_mut(&mut self) -> &mut [GameInfo] {
         match self {
-            Job::Backup { games, .. } | Job::CloudCounts { games } | Job::Survey { games } | Job::Numbers { games } => {
-                games
-            }
+            Job::Backup { games, .. }
+            | Job::CloudCounts { games }
+            | Job::Survey { games }
+            | Job::Numbers { games }
+            | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
             Job::Totals { .. } | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
             // (Never of emulated games.)
@@ -284,6 +267,9 @@ pub struct Beside {
     pub count: usize,
     /// The backup's folders that won't be put back, and why.
     pub left: Vec<(PathBuf, super::aim::Why)>,
+    /// Its folders Lodestar doesn't know as the game's here: put back, and added to its save folders,
+    /// with the player's yes.
+    pub offers: Vec<super::aim::Offer>,
     /// What else to know of an emulated game's saves ([`super::emu::Saves::restore_notes`]).
     pub emulated: Vec<String>,
 }
@@ -319,6 +305,8 @@ pub enum Done {
         id: GameId,
         name: String,
         result: Result<Restored, String>,
+        /// The folders agreed to that it put saves in: the game's from now on.
+        added: Vec<PathBuf>,
         tidy: Tidy,
     },
     Looked {
@@ -341,6 +329,11 @@ pub enum Done {
         id: GameId,
         backup: PathBuf,
         found: Beside,
+    },
+    /// `asked`: every backup looked at.
+    Offers {
+        asked: Vec<(GameId, PathBuf)>,
+        found: Vec<(GameId, PathBuf, Vec<super::aim::Offer>)>,
     },
     /// Whose what is kept under a game's number is (None: nothing to note).
     Number {
@@ -514,6 +507,7 @@ fn do_job(
             | Job::Survey { .. }
             | Job::Contents { .. }
             | Job::Newer { .. }
+            | Job::Offers { .. }
             | Job::Numbers { .. }
     );
     let _lock = if needs_lock {
@@ -613,16 +607,30 @@ fn do_job(
             let mut env = ctx.env();
             env.read_steam_cloud(game.steam_appid);
             let m = the_list(ctx, list);
-            let count = newer_beside(&game, &env, m, &backup);
-            let mut found = Beside { count, ..Default::default() };
-            if let Ok(idx) = archive::read_index(&backup)
-                && let super::aim::Aim { roots: Ok(roots), left, places } = super::aim::aim(&game, &env, m, &idx)
-            {
-                found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
-                found.emulated.extend(shared_note(&game, idx, roots, &left));
-                found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
+            let mut found = Beside::default();
+            if let Ok(idx) = archive::read_index(&backup) {
+                let (game, aim) = with_offers(game.clone(), &env, m, &idx);
+                let super::aim::Aim { roots, left, offers, places } = aim;
+                found.offers = offers;
+                found.count = newer_beside(&game, &env, m, &backup);
+                if let Ok(roots) = roots {
+                    found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+                    found.emulated.extend(shared_note(&game, idx, roots, &left));
+                    found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
+                }
             }
             send(Done::Newer { id: game.id, backup, found });
+        }
+        Job::Offers { games, backups } => {
+            let env = ctx.env();
+            let m = the_list(ctx, list);
+            let of = |(g, b): (GameInfo, PathBuf)| {
+                let idx = archive::read_index(&b).ok()?;
+                let id = g.id;
+                Some((id, b, with_offers(g, &env, m, &idx).1.offers)).filter(|(_, _, o)| !o.is_empty())
+            };
+            let asked = games.iter().map(|g| g.id).zip(backups.iter().cloned()).collect();
+            send(Done::Offers { asked, found: games.into_iter().zip(backups).filter_map(of).collect() });
         }
         Job::Look { game } => {
             let mut env = ctx.env();
@@ -702,14 +710,21 @@ fn do_job(
             let tidy = ctx.tidy(&made);
             send(Done::BackedUp { kind, results, open, tidy });
         }
-        Job::Restore { game, backup } => {
+        Job::Restore { mut game, backup, agreed } => {
             let mut env = ctx.env();
             // (For what is said of Steam Cloud when the page looks again.)
             env.read_steam_cloud(game.steam_appid);
             // Where the backup's save folders are now.
             let index = restore::peek(&backup).unwrap_or_default();
-            let super::aim::Aim { roots: now_at, left, places } =
-                super::aim::aim(&game, &env, the_list(ctx, list), &index);
+            let mut aim = super::aim::aim(&game, &env, the_list(ctx, list), &index);
+            // The folders the player agreed to: only those that would be asked about now.
+            let added: Vec<PathBuf> =
+                aim.offers.iter().flat_map(|o| &o.at).filter(|p| agreed.contains(p)).cloned().collect();
+            if !added.is_empty() {
+                game.own.extend(added.iter().cloned());
+                aim = super::aim::aim(&game, &env, the_list(ctx, list), &index);
+            }
+            let super::aim::Aim { roots: now_at, left, places, .. } = aim;
             let located = find::locate(&game, &env, the_list(ctx, list));
             let mut allowed = vec![env.home.clone()];
             allowed.extend(located.prefix.clone());
@@ -785,7 +800,13 @@ fn do_job(
                 idle: &idle,
                 now: now(),
             };
-            let mut result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
+            let mut result = restore::restore(&req, restore::Faults::default()).map_err(|e| match e {
+                restore::Error::NotAllowed(p) => {
+                    let never = places.shared_root(&p) || env.never.iter().any(|n| p.starts_with(n));
+                    super::aim::not_its(&p, never).to_string()
+                }
+                e => e.to_string(),
+            });
             if let Ok(r) = &mut result {
                 r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
                 r.emulated.extend(now_at.ok().and_then(|at| shared_note(&game, index.clone(), at, &left)));
@@ -797,13 +818,29 @@ fn do_job(
                 ctx.remember_restored(&game.game, &backup);
             }
             let tidy = ctx.tidy(&stay);
-            send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
+            let added = if result.is_ok() { added } else { vec![] };
+            send(Done::Restored { id: game.id, name: game.game.name.clone(), result, added, tidy });
             // (Folders it made in the prefix weren't there when it was looked through.)
             env.numbered = Default::default();
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view, asked: false });
         }
     }
+}
+
+/// Which of the folders found are the player's own, for the backup to say so.
+fn added_roots(g: &GameInfo, l: &find::Located) -> Vec<(PathBuf, archive::Added)> {
+    let real = |p: &PathBuf| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+    let own: Vec<PathBuf> = g.own.iter().chain(l.moved.iter().map(|m| &m.now)).map(real).collect();
+    let of = |(root, files): (&PathBuf, &std::collections::BTreeSet<PathBuf>)| {
+        let at = real(root);
+        if own.iter().any(|o| at.starts_with(o)) {
+            return Some((root.clone(), archive::Added::Folder));
+        }
+        let each = !files.is_empty() && files.iter().all(|f| own.contains(&at.join(f)));
+        each.then(|| (root.clone(), archive::Added::Files))
+    };
+    l.found.roots.iter().filter_map(of).collect()
 }
 
 /// A job that couldn't take the lock: said so, nothing done.
@@ -821,6 +858,7 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             id: game.id,
             name: game.game.name.clone(),
             result: Err(format!("Nothing was changed: {LOCKED}.")),
+            added: vec![],
             tidy: Tidy::default(),
         }),
         Job::Look { game } => {
@@ -1001,6 +1039,24 @@ fn shared_note(
     let (idx, _) = restore::without_left(archive::Index { roots, ..idx }, left);
     let to = idx.files.iter().filter_map(|f| Some(Path::new(&idx.roots.get(f.root)?.path).join(&f.rel)));
     emu.shared_note(&to.collect::<Vec<_>>())
+}
+
+/// Where `idx` goes, and `g` with the folders to ask about as its own: none of them, when a restore
+/// would be refused with them too (nothing is asked for nothing).
+fn with_offers(mut g: GameInfo, env: &Env, m: Option<&Manifest>, idx: &archive::Index) -> (GameInfo, super::aim::Aim) {
+    let mut aim = super::aim::aim(&g, env, m, idx);
+    if !aim.offers.is_empty() {
+        let own = std::mem::take(&mut g.own);
+        g.own = own.iter().chain(aim.offers.iter().flat_map(|o| &o.at)).cloned().collect();
+        let then = super::aim::aim(&g, env, m, idx);
+        if then.roots.is_ok() {
+            aim = super::aim::Aim { offers: aim.offers, ..then };
+        } else {
+            g.own = own;
+            aim.offers.clear();
+        }
+    }
+    (g, aim)
 }
 
 /// The saves here that are newer than every file of `backup`, and not in it.
@@ -1216,6 +1272,7 @@ fn back_up_into(
         cores: l.emu.as_ref().map(super::emu::Saves::cores).unwrap_or_default(),
         settings: l.only_settings,
         store_name: g.store_name(),
+        added: added_roots(g, &l),
     };
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {

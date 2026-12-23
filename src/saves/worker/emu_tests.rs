@@ -46,7 +46,7 @@ fn newest(h: &Home) -> store::Backup {
 }
 
 fn restore_now(h: &Home, backup: PathBuf) -> Result<restore::Restored, String> {
-    let got = job(h, Job::Restore { game: h.info(), backup });
+    let got = job(h, Job::Restore { game: h.info(), backup, agreed: vec![] });
     got.into_iter()
         .find_map(|d| if let Done::Restored { result, .. } = d { Some(result) } else { None })
         .expect("a result")
@@ -100,13 +100,13 @@ fn a_file_left_out_is_not_restored() {
         fs::write(f, b"since").unwrap();
     }
     let info = || find::GameInfo { off: vec![clock.clone()], ..h.info() };
-    let got = job(&h, Job::Restore { game: info(), backup: b.path.clone() });
+    let got = job(&h, Job::Restore { game: info(), backup: b.path.clone(), agreed: vec![] });
     let ok = got.iter().any(|d| matches!(d, Done::Restored { result: Ok(r), .. } if r.left.len() == 1));
     assert!(ok, "{got:?}");
     assert_eq!((read(&save).as_str(), read(&clock).as_str()), ("save", "since"));
     // In a folder the player added, nothing is left out.
     let own = find::GameInfo { off: vec![clock.clone()], own: vec![dir.clone()], ..h.info() };
-    job(&h, Job::Restore { game: own, backup: b.path });
+    job(&h, Job::Restore { game: own, backup: b.path, agreed: vec![] });
     assert_eq!(read(&clock), "clock");
 }
 

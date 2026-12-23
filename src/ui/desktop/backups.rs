@@ -143,8 +143,8 @@ impl DesktopUi {
         // The question, over the page.
         if let Some(a) = page.ask.clone() {
             let blocked = match &a {
-                Ask::One { id, .. } => st.restore_waits(*id),
-                Ask::Many { .. } => false,
+                Ask::One { id, .. } => st.restore_waits(*id).then_some("Close the game first"),
+                Ask::Many { .. } => None,
             };
             let ids = match &a {
                 Ask::One { id, .. } => vec![*id],
@@ -156,6 +156,7 @@ impl DesktopUi {
                     st.count_newer(*id, &backup.path);
                     [
                         st.accounts_note(*id, &backup.path),
+                        st.offers_note(*id, &backup.path),
                         st.left_note(*id, &backup.path),
                         st.emulated_note(*id, &backup.path),
                         st.newer_note(*id, &backup.path),
@@ -163,12 +164,22 @@ impl DesktopUi {
                     ]
                 }
                 Ask::Many { ids, .. } => {
-                    [st.settings_backups_note(ids), None, None, st.accounts_notes(ids), st.fuller_backups_note(ids)]
+                    st.look_for_offers(ids);
+                    [
+                        st.offers_notes(),
+                        st.settings_backups_note(ids),
+                        None,
+                        None,
+                        st.accounts_notes(ids),
+                        st.fuller_backups_note(ids),
+                    ]
                 }
             };
+            let blocked = blocked.or(st.restore_looks().then_some(super::saves_ui::LOOKING));
             let answer = ask(ui.ctx(), &a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
-            if answer.is_some() {
+            if answer == Some(false) {
                 st.saves.newer = None;
+                st.forget_offers();
             }
             match answer {
                 Some(true) => {
@@ -867,7 +878,7 @@ fn ask(
     ctx: &egui::Context,
     a: &Ask,
     (cloud, notes): (Option<&str>, &[Option<String>]),
-    blocked: bool,
+    blocked: Option<&str>,
     pal: &Pal,
     fam: &egui::FontFamily,
 ) -> Option<bool> {
@@ -905,8 +916,10 @@ fn ask(
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());
         }
-        let buttons =
-            Buttons::primary("Restore", !blocked).danger().disabled_hint("Close the game first").cancel("Cancel");
+        let buttons = Buttons::primary("Restore", blocked.is_none())
+            .danger()
+            .disabled_hint(blocked.unwrap_or_default())
+            .cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
         if f.primary {
             answer = Some(true);

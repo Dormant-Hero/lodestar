@@ -15,6 +15,10 @@
 //! player is told why and what to do. The places found go through every check of a restore
 //! (`restore`) like any other.
 
+mod offer;
+
+pub use offer::Offer;
+
 use super::archive::{Index, RootRec, plain_rel};
 use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
 use super::manifest::Manifest;
@@ -28,6 +32,8 @@ pub struct Aim {
     pub roots: Result<Vec<RootRec>, Error>,
     /// What of them a restore leaves alone.
     pub left: Vec<Left>,
+    /// Its folders that aren't known as the game's here: a restore asks about them first.
+    pub offers: Vec<Offer>,
     /// Where the game may keep its saves ([`find::places`]), with the player's own folders in an
     /// earlier prefix followed to the one it runs in now.
     pub places: Places,
@@ -75,6 +81,20 @@ impl Why {
             ),
         }
     }
+}
+
+/// `at` isn't one of the game's save folders, and what to do. `never`: it can't become one.
+pub fn not_its(at: &Path, never: bool) -> Error {
+    let help = if never {
+        "The backup is a zip file: you can put the files back by hand."
+    } else {
+        "If the game does save there, add that folder in its Save backups (Advanced → Add folder…), then restore again. If \
+         not, put the files back by hand: the backup is a zip file."
+    };
+    Error::Unplaced(format!(
+        "This backup would write to {}, which isn't one of the game's save folders. {help}",
+        at.display()
+    ))
 }
 
 /// The game as it is now, for one restore.
@@ -129,11 +149,11 @@ fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) ->
         }
         let portable = find::portable(&to, None, None, &env.home);
         let path = to.to_str().ok_or_else(|| Error::NotAllowed(to.clone()))?.to_string();
-        Ok(RootRec { path, portable })
+        Ok(RootRec { path, portable, added: r.added })
     };
     let roots = index.roots.iter().enumerate().map(place).collect::<Result<Vec<_>, Error>>();
     let roots = roots.and_then(|roots| apart(index, roots, &left));
-    Aim { roots, left, places }
+    Aim { roots, left, offers: vec![], places }
 }
 
 pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
@@ -157,7 +177,9 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     let places = find::places(&moved, env, m);
     let mut left = vec![];
     let mut all: Option<Places> = None;
-    let roots = index
+    let mut offers: Vec<Offer> = vec![];
+    // (Each of them, so that all there is to ask about is found.)
+    let roots: Vec<Result<RootRec, Error>> = index
         .roots
         .iter()
         .enumerate()
@@ -176,10 +198,22 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                 let all = all.get_or_insert_with(|| find::places(&GameInfo { off: vec![], ..moved.clone() }, env, m));
                 let path = now.place(r, &files, all).ok();
                 path.filter(|p| left_out(&g.off, i, p, &files).iter().any(|l| l.files.is_none())).ok_or(why)
-            })?;
+            });
+            let path = match path {
+                Ok(p) => p,
+                Err(why) => {
+                    // (In the home folder it is placed by its name there alone.)
+                    let home = named(r, "<home>").map(|(_, rel)| env.home.join(rel));
+                    offers.extend(home.and_then(|to| Offer::of((g, env, m), prefix, r, &files, &to)));
+                    return Err(why);
+                }
+            };
             let off = left_out(&g.off, i, &path, &files);
             let whole = off.iter().any(|l| l.files.is_none());
             left.extend(off);
+            if !whole && !fits(&places, &path, &files) {
+                offers.extend(Offer::of((g, env, m), prefix, r, &files, &path));
+            }
             if !whole && !places.hold(&path) && places.numbered.unsure(&path) {
                 return Err(Error::Unplaced(format!(
                     "Your library has {} twice, so Lodestar can't tell which one the saves in {} are of. Add that folder \
@@ -190,11 +224,12 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
             }
             let portable = find::portable(&path, prefix, now.install.as_deref(), &env.home);
             let path = path.to_str().ok_or_else(|| Error::NotAllowed(path.clone()))?.to_string();
-            Ok(RootRec { path, portable })
+            Ok(RootRec { path, portable, added: r.added })
         })
-        .collect::<Result<Vec<_>, Error>>()
-        .and_then(|roots| apart(index, roots, &left));
-    Aim { roots, left, places }
+        .collect();
+    let roots = roots.into_iter().collect::<Result<Vec<_>, Error>>();
+    let roots = roots.and_then(|roots| apart(index, roots, &left));
+    Aim { roots, left, offers, places }
 }
 
 /// What of the backup's folder `root`, which goes to `path` with `files`, the player left out: all of it,
@@ -349,16 +384,7 @@ impl Now<'_> {
         }
         // (A folder others share, or Lodestar's, never becomes the game's by adding it.)
         let never = places.shared_root(&at) || self.env.never.iter().any(|n| at.starts_with(n));
-        let help = if never {
-            "The backup is a zip file: you can put the files back by hand."
-        } else {
-            "If the game does save there, add that folder in its Save backups (Advanced → Add folder…), then restore again. \
-             If not, put the files back by hand: the backup is a zip file."
-        };
-        Err(Error::Unplaced(format!(
-            "This backup would write to {}, which isn't one of the game's save folders. {help}",
-            at.display()
-        )))
+        Err(not_its(&at, never))
     }
 
     /// `path` is one of the player's own folders for the game, is in one, or holds their own file.
@@ -722,7 +748,11 @@ mod tests {
 
     fn index(path: &Path, portable: &str) -> Index {
         Index {
-            roots: vec![RootRec { path: path.to_string_lossy().into_owned(), portable: portable.into() }],
+            roots: vec![RootRec {
+                path: path.to_string_lossy().into_owned(),
+                portable: portable.into(),
+                ..Default::default()
+            }],
             files: vec![FileRec { root: 0, rel: "slot.sav".into(), ..Default::default() }],
             ..Default::default()
         }

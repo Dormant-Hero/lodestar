@@ -64,6 +64,13 @@ impl Others {
         Others(games.into_iter().map(other).collect())
     }
 
+    /// One of `parts` (a path's folders) has the title of another game, not of `g`.
+    pub fn named_for_another(&self, g: &GameInfo, parts: &[String]) -> bool {
+        let mine: Vec<String> = g.names.iter().map(|n| fold(n)).collect();
+        let parts: Vec<String> = parts.iter().map(|p| fold(p)).filter(|p| !p.is_empty() && !mine.contains(p)).collect();
+        self.0.iter().filter(|o| o.id != g.id).flat_map(|o| &o.titles).any(|t| parts.contains(t))
+    }
+
     /// The other games of the library with a title of the game `id`.
     pub fn copies(&self, id: GameId) -> Vec<GameId> {
         let Some(me) = self.0.iter().find(|o| o.id == id && o.listed) else { return vec![] };
