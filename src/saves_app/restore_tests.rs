@@ -731,6 +731,48 @@ fn the_page_looks_again_after_save_backups_were_off() {
     assert!(matches!(w.page(id), SaveStatus::Changed { .. }));
 }
 
+/// A made-up game with saves in two folders, both in a backup.
+fn two_folders() -> (World, GameId, [PathBuf; 2]) {
+    let mut w = world(&["<winAppData>/MadeUpValley", "<winDocuments>/Valley"]);
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let (a, b) = (p.join(ROAMING).join("MadeUpValley"), p.join("drive_c/users/player/Documents/Valley"));
+    put(&a.join(FARM), b"the farm");
+    put(&b.join("photo.sav"), b"a photo");
+    let id = w.game(&p, None);
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.page(id).backed_up());
+    (w, id, [a, b])
+}
+
+/// One of its save folders left out: what a backup has from it isn't a change.
+#[test]
+fn a_folder_left_out_after_a_backup_is_no_change() {
+    let (mut w, id, [_, b]) = two_folders();
+    w.st.leave_out_save_folder(id, b);
+    settle(&mut w.st);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+}
+
+/// Every save folder left out: said as that, not as having no saves here.
+#[test]
+fn a_game_whose_folders_are_left_out_still_has_saves() {
+    let (mut w, id, folders) = two_folders();
+    for f in &folders {
+        w.st.leave_out_save_folder(id, f.clone());
+        settle(&mut w.st);
+    }
+    let said = w.st.save_status(id).unwrap().line(0);
+    assert!(said.contains("you left out every folder"), "{said}");
+    // They really are gone: they are in the backups.
+    for f in &folders {
+        fs::remove_dir_all(f).unwrap();
+    }
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::InBackups { .. })));
+}
+
 /// In another prefix than when it was backed up, the page compares the saves there, as a restore
 /// does: the same ones are backed up.
 #[test]

@@ -131,7 +131,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         }
     }
     // Nothing of it here now: nothing to keep first (the question says so).
-    let none_here = view.as_ref().is_some_and(|v| v.folders.is_empty() || v.shipped);
+    let none_here = view.as_ref().is_some_and(|v| v.folders.is_empty() && !v.left_out);
     let blocked = st.restore_waits(d.id);
     let mut asked = Asked::default();
     let (_, close) = modal(ctx, "ls_save_backups", pal, 600.0, |ui| {

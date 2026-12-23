@@ -150,10 +150,11 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 }
             }
             _ => {
-                if ui
-                    .add_enabled(!s.busy, egui::Button::new("Back up now"))
-                    .on_hover_text("Back up this game's saves now")
-                    .clicked()
+                if s.status != SaveStatus::LeftOut
+                    && ui
+                        .add_enabled(!s.busy, egui::Button::new("Back up now"))
+                        .on_hover_text("Back up this game's saves now")
+                        .clicked()
                 {
                     acts.push(Action::BackUpGame(id));
                 }

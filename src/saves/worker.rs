@@ -193,6 +193,8 @@ pub struct View {
     pub registry: Option<find::InRegistry>,
     /// Whether the saves found differ from its newest backup's (None: no backup, or no saves).
     pub changed: Option<bool>,
+    /// Nothing was found, and a folder or file the player left out is there.
+    pub left_out: bool,
     /// An emulated game: why Lodestar can't tell where its emulator saves.
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
@@ -740,7 +742,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     let holds = |b: &Backup| {
-        archive::read_index(&b.path).is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l.found, g, env, m)))
+        archive::read_index(&b.path)
+            .is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l.found, g, env, m), &g.off))
     };
     // An earlier backup (or the saves from before a restore) put back: they are in that one.
     let (files, bytes) = (l.found.file_count(), folders.iter().map(|f| f.bytes).sum::<u64>());
@@ -765,6 +768,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,
+        left_out: files == 0 && g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing),
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
     }
@@ -806,10 +810,11 @@ fn where_now(
 }
 
 /// Whether the saves found differ from those in the backup `idx`: other files, a file of another size, or
-/// one written since that holds something else. Only the files of another time are read (many
+/// one written since that holds something else. Files in `off`, the folders the player left out
+/// since, don't count. Only the files of another time are read (many
 /// games write the same save again when they close), and none when those are too big to read just
 /// to know.
-fn changed_since(found: &super::walk::Found, idx: &archive::Index) -> bool {
+fn changed_since(found: &super::walk::Found, idx: &archive::Index, off: &[PathBuf]) -> bool {
     const READ_AT_MOST: u64 = 256 * 1024 * 1024;
     let mut then = std::collections::HashMap::new();
     for f in &idx.files {
@@ -832,7 +837,7 @@ fn changed_since(found: &super::walk::Found, idx: &archive::Index) -> bool {
             }
         }
     }
-    !then.is_empty()
+    then.keys().any(|p| !off.iter().any(|o| p.starts_with(o)))
         || bytes > READ_AT_MOST
         || touched.iter().any(|(p, sha)| archive::sha_file(p).as_ref() != Some(*sha))
 }
@@ -952,7 +957,7 @@ fn back_up_into(
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
         && let Some(n) = &newest
-        && archive::read_index(&n.path).is_ok_and(|idx| !changed_since(&l.found, &idx))
+        && archive::read_index(&n.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[]))
     {
         return Outcome::Same;
     }

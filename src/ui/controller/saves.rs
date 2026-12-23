@@ -83,7 +83,7 @@ impl ControllerUi {
             v.push(Item::info("Backups", crate::saves::LOCKED_NOTE));
             return v;
         }
-        if !view.known && view.folders.is_empty() {
+        if !view.known && view.folders.is_empty() && !view.left_out {
             let how = "In desktop mode: right-click the game → Save backups… → Add folder…";
             // Why it isn't known is in the status line above, unless that has something else to say
             // (its backups).

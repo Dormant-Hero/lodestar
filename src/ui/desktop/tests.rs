@@ -2350,6 +2350,43 @@ fn a_restore_with_no_backup_never_asks_later() {
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "and nothing is asked");
 }
 
+/// With its save folders left out, the question before a restore doesn't say there are no saves here.
+#[test]
+fn the_restore_question_knows_of_saves_in_left_out_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    // (Found by the list: a folder the player added is never left out.)
+    let list = serde_json::json!({"games": [{"name": "Made-up Quest", "files": [{"path": "<xdgData>/madeup"}]}]});
+    let at = st.paths.cache_dir.join("save-backups/manifest.json");
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, list.to_string()).unwrap();
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    st.leave_out_save_folder(1, saves.clone());
+    let mut ui = DesktopUi::new();
+    for there in [true, false] {
+        if !there {
+            std::fs::remove_dir_all(&saves).unwrap();
+        }
+        ui.push(Action::RestoreSaves(1));
+        for _ in 0..4 {
+            frame_with(&mut ui, &mut st, vec![]);
+            saves_settle(&mut st);
+        }
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let text = shown.iter().map(|(_, g)| g.text()).find(|t| t.starts_with("Restore the backup from")).unwrap();
+        assert_eq!(text.contains("There are no saves of it"), !there, "{text}");
+        click_at(&mut ui, &mut st, drawn_last_at(&shown, "Cancel").unwrap());
+        ui.dlg.saves = None;
+        st.close_saves_view();
+    }
+}
+
 /// The top bar's texts in a 1400 px window after a few frames.
 fn top_bar_texts(ui: &mut DesktopUi, st: &mut AppState) -> Vec<String> {
     let mut shown = vec![];

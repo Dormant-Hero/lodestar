@@ -187,6 +187,8 @@ pub enum SaveStatus {
     /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
     /// games too.
     Unknown { shared: bool },
+    /// There are saves, all in folders the player left out.
+    LeftOut,
     /// The list doesn't know it, and it was never played as far as Lodestar knows.
     NotPlayed,
     /// It keeps its progress in the Windows registry, not in files.
@@ -217,6 +219,7 @@ impl SaveStatus {
                 format!("Saves changed since the last backup ({})", ago_label(*when, now))
             }
             SaveStatus::NotYet => "Not backed up yet".into(),
+            SaveStatus::LeftOut => "Not backed up: you left out every folder its saves are in.".into(),
             SaveStatus::Cloud(c) => format!("Kept in {} (not backed up here)", crate::saves::cloud_name(c)),
             SaveStatus::InBackups { when } => {
                 format!("No saves on this computer. Saves from {} are in your backups.", when_in_text(*when))
@@ -251,6 +254,7 @@ impl SaveStatus {
             SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
             SaveStatus::NotPlayed => "Not played yet".into(),
             SaveStatus::Registry => "Can't be backed up yet".into(),
+            SaveStatus::LeftOut => "Left out".into(),
         }
     }
 
@@ -1027,6 +1031,9 @@ impl AppState {
         };
         if v.locked {
             return Some(SaveStatus::Locked);
+        }
+        if v.left_out {
+            return Some(SaveStatus::LeftOut);
         }
         let latest = latest_of(&v.backups);
         let found = !v.folders.is_empty() && !v.shipped;
