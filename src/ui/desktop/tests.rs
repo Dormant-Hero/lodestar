@@ -3233,3 +3233,41 @@ fn the_pause_button_takes_its_room_from_stop() {
     // Narrower still, Stop stays readable: its label and icon, closer together.
     assert_eq!(play_width(150.0, label, s, gap, Some(s)), label + 44.0);
 }
+
+/// In Settings → Appearance → Top bar a tile is picked up with Enter, carried with the arrows,
+/// put down with Enter and taken off the bar with Delete; the bar follows.
+#[test]
+fn a_top_bar_tile_moves_with_the_keys() {
+    use crate::config::TopBarItem as I;
+    let mut st = sort_lib();
+    st.config.desktop.own_windows = false;
+    let mut ui = DesktopUi::new();
+    ui.push(Action::SettingsAt(settings::Tab::Appearance, "appearance.topbar"));
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    frame_with(&mut ui, &mut st, vec![]);
+    let d = ui.dlg.settings.as_ref().expect("Settings open");
+    assert!(d.opened.contains("appearance.topbar"), "the Top bar section opened");
+    // The Search tile (its id, as the editor gives it).
+    let search = egui::Id::unique(("ls_topbar_tile", "search"));
+    st.ctx().memory_mut(|m| m.request_focus(search));
+    frame_with(&mut ui, &mut st, vec![]);
+    let key = |k| egui::Event::Key {
+        key: k,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    for k in [egui::Key::Enter, egui::Key::ArrowLeft, egui::Key::Enter] {
+        frame_with(&mut ui, &mut st, vec![key(k)]);
+    }
+    let tb = &st.config.desktop.topbar;
+    assert!(tb.customised(), "{tb:?}");
+    assert_eq!(tb.lanes().middle, [I::Search], "one step left: into the middle");
+    let focus = st.ctx().memory(|m| m.focused());
+    assert_eq!(focus, Some(search), "the focus stays on the tile");
+    frame_with(&mut ui, &mut st, vec![key(egui::Key::Delete)]);
+    assert!(!st.config.desktop.topbar.shows(I::Search), "Delete takes it off the bar");
+}

@@ -1563,6 +1563,20 @@ mod tests {
         assert_eq!(old.desktop.topbar.hidden, back.desktop.topbar.hidden);
     }
 
+    /// Reset brings the standard bar back: no layout, everything on it, More on; a newer
+    /// Lodestar's choices stay.
+    #[test]
+    fn desktop_topbar_reset() {
+        use crate::config::{Lanes, TopBarItem as I};
+        let mut t = TopBarChoice { hidden: vec!["badges".into()], ..Default::default() };
+        t.set_lanes(&Lanes { left: vec![I::Views], middle: vec![I::Search], right: vec![I::Sort] });
+        t.more = false;
+        t.reset();
+        assert!(!t.customised() && t.more);
+        assert_eq!(t.hidden, ["badges"]);
+        assert_eq!(t.lanes(), Lanes::today());
+    }
+
     /// On an arranged bar a control put back goes to its own part, where today's order puts it;
     /// an id this version doesn't know, or one listed twice, is left out of the layout.
     #[test]

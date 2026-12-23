@@ -452,7 +452,7 @@ impl TopBarItem {
     ];
 
     /// Where an item is in today's order, the default.
-    fn default_lane(self) -> Lane {
+    pub fn default_lane(self) -> Lane {
         match self {
             TopBarItem::Name | TopBarItem::Views | TopBarItem::Card | TopBarItem::CoverSize => Lane::Left,
             _ => Lane::Right,
@@ -634,6 +634,14 @@ impl TopBarChoice {
             lane.insert(at, item);
         }
         self.set_lanes(&lanes);
+    }
+
+    /// Back to the standard bar: today's order, every control of this version on it and the More
+    /// button on. What a newer Lodestar took off stays off.
+    pub fn reset(&mut self) {
+        self.hidden.retain(|k| TopBarItem::from_key(k).is_none());
+        (self.left, self.middle, self.right) = (None, None, None);
+        self.more = true;
     }
 
     /// Keep `lanes` as the user's layout. What isn't in it is off the bar, and listed in
