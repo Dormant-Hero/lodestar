@@ -244,9 +244,6 @@ Lodestar doesn't accept pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md).
 Thanks to **Laguna** for testing Lodestar from its earliest builds, finding many of its bugs and suggesting a lot of
 what it does today.
 
-Thanks to **[Omar-Allaithy](https://github.com/Omar-Allaithy)** for putting save backups through their paces, finding
-many of their bugs and suggesting a lot of how they work today.
-
 ## How it was made
 
 Lodestar was written with the help of AI coding tools (Claude), directed, tested and reviewed by its author.

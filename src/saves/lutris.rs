@@ -42,13 +42,8 @@ pub struct Game {
     /// .exe is in, else Wine's own (`~/.wine`).
     pub prefix: Option<PathBuf>,
     /// The folders the game is in: Lutris's game folder (`directory`), its working folder, the
-    /// folder of its .exe, and the one above that when it is a program folder (`System`, `bin` …);
-    /// for a Windows game also those between Lutris's folder and the .exe's.
-    /// Of the first two, not one that only holds the prefix the game is in ([`Game::around`]).
+    /// folder of its .exe, and the one above that when it is a program folder (`System`, `bin` …).
     pub folders: Vec<PathBuf>,
-    /// The program is on its prefix's drive, so a folder that is the prefix or holds it isn't the game's
-    /// own: an installer makes the prefix the game's `directory`, and the game is further in.
-    pub around: bool,
     /// How many of Lutris's games run in the same prefix (this one included; at least 2 for
     /// `~/.wine`, which anything run with Wine may use).
     pub prefix_games: usize,
@@ -58,7 +53,7 @@ pub struct Game {
 }
 
 /// Program folders a game's .exe is often in, below the game's own folder.
-pub(super) const BIN_DIRS: &[&str] = &["bin", "bin32", "bin64", "binaries", "system", "x64", "x86", "win32", "win64"];
+const BIN_DIRS: &[&str] = &["bin", "bin32", "bin64", "binaries", "system", "x64", "x86", "win32", "win64"];
 
 /// Lutris's game `id` (`source_id`), read from the Lutris that runs it (the Flatpak's, or the
 /// native one's): each numbers its games itself, so the same id is another game in the other.
@@ -109,32 +104,20 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
             folders.push(p);
         }
     };
-    let on_drive = |p: &Path| exe.as_ref().is_some_and(|e| holds(&wine_root(p).join("drive_c"), e));
-    let around = prefix.as_deref().is_some_and(on_drive);
-    let its = |d: &PathBuf| !around || !prefix.as_deref().is_some_and(|p| holds(d, p));
-    add(directory.clone().filter(its));
-    add(working.filter(its));
+    add(directory.clone());
+    add(working);
     let exe_dir = exe.as_ref().and_then(|e| e.parent()).map(Path::to_path_buf);
     add(exe_dir.clone());
     // `Game/System/Game.exe`, `Game/bin/x64/game.exe`: the game's own folder is above.
-    let mut up = exe_dir.clone();
+    let mut up = exe_dir;
     while let Some(d) =
         up.filter(|d| d.file_name().is_some_and(|n| BIN_DIRS.contains(&n.to_string_lossy().to_lowercase().as_str())))
     {
         up = d.parent().map(Path::to_path_buf).filter(|p| !too_broad(p, home));
         add(up.clone());
     }
-    // `Games/Valley` for Lutris, and the program in `Games/Valley/Valley/Client`.
-    if let (Some(d), Some(e), false) = (&directory, &exe_dir, around || prefix.is_none()) {
-        e.ancestors().skip(1).take_while(|a| *a != d.as_path() && a.starts_with(d)).for_each(|a| add(Some(a.into())));
-    }
     let prefix_games = prefix.as_ref().map_or(0, |p| prefix_users(inst, &conn, home, p));
-    Some(Game { prefix, folders, around, prefix_games, service })
-}
-
-/// `d` is the prefix `p`, or a folder it is in.
-pub fn holds(d: &Path, p: &Path) -> bool {
-    p.starts_with(d) || canon(p).starts_with(canon(d))
+    Some(Game { prefix, folders, prefix_games, service })
 }
 
 /// A folder that holds more than one game: the system's (`/usr/bin`, `/opt` …), home or one
@@ -517,8 +500,7 @@ mod tests {
         assert_eq!(g.prefix_games, 2);
         let g = game(&inst, &home, "2", false).unwrap();
         assert_eq!(g.prefix.as_deref(), Some(own.as_path()));
-        // (Its `directory` is the prefix: not the game's own folder.)
-        assert_eq!(g.folders, [own.join("drive_c/GOG Games/Stardew")]);
+        assert_eq!(g.folders, [own.clone(), own.join("drive_c/GOG Games/Stardew")]);
         assert_eq!(g.prefix_games, 1);
         let g = game(&inst, &home, "3", false).unwrap();
         assert_eq!((g.folders, g.prefix_games), (vec![diablo.clone()], 2));

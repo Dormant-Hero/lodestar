@@ -9,7 +9,6 @@
 pub mod look;
 
 use super::find::{self, is_login};
-use super::names::{SETTINGS_ENDINGS, SETTINGS_NAMES, save_stem, split};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -141,6 +140,28 @@ const NOT_SAVE_ENDINGS: &[&str] = &[
     "bdt",
     "bhd",
 ];
+const SETTINGS_ENDINGS: &[&str] = &["ini", "cfg", "conf", "config", "settings", "reg", "inf", "properties", "bnd"];
+/// Parts of a settings file's name.
+const SETTINGS_NAMES: &[&str] = &[
+    "setting",
+    "config",
+    "option",
+    "preference",
+    "prefs",
+    "keybind",
+    "key_bind",
+    "binding",
+    "keymap",
+    "controls",
+    "input",
+    "graphics",
+    "gfx",
+    "audio",
+    "video",
+    "display",
+    "resolution",
+    "language",
+];
 /// Endings only saves have (and any with `sav` in it).
 const SAVE_ENDINGS: &[&str] = &["sl2", "ess", "fos", "lsv", "rxdata", "es3"];
 /// A folder for saves, by its whole name without spaces, `_` and `-`. Not `Saved Games` (Windows')
@@ -216,10 +237,29 @@ fn is_noise(n: &str) -> bool {
         || n.starts_with("pso")
 }
 
+/// A file's name and ending, in lower case.
+fn split(name: &str) -> (String, String) {
+    let n = name.to_lowercase();
+    match n.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() => (stem.into(), end.into()),
+        _ => (n, String::new()),
+    }
+}
+
 /// The file's own name says it is a save.
 fn save_file(name: &str) -> bool {
     let (stem, end) = split(name);
     end.contains("sav") || SAVE_ENDINGS.contains(&end.as_str()) || save_stem(&stem)
+}
+
+/// … without its ending.
+fn save_stem(stem: &str) -> bool {
+    // (`saver`: a screen saver.)
+    let save = stem.match_indices("save").any(|(i, _)| !stem[i + 4..].starts_with('r'));
+    let slot = stem
+        .strip_prefix("slot")
+        .is_some_and(|r| r.strip_prefix([' ', '_', '-']).unwrap_or(r).starts_with(|c: char| c.is_ascii_digit()));
+    save || stem.contains("checkpoint") || slot
 }
 
 fn save_folder(name: &str, names: &[String]) -> bool {

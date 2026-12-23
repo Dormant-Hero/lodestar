@@ -324,6 +324,7 @@ impl Launcher {
             } else {
                 scope::Scope::new(scope::Kind::Game(id), name)
             },
+            starts_steam: quiet.is_some(),
         };
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));

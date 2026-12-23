@@ -260,10 +260,7 @@ pub(crate) fn game_menu(
         actions.push(Action::SaveBackups(g.id));
     }
     if caps.is_some_and(|c| c.save_backups && c.has_backup)
-        && ui
-            .button(if caps.is_some_and(|c| c.settings_backup) { "Restore settings…" } else { "Restore saves…" })
-            .on_hover_text("Put back its newest backup (it asks first)")
-            .clicked()
+        && ui.button("Restore saves…").on_hover_text("Put back its newest backup (it asks first)").clicked()
     {
         actions.push(Action::RestoreSaves(g.id));
     }

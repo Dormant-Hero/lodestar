@@ -93,29 +93,6 @@ pub struct RootRec {
     /// `<prefix>/drive_c/…`, `<base>/…`), for restoring on another computer later.
     #[serde(default)]
     pub portable: String,
-    /// The player added it to the game's save folders (not in older backups).
-    #[serde(default, skip_serializing_if = "Added::no")]
-    pub added: Added,
-}
-
-/// Whether a save folder is one the player added.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Added {
-    /// The folder, or one it is in.
-    Folder,
-    /// Its files, one by one.
-    Files,
-    /// (Or what a newer Lodestar says.)
-    #[default]
-    #[serde(other)]
-    No,
-}
-
-impl Added {
-    fn no(&self) -> bool {
-        *self == Added::No
-    }
 }
 
 /// A file in the backup.
@@ -169,9 +146,6 @@ pub struct Index {
     /// The name its launcher gives the game, when the player gave it another (`game.name`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub store_name: String,
-    /// A folder of its saves couldn't be read, so what is in it isn't here.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub partial: bool,
 }
 
 /// What a backup says of its game besides its id and name, all empty when not known.
@@ -187,12 +161,6 @@ pub struct About {
     pub settings: bool,
     /// [`Index::store_name`].
     pub store_name: String,
-    /// [`Index::partial`].
-    pub partial: bool,
-    /// [`RootRec::added`], for the folders that aren't `No`.
-    pub added: Vec<(PathBuf, Added)>,
-    /// The backup folder has to be there: it isn't made (its drive may have gone just now).
-    pub there: bool,
 }
 
 impl Index {
@@ -344,11 +312,7 @@ fn write_in<W: Write + Seek>(
 ) -> Result<Index, Error> {
     let part = part_path(dest);
     if let Some(dir) = dest.parent() {
-        let made = match about.there {
-            true => std::fs::create_dir(dir).or_else(|e| if dir.is_dir() { Ok(()) } else { Err(e) }),
-            false => std::fs::create_dir_all(dir),
-        };
-        made.map_err(Error::Write)?;
+        std::fs::create_dir_all(dir).map_err(Error::Write)?;
     }
     if dest.exists() {
         return Err(Error::Write(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a backup of that name")));
@@ -389,15 +353,12 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         cores: about.cores.clone(),
         settings: about.settings,
         store_name: about.store_name.clone(),
-        partial: about.partial,
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;
     zip.write_all(readme(&plan.game.name).as_bytes()).map_err(Error::Write)?;
     for (ri, root) in plan.roots.iter().enumerate() {
-        let added = about.added.iter().find(|(p, _)| *p == root.path).map(|(_, a)| *a).unwrap_or_default();
-        let path = root.path.to_string_lossy().into_owned();
-        index.roots.push(RootRec { path, portable: root.portable.clone(), added });
+        index.roots.push(RootRec { path: root.path.to_string_lossy().into_owned(), portable: root.portable.clone() });
         if root.path.to_str().is_none() {
             index.skipped.push(format!("{} (a folder name Lodestar can't store)", root.path.display()));
             continue;
@@ -790,25 +751,6 @@ pub(crate) mod tests {
         for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a/.", "a\0b"] {
             assert_eq!(plain_rel(bad), None, "{bad:?}");
         }
-    }
-
-    /// The drive with the backup folder goes just before a backup is written: the folder isn't made anew.
-    #[test]
-    fn a_backup_folder_that_went_is_not_made() {
-        let t = tempfile::tempdir().unwrap();
-        let root = t.path().join("saves");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("a.sav"), b"one").unwrap();
-        let folder = t.path().join("backups");
-        let dest = folder.join("Made-up Quest (steam-1)/a.zip");
-        let about = About { there: true, ..Default::default() };
-        let write = || write_about(&dest, &plan_of(&root, &["a.sav"]), &about);
-        assert!(matches!(write(), Err(Error::Write(_))));
-        assert!(!folder.exists());
-        fs::create_dir(&folder).unwrap();
-        write().unwrap();
-        fs::remove_file(&dest).unwrap();
-        write().unwrap();
     }
 
     /// The save-location list's name is kept in the index when known; an index without it (made

@@ -192,10 +192,7 @@ fn filled_key(ctx: &egui::Context) -> Id {
 /// The content area of the dialog filling this window, when `ui` draws that dialog: its footer
 /// goes at the bottom of it (dialogs/footer.rs).
 pub(crate) fn filled_body(ui: &egui::Ui) -> Option<egui::Rect> {
-    // (Not in the closure: that holds egui's lock, and taking it twice waits for ever when another thread asks for
-    // a frame in between.)
-    let key = filled_key(ui.ctx());
-    let f = ui.data(|d| d.get_temp::<Filled>(key))?;
+    let f = ui.data(|d| d.get_temp::<Filled>(filled_key(ui.ctx())))?;
     (f.layer == ui.layer_id()).then_some(f.body)
 }
 
@@ -580,36 +577,6 @@ mod tests {
         assert_eq!(first_size(Some(vec2(640.0, 900.0)), d, Some(vec2(1920.0, 1080.0))), vec2(640.0, 900.0));
         assert_eq!(first_size(Some(vec2(300.0, 200.0)), d, None), MIN_SIZE);
         assert_eq!(first_size(Some(vec2(4000.0, 3000.0)), d, Some(vec2(1920.0, 1080.0))), vec2(1920.0, 1080.0));
-    }
-
-    /// A dialog is drawn while another thread asks for a new frame (a backup that ends, a picture that is there):
-    /// neither waits for the other for good.
-    #[test]
-    fn a_dialog_is_drawn_while_another_thread_asks_for_a_frame() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let (done, drawn) = std::sync::mpsc::channel();
-        // (On a thread of its own, so that a deadlock fails the test and doesn't hold it up.)
-        std::thread::spawn(move || {
-            let ctx = egui::Context::default();
-            let stop = std::sync::Arc::new(AtomicBool::new(false));
-            let (asks, until) = (ctx.clone(), stop.clone());
-            let other = std::thread::spawn(move || {
-                while !until.load(Ordering::Relaxed) {
-                    asks.request_repaint();
-                }
-            });
-            let _ = ctx.run_ui(Default::default(), |ui| {
-                for _ in 0..200_000 {
-                    assert!(filled_body(ui).is_none());
-                }
-            });
-            stop.store(true, Ordering::Relaxed);
-            other.join().unwrap();
-            done.send(()).unwrap();
-        });
-        drawn
-            .recv_timeout(std::time::Duration::from_secs(60))
-            .expect("the dialog and the other thread wait for each other");
     }
 
     #[test]

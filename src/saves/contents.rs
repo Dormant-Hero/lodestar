@@ -93,12 +93,8 @@ mod tests {
     fn a_backup_holds_its_folders_and_what_is_in_them() {
         let idx = Index {
             roots: vec![
-                RootRec {
-                    path: "/h/.local/share/Game".into(),
-                    portable: "<home>/.local/share/Game".into(),
-                    ..Default::default()
-                },
-                RootRec { path: "/h/.config/Game".into(), portable: String::new(), ..Default::default() },
+                RootRec { path: "/h/.local/share/Game".into(), portable: "<home>/.local/share/Game".into() },
+                RootRec { path: "/h/.config/Game".into(), portable: String::new() },
             ],
             files: vec![
                 file(0, "slot2.sav", 20),
@@ -134,7 +130,7 @@ mod tests {
     #[test]
     fn a_long_folder_shows_the_first_and_counts_the_rest() {
         let idx = Index {
-            roots: vec![RootRec { path: "/s".into(), portable: String::new(), ..Default::default() }],
+            roots: vec![RootRec { path: "/s".into(), portable: String::new() }],
             files: (0..SHOWN + 3).map(|i| file(0, &format!("f{i:02}.sav"), 2)).chain([file(5, "x", 9)]).collect(),
             ..Default::default()
         };

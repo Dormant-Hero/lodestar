@@ -103,7 +103,6 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
         game: game(),
-        split: Default::default(),
         store_name: String::new(),
         also: vec![],
         place: &|i| Ok(Placed { roots: i.roots.clone(), left: vec![] }),
@@ -112,7 +111,6 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         fits_file: &|_| false,
         watch_dirs: vec![],
         steam_appid: None,
-        windows: false,
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
@@ -124,7 +122,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
 }
 
 fn undo_backups(f: &Fx) -> Vec<archive::Index> {
-    super::super::store::list_game(&f.folder, &game(), &Default::default())
+    super::super::store::list_game(&f.folder, &game())
         .into_iter()
         .filter(|b| b.kind == archive::Kind::BeforeRestore)
         .map(|b| archive::verify(&b.path).unwrap())
@@ -377,7 +375,7 @@ fn the_saves_you_had_stay_after_many_restores() {
         if done.same {
             assert_eq!(done.undo, None, "a restore that changes nothing keeps no undo");
         }
-        super::super::store::enforce(&f.folder, None, &limits, done.undo.as_slice(), 9_000);
+        super::super::store::enforce(&f.folder, &limits, done.undo.as_slice(), 9_000);
     }
     let undo = undo_backups(&f);
     assert_eq!(undo.len(), 1);
@@ -389,7 +387,7 @@ fn the_saves_you_had_stay_after_many_restores() {
     );
     // The saves become what they were again (the player went back in the game); restoring once
     // more finds the same saves in the earlier undo and keeps no second copy.
-    let first = super::super::store::list_game(&f.folder, &game(), &Default::default())
+    let first = super::super::store::list_game(&f.folder, &game())
         .into_iter()
         .find(|b| b.kind == archive::Kind::BeforeRestore)
         .unwrap()
@@ -417,7 +415,7 @@ fn only_this_games_backup_and_folders() {
     // the saves it replaces are kept with its backups now.
     other.also = vec![game().key()];
     restore(&other, Faults::default()).unwrap();
-    let kept = super::super::store::list_game(&f.folder, &other.game, &Default::default());
+    let kept = super::super::store::list_game(&f.folder, &other.game);
     assert_eq!(kept.iter().map(|b| b.kind).collect::<Vec<_>>(), [archive::Kind::BeforeRestore]);
     let f = fx();
     let before = snapshot(&f.home);
@@ -704,7 +702,7 @@ fn a_damaged_or_tampered_backup_is_refused() {
     let idx = Index {
         format: 1,
         game: game(),
-        roots: vec![archive::RootRec { path: g.saves.to_string_lossy().into(), ..Default::default() }],
+        roots: vec![archive::RootRec { path: g.saves.to_string_lossy().into(), portable: String::new() }],
         files: vec![archive::FileRec {
             root: 0,
             rel: "../../.bashrc".into(),

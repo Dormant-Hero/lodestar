@@ -112,6 +112,9 @@ pub enum LaunchEvent {
 /// (`launch::track`: its setup step, its shader work).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SteamStep {
+    /// Installing an update of Steam's own before it starts (its small "Installing update"
+    /// window), when Lodestar started Steam.
+    Updating,
     /// Getting the game ready: its install scripts (first-run installers, redistributables),
     /// checking its shader depot, stats, controller layout and the like.
     Setup,
@@ -153,6 +156,7 @@ impl SteamStep {
     /// The Starting line for game `name` while Steam does this.
     pub fn line(self, name: &str) -> String {
         match self {
+            SteamStep::Updating => "Steam is updating itself…".into(),
             SteamStep::Setup => format!("Steam is getting {name} ready…"),
             SteamStep::Downloading => format!("Steam is downloading what {name} needs…"),
             SteamStep::Verifying => format!("Steam is checking {name}'s files…"),

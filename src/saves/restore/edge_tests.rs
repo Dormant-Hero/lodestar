@@ -86,7 +86,6 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
         game: game(),
-        split: Default::default(),
         store_name: String::new(),
         also: vec![],
         place: &|i| Ok(Placed { roots: i.roots.clone(), left: vec![] }),
@@ -95,7 +94,6 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         fits_file: &|_| false,
         watch_dirs: vec![],
         steam_appid: None,
-        windows: false,
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
@@ -260,81 +258,6 @@ fn kept_files_of_a_finished_restore_are_reported() {
 }
 
 // ---- new attacks on bb83a4b3 ---------------------------------------------------------------
-
-/// Cut off, and the drive with the save folder isn't there at the next start: nothing is said to be put back,
-/// other restores go on, and it is finished once the drive is there.
-#[test]
-fn an_interrupted_restore_waits_for_its_drive() {
-    for point in [Point::Aside(0), Point::Place(0), Point::Place(1), Point::Commit] {
-        for empty in [false, true] {
-            let f = fx_at(&[".local/share/madeup"], &[TWO], &[TWO_OLD]);
-            assert!(restore(&req(&f, &ok), Faults { fail: None, crash: Some(point) }).is_err());
-            let away = f.home.join("unplugged");
-            fs::rename(&f.roots[0], &away).unwrap();
-            if empty {
-                fs::create_dir(&f.roots[0]).unwrap(); // Where the drive goes.
-            }
-            let r = recover(&f.journal, &ok_w).unwrap();
-            assert_eq!(r.away.as_deref(), Some(f.roots[0].as_path()), "{point:?}");
-            assert!(!r.settled && !r.message().contains("were put back"), "{}", r.message());
-            assert!(!journal_path(&f.journal).exists(), "it holds up no other restore");
-            assert!(unfinished(&f.journal, &HashSet::new()), "looked at when Lodestar starts, with backups off too");
-            for _ in 0..2 {
-                assert!(
-                    recover(&f.journal, &ok_w).is_none()
-                        && recover_waiting(&f.journal, &HashSet::new(), &ok_w).is_empty(),
-                    "once"
-                );
-            }
-            if empty {
-                fs::remove_dir(&f.roots[0]).unwrap();
-            }
-            fs::rename(&away, &f.roots[0]).unwrap();
-            let r = recover_waiting(&f.journal, &HashSet::new(), &ok_w);
-            assert!(r.len() == 1 && r[0].settled && r[0].message().contains("put back as they were"), "{r:?}");
-            assert_eq!(fs::read(f.roots[0].join("a.sav")).unwrap(), b"old a");
-            assert_eq!(fs::read(f.roots[0].join("sub/x/b.sav")).unwrap(), b"old b");
-            assert_eq!(files_under(&f.roots[0]).len(), 2, "nothing left over");
-            assert!(!unfinished(&f.journal, &HashSet::new()));
-        }
-    }
-}
-
-/// The player really deleted the folder, and the game made it again: it no longer waits, the saves there stay,
-/// and the message says where the earlier ones were.
-#[test]
-fn an_interrupted_restore_stops_waiting_for_a_deleted_folder() {
-    let f = fx_at(&[".local/share/madeup"], &[TWO], &[TWO_OLD]);
-    assert!(restore(&req(&f, &ok), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
-    let stage = journal_of(&f).stages[0].clone();
-    fs::remove_dir_all(&f.roots[0]).unwrap();
-    assert!(recover(&f.journal, &ok_w).unwrap().away.is_some());
-    put(&f.roots[0].join("a.sav"), b"a new game");
-    let r = recover_waiting(&f.journal, &HashSet::new(), &ok_w);
-    assert!(r.len() == 1 && r[0].settled, "{r:?}");
-    assert_eq!(r[0].lost.as_ref(), Some(&stage));
-    assert!(r[0].message().contains("Before a restore"), "{}", r[0].message());
-    assert_eq!(fs::read(f.roots[0].join("a.sav")).unwrap(), b"a new game");
-    assert!(recover_waiting(&f.journal, &HashSet::new(), &ok_w).is_empty());
-}
-
-/// A cut-off restore into a folder that had no saves, which was deleted since and got the same saves again:
-/// there is nothing to put back, so it is finished, and they stay.
-#[test]
-fn an_interrupted_restore_into_an_empty_folder_ends_when_that_is_made_again() {
-    let f = fx_at(&[".local/share/madeup"], &[TWO], &[&[]]);
-    assert!(restore(&req(&f, &ok), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
-    fs::remove_dir_all(&f.roots[0]).unwrap();
-    assert!(recover(&f.journal, &ok_w).unwrap().away.is_some());
-    for (rel, b) in TWO {
-        put(&f.roots[0].join(rel), b);
-    }
-    let r = recover_waiting(&f.journal, &HashSet::new(), &ok_w);
-    assert!(r.len() == 1 && r[0].settled && r[0].message().contains("left as they are"), "{r:?}");
-    assert!(!unfinished(&f.journal, &HashSet::new()));
-    assert_eq!(files_under(&f.roots[0]).len(), 2);
-    assert_eq!(fs::read(f.roots[0].join("a.sav")).unwrap(), b"NEW a");
-}
 
 /// A flattened kept name colliding with a file already there: never replaced.
 #[test]

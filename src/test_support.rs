@@ -25,47 +25,9 @@ pub(crate) fn write_file(p: &Path, bytes: impl AsRef<[u8]>) {
     std::fs::write(p, bytes).unwrap();
 }
 
-/// The folder `p`, made: a backup folder the player chose is there.
-pub(crate) fn made(p: impl AsRef<Path>) -> std::path::PathBuf {
-    std::fs::create_dir_all(&p).unwrap();
-    p.as_ref().to_path_buf()
-}
-
-/// Make the file at `p` executable (0o755), and ready to be started.
-///
-/// A program that another test starts while `p` is written holds a copy of the open file for a moment, and until
-/// that is gone Linux doesn't start `p` ("Text file busy"). So wait for it: a read lease is only given on a file that
-/// nothing has open for writing.
+/// Make the file at `p` executable (0o755).
 pub(crate) fn chmod_exe(p: &Path) {
-    use std::os::fd::AsRawFd;
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let f = std::fs::File::open(p).unwrap();
-    let start = std::time::Instant::now();
-    // SAFETY: `f` is open for the whole call; closing it gives the lease back.
-    while unsafe { libc::fcntl(f.as_raw_fd(), libc::F_SETLEASE, libc::F_RDLCK) } != 0
-        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::WouldBlock
-        && start.elapsed() < std::time::Duration::from_secs(10)
-    {
-        std::thread::sleep(std::time::Duration::from_millis(2));
-    }
-}
-
-/// A program just written starts also when something else still has it open for writing for a moment.
-#[test]
-fn a_program_just_written_can_be_started() {
-    let dir = tempfile::tempdir().unwrap();
-    let exe = dir.path().join("sleep");
-    std::fs::copy("/bin/sleep", &exe).unwrap();
-    let held = std::fs::OpenOptions::new().append(true).open(&exe).unwrap();
-    let busy = std::process::Command::new(&exe).arg("0").status().unwrap_err();
-    assert_eq!(busy.kind(), std::io::ErrorKind::ExecutableFileBusy);
-    let held = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        drop(held);
-    });
-    chmod_exe(&exe);
-    assert!(std::process::Command::new(&exe).arg("0").status().unwrap().success());
-    held.join().unwrap();
 }
 
 /// Write `body` at `p` (parent folders included) and make it executable (0o755).

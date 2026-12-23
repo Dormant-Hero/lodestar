@@ -228,19 +228,6 @@ impl Manifest {
     }
 }
 
-impl Entry {
-    /// One of its save paths names a file such as `name` (`…/config.cfg`, `…/*.ini`), so that is a
-    /// save whatever its name looks like. A path that names only a folder says nothing of the files
-    /// in it.
-    pub fn names_save(&self, name: &str) -> bool {
-        self.files.iter().filter(|f| f.is_save()).any(|f| {
-            let last = f.path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default();
-            let ending = last.rsplit_once('.').map_or("", |(_, e)| e);
-            !ending.is_empty() && !super::walk::has_glob(ending) && super::walk::glob_match(last, name, true)
-        })
-    }
-}
-
 /// How a game was matched with the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Match {

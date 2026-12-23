@@ -12,6 +12,12 @@
 //! * `logs/shader_log.txt`: `Still replaying <id> (34%, 21872/31954).` about every ten seconds
 //!   while Steam processes the game's shaders.
 //!
+//! * `logs/bootstrap_log.txt`, only when Lodestar starts Steam: Steam updating itself before it
+//!   starts (`Found pending update`, `Extracting package...`, `Cleaning up...`; or downloading the
+//!   update first), in a small window of its own, until `Update complete, launching Steam...`.
+//!   An error or anything that isn't the update ends it. Steam looks for updates while it runs too
+//!   (`Background update loop …`): without a window, so that doesn't count.
+//!
 //! content_log.txt says an update's size only once, when it starts (`update started : download
 //! 0/404499168`), so updates get no progress; at a launch Steam's download (DownloadingDepots) is
 //! often the game's shader depot rather than a game update, so the line names neither.
@@ -37,6 +43,38 @@ pub enum Said {
     Shaders(u8),
     /// Steam gave up starting the game (`AppError_<n>`).
     Failed(u32),
+    /// Steam updates itself before it starts (true), or no longer does.
+    Updating(bool),
+}
+
+/// What `line` of bootstrap_log says about Steam updating itself as it starts.
+pub fn bootstrap(line: &str) -> Option<Said> {
+    let t = line.strip_prefix('[')?.split_once("] ")?.1.trim_end();
+    if t.starts_with("Error") || t.contains("failed") {
+        return Some(Said::Updating(false));
+    }
+    const UPDATES: [&str; 6] = [
+        "Checking for update on startup",
+        "Found pending update",
+        "Installing update...",
+        "Extracting package...",
+        "Cleaning up...",
+        // Exactly this: while Steam runs, it logs its background download as "Downloading
+        // update (1,234 of 260,542 KB)...".
+        "Downloading update...",
+    ];
+    if UPDATES.contains(&t) {
+        return Some(Said::Updating(true));
+    }
+    const OTHERS: [&str; 6] = [
+        "Update complete",
+        "Nothing to do",
+        "Shutdown",
+        "Startup - ",
+        "Verifying installation",
+        "Background update loop",
+    ];
+    OTHERS.iter().any(|o| t.starts_with(o)).then_some(Said::Updating(false))
 }
 
 /// What `line` of console_log says about `appid`'s launch.
@@ -108,6 +146,8 @@ pub struct Launch {
     pub asks: Option<SteamAsk>,
     /// Steam gave up (`AppError_<n>`).
     pub failed: Option<u32>,
+    /// Steam updates itself before it starts.
+    pub updating: bool,
 }
 
 impl Launch {
@@ -120,6 +160,7 @@ impl Launch {
                 // tried again (Steam runs that as a new action for the same game).
                 self.asks = None;
                 self.failed = None;
+                self.updating = false;
             }
             Said::Asks(a) => self.asks = Some(a),
             Said::Answered => self.asks = None,
@@ -129,22 +170,28 @@ impl Launch {
                 }
             }
             Said::Failed(n) => self.failed = Some(n),
+            Said::Updating(on) => self.updating = on,
         }
     }
 
-    /// What to show: that Steam gave up, else its question, else its step.
+    /// What to show: that Steam gave up, else its question, else that it updates itself, else
+    /// its step.
     pub fn shown(&self) -> Option<SteamStep> {
-        self.failed.map(SteamStep::Failed).or(self.asks.map(SteamStep::Asks)).or(self.step)
+        self.failed
+            .map(SteamStep::Failed)
+            .or(self.asks.map(SteamStep::Asks))
+            .or(self.updating.then_some(SteamStep::Updating))
+            .or(self.step)
     }
 }
 
-/// The three logs, followed from where they ended when the launch began.
-#[derive(Debug, Default)]
+/// The logs, followed from where they ended when the launch began.
+#[derive(Clone, Debug, Default)]
 pub struct Tail {
     files: Vec<Followed>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Followed {
     path: PathBuf,
     kind: Kind,
@@ -157,13 +204,15 @@ struct Followed {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
+    Bootstrap,
     Console,
     Shader,
 }
 
 impl Tail {
     /// From the end of the logs of every Steam install among `roots` (each log folder once).
-    pub fn new(roots: &[PathBuf]) -> Tail {
+    /// `starts_steam`: this launch starts Steam, so whether it updates itself first is read too.
+    pub fn new(roots: &[PathBuf], starts_steam: bool) -> Tail {
         let mut dirs: Vec<PathBuf> = vec![];
         for r in roots {
             let d = r.join("logs");
@@ -174,7 +223,14 @@ impl Tail {
         }
         let mut files = vec![];
         for d in dirs {
-            for (name, kind) in [("console_log.txt", Kind::Console), ("shader_log.txt", Kind::Shader)] {
+            for (name, kind) in [
+                ("bootstrap_log.txt", Kind::Bootstrap),
+                ("console_log.txt", Kind::Console),
+                ("shader_log.txt", Kind::Shader),
+            ] {
+                if kind == Kind::Bootstrap && !starts_steam {
+                    continue;
+                }
                 let path = d.join(name);
                 let meta = std::fs::metadata(&path).ok();
                 let at = meta.as_ref().map_or(0, |m| m.len());
@@ -192,6 +248,7 @@ impl Tail {
         for f in &mut self.files {
             for line in f.new_lines() {
                 let said = match f.kind {
+                    Kind::Bootstrap => bootstrap(&line),
                     Kind::Console => console(&line, appid),
                     Kind::Shader => shader(&line, appid),
                 };
@@ -331,6 +388,79 @@ mod tests {
         assert_eq!((l.failed, l.shown()), (None, Some(SteamStep::Cloud)));
     }
 
+    /// Steam updating itself, as its log said on the real machine (23 and 24 November and
+    /// December): a waiting update installed, one downloaded first, and one that failed.
+    #[test]
+    fn steam_updating_itself() {
+        let run = |lines: &[&str]| -> Vec<bool> {
+            let mut l = Launch::default();
+            lines
+                .iter()
+                .map(|t| {
+                    if let Some(s) = bootstrap(&line(t)) {
+                        l.take(s);
+                    }
+                    assert_eq!(l.shown(), l.updating.then_some(SteamStep::Updating), "{t}");
+                    l.updating
+                })
+                .collect()
+        };
+        let waiting = [
+            ("Startup - updater built Dec 20 2026 22:58:11", false),
+            ("Opted in to client beta 'publicbeta' via beta file", false),
+            ("Found pending update", true),
+            ("Installing update...", true),
+            ("Extracting package...", true),
+            ("Installing update...", true),
+            ("Cleaning up...", true),
+            ("Update complete, launching Steam...", false),
+            ("Shutdown", false),
+            ("Startup - updater built Dec 21 2026 22:00:29", false),
+            ("Verifying installation...", false),
+            ("Verification complete", false),
+        ];
+        assert_eq!(run(&waiting.map(|x| x.0)), waiting.map(|x| x.1));
+        let downloaded = [
+            ("Checking for update on startup", true),
+            ("Checking for available updates...", true),
+            ("Manifest download: send request", true),
+            ("Downloading update (14,076 of 260,542 KB)...", true),
+            ("Download complete.", true),
+            ("Extracting package...", true),
+            ("Update complete, launching Steam...", false),
+        ];
+        assert_eq!(run(&downloaded.map(|x| x.0)), downloaded.map(|x| x.1));
+        assert_eq!(run(&["Checking for update on startup", "Nothing to do"]), [true, false]);
+        let failed = ["Downloading update...", "Error: Download failed: http error 0"];
+        assert_eq!(run(&failed), [true, false], "its window may say so: left alone");
+        // While Steam runs it looks for updates and downloads them without a window.
+        let background = [
+            "Background update loop checking for update. . .",
+            "Checking for available updates...",
+            "Downloading update (137,967 of 223,700 KB)...",
+            "Download complete.",
+        ];
+        assert_eq!(run(&background), [false; 4]);
+        assert_eq!(bootstrap("Found pending update"), None, "not a whole line");
+    }
+
+    /// The updater's log counts only for a launch that starts Steam, and Steam working on the
+    /// game ends the update.
+    #[test]
+    fn the_updaters_log_is_read_when_the_launch_starts_steam() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Steam");
+        std::fs::create_dir_all(root.join("logs")).unwrap();
+        let mut cold = Tail::new(std::slice::from_ref(&root), true);
+        let mut warm = Tail::new(std::slice::from_ref(&root), false);
+        std::fs::write(root.join("logs/bootstrap_log.txt"), line("Found pending update\n")).unwrap();
+        assert_eq!(cold.read(APP), vec![Said::Updating(true)]);
+        assert!(warm.read(APP).is_empty());
+        let mut l = Launch { updating: true, ..Default::default() };
+        l.take(Said::Step(SteamStep::Setup));
+        assert_eq!(l.shown(), Some(SteamStep::Setup));
+    }
+
     #[test]
     fn the_tail_reads_only_new_whole_lines_of_each_log() {
         let dir = tempfile::tempdir().unwrap();
@@ -345,7 +475,7 @@ mod tests {
         // The same install twice (a link to it): read once.
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&root, &link).unwrap();
-        let mut t = Tail::new(&[root.clone(), link, dir.path().join("none")]);
+        let mut t = Tail::new(&[root.clone(), link, dir.path().join("none")], false);
         assert_eq!(t.files.len(), 2);
         assert!(t.read(APP).is_empty(), "what was there before the launch isn't read");
         let mut f = std::fs::OpenOptions::new().append(true).open(&console_log).unwrap();

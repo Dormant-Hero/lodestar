@@ -236,9 +236,9 @@ pub(crate) fn steam_asks(st: &AppState, id: GameId) -> bool {
     st.starting_via_steam(id) && st.launcher.steam_step(id).is_some_and(|s| s.needs_player())
 }
 
-/// Steam named a step of its own for `id` (getting it ready, its shaders …): from then on its
-/// windows are kept under Lodestar (while it doesn't need the player). Before (a sign-in, Steam
-/// updating itself) they're left alone.
+/// Steam named a step of its own for `id` (updating itself, getting the game ready, its shaders
+/// …): from then on its windows are kept under Lodestar (while it doesn't need the player).
+/// Before (a sign-in) they're left alone.
 pub(crate) fn steam_working(st: &AppState, id: GameId) -> bool {
     if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
         return f.step.is_some();
@@ -379,8 +379,8 @@ fn set_fake(f: Option<Fake>) {
 }
 
 /// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
-/// `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
-/// `starting-launching`: Steam getting the game ready, downloading for it, processing its
+/// `starting-updating` / `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
+/// `starting-launching`: Steam updating itself, getting the game ready, downloading for it, processing its
 /// shaders with Steam's progress, asking the player, starting it; `running` (or `playing`) /
 /// `paused`: the game runs, paused for `paused`; `resume-missed` / `resume-gone`: the game runs,
 /// and the controller UI shows Resume's message). Returns false for another `what` or a run that
@@ -389,6 +389,7 @@ pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     use crate::launch::SteamStep;
     let (kind, step) = match what {
         "starting" => (FakeKind::Starting, None),
+        "starting-updating" => (FakeKind::Starting, Some(SteamStep::Updating)),
         "starting-setup" => (FakeKind::Starting, Some(SteamStep::Setup)),
         "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders(Some(34)))),
         "starting-download" => (FakeKind::Starting, Some(SteamStep::Downloading)),

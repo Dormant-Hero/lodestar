@@ -128,7 +128,6 @@ impl Numbered {
                 Ok(Some(_)) if taken.twin => self.passed.push((at, Passed::Twin)),
                 Ok(Some(one)) => {
                     out.skipped.extend(one.skipped);
-                    out.unread.extend(one.unread);
                     for (root, files) in one.roots {
                         out.roots.entry(root).or_default().extend(files);
                     }

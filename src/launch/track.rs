@@ -755,7 +755,7 @@ fn update_steam(
         // Steps that log nothing for a long while (a download, Steam's question) keep the wait
         // going, up to a limit: Steam logs nothing when the player dismisses its question.
         let longest = match step {
-            Some(SteamStep::Downloading | SteamStep::Verifying) => Some(STEAM_DOWNLOAD_WAIT),
+            Some(SteamStep::Updating | SteamStep::Downloading | SteamStep::Verifying) => Some(STEAM_DOWNLOAD_WAIT),
             Some(SteamStep::Asks(_)) => Some(STEAM_QUESTION_WAIT),
             _ => None,
         };
@@ -1793,8 +1793,8 @@ fn normalized(path: &str) -> String {
 
 /// Steam's logs from where they end now, to follow a launch through Steam (unit tests never read
 /// the user's real ones).
-pub(crate) fn steam_log_tail() -> super::steam::logs::Tail {
-    super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() })
+pub(crate) fn steam_log_tail(starts_steam: bool) -> super::steam::logs::Tail {
+    super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() }, starts_steam)
 }
 
 /// Where Steam is installed here, as its processes show it: its usual folders as they are and as
@@ -2827,7 +2827,7 @@ mod tests {
         let to = Duration::from_secs(180);
         let prep = |step| LaunchEvent::Preparing { id: 9, step };
         let mut e = steam_entry(t0);
-        e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
+        e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root), true));
         let mut ev = vec![];
         assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1), to));
         assert!(ev.is_empty(), "the line from before the launch isn't read: {ev:?}");
@@ -2840,7 +2840,7 @@ mod tests {
         assert_eq!(ev, vec![prep(Some(SteamStep::Setup)), prep(Some(SteamStep::Shaders(Some(15))))]);
         // Silence for longer than the wait: given up as before.
         let mut quiet = steam_entry(t0);
-        quiet.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
+        quiet.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root), true));
         let mut qev = vec![];
         assert!(update_steam(&mut quiet, 570, &[], &mut qev, at(181), to));
         // A question in Steam's window: the wait goes on however long the player takes.
@@ -2875,7 +2875,7 @@ mod tests {
             ("changed task to DownloadingDepots with \"\"", STEAM_DOWNLOAD_WAIT),
         ] {
             let mut e = steam_entry(t0);
-            e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
+            e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root), true));
             let mut f = std::fs::OpenOptions::new().append(true).open(&console).unwrap();
             writeln!(f, "[t] GameAction [AppID 570, ActionID 1] : LaunchApp {line}").unwrap();
             let mut ev = vec![];

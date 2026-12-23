@@ -124,9 +124,11 @@ fn started(value: &str) -> Vec<String> {
 /// `sh` starts exactly that program with those arguments.
 #[test]
 fn an_odd_path_really_starts() {
+    use std::os::unix::fs::PermissionsExt;
     let rig = Rig::new();
     let app = rig.appimage("x=1 50%U \"q\" $HOME `id`/L.AppImage");
-    crate::test_support::write_exe(&app, "#!/bin/sh\nprintf '%s|' \"$0\" \"$@\"\n");
+    std::fs::write(&app, "#!/bin/sh\nprintf '%s|' \"$0\" \"$@\"\n").unwrap();
+    std::fs::set_permissions(&app, std::fs::Permissions::from_mode(0o755)).unwrap();
     let text = entry(app.to_str().unwrap());
     let argv = parse_exec(DesktopEntry::parse(&text).unwrap().get("Exec").unwrap());
     let out = std::process::Command::new(&argv[0]).args(&argv[1..]).output().unwrap();

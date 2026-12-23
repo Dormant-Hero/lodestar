@@ -12,7 +12,6 @@ pub mod copies;
 pub mod moved;
 pub mod numbered;
 pub mod others;
-pub mod sandbox;
 
 use super::manifest::{Entry, Manifest};
 use super::walk::{self, Found, Pattern};
@@ -27,8 +26,6 @@ pub struct GameInfo {
     /// Names to match the list by (the player's name for it, then the store's).
     pub names: Vec<String>,
     pub install_dir: Option<PathBuf>,
-    /// It is a Windows game (false: a Linux one), when the library knows.
-    pub windows: Option<bool>,
     pub steam_appid: Option<u64>,
     pub gog_id: Option<u64>,
     /// The prefix from the game's launch (`WINEPREFIX`, Steam's compat data).
@@ -66,8 +63,6 @@ pub struct GameInfo {
     pub copies: Vec<copies::Copy>,
     /// Whether what is kept under its Lutris number is its own isn't settled yet.
     pub number: Option<super::number::Unsettled>,
-    /// Which backups in another game's folder are whose.
-    pub split: super::store::Split,
     /// Whether what runs the game keeps its saves in the store's cloud.
     pub syncs: Syncs,
     /// Backups made for this game while it had another id (removed from the library and added
@@ -75,12 +70,6 @@ pub struct GameInfo {
     pub adopted: Vec<super::archive::GameRef>,
     /// An emulated game: its ROM and the emulators, for its emulator's saves.
     pub emu: Option<super::emu::EmuGame>,
-    /// An online game automatic backups leave out ([`super::online::left_out`]).
-    pub online: bool,
-    /// Backed up when its saves change (`rules::When::OnChange`): how they are is kept for the next look.
-    pub on_change: bool,
-    /// No folder is guessed to be its saves ([`super::online::never_alone`]).
-    pub never_alone: bool,
 }
 
 /// Whether what runs a game keeps its saves in its store's cloud: only then is it left out of
@@ -223,16 +212,13 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     let mut out = g.clone();
     // A prefix set in Lodestar isn't the one whose games Lutris can count: taken as shared.
     let elsewhere = out.launch_prefix.is_some() && out.launch_prefix != l.prefix;
-    let lutris_prefix = l.prefix.clone();
     out.launch_prefix = out.launch_prefix.or(l.prefix);
     // Steam's own folder (a "Steam for Windows" game's .exe is Steam's) holds every game's and
     // Steam's own files: never the game's folder.
     let (steam, folders): (Vec<PathBuf>, Vec<PathBuf>) = l.folders.into_iter().partition(|d| is_steam_root(d));
     // … nor a folder holding it (the prefix Steam is in, Lutris's game folder for such a game).
     let steamy = |d: &Path| is_steam_root(d) || steam.iter().any(|r| r.starts_with(d));
-    // … nor the prefix or a folder holding it, with the game's program on that prefix's drive.
-    let holds = |d: &Path| lutris_prefix.as_deref().is_some_and(|p| super::lutris::holds(d, p));
-    if out.install_dir.as_deref().is_some_and(|d| steamy(d) || l.around && holds(d)) {
+    if out.install_dir.as_deref().is_some_and(steamy) {
         out.install_dir = None;
     }
     let folders: Vec<PathBuf> = folders.into_iter().filter(|d| !steamy(d)).collect();
@@ -306,7 +292,7 @@ fn is_steam_root(d: &Path) -> bool {
 }
 
 /// Steam's user ids in a Steam folder (the folders in its `userdata`: names only).
-pub(super) fn steam_user_ids(root: &Path) -> Vec<String> {
+fn steam_user_ids(root: &Path) -> Vec<String> {
     let mut users: Vec<String> = std::fs::read_dir(root.join("userdata"))
         .into_iter()
         .flatten()
@@ -328,26 +314,6 @@ pub fn launcher_saves(source: crate::model::Source, install_dir: Option<&Path>) 
         }
         _ => vec![],
     }
-}
-
-/// `rel` in a Minecraft instance's folder: when it is one of the places of its worlds, the one this
-/// instance uses. (An instance with both game folders uses `.minecraft`.)
-pub fn worlds_in(instance: &Path, rel: &Path) -> PathBuf {
-    let [new, old, plain] = ["minecraft/saves", ".minecraft/saves", "saves"].map(Path::new);
-    if ![new, old, plain].contains(&rel) {
-        return rel.to_path_buf();
-    }
-    let there = |p: &Path| walk::kind_of(&instance.join(p)) != walk::Kind::Missing;
-    let now = if there(Path::new("instance.json")) {
-        plain
-    } else if there(Path::new(".minecraft")) {
-        old
-    } else if there(Path::new("minecraft")) || rel == plain && there(Path::new("instance.cfg")) {
-        new
-    } else {
-        rel
-    };
-    now.to_path_buf()
 }
 
 /// The prefix the player set in the game's own launch options or command (`WINEPREFIX=… %command%`):
@@ -375,12 +341,6 @@ fn options_prefix(g: &crate::model::Game) -> Option<PathBuf> {
 }
 
 impl GameInfo {
-    /// It is a Windows game: the capitals of its folders' and files' names don't matter to it. `prefix`: it
-    /// has a Wine prefix here, which says so when the library doesn't know.
-    pub fn ignores_case(&self, prefix: bool) -> bool {
-        self.emu.is_none() && self.windows.unwrap_or(prefix)
-    }
-
     /// The name its launcher gives it, when the player gave it another; else empty.
     pub fn store_name(&self) -> String {
         self.names.get(1).cloned().unwrap_or_default()
@@ -409,11 +369,6 @@ impl GameInfo {
             },
             names,
             install_dir: g.install_dir.clone(),
-            windows: g.platform.as_deref().map(str::to_lowercase).and_then(|p| match p {
-                p if p.contains("windows") => Some(true),
-                p if p.contains("linux") => Some(false),
-                _ => None,
-            }),
             steam_appid: g.steam_appid().map(u64::from),
             gog_id: (g.source == Source::Gog).then(|| g.source_id.parse().ok()).flatten(),
             launch_prefix: options_prefix(g).or(crate::launch::ActionVars::of(g).prefix.map(PathBuf::from)),
@@ -433,14 +388,10 @@ impl GameInfo {
             prefix_games: 0,
             others: None,
             copies: vec![],
-            on_change: false,
             number: c.unsettled(g),
-            split: c.split(),
             syncs,
             adopted: vec![],
             emu: super::emu::EmuGame::of(g),
-            online: super::online::left_out(g, c),
-            never_alone: super::online::never_alone(g),
         }
     }
 }
@@ -473,14 +424,8 @@ pub struct Env {
     pub steam_cloud: std::collections::HashMap<u64, Vec<CloudRule>>,
     /// The backup folder, for what is backed up already.
     pub backups: Option<PathBuf>,
-    /// The player chose it: it is only made when they do (`away`).
-    pub chosen: bool,
     /// The numbered folders of each prefix looked through so far.
     pub numbered: numbered::Seen,
-    /// The games the launchers' Flatpaks run ([`sandbox`]).
-    pub runs: sandbox::Runs,
-    /// The folders in the home folder programs are run from by their name (`PATH`).
-    pub programs: Vec<PathBuf>,
 }
 
 /// One of a Steam game's Auto-Cloud rules (`ufs/savefiles` in Steam's app info): Steam Cloud keeps
@@ -597,7 +542,6 @@ impl Env {
             steam_users: users,
             home: home.to_path_buf(),
             lutris: super::lutris::installs(home, &xdg_data, &xdg_config),
-            runs: sandbox::Runs::of(home, &xdg_config, &steam_roots),
             xdg_data,
             xdg_config,
             steam_roots,
@@ -608,10 +552,7 @@ impl Env {
             never,
             steam_cloud: Default::default(),
             backups: None,
-            chosen: false,
             numbered: Default::default(),
-            programs: std::env::var_os("PATH")
-                .map_or(vec![], |p| std::env::split_paths(&p).filter(|d| d != home && d.starts_with(home)).collect()),
         }
     }
 }
@@ -648,15 +589,12 @@ pub struct Located {
     pub prefix_own: bool,
     /// The game's folders (its install folder, a Lutris game's working folder and .exe's).
     pub folders: Vec<PathBuf>,
-    /// The first of them: its install folder, when that is known.
-    pub install: Option<PathBuf>,
     /// What was found is only what the game came with, no saves yet: empty placeholder files
     /// (a `dummy.txt` in its save folder), with or without files the list calls settings (its
     /// default `.ini`). Never with a folder of the player's.
     pub shipped: bool,
-    /// Every file found is one the list calls settings, or settings or a log by its name where the
-    /// list names only the folder: its saves are somewhere the list doesn't know (or there are none
-    /// yet). Never with a folder of the player's.
+    /// Every file found is one the list calls settings: its saves are somewhere the list doesn't
+    /// know (or there are none yet). Never with a folder of the player's.
     pub only_settings: bool,
     /// Its progress is in the Windows registry, by the list's word: never backed up.
     pub registry: Option<InRegistry>,
@@ -683,7 +621,7 @@ pub enum InRegistry {
 /// says (its games are for PC), and in the player's own folders only the files named like it.
 fn locate_emulated(g: &GameInfo, e: &super::emu::EmuGame, env: &Env) -> Located {
     let saves = e.saves(&g.own);
-    let mut out = Located { known: saves.unplaced.is_none(), install: g.install_dir.clone(), ..Default::default() };
+    let mut out = Located { known: saves.unplaced.is_none(), ..Default::default() };
     out.found.skip = g.off.iter().chain(&env.never).cloned().collect();
     e.find(&saves, &g.off, &mut out.found);
     // Never the backup folder or Lodestar's own.
@@ -711,9 +649,6 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out.found.skip = g.off.iter().chain(&env.never).cloned().collect();
     out.prefix_own = out.prefix.as_deref().is_some_and(|p| own_prefix(g, env, p));
     out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
-    out.install = g.install_dir.clone();
-    // (Its launcher says where they are, without the list.)
-    out.known = !g.launcher_saves.is_empty();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
     // The files the list calls settings, not saves (for Steam Cloud and Heroic below).
     // Each file the list's paths find, by the most specific path finding it: whether that path is
@@ -780,7 +715,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // 3. Nothing there, and no folder of the player's: the game's own prefix.
     if out.found.file_count() == 0
         && g.own.is_empty()
-        && let Some(p) = out.prefix.clone().filter(|_| out.prefix_own && !g.never_alone)
+        && let Some(p) = out.prefix.clone().filter(|_| out.prefix_own)
     {
         guess(&p, env, &g.names, &mut out.found);
         out.guessed = out.found.file_count() > 0;
@@ -909,27 +844,18 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // ships `Data/SaveGame/dummy.txt` and its `ubi.ini`), not saves.
     if g.own.is_empty() && out.found.file_count() > 0 {
         let setting = |r: &Path, f: &Path| settings.get(&r.join(f)).is_some_and(|(_, s)| *s);
-        let entry = manifest.and_then(|m| m.find(g.steam_appid, g.gog_id, &names));
-        let by_name = |f: &Path| {
-            let n = f.file_name().unwrap_or_default().to_string_lossy();
-            g.emu.is_none() && super::names::surely_no_save(&n) && !entry.is_some_and(|e| e.names_save(&n))
-        };
-        // (`saves`: those that may be.)
-        let (mut empty, mut other, mut saves) = (0, 0, 0);
+        let (mut empty, mut other) = (0, 0);
         for (r, fs) in &out.found.roots {
             for f in fs {
                 match std::fs::symlink_metadata(r.join(f)).map(|m| m.len()) {
                     Ok(0) => empty += 1,
                     _ if setting(r, f) => {}
-                    _ => {
-                        other += 1;
-                        saves += usize::from(!by_name(f));
-                    }
+                    _ => other += 1,
                 }
             }
         }
         out.shipped = empty > 0 && other == 0;
-        out.only_settings = !out.shipped && saves == 0;
+        out.only_settings = empty == 0 && other == 0;
     }
     // 5. The player's own folders and files (never left out).
     // They are walked on their own, so the list's folders never leave them out by filling the
@@ -950,7 +876,6 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     for f in [own, now] {
         out.found.too_many |= f.too_many;
         out.found.skipped.extend(f.skipped);
-        out.found.unread.extend(f.unread);
         for (root, files) in f.roots {
             out.found.roots.entry(root).or_default().extend(files);
         }
@@ -965,8 +890,6 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             }
         }
     }
-    out.found.unread.sort();
-    out.found.unread.dedup();
     // Never Steam's login files, wherever they are (Steam for Windows in a prefix).
     for files in out.found.roots.values_mut() {
         files.retain(|f| !steam_secret(f));
@@ -987,21 +910,10 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out
 }
 
-/// With two Steams here, the one that has `g` and its accounts ([`sandbox::steam_of_two`]): the game sees nothing
-/// of what the other one keeps for it.
-fn its_steam(g: &GameInfo, env: &Env) -> Option<(PathBuf, Vec<String>)> {
-    let root = sandbox::steam_of_two(g, env)?;
-    let users = steam_user_ids(&root);
-    Some((root, users))
-}
-
 /// A Steam game's Steam Cloud folders here (`userdata/<user>/<app id>/remote`, each Steam user).
 pub(super) fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
     let Some(id) = g.steam_appid else { return vec![] };
     let mut v = vec![];
-    if let Some((root, users)) = its_steam(g, env) {
-        return users.iter().map(|u| root.join("userdata").join(u).join(id.to_string()).join("remote")).collect();
-    }
     for root in env.steam_roots.iter().chain(&g.steam_roots) {
         for u in env.steam_users.iter().chain(&g.steam_users) {
             v.push(root.join("userdata").join(u).join(id.to_string()).join("remote"));
@@ -1519,9 +1431,6 @@ fn guess(prefix: &Path, env: &Env, names: &[String], out: &mut walk::Found) {
                     );
                     continue;
                 }
-                if !one.roots.is_empty() {
-                    out.unread.extend(one.unread);
-                }
                 for (root, files) in one.roots {
                     out.roots.entry(root).or_default().extend(files);
                 }
@@ -1550,8 +1459,7 @@ pub fn shared_folder(env: &Env, d: &Path) -> bool {
     env.home.starts_with(d)
         || env.xdg_config.starts_with(d)
         || env.xdg_data.starts_with(d)
-        || sandbox::shared(env, d)
-        || env.never.iter().chain(&env.backups).any(|n| n.starts_with(d))
+        || env.never.iter().any(|n| n.starts_with(d))
 }
 
 /// The folders of the player's own files (`own`; not their folders): such a folder may hold
@@ -1631,20 +1539,6 @@ pub fn game_folders(l: &Located, env: &Env) -> Vec<PathBuf> {
         })
         .cloned()
         .collect()
-}
-
-/// The one of the game's folders `path` is in, for its name (`<base>/…`): its install folder, else (a
-/// Lutris game added by hand has only its .exe) the outermost of the others. `folders`: [`game_folders`].
-pub fn base_of(install: Option<&Path>, folders: &[PathBuf], path: &Path) -> Option<PathBuf> {
-    match install {
-        Some(d) => Some(d.to_path_buf()),
-        None => outermost(folders).into_iter().find(|d| path.starts_with(d)).cloned(),
-    }
-}
-
-/// The folders that are in none of the others.
-pub fn outermost(folders: &[PathBuf]) -> Vec<&PathBuf> {
-    folders.iter().filter(|d| !folders.iter().any(|o| o != *d && d.starts_with(o))).collect()
 }
 
 /// Whether `d`, in the prefix others share `prefix`, isn't a game's own folder: it holds the
@@ -1979,14 +1873,7 @@ fn patterns(
 ) -> (Vec<Pattern>, Vec<PathBuf>) {
     let mut pats = vec![];
     let mut broad = vec![env.home.clone(), env.xdg_data.clone(), env.xdg_config.clone(), PathBuf::from("/")];
-    // (A Linux game's, in its launcher's Flatpak too.)
-    let app = sandbox::of(g, env, prefix);
-    let linux_at = |what: sandbox::In, players: &PathBuf, rest: &str| match app {
-        Some(a) => a.listed(env, what, rest),
-        None => vec![(players.clone(), rest.to_string())],
-    };
     let steam_users: Vec<&String> = env.steam_users.iter().chain(&g.steam_users).collect();
-    let its_steam = its_steam(g, env);
     let game_dir = entry
         .install_dirs
         .first()
@@ -2027,15 +1914,7 @@ fn patterns(
         broad.push(p.join("drive_c"));
     }
     for f in &entry.files {
-        let mut path = f.path.replace('\\', "/");
-        // Steam's own folder for its accounts, written out: in each Steam that is here.
-        let written = ["<xdgData>/Steam/", "<home>/.local/share/Steam/", "<home>/.steam/steam/", "<home>/.steam/root/"];
-        if let Some(own) = written.iter().find_map(|w| path.strip_prefix(w)).filter(|p| p.starts_with("userdata/"))
-            && !env.steam_roots.is_empty()
-            && allowed_for(f, "linux", g.stores)
-        {
-            path = format!("<root>/{own}");
-        }
+        let path = f.path.replace('\\', "/");
         let (head, rest) = match path.split_once('/') {
             Some((h, r)) => (h.to_string(), r.to_string()),
             None => (path.clone(), String::new()),
@@ -2082,19 +1961,10 @@ fn patterns(
                     .cloned()
                     .collect(),
                 &rest,
-                // (Also before a Windows game's prefix is made.)
-                prefix.is_some() || g.ignores_case(false),
+                prefix.is_some(),
                 &env.user,
                 &mut broad,
             ),
-            "<root>" if steam_path && rest.starts_with("userdata/") && its_steam.is_some() => {
-                let (root, users) = its_steam.clone().unwrap_or_default();
-                let filled = users.iter().map(|id| rest.replacen("<storeUserId>", id, 1));
-                let all: Vec<String> = if users.is_empty() { vec![rest.clone()] } else { filled.collect() };
-                for rest in all {
-                    add(vec![root.clone()], &rest, false, &env.user, &mut broad);
-                }
-            }
             // Steam's user ids filled in, so a match is the game's own folder, not all of `userdata`.
             "<root>" if steam_path && rest.contains("<storeUserId>") && !steam_users.is_empty() => {
                 // Only the first is Steam's (`…/remote/<storeUserId>/Saves`: a later one is
@@ -2104,21 +1974,11 @@ fn patterns(
                 }
             }
             "<root>" => add(roots.clone(), &rest, false, &env.user, &mut broad),
-            "<xdgData>" if linux => {
-                for (d, rest) in linux_at(sandbox::In::Data, &env.xdg_data, &rest) {
-                    add(vec![d], &rest, false, &env.user, &mut broad);
-                }
-            }
-            "<xdgConfig>" if linux => {
-                for (d, rest) in linux_at(sandbox::In::Config, &env.xdg_config, &rest) {
-                    add(vec![d], &rest, false, &env.user, &mut broad);
-                }
-            }
+            "<xdgData>" if linux => add(vec![env.xdg_data.clone()], &rest, false, &env.user, &mut broad),
+            "<xdgConfig>" if linux => add(vec![env.xdg_config.clone()], &rest, false, &env.user, &mut broad),
             "<home>" => {
                 if linux {
-                    for (d, rest) in linux_at(sandbox::In::Home, &env.home, &rest) {
-                        add(vec![d], &rest, false, &env.user, &mut broad);
-                    }
+                    add(vec![env.home.clone()], &rest, false, &env.user, &mut broad);
                 }
                 if win && let Some(p) = prefix {
                     for u in &users {
@@ -2181,20 +2041,6 @@ fn patterns(
         }
     }
     (pats, broad)
-}
-
-/// [`portable`], also for a folder in the Flatpak of the game's launcher (`app`): `<xdgData>/…`,
-/// `<xdgConfig>/…`, `<launcherHome>/…`.
-pub fn portable_in(
-    app: Option<&sandbox::App>,
-    root: &Path,
-    prefix: Option<&Path>,
-    base: Option<&Path>,
-    env: &Env,
-) -> String {
-    let named = [prefix, base].into_iter().flatten().any(|d| root.starts_with(d));
-    let its = app.filter(|_| !named).and_then(|a| a.portable(env, root));
-    its.unwrap_or_else(|| portable(root, prefix, base, &env.home))
 }
 
 /// `root` with the parts that differ between computers named: `<prefix>/…`, `<base>/…`,
@@ -3563,25 +3409,6 @@ mod tests {
         }
     }
 
-    /// Worlds go to the folder the instance uses, whichever they were backed up from.
-    #[test]
-    fn worlds_go_where_the_instance_keeps_them() {
-        let h = home();
-        let of = |name: &str, has: &[&str], rel: &str| {
-            let inst = h.env.home.join(name);
-            has.iter().for_each(|f| touch(&inst.join(f)));
-            worlds_in(&inst, Path::new(rel)).to_string_lossy().into_owned()
-        };
-        let (new, old) = ("minecraft/saves", ".minecraft/saves");
-        assert_eq!(of("a", &["instance.cfg", "minecraft/options.txt"], old), new);
-        assert_eq!(of("b", &["instance.cfg", ".minecraft/options.txt"], new), old);
-        assert_eq!(of("c", &["instance.cfg", ".minecraft/options.txt", "minecraft/options.txt"], new), old);
-        assert_eq!(of("d", &["instance.json", "options.txt"], old), "saves");
-        // Not started yet: as it was, but for one of a launcher that has no such folder.
-        assert_eq!((of("e", &["instance.cfg"], old), of("e", &[], "saves")), (old.to_string(), new.to_string()));
-        assert_eq!(of("a", &[], "minecraft/screenshots"), "minecraft/screenshots");
-    }
-
     /// A Steam game's own Steam Cloud folder is found also when the list doesn't name it, and
     /// says Steam Cloud keeps its saves.
     #[test]
@@ -3598,11 +3425,6 @@ mod tests {
         let l = locate(&g, &h.env, Some(&Manifest::default()));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&inst.join("minecraft/saves")]);
         assert_eq!(l.found.file_count(), 1);
-        // Without worlds, Lodestar still knows where they would be.
-        let why = |g: &GameInfo| super::super::report::Why::of(&locate(g, &h.env, None), g, &[]);
-        assert_eq!(why(&g), super::super::report::Why::Found);
-        fs::remove_dir_all(inst.join("minecraft/saves")).unwrap();
-        assert_eq!(why(&g), super::super::report::Why::NoWorlds);
         // Only a Minecraft instance's folder is read so.
         assert!(launcher_saves(crate::model::Source::Steam, Some(&inst)).is_empty());
         assert!(launcher_saves(crate::model::Source::Minecraft, None).is_empty());

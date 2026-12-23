@@ -126,8 +126,6 @@ pub(crate) struct StoreCaps {
     pub save_backups: bool,
     /// It has a backup to restore (right-click → Restore saves…).
     pub has_backup: bool,
-    /// … of its settings alone.
-    pub settings_backup: bool,
 }
 
 impl StoreCaps {
@@ -144,7 +142,6 @@ impl StoreCaps {
             save_backups: st.config.save_backups.enabled
                 && st.library.get(id).is_some_and(crate::saves_app::can_back_up),
             has_backup: st.latest_backup(id).is_some(),
-            settings_backup: st.latest_backup(id).is_some_and(|b| b.settings),
         }
     }
 }

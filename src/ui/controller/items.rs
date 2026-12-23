@@ -67,9 +67,7 @@ impl ControllerUi {
         }
         if st.config.save_backups.enabled {
             let n = st.saves.totals.as_ref().map_or(0, |t| t.games);
-            let value = if st.backup_folder_away(None).is_some() {
-                "Folder isn't there".into()
-            } else if n == 0 {
+            let value = if n == 0 {
                 String::new()
             } else if n == 1 {
                 "1 game".into()
@@ -192,12 +190,6 @@ impl ControllerUi {
             // Not installed: Install leads (Play would only fail or open the store anyway).
             items.push(Item::action(st.install_label(g), Act::Install(id)));
         } else {
-            // (Its page says so: this is one press away in Options, so it comes first.)
-            if st.needs_backup(id) {
-                let changed = matches!(st.save_status(id), Some(crate::saves_app::SaveStatus::Changed { .. }));
-                let why = if changed { "Saves changed" } else { "Not backed up yet" };
-                items.push(Item::value("Back up saves now", why, Act::BackUpSaves(id)));
-            }
             items.push(Item::action("Play", Act::Play(id)));
             // The game's other actions ("Settings", "Launcher" …); the main one is what Play runs.
             for (i, a) in g.edits.actions.iter().enumerate() {
@@ -263,7 +255,7 @@ impl ControllerUi {
             if let Some(b) = st.latest_backup(id) {
                 let value = format!("from {}", crate::saves::store::day_label(b.created));
                 items.push(
-                    Item::value(format!("Restore {}", b.what()), value, Act::AskRestoreSaves(id, b.path))
+                    Item::value("Restore saves", value, Act::AskRestoreSaves(id, b.path))
                         .with_help("Puts its newest backup back. It asks first."),
                 );
             }
