@@ -216,6 +216,8 @@ pub enum Act {
     SavesKeep(Option<GameId>, Option<crate::saves::rules::Keep>),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
+    /// Whether the backups under the game's Lutris number, once another game's, are its own.
+    SavesNumber(GameId, bool),
     /// A on one of its backups: ask first (a centred confirm).
     AskRestoreSaves(GameId, std::path::PathBuf),
     /// The confirm's Restore.

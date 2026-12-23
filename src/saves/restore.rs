@@ -52,12 +52,14 @@ pub struct Request<'a> {
     pub backup: &'a Path,
     /// The game it is restored for: the backup must be this game's, or one of [`also`](Self::also).
     pub game: archive::GameRef,
+    /// The launcher's name for it (`archive::Index::store_name`), for the copy a restore keeps.
+    pub store_name: String,
     /// Keys (`GameRef::key`) of backups that are this game's too: made while it had another id
     /// (removed from the library and added again), found by its name.
     pub also: Vec<String>,
     /// Where the backup's save folders are now, in its order (`aim::aim`), or why one can't be told.
-    /// Every check below is of these.
-    pub place: &'a dyn Fn(&Index) -> Result<Vec<archive::RootRec>, Error>,
+    /// Every check below is of these, but for those that are left alone.
+    pub place: &'a dyn Fn(&Index) -> Result<Placed, Error>,
     /// Whether a save folder is one of this game's (its list paths, its own folders, its prefix
     /// or install folder).
     pub fits: &'a dyn Fn(&Path) -> bool,
@@ -87,6 +89,13 @@ pub struct Request<'a> {
     pub now: i64,
 }
 
+/// A backup's save folders as they are now, and those of them a restore leaves alone.
+#[derive(Clone, Debug, Default)]
+pub struct Placed {
+    pub roots: Vec<archive::RootRec>,
+    pub left: Vec<super::aim::Left>,
+}
+
 /// What recovery asks about before it touches an interrupted restore's files: nothing that may
 /// write them runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,6 +122,10 @@ pub struct Restored {
     pub kept: Vec<PathBuf>,
     /// The save folders that are elsewhere now than when they were backed up: (then, now).
     pub moved: Vec<(PathBuf, PathBuf)>,
+    /// The backup's save folders that weren't put back, and why.
+    pub left: Vec<(PathBuf, super::aim::Why)>,
+    /// What else to know of an emulated game's saves (filled in by the worker).
+    pub emulated: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -762,7 +775,7 @@ fn moved_roots(index: &Index, then: &[String]) -> Vec<(PathBuf, PathBuf)> {
 /// real path is another folder of the same backup with exactly the same files, is left out: those
 /// files are restored once, through the real folder. Any other folder with a link on its way is
 /// still refused ([`check_root`]).
-pub(super) fn without_link_twins(mut index: archive::Index) -> archive::Index {
+pub(super) fn without_link_twins(index: archive::Index) -> archive::Index {
     let files_of = |i: usize| -> std::collections::BTreeSet<(&str, &str)> {
         index.files.iter().filter(|f| f.root == i).map(|f| (f.rel.as_str(), f.sha256.as_str())).collect()
     };
@@ -779,10 +792,33 @@ pub(super) fn without_link_twins(mut index: archive::Index) -> archive::Index {
             twins.push(i);
         }
     }
-    if twins.is_empty() {
+    without(index, &twins)
+}
+
+/// The backup without what a restore leaves alone, and which of its folders that leaves out whole.
+pub(super) fn without_left(mut index: archive::Index, left: &[super::aim::Left]) -> (archive::Index, Vec<usize>) {
+    let had: Vec<bool> = (0..index.roots.len()).map(|i| index.files.iter().any(|f| f.root == i)).collect();
+    index.files.retain(|f| {
+        let rel = archive::plain_rel(&f.rel);
+        !left.iter().any(|l| {
+            l.root == f.root && l.files.as_ref().is_none_or(|files| rel.as_ref().is_some_and(|r| files.contains(r)))
+        })
+    });
+    let gone: Vec<usize> = (0..index.roots.len())
+        .filter(|i| {
+            left.iter().any(|l| l.root == *i && l.files.is_none())
+                || (had[*i] && !index.files.iter().any(|f| f.root == *i))
+        })
+        .collect();
+    (without(index, &gone), gone)
+}
+
+/// The backup without its save folders `gone` and their files.
+fn without(mut index: archive::Index, gone: &[usize]) -> archive::Index {
+    if gone.is_empty() {
         return index;
     }
-    let keep: Vec<usize> = (0..index.roots.len()).filter(|i| !twins.contains(i)).collect();
+    let keep: Vec<usize> = (0..index.roots.len()).filter(|i| !gone.contains(i)).collect();
     index.files = std::mem::take(&mut index.files)
         .into_iter()
         .filter_map(|mut f| {
@@ -963,10 +999,21 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         return Err(Error::OtherGame(index.game.name.clone()));
     }
     let mut index = index;
-    let then: Vec<String> = index.roots.iter().map(|r| r.path.clone()).collect();
-    index.roots = (req.place)(&index)?;
+    // Where the zip has each file: under its folder's number there, which changes here when a folder is left
+    // out. (Files of one name and checksum are the same: any of them does.)
+    let stored: std::collections::HashMap<(String, String), usize> =
+        index.files.iter().map(|f| ((f.rel.clone(), f.sha256.clone()), f.root)).collect();
+    let mut then: Vec<String> = index.roots.iter().map(|r| r.path.clone()).collect();
+    let Placed { roots, left } = (req.place)(&index)?;
+    index.roots = roots;
     if index.roots.len() != then.len() {
         return Err(Error::Unreadable("its save folders couldn't be read".into()));
+    }
+    let (index, gone) = without_left(index, &left);
+    let left: Vec<(PathBuf, super::aim::Why)> = left.into_iter().map(|l| (l.at, l.why)).collect();
+    then = then.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, t)| t).collect();
+    if let Some((p, why)) = left.first().filter(|_| index.files.is_empty()) {
+        return Err(Error::Unplaced(why.line(&p.display().to_string())));
     }
     let moved = moved_roots(&index, &then);
     let index = without_link_twins(index);
@@ -1060,7 +1107,12 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         let dir = super::store::game_dir(req.folder, &req.game);
         let path = super::store::new_path(&dir, req.now);
-        let about = archive::About { console: index.console.clone(), cores: index.cores.clone(), ..Default::default() };
+        let about = archive::About {
+            console: index.console.clone(),
+            cores: index.cores.clone(),
+            store_name: req.store_name.clone(),
+            ..Default::default()
+        };
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
         for f in &made.files {
             if let Some(d) = made.dest(f) {
@@ -1111,7 +1163,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         {
             let _ = std::fs::remove_file(&u);
         }
-        return Ok(Restored { written: 0, same: true, undo: None, left_alone, kept: vec![], moved });
+        let (undo, kept, emulated) = (None, vec![], vec![]);
+        return Ok(Restored { written: 0, same: true, undo, left_alone, kept, moved, left, emulated });
     }
     // Room for the staged files on each drive.
     let mut need: std::collections::HashMap<usize, u64> = Default::default();
@@ -1215,7 +1268,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
                 Err(Ok(e)) => return Err(e.to_string()),
                 Ok(()) => {}
             }
-            stage_file(&mut reader, rec, &staged)
+            let root = stored.get(&(rec.rel.clone(), rec.sha256.clone())).copied().unwrap_or(rec.root);
+            stage_file(&mut reader, &archive::FileRec { root, ..rec.clone() }, &staged)
         })();
         if let Err(why) = step {
             if faults.crash == Some(Point::Stage(n)) {
@@ -1324,7 +1378,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let _ = std::fs::remove_file(journal_path(req.journal_dir));
         archive::sync_dir(Some(req.journal_dir));
     }
-    Ok(Restored { written: j.entries.len(), same: false, undo, left_alone, kept, moved })
+    Ok(Restored { written: j.entries.len(), same: false, undo, left_alone, kept, moved, left, emulated: vec![] })
 }
 
 /// A swap that failed and was rolled back (`back`: everything as it was), saying when a file

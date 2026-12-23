@@ -132,6 +132,10 @@ pub enum Job {
         game: GameInfo,
         backup: PathBuf,
     },
+    /// Whether what is kept under these games' numbers is theirs (`number`), and nothing else.
+    Numbers {
+        games: Vec<GameInfo>,
+    },
     /// Check the save-location list (`force`: "Check now").
     CheckList {
         force: bool,
@@ -144,7 +148,9 @@ impl Job {
     /// The games it is about.
     pub fn games_mut(&mut self) -> &mut [GameInfo] {
         match self {
-            Job::Backup { games, .. } | Job::CloudCounts { games } | Job::Survey { games } => games,
+            Job::Backup { games, .. } | Job::CloudCounts { games } | Job::Survey { games } | Job::Numbers { games } => {
+                games
+            }
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
             Job::Totals | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
         }
@@ -209,6 +215,8 @@ pub struct View {
     pub prefix: Option<PathBuf>,
     /// The player's own folders that have no files.
     pub own_missing: Vec<PathBuf>,
+    /// Those in another Wine prefix than the game's, whose place in its own has saves too.
+    pub own_before: Vec<PathBuf>,
     /// The folders were found in the game's own prefix (the list had nothing there).
     pub guessed: bool,
     /// The game has a Wine prefix other games use too: nothing is guessed in it.
@@ -240,6 +248,19 @@ pub struct View {
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
+    /// … and what else to know of its saves.
+    pub emulated: Vec<String>,
+}
+
+/// What a restore of a backup leaves as it is, for the question before it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Beside {
+    /// How many saves here are newer than the backup and not in it.
+    pub count: usize,
+    /// The backup's folders that won't be put back, and why.
+    pub left: Vec<(PathBuf, super::aim::Why)>,
+    /// What else to know of an emulated game's saves ([`super::emu::Saves::restore_notes`]).
+    pub emulated: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -265,6 +286,8 @@ pub enum Done {
     BackedUp {
         kind: Kind,
         results: Vec<(GameId, String, Outcome)>,
+        /// The games whose emulator was still open then: it may hold a newer save in memory.
+        open: Vec<GameId>,
         tidy: Tidy,
     },
     Restored {
@@ -292,7 +315,12 @@ pub enum Done {
     Newer {
         id: GameId,
         backup: PathBuf,
-        count: usize,
+        found: Beside,
+    },
+    /// What is kept under a game's number is another's, or its own though it has another name.
+    Number {
+        id: GameId,
+        found: super::number::Found,
     },
     ListChecked {
         checked: Checked,
@@ -410,17 +438,19 @@ const EMULATOR_CLOSES: std::time::Duration = std::time::Duration::from_secs(10);
 /// The game's emulator is open, also when Lodestar didn't start it: it holds the saves in memory
 /// and writes them when it closes.
 /// `last`: the answer for the game before, kept for a moment (a library may have thousands).
-fn emulator_open(g: &GameInfo, last: &mut Option<(Vec<PathBuf>, bool, std::time::Instant)>) -> bool {
+fn emulator_open(g: &GameInfo, home: &Path, last: &mut Option<(Vec<PathBuf>, bool, std::time::Instant)>) -> bool {
     let Some(e) = &g.emu else { return false };
-    let dirs = e.saves(&g.own).programs;
+    let saves = e.saves(&g.own);
+    let named = Watch::named(&saves, home);
+    let dirs = saves.programs;
     if let Some((of, open, at)) = last
         && *of == dirs
         && at.elapsed().as_millis() < 900
     {
         return *open;
     }
-    let w = Watch { dirs, ..Default::default() };
-    let open = !w.dirs.is_empty() && process_in(Path::new("/proc"), &w).is_some();
+    let w = Watch { dirs, named, ..Default::default() };
+    let open = !(w.dirs.is_empty() && w.named.is_none()) && process_in(Path::new("/proc"), &w).is_some();
     *last = Some((w.dirs, open, std::time::Instant::now()));
     open
 }
@@ -445,7 +475,7 @@ fn busy_check(running: &Mutex<HashSet<GameId>>, w: &Watch) -> Result<(), String>
 /// `asked`: another job waits (a timed backup of many games then leaves the rest for later).
 fn do_job(
     ctx: &Ctx,
-    job: Job,
+    mut job: Job,
     list: &mut Option<(PathBuf, Manifest)>,
     running: &Mutex<HashSet<GameId>>,
     send: &dyn Fn(Done),
@@ -459,6 +489,7 @@ fn do_job(
             | Job::Survey { .. }
             | Job::Contents { .. }
             | Job::Newer { .. }
+            | Job::Numbers { .. }
     );
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
@@ -483,7 +514,18 @@ fn do_job(
             None => send(Done::Recovered(r)),
         }
     }
+    // Before anything is read, written or restored under a game's number: whether it is its own.
+    if job.games_mut().iter().any(|g| g.number.is_some()) {
+        let env = ctx.env();
+        let m = the_list(ctx, list);
+        for g in job.games_mut() {
+            if let Some((id, found)) = super::number::settle(g, &ctx.folder, &env, m) {
+                send(Done::Number { id, found });
+            }
+        }
+    }
     match job {
+        Job::Numbers { .. } => {}
         Job::Recover => store::clean_parts(&ctx.folder),
         Job::CheckList { force } => {
             let checked = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), force);
@@ -518,8 +560,17 @@ fn do_job(
         Job::Newer { game, backup } => {
             let mut env = ctx.env();
             env.read_steam_cloud(game.steam_appid);
-            let count = newer_beside(&game, &env, the_list(ctx, list), &backup);
-            send(Done::Newer { id: game.id, backup, count });
+            let m = the_list(ctx, list);
+            let count = newer_beside(&game, &env, m, &backup);
+            let mut found = Beside { count, ..Default::default() };
+            if let Ok(idx) = archive::read_index(&backup)
+                && let super::aim::Aim { roots: Ok(roots), left, places } = super::aim::aim(&game, &env, m, &idx)
+            {
+                found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+                found.emulated.extend(shared_note(&game, idx, roots, &left));
+                found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
+            }
+            send(Done::Newer { id: game.id, backup, found });
         }
         Job::Look { game } => {
             let mut env = ctx.env();
@@ -544,18 +595,19 @@ fn do_job(
             let mut made = vec![];
             let quiet = kind == Kind::Timed;
             let mut last = None;
+            let mut open = vec![];
             for (i, g) in games.iter().enumerate() {
                 // A game started, or the player asked for something: the rest another time.
                 if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
                     break;
                 }
                 // Its save may be written any moment: its time stays up until the emulator closes.
-                if quiet && emulator_open(g, &mut last) {
+                if quiet && emulator_open(g, &env.home, &mut last) {
                     continue;
                 }
                 if kind == Kind::AfterPlay {
                     let until = std::time::Instant::now() + EMULATOR_CLOSES;
-                    while emulator_open(g, &mut last) && std::time::Instant::now() < until {
+                    while emulator_open(g, &env.home, &mut last) && std::time::Instant::now() < until {
                         std::thread::sleep(std::time::Duration::from_secs(1));
                     }
                 }
@@ -586,11 +638,17 @@ fn do_job(
                     Outcome::Failed(_) => log::info!("save backups: {}: couldn't be backed up", g.game.name),
                     _ => {}
                 }
+                if !quiet
+                    && !matches!(r, Outcome::NoSaves { .. } | Outcome::Cloud(..))
+                    && emulator_open(g, &env.home, &mut last)
+                {
+                    open.push(g.id);
+                }
                 results.push((g.id, g.game.name.clone(), r));
             }
             // This job's backups are kept whatever their time says (a clock set back).
             let tidy = ctx.tidy(&made);
-            send(Done::BackedUp { kind, results, tidy });
+            send(Done::BackedUp { kind, results, open, tidy });
         }
         Job::Restore { game, backup } => {
             let mut env = ctx.env();
@@ -598,7 +656,8 @@ fn do_job(
             env.read_steam_cloud(game.steam_appid);
             // Where the backup's save folders are now.
             let index = restore::peek(&backup).unwrap_or_default();
-            let super::aim::Aim { roots: now_at, places } = super::aim::aim(&game, &env, the_list(ctx, list), &index);
+            let super::aim::Aim { roots: now_at, left, places } =
+                super::aim::aim(&game, &env, the_list(ctx, list), &index);
             let located = find::locate(&game, &env, the_list(ctx, list));
             let mut allowed = vec![env.home.clone()];
             allowed.extend(located.prefix.clone());
@@ -618,7 +677,8 @@ fn do_job(
             // The save folders are watched too (a program with a file open there). In a folder
             // others share (`~/.config`), only the game's files there.
             let mut roots: Vec<PathBuf> = vec![];
-            for (n, r) in now_at.iter().flatten().enumerate() {
+            let kept = |n: &usize| !left.iter().any(|l| l.root == *n && l.files.is_none());
+            for (n, r) in now_at.iter().flatten().enumerate().filter(|(n, _)| kept(n)) {
                 let root = PathBuf::from(&r.path);
                 if places.shared_root(&root) {
                     roots.extend(index.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
@@ -626,7 +686,8 @@ fn do_job(
                     roots.push(root);
                 }
             }
-            let watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
+            let mut watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
+            watch.named = places.emu.as_ref().and_then(|e| Watch::named(e, &env.home));
             let idle = || -> Result<(), String> {
                 if running.lock().contains(&game.id) {
                     return Err(format!(
@@ -647,7 +708,7 @@ fn do_job(
                 if let Some(guard) = &guard {
                     guard.allows_restore(&roots, &i.files)?;
                 }
-                Ok(roots)
+                Ok(restore::Placed { roots, left: left.clone() })
             };
             let fits = |root: &Path| places.hold(root);
             let shared = |root: &Path| places.shared_root(root);
@@ -655,6 +716,7 @@ fn do_job(
             let req = restore::Request {
                 backup: &backup,
                 game: game.game.clone(),
+                store_name: game.store_name(),
                 also: game.adopted.iter().map(archive::GameRef::key).collect(),
                 place: &place,
                 fits: &fits,
@@ -670,7 +732,11 @@ fn do_job(
                 idle: &idle,
                 now: now(),
             };
-            let result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
+            let mut result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
+            if let Ok(r) = &mut result {
+                r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
+                r.emulated.extend(now_at.ok().and_then(|at| shared_note(&game, index.clone(), at, &left)));
+            }
             // The limits never take the backup just restored, nor the undo.
             let mut stay: Vec<PathBuf> = result.as_ref().ok().and_then(|r| r.undo.clone()).into_iter().collect();
             stay.push(backup.clone());
@@ -690,11 +756,11 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
     match job {
         // Tried again later; the player asked for nothing.
         Job::Backup { kind: Kind::Timed, .. } => {
-            send(Done::BackedUp { kind: Kind::Timed, results: vec![], tidy: Tidy::default() });
+            send(Done::BackedUp { kind: Kind::Timed, results: vec![], open: vec![], tidy: Tidy::default() });
         }
         Job::Backup { games, kind, .. } => {
             let results = games.iter().map(|g| (g.id, g.game.name.clone(), Outcome::Failed(LOCKED.into()))).collect();
-            send(Done::BackedUp { kind, results, tidy: Tidy::default() });
+            send(Done::BackedUp { kind, results, open: vec![], tidy: Tidy::default() });
         }
         Job::Restore { game, .. } => send(Done::Restored {
             id: game.id,
@@ -777,8 +843,9 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let l = find::locate(g, env, m);
     let size = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut folders = vec![];
+    let own_files = find::own_file_dirs(g.own.iter().chain(l.moved.iter().map(|m| &m.now)));
     for (root, files) in &l.found.roots {
-        if g.emu.is_some() || find::shared_folder(env, root) || find::own_file_dirs(g).contains(root) {
+        if g.emu.is_some() || find::shared_folder(env, root) || own_files.contains(root) {
             // A folder others share (`~/.config`): only the game's files there, each its own line,
             // so leaving one out leaves out that file, not the folder.
             folders.extend(files.iter().map(|f| Folder { path: root.join(f), files: 1, bytes: size(&root.join(f)) }));
@@ -824,6 +891,10 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
             })
     });
     let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
+    let found: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
+    let emulated = g.emu.iter().flat_map(|e| [e.shared_note(&found), e.whole_game_note(&found)]).flatten().collect();
+    let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
+    let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
         changed,
         held,
@@ -840,6 +911,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         prefix_shared: l.prefix.is_some() && !l.prefix_own,
         prefix: l.prefix,
         own_missing: l.own_missing,
+        own_before,
         guessed: l.guessed,
         skipped: l.found.skipped.len(),
         have_list,
@@ -847,7 +919,21 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         left_out: files == 0 && left && !gone,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
+        emulated,
     }
+}
+
+/// [`super::emu::EmuGame::shared_note`] of the files a restore of `idx` puts in `roots`, but `left`.
+fn shared_note(
+    g: &GameInfo,
+    idx: archive::Index,
+    roots: Vec<archive::RootRec>,
+    left: &[super::aim::Left],
+) -> Option<String> {
+    let emu = g.emu.as_ref().filter(|e| !e.alike.is_empty())?;
+    let (idx, _) = restore::without_left(archive::Index { roots, ..idx }, left);
+    let to = idx.files.iter().filter_map(|f| Some(Path::new(&idx.roots.get(f.root)?.path).join(&f.rel)));
+    emu.shared_note(&to.collect::<Vec<_>>())
 }
 
 /// The saves here that are newer than every file of `backup`, and not in it.
@@ -874,8 +960,8 @@ fn where_now(
     if idx.roots.iter().all(|r| found.roots.contains_key(Path::new(&r.path))) {
         return idx;
     }
-    let Ok(roots) = super::aim::aim(g, env, m, &idx).roots else { return idx };
-    let mut now = restore::without_link_twins(archive::Index { roots, ..idx });
+    let super::aim::Aim { roots: Ok(roots), left, .. } = super::aim::aim(g, env, m, &idx) else { return idx };
+    let mut now = restore::without_link_twins(restore::without_left(archive::Index { roots, ..idx }, &left).0);
     for r in &mut now.roots {
         if let Some(p) = restore::resolve_ci(Path::new(&r.path)).ok().and_then(|p| Some(p.to_str()?.to_string())) {
             r.path = p;
@@ -1062,6 +1148,7 @@ fn back_up_into(
         console: g.emu.as_ref().map_or("", super::emu::EmuGame::console).to_string(),
         cores: l.emu.as_ref().map(super::emu::Saves::cores).unwrap_or_default(),
         settings: l.only_settings,
+        store_name: g.store_name(),
     };
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {
@@ -1103,9 +1190,19 @@ pub struct Watch {
     /// Wine's default prefix (`~/.wine`), when a save folder is in it: Wine run without
     /// WINEPREFIX uses it.
     pub default_prefix: Option<PathBuf>,
+    /// RetroArch by its name, whatever started it, and the home folder its settings are in.
+    pub named: Option<PathBuf>,
 }
 
 impl Watch {
+    /// [`Watch::named`] for a game with these saves, when they are RetroArch's: a wrapper or a start
+    /// script runs another file than the one Lodestar knows, and a Flatpak has no scope of its own
+    /// without systemd.
+    fn named(saves: &super::emu::Saves, home: &Path) -> Option<PathBuf> {
+        let known = |p: &PathBuf| p.to_string_lossy().to_lowercase().contains("retroarch");
+        (!saves.files.is_empty() || saves.programs.iter().any(known)).then(|| home.to_path_buf())
+    }
+
     pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
         for r in roots {
             // A save folder in a Wine prefix: the prefix is the folder holding `drive_c`.
@@ -1122,15 +1219,15 @@ impl Watch {
         }
         let wine = home.join(".wine");
         let default_prefix = dirs.contains(&wine).then_some(wine);
-        Watch { dirs, roots: roots.to_vec(), steam_appid, default_prefix }
+        Watch { dirs, roots: roots.to_vec(), steam_appid, default_prefix, named: None }
     }
 }
 
 /// A process that may write the saves: its program or working folder is inside one of
 /// `w.dirs`, its WINEPREFIX / Steam compat folder is one of them, it is Wine on the default prefix
 /// when that is one of them, it is the Steam game (`SteamAppId` …), it is the AppImage or the
-/// Flatpak (by its folder in `~/.var/app`) in `w.dirs`, or it has a file open in a save folder. Its
-/// name.
+/// Flatpak (by its folder in `~/.var/app`) in `w.dirs`, it is called RetroArch and has the home folder
+/// `w.named`, or it has a file open in a save folder. Its name.
 pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
     let me = std::process::id().to_string();
     let rd = std::fs::read_dir(proc_root).ok()?;
@@ -1153,10 +1250,18 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
         let inside = |link: &str| std::fs::read_link(p.join(link)).is_ok_and(|t| under(&t, &w.dirs));
         let env = std::fs::read(p.join("environ")).unwrap_or_default();
         let mut has_prefix = false;
+        let mut other_home = false;
         let env_says = crate::procfs::env_entries(&env).any(|(k, v)| {
             let path = Path::new(std::ffi::OsStr::from_bytes(v));
             if k == b"WINEPREFIX" {
                 has_prefix = true;
+            }
+            // (With another home it has other settings and saves. `/home` may be a link.)
+            if k == b"HOME"
+                && let Some(home) = &w.named
+            {
+                let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                other_home = path != home && real(path) != real(home);
             }
             let prefix = (k == b"WINEPREFIX" || k == b"STEAM_COMPAT_DATA_PATH")
                 && path.is_absolute()
@@ -1168,6 +1273,13 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
         });
         let flatpak = !flatpaks.is_empty()
             && std::fs::read_to_string(p.join("cgroup")).is_ok_and(|c| flatpaks.iter().any(|f| c.contains(f)));
+        let called = || {
+            let exe = std::fs::read_link(p.join("exe")).ok();
+            let exe = exe.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+            let is = |n: &str| n.trim_start_matches('.').to_lowercase().starts_with("retroarch");
+            is(&comm) || exe.is_some_and(|n| is(&n))
+        };
+        let by_name = w.named.is_some() && !other_home && called();
         let default_wine = w.default_prefix.is_some() && !has_prefix && comm.starts_with("wine");
         let open_file = !w.roots.is_empty()
             && std::fs::read_dir(p.join("fd"))
@@ -1175,7 +1287,7 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
                 .flatten()
                 .flatten()
                 .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| under(&t, &w.roots)));
-        if inside("exe") || inside("cwd") || env_says || flatpak || default_wine || open_file {
+        if inside("exe") || inside("cwd") || env_says || flatpak || by_name || default_wine || open_file {
             return Some(comm).filter(|s| !s.is_empty()).or(Some(format!("process {pid}")));
         }
     }
@@ -1241,6 +1353,40 @@ mod tests {
         for d in ["/usr/bin/retro", "/home/x/Apps", "/home/x/.var/app/org.libretro.Retro"] {
             assert_eq!(seen(d), None, "{d}");
         }
+    }
+
+    /// The program that runs isn't always the file Lodestar knows: a wrapper's, a start script's, or
+    /// a Flatpak's without systemd.
+    #[test]
+    fn an_open_retroarch_is_seen_by_its_name() {
+        let t = tempfile::tempdir().unwrap();
+        let mk = |n: &str, comm: &str, exe: &str, home: &str| {
+            let proc_root = t.path().join(n);
+            let p = proc_root.join("10");
+            fs::create_dir_all(&p).unwrap();
+            std::os::unix::fs::symlink(exe, p.join("exe")).unwrap();
+            fs::write(p.join("comm"), format!("{comm}\n")).unwrap();
+            fs::write(p.join("environ"), format!("A=1\0HOME={home}\0")).unwrap();
+            fs::write(p.join("cgroup"), "0::/\n").unwrap();
+            proc_root
+        };
+        let home = PathBuf::from("/home/x");
+        let w = Watch { dirs: vec!["/nix/store/a-with-cores/bin/retroarch".into()], ..Default::default() };
+        let named = Watch { named: Some(home), ..w.clone() };
+        for (n, comm, exe) in [
+            ("wrapper", "retroarch", "/nix/store/b-bare/bin/retroarch"),
+            ("wrapped", ".retroarch-wrap", "/nix/store/c/bin/.retroarch-wrapped"),
+            ("flatpak", "retroarch", "/app/bin/retroarch"),
+            ("appimage", "AppRun", "/tmp/.mount_y/usr/bin/RetroArch"),
+        ] {
+            let root = mk(n, comm, exe, "/home/x");
+            assert_eq!(process_in(&root, &w), None, "{n}: not by its path");
+            assert_eq!(process_in(&root, &named).as_deref(), Some(comm), "{n}");
+        }
+        let other = mk("other home", "retroarch", "/opt/retroarch", "/home/y");
+        assert_eq!(process_in(&other, &named), None);
+        let else_ = mk("another program", "retro", "/usr/bin/retro", "/home/x");
+        assert_eq!(process_in(&else_, &named), None);
     }
 
     #[test]
@@ -1421,13 +1567,16 @@ mod tests {
             v
         };
         let roms = Some(Arc::new(Roms::of([&*game])));
-        assert_eq!(backed_up(&info("emulator", Some(EmuGame { game: game.clone(), reg: None, roms }))), ["Quest.srm"]);
+        assert_eq!(
+            backed_up(&info("emulator", Some(EmuGame { game: game.clone(), reg: None, roms, alike: vec![] }))),
+            ["Quest.srm"]
+        );
         assert_eq!(
             backed_up(&info("manual", None)),
             ["Quest.gba", "Quest.srm", "keys.txt", "prod.keys", "scph5501.bin"]
         );
         // The library's game files not given: nothing is taken for a save.
-        let unknown = info("emulator", Some(EmuGame { game, reg: None, roms: None }));
+        let unknown = info("emulator", Some(EmuGame { game, reg: None, roms: None, alike: vec![] }));
         let before = store::list_all(&folder);
         assert!(matches!(back_up(&unknown, &env, None, &folder, Kind::Manual, 200, true), Outcome::NoSaves { .. }));
         assert_eq!(store::list_all(&folder), before);

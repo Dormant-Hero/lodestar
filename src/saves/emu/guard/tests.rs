@@ -59,6 +59,7 @@ fn game(home: &Path) -> EmuGame {
         game: Arc::new(games[0].clone()),
         reg: Some(Arc::new(Registry { emulators, config: Default::default(), home: home.to_path_buf() })),
         roms: Some(Arc::new(Roms::of(&games))),
+        alike: vec![],
     }
 }
 

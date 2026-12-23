@@ -252,9 +252,10 @@ impl ControllerUi {
         let ids: Vec<GameId> = self.restore_ticked.iter().copied().collect();
         let cloud = st.restore_cloud_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let fuller = st.fuller_backups_note(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
+        let accounts = st.accounts_notes(&ids).map(|n| format!("\n\n{n}")).unwrap_or_default();
         let text = format!(
             "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
-             running, nothing is restored.{fuller}{cloud}",
+             running, nothing is restored.{accounts}{fuller}{cloud}",
             names.join(", ")
         );
         let mut m = Menu::new(

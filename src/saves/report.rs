@@ -95,11 +95,12 @@ pub struct Row {
 /// Every game "Back up all" looks at, located (read-only).
 pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifest>) -> Vec<Row> {
     let roms = std::sync::Arc::new(super::emu::guard::Roms::of(games));
+    let others = std::sync::Arc::new(find::others::Others::of(games, &config.save_backups));
     games
         .iter()
         .filter(|g| crate::saves_app::can_back_up(g))
         .map(|g| {
-            let mut info = GameInfo::of(g, &config.save_backups);
+            let mut info = GameInfo { others: Some(others.clone()), ..GameInfo::of(g, &config.save_backups) };
             if let Some(e) = &mut info.emu {
                 e.roms = Some(roms.clone());
             }
@@ -233,6 +234,13 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             }
             if l.found.too_many {
                 let _ = writeln!(out, "    (stopped at {} files: not a save folder)", super::walk::MAX_FILES);
+            }
+            for m in &l.moved {
+                let _ = writeln!(
+                    out,
+                    "    your folder is in another prefix; in the game's own: {}",
+                    super::short_path(&m.now, home)
+                );
             }
             for p in &l.own_missing {
                 let _ = writeln!(out, "    your folder has no files: {}", super::short_path(p, home));

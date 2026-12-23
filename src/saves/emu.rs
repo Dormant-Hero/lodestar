@@ -7,7 +7,7 @@ use crate::emulation::detect::{Emulator, InstallKind, Profile};
 use crate::emulation::registry::{self, BuildOpts, Registry};
 use crate::emulation::{platforms, roms};
 use crate::model::{ActionKind, EmuRef, Game, GameAction};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -24,6 +24,37 @@ pub struct EmuGame {
     pub reg: Option<Arc<Registry>>,
     /// Every game file of the library. None: not given, and then nothing passes the last check.
     pub roms: Option<Arc<guard::Roms>>,
+    /// The library's other games with a game file of the same name ([`Alike`]): they may use the same
+    /// save file.
+    pub alike: Vec<Arc<Game>>,
+}
+
+/// The library's emulated games by the names of their game files, without the endings (lower case).
+pub struct Alike<'a>(HashMap<String, Vec<&'a Game>>);
+
+/// The names a game's files are saved under, as far as its own files tell.
+fn stems(g: &Game) -> HashSet<String> {
+    let stem = |r: roms::Rom| Some(r.path.file_stem()?.to_string_lossy().to_lowercase());
+    roms::list(g).into_iter().filter_map(stem).collect()
+}
+
+impl<'a> Alike<'a> {
+    pub fn of(games: &'a [Game]) -> Alike<'a> {
+        let mut by_name: HashMap<String, Vec<&Game>> = HashMap::new();
+        for g in games.iter().filter(|g| g.emu.is_some()) {
+            for s in stems(g) {
+                by_name.entry(s).or_default().push(g);
+            }
+        }
+        Alike(by_name)
+    }
+
+    /// The others named like `g`, each once.
+    pub fn others(&self, g: &Game) -> Vec<Arc<Game>> {
+        let mut seen = HashSet::from([g.id]);
+        let all = stems(g).into_iter().filter_map(|s| self.0.get(&s)).flatten();
+        all.filter(|o| seen.insert(o.id)).map(|o| Arc::new((*o).clone())).collect()
+    }
 }
 
 /// Why Lodestar can't tell where a game's emulator keeps its saves.
@@ -101,6 +132,8 @@ pub struct Saves {
     home: HashSet<String>,
     /// Folders (lower case) where the library has another game of its name.
     others: HashSet<String>,
+    /// RetroArch is set to load a save state when it starts.
+    pub loads_state: bool,
     /// The programs of its emulator, every install of it: a Flatpak by its folder in `~/.var/app`.
     pub programs: Vec<PathBuf>,
 }
@@ -114,6 +147,15 @@ fn moves_saves(word: &str) -> bool {
 }
 
 const FAMICOM_DISK: &str = "nintendo_famicom_disk";
+
+/// One side of a Famicom disk, in bytes.
+const DISK_SIDE: u64 = 65_500;
+
+/// The game started from `file` on `console` is a Famicom disk (NES folders have them too).
+fn is_famicom_disk(console: &str, file: &Path) -> bool {
+    console == FAMICOM_DISK
+        || file.extension().is_some_and(|x| x.eq_ignore_ascii_case("fds") || x.eq_ignore_ascii_case("qd"))
+}
 
 /// Whether people keep games of the consoles `a` and `b` in one folder: a console's disks with its
 /// cartridges, a handheld's colour games with its others.
@@ -150,12 +192,56 @@ impl EmuGame {
     /// None: not an emulated game.
     pub fn of(g: &Game) -> Option<EmuGame> {
         g.emu.as_ref()?;
-        Some(EmuGame { game: Arc::new(g.clone()), reg: crate::emulation::registry::current(), roms: None })
+        Some(EmuGame {
+            game: Arc::new(g.clone()),
+            reg: crate::emulation::registry::current(),
+            roms: None,
+            alike: vec![],
+        })
     }
 
     /// The game's console (Playnite's id for it).
     pub fn console(&self) -> &str {
         self.game.emu.as_ref().map_or("", |e| &e.platform)
+    }
+
+    /// What the player should know when one of `files`, where they are or will be put, is another
+    /// game's save file too: RetroArch names them after the game's file alone.
+    pub fn shared_note(&self, files: &[PathBuf]) -> Option<String> {
+        let uses = |g: &&Arc<Game>| {
+            let other = EmuGame { game: (*g).clone(), reg: self.reg.clone(), roms: None, alike: vec![] };
+            other.ways(&[]).files.iter().any(|f| files.contains(&f.dir.join(&f.file)))
+        };
+        let name = |g: &Arc<Game>| {
+            let console = g.emu.as_ref().and_then(|e| platforms::by_id(&e.platform)).map_or("", |p| p.name);
+            if console.is_empty() { g.display_name().into() } else { format!("{} ({console})", g.display_name()) }
+        };
+        let mut others: Vec<String> = self.alike.iter().filter(uses).map(name).collect();
+        others.sort();
+        let others: Vec<&str> = others.iter().map(String::as_str).collect();
+        (!others.is_empty()).then(|| {
+            format!(
+                "This game shares its save file with {}, because their game files have the same name. Saving in one, or \
+                 restoring it, replaces the progress of the other.",
+                crate::saves_app::names(&others)
+            )
+        })
+    }
+
+    /// One of `files` is a save that holds the whole game: a Famicom disk's `.srm` is every side of it
+    /// ([`DISK_SIDE`] each), and a 64DD disk is far larger than any other Nintendo 64 save.
+    pub fn whole_game_note(&self, files: &[PathBuf]) -> Option<String> {
+        let least = match self.console() {
+            "nintendo_64" => guard::LARGEST + 1,
+            _ if self.game.emu.as_ref().is_some_and(|e| is_famicom_disk(&e.platform, &e.rom)) => DISK_SIDE,
+            _ => return None,
+        };
+        let whole = |f: &PathBuf| {
+            f.extension().is_some_and(|e| e.eq_ignore_ascii_case("srm"))
+                && std::fs::symlink_metadata(f).is_ok_and(|m| m.len() >= least)
+        };
+        let said = "This game's save is a copy of the whole game disk, so its backups hold the game too.";
+        files.iter().any(whole).then(|| said.to_string())
     }
 
     /// Take out of `files` (in the folder `root`) what may not be in a backup: how many.
@@ -206,6 +292,9 @@ impl EmuGame {
         ways.extend(roms::list(g).iter().skip(1).filter_map(|r| Some((rom(Some(&r.key))?, None))));
         let actions = || g.edits.actions.iter().filter(|a| a.kind == ActionKind::Emulator);
         ways.extend(actions().filter_map(|a| Some((rom(a.rom.as_deref())?, Some(a)))));
+        // An action marked Play is what Play runs, whatever emulator is the default.
+        let play = g.play_action().filter(|a| a.kind == ActionKind::Emulator);
+        let own = play.and_then(|p| ways.iter().position(|(_, a)| a.is_some_and(|a| std::ptr::eq(a, p)))).unwrap_or(0);
         for (i, (e, action)) in ways.iter().enumerate() {
             out.names.extend(named(e));
             let chosen = match action {
@@ -219,7 +308,7 @@ impl EmuGame {
                 }
                 None => Err(Unplaced::NoEmulator),
             };
-            if i == 0 {
+            if i == own {
                 out.unplaced = placed.err();
             }
         }
@@ -273,10 +362,10 @@ impl EmuGame {
             if filing.away {
                 return Err(Unplaced::Away);
             }
+            out.loads_state |= filing.loads_state;
             let Some(dir) = filing.dir(core.library, f) else { continue };
             // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
-            let disk = e.platform == FAMICOM_DISK
-                || f.extension().is_some_and(|x| x.eq_ignore_ascii_case("fds") || x.eq_ignore_ascii_case("qd"));
+            let disk = is_famicom_disk(&e.platform, f);
             let patch_place = !disk && f.parent().is_some_and(|d| real(d) == dir);
             for (sub, end) in core.files {
                 if (shared && *end == ".srm") || (patch_place && cores::PATCHES.contains(end)) {
@@ -329,6 +418,11 @@ impl EmuGame {
 /// Two cores that are one emulator, with the same save files.
 const SAME_SAVES: &[(&str, &str)] = &[("Beetle PSX", "Beetle PSX HW")];
 
+/// Said before a restore, and after one of several games'.
+const LOADS_STATE: &str = "RetroArch is set to load a save state when this game starts, which can bring back other \
+                           progress than the restored saves. To start from them, turn that off first (in RetroArch: \
+                           Settings → Saving → Load State Automatically).";
+
 /// What the installs of the emulator `def` run as.
 fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
     let paths = reg.emulators.iter().filter(|e| e.def == def).flat_map(|e| match &e.kind {
@@ -345,6 +439,11 @@ impl Saves {
     pub fn holds(&self, file: &Path) -> bool {
         self.files.iter().any(|f| f.dir.join(&f.file) == file)
             || self.own.iter().any(|o| o == file || self.owns(o, file))
+    }
+
+    /// What the player should know when a backup is restored.
+    pub fn restore_notes(&self) -> Vec<String> {
+        self.loads_state.then(|| LOADS_STATE.to_string()).into_iter().collect()
     }
 
     /// The cores its files are of.

@@ -55,7 +55,7 @@ impl BackupsPage {
 #[derive(Clone)]
 enum Ask {
     /// One backup of one game.
-    One { id: GameId, name: String, backup: Backup },
+    One { id: GameId, name: String, backup: Box<Backup> },
     /// Each of these games' newest backup.
     Many { ids: Vec<GameId>, names: Vec<String> },
 }
@@ -154,9 +154,15 @@ impl DesktopUi {
             let notes = match &a {
                 Ask::One { id, backup, .. } => {
                     st.count_newer(*id, &backup.path);
-                    [st.newer_note(*id, &backup.path), st.fuller_backup_note(*id, &backup.path)]
+                    [
+                        st.accounts_note(*id, &backup.path),
+                        st.left_note(*id, &backup.path),
+                        st.emulated_note(*id, &backup.path),
+                        st.newer_note(*id, &backup.path),
+                        st.fuller_backup_note(*id, &backup.path),
+                    ]
                 }
-                Ask::Many { ids, .. } => [None, st.fuller_backups_note(ids)],
+                Ask::Many { ids, .. } => [None, None, None, st.accounts_notes(ids), st.fuller_backups_note(ids)],
             };
             let answer = ask(ui.ctx(), &a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
             if answer.is_some() {
@@ -251,7 +257,7 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], st: &AppState) {
         && let Some(e) = entries.iter().find(|e| Some(&e.key) == page.sel.as_ref()).or(entries.first())
         && let (Some(id), Some(b)) = (e.id, e.latest())
     {
-        page.ask = Some(Ask::One { id, name: e.name.clone(), backup: b.clone() });
+        page.ask = Some(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) });
     }
     if has("many") {
         let picked: Vec<&BackedUp> = entries.iter().filter(|e| page.checked.contains(&e.key)).collect();
@@ -381,7 +387,7 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
             for (_, name, w) in &b.done {
                 let colour = match w {
                     Went::Restored { .. } => tone(ChipTone::Good, pal),
-                    Went::Same => pal.dim,
+                    Went::Same { .. } => pal.dim,
                     Went::Not(_) => pal.danger,
                 };
                 let text = w.line(name);
@@ -552,7 +558,7 @@ fn game_row(
             .on_hover_text(format!("Restore the backup from {}", when_in_text(b.created)))
             .on_disabled_hover_text("Saves are never restored while a game runs, or during another restore");
         if r.clicked() {
-            *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: b.clone() }));
+            *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
         }
     }
     if resp.clicked() {
@@ -583,7 +589,7 @@ fn game_panel(
                     .fill(pal.accent)
                     .min_size(vec2(130.0, 32.0));
                 if ui.add_enabled(!blocked && !busy, btn).clicked() {
-                    *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: b.clone() }));
+                    *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
                 }
                 ui.label(RichText::new(format!("from {}", when_in_text(b.created))).size(13.0).color(pal.dim));
             });
@@ -644,7 +650,7 @@ pub(super) enum BackupClick {
     /// Show (true) or hide what it holds.
     Contents(PathBuf, bool),
     /// Restore… (asked about first, by the caller).
-    Restore(Backup),
+    Restore(Box<Backup>),
 }
 
 /// A game's backups, newest first, one card each: when, how it was made, its files and size,
@@ -707,7 +713,7 @@ fn backup_row(ui: &mut Ui, b: &Backup, shown: bool, restore: bool, blocked: bool
                         )
                         .clicked()
                 {
-                    click = Some(BackupClick::Restore(b.clone()));
+                    click = Some(BackupClick::Restore(Box::new(b.clone())));
                 }
                 let label = if shown { "Hide what it holds" } else { "What it holds" };
                 if ui.button(label).clicked() {

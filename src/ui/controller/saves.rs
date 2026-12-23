@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// "" without any). From what the backup thread last counted, so opening the menu never reads the
 /// backup folder (it may be on a slow or sleeping drive).
 pub(super) fn menu_value(st: &AppState, g: &Game) -> String {
-    let key = format!("{}-{}", g.source.key(), g.source_id);
+    let key = st.config.save_backups.key(g);
     match st.saves.totals.as_ref().and_then(|t| t.per_game.get(&key)) {
         Some(&(n, newest)) if n > 0 => format!("{n} · {}", store::day_label(newest)),
         _ => String::new(),
@@ -52,6 +52,20 @@ impl ControllerUi {
                     )
                     .with_help("Puts its newest backup back. It asks first."),
                 );
+            }
+        }
+        // Its Lutris number was another game's: whether what is under it is its own (asked first,
+        // and the answer can be changed).
+        if let Some(ask) = st.number_ask(id) {
+            use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
+            v.push(Item::info(
+                if ask.answered { "Backups of another game" } else { "Are these its backups?" },
+                ask.text(),
+            ));
+            for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
+                if !(ask.answered && ask.same == same) {
+                    v.push(Item::action(label, Act::SavesNumber(id, same)));
+                }
             }
         }
         let blocked = st.restore_waits(id);
@@ -149,6 +163,12 @@ impl ControllerUi {
                 v.push(Item::info("Windows registry", crate::saves::REGISTRY_TOO));
             }
         }
+        if st.library.get(id).is_some_and(|g| g.emu.is_some()) {
+            v.push(Item::info("Save states", crate::saves::NO_STATES));
+        }
+        if !view.emulated.is_empty() {
+            v.push(Item::info("Its save file", view.emulated.join(" ")));
+        }
         v
     }
 
@@ -195,7 +215,7 @@ impl ControllerUi {
         self.refresh_save_backups(st);
     }
 
-    fn refresh_save_backups(&mut self, st: &AppState) {
+    pub(super) fn refresh_save_backups(&mut self, st: &AppState) {
         self.refresh_backups_page(st);
         for m in &mut self.menus {
             match m.kind {
@@ -444,6 +464,9 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
     let notes = [
         st.fuller_backup_note(id, backup),
         Some(RESTORE_NOTE.to_string()),
+        st.accounts_note(id, backup),
+        st.left_note(id, backup),
+        st.emulated_note(id, backup),
         st.newer_note(id, backup),
         st.restore_cloud_note(&[id]),
     ];

@@ -10,6 +10,8 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
+mod numbers;
+pub use numbers::{NUMBER_OTHER, NUMBER_SAME};
 mod schedule;
 
 #[derive(Default)]
@@ -67,11 +69,14 @@ pub struct SavesState {
     pub page_view: Option<(GameId, Option<View>)>,
     /// … an emulated game's emulators as they were then: looked at again when they change.
     page_emulators: PageEmulators,
-    /// The question before a restore: how many newer saves here the backup doesn't have (None
-    /// while they are counted).
-    pub newer: Option<(GameId, PathBuf, Option<usize>)>,
+    /// … and how the game started then, so where its prefix is.
+    page_start: Option<PageStart>,
+    /// The question before a restore: what it leaves as it is (None while that is looked up).
+    pub newer: Option<(GameId, PathBuf, Option<crate::saves::worker::Beside>)>,
     /// Looks asked for and not answered: what is shown may still change.
     pub looks: usize,
+    /// The games whose Lutris number was looked into this session, by the name Lutris gives them.
+    numbers_checked: std::collections::HashSet<(GameId, String)>,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
 }
@@ -153,6 +158,22 @@ fn fuller_note(backups: &[crate::saves::store::Backup], b: &crate::saves::store:
     ))
 }
 
+/// Said after a backup made while the emulator of the games `open` was running (`name`: of one game).
+fn open_note(open: &[GameId], name: Option<&str>) -> Option<String> {
+    Some(match (open.len(), name) {
+        (0, _) => return None,
+        (1, Some(n)) => format!(
+            "{n}'s emulator is open, and may write a newer save when it closes. Close it, then back up again to have \
+             that one too."
+        ),
+        (n, _) => format!(
+            "An emulator is open, and may write newer saves of {} when it closes. Close it, then back up again to have \
+             those too.",
+            if n == 1 { "1 game".to_string() } else { format!("{n} games") }
+        ),
+    })
+}
+
 /// The emulators found (which look for them it was, 0: none yet), and the game's own choice of
 /// emulator, profile and arguments.
 type PageEmulators = Option<(usize, Option<String>, Option<String>, String)>;
@@ -162,6 +183,9 @@ fn page_emulators(g: &Game) -> PageEmulators {
     let found = crate::emulation::registry::current().map_or(0, |r| std::sync::Arc::as_ptr(&r) as usize);
     Some((found, g.edits.emulator.clone(), g.edits.emulator_profile.clone(), g.edits.emulator_args.clone()))
 }
+
+/// How a game is started, where it is installed, and the player's own launch options.
+type PageStart = (Option<crate::model::LaunchSpec>, Option<PathBuf>, Option<crate::model::LaunchOverride>);
 
 /// What a game page's Saves section says about a game, first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -294,17 +318,17 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
     if !c.enabled || !c.show_mark {
         return None;
     }
-    let key = format!("{}-{}", g.source.key(), g.source_id);
+    let key = c.key(g);
     let totals = s.totals.as_ref()?;
     // (Its settings aren't its saves.)
     if totals.settings.contains(&key) {
         return None;
     }
-    let own = totals.per_game.get(&key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
+    let newest = |key: &str| totals.per_game.get(key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
+    let lent = || c.holder(g).filter(|h| h.same).and_then(|_| newest(&crate::saves::SavesConfig::number_key(g)));
+    let own = newest(&key).or_else(lent);
     // Else its backups from when it had another id (found by its name).
-    own.or_else(|| {
-        [g.display_name(), &g.name].iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied())
-    })
+    own.or_else(|| c.names_of(g).iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied()))
 }
 
 /// A name as backups are matched by once a game's id has changed (it was removed from the
@@ -334,9 +358,8 @@ fn console_in(bs: &[crate::saves::store::Backup]) -> &str {
 }
 
 /// A library game's names, as [`name_key`]s.
-fn game_names(g: &Game) -> Vec<String> {
-    let mut v: Vec<String> =
-        [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()).collect();
+fn game_names(c: &crate::saves::SavesConfig, g: &Game) -> Vec<String> {
+    let mut v: Vec<String> = c.names_of(g).map(name_key).into_iter().filter(|k| !k.is_empty()).collect();
     v.dedup();
     v
 }
@@ -348,7 +371,7 @@ fn backups_named(bs: &[crate::saves::store::Backup], names: &[String]) -> bool {
         let k = name_key(n);
         !k.is_empty() && names.contains(&k)
     };
-    bs.iter().any(|b| has(&b.game.name) || has(&b.list))
+    bs.iter().any(|b| has(&b.game.name) || has(&b.store_name) || has(&b.list))
 }
 
 /// Why "Back up all" leaves games out, as the Save backups page groups them.
@@ -424,8 +447,8 @@ pub struct Batch {
 pub enum Went {
     /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty).
     Restored { notes: String },
-    /// It already had every save in its latest backup.
-    Same,
+    /// It already had every save in its latest backup, but for those `notes` names (may be empty).
+    Same { notes: String },
     /// Not restored, and why.
     Not(String),
 }
@@ -436,7 +459,10 @@ impl Went {
         match self {
             Went::Restored { notes } if notes.is_empty() => format!("Saves restored for {name}."),
             Went::Restored { notes } => format!("Saves restored for {name}. {notes}"),
-            Went::Same => format!("{name}: already has every save in its latest backup."),
+            Went::Same { notes } if notes.is_empty() => {
+                format!("{name}: already has every save in its latest backup.")
+            }
+            Went::Same { notes } => format!("{name}: already has every other save in its latest backup. {notes}"),
             Went::Not(why) => format!("{name}: not restored ({why})."),
         }
     }
@@ -466,8 +492,15 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
             r.kept.len()
         ));
     }
+    t.extend(left_folders_note(r, home));
     t.extend(left_alone_note(r));
     t.join(" ")
+}
+
+/// The save folders of the backup that weren't put back, when there are any.
+fn left_folders_note(r: &crate::saves::restore::Restored, home: &Path) -> Option<String> {
+    let lines: Vec<String> = r.left.iter().map(|(p, why)| why.line(&crate::saves::short_path(p, home))).collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
 }
 
 /// The files in the save folders that the restored backup doesn't have, when there are any.
@@ -523,9 +556,9 @@ impl AppState {
             }
             let gone = limits.named.clone();
             for g in &self.library.games {
-                let key = crate::saves::SavesConfig::key(g);
+                let key = c.key(g);
                 let own = limits.games.get(&key).copied();
-                for n in game_names(g) {
+                for n in game_names(c, g) {
                     match own {
                         Some(keep) => limits.named.entry(n).or_default().push(keep),
                         None => {
@@ -559,7 +592,16 @@ impl AppState {
         let mut emulated = job.games_mut().iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
         if emulated.peek().is_some() {
             let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
-            emulated.for_each(|e| e.roms = Some(roms.clone()));
+            let alike = crate::saves::emu::Alike::of(&self.library.games);
+            emulated.for_each(|e| (e.roms, e.alike) = (Some(roms.clone()), alike.others(&e.game)));
+        }
+        // The library's games, for which folders may be another's.
+        if !job.games_mut().is_empty() {
+            let games = &self.library.games;
+            let others = std::sync::Arc::new(crate::saves::find::others::Others::of(games, &self.config.save_backups));
+            for g in job.games_mut() {
+                g.others = Some(others.clone());
+            }
         }
         if self.saves.worker.is_none() {
             let ui = self.ctx().clone();
@@ -600,8 +642,10 @@ impl AppState {
 
     /// The backup folder was listed, or the library changed: which backups are found by name.
     pub(crate) fn name_backups(&mut self) {
+        self.follow_folders();
         self.saves_limits_changed();
         self.saves.orphans = self.orphan_names();
+        self.check_numbers();
     }
 
     /// The newest backup of each name whose backups no game of the library owns by store and id
@@ -612,7 +656,7 @@ impl AppState {
         let owned = self.library_keys();
         for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key()))) {
             for b in bs {
-                let keys = [&b.game.name, &b.list].map(|n| orphan_key(n, console_in(bs)));
+                let keys = [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs)));
                 for k in keys.into_iter().filter(|k| !k.is_empty()) {
                     let e = v.entry(k).or_insert(b.created);
                     *e = (*e).max(b.created);
@@ -624,7 +668,10 @@ impl AppState {
 
     /// The keys (`<source>-<source id>`) of the library's games.
     fn library_keys(&self) -> std::collections::HashSet<String> {
-        self.library.games.iter().map(|g| format!("{}-{}", g.source.key(), g.source_id)).collect()
+        let c = &self.config.save_backups;
+        let lent = |g: &&Game| c.holder(g).is_some_and(|h| h.same);
+        let lent = self.library.games.iter().filter(lent).map(crate::saves::SavesConfig::number_key);
+        self.library.games.iter().map(|g| c.key(g)).chain(lent).collect()
     }
 
     /// The folders of backups that are this game's though made under another id: no game of the
@@ -633,13 +680,18 @@ impl AppState {
     pub fn adopted_backups(&self, g: &Game) -> Vec<&[crate::saves::store::Backup]> {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         let owned = self.library_keys();
-        let names = game_names(g);
-        t.all
-            .iter()
-            .filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key())) && backups_named(bs, &names))
-            .filter(|bs| console_in(bs) == console_of(g))
-            .map(Vec::as_slice)
-            .collect()
+        let names = game_names(&self.config.save_backups, g);
+        // Those under its Lutris number, when that was another game's: only as the player said.
+        let holder = self.config.save_backups.holder(g);
+        let number = holder.map(|h| (crate::saves::SavesConfig::number_key(g), h.same));
+        let its = |bs: &[crate::saves::store::Backup]| {
+            let Some(key) = bs.first().map(|b| b.game.key()) else { return false };
+            match &number {
+                Some((n, same)) if *n == key => *same,
+                _ => !owned.contains(&key) && backups_named(bs, &names),
+            }
+        };
+        t.all.iter().filter(|bs| its(bs)).filter(|bs| console_in(bs) == console_of(g)).map(Vec::as_slice).collect()
     }
 
     fn adopted_keys(&self, id: Option<GameId>) -> Vec<String> {
@@ -651,7 +703,7 @@ impl AppState {
     pub fn backups_of(&self, id: GameId) -> Vec<crate::saves::store::Backup> {
         let Some(g) = self.library.get(id) else { return vec![] };
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
-        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let key = self.config.save_backups.key(g);
         let mut v: Vec<crate::saves::store::Backup> = t
             .all
             .iter()
@@ -680,7 +732,7 @@ impl AppState {
     /// Folders and files Lodestar found for a game that the player left out.
     pub fn left_out_save_folders(&self, id: GameId) -> Vec<PathBuf> {
         let Some(g) = self.library.get(id) else { return vec![] };
-        self.game_info(g).off
+        self.config.save_backups.off.get(&self.config.save_backups.key(g)).cloned().unwrap_or_default()
     }
 
     /// Leave a folder (or file) Lodestar found out of a game's backups (and look again).
@@ -689,10 +741,12 @@ impl AppState {
             return;
         }
         let Some(g) = self.library.get(id) else { return };
-        let v = self.config.save_backups.off.entry(crate::saves::SavesConfig::key(g)).or_default();
+        let key = self.config.save_backups.key(g);
+        let v = self.config.save_backups.off.entry(key).or_default();
         if !v.contains(&path) {
             v.push(path);
         }
+        self.config.save_backups.name_folders(g);
         self.save_config();
         self.look_at_saves(id);
     }
@@ -700,13 +754,14 @@ impl AppState {
     /// Back up a folder the player left out again.
     pub fn include_save_folder(&mut self, id: GameId, path: &Path) {
         let Some(g) = self.library.get(id) else { return };
-        let key = crate::saves::SavesConfig::key(g);
+        let key = self.config.save_backups.key(g);
         if let Some(v) = self.config.save_backups.off.get_mut(&key) {
             v.retain(|p| p != path);
             if v.is_empty() {
                 self.config.save_backups.off.remove(&key);
             }
         }
+        self.config.save_backups.name_folders(g);
         self.save_config();
         self.look_at_saves(id);
     }
@@ -714,7 +769,7 @@ impl AppState {
     /// The player's own save folders for a game.
     pub fn own_save_folders(&self, id: GameId) -> Vec<PathBuf> {
         let Some(g) = self.library.get(id) else { return vec![] };
-        self.game_info(g).own
+        self.config.save_backups.own.get(&self.config.save_backups.key(g)).cloned().unwrap_or_default()
     }
 
     /// Add one of the player's own save folders to a game (and look again).
@@ -723,24 +778,26 @@ impl AppState {
             return;
         }
         let Some(g) = self.library.get(id) else { return };
-        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let key = self.config.save_backups.key(g);
         let v = self.config.save_backups.own.entry(key).or_default();
         if !v.contains(&path) {
             v.push(path);
         }
+        self.config.save_backups.name_folders(g);
         self.save_config();
         self.look_at_saves(id);
     }
 
     pub fn remove_own_save_folder(&mut self, id: GameId, path: &Path) {
         let Some(g) = self.library.get(id) else { return };
-        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let key = self.config.save_backups.key(g);
         if let Some(v) = self.config.save_backups.own.get_mut(&key) {
             v.retain(|p| p != path);
             if v.is_empty() {
                 self.config.save_backups.own.remove(&key);
             }
         }
+        self.config.save_backups.name_folders(g);
         self.save_config();
         self.look_at_saves(id);
     }
@@ -852,14 +909,17 @@ impl AppState {
     pub fn backed_up_games(&self) -> Vec<BackedUp> {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         // Each frame the page is open: the library by store and id, and by name, once.
+        let c = &self.config.save_backups;
+        let lent = self.library.games.iter().filter(|g| c.holder(g).is_some_and(|h| h.same));
+        let lent = lent.map(|g| ((g.source.key(), g.source_id.as_str()), g.id));
         let by_ref: std::collections::HashMap<(&str, &str), GameId> =
-            self.library.games.iter().map(|g| ((g.source.key(), g.source_id.as_str()), g.id)).collect();
+            self.library.games.iter().map(|g| ((g.source.key(), c.id_of(g)), g.id)).chain(lent).collect();
         let mut by_name: std::collections::HashMap<String, GameId> = Default::default();
         // The installed one first (the same game from two stores), then the oldest in the library.
         let mut games: Vec<&Game> = self.library.games.iter().collect();
         games.sort_by_key(|g| (!g.installed, g.id));
         for g in games {
-            let names = [g.display_name(), g.name.as_str()].map(|n| orphan_key(n, console_of(g)));
+            let names = c.names_of(g).map(|n| orphan_key(n, console_of(g)));
             for n in names.into_iter().filter(|k| !k.is_empty()) {
                 by_name.entry(n).or_insert(g.id);
             }
@@ -871,7 +931,7 @@ impl AppState {
             // Its game by store and id, else (made under another id) by name.
             let id = by_ref.get(&(first.game.source.as_str(), first.game.source_id.as_str())).copied().or_else(|| {
                 bs.iter()
-                    .flat_map(|b| [&b.game.name, &b.list].map(|n| orphan_key(n, console_in(bs))))
+                    .flat_map(|b| [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs))))
                     .find_map(|k| by_name.get(&k).copied().filter(|_| !k.is_empty()))
             });
             if let Some(i) = id.and_then(|id| at.get(&id).copied()) {
@@ -887,7 +947,7 @@ impl AppState {
                 at.insert(id, v.len());
             }
             v.push(BackedUp {
-                key: g.map_or_else(|| first.game.key(), |g| format!("{}-{}", g.source.key(), g.source_id)),
+                key: g.map_or_else(|| first.game.key(), |g| self.config.save_backups.key(g)),
                 id,
                 name: g.map_or_else(|| first.game.name.clone(), |g| g.display_name().to_string()),
                 newest: bs.iter().map(|b| b.created).max().unwrap_or(0),
@@ -918,14 +978,34 @@ impl AppState {
         latest_of(&self.backups_of(id)).cloned()
     }
 
+    /// The game's backups for a question about one: the open page's before the folder was listed.
+    fn backups_asked(&self, id: GameId) -> Vec<crate::saves::store::Backup> {
+        let list = self.backups_of(id);
+        match self.saves.view.as_ref().filter(|(v, _)| *v == id && list.is_empty()) {
+            Some((_, Some(v))) => v.backups.clone(),
+            _ => list,
+        }
+    }
+
+    /// What to say before restoring `backup` when it holds several Steam accounts' saves.
+    pub fn accounts_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let n = self.backups_asked(id).iter().find(|b| b.path == backup)?.steam_accounts();
+        (n > 1).then(|| format!("This backup has the saves of {n} Steam accounts. All of them are put back."))
+    }
+
+    /// The same for the newest backup of several games.
+    pub fn accounts_notes(&self, ids: &[GameId]) -> Option<String> {
+        let several = |id: &&GameId| latest_of(&self.backups_of(**id)).is_some_and(|b| b.steam_accounts() > 1);
+        let of: Vec<&str> =
+            ids.iter().filter(several).filter_map(|id| self.library.get(*id).map(Game::display_name)).collect();
+        (!of.is_empty()).then(|| {
+            format!("{}: the backup has the saves of several Steam accounts. All of them are put back.", names(&of))
+        })
+    }
+
     /// What to say before restoring `backup` when an earlier backup of the game holds more.
     pub fn fuller_backup_note(&self, id: GameId, backup: &Path) -> Option<String> {
-        let mut list = self.backups_of(id);
-        if list.is_empty()
-            && let Some((_, Some(v))) = self.saves.view.as_ref().filter(|(v, _)| *v == id)
-        {
-            list = v.backups.clone();
-        }
+        let list = self.backups_asked(id);
         let b = list.iter().find(|b| b.path == backup)?;
         fuller_note(&list, b)
     }
@@ -1030,11 +1110,18 @@ impl AppState {
         }
         let Some(g) = self.library.get(id).filter(|g| can_back_up(g)) else { return };
         let emulators = page_emulators(g);
-        if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) && self.saves.page_emulators == emulators {
+        let as_then =
+            |(launch, dir, own): &PageStart| (launch, dir, own) == (&g.launch, &g.install_dir, &g.launch_override);
+        if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id)
+            && self.saves.page_emulators == emulators
+            && self.saves.page_start.as_ref().is_none_or(as_then)
+        {
             return;
         }
+        let start = (g.launch.clone(), g.install_dir.clone(), g.launch_override.clone());
         let game = self.game_info_adopting(g);
         self.saves.page_emulators = emulators;
+        self.saves.page_start = Some(start);
         self.saves.page_view = Some((id, None));
         self.saves.looks += 1;
         self.saves_send(Job::Look { game });
@@ -1148,10 +1235,26 @@ impl AppState {
         self.saves_send(Job::Newer { game, backup: backup.to_path_buf() });
     }
 
+    /// What the question says of the backup's folders that won't be put back.
+    pub fn left_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        let line =
+            |(p, why): &(PathBuf, crate::saves::aim::Why)| why.before(&crate::saves::short_path(p, &self.paths.home));
+        let lines: Vec<String> = found.as_ref()?.left.iter().map(line).collect();
+        (!lines.is_empty()).then(|| lines.join(" "))
+    }
+
+    /// What the question says of an emulated game's saves, once looked up.
+    pub fn emulated_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        let notes = &found.as_ref()?.emulated;
+        (!notes.is_empty()).then(|| notes.join(" "))
+    }
+
     /// What the question says of saves that will stay beside the restored ones, once counted.
     pub fn newer_note(&self, id: GameId, backup: &Path) -> Option<String> {
-        let (_, _, n) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
-        match (*n)? {
+        let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        match found.as_ref()?.count {
             0 => None,
             1 => Some(
                 "1 save file here is newer than this backup and not in it. It stays, and the game may carry on from it."
@@ -1285,13 +1388,14 @@ impl AppState {
                     self.look_again(id);
                 }
             }
-            Done::Newer { id, backup, count } => {
+            Done::Newer { id, backup, found } => {
                 if let Some((i, b, n)) = &mut self.saves.newer
                     && (*i, &*b) == (id, &backup)
                 {
-                    *n = Some(count);
+                    *n = Some(found);
                 }
             }
+            Done::Number { id, found } => self.number_settled(id, found),
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey(v) => self.saves.left_out = Some(v),
             Done::Contents { backup, holds } => {
@@ -1311,8 +1415,16 @@ impl AppState {
                 self.saves.restoring = None;
                 self.saves.restoring_from = None;
                 let went = match result {
-                    Ok(r) if r.same => Went::Same,
-                    Ok(r) => Went::Restored { notes: restore_notes(&r, &self.paths.home) },
+                    Ok(r) if r.same => {
+                        Went::Same { notes: left_folders_note(&r, &self.paths.home).unwrap_or_default() }
+                    }
+                    // (For one game, its question said the rest.)
+                    Ok(r) => {
+                        let mut notes = vec![restore_notes(&r, &self.paths.home)];
+                        notes.retain(|n| !n.is_empty());
+                        notes.extend(r.emulated);
+                        Went::Restored { notes: notes.join(" ") }
+                    }
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
                         Went::Not(why)
@@ -1337,8 +1449,10 @@ impl AppState {
                 self.saves.restoring_from = None;
                 let line = match &result {
                     Ok(r) if r.same => {
-                        let mut t = format!("Nothing to restore: {name} already has every save in this backup.");
-                        for note in left_alone_note(r).into_iter().chain(self.saves.fuller.take()) {
+                        let left = left_folders_note(r, &self.paths.home);
+                        let every = if left.is_some() { "every other" } else { "every" };
+                        let mut t = format!("Nothing to restore: {name} already has {every} save in this backup.");
+                        for note in left.into_iter().chain(left_alone_note(r)).chain(self.saves.fuller.take()) {
                             t.push(' ');
                             t.push_str(&note);
                         }
@@ -1373,7 +1487,7 @@ impl AppState {
                 self.saves_tidied(tidy, false);
                 self.count_saves();
             }
-            Done::BackedUp { kind: Kind::Timed, results, tidy } => {
+            Done::BackedUp { kind: Kind::Timed, results, tidy, .. } => {
                 self.timed_done(&results);
                 let changed = !tidy.removed.is_empty()
                     || results.iter().any(|r| matches!(r.2, Outcome::Made(_) | Outcome::Settings(_)));
@@ -1382,7 +1496,7 @@ impl AppState {
                     self.count_saves();
                 }
             }
-            Done::BackedUp { kind, results, tidy } => {
+            Done::BackedUp { kind, results, open, tidy } => {
                 let one = results.len() == 1;
                 let mut made = 0;
                 let mut bytes = 0;
@@ -1453,7 +1567,8 @@ impl AppState {
                         Outcome::Failed(why) => failed.push(format!("{name}: {why}")),
                         _ => {}
                     }
-                    if matches!(r, Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same) {
+                    // (With its emulator open, a newer save may follow.)
+                    if matches!(r, Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same) && !open.contains(id) {
                         self.plays_backed_up(*id);
                     }
                     self.look_again(*id);
@@ -1482,6 +1597,9 @@ impl AppState {
                             std::time::Duration::from_secs(12),
                         );
                     }
+                }
+                if let Some(note) = open_note(&open, one.then(|| results[0].1.as_str())) {
+                    self.notify_long(note);
                 }
                 for f in failed.iter().take(3) {
                     // The worker logged each without the file it names.
@@ -1556,7 +1674,7 @@ fn last_all(results: &[(GameId, String, Outcome)]) -> LastAll {
 }
 
 /// "Elden Ring, Hades and 3 more": the first few names.
-fn names(v: &[&str]) -> String {
+pub(crate) fn names(v: &[&str]) -> String {
     const SHOWN: usize = 3;
     match v.len() {
         0 => String::new(),
@@ -1574,7 +1692,8 @@ fn names(v: &[&str]) -> String {
 fn batch_summary(done: &[(GameId, String, Went)]) -> String {
     let ok: Vec<&str> =
         done.iter().filter(|(_, _, w)| matches!(w, Went::Restored { .. })).map(|(_, n, _)| n.as_str()).collect();
-    let same: Vec<&str> = done.iter().filter(|(_, _, w)| *w == Went::Same).map(|(_, n, _)| n.as_str()).collect();
+    let same: Vec<&str> =
+        done.iter().filter(|(_, _, w)| matches!(w, Went::Same { .. })).map(|(_, n, _)| n.as_str()).collect();
     let mut parts = vec![];
     if !ok.is_empty() {
         parts.push(format!(
@@ -1763,6 +1882,7 @@ mod tests {
             newer,
             list: String::new(),
             settings: false,
+            store_name: String::new(),
             console: String::new(),
             roots: vec![],
         };
@@ -1847,6 +1967,7 @@ mod tests {
             newer: false,
             list: String::new(),
             settings: false,
+            store_name: String::new(),
             console: console.into(),
             roots: vec![],
         };
@@ -1881,7 +2002,7 @@ mod tests {
     fn restore_latest_says_how_each_game_went() {
         let done = vec![
             (1, "Alpha".to_string(), Went::Restored { notes: String::new() }),
-            (2, "Beta".to_string(), Went::Same),
+            (2, "Beta".to_string(), Went::Same { notes: String::new() }),
             (3, "Gamma".to_string(), Went::Not("Delta is running".to_string())),
             (4, "Omega".to_string(), Went::Restored { notes: "1 file(s) changed while restoring.".into() }),
         ];
@@ -1915,7 +2036,7 @@ mod tests {
         let saves = dir.path().join("saves");
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("a.sav"), b"old").unwrap();
-        let key = st.library.get(id).map(crate::saves::SavesConfig::key).unwrap();
+        let key = st.library.get(id).map(|g| st.config.save_backups.key(g)).unwrap();
         st.config.save_backups.own.insert(key, vec![saves.clone()]);
         st.back_up_game_saves(id);
         settle(&mut st);
@@ -2140,7 +2261,7 @@ mod tests {
         st.leave_out_save_folder(id, saves.join("logs"));
         settle(&mut st);
         assert_eq!(st.left_out_save_folders(id), [saves.join("logs")]);
-        let key = crate::saves::SavesConfig::key(st.library.get(id).unwrap());
+        let key = st.config.save_backups.key(st.library.get(id).unwrap());
         assert_eq!(crate::config::Config::load(&st.paths).save_backups.off[&key], [saves.join("logs")]);
         let view = st.saves.view.clone().unwrap().1.unwrap();
         assert_eq!(view.folders.iter().map(|f| f.files).sum::<usize>(), 1);
@@ -2372,8 +2493,7 @@ mod tests {
         st.back_up_game_saves(old.id);
         settle(&mut st);
 
-        // Reinstalled: Lutris lists it under another id; its saves are gone, and the folder
-        // Lodestar was told about belongs to the old id.
+        // Reinstalled: Lutris lists it under another id, and its saves are gone.
         let new = scan(&mut st, "34");
         assert_eq!(new.source_id, "34");
         std::fs::remove_dir_all(&saves).unwrap();

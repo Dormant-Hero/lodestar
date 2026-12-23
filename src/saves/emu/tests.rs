@@ -20,6 +20,8 @@ pub(crate) struct Home {
     pub(crate) game: Game,
     pub(crate) own: Vec<PathBuf>,
     pub(crate) off: Vec<PathBuf>,
+    /// The library's other games with its file's name.
+    pub(crate) alike: Vec<Game>,
 }
 
 pub(crate) fn home(platform: &str, rom: &str, cores: &[&str]) -> Home {
@@ -47,7 +49,7 @@ pub(crate) fn home(platform: &str, rom: &str, cores: &[&str]) -> Home {
     let emu =
         EmuRef { platform: platform.into(), rom: write(&home.join("roms").join(rom), b"rom"), ..Default::default() };
     let game = Game { emu: Some(emu), source: crate::model::Source::Emulator, ..Game::blank("Quest") };
-    Home { _t: t, home, ra, reg, game, own: vec![], off: vec![] }
+    Home { _t: t, home, ra, reg, game, own: vec![], off: vec![], alike: vec![] }
 }
 
 impl Home {
@@ -56,6 +58,7 @@ impl Home {
             game: Arc::new(self.game.clone()),
             reg: Some(Arc::new(self.reg.clone())),
             roms: Some(Arc::new(guard::Roms::of([&self.game]))),
+            alike: self.alike.iter().cloned().map(Arc::new).collect(),
         }
     }
     pub(crate) fn info(&self) -> GameInfo {
@@ -285,6 +288,28 @@ fn an_action_with_another_core_counts_too() {
         ..Default::default()
     });
     assert_eq!(h.found().len(), 2);
+}
+
+/// What is said of where the game saves is about what Play runs, not about the default emulator.
+#[test]
+fn an_action_marked_play_is_plays_own_way() {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
+    let other = h.home.join("bin/mgba");
+    let retroarch = h.reg.emulators[0].clone();
+    let kind = InstallKind::Binary { path: other };
+    let name = "mGBA".to_string();
+    h.reg.emulators.push(Emulator { id: "mgba".into(), def: "mgba".into(), name, kind, cores: vec![], ..retroarch });
+    h.save("mGBA/Quest.srm");
+    let not_found = Some(Unplaced::Emulator("mGBA".into()));
+    for (default, action, unplaced) in [("retroarch", "mgba", not_found.clone()), ("mgba", "retroarch", None)] {
+        h.game.edits.emulator = Some(default.into());
+        let emulator = Some(action.to_string());
+        h.game.edits.actions =
+            vec![GameAction { kind: ActionKind::Emulator, emulator, play: true, ..Default::default() }];
+        assert_eq!((h.found().len(), h.unplaced()), (1, unplaced), "Play runs {action}");
+        h.game.edits.actions[0].play = false;
+        assert_eq!(h.unplaced(), not_found.clone().filter(|_| default == "mgba"), "Play runs {default}");
+    }
 }
 
 /// An action whose arguments replace the profile's: they may name another core, whose saves aren't

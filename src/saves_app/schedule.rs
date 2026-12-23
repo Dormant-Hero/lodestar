@@ -4,11 +4,11 @@
 
 use crate::app::AppState;
 use crate::model::{Game, GameId};
+use crate::saves::GameRules;
 use crate::saves::archive::Kind;
 use crate::saves::find::GameInfo;
 use crate::saves::rules::{Keep, When, day_of};
 use crate::saves::worker::{Job, Outcome};
-use crate::saves::{GameRules, SavesConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -127,7 +127,7 @@ impl AppState {
         }
         let c = &self.config.save_backups;
         let Some(g) = self.library.get(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
-        let key = SavesConfig::key(g);
+        let key = self.config.save_backups.key(g);
         let now = match self.game_when(g) {
             When::AfterPlay => true,
             When::EveryPlays(n) => {
@@ -150,7 +150,7 @@ impl AppState {
     /// Tests: the plays counted for "every few plays" since its last backup.
     #[cfg(test)]
     pub(crate) fn plays_since_backup(&mut self, id: GameId) -> u32 {
-        let key = self.library.get(id).map(SavesConfig::key).unwrap_or_default();
+        let key = self.library.get(id).map(|g| self.config.save_backups.key(g)).unwrap_or_default();
         self.schedule().plays.get(&key).copied().unwrap_or(0)
     }
 
@@ -192,7 +192,7 @@ impl AppState {
             .games
             .iter()
             .filter(|g| super::can_back_up(g) && (emulators || g.emu.is_none()))
-            .filter(|g| s.due(&SavesConfig::key(g), self.game_when(g), now))
+            .filter(|g| s.due(&self.config.save_backups.key(g), self.game_when(g), now))
             // Emulated games cost little (nothing is searched), and there may be thousands.
             .scan(0, |sum, g| {
                 *sum += if g.emu.is_some() { 1 } else { EMULATED_AS_ONE };
@@ -213,7 +213,7 @@ impl AppState {
     pub(super) fn timed_done(&mut self, results: &[(GameId, String, Outcome)]) {
         let now = crate::model::now_unix();
         for (id, name, r) in results {
-            if let Some(key) = self.library.get(*id).map(SavesConfig::key) {
+            if let Some(key) = self.library.get(*id).map(|g| self.config.save_backups.key(g)) {
                 self.schedule().done(key, r, now);
             }
             match r {
@@ -244,7 +244,7 @@ impl AppState {
 
     fn set_game_rules(&mut self, id: GameId, change: impl FnOnce(&mut GameRules)) {
         let Some(g) = self.library.get(id) else { return };
-        let (key, mut rules) = (SavesConfig::key(g), self.game_rules(g));
+        let (key, mut rules) = (self.config.save_backups.key(g), self.game_rules(g));
         change(&mut rules);
         rules.name = g.name.clone();
         // From when it had another id: what it took over is kept under this one from now on.
@@ -271,7 +271,7 @@ impl AppState {
         }
         for id in ids {
             let Some(g) = self.library.get(id) else { continue };
-            let own = self.config.save_backups.games.contains_key(&SavesConfig::key(g));
+            let own = self.config.save_backups.games.contains_key(&self.config.save_backups.key(g));
             if !own && self.earlier_rules(g).is_some_and(|(_, r)| !r.when.is_empty()) {
                 self.set_game_rules(id, |_| {});
             }
@@ -280,7 +280,7 @@ impl AppState {
 
     /// The game's own choices, those made while it had another id included.
     pub fn game_rules(&self, g: &Game) -> GameRules {
-        let own = self.config.save_backups.games.get(&SavesConfig::key(g)).cloned();
+        let own = self.config.save_backups.games.get(&self.config.save_backups.key(g)).cloned();
         own.or_else(|| self.earlier_rules(g).map(|(_, r)| r)).unwrap_or_default()
     }
 
@@ -293,16 +293,16 @@ impl AppState {
         if c.games.is_empty() {
             return None;
         }
-        let names = super::game_names(g);
+        let names = super::game_names(c, g);
         let (key, rules) = c
             .games
             .iter()
             .filter(|(_, r)| names.contains(&super::name_key(&r.name)))
             // (Which console a removed emulated game was on isn't known.)
             .filter(|(k, _)| g.emu.is_none() && !k.starts_with("emulator-") && !k.starts_with("romm-"))
-            .find(|(k, _)| !self.library.games.iter().any(|g| SavesConfig::key(g) == **k))?;
+            .find(|(k, _)| !self.library.games.iter().any(|g| self.config.save_backups.key(g) == **k))?;
         let mut rules = rules.clone();
-        let own = SavesConfig::key(g);
+        let own = self.config.save_backups.key(g);
         let new = self
             .saves
             .totals
@@ -324,7 +324,7 @@ impl AppState {
 
     /// A game's saves are backed up (or are as in its newest backup): its times played start over.
     pub(super) fn plays_backed_up(&mut self, id: GameId) {
-        let Some(key) = self.library.get(id).map(SavesConfig::key) else { return };
+        let Some(key) = self.library.get(id).map(|g| self.config.save_backups.key(g)) else { return };
         if self.schedule().plays.remove(&key).is_some() {
             self.keep_schedule();
         }
@@ -411,6 +411,22 @@ mod tests {
         st.back_up_game_saves(id);
         settle(&mut st);
         assert!(st.schedule().plays.is_empty(), "a backup by hand counts");
+        // One made with the game's emulator still open may not have the newest save.
+        st.saves_after_play(id);
+        settle(&mut st);
+        let results = vec![(id, "Quest".to_string(), Outcome::Made(1))];
+        let done = |open| crate::saves::worker::Done::BackedUp {
+            kind: Kind::Manual,
+            results: results.clone(),
+            open,
+            tidy: Default::default(),
+        };
+        st.saves_done(done(vec![id]));
+        assert!(st.toasts.last().unwrap().text.contains("Quest's emulator is open"), "said");
+        assert!(!st.schedule().plays.is_empty(), "still due");
+        st.saves_done(done(vec![]));
+        assert!(st.schedule().plays.is_empty());
+        settle(&mut st);
         // Only by hand, or on a timer: nothing after playing.
         for w in [When::ByHand, When::Daily] {
             st.config.save_backups.set_when(w);

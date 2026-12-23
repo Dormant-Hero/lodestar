@@ -16,6 +16,7 @@ const KEYS: &[&str] = &[
     "sort_savefiles_by_content_enable",
     "rgui_config_directory",
     "auto_overrides_enable",
+    "savestate_auto_load",
 ];
 
 /// A settings file is never this large.
@@ -125,6 +126,8 @@ pub struct Filing {
     by_core: bool,
     /// The folder the settings name isn't there (a drive that isn't connected).
     pub away: bool,
+    /// It loads a save state when the game starts, over the save it just read.
+    pub loads_state: bool,
 }
 
 impl Filing {
@@ -140,6 +143,7 @@ impl Filing {
             by_rom_folder: false,
             by_core: true,
             away: false,
+            loads_state: false,
         };
         f.apply(&main, &install);
         if flag(&main, "auto_overrides_enable") != Some(false) {
@@ -179,6 +183,7 @@ impl Filing {
             ("savefiles_in_content_dir", &mut self.beside_rom),
             ("sort_savefiles_by_content_enable", &mut self.by_rom_folder),
             ("sort_savefiles_enable", &mut self.by_core),
+            ("savestate_auto_load", &mut self.loads_state),
         ] {
             *to = flag(v, key).unwrap_or(*to);
         }

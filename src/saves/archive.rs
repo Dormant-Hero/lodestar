@@ -143,6 +143,9 @@ pub struct Index {
     /// It has only the game's settings: no saves of it were found.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub settings: bool,
+    /// The name its launcher gives the game, when the player gave it another (`game.name`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub store_name: String,
 }
 
 /// What a backup says of its game besides its id and name, all empty when not known.
@@ -156,6 +159,8 @@ pub struct About {
     pub cores: Vec<String>,
     /// [`Index::settings`].
     pub settings: bool,
+    /// [`Index::store_name`].
+    pub store_name: String,
 }
 
 impl Index {
@@ -347,6 +352,7 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         console: about.console.clone(),
         cores: about.cores.clone(),
         settings: about.settings,
+        store_name: about.store_name.clone(),
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;

@@ -12,7 +12,7 @@
 //! which the backup thread loads when it needs it.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use yaml_rust2::parser::{Event, EventReceiver, Parser};
 
@@ -62,6 +62,10 @@ pub struct Entry {
     /// Steam app ids (`steam.id` and `id.steamExtra`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steam: Vec<u64>,
+    /// The game's own one of them (`steam.id`): the others may be of a demo or another edition,
+    /// which has saves of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steam_main: Option<u64>,
     /// GOG ids (`gog.id` and `id.gogExtra`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gog: Vec<u64>,
@@ -78,6 +82,17 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// The numbers a store files its saves under: its own Steam id, and those its paths in a store's
+    /// folder name (`<root>/savegames/<storeUserId>/<number>`).
+    pub fn numbers(&self) -> impl Iterator<Item = u64> + '_ {
+        let in_path = |f: &FileEntry| {
+            let after = f.path.strip_prefix("<root>")?.split_once("<storeUserId>/")?.1;
+            let n = after.split(['/', '\\']).next().filter(|n| !n.starts_with('0'))?;
+            n.bytes().all(|b| b.is_ascii_digit()).then(|| n.parse().ok())?
+        };
+        self.steam_main.into_iter().chain(self.files.iter().filter_map(in_path))
+    }
+
     /// Whether the cloud of one of `stores` (the list's names) keeps its saves: that store.
     pub fn cloud_of(&self, stores: &[&str]) -> Option<&'static str> {
         let has = |s: &str| self.cloud.iter().any(|c| c == s) || (s == "steam" && self.steam_cloud);
@@ -89,7 +104,7 @@ impl Entry {
 const CLOUDS: &[&str] = &["steam", "gog", "gogGalaxy", "epic", "legendary", "origin", "ea", "uplay", "prime"];
 
 /// The cache's format: lists cached in an older one are fetched again in full, once.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 
 /// The compact cache.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +117,10 @@ pub struct Data {
     /// Apart from `games`, so none of them is ever taken for a game whose files are known.
     #[serde(default)]
     pub registry_only: Vec<Entry>,
+    /// The Steam ids of the games kept in neither (no save path is known): another game's number
+    /// that is one of these isn't its alone.
+    #[serde(default)]
+    pub other_ids: Vec<u64>,
 }
 
 /// The list in memory, with lookups.
@@ -110,6 +129,7 @@ pub struct Manifest {
     pub data: Data,
     files: Index,
     registry_only: Index,
+    other_ids: HashSet<u64>,
 }
 
 /// Where each game is in a list of them.
@@ -118,6 +138,9 @@ struct Index {
     by_steam: HashMap<u64, usize>,
     by_gog: HashMap<u64, usize>,
     by_name: HashMap<String, usize>,
+    /// Each number of a game (all its Steam ids, and [`Entry::numbers`]), with the only game it is
+    /// of (None: of several).
+    by_number: HashMap<u64, Option<usize>>,
 }
 
 impl Index {
@@ -131,6 +154,9 @@ impl Index {
                 m.by_gog.entry(*id).or_insert(i);
             }
             m.by_name.entry(fold(&g.name)).or_insert(i);
+            for n in g.steam.iter().copied().chain(g.numbers()) {
+                m.by_number.entry(n).and_modify(|of| *of = of.filter(|of| *of == i)).or_insert(Some(i));
+            }
         }
         for (alias, target) in aliases {
             if let Some(&i) = m.by_name.get(&fold(target)) {
@@ -150,11 +176,22 @@ impl Index {
     }
 }
 
+/// Smaller numbers say nothing as a folder's name.
+pub const SHORTEST_NUMBER: u64 = 10_000;
+
 impl Manifest {
     pub fn new(data: Data) -> Manifest {
         let files = Index::new(&data.games, &data.aliases);
         let registry_only = Index::new(&data.registry_only, &data.aliases);
-        Manifest { data, files, registry_only }
+        let other_ids = data.other_ids.iter().copied().collect();
+        Manifest { data, files, registry_only, other_ids }
+    }
+
+    /// Whether `n` is a number of any game of the list.
+    pub fn numbered(&self, n: u64) -> bool {
+        self.files.by_number.contains_key(&n)
+            || self.registry_only.by_number.contains_key(&n)
+            || self.other_ids.contains(&n)
     }
 
     /// The game by Steam id, else GOG id, else by name (case, punctuation and ™ ignored).
@@ -288,14 +325,15 @@ impl Reader {
         e.files = paths(&n, "files");
         e.registry = paths(&n, "registry");
         e.registry.retain(FileEntry::is_save);
+        let ids = n.get("id");
+        e.steam_main = n.get("steam").and_then(|s| s.get("id")).and_then(Node::num);
+        let extra = ids.and_then(|i| i.get("steamExtra")).map(Node::items).unwrap_or(&[]).iter().filter_map(Node::num);
+        e.steam = e.steam_main.into_iter().chain(extra).collect();
         if e.files.is_empty() && e.registry.is_empty() {
+            self.out.other_ids.extend(e.steam);
             return;
         }
         e.install_dirs = n.get("installDir").map(Node::pairs).unwrap_or(&[]).iter().map(|(k, _)| k.clone()).collect();
-        let ids = n.get("id");
-        e.steam = n.get("steam").and_then(|s| s.get("id")).and_then(Node::num).into_iter().collect();
-        e.steam
-            .extend(ids.and_then(|i| i.get("steamExtra")).map(Node::items).unwrap_or(&[]).iter().filter_map(Node::num));
         e.gog = n.get("gog").and_then(|s| s.get("id")).and_then(Node::num).into_iter().collect();
         e.gog.extend(ids.and_then(|i| i.get("gogExtra")).map(Node::items).unwrap_or(&[]).iter().filter_map(Node::num));
         e.steam_cloud = n.get("cloud").and_then(|c| c.get("steam")).and_then(Node::str) == Some("true");

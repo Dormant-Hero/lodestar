@@ -14,9 +14,10 @@ use crate::saves::find::InRegistry;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
 use crate::saves::{
-    NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path,
-    size_label,
+    NO_STATES, NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note,
+    short_path, size_label,
 };
+use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -79,6 +80,8 @@ struct Asked {
     confirm: Option<Backup>,
     /// The question was answered with Restore.
     restore: Option<Backup>,
+    /// Whether the backups under its Lutris number, once another game's, are its own.
+    number: Option<bool>,
     close: bool,
 }
 
@@ -147,6 +150,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
                     Some(v) if v.locked => card(ui, pal, |ui| empty_row(ui, crate::saves::LOCKED_NOTE, false, pal)),
                     Some(v) => {
                         folders(ui, st, d, v, pal, &mut asked);
+                        number(ui, st, d.id, pal, &mut asked);
                         backups(ui, st, d.id, v, blocked, pal, &mut asked);
                         ui.add_space(8.0);
                         own_folders(ui, st, d, v, pal, &mut asked);
@@ -164,7 +168,13 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
     });
     if let Some(b) = d.confirm.clone() {
         st.count_newer(d.id, &b.path);
-        let notes = [st.newer_note(d.id, &b.path), st.fuller_backup_note(d.id, &b.path)];
+        let notes = [
+            st.accounts_note(d.id, &b.path),
+            st.left_note(d.id, &b.path),
+            st.emulated_note(d.id, &b.path),
+            st.newer_note(d.id, &b.path),
+            st.fuller_backup_note(d.id, &b.path),
+        ];
         let answer = confirm_restore(ctx, &b, &d.name, (none_here, &notes), blocked, pal, fam);
         if answer.is_some() {
             st.saves.newer = None;
@@ -218,6 +228,11 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     }
     if let Some(b) = asked.restore {
         st.restore_saves(d.id, b.path);
+    }
+    if let Some(same) = asked.number {
+        st.answer_number(d.id, same);
+        d.own = st.own_save_folders(d.id);
+        d.off = st.left_out_save_folders(d.id);
     }
     !asked.close
 }
@@ -295,6 +310,14 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         ui.add_space(4.0);
         hint_text(ui, REGISTRY_TOO, pal);
     }
+    if st.library.get(d.id).is_some_and(|g| g.emu.is_some()) {
+        ui.add_space(4.0);
+        hint_text(ui, NO_STATES, pal);
+    }
+    for note in &v.emulated {
+        ui.add_space(4.0);
+        hint_text(ui, note, pal);
+    }
     let registry = v.registry == Some(InRegistry::All);
     if v.folders.is_empty() && !v.known && !new && !registry && v.prefix_shared && d.own.is_empty() && d.off.is_empty()
     {
@@ -365,11 +388,14 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                         if i > 0 {
                             row_separator(ui, pal);
                         }
-                        let sub = match v.folders.iter().find(|f| &f.path == p) {
+                        let mut sub = match v.folders.iter().find(|f| &f.path == p) {
                             Some(f) => format!("{} · {}", files_word(f.files), size_label(f.bytes)),
                             None if v.own_missing.contains(p) => "No saves here yet".into(),
                             None => "Backed up with a folder above".into(),
                         };
+                        if v.own_before.contains(p) {
+                            sub.push_str(" · In another Wine prefix than the game's");
+                        }
                         folder_row(ui, p, (home, prefix), &[(sub, pal.dim)], RowButton::Remove, pal, asked);
                     }
                 });
@@ -459,6 +485,24 @@ fn in_prefix(path: &Path, prefix: Option<&Path>) -> Option<String> {
     let rest = path.strip_prefix(users).ok()?;
     let below_user: PathBuf = rest.components().skip(1).collect();
     (!below_user.as_os_str().is_empty()).then(|| format!("…/{}", below_user.display()))
+}
+
+/// The game's number in Lutris was another game's: whether what is kept under it is this game's
+/// (the answer can be changed here).
+fn number(ui: &mut egui::Ui, st: &AppState, id: GameId, pal: &Pal, asked: &mut Asked) {
+    let Some(ask) = st.number_ask(id) else { return };
+    card(ui, pal, |ui| {
+        ui.add(egui::Label::new(RichText::new(ask.text()).color(pal.text)).wrap());
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
+                if !(ask.answered && ask.same == same) && ui.button(label).clicked() {
+                    asked.number = Some(same);
+                }
+            }
+        });
+    });
+    ui.add_space(8.0);
 }
 
 /// Its backups, newest first, each with Restore…; the Steam Cloud note, what a restore did, and

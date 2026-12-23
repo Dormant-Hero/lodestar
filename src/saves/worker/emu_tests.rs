@@ -87,6 +87,29 @@ fn a_save_comes_back_and_nothing_beside_it_is_touched() {
     assert_eq!(read(&h.home.join("roms/gba/Quest.gba")), "rom");
 }
 
+/// One of the game's files left out since: a restore puts back the others only.
+#[test]
+fn a_file_left_out_is_not_restored() {
+    let h = quest();
+    let dir = h.ra.join("saves/mGBA");
+    let (save, clock) = (dir.join("Quest.srm"), write(&dir.join("Quest.rtc"), b"clock"));
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h);
+    assert_eq!(b.files, 2);
+    for f in [&save, &clock] {
+        fs::write(f, b"since").unwrap();
+    }
+    let info = || find::GameInfo { off: vec![clock.clone()], ..h.info() };
+    let got = job(&h, Job::Restore { game: info(), backup: b.path.clone() });
+    let ok = got.iter().any(|d| matches!(d, Done::Restored { result: Ok(r), .. } if r.left.len() == 1));
+    assert!(ok, "{got:?}");
+    assert_eq!((read(&save).as_str(), read(&clock).as_str()), ("save", "since"));
+    // In a folder the player added, nothing is left out.
+    let own = find::GameInfo { off: vec![clock.clone()], own: vec![dir.clone()], ..h.info() };
+    job(&h, Job::Restore { game: own, backup: b.path });
+    assert_eq!(read(&clock), "clock");
+}
+
 #[test]
 fn a_restore_goes_where_the_emulator_saves_now() {
     let mut h = quest();
@@ -242,13 +265,39 @@ fn everything_waits_while_the_emulator_is_open() {
     let mut open = std::process::Command::new(&exe).arg("60").spawn().unwrap();
     let refused = restore_now(&h, b.clone());
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
+    // By hand it is copied as it is, and said that a newer save may still be in memory.
+    let id = h.info().id;
+    let by_hand = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Manual, by_hand: true });
+    assert!(matches!(&by_hand[..], [Done::BackedUp { open, .. }] if *open == [id]), "{by_hand:?}");
     open.kill().unwrap();
     open.wait().unwrap();
     assert!(refused.unwrap_err().contains("Close it first"));
     assert!(matches!(&timed[..], [Done::BackedUp { results, .. }] if results.is_empty()), "still due: {timed:?}");
     assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "new");
+    let closed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Manual, by_hand: true });
+    assert!(matches!(&closed[..], [Done::BackedUp { open, .. }] if open.is_empty()), "{closed:?}");
     restore_now(&h, b).unwrap();
     assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "save");
+}
+
+/// RetroArch run by another file than the one Lodestar knows (a wrapper, a start script), with this
+/// home's settings: also seen.
+#[test]
+fn everything_waits_while_a_wrapped_retroarch_is_open() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::write(h.ra.join("saves/mGBA/Quest.srm"), b"new").unwrap();
+    let exe = h.home.join("store/retroarch");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+    let refused = restore_now(&h, b);
+    let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
+    open.kill().unwrap();
+    open.wait().unwrap();
+    assert!(refused.unwrap_err().contains("Close it first"));
+    assert!(matches!(&timed[..], [Done::BackedUp { results, .. }] if results.is_empty()), "{timed:?}");
 }
 
 /// Restoring follows the same rules as for other games: only the file it replaces is copied
@@ -281,7 +330,7 @@ fn a_restore_copies_what_it_replaces_and_the_page_agrees() {
         fs::File::options().write(true).open(p).unwrap().set_modified(soon).unwrap();
     }
     let count = job(&h, Job::Newer { game: h.info(), backup: made[1].clone() });
-    assert!(matches!(count[..], [Done::Newer { count: 1, .. }]), "{count:?}");
+    assert!(matches!(count[..], [Done::Newer { found: Beside { count: 1, .. }, .. }]), "{count:?}");
     let r = restore_now(&h, made[1].clone()).unwrap();
     // (Other games save there too, so the files left aren't counted after it.)
     assert_eq!((read(&quest).as_str(), read(&clock).as_str(), r.left_alone), ("second", "clock", 0));
@@ -319,4 +368,86 @@ fn the_page_agrees_after_the_save_folder_moved() {
     assert!(restore_now(&h, b).unwrap().same);
     write(&h.home.join("Elsewhere/mGBA/Quest.srm"), b"played on");
     assert_eq!(view(&h).changed, Some(true));
+}
+
+/// What the question before restoring `backup` says of an emulated game's saves.
+fn said_before(h: &Home, backup: &Path) -> Vec<String> {
+    let got = job(h, Job::Newer { game: h.info(), backup: backup.to_path_buf() });
+    let found = got.into_iter().find_map(|d| if let Done::Newer { found, .. } = d { Some(found) } else { None });
+    found.expect("an answer").emulated
+}
+
+/// A save state that RetroArch loads by itself would bring back what a restore replaced.
+#[test]
+fn a_restore_says_that_retroarch_loads_a_save_state() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    assert_eq!(said_before(&h, &b), Vec::<String>::new(), "it doesn't, unless set to");
+    write(&h.ra.join("retroarch.cfg"), b"savestate_auto_load = \"true\"\n");
+    let said = said_before(&h, &b);
+    assert!(said.len() == 1 && said[0].contains("load a save state when this game starts"), "{said:?}");
+    write(&h.ra.join("saves/mGBA/Quest.srm"), b"played on");
+    assert_eq!(restore_now(&h, b.clone()).unwrap().emulated, said, "and after one of several games'");
+    // Set otherwise for this game alone.
+    write(&h.ra.join("config/mGBA/Quest.cfg"), b"savestate_auto_load = \"false\"\n");
+    assert_eq!(said_before(&h, &b), Vec::<String>::new());
+}
+
+/// RetroArch names a save after the game's file alone: a namesake on another console the same core
+/// plays has the same one.
+#[test]
+fn a_save_file_two_games_share_is_said() {
+    let mut h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    let mut other = h.game.clone();
+    other.id = h.game.id + 1;
+    other.name = "Quest DX".into();
+    let emu = other.emu.as_mut().unwrap();
+    emu.platform = "nintendo_gameboycolor".into();
+    emu.rom = write(&h.home.join("roms/gbc/quest.gbc"), b"rom");
+    // The library knows it by its file's name, whatever its case; not one named otherwise.
+    let mut third = other.clone();
+    third.id += 1;
+    third.emu.as_mut().unwrap().rom = write(&h.home.join("roms/gbc/Quest 2.gbc"), b"rom");
+    let library = [h.game.clone(), other.clone(), third];
+    let found = crate::saves::emu::Alike::of(&library).others(&h.game);
+    assert_eq!(found.iter().map(|g| g.id).collect::<Vec<_>>(), [other.id]);
+
+    // `quest.srm` is another file than `Quest.srm`.
+    h.alike = vec![other.clone()];
+    assert_eq!((view(&h).emulated, said_before(&h, &b)), (vec![], vec![]));
+    other.emu.as_mut().unwrap().rom = write(&h.home.join("roms/gbc/Quest.gbc"), b"rom");
+    h.alike = vec![other.clone()];
+    let said = view(&h).emulated;
+    assert!(said.len() == 1 && said[0].contains("Quest DX (Nintendo Game Boy Color)"), "{said:?}");
+    assert_eq!(said_before(&h, &b), said);
+    // With a folder for each console, each has its own again.
+    write(&h.ra.join("retroarch.cfg"), b"sort_savefiles_by_content_enable = \"true\"\n");
+    write(&h.ra.join("saves/gba/mGBA/Quest.srm"), b"save");
+    assert_eq!((view(&h).folders.len(), view(&h).emulated), (1, vec![]));
+}
+
+/// Some cores save the whole disk with the changes in it: its backups hold the game, and the page
+/// says so.
+#[test]
+fn a_save_that_is_the_whole_disk_is_said() {
+    let side = 65_500;
+    for (console, rom, core, folder, bytes, said) in [
+        ("nintendo_famicom_disk", "fds/Quest.fds", "fceumm", "FCEUmm", 2 * side, true),
+        ("nintendo_nes", "nes/Quest.fds", "fceumm", "FCEUmm", side, true),
+        ("nintendo_nes", "nes/Quest.nes", "fceumm", "FCEUmm", side, false),
+        ("nintendo_famicom_disk", "fds/Quest.fds", "nestopia", "Nestopia", 8_192, false),
+        ("nintendo_64", "n64/Quest.z64", "parallel_n64", "ParaLLEl N64", 70_924_480, true),
+        ("nintendo_64", "n64/Quest.z64", "parallel_n64", "ParaLLEl N64", 296_960, false),
+    ] {
+        let mut h = home(console, rom, &[core]);
+        h.game.edits.emulator = Some("retroarch".into());
+        let save = write(&h.ra.join("saves").join(folder).join("Quest.srm"), b"");
+        fs::File::options().write(true).open(save).unwrap().set_len(bytes).unwrap();
+        let v = view(&h);
+        assert_eq!(v.folders.len(), 1, "{rom} {core}");
+        assert_eq!(v.emulated.iter().any(|n| n.contains("copy of the whole game disk")), said, "{rom} {core} {bytes}");
+    }
 }
