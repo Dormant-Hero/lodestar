@@ -52,16 +52,36 @@ fn a_slot_nobody_can_see_leaves_its_control_to_the_next_one() {
         (fixed.to_string(), 0.0),
         (format!("{fixed}\nmargin = [-900, 0, 0, 0]"), 50.0),
         ("width = 0\nheight = 0".into(), 50.0),
-        // A control that has nothing to show now may have something later.
-        ("width = \"auto\"\nheight = \"auto\"".into(), 0.0),
     ] {
         let mut h = Harness::new(&(slot(&first) + &slot(&format!("{fixed}\nmargin = [0, 50, 0, 0]"))));
         h.settle_fonts();
-        h.r.slot_size(DeskPart::Page, "play", Vec2::ZERO);
         h.draw(SIZE);
         let slots: Vec<f32> = h.last_output.slots.iter().map(|s| s.rect.top()).collect();
         assert_eq!(slots, [holds], "{first}");
     }
+}
+
+#[test]
+fn a_slot_as_large_as_its_control_shows_until_that_size_is_known() {
+    // For each: the slot that has the control in the frames after its control says `size`.
+    let holds = |margin: &str, size: Vec2| {
+        let slot = |keys: &str| {
+            format!("{PAGE}type = \"slot\"\nslot = \"play\"\n{keys}\nhalign = \"left\"\nvalign = \"top\"\n")
+        };
+        let own_size = slot(&format!("width = \"auto\"\nheight = \"auto\"\nmargin = {margin}"));
+        let mut h = Harness::new(&(own_size + &slot("width = 100\nheight = 40\nmargin = [0, 50, 0, 0]")));
+        h.settle_fonts();
+        [(); 3].map(|_| {
+            h.draw(SIZE);
+            h.r.slot_size(DeskPart::Page, "play", size);
+            h.last_output.slots.iter().map(|s| s.rect.top()).collect::<Vec<_>>()
+        })
+    };
+    // One that has nothing to show now may have something later.
+    assert_eq!(holds("[0, 0, 0, 0]", Vec2::ZERO), [[0.0], [0.0], [0.0]]);
+    assert_eq!(holds("[0, 0, 0, 0]", vec2(80.0, 30.0)), [[0.0], [0.0], [0.0]]);
+    let outside = holds("[-900, 0, 0, 0]", vec2(80.0, 30.0));
+    assert_eq!(outside, [[0.0], [50.0], [50.0]], "asked for its size, then out of sight");
 }
 
 #[test]
