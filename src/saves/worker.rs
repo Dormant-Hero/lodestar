@@ -432,17 +432,19 @@ const EMULATOR_CLOSES: std::time::Duration = std::time::Duration::from_secs(10);
 /// The game's emulator is open, also when Lodestar didn't start it: it holds the saves in memory
 /// and writes them when it closes.
 /// `last`: the answer for the game before, kept for a moment (a library may have thousands).
-fn emulator_open(g: &GameInfo, last: &mut Option<(Vec<PathBuf>, bool, std::time::Instant)>) -> bool {
+fn emulator_open(g: &GameInfo, home: &Path, last: &mut Option<(Vec<PathBuf>, bool, std::time::Instant)>) -> bool {
     let Some(e) = &g.emu else { return false };
-    let dirs = e.saves(&g.own).programs;
+    let saves = e.saves(&g.own);
+    let named = Watch::named(&saves, home);
+    let dirs = saves.programs;
     if let Some((of, open, at)) = last
         && *of == dirs
         && at.elapsed().as_millis() < 900
     {
         return *open;
     }
-    let w = Watch { dirs, ..Default::default() };
-    let open = !w.dirs.is_empty() && process_in(Path::new("/proc"), &w).is_some();
+    let w = Watch { dirs, named, ..Default::default() };
+    let open = !(w.dirs.is_empty() && w.named.is_none()) && process_in(Path::new("/proc"), &w).is_some();
     *last = Some((w.dirs, open, std::time::Instant::now()));
     open
 }
@@ -589,12 +591,12 @@ fn do_job(
                     break;
                 }
                 // Its save may be written any moment: its time stays up until the emulator closes.
-                if quiet && emulator_open(g, &mut last) {
+                if quiet && emulator_open(g, &env.home, &mut last) {
                     continue;
                 }
                 if kind == Kind::AfterPlay {
                     let until = std::time::Instant::now() + EMULATOR_CLOSES;
-                    while emulator_open(g, &mut last) && std::time::Instant::now() < until {
+                    while emulator_open(g, &env.home, &mut last) && std::time::Instant::now() < until {
                         std::thread::sleep(std::time::Duration::from_secs(1));
                     }
                 }
@@ -667,7 +669,8 @@ fn do_job(
                     roots.push(root);
                 }
             }
-            let watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
+            let mut watch = Watch::of(&roots, dirs.clone(), game.steam_appid, &env.home);
+            watch.named = places.emu.as_ref().and_then(|e| Watch::named(e, &env.home));
             let idle = || -> Result<(), String> {
                 if running.lock().contains(&game.id) {
                     return Err(format!(
@@ -1150,9 +1153,19 @@ pub struct Watch {
     /// Wine's default prefix (`~/.wine`), when a save folder is in it: Wine run without
     /// WINEPREFIX uses it.
     pub default_prefix: Option<PathBuf>,
+    /// RetroArch by its name, whatever started it, and the home folder its settings are in.
+    pub named: Option<PathBuf>,
 }
 
 impl Watch {
+    /// [`Watch::named`] for a game with these saves, when they are RetroArch's: a wrapper or a start
+    /// script runs another file than the one Lodestar knows, and a Flatpak has no scope of its own
+    /// without systemd.
+    fn named(saves: &super::emu::Saves, home: &Path) -> Option<PathBuf> {
+        let known = |p: &PathBuf| p.to_string_lossy().to_lowercase().contains("retroarch");
+        (!saves.files.is_empty() || saves.programs.iter().any(known)).then(|| home.to_path_buf())
+    }
+
     pub fn of(roots: &[PathBuf], mut dirs: Vec<PathBuf>, steam_appid: Option<u64>, home: &Path) -> Watch {
         for r in roots {
             // A save folder in a Wine prefix: the prefix is the folder holding `drive_c`.
@@ -1169,15 +1182,15 @@ impl Watch {
         }
         let wine = home.join(".wine");
         let default_prefix = dirs.contains(&wine).then_some(wine);
-        Watch { dirs, roots: roots.to_vec(), steam_appid, default_prefix }
+        Watch { dirs, roots: roots.to_vec(), steam_appid, default_prefix, named: None }
     }
 }
 
 /// A process that may write the saves: its program or working folder is inside one of
 /// `w.dirs`, its WINEPREFIX / Steam compat folder is one of them, it is Wine on the default prefix
 /// when that is one of them, it is the Steam game (`SteamAppId` …), it is the AppImage or the
-/// Flatpak (by its folder in `~/.var/app`) in `w.dirs`, or it has a file open in a save folder. Its
-/// name.
+/// Flatpak (by its folder in `~/.var/app`) in `w.dirs`, it is called RetroArch and has the home folder
+/// `w.named`, or it has a file open in a save folder. Its name.
 pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
     let me = std::process::id().to_string();
     let rd = std::fs::read_dir(proc_root).ok()?;
@@ -1200,10 +1213,18 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
         let inside = |link: &str| std::fs::read_link(p.join(link)).is_ok_and(|t| under(&t, &w.dirs));
         let env = std::fs::read(p.join("environ")).unwrap_or_default();
         let mut has_prefix = false;
+        let mut other_home = false;
         let env_says = crate::procfs::env_entries(&env).any(|(k, v)| {
             let path = Path::new(std::ffi::OsStr::from_bytes(v));
             if k == b"WINEPREFIX" {
                 has_prefix = true;
+            }
+            // (With another home it has other settings and saves. `/home` may be a link.)
+            if k == b"HOME"
+                && let Some(home) = &w.named
+            {
+                let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+                other_home = path != home && real(path) != real(home);
             }
             let prefix = (k == b"WINEPREFIX" || k == b"STEAM_COMPAT_DATA_PATH")
                 && path.is_absolute()
@@ -1215,6 +1236,13 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
         });
         let flatpak = !flatpaks.is_empty()
             && std::fs::read_to_string(p.join("cgroup")).is_ok_and(|c| flatpaks.iter().any(|f| c.contains(f)));
+        let called = || {
+            let exe = std::fs::read_link(p.join("exe")).ok();
+            let exe = exe.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+            let is = |n: &str| n.trim_start_matches('.').to_lowercase().starts_with("retroarch");
+            is(&comm) || exe.is_some_and(|n| is(&n))
+        };
+        let by_name = w.named.is_some() && !other_home && called();
         let default_wine = w.default_prefix.is_some() && !has_prefix && comm.starts_with("wine");
         let open_file = !w.roots.is_empty()
             && std::fs::read_dir(p.join("fd"))
@@ -1222,7 +1250,7 @@ pub fn process_in(proc_root: &Path, w: &Watch) -> Option<String> {
                 .flatten()
                 .flatten()
                 .any(|fd| std::fs::read_link(fd.path()).is_ok_and(|t| under(&t, &w.roots)));
-        if inside("exe") || inside("cwd") || env_says || flatpak || default_wine || open_file {
+        if inside("exe") || inside("cwd") || env_says || flatpak || by_name || default_wine || open_file {
             return Some(comm).filter(|s| !s.is_empty()).or(Some(format!("process {pid}")));
         }
     }
@@ -1288,6 +1316,40 @@ mod tests {
         for d in ["/usr/bin/retro", "/home/x/Apps", "/home/x/.var/app/org.libretro.Retro"] {
             assert_eq!(seen(d), None, "{d}");
         }
+    }
+
+    /// The program that runs isn't always the file Lodestar knows: a wrapper's, a start script's, or
+    /// a Flatpak's without systemd.
+    #[test]
+    fn an_open_retroarch_is_seen_by_its_name() {
+        let t = tempfile::tempdir().unwrap();
+        let mk = |n: &str, comm: &str, exe: &str, home: &str| {
+            let proc_root = t.path().join(n);
+            let p = proc_root.join("10");
+            fs::create_dir_all(&p).unwrap();
+            std::os::unix::fs::symlink(exe, p.join("exe")).unwrap();
+            fs::write(p.join("comm"), format!("{comm}\n")).unwrap();
+            fs::write(p.join("environ"), format!("A=1\0HOME={home}\0")).unwrap();
+            fs::write(p.join("cgroup"), "0::/\n").unwrap();
+            proc_root
+        };
+        let home = PathBuf::from("/home/x");
+        let w = Watch { dirs: vec!["/nix/store/a-with-cores/bin/retroarch".into()], ..Default::default() };
+        let named = Watch { named: Some(home), ..w.clone() };
+        for (n, comm, exe) in [
+            ("wrapper", "retroarch", "/nix/store/b-bare/bin/retroarch"),
+            ("wrapped", ".retroarch-wrap", "/nix/store/c/bin/.retroarch-wrapped"),
+            ("flatpak", "retroarch", "/app/bin/retroarch"),
+            ("appimage", "AppRun", "/tmp/.mount_y/usr/bin/RetroArch"),
+        ] {
+            let root = mk(n, comm, exe, "/home/x");
+            assert_eq!(process_in(&root, &w), None, "{n}: not by its path");
+            assert_eq!(process_in(&root, &named).as_deref(), Some(comm), "{n}");
+        }
+        let other = mk("other home", "retroarch", "/opt/retroarch", "/home/y");
+        assert_eq!(process_in(&other, &named), None);
+        let else_ = mk("another program", "retro", "/usr/bin/retro", "/home/x");
+        assert_eq!(process_in(&else_, &named), None);
     }
 
     #[test]

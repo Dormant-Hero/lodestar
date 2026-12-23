@@ -274,6 +274,26 @@ fn everything_waits_while_the_emulator_is_open() {
     assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "save");
 }
 
+/// RetroArch run by another file than the one Lodestar knows (a wrapper, a start script), with this
+/// home's settings: also seen.
+#[test]
+fn everything_waits_while_a_wrapped_retroarch_is_open() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::write(h.ra.join("saves/mGBA/Quest.srm"), b"new").unwrap();
+    let exe = h.home.join("store/retroarch");
+    fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    fs::copy("/bin/sleep", &exe).unwrap();
+    let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
+    let refused = restore_now(&h, b);
+    let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
+    open.kill().unwrap();
+    open.wait().unwrap();
+    assert!(refused.unwrap_err().contains("Close it first"));
+    assert!(matches!(&timed[..], [Done::BackedUp { results, .. }] if results.is_empty()), "{timed:?}");
+}
+
 /// Restoring follows the same rules as for other games: only the file it replaces is copied
 /// first, what the backup doesn't have stays, and the page doesn't say "changed" of saves that are
 /// in a backup.
