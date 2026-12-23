@@ -5,10 +5,12 @@
 ### Save backups
 - **Saves of games you play in RetroArch are backed up too.** Lodestar follows your RetroArch settings to each game's
   own save files and backs them up on the schedule you chose, like any other game's. Restoring puts back only that
-  game's saves, and asks you to close RetroArch first. ROMs, BIOS files, keys and save states are never part of a
-  backup.
-- Where Lodestar can't find an emulated game's saves yet (other emulators, and the few RetroArch cores that keep all
-  games in one memory card), its Saves section says why, and you can add the folder yourself.
+  game's saves, and asks you to close RetroArch first. BIOS files, keys and save states are never part of a backup.
+  Nor are ROMs, unless the save itself holds the game: the FCEUmm core saves a Famicom Disk System game as a copy of
+  its whole disk, for example.
+- Where Lodestar can't find an emulated game's saves yet (other emulators, RetroArch cores it doesn't know yet, and
+  Mega CD and Dreamcast games whose core keeps all games' saves in the same files), its Saves section says why, and you
+  can add the folder yourself.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also
