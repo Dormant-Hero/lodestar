@@ -276,8 +276,8 @@ struct Outlined {
     glyphs: u32,
     /// Those that couldn't be.
     errors: u32,
-    /// What each glyph takes, in the font's order. egui sets the font's hinting up again whenever the size of the letters
-    /// it draws changes, so each has that in its time.
+    /// What each glyph takes, in the font's order. egui sets the font's hinting up again whenever
+    /// the size of the letters it draws changes, so each has that in its time.
     sizes: Vec<LetterSize>,
 }
 
