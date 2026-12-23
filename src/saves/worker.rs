@@ -1464,7 +1464,7 @@ fn back_up_found(
     }
     let folders = find::game_folders(l, env);
     let app = find::sandbox::of(g, env, l.prefix.as_deref());
-    let base = |root: &Path| find::base_of(g.install_dir.as_deref(), &folders, root);
+    let base = |root: &Path| find::base_of(l.install.as_deref(), &folders, root);
     let listed = store::list_game(folder, &g.game, &g.split);
     // Never older than the game's newest backup (a clock set back): the newest stays the one
     // made last, so the backups-kept limit never takes it.

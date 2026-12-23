@@ -456,6 +456,19 @@ impl Now<'_> {
             return to;
         }
         if let Some((was, rel)) = named(r, "<base>") {
+            // Lutris' folder for the game was its prefix or held it. (Now it is the program's folder.)
+            let in_drive =
+                at_drive(&path).filter(|_| rel.components().any(|c| c.as_os_str() == "drive_c") && !self.is_own(&path));
+            let inside = |p: &Path| self.install.as_ref().is_none_or(|b| b.starts_with(p));
+            if let (Some((p, rel)), PrefixNow::At(now) | PrefixNow::NotYet(now)) = (in_drive, &self.prefix)
+                && inside(now)
+            {
+                return self.in_prefix(&path, &p, &rel, files, places);
+            }
+            let known = self.is_own(&path) || r.added != Added::No || fits(places, &path, files);
+            if let Some(to) = self.further_in(&rel, files, places).filter(|_| !known) {
+                return Ok(to);
+            }
             let to = self.in_install(&path, &was, &rel, files, places)?;
             // An install folder that holds the prefix (which wasn't known then).
             return match at_drive(&to).filter(|_| !self.installed_at(&to)) {
@@ -671,6 +684,24 @@ impl Now<'_> {
             }
         }
         (to.len() == 1).then(|| to.remove(0))
+    }
+
+    /// `rel` was in a folder that held the game's own folder and its prefix: where the list has it in the
+    /// game's folder of the same name now. None when the list has it as it is.
+    fn further_in(&self, rel: &Path, files: &[PathBuf], places: &Places) -> Option<PathBuf> {
+        let listed = |b: &PathBuf, at: &Path| {
+            let named = |f: &PathBuf| places.patterns.iter().any(|x| x.base == *b && x.takes(&at.join(f)));
+            !files.is_empty() && files.iter().all(named)
+        };
+        if self.bases.iter().any(|b| listed(b, &b.join(rel))) {
+            return None;
+        }
+        let parts: Vec<Component> = rel.components().collect();
+        self.bases.iter().find_map(|b| {
+            let i = parts.iter().position(|c| Some(c.as_os_str()) == b.file_name())?;
+            let at = parts[i + 1..].iter().fold(b.clone(), |d, c| d.join(c));
+            listed(b, &at).then_some(at)
+        })
     }
 
     /// In the game's install folder: as it is now.
@@ -1072,6 +1103,35 @@ mod tests {
         let g = GameInfo { launch_prefix: Some(new), install_dir: Some(install), ..Default::default() };
         let roots = aim(&g, &env, None, &index(&from, "<base>/drive_c/users/player/AppData/Roaming/Valley")).roots;
         assert_eq!(roots.unwrap()[0].path, to.to_string_lossy());
+    }
+
+    /// Backed up on a computer where Lutris' folder for the game was more than the game's own: its prefix,
+    /// which wasn't known then, or one with its prefix beside the game.
+    #[test]
+    fn a_folder_that_held_more_than_the_game_is_not_its_install_folder() {
+        use super::super::manifest::{Data, Entry, FileEntry};
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let now = home.join("Games/new/drive_c/Games/Valley");
+        fs::create_dir_all(&now).unwrap();
+        user(&home.join("Games/new"));
+        let save = FileEntry { path: "<base>/Save".into(), tags: vec!["save".into()], when: vec![] };
+        let entry = Entry { name: "Made-up Valley".into(), files: vec![save], ..Default::default() };
+        let m = Manifest::new(Data { games: vec![entry], ..Default::default() });
+        let env = Env { home: home.clone(), ..Default::default() };
+        let g = GameInfo {
+            names: vec!["Made-up Valley".into()],
+            lutris_id: Some("1".into()),
+            prefix_games: 1,
+            launch_prefix: Some(home.join("Games/new")),
+            bases: vec![now.clone()],
+            ..Default::default()
+        };
+        for rel in ["drive_c/GOG Games/Valley/Save", "Valley/Save", "Save"] {
+            let i = index(&home.join("Games/old").join(rel), &format!("<base>/{rel}"));
+            let roots = aim(&g, &env, Some(&m), &i).roots;
+            assert_eq!(roots.unwrap()[0].path, now.join("Save").to_string_lossy(), "{rel}");
+        }
     }
 
     /// The player's own folder in some prefix counts whatever the game's prefix is said to be: not

@@ -43,6 +43,8 @@ pub struct Game {
     pub prefix: Option<PathBuf>,
     /// The folders the game is in: Lutris's game folder (`directory`), its working folder, the
     /// folder of its .exe, and the one above that when it is a program folder (`System`, `bin` …).
+    /// Of the first two, not one that is the prefix or holds it ([`holds`]): an installer makes the
+    /// prefix the game's `directory`, and the game is further in.
     pub folders: Vec<PathBuf>,
     /// How many of Lutris's games run in the same prefix (this one included; at least 2 for
     /// `~/.wine`, which anything run with Wine may use).
@@ -104,8 +106,9 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
             folders.push(p);
         }
     };
-    add(directory.clone());
-    add(working);
+    let not_the_prefix = |d: &PathBuf| !prefix.as_deref().is_some_and(|p| holds(d, p));
+    add(directory.clone().filter(not_the_prefix));
+    add(working.filter(not_the_prefix));
     let exe_dir = exe.as_ref().and_then(|e| e.parent()).map(Path::to_path_buf);
     add(exe_dir.clone());
     // `Game/System/Game.exe`, `Game/bin/x64/game.exe`: the game's own folder is above.
@@ -118,6 +121,11 @@ fn game_in(inst: &Install, home: &Path, id: i64) -> Option<Game> {
     }
     let prefix_games = prefix.as_ref().map_or(0, |p| prefix_users(inst, &conn, home, p));
     Some(Game { prefix, folders, prefix_games, service })
+}
+
+/// `d` is the prefix `p`, or a folder it is in.
+pub fn holds(d: &Path, p: &Path) -> bool {
+    p.starts_with(d) || canon(p).starts_with(canon(d))
 }
 
 /// A folder that holds more than one game: the system's (`/usr/bin`, `/opt` …), home or one
@@ -500,7 +508,8 @@ mod tests {
         assert_eq!(g.prefix_games, 2);
         let g = game(&inst, &home, "2", false).unwrap();
         assert_eq!(g.prefix.as_deref(), Some(own.as_path()));
-        assert_eq!(g.folders, [own.clone(), own.join("drive_c/GOG Games/Stardew")]);
+        // (Its `directory` is the prefix: not the game's own folder.)
+        assert_eq!(g.folders, [own.join("drive_c/GOG Games/Stardew")]);
         assert_eq!(g.prefix_games, 1);
         let g = game(&inst, &home, "3", false).unwrap();
         assert_eq!((g.folders, g.prefix_games), (vec![diablo.clone()], 2));

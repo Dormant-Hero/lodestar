@@ -221,13 +221,19 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     let mut out = g.clone();
     // A prefix set in Lodestar isn't the one whose games Lutris can count: taken as shared.
     let elsewhere = out.launch_prefix.is_some() && out.launch_prefix != l.prefix;
+    let lutris_prefix = l.prefix.clone();
     out.launch_prefix = out.launch_prefix.or(l.prefix);
     // Steam's own folder (a "Steam for Windows" game's .exe is Steam's) holds every game's and
     // Steam's own files: never the game's folder.
     let (steam, folders): (Vec<PathBuf>, Vec<PathBuf>) = l.folders.into_iter().partition(|d| is_steam_root(d));
     // … nor a folder holding it (the prefix Steam is in, Lutris's game folder for such a game).
     let steamy = |d: &Path| is_steam_root(d) || steam.iter().any(|r| r.starts_with(d));
-    if out.install_dir.as_deref().is_some_and(steamy) {
+    // … nor the prefix or a folder holding it (an installer's game folder), unless its .exe is in there.
+    let around = |d: &Path| {
+        let prefix = out.launch_prefix.iter().chain(&lutris_prefix).any(|p| super::lutris::holds(d, p));
+        prefix && !folders.iter().any(|f| f == d)
+    };
+    if out.install_dir.as_deref().is_some_and(|d| steamy(d) || around(d)) {
         out.install_dir = None;
     }
     let folders: Vec<PathBuf> = folders.into_iter().filter(|d| !steamy(d)).collect();
@@ -632,6 +638,8 @@ pub struct Located {
     pub prefix_own: bool,
     /// The game's folders (its install folder, a Lutris game's working folder and .exe's).
     pub folders: Vec<PathBuf>,
+    /// The first of them: its install folder, when that is known.
+    pub install: Option<PathBuf>,
     /// What was found is only what the game came with, no saves yet: empty placeholder files
     /// (a `dummy.txt` in its save folder), with or without files the list calls settings (its
     /// default `.ini`). Never with a folder of the player's.
@@ -665,7 +673,7 @@ pub enum InRegistry {
 /// says (its games are for PC), and in the player's own folders only the files named like it.
 fn locate_emulated(g: &GameInfo, e: &super::emu::EmuGame, env: &Env) -> Located {
     let saves = e.saves(&g.own);
-    let mut out = Located { known: saves.unplaced.is_none(), ..Default::default() };
+    let mut out = Located { known: saves.unplaced.is_none(), install: g.install_dir.clone(), ..Default::default() };
     out.found.skip = g.off.iter().chain(&env.never).cloned().collect();
     e.find(&saves, &g.off, &mut out.found);
     // Never the backup folder or Lodestar's own.
@@ -693,6 +701,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out.found.skip = g.off.iter().chain(&env.never).cloned().collect();
     out.prefix_own = out.prefix.as_deref().is_some_and(|p| own_prefix(g, env, p));
     out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
+    out.install = g.install_dir.clone();
     // (Its launcher says where they are, without the list.)
     out.known = !g.launcher_saves.is_empty();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
