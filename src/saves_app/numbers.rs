@@ -126,6 +126,13 @@ impl AppState {
         let Some(found) = found else { return };
         // Some of its backups were listed as the other game's.
         let listed_anew = matches!(&found, Found::Holder(h, _) if !h.names.is_empty());
+        // Those of a game that is in the library too aren't asked about (it can still be changed).
+        let anothers: Vec<bool> = match &found {
+            Found::Holder(h, _) => {
+                h.asks.iter().map(|a| self.is_anothers(&format!("{}-{}", g.source.key(), a.of), g)).collect()
+            }
+            Found::Same => vec![],
+        };
         let c = &mut self.config.save_backups;
         match found {
             Found::Same => {
@@ -137,7 +144,10 @@ impl AppState {
             }
             // (Renamed since it was asked: it is looked into again.)
             Found::Holder(h, _) if name_key(&h.name) != name_key(&g.name) || c.holder(g).is_some() => return,
-            Found::Holder(h, rest) => {
+            Found::Holder(mut h, rest) => {
+                for (a, _) in h.asks.iter_mut().zip(anothers).filter(|(_, other)| *other) {
+                    a.answered = true;
+                }
                 let was = h.asks.iter().find(|a| a.of == g.source_id).map(|a| a.was.clone()).unwrap_or_default();
                 let number = SavesConfig::number_key(g);
                 let all = c.numbers.entry(number.clone()).or_default();
@@ -172,12 +182,39 @@ impl AppState {
                 }
             }
         }
+        self.saves.numbers_new.push(id);
+        self.saves.numbers_recount |= listed_anew;
+    }
+
+    /// Keep what was found about games' numbers: once for all found together, as Lutris's whole
+    /// library may have got other numbers.
+    pub(super) fn numbers_noted(&mut self) {
+        let new = std::mem::take(&mut self.saves.numbers_new);
+        if new.is_empty() {
+            return;
+        }
         self.save_config();
         self.name_backups();
-        if listed_anew {
+        if std::mem::take(&mut self.saves.numbers_recount) {
             self.count_saves();
         }
-        self.look_again(id);
+        new.into_iter().for_each(|id| self.look_again(id));
+    }
+
+    /// Whether what is under `key` is of other games of the library, by the names in its backups:
+    /// each of exactly one. (They find it by name; it needs no question.)
+    fn is_anothers(&self, key: &str, g: &Game) -> bool {
+        let under = self.saves.totals.iter().flat_map(|t| &t.all);
+        let under = under.filter(|bs| bs.first().is_some_and(|b| b.game.key() == key)).flatten();
+        let own = name_key(&g.name);
+        let mut names: Vec<String> = under.map(|b| name_key(b.launcher_name())).filter(|n| *n != own).collect();
+        names.sort();
+        names.dedup();
+        let of_one = |n: &String| {
+            let mut all = self.library.games.iter().filter(|o| o.source == g.source && name_key(&o.name) == *n);
+            all.next().is_some() && all.next().is_none()
+        };
+        !names.is_empty() && names.iter().all(of_one)
     }
 
     /// What was looked into for a game's earlier name is looked into again if it gets that name back.
@@ -547,6 +584,31 @@ mod tests {
         }
     }
 
+    /// Lutris's database made again: every game has a number another one had. All find their own
+    /// backups, none is asked about, and the settings are written once.
+    #[test]
+    fn many_numbers_changing_at_once_are_noted_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let root = saves(&st, "all", b"one");
+        let name = |n: usize| format!("Made-up Game {n}");
+        for n in 0..100 {
+            old_backup(&st, &format!("{}", n + 1), &name(n), &root, 1_700_000_000);
+        }
+        let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+        let moved: Vec<ScannedGame> =
+            (0..100).map(|n| ScannedGame::new(Source::Lutris, format!("{}", (n + 1) % 100 + 1), name(n))).collect();
+        db.merge_scan(&moved, &[Source::Lutris]).unwrap();
+        st.reload_library();
+        settle(&mut st);
+        for g in &st.library.games {
+            assert!(st.number_ask(g.id).is_none_or(|a| a.answered && !a.same), "{}", g.name);
+            assert_eq!(names_in(&st, g.id), [g.name.as_str()]);
+        }
+    }
+
     /// Folders added in 0.18.23, which kept no name with them: the game that has the number now gets
     /// none of the other's, whatever the answer was before.
     #[test]
@@ -610,6 +672,21 @@ mod tests {
         crate::saves::store::enforce(&folder, &limits, &[], 1_800_000_000);
         let left = crate::saves::store::list_all(&folder, &limits.split);
         assert_eq!(left.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
+    }
+
+    #[test]
+    fn a_settled_number_is_written_down_with_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        library(&mut st, &[("12", "Made-up Quest"), ("13", "Another Quest")]);
+        let written = |st: &AppState| std::fs::read_to_string(st.paths.config_file()).unwrap_or_default();
+        for (g, name) in ["Made-up Quest", "Another Quest"].map(|n| (id(&st, n), n)) {
+            let h = crate::saves::number::Holder { name: name.into(), id: format!("{name}-id"), ..Default::default() };
+            st.number_settled(g, Some(Found::Holder(h, Default::default())));
+            assert!(!written(&st).contains("-id"), "not one by one");
+        }
+        st.numbers_noted();
+        assert!(["Made-up Quest-id", "Another Quest-id"].iter().all(|i| written(&st).contains(i)));
     }
 
     /// The answer lets its backups be restored.

@@ -77,6 +77,10 @@ pub struct SavesState {
     pub looks: usize,
     /// The games whose Lutris number was looked into this session, by the name Lutris gives them.
     numbers_checked: std::collections::HashSet<(GameId, String)>,
+    /// … and what was just found and noted of some ([`AppState::numbers_noted`]).
+    numbers_new: Vec<GameId>,
+    /// Some of their backups were listed as another game's.
+    numbers_recount: bool,
     /// … and those it is known of.
     numbers_known: std::collections::HashSet<(GameId, String)>,
     /// The last look found another Lodestar busy with save backups.
@@ -1375,6 +1379,7 @@ impl AppState {
         for d in done {
             self.saves_done(d);
         }
+        self.numbers_noted();
     }
 
     fn saves_done(&mut self, d: Done) {
