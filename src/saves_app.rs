@@ -388,7 +388,7 @@ pub struct Batch {
 pub enum Went {
     /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty).
     Restored { notes: String },
-    /// Its saves were already the ones in its latest backup.
+    /// It already had every save in its latest backup.
     Same,
     /// Not restored, and why.
     Not(String),
@@ -400,7 +400,7 @@ impl Went {
         match self {
             Went::Restored { notes } if notes.is_empty() => format!("Saves restored for {name}."),
             Went::Restored { notes } => format!("Saves restored for {name}. {notes}"),
-            Went::Same => format!("{name}: already the saves in its latest backup."),
+            Went::Same => format!("{name}: already has every save in its latest backup."),
             Went::Not(why) => format!("{name}: not restored ({why})."),
         }
     }
@@ -430,13 +430,15 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
             r.kept.len()
         ));
     }
-    if r.left_alone > 0 {
-        t.push(format!(
-            "{} other file(s) in the save folders that the backup doesn't have were left as they are.",
-            r.left_alone
-        ));
-    }
+    t.extend(left_alone_note(r));
     t.join(" ")
+}
+
+/// The files in the save folders that the restored backup doesn't have, when there are any.
+fn left_alone_note(r: &crate::saves::restore::Restored) -> Option<String> {
+    let n = r.left_alone;
+    (n > 0)
+        .then(|| format!("{n} other file(s) in the save folders that the backup doesn't have were left as they are."))
 }
 
 impl Batch {
@@ -1204,8 +1206,12 @@ impl AppState {
                 self.saves.restoring = None;
                 let line = match &result {
                     Ok(r) if r.same => {
-                        let note = self.saves.fuller.take().map(|n| format!(" {n}")).unwrap_or_default();
-                        Ok(format!("{name}'s saves are already the ones in this backup.{note}"))
+                        let mut t = format!("Nothing to restore: {name} already has every save in this backup.");
+                        for note in left_alone_note(r).into_iter().chain(self.saves.fuller.take()) {
+                            t.push(' ');
+                            t.push_str(&note);
+                        }
+                        Ok(t)
                     }
                     Ok(r) => {
                         let mut t = format!("Saves restored for {name}.");
@@ -1416,12 +1422,15 @@ fn batch_summary(done: &[(GameId, String, Went)]) -> String {
     let mut parts = vec![];
     if !ok.is_empty() {
         parts.push(format!(
-            "Latest backups restored: {}. The saves they had are kept as \"Before a restore\" backups.",
+            "Latest backups restored: {}. The save files that were replaced are kept as \"Before a restore\" backups.",
             names(&ok)
         ));
     }
     if !same.is_empty() {
-        parts.push(format!("Already the saves in their latest backup: {}.", names(&same)));
+        parts.push(format!(
+            "Nothing to restore, they already have every save in their latest backup: {}.",
+            names(&same)
+        ));
     }
     let not: Vec<String> = done
         .iter()
@@ -1715,8 +1724,8 @@ mod tests {
         ];
         assert_eq!(
             batch_summary(&done),
-            "Latest backups restored: Alpha and Omega. The saves they had are kept as \"Before a restore\" backups. \
-             Already the saves in their latest backup: Beta. Not restored: Gamma (Delta is running). Omega: 1 file(s) \
+            "Latest backups restored: Alpha and Omega. The save files that were replaced are kept as \"Before a restore\" backups. \
+             Nothing to restore, they already have every save in their latest backup: Beta. Not restored: Gamma (Delta is running). Omega: 1 file(s) \
              changed while restoring."
         );
         assert_eq!(done[0].2.line("Alpha"), "Saves restored for Alpha.");

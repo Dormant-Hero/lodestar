@@ -862,7 +862,7 @@ fn ask(
                 format!("Restore the latest saves of {}?", games_word(names.len())),
                 None,
                 format!(
-                    "{}: each game's newest backup goes back, and the saves it has now are backed up first. While a game is \
+                    "{}: each game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
                      running, nothing is restored.",
                     names.join(", ")
                 ),

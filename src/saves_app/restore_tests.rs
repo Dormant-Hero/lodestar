@@ -135,7 +135,7 @@ fn a_restore_follows_the_game_to_its_new_prefix() {
          ~/Games/valley/drive_c/users/player/AppData/Roaming/MadeUpValley, where the game keeps them today."
     );
     // Again: they are there. And an undo of a restore goes to the new prefix as well.
-    assert!(w.restore(id, b.clone()).unwrap().contains("already the ones in this backup"));
+    assert!(w.restore(id, b.clone()).unwrap().contains("already has every save in this backup"));
     put(&new.join(ROAMING).join("MadeUpValley").join(FARM), b"played on");
     w.restore(id, b).unwrap();
     w.st.count_saves();
@@ -166,7 +166,7 @@ fn a_nearly_empty_newest_backup_names_the_earlier_one() {
     let newest = w.st.latest_backup(id).unwrap();
     assert_ne!(newest.path, real.path);
     let said = w.restore(id, newest.path.clone()).unwrap();
-    assert!(said.contains("already the ones in this backup. An earlier backup, from "), "{said}");
+    assert!(said.contains("already has every save in this backup. An earlier backup, from "), "{said}");
     assert!(said.contains("holds more: 1 file, 5 KB (this one: 1 file, 5 bytes). It is from when"), "{said}");
     assert_eq!(w.st.fuller_backups_note(&[id]).unwrap().split(':').next(), Some("Made-up Valley"));
     // The earlier one brings the saves back.

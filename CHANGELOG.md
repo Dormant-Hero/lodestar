@@ -16,6 +16,10 @@
   game played yet.
 - **Restore… always asks its question where you can see it.** "Restore saves?" could open behind the list of backups,
   so that Restore… seemed to do nothing. It also no longer opens by itself later, after a backup.
+- **The question before a restore says exactly what happens**: the save files the backup replaces are backed up first,
+  and any others stay.
+- When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
+  other files there are that the backup doesn't have.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also
