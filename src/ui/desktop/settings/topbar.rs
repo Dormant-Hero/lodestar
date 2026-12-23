@@ -528,16 +528,34 @@ fn keys(ui: &Ui, r: &Response, item: TopBarItem, a: Area, carried: &mut Option<T
     }
 }
 
-/// The keys, in one quiet line under the areas. Each key and what it does wrap as one.
+type Hint = (&'static [&'static str], &'static str);
+
+/// The hint line: the pad's buttons when the pad was used last, else the keyboard's keys.
+fn hints(pad: bool) -> [Hint; 4] {
+    if pad {
+        [
+            (&["D-pad ← →"], "move along"),
+            (&["D-pad ↑ ↓"], "to another area"),
+            (&["A"], "pick up · put down"),
+            (&["X"], "take off the bar"),
+        ]
+    } else {
+        [
+            (&["←", "→"], "move along"),
+            (&["↑", "↓"], "to another area"),
+            (&["Enter"], "pick up · put down"),
+            (&["Delete"], "take off the bar"),
+        ]
+    }
+}
+
+/// The keys (or the pad's buttons), in one quiet line under the areas. Each key and what it
+/// does wrap as one.
 fn key_hints(ui: &mut Ui, pal: &Pal) {
+    let pad = crate::ui::desktop::pad::used_last(ui.ctx());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 14.0;
-        for (keys, what) in [
-            (&["←", "→"][..], "move along"),
-            (&["↑", "↓"][..], "to another area"),
-            (&["Enter"][..], "/ A  pick up · put down"),
-            (&["Delete"][..], "/ X  take off the bar"),
-        ] {
+        for (keys, what) in hints(pad) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for k in keys {
@@ -724,6 +742,16 @@ mod tests {
         b.apply(&mut tb, &mut card, false);
         assert_eq!(tb.lanes().left, [I::Card, I::Views], "{tb:?}");
         assert!(card);
+    }
+
+    #[test]
+    fn the_hints_name_the_pad_or_the_keys_never_both() {
+        let words = |pad| hints(pad).iter().flat_map(|(k, w)| k.iter().copied().chain([*w])).collect::<Vec<_>>();
+        let (keys, pad) = (words(false), words(true));
+        assert!(keys.contains(&"Enter") && keys.contains(&"Delete"), "{keys:?}");
+        assert!(!keys.iter().any(|w| w.contains("D-pad") || *w == "A" || *w == "X"), "{keys:?}");
+        assert!(pad.contains(&"A") && pad.contains(&"X") && pad.iter().any(|w| w.contains("D-pad")), "{pad:?}");
+        assert!(!pad.iter().any(|w| w.contains("Enter") || w.contains("Delete")), "{pad:?}");
     }
 
     #[test]

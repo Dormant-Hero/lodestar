@@ -470,6 +470,26 @@ fn the_ring_follows_the_last_input() {
     assert!(!rig.ui.pad.ring);
 }
 
+/// Hints (Settings → Top bar's key line) name the pad's buttons after a press, the keys again
+/// after the mouse or a real key.
+#[test]
+fn hints_follow_the_last_input() {
+    let mut rig = Rig::new();
+    rig.pass(|_, _| {});
+    assert!(!used_last(&rig.ctx), "keys until the pad is used");
+    rig.press(Nav::Down);
+    rig.pass(|_, _| {});
+    assert!(used_last(&rig.ctx));
+    let moved = RawInput { events: vec![Event::PointerMoved(egui::pos2(10.0, 10.0))], ..Default::default() };
+    rig.pass_with(moved, |_, _| {});
+    assert!(!used_last(&rig.ctx));
+    rig.press(Nav::Down);
+    rig.pass(|_, _| {});
+    let key = Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    rig.pass_with(RawInput { events: vec![key], ..Default::default() }, |_, _| {});
+    assert!(!used_last(&rig.ctx), "a real key: the keys again");
+}
+
 /// X opens the selected game's right-click menu under the game, its first entry focused (as
 /// Start's menu); B closes it.
 #[test]

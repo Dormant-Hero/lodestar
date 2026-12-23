@@ -193,6 +193,20 @@ pub(super) fn step_preset(p: QuickPreset, by: i8) -> QuickPreset {
 }
 
 /// Mouse or keyboard input among a pass's raw events (the pad's are injected later, never raw).
+/// Whether the pad was used last, as the focus ring shows: hints then name the pad's buttons,
+/// else the keyboard's keys (never both).
+pub(crate) fn used_last(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(used_last_id())).unwrap_or(false)
+}
+
+fn used_last_id() -> Id {
+    Id::unique("ls_pad_used_last")
+}
+
+fn tell_used_last(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(used_last_id(), on));
+}
+
 fn real_input(raw: &[Event]) -> bool {
     raw.iter().any(|e| {
         matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. } | Event::MouseWheel { .. } | Event::Key { .. })
@@ -410,6 +424,7 @@ impl DesktopUi {
     /// At the start of the pass of the window that gets the pad: apply the next press.
     pub(super) fn pad_pass(&mut self, ctx: &egui::Context, st: &mut AppState) {
         ctx.input(|i| self.pad.note_input(&i.raw.events));
+        tell_used_last(ctx, self.pad.ring);
         let page = std::mem::take(&mut self.pad.page);
         let focused = ctx.memory(|m| m.focused());
         let menu_open = egui::Popup::is_any_open(ctx);
@@ -456,6 +471,7 @@ impl DesktopUi {
             return;
         }
         self.pad.ring = true;
+        tell_used_last(ctx, true);
         ctx.request_repaint();
         // The Statistics page: its own controls in order (Tab order would go on into the top
         // bar and the sidebar), and the page scrolls past its ends.
