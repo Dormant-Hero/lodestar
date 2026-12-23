@@ -656,6 +656,36 @@ fn the_page_says_backed_up_after_restoring_an_earlier_one() {
     assert!(matches!(w.st.save_status(id), Some(SaveStatus::Changed { .. })));
 }
 
+/// The size limits leave the backup just restored, though it is the oldest.
+#[test]
+fn the_limits_leave_the_backup_just_restored() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let farm = p.join(ROAMING).join("MadeUpValley").join(FARM);
+    let id = w.game(&p, None);
+    w.st.config.save_backups.game_limit_mb = Some(1);
+    let mut x = 7u64;
+    let mut noise = || -> Vec<u8> {
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x as u8
+        };
+        (0..300_000).map(|_| next()).collect()
+    };
+    for _ in 0..3 {
+        put(&farm, &noise());
+        w.back_up(id, Kind::AfterPlay);
+    }
+    put(&farm, &noise());
+    let oldest = w.st.backups_of(id).last().unwrap().path.clone();
+    assert_eq!(w.st.backups_of(id).len(), 3);
+    w.restore(id, oldest.clone()).unwrap();
+    assert!(oldest.exists(), "the one just restored");
+}
+
 /// In another prefix than when it was backed up, the page compares the saves there, as a restore
 /// does: the same ones are backed up.
 #[test]

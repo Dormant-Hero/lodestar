@@ -23,6 +23,7 @@
   and any others stay.
 - When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
   other files there are that the backup doesn't have.
+- The size limits no longer remove a backup you have just restored.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also

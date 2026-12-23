@@ -600,9 +600,11 @@ fn do_job(
                 now: now(),
             };
             let result = restore::restore(&req, restore::Faults::default()).map_err(|e| e.to_string());
-            let undo = result.as_ref().ok().map(|r| r.undo.as_slice()).unwrap_or_default();
+            // The limits never take the backup just restored, nor the undo.
+            let mut stay: Vec<PathBuf> = result.as_ref().ok().and_then(|r| r.undo.clone()).into_iter().collect();
+            stay.push(backup.clone());
             let limits = ctx.limits.lock().clone();
-            let tidy = store::enforce(&ctx.folder, &limits, undo, now());
+            let tidy = store::enforce(&ctx.folder, &limits, &stay, now());
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view });
