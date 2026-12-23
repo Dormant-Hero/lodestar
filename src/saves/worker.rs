@@ -11,7 +11,7 @@ use crate::model::GameId;
 use crate::saves::CloudSource;
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use parking_lot::Mutex;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,6 +21,9 @@ use std::sync::Arc;
 const AFTER_PLAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// A backup is not started when it would leave less than this free on the backup folder's drive.
 pub const KEEP_FREE: u64 = 1024 * 1024 * 1024;
+
+/// The file, beside the restore's own notes, that says which backup each game was last restored from.
+const RESTORED: &str = "last-restored.json";
 
 /// The settings one job runs with.
 #[derive(Clone, Debug)]
@@ -39,6 +42,33 @@ pub struct Ctx {
 impl Ctx {
     fn journal_dir(&self) -> PathBuf {
         self.paths.data_dir.join("save-backups")
+    }
+    /// Bring the backup folder within the limits. `stay` is kept whatever they say, and so is the
+    /// backup each game was last restored from: a player who spoils the save once more goes back
+    /// to it.
+    fn tidy(&self, stay: &[PathBuf]) -> Tidy {
+        let mut limits = self.limits.lock().clone();
+        limits.wanted.extend(self.last_restored().values().map(|p| self.folder.join(p)));
+        store::enforce(&self.folder, &limits, stay, now())
+    }
+    /// By game (`GameRef::key`): the backup last restored, by its path in the backup folder.
+    fn last_restored(&self) -> BTreeMap<String, PathBuf> {
+        let Ok(bytes) = std::fs::read(self.journal_dir().join(RESTORED)) else { return BTreeMap::new() };
+        serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            log::warn!("which backups were last restored can't be read: {e}");
+            BTreeMap::new()
+        })
+    }
+    fn remember_restored(&self, game: &archive::GameRef, backup: &Path) {
+        let Ok(rel) = backup.strip_prefix(&self.folder) else { return };
+        let mut all = self.last_restored();
+        if all.insert(game.key(), rel.into()).as_deref() == Some(rel) {
+            return;
+        }
+        let bytes = serde_json::to_vec_pretty(&all).unwrap_or_default();
+        if let Err(e) = crate::fsutil::write_atomic(&self.journal_dir().join(RESTORED), &bytes) {
+            log::warn!("which backup was restored couldn't be noted: {e}");
+        }
     }
     fn never(&self) -> Vec<PathBuf> {
         vec![
@@ -559,8 +589,7 @@ fn do_job(
                 results.push((g.id, g.game.name.clone(), r));
             }
             // This job's backups are kept whatever their time says (a clock set back).
-            let limits = ctx.limits.lock().clone();
-            let tidy = store::enforce(&ctx.folder, &limits, &made, now());
+            let tidy = ctx.tidy(&made);
             send(Done::BackedUp { kind, results, tidy });
         }
         Job::Restore { game, backup } => {
@@ -645,8 +674,10 @@ fn do_job(
             // The limits never take the backup just restored, nor the undo.
             let mut stay: Vec<PathBuf> = result.as_ref().ok().and_then(|r| r.undo.clone()).into_iter().collect();
             stay.push(backup.clone());
-            let limits = ctx.limits.lock().clone();
-            let tidy = store::enforce(&ctx.folder, &limits, &stay, now());
+            if result.is_ok() {
+                ctx.remember_restored(&game.game, &backup);
+            }
+            let tidy = ctx.tidy(&stay);
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view, asked: false });

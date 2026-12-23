@@ -687,6 +687,19 @@ fn the_limits_leave_the_backup_just_restored() {
     assert_eq!(w.st.backups_of(id).len(), 3);
     w.restore(id, oldest.clone()).unwrap();
     assert!(oldest.exists(), "the one just restored");
+    // Nor do later backups, of any game and also after Lodestar was closed: the save may be spoiled
+    // once more.
+    w.st.saves = SavesState::default();
+    for _ in 0..2 {
+        put(&farm, &noise());
+        w.back_up(id, Kind::AfterPlay);
+        assert!(oldest.exists());
+    }
+    // Until another one is restored.
+    let newest = w.st.latest_backup(id).unwrap().path;
+    put(&farm, &noise());
+    w.restore(id, newest).unwrap();
+    assert!(!oldest.exists(), "only the last one");
 }
 
 /// A restore asked for while a backup is being made waits for it: the limits applied after that

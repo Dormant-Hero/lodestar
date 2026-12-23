@@ -5,7 +5,8 @@
 //! The limits (how long each game's are kept: `rules::Keep`, a size per game, a size in total) remove the oldest
 //! backups first and say what they removed. Never removed: the backup just made, a game's newest
 //! backup, the newest from each place it kept saves in and one that held far more there than those
-//! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), any
+//! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), the
+//! one it was last restored from (`worker`), any
 //! "before a restore" backup (it may hold the only copy of saves the player had; a restore never
 //! keeps two the same, and only the player removes them), and anything that isn't a readable
 //! Lodestar backup of the game in its own folder (an unreadable zip is never taken for an old one).
@@ -385,7 +386,7 @@ pub struct Limits {
     pub named: std::collections::HashMap<String, Vec<Keep>>,
     pub per_game: Option<u64>,
     pub total: Option<u64>,
-    /// Backups the player is about to restore: kept until that is done.
+    /// Kept whatever the limits say: those the player is about to restore, and those last restored.
     pub wanted: std::collections::HashSet<PathBuf>,
 }
 
