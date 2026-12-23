@@ -15,7 +15,7 @@ use crate::model::Source;
 use crate::saves_app::name_key;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Whose backups and choices a game has, when its Lutris number was another game's (settings).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +43,11 @@ pub struct Unsettled {
     pub name: String,
     /// Its added and left-out folders were set for a game of this name.
     pub its_folders: bool,
+    /// It has such folders from before their names were kept.
+    pub unnamed: bool,
+    /// The added and left-out folders under the id of its own it would get: it had one before (an
+    /// older Lodestar, used in between, drops what is settled).
+    pub before: (Vec<PathBuf>, Vec<PathBuf>),
     /// The name its added and left-out folders were set for, when it is another one.
     pub folders_of: Option<String>,
     /// The games that shared the number before.
@@ -52,13 +57,22 @@ pub struct Unsettled {
 /// What [`settle`] found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
-    /// The folders kept under the number are this game's: it was renamed.
+    /// The folders kept under the number are this game's: it was renamed, or their names weren't kept.
     Same,
-    Holder(Holder),
+    Holder(Holder, Unnamed),
+}
+
+/// The added folders under a number from before their names were kept, when it was another game's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Unnamed {
+    /// Only this game's backups have saves from these.
+    pub its: Vec<PathBuf>,
+    /// The other game's backups have saves from one of the rest.
+    pub others: bool,
 }
 
 /// The id of a game called `name` that isn't the one whose number it has.
-fn id_for(number: &str, name: &str) -> String {
+pub fn id_for(number: &str, name: &str) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(name_key(name).as_bytes());
     format!("{number}-{:02x}{:02x}{:02x}", hash[0], hash[1], hash[2])
@@ -77,13 +91,16 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
     let n = g.number.take()?;
     let list = |g: &GameInfo, game: &GameRef| store::list_game(folder, game, &g.split);
     let backups = list(g, &g.game);
-    if backups.is_empty() && n.folders_of.is_none() && n.others.is_empty() {
+    let before = !n.before.0.is_empty() || !n.before.1.is_empty();
+    // (A backup folder that isn't there now says nothing about folders without a name.)
+    let unnamed = n.unnamed && folder.is_dir();
+    if backups.is_empty() && n.folders_of.is_none() && n.others.is_empty() && !unnamed && !before {
         return None;
     }
-    let same = n.folders_of.as_ref().map(|_| Found::Same);
+    let same = (n.folders_of.is_some() || unnamed).then_some(Found::Same);
     let its = its_names(g, &n.name, &backups, m);
     let foreign = backups.iter().find(|b| !its.contains(&name_key(b.launcher_name())));
-    if foreign.is_none() && !its.is_empty() {
+    if foreign.is_none() && !its.is_empty() && !before {
         return same;
     }
     // One of those that shared the number, renamed since.
@@ -94,11 +111,11 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
             g.own.clear();
             g.off.clear();
             let names = h.names.iter().chain([&h.name]).cloned().collect();
-            return Some(Found::Holder(Holder { name: n.name, names, ..h.clone() }));
+            return Some(Found::Holder(Holder { name: n.name, names, ..h.clone() }, Unnamed::default()));
         }
     }
     let folders_its = || n.folders_of.as_deref().is_none_or(|of| listed_as_one(g, &n.name, of, m));
-    if foreign.is_none() && folders_its() {
+    if foreign.is_none() && folders_its() && !before {
         return same;
     }
     let was = foreign.map(|b| b.launcher_name().to_string()).or(n.folders_of).unwrap_or_default();
@@ -109,15 +126,28 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
             names.push(name);
         }
     }
-    if !n.its_folders {
-        g.own.clear();
-        g.off.clear();
+    let mut rest = Unnamed::default();
+    if n.unnamed {
+        let has = |f: &PathBuf, its_own: bool| {
+            // (Backups name a folder without links.)
+            let real = std::fs::canonicalize(f).unwrap_or_else(|_| f.clone());
+            let holds = |r: &Path| [f, &real].iter().any(|f| r.starts_with(f) || f.starts_with(r));
+            let of = |b: &&Backup| its.contains(&name_key(b.launcher_name())) == its_own;
+            backups.iter().filter(of).any(|b| b.roots.iter().any(|(r, _)| holds(r)))
+        };
+        rest.its = g.own.iter().filter(|f| has(f, true) && !has(f, false)).cloned().collect();
+        rest.others = g.own.iter().chain(&g.off).any(|f| has(f, false));
     }
+    if !n.its_folders {
+        (g.own, g.off) = (rest.its.clone(), vec![]);
+    }
+    g.own.extend(n.before.0);
+    g.off.extend(n.before.1);
     let number = g.game.key();
     g.game.source_id = id_for(&g.game.source_id, &n.name);
     let id = g.game.source_id.clone();
     g.split.add(&number, names.iter().chain([&n.name]).map(String::as_str), &id);
-    Some(Found::Holder(Holder { name: n.name, names, id, was, ..Holder::default() }))
+    Some(Found::Holder(Holder { name: n.name, names, id, was, ..Holder::default() }, rest))
 }
 
 /// The names (`name_key`s) in these backups that are of the game the launcher now calls `name`: its
@@ -202,7 +232,7 @@ mod tests {
     }
 
     fn asked(f: &(Option<Found>, String)) -> bool {
-        matches!(&f.0, Some(Found::Holder(h)) if !h.answered && !h.same && h.was == "Made-up Quest" && h.id == f.1)
+        matches!(&f.0, Some(Found::Holder(h, _)) if !h.answered && !h.same && h.was == "Made-up Quest" && h.id == f.1)
             && f.1.starts_with("12-")
     }
 
@@ -269,7 +299,7 @@ mod tests {
     fn a_game_with_its_own_id_keeps_it_when_renamed() {
         let w = World::new(About::default());
         let mut c = SavesConfig::default();
-        let Some(Found::Holder(mut h)) = w.settle(w.installed("Another Quest", "Another"), &c, None).0 else {
+        let Some(Found::Holder(mut h, _)) = w.settle(w.installed("Another Quest", "Another"), &c, None).0 else {
             panic!("not asked")
         };
         h.answered = true;
@@ -291,7 +321,7 @@ mod tests {
         let m = Manifest::new(data);
         let (found, id) = w.settle(w.installed("AQ Deluxe", "Another"), &c, Some(&m));
         assert_eq!(id, h.id);
-        assert_eq!(found, Some(Found::Holder(Holder { name: "AQ Deluxe".into(), ..h })));
+        assert_eq!(found, Some(Found::Holder(Holder { name: "AQ Deluxe".into(), ..h }, Unnamed::default())));
         // The first game, added again under its number: its own.
         assert_eq!(w.settle(w.installed("Made-up Quest", "Quest"), &c, None), (None, "12".into()));
     }

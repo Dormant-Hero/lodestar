@@ -431,10 +431,21 @@ impl SavesConfig {
         let folders = self.own.contains_key(&key) || self.off.contains_key(&key);
         let of = self.names.get(&key).filter(|_| folders).or_else(|| self.games.get(&key).map(|r| &r.name));
         let name_key = crate::saves_app::name_key;
+        let unnamed = folders && !self.names.contains_key(&key);
+        let before = match self.own.is_empty() && self.off.is_empty() {
+            true => Default::default(),
+            false => {
+                let id = number::id_for(&g.source_id, &g.name);
+                let key = format!("{}-{id}", g.source.key());
+                [&self.own, &self.off].map(|all| all.get(&key).cloned().unwrap_or_default()).into()
+            }
+        };
         let of = of.filter(|n| !n.is_empty() && name_key(n) != name_key(&g.name)).cloned();
         Some(number::Unsettled {
             name: g.name.clone(),
             its_folders: folders && of.is_none() && self.names.contains_key(&key),
+            unnamed,
+            before,
             folders_of: of,
             others: self.numbers.get(&key).cloned().unwrap_or_default(),
         })
