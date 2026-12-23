@@ -77,6 +77,8 @@ pub struct SavesState {
     pub looks: usize,
     /// The games whose Lutris number was looked into this session, by the name Lutris gives them.
     numbers_checked: std::collections::HashSet<(GameId, String)>,
+    /// … those that wait for that ([`AppState::open_numbers`]).
+    numbers_open: std::collections::HashSet<GameId>,
     /// … and what was just found and noted of some ([`AppState::numbers_noted`]).
     numbers_new: Vec<GameId>,
     /// Some of their backups were listed as another game's.
@@ -331,6 +333,9 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
         return None;
     }
     let newest = |key: &str| totals.per_game.get(key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
+    if s.numbers_open.contains(&g.id) {
+        return None;
+    }
     let own = c.linked(&key).iter().filter_map(|k| newest(k)).max();
     // Else its backups from when it had another id (found by its name).
     own.or_else(|| c.names_of(g).iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied()))
@@ -661,6 +666,7 @@ impl AppState {
     pub(crate) fn name_backups(&mut self) {
         self.forget_old_names();
         self.follow_folders();
+        self.saves.numbers_open = self.open_numbers();
         self.saves_limits_changed();
         self.saves.orphans = self.orphan_names();
         self.check_numbers();
@@ -730,11 +736,14 @@ impl AppState {
         let Some(g) = self.library.get(id) else { return vec![] };
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         let key = self.config.save_backups.key(g);
+        let open = self.saves.numbers_open.contains(&id);
         let mut v: Vec<crate::saves::store::Backup> = t
             .all
             .iter()
             .filter(|bs| bs.first().is_some_and(|b| b.game.key() == key))
             .flatten()
+            // (Not another's, while that isn't settled.)
+            .filter(|b| !open || name_key(b.launcher_name()) == name_key(&g.name))
             .chain(self.adopted_backups(g).into_iter().flatten())
             .cloned()
             .collect();
@@ -757,12 +766,15 @@ impl AppState {
 
     /// Folders and files Lodestar found for a game that the player left out.
     pub fn left_out_save_folders(&self, id: GameId) -> Vec<PathBuf> {
-        let Some(g) = self.library.get(id) else { return vec![] };
+        let Some(g) = self.library.get(id).filter(|_| !self.saves.numbers_open.contains(&id)) else { return vec![] };
         self.config.save_backups.off.get(&self.config.save_backups.key(g)).cloned().unwrap_or_default()
     }
 
     /// Leave a folder (or file) Lodestar found out of a game's backups (and look again).
     pub fn leave_out_save_folder(&mut self, id: GameId, path: PathBuf) {
+        if self.number_waits(id) {
+            return;
+        }
         if !self.keepable(&path) {
             return;
         }
@@ -779,6 +791,9 @@ impl AppState {
 
     /// Back up a folder the player left out again.
     pub fn include_save_folder(&mut self, id: GameId, path: &Path) {
+        if self.number_waits(id) {
+            return;
+        }
         let Some(g) = self.library.get(id) else { return };
         let key = self.config.save_backups.key(g);
         if let Some(v) = self.config.save_backups.off.get_mut(&key) {
@@ -794,12 +809,15 @@ impl AppState {
 
     /// The player's own save folders for a game.
     pub fn own_save_folders(&self, id: GameId) -> Vec<PathBuf> {
-        let Some(g) = self.library.get(id) else { return vec![] };
+        let Some(g) = self.library.get(id).filter(|_| !self.saves.numbers_open.contains(&id)) else { return vec![] };
         self.config.save_backups.own.get(&self.config.save_backups.key(g)).cloned().unwrap_or_default()
     }
 
     /// Add one of the player's own save folders to a game (and look again).
     pub fn add_own_save_folder(&mut self, id: GameId, path: PathBuf) {
+        if self.number_waits(id) {
+            return;
+        }
         if !self.keepable(&path) {
             return;
         }
@@ -815,6 +833,9 @@ impl AppState {
     }
 
     pub fn remove_own_save_folder(&mut self, id: GameId, path: &Path) {
+        if self.number_waits(id) {
+            return;
+        }
         let Some(g) = self.library.get(id) else { return };
         let key = self.config.save_backups.key(g);
         if let Some(v) = self.config.save_backups.own.get_mut(&key) {
@@ -936,7 +957,7 @@ impl AppState {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         // Each frame the page is open: the library by store and id, and by name, once.
         let c = &self.config.save_backups;
-        let games = self.library.games.iter();
+        let games = self.library.games.iter().filter(|g| !self.saves.numbers_open.contains(&g.id));
         let by_ref: std::collections::HashMap<String, GameId> =
             games.flat_map(|g| c.linked(&c.key(g)).into_iter().map(|k| (k, g.id))).collect();
         let mut by_name: std::collections::HashMap<String, GameId> = Default::default();

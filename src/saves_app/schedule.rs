@@ -234,11 +234,17 @@ impl AppState {
 
     /// The game's own choice of when it is backed up (None: the same as all games).
     pub fn set_game_when(&mut self, id: GameId, w: Option<When>) {
+        if self.number_waits(id) {
+            return;
+        }
         self.set_game_rules(id, |r| r.when = w.map(When::code).unwrap_or_default());
     }
 
     /// The game's own choice of how long its backups are kept (None: the same as all games).
     pub fn set_game_keep(&mut self, id: GameId, k: Option<Keep>) {
+        if self.number_waits(id) {
+            return;
+        }
         self.set_game_rules(id, |r| r.keep = k.map(Keep::code).unwrap_or_default());
     }
 
@@ -272,7 +278,10 @@ impl AppState {
         for id in ids {
             let Some(g) = self.library.get(id) else { continue };
             let own = self.config.save_backups.games.contains_key(&self.config.save_backups.key(g));
-            if !own && self.earlier_rules(g).is_some_and(|(_, r)| !r.when.is_empty()) {
+            if !self.saves.numbers_open.contains(&id)
+                && !own
+                && self.earlier_rules(g).is_some_and(|(_, r)| !r.when.is_empty())
+            {
                 self.set_game_rules(id, |_| {});
             }
         }

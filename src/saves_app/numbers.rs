@@ -45,6 +45,32 @@ impl NumberAsk {
 }
 
 impl AppState {
+    /// The games whose Lutris number may be another's by what is kept under it, and the backup thread
+    /// hasn't looked yet: nothing is shown or set as theirs until then.
+    pub(super) fn open_numbers(&self) -> std::collections::HashSet<GameId> {
+        let c = &self.config.save_backups;
+        let all = self.saves.totals.iter().flat_map(|t| &t.all).filter_map(|bs| Some((bs.first()?.game.key(), bs)));
+        let under: std::collections::HashMap<String, &Vec<crate::saves::store::Backup>> = all.collect();
+        let open = |g: &&Game| {
+            let Some(n) = c.unsettled(g).filter(|_| c.enabled) else { return false };
+            let others = |bs: &&Vec<crate::saves::store::Backup>| {
+                bs.iter().any(|b| name_key(b.launcher_name()) != name_key(&g.name))
+            };
+            let known = self.saves.numbers_known.contains(&(g.id, g.name.clone()));
+            !known && (n.folders_of.is_some() || under.get(&c.key(g)).is_some_and(others))
+        };
+        self.library.games.iter().filter(open).map(|g| g.id).collect()
+    }
+
+    /// Whether the game's number isn't looked into yet; said when the player sets something for it.
+    pub(super) fn number_waits(&mut self, id: GameId) -> bool {
+        let open = self.saves.numbers_open.contains(&id);
+        if open {
+            self.notify_error("Lodestar is still looking for this game's backups. Try again in a moment.");
+        }
+        open
+    }
+
     /// The questions about a game's Lutris number, or their answers: one for each game that left
     /// something there.
     pub fn number_asks(&self, id: GameId) -> Vec<NumberAsk> {
@@ -123,6 +149,7 @@ impl AppState {
     pub(super) fn number_settled(&mut self, id: GameId, found: Option<Found>) {
         let Some(g) = self.library.get(id) else { return };
         self.saves.numbers_known.insert((id, g.name.clone()));
+        self.saves.numbers_open.remove(&id);
         let Some(found) = found else { return };
         // Some of its backups were listed as the other game's.
         let listed_anew = matches!(&found, Found::Holder(h, _) if !h.names.is_empty());
@@ -687,6 +714,35 @@ mod tests {
         }
         st.numbers_noted();
         assert!(["Made-up Quest-id", "Another Quest-id"].iter().all(|i| written(&st).contains(i)));
+    }
+
+    /// Until the backup thread has looked, nothing of the first game is shown or changed.
+    #[test]
+    fn a_reused_number_is_nobodys_until_it_is_looked_into() {
+        use crate::saves::rules::Keep;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, _, quest_folder) = number_reused(dir.path());
+        st.config.save_backups.numbers.clear();
+        st.config.save_backups.names.insert("lutris-12".into(), "Made-up Quest".into());
+        let rules = GameRules { name: "Made-up Quest".into(), keep: Keep::Last(0).code(), ..Default::default() };
+        st.config.save_backups.set_game_rules("lutris-12", rules.clone());
+        let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+        db.merge_scan(&[ScannedGame::new(Source::Lutris, "12", "Third Quest")], &[Source::Lutris]).unwrap();
+        st.reload_library();
+        let third = id(&st, "Third Quest");
+        let g = st.library.get(third).unwrap().clone();
+        assert!(st.backups_of(third).is_empty() && st.latest_backup(third).is_none());
+        assert!(super::super::mark_of(&st.saves, &st.config.save_backups, &g).is_none());
+        st.set_game_keep(third, Some(Keep::Last(3)));
+        st.add_own_save_folder(third, dir.path().to_path_buf());
+        st.remove_own_save_folder(third, &quest_folder);
+        let c = &st.config.save_backups;
+        assert_eq!(c.games["lutris-12"], rules);
+        assert_eq!(c.own["lutris-12"], std::slice::from_ref(&quest_folder));
+        settle(&mut st);
+        st.set_game_keep(third, Some(Keep::Last(3)));
+        assert_eq!(st.game_rules(&st.library.get(third).unwrap().clone()).keep(), Some(Keep::Last(3)));
+        assert_eq!(st.config.save_backups.games["lutris-12"], rules);
     }
 
     /// The answer lets its backups be restored.
