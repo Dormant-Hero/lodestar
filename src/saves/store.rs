@@ -626,10 +626,10 @@ pub fn game_dirs(folder: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The folder a player's choice of `dir` for the backups means: `dir` itself when it is empty or has backups
-/// already, else one of their own in it, as what else is there may be saves.
+/// The folder a player's choice of `dir` for the backups means: `dir` itself when it is new, empty or has
+/// backups already, else one of their own in it, as what else is there may be saves.
 pub fn folder_in(dir: &Path) -> PathBuf {
-    let empty = std::fs::read_dir(dir).is_ok_and(|mut rd| rd.next().is_none());
+    let empty = std::fs::read_dir(dir).map_or(!dir.exists(), |mut rd| rd.next().is_none());
     if empty || !game_dirs(dir).is_empty() { dir.to_path_buf() } else { dir.join("Lodestar save backups") }
 }
 

@@ -25,6 +25,12 @@ pub(crate) fn write_file(p: &Path, bytes: impl AsRef<[u8]>) {
     std::fs::write(p, bytes).unwrap();
 }
 
+/// The folder `p`, made: a backup folder the player chose is there.
+pub(crate) fn made(p: impl AsRef<Path>) -> std::path::PathBuf {
+    std::fs::create_dir_all(&p).unwrap();
+    p.as_ref().to_path_buf()
+}
+
 /// Make the file at `p` executable (0o755).
 pub(crate) fn chmod_exe(p: &Path) {
     std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();

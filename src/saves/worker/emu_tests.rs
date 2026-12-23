@@ -18,6 +18,7 @@ fn quest() -> Home {
 fn job(h: &Home, job: Job) -> Vec<Done> {
     let ctx = Ctx {
         folder: h.home.join("backups"),
+        chosen: false,
         limits: Default::default(),
         paths: crate::config::Paths {
             home: h.home.clone(),

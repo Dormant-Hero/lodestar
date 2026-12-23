@@ -2140,7 +2140,7 @@ fn saves_on_offline(st: &mut AppState, folder: std::path::PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("manifest.meta.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
     st.config.save_backups.enabled = true;
-    st.config.save_backups.folder = Some(folder);
+    st.config.save_backups.folder = Some(crate::test_support::made(folder));
 }
 
 /// Wait for the save-backups thread to finish what it was sent.

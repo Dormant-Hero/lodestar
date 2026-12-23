@@ -105,6 +105,12 @@ pub struct SavesState {
     renamed: std::collections::HashSet<GameId>,
     /// When the saves of the game on the open page were last looked at (None: being looked at now).
     page_looked: Option<std::time::Instant>,
+    /// The folder picker for the backup folder is open.
+    picking: Option<crossbeam_channel::Receiver<Option<PathBuf>>>,
+    /// When it was last looked whether a backup folder that is away is back.
+    away_looked: Option<std::time::Instant>,
+    /// It was said after a game that the folder is away (once, until it is back).
+    away_told: bool,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
 }
@@ -809,6 +815,7 @@ impl AppState {
         *self.saves.limits.lock() = limits;
         Ctx {
             folder: c.folder(&self.paths),
+            chosen: c.folder.is_some(),
             limits: self.saves.limits.clone(),
             paths: self.paths.clone(),
             scan: self.config.scan.clone(),
@@ -884,6 +891,11 @@ impl AppState {
 
     /// The backup folder was listed, or the library changed: which backups are found by name.
     pub(crate) fn name_backups(&mut self) {
+        // Nothing is concluded from backups that can't be seen.
+        if self.saves.totals.as_ref().is_some_and(|t| t.away.is_some()) {
+            self.saves.orphans.clear();
+            return;
+        }
         self.saves.named += 1;
         self.forget_old_names();
         // (A game added since may be the one asked about.)
@@ -1769,22 +1781,71 @@ impl AppState {
     }
 
     /// The player chose `dir` for the backups: a folder in it when it is in use ([`store::folder_in`]; in the
-    /// home folder, the usual one). False: refused, and said why.
+    /// home folder, the usual one). It is made then, on the backup thread.
     ///
     /// [`store::folder_in`]: crate::saves::store::folder_in
-    pub fn choose_backup_folder(&mut self, dir: &Path) -> bool {
+    pub fn choose_backup_folder(&mut self, dir: &Path) {
+        if !self.keepable(dir) {
+            return;
+        }
+        if crate::saves::default_folder(&self.paths).parent() == Some(dir) {
+            self.use_backup_folder(None);
+        } else {
+            self.saves_send(Job::Folder { dir: dir.to_path_buf(), again: false });
+        }
+    }
+
+    /// Ask for the folder the backups go to, with the system's own folder picker.
+    pub fn pick_backup_folder(&mut self) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (ctx, start) = (self.ctx().clone(), self.config.save_backups.folder(&self.paths));
+        let spawned = std::thread::Builder::new().name("file-picker".into()).spawn(move || {
+            let start = start.ancestors().find(|d| d.is_dir()).unwrap_or(Path::new("/")).to_path_buf();
+            let dlg = rfd::FileDialog::new().set_title("Choose where save backups go").set_directory(start);
+            let _ = tx.send(dlg.pick_folder());
+            ctx.request_repaint();
+        });
+        self.saves.picking = spawned.is_ok().then_some(rx);
+    }
+
+    /// The picker is open.
+    pub fn picking_backup_folder(&self) -> bool {
+        self.saves.picking.is_some()
+    }
+
+    fn poll_folder_picker(&mut self) {
+        let picked = match self.saves.picking.as_ref().map(crossbeam_channel::Receiver::try_recv) {
+            None | Some(Err(crossbeam_channel::TryRecvError::Empty)) => return,
+            Some(picked) => picked.ok().flatten(),
+        };
+        self.saves.picking = None;
+        if let Some(dir) = picked {
+            self.choose_backup_folder(&dir);
+        }
+    }
+
+    fn use_backup_folder(&mut self, to: Option<PathBuf>) {
         let usual = crate::saves::default_folder(&self.paths);
-        let to = if usual.parent() == Some(dir) { usual.clone() } else { crate::saves::store::folder_in(dir) };
-        if !self.keepable(&to) {
-            return false;
-        }
-        if to != dir {
-            let shown = crate::saves::short_path(&to, &self.paths.home);
-            self.notify_long(format!("That folder has other things in it, so backups go to a folder in it: {shown}"));
-        }
-        self.config.save_backups.folder = (to != usual).then_some(to);
+        self.config.save_backups.folder = to.filter(|to| *to != usual);
+        self.save_config();
         self.saves_folder_changed();
-        true
+    }
+
+    /// While the backup folder isn't there: look now and then whether it is back.
+    fn look_for_folder(&mut self) {
+        if !self.config.save_backups.enabled || self.saves.totals.as_ref().is_none_or(|t| t.away.is_none()) {
+            return;
+        }
+        if !self.launcher.active_games().is_empty() || !self.ctx().input(|i| i.focused) {
+            return;
+        }
+        let at = *self.saves.away_looked.get_or_insert_with(std::time::Instant::now);
+        let left = PAGE_AGAIN.checked_sub(at.elapsed()).filter(|left| !left.is_zero());
+        if left.is_none() && !self.saves.busy {
+            self.saves.away_looked = None;
+            self.count_saves();
+        }
+        self.ctx().request_repaint_after(left.unwrap_or(PAGE_AGAIN));
     }
 
     /// The backup folder was changed (Settings): nothing known of the one before is shown.
@@ -1831,20 +1892,21 @@ impl AppState {
 
     /// Open the backup folder in the file manager (made first when missing).
     pub fn open_saves_folder(&mut self, id: Option<GameId>) {
-        let c = &self.config.save_backups;
-        let mut dir = c.folder(&self.paths);
-        if let Some(g) = id.and_then(|id| self.library.get(id)) {
-            let game = self.game_info(g).game;
-            let d = crate::saves::store::game_dir(&dir, &game);
-            if d.is_dir() {
-                dir = d;
-            }
+        if let Some(p) = self.saves.totals.as_ref().and_then(|t| t.away.as_ref()) {
+            self.notify_error_unlogged(crate::saves::away::line(p, &self.paths.home));
+            return;
         }
-        if let Err(e) = std::fs::create_dir_all(&dir) {
+        let c = &self.config.save_backups;
+        let dir = c.folder(&self.paths);
+        // (A chosen one is made when it is chosen, not here: its drive may be away.)
+        if c.folder.is_none()
+            && let Err(e) = std::fs::create_dir_all(&dir)
+        {
             self.notify_error(format!("Couldn't open the backup folder: {e}"));
             return;
         }
-        self.open_path(&dir);
+        let of_game = id.and_then(|id| self.backups_of(id).first()?.path.parent().map(Path::to_path_buf));
+        self.open_path(&of_game.unwrap_or(dir));
     }
 
     /// Each frame: keep the worker's list of running games current, and take its answers.
@@ -1854,6 +1916,8 @@ impl AppState {
         }
         self.saves_timer();
         self.learn_timer();
+        self.poll_folder_picker();
+        self.look_for_folder();
         let Some(w) = &self.saves.worker else { return };
         {
             let active = self.launcher.active_games();
@@ -1882,6 +1946,7 @@ impl AppState {
             Done::Looked { id, view, asked } => {
                 self.saves.looks = self.saves.looks.saturating_sub(usize::from(asked));
                 self.saves.locked_at = view.locked.then(std::time::Instant::now);
+                let away = view.away;
                 if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
                     self.saves.page_looked = Some(std::time::Instant::now());
                     self.saves.page_view = Some((id, Some(view.clone())));
@@ -1889,8 +1954,30 @@ impl AppState {
                 if self.saves.view.as_ref().is_some_and(|(v, _)| *v == id) {
                     self.saves.view = Some((id, Some(view)));
                 }
+                if self.saves.totals.as_ref().is_some_and(|t| t.away.is_some() != away) {
+                    self.count_saves();
+                }
             }
+            Done::Folder(Ok((dir, to))) => {
+                if to != dir {
+                    let shown = crate::saves::short_path(&to, &self.paths.home);
+                    self.notify_long(format!(
+                        "That folder has other things in it, so backups go to a folder in it: {shown}"
+                    ));
+                }
+                self.use_backup_folder(Some(to));
+            }
+            Done::Folder(Err(e)) => self.notify_error(format!("The backup folder couldn't be made: {e}")),
             Done::Totals(t) => {
+                let was_away = self.saves.totals.as_ref().is_some_and(|t| t.away.is_some());
+                let back = t.away.is_none() && was_away;
+                if t.away.is_none() {
+                    self.saves.away_told = false;
+                }
+                if back {
+                    self.saves.numbers_checked.clear();
+                    self.saves.timer.at = Some(std::time::Instant::now());
+                }
                 // A game looked at before the backup folder was listed: backups from when it had
                 // another id may be its too.
                 let shown = [&self.saves.page_view, &self.saves.view].map(|v| v.as_ref().map(|(id, _)| *id));
@@ -1898,10 +1985,10 @@ impl AppState {
                 self.saves.totals = Some(t);
                 self.name_backups();
                 let after = shown.map(|id| self.adopted_keys(id));
-                if let Some(id) = shown[0].filter(|_| before[0] != after[0]) {
+                if let Some(id) = shown[0].filter(|_| back || before[0] != after[0]) {
                     self.look_again(id);
                 }
-                if let Some(id) = shown[1].filter(|_| before[1] != after[1] && shown[0] != shown[1]) {
+                if let Some(id) = shown[1].filter(|_| (back || before[1] != after[1]) && shown[0] != shown[1]) {
                     self.look_again(id);
                 }
             }
@@ -1919,9 +2006,9 @@ impl AppState {
             }
             Done::Number { id, found } => self.number_settled(id, found),
             Done::Changes(keys) => self.saves_changed(keys),
-            Done::Differs { id, yes } => {
+            Done::Differs { id, yes, away } => {
                 self.saves.page_looked = Some(std::time::Instant::now());
-                if yes {
+                if yes || self.page_saves(id).is_some_and(|v| v.away != away) {
                     self.look_again(id);
                 }
             }
@@ -2044,8 +2131,8 @@ impl AppState {
                 self.saves_tidied(tidy, false);
                 self.count_saves();
             }
-            Done::BackedUp { kind: Kind::Timed, results, tidy, .. } => {
-                self.timed_done(&results);
+            Done::BackedUp { kind: Kind::Timed, results, tidy, away, .. } => {
+                self.timed_done(&results, away.is_some());
                 let changed = !tidy.removed.is_empty()
                     || results.iter().any(|r| matches!(r.2, Outcome::Made(_) | Outcome::Settings(_)));
                 self.saves_tidied(tidy, true);
@@ -2053,7 +2140,23 @@ impl AppState {
                     self.count_saves();
                 }
             }
-            Done::BackedUp { kind, results, open, unread, tidy } => {
+            Done::BackedUp { kind, results, open, unread, tidy, away } => {
+                if let Some((folder, games)) = away {
+                    // (After games: once, until it is back.)
+                    if kind == Kind::Manual || !std::mem::replace(&mut self.saves.away_told, true) {
+                        let why = crate::saves::short_path(&folder, &self.paths.home);
+                        let what = match (games.as_slice(), results.is_empty()) {
+                            ([one], _) => format!("{one} wasn't backed up"),
+                            (_, true) => "No saves were backed up".to_string(),
+                            (more, false) => format!("{} games weren't backed up", more.len()),
+                        };
+                        self.notify_error_unlogged(format!("{what}: the backup folder isn't there ({why})."));
+                    }
+                    self.count_saves();
+                    if results.is_empty() {
+                        return;
+                    }
+                }
                 let one = results.len() == 1;
                 let mut made = 0;
                 let mut bytes = 0;
@@ -2656,6 +2759,89 @@ mod tests {
         assert_eq!(batch_summary(&[]), "Nothing to restore.");
     }
 
+    /// The drive with the chosen backup folder isn't connected: nothing is backed up or restored, the folder
+    /// isn't made anew, and once it is back everything is there.
+    #[test]
+    fn a_backup_folder_that_is_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        {
+            let a = ScannedGame::new(Source::Desktop, "madeup.desktop", "Made-up Quest");
+            let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+            db.merge_scan(&[a], &[Source::Desktop]).unwrap();
+            st.reload_library();
+        }
+        let id = st.library.games[0].id;
+        let save = dir.path().join("saves/a.sav");
+        crate::test_support::write_file(&save, b"one");
+        let (mount, drive) = (dir.path().join("mnt/usb"), dir.path().join("drive"));
+        let key = st.config.save_backups.key(&st.library.games[0]);
+        st.config.save_backups.own.insert(key, vec![dir.path().join("saves")]);
+        st.config.save_backups.enabled = true;
+        let empty = |p: &Path| std::fs::read_dir(p).unwrap().next().is_none();
+        let said = |st: &AppState| st.toasts.iter().filter(|t| t.text.contains("isn't there")).count();
+
+        // In a folder of the drive, and right at the place it is mounted.
+        for (n, folder) in [mount.join("backups"), mount.clone()].into_iter().enumerate() {
+            std::fs::create_dir_all(&mount).unwrap();
+            st.choose_backup_folder(&folder);
+            settle(&mut st);
+            assert!(folder.is_dir(), "made when it is chosen");
+            std::fs::write(&save, b"one").unwrap();
+            st.back_up_game_saves(id);
+            settle(&mut st);
+            let first = st.backups_of(id).pop().unwrap().path;
+
+            std::fs::rename(&mount, &drive).unwrap();
+            std::fs::create_dir(&mount).unwrap();
+            std::fs::write(&save, b"two").unwrap();
+            st.toasts.clear();
+            for kind in [Kind::Timed, Kind::AfterPlay, Kind::AfterPlay] {
+                st.back_up_as(&[id], kind, false);
+                settle(&mut st);
+            }
+            assert_eq!(said(&st), 1, "once for the games played");
+            st.back_up_game_saves(id);
+            settle(&mut st);
+            assert_eq!(said(&st), 2, "and when the player asks");
+            assert!(empty(&mount), "nothing is made where the drive goes");
+            assert_eq!(st.saves.totals.as_ref().unwrap().away, Some(folder.clone()));
+            assert_eq!(st.latest_backup(id), None);
+            st.restore_saves(id, first.clone());
+            settle(&mut st);
+            assert!(matches!(&st.saves.restored, Some((_, Err(why))) if why.contains("isn't there")));
+            assert_eq!(std::fs::read(&save).unwrap(), b"two");
+
+            std::fs::remove_dir(&mount).unwrap();
+            st.back_up_game_saves(id);
+            settle(&mut st);
+            assert!(!mount.exists(), "nor when that place is gone");
+
+            // Connected again: nothing was lost, and backups go on.
+            std::fs::rename(&drive, &mount).unwrap();
+            st.count_saves();
+            settle(&mut st);
+            assert_eq!(st.saves.totals.as_ref().unwrap().away, None);
+            assert_eq!(st.backups_of(id)[0].path, first);
+            st.back_up_game_saves(id);
+            settle(&mut st);
+            assert_eq!(st.backups_of(id).len(), 2, "round {n}");
+            std::fs::remove_dir_all(&mount).unwrap();
+        }
+
+        // One set before Lodestar noted any: away when it is missing, never made.
+        let never = dir.path().join("elsewhere/backups");
+        st.config.save_backups.folder = Some(never.clone());
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        assert!(!never.exists() && !never.parent().unwrap().exists());
+        // The usual one is made when needed.
+        st.config.save_backups.folder = None;
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        assert_eq!(st.backups_of(id).len(), 1);
+    }
+
     /// "Restore latest for these": each game's newest backup goes back, one after the other; a
     /// game with none is skipped and said so; the saves each had are kept first.
     #[test]
@@ -2776,7 +2962,7 @@ mod tests {
         std::fs::write(&in_home, b"first").unwrap();
         let folder = dir.path().join("backups");
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(folder.clone());
+        st.config.save_backups.folder = Some(crate::test_support::made(folder.clone()));
         st.add_own_save_folder(id, in_cfg.clone());
         st.add_own_save_folder(id, in_home.clone());
         st.back_up_game_saves(id);
@@ -2854,7 +3040,7 @@ mod tests {
         std::fs::write(saves.join("save.dat"), b"first").unwrap();
         std::fs::write(saves.join("other.dat"), b"not the player's").unwrap();
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         st.add_own_save_folder(id, saves.join("save.dat"));
         st.back_up_game_saves(id);
         settle(&mut st);
@@ -2901,7 +3087,7 @@ mod tests {
         std::fs::create_dir_all(&cache).unwrap();
         std::fs::write(cache.join("manifest.json"), serde_json::to_vec(&list).unwrap()).unwrap();
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         st.leave_out_save_folder(id, saves.join("logs"));
         settle(&mut st);
         assert_eq!(st.left_out_save_folders(id), [saves.join("logs")]);
@@ -2990,7 +3176,7 @@ mod tests {
             scan(&mut st, &["12", "34"]);
             let (a, b) = (find(&st, "12").unwrap(), find(&st, "34").unwrap());
             st.config.save_backups.enabled = true;
-            st.config.save_backups.folder = Some(dir.path().join("backups"));
+            st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
             // Every backup until both have theirs.
             st.config.save_backups.set_keep_rule(Keep::Last(0));
             for g in [&a, &b] {
@@ -3034,7 +3220,7 @@ mod tests {
         let id = game(&mut st);
         st.saves.started = true;
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let saves = dir.path().join("saves");
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("a.sav"), b"one").unwrap();
@@ -3107,7 +3293,7 @@ mod tests {
         st.reload_library();
         let id = st.library.games.iter().find(|g| g.name == "Made-up Quest").unwrap().id;
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let deep = st.paths.home.join("saves/deep");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(st.paths.home.join("saves/a.sav"), b"one").unwrap();
@@ -3140,7 +3326,7 @@ mod tests {
         let mut st = AppState::for_test(dir.path());
         let id = game(&mut st);
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let saves = st.paths.home.join(".local/share/madeup");
         std::fs::create_dir_all(&saves).unwrap();
         let at = |name: &str, secs: u64| {
@@ -3198,21 +3384,25 @@ mod tests {
         assert_eq!(std::fs::read(&save).unwrap(), b"one", "{:?}", st.saves.restored);
 
         // It has backups: chosen again, it is the same one.
-        assert!(st.choose_backup_folder(&drive));
+        st.choose_backup_folder(&drive);
+        settle(&mut st);
         assert_eq!(st.config.save_backups.folder, Some(drive.clone()));
         let (used, empty) = (dir.path().join("used"), dir.path().join("empty"));
         std::fs::create_dir_all(used.join("prefix")).unwrap();
         std::fs::create_dir_all(&empty).unwrap();
-        assert!(st.choose_backup_folder(&empty));
+        st.choose_backup_folder(&empty);
+        settle(&mut st);
         assert_eq!(st.config.save_backups.folder, Some(empty));
         for _ in 0..2 {
-            assert!(st.choose_backup_folder(&used));
+            st.choose_backup_folder(&used);
+            settle(&mut st);
+            assert!(used.join("Lodestar save backups").is_dir(), "made when it is chosen");
             assert_eq!(st.config.save_backups.folder, Some(used.join("Lodestar save backups")));
         }
         assert!(st.toasts.iter().any(|t| t.text.contains("Lodestar save backups")), "it is said");
         // The home folder: the usual one.
         let usual = crate::saves::default_folder(&st.paths);
-        assert!(st.choose_backup_folder(usual.parent().unwrap()));
+        st.choose_backup_folder(usual.parent().unwrap());
         assert_eq!(st.config.save_backups.folder, None);
         settle(&mut st);
     }
@@ -3224,7 +3414,7 @@ mod tests {
         let mut st = AppState::for_test(dir.path());
         let id = game(&mut st);
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let saves = st.paths.home.join(".local/share/madeup");
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("slot.sav"), b"one").unwrap();
@@ -3234,7 +3424,7 @@ mod tests {
         st.look_for_page(id);
         settle(&mut st);
         assert_eq!(st.page_saves(id).unwrap().backups.len(), 1);
-        st.config.save_backups.folder = Some(dir.path().join("elsewhere"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("elsewhere")));
         st.saves_folder_changed();
         st.look_for_page(id);
         settle(&mut st);
@@ -3258,7 +3448,7 @@ mod tests {
         };
         let old = scan(&mut st, "12");
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let saves = st.paths.home.join("Games/made-up-quest/save");
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("slot.sav"), b"first").unwrap();
@@ -3344,7 +3534,7 @@ mod tests {
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("slot.sav"), b"first").unwrap();
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         st.add_own_save_folder(id, saves.clone());
         st.back_up_saves(&[id]);
         settle(&mut st);

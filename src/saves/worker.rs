@@ -31,6 +31,8 @@ const RESTORED: &str = "last-restored.json";
 #[derive(Clone, Debug)]
 pub struct Ctx {
     pub folder: PathBuf,
+    /// The player chose it: only they have it made (`away`).
+    pub chosen: bool,
     /// As they are when the job is done: the player may change them while it waits or runs.
     pub limits: Arc<Mutex<Limits>>,
     pub paths: crate::config::Paths,
@@ -45,10 +47,23 @@ impl Ctx {
     fn journal_dir(&self) -> PathBuf {
         self.paths.data_dir.join("save-backups")
     }
+    /// The backup folder isn't there now: which.
+    fn away(&self) -> Option<PathBuf> {
+        (self.chosen && super::away::is_away(&self.paths.data_dir, &self.folder)).then(|| self.folder.clone())
+    }
+    /// There are backups in the folder.
+    fn note_folder(&self) {
+        if self.chosen {
+            super::away::note(&self.paths.data_dir, &self.folder);
+        }
+    }
     /// Bring the backup folder within the limits. `stay` is kept whatever they say, and so is the
     /// backup each game was last restored from: a player who spoils the save once more goes back
     /// to it. `m`: the list.
     fn tidy(&self, m: Option<&Manifest>, stay: &[PathBuf]) -> Tidy {
+        if self.away().is_some() {
+            return Tidy::default();
+        }
         let mut limits = self.limits.lock().clone();
         limits.wanted.extend(self.last_restored().values().map(|p| self.folder.join(p)));
         store::enforce(&self.folder, m, &limits, stay, now())
@@ -87,6 +102,7 @@ impl Ctx {
         let roots = crate::scan::steam::find_roots(&ctx).into_iter().map(|r| r.path).collect();
         let mut env = Env::detect(&ctx.home, roots, self.never());
         env.backups = Some(self.folder.clone());
+        env.chosen = self.chosen;
         // Epic's own launcher, also where the player said it is (Settings → Libraries).
         for d in crate::scan::epic_launcher::data_dirs(&ctx) {
             if !env.epic.contains(&d) {
@@ -129,6 +145,9 @@ pub enum Job {
     Survey { games: Vec<GameInfo>, all: bool },
     /// What a backup holds (the Save backups page): from its index, nothing unpacked.
     Contents { backup: PathBuf },
+    /// The player chose this folder for the backups (`store::folder_in`), or to start again in it (`again`):
+    /// it is made.
+    Folder { dir: PathBuf, again: bool },
     /// How many saves here are newer than a backup's and not in it: a restore leaves them there.
     Newer { game: GameInfo, backup: PathBuf },
     /// What a restore of these backups (one for each game) asks about first.
@@ -161,6 +180,7 @@ impl Job {
             | Job::Contents { .. }
             | Job::CheckList { .. }
             | Job::Recover
+            | Job::Folder { .. }
             | Job::Changes { .. }
             | Job::Differs { .. } => &mut [],
             // (Never of emulated games.)
@@ -249,6 +269,8 @@ pub struct View {
     pub have_list: bool,
     /// Another Lodestar was busy with save backups: nothing was looked at.
     pub locked: bool,
+    /// The backup folder isn't there now: nothing is known of its backups.
+    pub away: bool,
     /// What was found is only what the game came with: no saves yet (`Located::shipped`).
     pub shipped: bool,
     /// Its progress, or part of it, is in the Windows registry.
@@ -303,6 +325,8 @@ pub struct Totals {
     pub settings: HashSet<String>,
     /// Every game's backups, each newest first (the Save backups page).
     pub all: Vec<Vec<store::Backup>>,
+    /// The backup folder isn't there now: nothing is known of its backups.
+    pub away: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug)]
@@ -320,7 +344,11 @@ pub enum Done {
         /// The folders of a game's saves that couldn't be read: what is in them isn't backed up.
         unread: Vec<(GameId, Vec<PathBuf>)>,
         tidy: Tidy,
+        /// The backup folder isn't there now, and these games weren't looked at for it (their names).
+        away: Option<(PathBuf, Vec<String>)>,
     },
+    /// The folder the player picked, and the one for the backups; Err: it can't be made.
+    Folder(Result<(PathBuf, PathBuf), String>),
     Restored {
         id: GameId,
         name: String,
@@ -372,6 +400,7 @@ pub enum Done {
     Differs {
         id: GameId,
         yes: bool,
+        away: bool,
     },
     ListChecked {
         checked: Checked,
@@ -539,6 +568,7 @@ fn do_job(
             | Job::CloudCounts { .. }
             | Job::Survey { .. }
             | Job::Contents { .. }
+            | Job::Folder { .. }
             | Job::Newer { .. }
             | Job::Offers { .. }
             | Job::Numbers { .. }
@@ -575,13 +605,14 @@ fn do_job(
     // Before anything is read, written or restored under a game's number: whether it is its own.
     if job.games_mut().iter().any(|g| g.number.is_some()) {
         let m = the_list(ctx, list);
+        let away = ctx.away().is_some();
         for g in job.games_mut() {
             if g.number.is_some() {
                 let found = super::number::settle(g, &ctx.folder, m);
                 // (The limits after this job go by it already.)
                 ctx.limits.lock().split.extend(g.split.clone());
                 // (A backup folder that isn't there now says nothing.)
-                if found.is_some() || ctx.folder.is_dir() {
+                if !away && (found.is_some() || ctx.folder.is_dir()) {
                     send(Done::Number { id: g.id, found });
                 }
             }
@@ -601,7 +632,14 @@ fn do_job(
             }
             send(Done::Changes(changed));
         }
-        Job::Differs { id, seen } => send(Done::Differs { id, yes: seen.differs() }),
+        Job::Differs { id, seen } => {
+            send(Done::Differs { id, yes: seen.differs(), away: ctx.away().is_some() });
+        }
+        Job::Folder { dir, again } => {
+            let to = if again { dir.clone() } else { store::folder_in(&dir) };
+            let made = super::away::make(&ctx.paths.data_dir, &to);
+            send(Done::Folder(made.map(|()| (dir, to)).map_err(|e| e.to_string())));
+        }
         Job::Recover => store::clean_parts(&ctx.folder),
         Job::CheckList { force } => {
             let checked = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), force);
@@ -629,8 +667,17 @@ fn do_job(
         }
         Job::LearnStart { game, now } => learn::before_play(&game.key(), now, &ctx.journal_dir()),
         Job::Totals { own } => {
+            let away = ctx.away();
+            if away.is_some() {
+                send(Done::Totals(Totals { away, ..Totals::default() }));
+                return;
+            }
             let split = ctx.limits.lock().split.clone();
-            send(Done::Totals(totals(&ctx.folder, &split, &own, the_list(ctx, list))));
+            let t = totals(&ctx.folder, &split, &own, the_list(ctx, list));
+            if t.backups > 0 {
+                ctx.note_folder();
+            }
+            send(Done::Totals(t));
         }
         Job::CloudCounts { games } => {
             let mut env = ctx.env();
@@ -691,7 +738,8 @@ fn do_job(
             let mut env = ctx.env();
             env.read_steam_cloud(game.steam_appid);
             let have_list = the_list(ctx, list).is_some();
-            let view = look(&game, &env, the_list(ctx, list), &ctx.folder, have_list);
+            let mut view = look(&game, &env, the_list(ctx, list), &ctx.folder, have_list);
+            view.away = ctx.away().is_some();
             send(Done::Looked { id: game.id, view, asked: true });
         }
         Job::Backup { games, kind, by_hand } => {
@@ -700,7 +748,7 @@ fn do_job(
             {
                 *list = None;
             }
-            if kind == Kind::AfterPlay {
+            if kind == Kind::AfterPlay && ctx.away().is_none() {
                 std::thread::sleep(AFTER_PLAY_WAIT);
             }
             let mut env = ctx.env();
@@ -713,6 +761,7 @@ fn do_job(
             let mut open = vec![];
             let mut seen = vec![];
             let mut unread = vec![];
+            let mut away = None;
             for (i, g) in games.iter().enumerate() {
                 // (A game's folder made just now is Lodestar's too.)
                 for d in made.iter().filter_map(|p: &PathBuf| p.parent()) {
@@ -728,7 +777,7 @@ fn do_job(
                 if quiet && emulator_open(g, &env.home, &mut last) {
                     continue;
                 }
-                if kind == Kind::AfterPlay {
+                if kind == Kind::AfterPlay && ctx.away().is_none() {
                     let until = std::time::Instant::now() + EMULATOR_CLOSES;
                     while emulator_open(g, &env.home, &mut last) && std::time::Instant::now() < until {
                         std::thread::sleep(std::time::Duration::from_secs(1));
@@ -736,6 +785,11 @@ fn do_job(
                 }
                 if total > 1 && !quiet {
                     send(Done::Progress { done: i, total, name: g.game.name.clone() });
+                }
+                // (Before each: a drive may go any time.)
+                if let Some(folder) = ctx.away() {
+                    away = Some((folder, games[i..].iter().map(|g| g.game.name.clone()).collect()));
+                    break;
                 }
                 let m = the_list(ctx, list);
                 // By hand: every source's games.
@@ -780,8 +834,15 @@ fn do_job(
             }
             keep_seen(&ctx.journal_dir(), seen);
             // This job's backups are kept whatever their time says (a clock set back).
+            if !made.is_empty() {
+                ctx.note_folder();
+            }
             let tidy = ctx.tidy(the_list(ctx, list), &made);
-            send(Done::BackedUp { kind, results, open, unread, tidy });
+            send(Done::BackedUp { kind, results, open, unread, tidy, away });
+        }
+        Job::Restore { game, .. } if ctx.away().is_some() => {
+            let why = super::away::line(&ctx.folder, &ctx.paths.home);
+            send(not_restored(&game, format!("Nothing was changed. {why}")));
         }
         Job::Restore { mut game, backup, agreed } => {
             let mut env = ctx.env();
@@ -919,26 +980,32 @@ fn added_roots(g: &GameInfo, l: &find::Located) -> Vec<(PathBuf, archive::Added)
     l.found.roots.iter().filter_map(of).collect()
 }
 
+/// A restore that wasn't begun.
+fn not_restored(game: &GameInfo, why: String) -> Done {
+    Done::Restored {
+        id: game.id,
+        name: game.game.name.clone(),
+        result: Err(why),
+        added: vec![],
+        start_first: false,
+        tidy: Tidy::default(),
+    }
+}
+
 /// A job that couldn't take the lock: said so, nothing done.
 fn refuse(job: Job, send: &dyn Fn(Done)) {
     match job {
         // Tried again later; the player asked for nothing.
         Job::Backup { kind: Kind::Timed, .. } => {
             let (results, open, unread) = Default::default();
-            send(Done::BackedUp { kind: Kind::Timed, results, open, unread, tidy: Tidy::default() });
+            send(Done::BackedUp { kind: Kind::Timed, results, open, unread, tidy: Tidy::default(), away: None });
         }
         Job::Backup { games, kind, .. } => {
             let results = games.iter().map(|g| (g.id, g.game.name.clone(), Outcome::Failed(LOCKED.into()))).collect();
-            send(Done::BackedUp { kind, results, open: vec![], unread: vec![], tidy: Tidy::default() });
+            let (open, unread) = Default::default();
+            send(Done::BackedUp { kind, results, open, unread, tidy: Tidy::default(), away: None });
         }
-        Job::Restore { game, .. } => send(Done::Restored {
-            id: game.id,
-            name: game.game.name.clone(),
-            result: Err(format!("Nothing was changed: {LOCKED}.")),
-            added: vec![],
-            start_first: false,
-            tidy: Tidy::default(),
-        }),
+        Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
         Job::Look { game } => {
             send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() }, asked: true })
         }
@@ -1018,6 +1085,7 @@ fn totals(
         games: all.len(),
         per_game,
         all,
+        away: None,
     }
 }
 
@@ -1104,6 +1172,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,
+        away: false,
         left_out: files == 0 && left && !gone,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
@@ -1469,6 +1538,7 @@ fn back_up_found(
         store_name: g.store_name(),
         added: added_roots(g, l),
         partial: !l.found.unread.is_empty(),
+        there: env.chosen,
     };
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {
@@ -1750,6 +1820,7 @@ mod tests {
     fn test_ctx(root: &Path) -> Ctx {
         Ctx {
             folder: root.join("backups"),
+            chosen: false,
             limits: Arc::new(Mutex::new(Limits { keep: super::super::rules::Keep::Last(10), ..Default::default() })),
             paths: crate::config::Paths {
                 home: root.join("home"),

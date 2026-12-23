@@ -513,7 +513,7 @@ mod tests {
     fn number_reused_since(dir: &Path, old: bool) -> (AppState, GameId, PathBuf) {
         let mut st = AppState::for_test(dir);
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.join("backups")));
         library(&mut st, &[("12", "Made-up Quest")]);
         let folder = saves(&st, "quest", b"quest one");
         let quest = id(&st, "Made-up Quest");
@@ -587,7 +587,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         library(&mut st, &[("12", "Made-up Quest")]);
         let root = saves(&st, "old", b"old");
         old_backup(&st, "99", "Old Quest", &root, 1_700_000_000);
@@ -638,7 +638,7 @@ mod tests {
     fn one_folder_for_two(dir: &Path) -> (AppState, GameId, PathBuf, PathBuf) {
         let mut st = AppState::for_test(dir);
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.join("backups")));
         let (quest, another) = (saves(&st, "quest", b"quest"), saves(&st, "another", b"another"));
         for (name, root, at) in
             [("Made-up Quest", &quest, 1), ("Made-up Quest", &quest, 2), ("Another Quest", &another, 3)]
@@ -820,7 +820,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let root = saves(&st, "all", b"one");
         let name = |n: usize| format!("Made-up Game {n}");
         for n in 0..100 {
@@ -911,7 +911,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let root = saves(&st, "all", b"one");
         let games = ["One", "Two", "Three", "Four"];
         let want = [
@@ -951,7 +951,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let root = saves(&st, "quest", b"one");
         let path = old_backup(&st, "12", "MQ, my copy", &root, 1_700_000_000);
         library(&mut st, &[("12", "Another Quest"), ("31", "Made-up Quest"), ("32", "Made-up Quest")]);
@@ -988,7 +988,7 @@ mod tests {
             let mut st = AppState::for_test(dir.path());
             st.config.save_backups.enabled = true;
             st.config.save_backups.show_mark = true;
-            st.config.save_backups.folder = Some(dir.path().join("backups"));
+            st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
             let games = |st: &mut AppState, name: &str| {
                 let games =
                     [ScannedGame::new(Source::Lutris, "12", name), ScannedGame::new(other, "30", "Made-up Quest")];
@@ -1049,7 +1049,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut st = AppState::for_test(dir.path());
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         let added = |st: &mut AppState, number: &str, at: i64| {
             let db = crate::db::Db::open(&st.paths.db_file()).unwrap();
             db.set_added(numbered(st, number), at).unwrap();
@@ -1228,7 +1228,7 @@ mod tests {
         let mut st = AppState::for_test(dir.path());
         st.config.save_backups.enabled = true;
         std::fs::create_dir(dir.path().join("backups")).unwrap();
-        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
         library(&mut st, &[("12", "Made-up Quest")]);
         let (own, off) = (PathBuf::from("/made/up/own"), PathBuf::from("/made/up/off"));
         // From before the names were kept: the game that has the number now gives its own.

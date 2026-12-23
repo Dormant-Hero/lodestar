@@ -310,6 +310,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
     let c = &config.save_backups;
     let ctx = super::worker::Ctx {
         folder: c.folder(paths),
+        chosen: c.folder.is_some(),
         limits: Default::default(),
         paths: paths.clone(),
         scan: config.scan.clone(),

@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 pub mod aim;
 pub mod archive;
+pub mod away;
 pub mod changes;
 pub mod contents;
 pub mod emu;

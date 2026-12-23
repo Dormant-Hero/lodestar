@@ -32,7 +32,7 @@ pub(super) fn world(paths: &[&str]) -> World {
     let dir = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(dir.path());
     st.config.save_backups.enabled = true;
-    st.config.save_backups.folder = Some(dir.path().join("backups"));
+    st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
     let data = Data {
         games: vec![Entry {
             name: "Made-up Valley".into(),

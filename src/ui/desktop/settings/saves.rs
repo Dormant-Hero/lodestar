@@ -6,7 +6,6 @@
 use super::*;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{short_path, size_label};
-use crate::ui::desktop::add::{Pick, PickKind};
 use crate::ui::desktop::emulation_ui::{card, empty_row, experimental_tag, plural, row, row_separator, tone};
 
 /// Choices for the limit per game and in total, in MB.
@@ -18,8 +17,6 @@ const TOTAL_LIMITS_MB: [u64; 5] = [5 * 1024, 10 * 1024, 20 * 1024, 50 * 1024, 10
 pub(crate) struct SavesPage {
     /// What the backups use was asked for since the page opened.
     counted: bool,
-    /// "Change…": the folder picker.
-    pick: Option<Pick>,
     /// Testing hook (`settings-save-backups-advanced`): open the Advanced fold once.
     pub(crate) open_advanced: bool,
     /// "Show backups" was clicked: Settings closes and the Save backups page opens.
@@ -99,7 +96,6 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         st.count_saves();
         st.count_cloud_games();
     }
-    ch |= poll_pick(st, p);
     ui.add_space(14.0);
     ch |= folder_and_totals(ui, st, p, pal);
     backups_list(ui, st, p, pal);
@@ -114,14 +110,6 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch
 }
 
-/// The folder picked with Change… arrived: backups go there from now on.
-fn poll_pick(st: &mut AppState, p: &mut SavesPage) -> bool {
-    let Some(picked) = p.pick.as_ref().and_then(Pick::poll) else { return false };
-    p.pick = None;
-    let Some(dir) = picked.into_iter().next() else { return false };
-    st.choose_backup_folder(&dir)
-}
-
 /// The backup folder (Open, Change…), the space they may use, what they use, "Back up all games
 /// now" and its progress, and the last time the limits removed something.
 fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pal) -> bool {
@@ -129,7 +117,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     let folder = st.config.save_backups.folder(&st.paths);
     let shown = short_path(&folder, &st.paths.home);
     let (mut open, mut change, mut all, mut show) = (false, false, false, false);
-    let picking = p.pick.is_some();
+    let picking = st.picking_backup_folder();
     let (uses, sub) = uses_line(st);
     let progress = st.saves.progress.clone();
     card(ui, pal, |ui| {
@@ -190,7 +178,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         p.show = true;
     }
     if change {
-        p.pick = Some(Pick::start(ui.ctx(), PickKind::Folder, "Choose where save backups go", Some(folder)));
+        st.pick_backup_folder();
     }
     ch
 }

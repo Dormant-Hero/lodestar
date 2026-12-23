@@ -127,7 +127,7 @@ pub struct Timer {
     /// Read once, when first needed.
     schedule: Option<Schedule>,
     /// The next look (None: no timed schedule is in use).
-    at: Option<Instant>,
+    pub(super) at: Option<Instant>,
     /// When the saves of games backed up when they change were last looked at ([`Job::Changes`]).
     looked: Option<Instant>,
     /// The games (by key) whose saves changed since: backed up next.
@@ -276,7 +276,8 @@ impl AppState {
 
     /// Timed backups were made: nothing is said unless one failed (once a run). The next few
     /// games follow at once.
-    pub(super) fn timed_done(&mut self, results: &[(GameId, String, Outcome)]) {
+    /// `away`: the backup folder isn't there, so they stay due.
+    pub(super) fn timed_done(&mut self, results: &[(GameId, String, Outcome)], away: bool) {
         let now = crate::model::now_unix();
         for (id, name, r) in results {
             let game = self.library.get(*id).map(|g| (self.config.save_backups.key(g), self.game_when(g)));
@@ -294,7 +295,11 @@ impl AppState {
         }
         self.keep_schedule();
         // None looked at (another Lodestar has the backups, or a game started): later.
-        let next = if results.is_empty() { WAIT } else { Duration::ZERO };
+        let next = match results.is_empty() {
+            _ if away => EVERY,
+            true => WAIT,
+            false => Duration::ZERO,
+        };
         self.saves.timer.at = Some(Instant::now() + next);
         self.ctx().request_repaint_after(next);
     }
@@ -423,7 +428,7 @@ mod tests {
         let id = game(&mut st);
         st.saves.started = true;
         st.config.save_backups.enabled = true;
-        st.config.save_backups.folder = Some(dir.join("backups"));
+        st.config.save_backups.folder = Some(crate::test_support::made(dir.join("backups")));
         let saves = dir.join("saves");
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("a.sav"), b"one").unwrap();
@@ -497,6 +502,7 @@ mod tests {
             open,
             unread: vec![],
             tidy: Default::default(),
+            away: None,
         };
         st.saves_done(done(vec![id]));
         assert!(st.toasts.last().unwrap().text.contains("Quest's emulator is open"), "said");

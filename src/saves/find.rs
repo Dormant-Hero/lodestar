@@ -457,6 +457,8 @@ pub struct Env {
     pub steam_cloud: std::collections::HashMap<u64, Vec<CloudRule>>,
     /// The backup folder, for what is backed up already.
     pub backups: Option<PathBuf>,
+    /// The player chose it: it is only made when they do (`away`).
+    pub chosen: bool,
     /// The numbered folders of each prefix looked through so far.
     pub numbered: numbered::Seen,
     /// The games the launchers' Flatpaks run ([`sandbox`]).
@@ -590,6 +592,7 @@ impl Env {
             never,
             steam_cloud: Default::default(),
             backups: None,
+            chosen: false,
             numbered: Default::default(),
             programs: std::env::var_os("PATH")
                 .map_or(vec![], |p| std::env::split_paths(&p).filter(|d| d != home && d.starts_with(home)).collect()),

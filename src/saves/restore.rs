@@ -1195,6 +1195,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             console: index.console.clone(),
             cores: index.cores.clone(),
             store_name: req.store_name.clone(),
+            there: req.backup.starts_with(req.folder),
             ..Default::default()
         };
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;

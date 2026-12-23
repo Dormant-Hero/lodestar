@@ -191,6 +191,8 @@ pub struct About {
     pub partial: bool,
     /// [`RootRec::added`], for the folders that aren't `No`.
     pub added: Vec<(PathBuf, Added)>,
+    /// The backup folder has to be there: it isn't made (its drive may have gone just now).
+    pub there: bool,
 }
 
 impl Index {
@@ -342,7 +344,11 @@ fn write_in<W: Write + Seek>(
 ) -> Result<Index, Error> {
     let part = part_path(dest);
     if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir).map_err(Error::Write)?;
+        let made = match about.there {
+            true => std::fs::create_dir(dir).or_else(|e| if dir.is_dir() { Ok(()) } else { Err(e) }),
+            false => std::fs::create_dir_all(dir),
+        };
+        made.map_err(Error::Write)?;
     }
     if dest.exists() {
         return Err(Error::Write(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "a backup of that name")));
@@ -784,6 +790,25 @@ pub(crate) mod tests {
         for bad in ["", "/etc/passwd", "../x", "a/../../x", "a//b", "./a", "a/.", "a\0b"] {
             assert_eq!(plain_rel(bad), None, "{bad:?}");
         }
+    }
+
+    /// The drive with the backup folder goes just before a backup is written: the folder isn't made anew.
+    #[test]
+    fn a_backup_folder_that_went_is_not_made() {
+        let t = tempfile::tempdir().unwrap();
+        let root = t.path().join("saves");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.sav"), b"one").unwrap();
+        let folder = t.path().join("backups");
+        let dest = folder.join("Made-up Quest (steam-1)/a.zip");
+        let about = About { there: true, ..Default::default() };
+        let write = || write_about(&dest, &plan_of(&root, &["a.sav"]), &about);
+        assert!(matches!(write(), Err(Error::Write(_))));
+        assert!(!folder.exists());
+        fs::create_dir(&folder).unwrap();
+        write().unwrap();
+        fs::remove_file(&dest).unwrap();
+        write().unwrap();
     }
 
     /// The save-location list's name is kept in the index when known; an index without it (made
