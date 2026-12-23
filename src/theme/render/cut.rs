@@ -14,6 +14,8 @@ pub enum Limit {
     Reading,
     /// The window's parts together draw no more letters of new sizes (`letters::LETTERS`).
     Letters,
+    /// This control of Lodestar's has a slot already, so another slot for it stays empty.
+    Control(&'static str),
     /// It draws no more looks from states (`states::LOOKS`).
     Looks,
     /// It makes no more looks for the pointer before they are needed (`states::AHEAD`).

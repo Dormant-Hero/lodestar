@@ -442,10 +442,13 @@ impl Renderer {
                     // Each control once, where its slot first shows, however often a box repeats it.
                     if let What::Leaf { el, .. } = &pieces[*piece].what
                         && let Element::Slot { slot, .. } = &**el
-                        && !f.out.slots.iter().any(|s| s.slot == *slot)
                     {
-                        let layer = hits.layer(pieces[*piece].level);
-                        f.out.slots.push(SlotSpot { slot: slot.clone(), rect: *rect, clip: *clip, layer });
+                        if !f.out.slots.iter().any(|s| s.slot == *slot) {
+                            let layer = hits.layer(pieces[*piece].level);
+                            f.out.slots.push(SlotSpot { slot: slot.clone(), rect: *rect, clip: *clip, layer });
+                        } else if let Some(name) = crate::theme::SLOTS.iter().find(|s| *s == slot) {
+                            f.out.cut(part, Limit::Control(name), "slot", &el.common().id);
+                        }
                     }
                 }
             }

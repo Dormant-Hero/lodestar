@@ -161,6 +161,11 @@ fn finding(cut: &Cut, game: Option<&str>) -> Finding {
              counts once for every font and size it is shown in, a large one for more. It is cut off at {element}, \
              and nothing after it is drawn. Use fewer text sizes, or smaller ones."
         ),
+        Limit::Control(name) => format!(
+            "this part has more than one slot for “{name}”. Lodestar draws each of its controls once in a part, a \
+             tile, a row or a header, in the first slot that shows. The others stay empty, from {element} on. Remove \
+             them, or let only one show at a time."
+        ),
         Limit::Looks => format!(
             "states give its elements more than 6,000 different looks at once. From {element} on, elements that \
              need another look are drawn without their states. Give fewer elements states."

@@ -34,6 +34,13 @@ fn a_control_shows_once_however_often_a_part_has_its_slot() {
     h.draw(vec2(400.0, 800.0));
     let slots: Vec<(&str, f32)> = h.last_output.slots.iter().map(|s| (s.slot.as_str(), s.rect.top())).collect();
     assert_eq!(slots, [("more", 0.0), ("play", 20.0)], "the first of each that shows");
+    let cuts: Vec<(Limit, &str)> = h.last_output.cuts.iter().map(|c| (c.limit, c.id.as_str())).collect();
+    assert_eq!(cuts, [(Limit::Control("play"), "s"), (Limit::Control("more"), "s")]);
+    // Every tile has its own.
+    let mut h = Harness::new("[[desktop.views.tile.elements]]\ntype = \"slot\"\nslot = \"cover\"\n");
+    h.part = DeskPart::Tile;
+    h.draw_items(vec2(100.0, 150.0), &[Game::blank("A"), Game { id: 2, ..Game::blank("B") }]);
+    assert_eq!((h.last_output.slots.len(), &h.last_output.cuts), (2, &vec![]));
 }
 
 #[test]

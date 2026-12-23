@@ -95,6 +95,19 @@ fn a_part_the_shown_game_makes_too_big_says_where_it_is_cut_off_and_by_what() {
     );
 }
 
+#[test]
+fn a_control_with_more_than_one_slot_is_named() {
+    let slot = |id: &str| format!("{{ type = \"slot\", id = \"{id}\", slot = \"play\", width = 4, height = 4 }},");
+    assert_eq!(lines(&part("page", &slot("one")), 1, 0), Vec::<String>::new());
+    assert_eq!(
+        lines(&part("page", &(slot("one") + &slot("two") + &slot("three"))), 1, 0),
+        ["[desktop.views.page] With “Game 000” shown, this part has more than one slot for “play”. Lodestar draws \
+          each of its controls once in a part, a tile, a row or a header, in the first slot that shows. The others stay \
+          empty, from “two” on. Remove them, or let only one show at a time."]
+    );
+    assert_eq!(lines(&part("tile", &slot("one")), 300, 0), Vec::<String>::new());
+}
+
 /// A rect called `id` with one look for the pointer.
 fn hovered(id: &str) -> String {
     let state = "{ when = \"{self.hovered}\", set = { color = \"#ffffff\" } }";

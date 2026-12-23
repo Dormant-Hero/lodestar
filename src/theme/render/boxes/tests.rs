@@ -276,6 +276,7 @@ impl Harness {
                 said.acted.append(&mut tile.acted);
                 said.action_rects.append(&mut tile.action_rects);
                 said.cuts.append(&mut tile.cuts);
+                said.slots.append(&mut tile.slots);
             }
         });
         self.last_output = said;
