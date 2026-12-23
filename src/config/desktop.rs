@@ -257,6 +257,10 @@ pub struct DesktopConfig {
     /// What the top bar leaves out (Settings → Appearance → Top bar).
     #[serde(skip_serializing_if = "TopBarChoice::is_empty")]
     pub topbar: TopBarChoice,
+    /// Settings sections opened or closed by hand, by "<page>.<section>" ("controller.screen"):
+    /// only the ones that differ from how the section starts.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub settings_open: std::collections::BTreeMap<String, bool>,
 }
 
 /// What shows over a game's background on its page or in the side panel.
@@ -507,6 +511,24 @@ impl Default for DesktopConfig {
             windows: Default::default(),
             sidebar: SidebarChoice::default(),
             topbar: TopBarChoice::default(),
+            settings_open: Default::default(),
+        }
+    }
+}
+
+impl DesktopConfig {
+    /// Whether the Settings section `key` is open; `start` is how it starts.
+    pub fn section_open(&self, key: &str, start: bool) -> bool {
+        self.settings_open.get(key).copied().unwrap_or(start)
+    }
+
+    /// Open or close the Settings section `key` (`start`: how it starts). Back to how it starts
+    /// leaves no trace.
+    pub fn set_section_open(&mut self, key: &str, start: bool, open: bool) {
+        if open == start {
+            self.settings_open.remove(key);
+        } else {
+            self.settings_open.insert(key.to_string(), open);
         }
     }
 }

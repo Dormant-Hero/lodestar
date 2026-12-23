@@ -1875,8 +1875,12 @@ fn the_scale_slider_follows_the_zoom_keys() {
                 },
             ]
         };
-        // The slider's value, drawn after its label.
-        let value = |shown: &[String]| shown.iter().position(|t| t == "UI scale").map(|i| shown[i + 1].clone());
+        // The slider's value: a row draws its controls before its title, and a slider below the
+        // visible part draws no value yet.
+        let value = |shown: &[String]| {
+            let at = shown.iter().position(|t| t == "UI scale")?;
+            shown[..at].iter().rev().find(|t| t.contains('.') && t.parse::<f32>().is_ok()).cloned()
+        };
         let mut shown = vec![];
         for _ in 0..40 {
             shown = frame(&mut ui, &mut st, scroll());
@@ -2426,6 +2430,23 @@ fn a_right_click_on_the_top_bar_opens_its_settings() {
         let d = ui.dlg.settings.as_ref().expect("Settings opened");
         assert_eq!(d.tab, settings::Tab::Appearance);
     }
+}
+
+/// "Playing on launch: Settings → General…" opens While playing even when it was folded,
+/// for this visit only.
+#[test]
+fn the_playing_on_launch_link_opens_its_section() {
+    let mut st = sort_lib();
+    st.config.desktop.own_windows = false;
+    st.config.desktop.set_section_open("general.playing", true, false);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::SettingsAt(settings::Tab::General, "general.playing"));
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Set completion status to Playing when launching").is_some());
+    assert_eq!(st.config.desktop.settings_open.get("general.playing"), Some(&false), "still folded next time");
 }
 
 /// The input of a 1400 × 900 window at `time` seconds.
