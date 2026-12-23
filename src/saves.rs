@@ -374,7 +374,22 @@ impl SavesConfig {
             return None;
         }
         let name = crate::saves_app::name_key(&g.name);
-        self.numbers.get(&Self::number_key(g))?.iter().find(|h| crate::saves_app::name_key(&h.name) == name)
+        let all = self.numbers.get(&Self::number_key(g))?;
+        let own = all.iter().rfind(|h| crate::saves_app::name_key(&h.name) == name)?;
+        // (Renamed, and back: what it had last counts, when the player said that is its own.)
+        let linked = number::linked(all, &own.id);
+        all.iter().rfind(|h| linked.contains(&h.id))
+    }
+
+    /// Of what is one game's ([`linked`](Self::linked)), the key it had last.
+    pub fn last_linked(&self, key: &str) -> String {
+        let mut v = self.linked(key);
+        let at = |k: &String| {
+            let mut ids = self.numbers.iter().flat_map(|(n, v)| v.iter().map(move |h| (n, &h.id)));
+            ids.position(|(n, id)| n.split_once('-').is_some_and(|(s, _)| k.split_once('-') == Some((s, id))))
+        };
+        v.sort_by_key(at);
+        v.pop().unwrap_or_default()
     }
 
     /// The key by the game's id as its launcher has it (which may be another game's, [`number`]).

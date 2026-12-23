@@ -650,6 +650,7 @@ impl AppState {
 
     /// The backup folder was listed, or the library changed: which backups are found by name.
     pub(crate) fn name_backups(&mut self) {
+        self.forget_old_names();
         self.follow_folders();
         self.saves_limits_changed();
         self.saves.orphans = self.orphan_names();
@@ -663,7 +664,7 @@ impl AppState {
         let Some(t) = self.saves.totals.as_ref() else { return v };
         let owned = self.library_keys();
         for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key()))) {
-            for b in bs {
+            for b in self.linked_backups(&bs[0].game.key()).into_iter().flatten() {
                 let keys = [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs)));
                 for k in keys.into_iter().filter(|k| !k.is_empty()) {
                     let e = v.entry(k).or_insert(b.created);
@@ -672,6 +673,13 @@ impl AppState {
             }
         }
         v
+    }
+
+    /// The backups under a key, and those the player said are the same game's.
+    fn linked_backups(&self, key: &str) -> Vec<&[crate::saves::store::Backup]> {
+        let keys = self.config.save_backups.linked(key);
+        let all = self.saves.totals.iter().flat_map(|t| &t.all);
+        all.filter(|bs| bs.first().is_some_and(|b| keys.contains(&b.game.key()))).map(Vec::as_slice).collect()
     }
 
     /// The keys (`<source>-<source id>`) of the library's games.
@@ -697,7 +705,8 @@ impl AppState {
             if key == own {
                 return false;
             }
-            linked.contains(&key) || !asked.contains(&key) && !owned.contains(&key) && backups_named(bs, &names)
+            let named = || self.linked_backups(&key).iter().any(|bs| backups_named(bs, &names));
+            linked.contains(&key) || !asked.contains(&key) && !owned.contains(&key) && named()
         };
         t.all.iter().filter(|bs| its(bs)).filter(|bs| console_in(bs) == console_of(g)).map(Vec::as_slice).collect()
     }
@@ -937,8 +946,10 @@ impl AppState {
             let Some(first) = bs.first() else { continue };
             // Its game by store and id, else (made under another id) by name.
             let id = by_ref.get(&first.game.key()).copied().or_else(|| {
-                bs.iter()
-                    .flat_map(|b| [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs))))
+                let bs = self.linked_backups(&first.game.key());
+                bs.into_iter()
+                    .flat_map(|bs| bs.iter().map(move |b| (b, console_in(bs))))
+                    .flat_map(|(b, console)| [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console)))
                     .find_map(|k| by_name.get(&k).copied().filter(|_| !k.is_empty()))
             });
             if let Some(i) = id.and_then(|id| at.get(&id).copied()) {

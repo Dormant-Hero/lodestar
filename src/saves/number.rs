@@ -33,6 +33,15 @@ pub struct Holder {
     pub asks: Vec<Ask>,
 }
 
+impl Holder {
+    /// The same game, now called `name`.
+    fn now(&self, name: String) -> Holder {
+        let mut names = self.names.clone();
+        names.extend(Some(self.name.clone()).filter(|n| !names.contains(n)));
+        Holder { name, names, ..self.clone() }
+    }
+}
+
 /// Whether what another game left is this game's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -147,6 +156,14 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
     let same = (n.folders_of.is_some() || unnamed).then_some(Found::Same);
     let its = its_names(g, &n.name, &backups, m);
     let foreign = backups.iter().find(|b| !its.contains(&name_key(b.launcher_name())));
+    // The number's own game, with another name for a time: it goes on with what it had last.
+    let last =
+        n.others.iter().rfind(|o| linked(n.others.iter().map(|o| &o.holder), &g.game.source_id).contains(&o.holder.id));
+    if let Some(o) = last.filter(|_| !its.is_empty()) {
+        g.game.source_id = o.holder.id.clone();
+        (g.own, g.off) = (o.own.clone(), o.off.clone());
+        return Some(Found::Holder(o.holder.now(n.name), Unnamed::default()));
+    }
     if foreign.is_none() && !its.is_empty() && !before {
         return same;
     }
@@ -166,9 +183,7 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
         if its.is_empty() && one {
             g.game = game;
             (g.own, g.off) = (o.own.clone(), o.off.clone());
-            let mut names = h.names.clone();
-            names.extend(Some(h.name.clone()).filter(|n| !names.contains(n)));
-            return Some(Found::Holder(Holder { name: n.name, names, ..h.clone() }, Unnamed::default()));
+            return Some(Found::Holder(h.now(n.name), Unnamed::default()));
         }
         let left = !theirs.is_empty() || !o.own.is_empty() || !o.off.is_empty() || o.chosen;
         if left && !asked(&asks, &h.id) {
