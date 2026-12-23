@@ -686,6 +686,27 @@ fn the_limits_leave_the_backup_just_restored() {
     assert!(oldest.exists(), "the one just restored");
 }
 
+/// A restore asked for while a backup is being made waits for it: the limits applied after that
+/// backup leave the one it is to restore.
+#[test]
+fn a_backup_that_waits_to_be_restored_is_not_removed_first() {
+    let (mut w, id, farm, [spring, _]) = two_seasons();
+    w.st.config.save_backups.set_keep_rule(crate::saves::rules::Keep::Last(2));
+    put(&farm, b"spoiled");
+    w.st.back_up_as(&[id], Kind::Manual, true);
+    w.st.restore_saves(id, spring.clone());
+    settle(&mut w.st);
+    assert!(matches!(&w.st.saves.restored, Some((_, Ok(_)))), "{:?}", w.st.saves.restored);
+    assert_eq!(fs::read(&farm).unwrap(), b"spring");
+    assert!(spring.exists());
+    // Also while the question about it is open, and no longer once it is answered.
+    let wanted = |w: &World| w.st.saves_limits().wanted.contains(&spring);
+    assert!(!wanted(&w));
+    w.st.count_newer(id, &spring);
+    assert!(wanted(&w));
+    settle(&mut w.st);
+}
+
 /// The page of a game added again shows its backups though it was open before they were listed.
 #[test]
 fn a_page_open_before_the_backups_are_listed_finds_an_added_again_games() {

@@ -24,7 +24,7 @@
   from the newest.
 - When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
   other files there are that the backup doesn't have.
-- The size limits no longer remove a backup you have just restored.
+- The limits no longer remove a backup while you are restoring it.
 - A game's page is up to date after you change the backup folder or switch save backups off and on, and shows the
   backups of a game you added again from the start.
 - **Lodestar says when it found only a game's settings, not its saves**, and offers to add the save folder. Such a game

@@ -382,6 +382,8 @@ pub struct Limits {
     pub named: std::collections::HashMap<String, Vec<Keep>>,
     pub per_game: Option<u64>,
     pub total: Option<u64>,
+    /// Backups the player is about to restore: kept until that is done.
+    pub wanted: std::collections::HashSet<PathBuf>,
 }
 
 impl Limits {
@@ -464,12 +466,16 @@ impl Tidy {
     }
 }
 
-/// Bring the folder within the limits (see the module notes). `just_made` is never removed.
+/// Bring the folder within the limits (see the module notes). `just_made` is never removed, nor one
+/// that waits to be restored ([`Limits::wanted`]).
 pub fn enforce(folder: &Path, limits: &Limits, just_made: &[PathBuf], now: i64) -> Tidy {
     let mut tidy = Tidy::default();
     let mut games = list_all(folder);
     let kept: std::collections::HashSet<PathBuf> = games.iter().flat_map(|list| always_kept(list)).collect();
-    let protected = |b: &Backup| just_made.contains(&b.path) || b.kind == Kind::BeforeRestore || kept.contains(&b.path);
+    let protected = |b: &Backup| {
+        let asked = just_made.contains(&b.path) || limits.wanted.contains(&b.path);
+        asked || b.kind == Kind::BeforeRestore || kept.contains(&b.path)
+    };
     let remove = |b: &Backup, tidy: &mut Tidy| -> bool {
         match std::fs::remove_file(&b.path) {
             Ok(()) => {

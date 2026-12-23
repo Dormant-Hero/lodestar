@@ -36,6 +36,8 @@ pub struct SavesState {
     pub list: Option<Meta>,
     /// A restore is running for this game.
     pub restoring: Option<GameId>,
+    /// … or waits for the jobs before it: from this backup.
+    restoring_from: Option<PathBuf>,
     /// What to add when the backup being restored turns out to be the saves there already: an
     /// earlier one holds more.
     fuller: Option<String>,
@@ -489,6 +491,11 @@ impl AppState {
     fn saves_limits(&self) -> crate::saves::store::Limits {
         let c = &self.config.save_backups;
         let mut limits = crate::saves::store::Limits::of(c);
+        // The backup being restored, those of "Restore latest", and the one a question is about.
+        let s = &self.saves;
+        let queued = s.batch.iter().flat_map(|b| b.queue.iter().map(|(_, _, p)| p));
+        let asked = s.newer.iter().map(|(_, p, _)| p);
+        limits.wanted = s.restoring_from.iter().chain(queued).chain(asked).cloned().collect();
         // A game's own choice may be for the backups from when it had another id too, and one made
         // then for its backups now (by its names, so it holds before the backup folder was listed
         // here).
@@ -791,6 +798,7 @@ impl AppState {
         let game = self.game_info_adopting(g);
         self.saves.fuller = self.fuller_backup_note(id, &backup);
         self.saves.restoring = Some(id);
+        self.saves.restoring_from = Some(backup.clone());
         self.saves.restored = None;
         self.saves_send(Job::Restore { game, backup });
     }
@@ -1278,6 +1286,7 @@ impl AppState {
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
                 self.saves.restoring = None;
+                self.saves.restoring_from = None;
                 let went = match result {
                     Ok(r) if r.same => Went::Same,
                     Ok(r) => Went::Restored { notes: restore_notes(&r, &self.paths.home) },
@@ -1302,6 +1311,7 @@ impl AppState {
             }
             Done::Restored { id, name, result, tidy } => {
                 self.saves.restoring = None;
+                self.saves.restoring_from = None;
                 let line = match &result {
                     Ok(r) if r.same => {
                         let mut t = format!("Nothing to restore: {name} already has every save in this backup.");
