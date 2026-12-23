@@ -344,6 +344,8 @@ pub struct Recovered {
     pub broken: bool,
     /// Everything is settled (the journal is gone).
     pub settled: bool,
+    /// A save folder that had no saves before was made again meanwhile: what is in it stays.
+    pub made_again: bool,
     /// The journal it was in.
     pub journal: PathBuf,
     /// Restored files left in place because their folder is a link now (never followed).
@@ -418,6 +420,15 @@ impl Recovered {
         let mut s = format!(
             "{g}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they were."
         );
+        if self.made_again && self.behind_link == 0 {
+            s = format!(
+                "{g}: a restore was interrupted, and a save folder that had no saves before it was made again since: \
+                 the saves there were left as they are."
+            );
+            if self.put_back > 0 {
+                s.push_str(" The others were put back as they were.");
+            }
+        }
         if self.behind_link > 0 {
             s = format!(
                 "{g}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they \
@@ -575,6 +586,13 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
                 }
             } else {
                 for e in j.entries.iter().rev() {
+                    // A file the restore added is moved into the staging folder first. That one is gone, so its
+                    // save folder was removed since, and nothing of before the restore was in it.
+                    let staging = e.staged.parent().map(walk::kind_of);
+                    if !e.had_original && staging == Some(FsKind::Missing) {
+                        r.made_again |= walk::kind_of(&e.dest) != FsKind::Missing;
+                        continue;
+                    }
                     if place_of(&e.dest, &roots).1 == Place::Other && walk::kind_of(&e.dest) != FsKind::Missing {
                         r.behind_link += 1;
                     }

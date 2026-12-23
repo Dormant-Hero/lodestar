@@ -318,6 +318,24 @@ fn an_interrupted_restore_stops_waiting_for_a_deleted_folder() {
     assert!(recover_waiting(&f.journal, &HashSet::new(), &ok_w).is_empty());
 }
 
+/// A cut-off restore into a folder that had no saves, which was deleted since and got the same saves again:
+/// there is nothing to put back, so it is finished, and they stay.
+#[test]
+fn an_interrupted_restore_into_an_empty_folder_ends_when_that_is_made_again() {
+    let f = fx_at(&[".local/share/madeup"], &[TWO], &[&[]]);
+    assert!(restore(&req(&f, &ok), Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    fs::remove_dir_all(&f.roots[0]).unwrap();
+    assert!(recover(&f.journal, &ok_w).unwrap().away.is_some());
+    for (rel, b) in TWO {
+        put(&f.roots[0].join(rel), b);
+    }
+    let r = recover_waiting(&f.journal, &HashSet::new(), &ok_w);
+    assert!(r.len() == 1 && r[0].settled && r[0].message().contains("left as they are"), "{r:?}");
+    assert!(!unfinished(&f.journal, &HashSet::new()));
+    assert_eq!(files_under(&f.roots[0]).len(), 2);
+    assert_eq!(fs::read(f.roots[0].join("a.sav")).unwrap(), b"NEW a");
+}
+
 /// A flattened kept name colliding with a file already there: never replaced.
 #[test]
 fn a_flattened_name_never_replaces_anything() {
