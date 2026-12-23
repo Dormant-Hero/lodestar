@@ -19,7 +19,7 @@ mod offer;
 
 pub use offer::Offer;
 
-use super::archive::{Index, RootRec, plain_rel};
+use super::archive::{Added, Index, RootRec, plain_rel};
 use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
 use super::manifest::Manifest;
 use super::restore::Error;
@@ -214,7 +214,10 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
             let off = left_out(&g.off, i, &path, &files);
             let whole = off.iter().any(|l| l.files.is_none());
             left.extend(off);
-            if !whole && !fits(&places, &path, &files) {
+            // (One the player added goes back with a word also where it may anyway, in the game's own prefix
+            // or install folder: nothing here looks there any more.)
+            let known = r.added == Added::No || looked_in(&now.located, &moved.own, &path, &files);
+            if !whole && !(known && fits(&places, &path, &files)) {
                 offers.extend(Offer::of((g, env, m), prefix, r, &files, &path));
             }
             if !whole && !places.hold(&path) && places.numbered.unsure(&path) {
@@ -233,6 +236,15 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     let roots = roots.into_iter().collect::<Result<Vec<_>, Error>>();
     let roots = roots.and_then(|roots| apart(index, roots, &left));
     Aim { roots, left, offers, places }
+}
+
+/// The backup's folder `path` with `files` is backed up with the game as it is set now: its saves are
+/// found there, or the player added it (`own`).
+fn looked_in(l: &Located, own: &[PathBuf], path: &Path, files: &[PathBuf]) -> bool {
+    let added = |p: &Path| own.iter().any(|o| p.starts_with(o));
+    l.found.roots.keys().any(|r| path.starts_with(r))
+        || added(path)
+        || !files.is_empty() && files.iter().all(|f| added(&path.join(f)))
 }
 
 /// What of the backup's folder `root`, which goes to `path` with `files`, the player left out: all of it,

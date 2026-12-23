@@ -106,6 +106,47 @@ fn a_folder_the_player_added_goes_back_on_a_new_computer() {
     }
 }
 
+/// In the game's own install folder a restore may write anyway. The question names the folder there too,
+/// and it is the game's from then on: else nothing would back up the saves made there since.
+#[test]
+fn an_added_folder_in_the_games_own_folder_is_added_again() {
+    let mut w = world(&[]);
+    let install = |w: &mut World, name: &str| {
+        let dir = w.home.join("Games").join(name);
+        put(&dir.join("game.bin"), b"game");
+        let mut g = ScannedGame::new(Source::Desktop, "hills.desktop", "Pretend Hills");
+        g.install_dir = Some(dir.clone());
+        crate::db::Db::open(&w.st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::Desktop]).unwrap();
+        w.st.reload_library();
+        (w.st.library.games[0].id, dir.join("odd place"))
+    };
+    let (id, old) = install(&mut w, "Hills");
+    put(&old.join("slot.sav"), b"first");
+    w.st.add_own_save_folder(id, old.clone());
+    settle(&mut w.st);
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    assert_eq!(asked(&mut w, id, &b), None, "it is the game's here");
+    w.st.config.save_backups.own.clear();
+    fs::remove_dir_all(w.home.join("Games/Hills")).unwrap();
+    let (id, new) = install(&mut w, "Hills Again");
+
+    let says = asked(&mut w, id, &b).expect("named in the question");
+    assert!(
+        says.contains("a save folder you added yourself") && says.contains("~/Games/Hills Again/odd place"),
+        "{says}"
+    );
+    w.restore(id, b.clone()).unwrap();
+    settle(&mut w.st);
+    assert_eq!(fs::read(new.join("slot.sav")).unwrap(), b"first");
+    assert_eq!(w.st.own_save_folders(id), std::slice::from_ref(&new));
+    put(&new.join("slot.sav"), b"played on");
+    w.back_up(id, Kind::AfterPlay);
+    let newest = w.st.latest_backup(id).unwrap().path;
+    assert_ne!(newest, b, "what is played since is backed up");
+    assert_eq!(asked(&mut w, id, &b), None, "known from now on");
+}
+
 /// The yes is for the backup the question was about, and gone with a no.
 #[test]
 fn a_yes_is_for_its_own_question() {
