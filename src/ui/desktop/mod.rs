@@ -175,6 +175,9 @@ pub struct DesktopUi {
     pub(crate) backups: Option<backups::BackupsPage>,
     /// The gamer card page, shown instead of the games while open (card_page.rs).
     pub(crate) card: Option<card_page::CardPage>,
+    /// A menu or drop-down was open in the last frame. (egui's `any_popup_open` only knows those
+    /// drawn so far in this one.)
+    menu_open: bool,
     /// Collapsed explorer sections (by key: "library", "sources", "tags", "genre", …).
     pub(crate) collapsed: Vec<String>,
     /// The user's collection shown instead of a Library entry (by id).
@@ -315,6 +318,7 @@ impl Default for DesktopUi {
             stats: None,
             backups: None,
             card: None,
+            menu_open: false,
             collapsed: vec!["developer".into(), "publisher".into()],
             coll_sel: None,
             coll_dlg: None,
@@ -430,6 +434,7 @@ impl DesktopUi {
     pub fn show(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let t0 = Instant::now();
         self.show_inner(ui, st);
+        self.menu_open = ui.ctx().any_popup_open();
         if let Some((sum, n, max)) = &mut self.timing {
             let el = t0.elapsed();
             *sum += el;

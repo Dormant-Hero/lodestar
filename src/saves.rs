@@ -18,8 +18,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod aim;
 pub mod archive;
 pub mod contents;
+pub mod emu;
 pub mod find;
 pub mod lutris;
 pub mod manifest;

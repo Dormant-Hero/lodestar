@@ -18,13 +18,20 @@ pub(crate) const OWN_NAME: &str = "Your image";
 /// Under the menu icon's line when the icon folder is in a test home.
 pub(crate) const TEST_HOME_NOTE: &str = "Test home in use (LODESTAR_HOME): the app menu icon here is the test home's.";
 
-/// Where the icon shows. On Wayland a window has none of its own: the desktop takes the one of
-/// the app menu's entry.
+/// Where the icon shows.
 pub(crate) fn shown_where() -> &'static str {
-    if crate::app::is_wayland(|k| std::env::var_os(k)) {
-        "Lodestar's tray icon. Its window and taskbar button show the icon of your app menu."
-    } else {
-        "Lodestar's window, taskbar button and tray icon."
+    where_words(crate::app::is_wayland(|k| std::env::var_os(k)), icon::wayland::taken())
+}
+
+/// On Wayland a desktop that takes no icon from a window (`taken`: it does) shows the one of the
+/// app menu's entry. Plasma takes it, and still prefers the entry's for the taskbar.
+fn where_words(wayland: bool, taken: bool) -> &'static str {
+    match (wayland, taken) {
+        (false, _) => "Lodestar's window, taskbar button and tray icon.",
+        (true, true) => {
+            "Lodestar's window and tray icon. If Lodestar is in your app menu, its taskbar button shows the icon there."
+        }
+        (true, false) => "Lodestar's tray icon. Its window and taskbar button show the icon of your app menu.",
     }
 }
 
@@ -157,6 +164,11 @@ impl AppState {
     /// Look at the menu icon off the UI thread; with `change`, also change it to the icon in use
     /// when it is Lodestar's own and shows another one.
     pub(crate) fn check_menu_icon(&self, change: bool) {
+        on_menu_thread(self.menu_icon_look(change));
+    }
+
+    /// The work of [`Self::check_menu_icon`], for the menu's thread.
+    pub(crate) fn menu_icon_look(&self, change: bool) -> impl FnOnce() + Send + 'static {
         let choices = self.app_icon_choices();
         let want = self.app_icon_choice().id;
         let hicolor = self.app_icon.hicolor.clone();
@@ -172,7 +184,7 @@ impl AppState {
         let changed = self.app_icon.changed.clone();
         let ctx = self.ctx().clone();
         *menu.lock() = MenuIcon::Checking;
-        let run = move || {
+        move || {
             let _one = one_at_a_time.lock();
             // A newer look knows the newest choice, and makes the change this one was for.
             if jobs.load(Ordering::SeqCst) != job {
@@ -188,14 +200,17 @@ impl AppState {
                 answers.fetch_add(1, Ordering::SeqCst);
                 ctx.request_repaint();
             }
-        };
-        if cfg!(test) {
-            run();
-            return;
         }
-        if let Err(e) = std::thread::Builder::new().name("menu-icon".into()).spawn(run) {
-            log::warn!("menu icon: no thread ({e})");
-        }
+    }
+
+    /// Held while the app menu's files are looked at or changed: one at a time.
+    pub(crate) fn menu_change(&self) -> Arc<Mutex<()>> {
+        self.app_icon.change.clone()
+    }
+
+    /// Say that a look has an answer ([`Self::menu_icon_answers`]).
+    pub(crate) fn menu_icon_answered(&self) -> Arc<AtomicU64> {
+        self.app_icon.answers.clone()
     }
 
     /// Changes each time a look at the menu icon has an answer.
@@ -257,9 +272,7 @@ pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
     if !menu::outdated(hicolor, &record, &now.art) {
         return;
     }
-    let builtins = icon::RETIRED.iter().chain(icon::BUILTINS).map(Art::Builtin);
-    let known: Vec<Art> = builtins.chain([now.art.clone()]).collect();
-    match menu::check(hicolor, &record, &known) {
+    match menu::check(hicolor, &record, &known_icons(now)) {
         menu::Found::Ours(_) => match menu::apply(hicolor, &record, &now.art) {
             Ok(()) => {
                 menu::announce_within(hicolor, &record, TELL_LIMIT);
@@ -273,6 +286,23 @@ pub fn update_menu_icon(hicolor: &Path, data_dir: &Path, now: &Choice) {
         }
         menu::Found::Missing => record.settled(),
     }
+}
+
+/// Run work on the app menu's files off the UI thread (at once in tests). Whether it runs.
+pub(crate) fn on_menu_thread(run: impl FnOnce() + Send + 'static) -> bool {
+    if cfg!(test) {
+        run();
+    } else if let Err(e) = std::thread::Builder::new().name("menu-icon".into()).spawn(run) {
+        log::warn!("menu icon: no thread ({e})");
+        return false;
+    }
+    true
+}
+
+/// The icons Lodestar knows as its own in the app menu: every built-in one, offered or not, and
+/// `now`, the one in use.
+pub(crate) fn known_icons(now: &Choice) -> Vec<Art> {
+    icon::RETIRED.iter().chain(icon::BUILTINS).map(Art::Builtin).chain([now.art.clone()]).collect()
 }
 
 fn taskbar_note(kde: bool, changed: bool) -> Option<&'static str> {
@@ -392,6 +422,14 @@ mod tests {
         let c = st.app_icon_choice();
         assert_eq!((c.id.as_str(), c.name.as_str()), (CUSTOM, "Your image"));
         assert!(matches!(c.art, Art::Image(ref i) if i.width() == 40));
+    }
+
+    /// Settings promises the window the icon only where it gets it.
+    #[test]
+    fn the_words_say_where_the_icon_shows() {
+        assert_eq!(where_words(false, false), "Lodestar's window, taskbar button and tray icon.");
+        assert!(where_words(true, true).starts_with("Lodestar's window and tray icon."));
+        assert!(where_words(true, false).starts_with("Lodestar's tray icon."));
     }
 
     /// The word about the taskbar is for KDE only, and only once the menu icon was changed.

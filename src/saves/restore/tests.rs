@@ -104,6 +104,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         backup: &f.backup,
         game: game(),
         also: vec![],
+        place: &|i| Ok(i.roots.clone()),
         fits: &|_| true,
         shared: &|_| false,
         fits_file: &|_| false,
@@ -911,4 +912,71 @@ fn putting_back_never_follows_a_link_made_since() {
     assert_eq!(fs::read(elsewhere.join("b.sav")).unwrap(), b"NEW slot B");
     assert_eq!(fs::read(f.saves.join("sub_b.sav.before-restore")).unwrap(), b"old slot B");
     assert!(r.message().contains(".before-restore"), "{}", r.message());
+}
+
+/// Stopped at any point while putting saves in another place than they were backed up from: they are
+/// put back as they were there, and the old place is never touched.
+#[test]
+fn an_interrupted_restore_to_another_place_is_put_back_there() {
+    let points = [Point::Stage(1), Point::Aside(0), Point::Place(0), Point::Place(2), Point::Commit];
+    for crash in points {
+        let f = fx();
+        let new = f.home.join("elsewhere/madeup");
+        put(&new.join("a.sav"), b"slot A in the new place");
+        let (old_before, new_before) = (snapshot(&f.saves), snapshot(&f.home.join("elsewhere")));
+        let place = |i: &Index| {
+            let mut roots = i.roots.clone();
+            roots[0].path = new.to_string_lossy().into_owned();
+            Ok(roots)
+        };
+        let mut r = req(&f, &idle);
+        r.place = &place;
+        assert!(restore(&r, Faults { crash: Some(crash), fail: None }).is_err(), "{crash:?}");
+        assert!(journal_path(&f.journal).exists(), "{crash:?}");
+        let done = recover(&f.journal, &|w| {
+            assert_eq!(w.roots, std::slice::from_ref(&new), "what may write the new place is watched");
+            Ok(())
+        });
+        assert!(done.is_some_and(|d| d.settled), "{crash:?}");
+        assert_eq!(snapshot(&f.home.join("elsewhere")), new_before, "{crash:?}");
+        assert_eq!(snapshot(&f.saves), old_before, "{crash:?}");
+        // Then it goes through, and says where.
+        let done = restore(&r, Faults::default()).unwrap();
+        assert_eq!(done.moved, [(f.saves.clone(), new.clone())]);
+        assert_eq!(fs::read(new.join("a.sav")).unwrap(), b"NEW slot A");
+        assert_eq!(snapshot(&f.saves), old_before, "{crash:?}");
+        let undo = undo_backups(&f);
+        assert_eq!(undo.last().unwrap().roots[0].path, new.to_string_lossy(), "the undo is of the new place");
+    }
+}
+
+/// The new place goes through the same checks as any: the folders allowed, no links.
+#[test]
+fn a_new_place_is_checked_like_any() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    let outside = f._t.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, f.home.join("link")).unwrap();
+    let mut with = snapshot(&f.home);
+    for (to, want) in [
+        (outside.join("x"), Error::NotAllowed(outside.join("x"))),
+        (f.folder.join("x"), Error::NotAllowed(f.folder.join("x"))),
+        (f.home.join("a/../../x"), Error::NotAllowed(f.home.join("a/../../x"))),
+        (f.home.join("link/x"), Error::Link(f.home.join("link"))),
+    ] {
+        let place = |i: &Index| {
+            let mut roots = i.roots.clone();
+            roots[0].path = to.to_string_lossy().into_owned();
+            Ok(roots)
+        };
+        let mut r = req(&f, &idle);
+        r.place = &place;
+        assert_eq!(restore(&r, Faults::default()), Err(want));
+    }
+    with.remove(Path::new("link"));
+    let mut after = snapshot(&f.home);
+    after.remove(Path::new("link"));
+    assert_eq!((&with, after), (&before, before.clone()));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }

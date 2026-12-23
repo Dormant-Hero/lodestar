@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 mod achievements;
 mod app_icon;
+mod app_menu;
 mod appearance;
 mod controller;
 mod display;
@@ -145,6 +146,8 @@ pub(crate) struct SettingsDlg {
     pub(super) opened: std::collections::HashSet<String>,
     /// Every section open (the screenshot hook's `:all`, and tests).
     pub(super) all_open: bool,
+    /// General: the app menu was looked at since Settings opened.
+    looked_at_menu: bool,
 }
 
 impl SettingsDlg {
@@ -177,6 +180,7 @@ impl SettingsDlg {
             reveal: None,
             opened: Default::default(),
             all_open: false,
+            looked_at_menu: false,
         }
     }
 }
