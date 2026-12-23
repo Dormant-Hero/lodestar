@@ -1271,3 +1271,77 @@ fn an_added_folder_is_followed_to_a_new_prefix() {
     assert_eq!(fs::read(own.join("slot.sav")).unwrap(), b"before");
     assert_eq!(fs::read(there.join("slot.sav")).unwrap(), b"since");
 }
+
+/// Lutris games on one computer, numbered as they are given, all in one prefix.
+fn lutris_pc(names: &[&str], prefix_dir: &str, user: &str) -> (World, PathBuf) {
+    let mut w = world(&[]);
+    let entry = |n: &&str| Entry {
+        name: n.to_string(),
+        files: vec![FileEntry {
+            path: format!("<winAppData>/{}", n.replace(':', "")),
+            tags: vec!["save".into()],
+            when: vec![When { os: Some("windows".into()), store: None }],
+        }],
+        ..Default::default()
+    };
+    let mut games: Vec<Entry> = names.iter().map(entry).collect();
+    games.sort_by(|a, b| a.name.cmp(&b.name));
+    let list = Data { games, ..Default::default() };
+    put(&w.st.paths.cache_dir.join("save-backups/manifest.json"), &serde_json::to_vec(&list).unwrap());
+    let p = w.home.join(prefix_dir);
+    prefix(&p, user);
+    let game = |(i, name): (usize, &&str)| {
+        let mut g = ScannedGame::new(Source::Lutris, (i + 1).to_string(), *name);
+        g.launch = Some(LaunchSpec::Command {
+            program: "wine".into(),
+            args: vec!["game.exe".into()],
+            cwd: None,
+            env: vec![("WINEPREFIX".into(), p.to_string_lossy().into_owned())],
+        });
+        g
+    };
+    let games: Vec<ScannedGame> = names.iter().enumerate().map(game).collect();
+    let mut db = crate::db::Db::open(&w.st.paths.db_file()).unwrap();
+    db.merge_scan(&games, &[Source::Lutris]).unwrap();
+    w.st.reload_library();
+    settle(&mut w.st);
+    (w, p.join("drive_c/users").join(user).join("AppData/Roaming"))
+}
+
+/// The whole journey to a new computer: only the backup folder comes along, the games are added to
+/// Lutris in the reverse order (nearly every number was another game's), the home, prefix and Wine
+/// user are others, and there are no saves. Nothing is asked, and each game gets its own back.
+#[test]
+fn a_new_computer_with_reversed_numbers_gets_every_game_its_own_saves() {
+    let names = ["Made-up Knight", "Made-up Knight: Second Song", "Quiet Harbour", "Tower of Tests", "Valley Farm"];
+    let at = |roaming: &Path, n: &str| roaming.join(n.replace(':', "")).join("slot.sav");
+    let (mut old, roaming) = lutris_pc(&names, "Games/all", "player");
+    names.iter().for_each(|n| put(&at(&roaming, n), n.as_bytes()));
+    let ids: Vec<GameId> = old.st.library.games.iter().map(|g| g.id).collect();
+    old.st.back_up_as(&ids, Kind::Manual, true);
+    settle(&mut old.st);
+
+    let reversed: Vec<&str> = names.iter().rev().copied().collect();
+    let (mut new, roaming) = lutris_pc(&reversed, "Spiele/wine", "newperson");
+    let from = old.st.config.save_backups.folder.clone().unwrap();
+    let to = new.st.config.save_backups.folder.clone().unwrap();
+    for (p, data) in files(&from) {
+        put(&to.join(p.strip_prefix(&from).unwrap()), &data);
+    }
+    new.st.count_saves();
+    settle(&mut new.st);
+    settle(&mut new.st);
+    for n in names {
+        let id = new.st.library.games.iter().find(|g| g.name == n).unwrap().id;
+        let asked: Vec<_> = new.st.number_asks(id).into_iter().filter(|a| !a.answered).collect();
+        assert!(asked.is_empty(), "{n}: {asked:?}");
+        let its: Vec<String> = new.st.backups_of(id).iter().map(|b| b.launcher_name().to_string()).collect();
+        assert_eq!(its, [n], "only its own");
+        let said = new.page(id);
+        assert!(matches!(said, SaveStatus::InBackups { .. }), "{n}: {said:?}");
+        let backup = new.st.latest_backup(id).unwrap().path;
+        new.restore(id, backup).unwrap();
+        assert_eq!(fs::read(at(&roaming, n)).unwrap(), n.as_bytes());
+    }
+    assert_eq!(files(&roaming).len(), names.len(), "and nothing else");
+}

@@ -54,6 +54,11 @@ impl NumberAsk {
     }
 }
 
+/// Something is still asked.
+fn asks(h: &Holder) -> bool {
+    h.asks.iter().any(|a| !a.answered)
+}
+
 impl AppState {
     /// The games whose Lutris number may be another's by what is kept under it, and the backup thread
     /// hasn't looked yet: nothing is shown or set as theirs until then.
@@ -174,13 +179,6 @@ impl AppState {
         let Some(found) = found else { return };
         // Some of its backups were listed as the other game's.
         let listed_anew = matches!(&found, Found::Holder(h, _) if !h.names.is_empty());
-        // Those of a game that is in the library too aren't asked about (it can still be changed).
-        let anothers: Vec<bool> = match &found {
-            Found::Holder(h, _) => {
-                h.asks.iter().map(|a| self.is_anothers(&format!("{}-{}", g.source.key(), a.of), g)).collect()
-            }
-            Found::Same => vec![],
-        };
         let c = &mut self.config.save_backups;
         match found {
             Found::Same => {
@@ -192,10 +190,7 @@ impl AppState {
             }
             // (Renamed since it was asked: it is looked into again.)
             Found::Holder(h, _) if name_key(&h.name) != name_key(&g.name) || c.holder(g).is_some() => return,
-            Found::Holder(mut h, rest) => {
-                for (a, _) in h.asks.iter_mut().zip(anothers).filter(|(_, other)| *other) {
-                    a.answered = true;
-                }
+            Found::Holder(h, rest) => {
                 let was = h.asks.iter().find(|a| a.of == g.source_id).map(|a| a.was.clone()).unwrap_or_default();
                 let number = SavesConfig::number_key(g);
                 let all = c.numbers.entry(number.clone()).or_default();
@@ -241,6 +236,7 @@ impl AppState {
         if new.is_empty() {
             return;
         }
+        self.answer_anothers();
         self.save_config();
         self.name_backups();
         if std::mem::take(&mut self.saves.numbers_recount) {
@@ -249,20 +245,49 @@ impl AppState {
         new.into_iter().for_each(|id| self.look_again(id));
     }
 
-    /// Whether what is under `key` is of other games of the library, by the names in its backups:
-    /// each of exactly one. (They find it by name; it needs no question.)
-    fn is_anothers(&self, key: &str, g: &Game) -> bool {
-        let under = self.saves.totals.iter().flat_map(|t| &t.all);
-        let under = under.filter(|bs| bs.first().is_some_and(|b| b.game.key() == key)).flatten();
-        let own = name_key(&g.name);
-        let mut names: Vec<String> = under.map(|b| name_key(b.launcher_name())).filter(|n| *n != own).collect();
-        names.sort();
-        names.dedup();
-        let of_one = |n: &String| {
-            let mut all = self.library.games.iter().filter(|o| o.source == g.source && name_key(&o.name) == *n);
-            all.next().is_some() && all.next().is_none()
+    /// What is asked about and is, by its backups, of other games of the library needs no question:
+    /// they find those by name. The answer can still be changed. Whether there was any.
+    fn answer_anothers(&mut self) -> bool {
+        let c = &self.config.save_backups;
+        let Some(t) = self.saves.totals.as_ref().filter(|_| c.numbers.values().flatten().any(asks)) else {
+            return false;
         };
-        !names.is_empty() && names.iter().all(of_one)
+        let mut named: std::collections::HashMap<String, Vec<&Game>> = Default::default();
+        for g in &self.library.games {
+            for n in super::game_names(c, g) {
+                named.entry(n).or_default().push(g);
+            }
+        }
+        let under: std::collections::HashMap<String, &Vec<crate::saves::store::Backup>> =
+            t.all.iter().filter_map(|bs| Some((bs.first()?.game.key(), bs))).collect();
+        // Whether the backup is of one other game, by its launcher's name, else by the list's.
+        let of_one = |b: &crate::saves::store::Backup, g: &Game| {
+            let all = |n: &str| named.get(&name_key(n)).filter(|v| !v.is_empty());
+            let Some(all) = all(b.launcher_name()).or_else(|| all(&b.list)) else { return false };
+            // (From another launcher only when this one has none.)
+            let same = all.iter().filter(|o| o.source == g.source).count();
+            let one = if same > 0 { same == 1 } else { all.len() == 1 };
+            one && all.iter().all(|o| o.id != g.id)
+        };
+        let mut found: Vec<(String, String)> = vec![];
+        for g in self.library.games.iter().filter(|g| reuses(g.source)) {
+            let Some(h) = c.holder(g).filter(|h| asks(h)) else { continue };
+            for a in h.asks.iter().filter(|a| !a.answered) {
+                let bs = under.get(&format!("{}-{}", g.source.key(), a.of));
+                // (Its own are filed under its own id, once they are listed anew.)
+                let theirs = |b: &&crate::saves::store::Backup| name_key(b.launcher_name()) != name_key(&g.name);
+                let mut bs = bs.into_iter().flat_map(|bs| bs.iter()).filter(theirs).peekable();
+                if bs.peek().is_some() && bs.all(|b| of_one(b, g)) {
+                    found.push((h.id.clone(), a.of.clone()));
+                }
+            }
+        }
+        for h in self.config.save_backups.numbers.values_mut().flatten() {
+            for a in h.asks.iter_mut().filter(|a| found.iter().any(|(id, of)| *id == h.id && *of == a.of)) {
+                a.answered = true;
+            }
+        }
+        !found.is_empty()
     }
 
     /// A backup folder of several games of the library, none of which has its number any more (all
@@ -314,6 +339,10 @@ impl AppState {
     /// under it has another name. Each once, so the question is there before anything is backed up.
     pub(super) fn check_numbers(&mut self) {
         self.part_shared_folders();
+        // (A game added since may be the one asked about.)
+        if self.answer_anothers() {
+            self.save_config();
+        }
         let c = &self.config.save_backups;
         let Some(t) = self.saves.totals.as_ref().filter(|_| c.enabled) else { return };
         let mut named: std::collections::HashMap<String, Vec<String>> = Default::default();
@@ -801,6 +830,42 @@ mod tests {
             settle(&mut st);
             let ask = st.number_ask(id(&st, &format!("Newest {n}"))).unwrap();
             assert!(ask.text().contains(want), "{}", ask.text());
+        }
+    }
+
+    /// A question is only for backups no other game of the library has: not for those of one that is
+    /// there by its name or the list's, nor any more once it is added again.
+    #[test]
+    fn backups_of_another_library_game_are_not_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, other, _) = number_reused(dir.path());
+        assert!(st.number_ask(other).is_some_and(|a| !a.answered), "nobody has them");
+        library(&mut st, &[("12", "Another Quest"), ("31", "Made-up Quest")]);
+        let ask = st.number_ask(id(&st, "Another Quest"));
+        assert!(ask.is_none_or(|a| a.answered && !a.same));
+        assert_eq!(names_in(&st, id(&st, "Made-up Quest")), ["Made-up Quest"]);
+        // Two of that name: which one can't be told, but it isn't settled anew either way.
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let root = saves(&st, "quest", b"one");
+        let path = old_backup(&st, "12", "MQ, my copy", &root, 1_700_000_000);
+        library(&mut st, &[("12", "Another Quest"), ("31", "Made-up Quest"), ("32", "Made-up Quest")]);
+        st.count_saves();
+        settle(&mut st);
+        settle(&mut st);
+        let ask = |st: &AppState| st.number_ask(id(st, "Another Quest")).is_some_and(|a| !a.answered);
+        assert!(ask(&st));
+        // The list knows the backup's game as "Made-up Quest": then it is that one's.
+        for (n, asked) in [(1, true), (2, false)] {
+            if n == 2 {
+                library(&mut st, &[("12", "Another Quest"), ("31", "Made-up Quest")]);
+            }
+            let all = &mut st.saves.totals.as_mut().unwrap().all;
+            all.iter_mut().flatten().filter(|b| b.path == path).for_each(|b| b.list = "Made-up Quest".into());
+            st.name_backups();
+            assert_eq!(ask(&st), asked, "{n} of that name");
         }
     }
 
