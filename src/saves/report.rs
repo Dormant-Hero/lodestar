@@ -33,6 +33,8 @@ pub enum Why {
     /// Only files the game came with are at its save paths (empty placeholders, its default
     /// settings): no saves yet.
     Shipped,
+    /// It keeps its progress in the Windows registry, not in files: that can't be backed up yet.
+    Registry,
     /// An emulated game: Lodestar knows where its emulator saves, and nothing is there yet.
     NotSaved,
     /// An emulated game: Lodestar can't tell where its emulator saves.
@@ -41,8 +43,11 @@ pub enum Why {
 
 impl Why {
     pub fn of(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Why {
+        let none = l.found.file_count() == 0 || l.shipped;
         if let Some(s) = l.emu.as_ref().filter(|_| l.found.file_count() == 0) {
             s.unplaced.clone().map_or(Why::NotSaved, Why::Unplaced)
+        } else if none && l.registry == Some(find::InRegistry::All) && g.own.is_empty() {
+            Why::Registry
         } else if l.found.file_count() > 0 && l.shipped {
             Why::Shipped
         } else if l.found.file_count() > 0 {
@@ -71,6 +76,7 @@ impl Why {
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
             Why::NothingThere => "in the list, but nothing is at its save paths",
             Why::Shipped => "no saves yet: only files the game came with (empty placeholders, default settings)",
+            Why::Registry => "its progress is in the Windows registry, not in files: that can't be backed up yet",
             Why::NotSaved => "emulated, and no saves in its emulator's folder yet",
             Why::Unplaced(_) => "emulated, and Lodestar can't tell where its emulator saves",
         }
@@ -141,8 +147,16 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     let count = |w: &Why| rows.iter().filter(|r| is(r, w)).count();
     let _ = writeln!(out, "Games looked at: {}", rows.len());
     let emulated = [Why::NotSaved, unplaced];
-    let listed =
-        [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere, Why::Shipped];
+    let listed = [
+        Why::Found,
+        Why::Cloud,
+        Why::NoEntry,
+        Why::SharedPrefix,
+        Why::NoPrefix,
+        Why::NothingThere,
+        Why::Shipped,
+        Why::Registry,
+    ];
     // (The lines for emulated games only when there are some.)
     for w in listed.into_iter().chain(emulated.iter().filter(|w| count(w) > 0).cloned()) {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
@@ -155,8 +169,16 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             );
         }
     }
-    let groups =
-        [Why::Found, Why::Cloud, Why::Shipped, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry];
+    let groups = [
+        Why::Found,
+        Why::Cloud,
+        Why::Shipped,
+        Why::NothingThere,
+        Why::NoPrefix,
+        Why::SharedPrefix,
+        Why::NoEntry,
+        Why::Registry,
+    ];
     for w in groups.into_iter().chain(emulated) {
         let mut group: Vec<&Row> = rows.iter().filter(|r| is(r, &w)).collect();
         if group.is_empty() {
@@ -191,6 +213,9 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             }
             for d in &l.folders {
                 let _ = writeln!(out, "    game folder: {}", super::short_path(d, home));
+            }
+            if l.registry == Some(find::InRegistry::Part) {
+                let _ = writeln!(out, "    (part of its progress is in the Windows registry, which isn't backed up)");
             }
             if l.guessed {
                 let _ =

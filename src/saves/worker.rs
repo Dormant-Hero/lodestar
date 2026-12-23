@@ -184,6 +184,8 @@ pub struct View {
     pub locked: bool,
     /// What was found is only what the game came with: no saves yet (`Located::shipped`).
     pub shipped: bool,
+    /// Its progress, or part of it, is in the Windows registry.
+    pub registry: Option<find::InRegistry>,
     /// Whether the saves found differ from its newest backup's (None: no backup, or no saves).
     pub changed: Option<bool>,
     /// An emulated game: why Lodestar can't tell where its emulator saves.
@@ -718,6 +720,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     View {
         changed,
         shipped: l.shipped,
+        registry: l.registry,
         folders,
         backups,
         known: l.known,
@@ -1301,7 +1304,7 @@ mod tests {
                 gog: vec![1207658940],
                 ..Default::default()
             }],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo {
             game: archive::GameRef {
@@ -1358,7 +1361,7 @@ mod tests {
                 cloud: vec!["origin".into()],
                 ..Default::default()
             }],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo {
             game: archive::GameRef { source: "ea".into(), source_id: "1".into(), name: "Cloudy".into() },
@@ -1413,7 +1416,7 @@ mod tests {
                 entry("Nothing", "nothing", ""),
                 entry("Plain", "cloudy", ""),
             ],
-            aliases: vec![],
+            ..Default::default()
         });
         let game = |id: i64, name: &str, source: &str, stores| GameInfo {
             id,
@@ -1504,7 +1507,7 @@ mod tests {
                 cloud: vec!["gog".into()],
                 ..Default::default()
             }],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo {
             game: archive::GameRef { source: "gog".into(), source_id: "111".into(), name: "Cloudy".into() },
@@ -1585,7 +1588,7 @@ mod tests {
                 ],
                 ..Default::default()
             }],
-            aliases: vec![],
+            ..Default::default()
         });
         let g = GameInfo {
             game: archive::GameRef { source: "desktop".into(), source_id: "a".into(), name: "Made-up Quest".into() },

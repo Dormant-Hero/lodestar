@@ -10,9 +10,13 @@ use super::emulation_ui::{ChipTone, card, empty_row, group_title, row, row_separ
 use super::{DesktopUi, Pal};
 use crate::app::AppState;
 use crate::model::GameId;
+use crate::saves::find::InRegistry;
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::worker::View;
-use crate::saves::{RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path, size_label};
+use crate::saves::{
+    NOT_PLAYED, NOT_PLAYED_ADD, REGISTRY_TOO, RESTORE_NOTE, SHARED_PREFIX_NOTE, UNKNOWN_GAME, cloud_note, short_path,
+    size_label,
+};
 use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
@@ -220,18 +224,28 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     ui.add_space(4.0);
     let home = &st.paths.home;
     let prefix = v.prefix.as_deref();
+    let new = !v.known && st.library.get(d.id).is_some_and(crate::saves_app::never_played);
     card(ui, pal, |ui| {
+        if v.folders.is_empty() && v.registry == Some(InRegistry::All) && d.own.is_empty() && d.off.is_empty() {
+            let more = [("Lodestar can't back that up yet.".to_string(), pal.dim)];
+            row(ui, pal, "This game keeps its progress in the Windows registry, not in files.", &more, |_| {});
+            return;
+        }
         if v.folders.is_empty() {
+            let mut more = vec![];
             let text = if !d.own.is_empty() {
                 "No saves in your folders for it yet."
             } else if !d.off.is_empty() {
                 "You left out every folder Lodestar found (Advanced)."
             } else if v.known || v.unplaced.is_some() {
                 "No saves of this game were found on this computer."
+            } else if new {
+                more.push((NOT_PLAYED_ADD.to_string(), pal.dim));
+                NOT_PLAYED
             } else {
                 UNKNOWN_GAME
             };
-            row(ui, pal, text, &[], |ui| {
+            row(ui, pal, text, &more, |ui| {
                 // Right by the message (the same button is under Advanced).
                 if ui
                     .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
@@ -259,7 +273,13 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
         }
     });
-    if v.folders.is_empty() && !v.known && v.prefix_shared && d.own.is_empty() && d.off.is_empty() {
+    if !v.folders.is_empty() && v.registry.is_some() {
+        ui.add_space(4.0);
+        hint_text(ui, REGISTRY_TOO, pal);
+    }
+    let registry = v.registry == Some(InRegistry::All);
+    if v.folders.is_empty() && !v.known && !new && !registry && v.prefix_shared && d.own.is_empty() && d.off.is_empty()
+    {
         // Said under the row: a row's text is cut to one line.
         ui.add_space(4.0);
         hint_text(ui, SHARED_PREFIX_NOTE, pal);
@@ -437,7 +457,13 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
     let any_restoring = st.saves.restoring.is_some();
     card(ui, pal, |ui| {
         if v.backups.is_empty() {
-            empty_row(ui, "No backups yet. Back up saves now makes the first one.", false, pal);
+            // A game with nothing but registry keys: no backup can be made of it.
+            let none = if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
+                "No backups."
+            } else {
+                "No backups yet. Back up saves now makes the first one."
+            };
+            empty_row(ui, none, false, pal);
             return;
         }
         for (i, b) in v.backups.iter().enumerate() {

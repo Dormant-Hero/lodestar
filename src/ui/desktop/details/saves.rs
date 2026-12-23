@@ -126,13 +126,13 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         match &s.status {
-            SaveStatus::NoRom | SaveStatus::Streamed => {}
+            SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Registry => {}
             SaveStatus::Off => {
                 if ui.button("Settings…").on_hover_text("Settings → Save backups").clicked() {
                     acts.push(Action::Settings(Tab::SaveBackups));
                 }
             }
-            SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => {
+            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed | SaveStatus::Unplaced(_) => {
                 if ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked() {
                     acts.push(Action::SaveBackups(id));
                 }

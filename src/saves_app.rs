@@ -179,6 +179,10 @@ pub enum SaveStatus {
     /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
     /// games too.
     Unknown { shared: bool },
+    /// The list doesn't know it, and it was never played as far as Lodestar knows.
+    NotPlayed,
+    /// It keeps its progress in the Windows registry, not in files.
+    Registry,
     /// An emulated game whose emulator's save place can't be told.
     Unplaced(crate::saves::emu::Unplaced),
 }
@@ -218,6 +222,8 @@ impl SaveStatus {
                                                       prefix other games share, so Lodestar doesn't guess which \
                                                       files there are its: add its save folder."
                 .into(),
+            SaveStatus::NotPlayed => format!("{} {}", crate::saves::NOT_PLAYED, crate::saves::NOT_PLAYED_ADD),
+            SaveStatus::Registry => crate::saves::REGISTRY_GAME.into(),
         }
     }
 
@@ -235,6 +241,8 @@ impl SaveStatus {
             SaveStatus::InBackups { .. } => "In your backups".into(),
             SaveStatus::NoSaves { .. } => "No saves yet".into(),
             SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
+            SaveStatus::NotPlayed => "Not played yet".into(),
+            SaveStatus::Registry => "Can't be backed up yet".into(),
         }
     }
 
@@ -242,6 +250,11 @@ impl SaveStatus {
     pub fn backed_up(&self) -> bool {
         matches!(self, SaveStatus::BackedUp { .. })
     }
+}
+
+/// Lodestar knows of no play of it (it may have been played outside Lodestar all the same).
+pub fn never_played(g: &Game) -> bool {
+    g.play_count == 0 && g.playtime_secs == 0 && g.last_played.is_none()
 }
 
 /// The game's mark in the lists (`show_mark`): its newest backup's time, when it has one and save
@@ -311,6 +324,8 @@ pub enum LeftOut {
     Unknown,
     /// In a Wine prefix other games may share: nothing is guessed there.
     SharedPrefix,
+    /// They keep their progress in the Windows registry, not in files.
+    Registry,
     /// Emulated, and Lodestar can't tell where their emulator saves.
     Emulated,
     /// No saves on this computer.
@@ -323,6 +338,7 @@ impl LeftOut {
             Outcome::Cloud(_, s) => LeftOut::Cloud(*s),
             Outcome::NoSaves { why: crate::saves::report::Why::NoEntry, .. } => LeftOut::Unknown,
             Outcome::NoSaves { why: crate::saves::report::Why::SharedPrefix, .. } => LeftOut::SharedPrefix,
+            Outcome::NoSaves { why: crate::saves::report::Why::Registry, .. } => LeftOut::Registry,
             Outcome::NoSaves { why: crate::saves::report::Why::Unplaced(_), .. } => LeftOut::Emulated,
             _ => LeftOut::NoSaves,
         }
@@ -333,6 +349,7 @@ impl LeftOut {
             LeftOut::Cloud(s) => format!("{} keeps their saves in its cloud", s.name()),
             LeftOut::Unknown => "Lodestar doesn't know where their saves are".into(),
             LeftOut::SharedPrefix => "In a Wine prefix other games may share".into(),
+            LeftOut::Registry => "Their progress is in the Windows registry".into(),
             LeftOut::Emulated => "Emulated games whose saves Lodestar can't find yet".into(),
             LeftOut::NoSaves => "No saves found on this computer".into(),
         }
@@ -1005,7 +1022,9 @@ impl AppState {
                 None => SaveStatus::NotYet,
             },
             (false, Some(b)) => SaveStatus::InBackups { when: b.created },
+            (false, None) if v.registry == Some(crate::saves::find::InRegistry::All) && !own => SaveStatus::Registry,
             (false, None) if v.shipped => SaveStatus::NoSaves { shipped: true },
+            (false, None) if !v.known && !own && never_played(g) => SaveStatus::NotPlayed,
             (false, None) if !v.known && !own => SaveStatus::Unknown { shared: v.prefix_shared },
             (false, None) => SaveStatus::NoSaves { shipped: false },
         })
@@ -1255,6 +1274,11 @@ impl AppState {
                                  add its save folder (Save backups… in desktop mode)."
                             ))
                         }
+                        Outcome::NoSaves { why: crate::saves::report::Why::Registry, .. }
+                            if one && kind == Kind::Manual =>
+                        {
+                            self.notify(format!("{name}: {}", crate::saves::REGISTRY_GAME))
+                        }
                         Outcome::NoSaves { why: crate::saves::report::Why::Unplaced(u), .. }
                             if one && kind == Kind::Manual =>
                         {
@@ -1262,6 +1286,11 @@ impl AppState {
                         }
                         Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
                             format!("No saves of {name} were found on this computer.")
+                        } else if self.library.get(*id).is_some_and(never_played) {
+                            format!(
+                                "Lodestar hasn't seen {name} played yet. If you already have saves, add its save folder \
+                                 in desktop mode: right-click it → Save backups…"
+                            )
                         } else {
                             format!(
                                 "Lodestar doesn't know where {name} keeps its saves. Add its save folder in desktop \
@@ -1430,8 +1459,9 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
         .collect();
     let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
     let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
+    let registry = count(&|r| matches!(r, Outcome::NoSaves { why: Why::Registry, .. }));
     let emulated = count(&|r| matches!(r, Outcome::NoSaves { why: Why::Unplaced(_), .. }));
-    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared - emulated;
+    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared - registry - emulated;
     let mut t = if made > 0 {
         let made_names: Vec<&str> = last.made.iter().map(|(_, n, _)| n.as_str()).collect();
         format!(
@@ -1469,6 +1499,9 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
             "{shared} in a Wine prefix that may hold other games, whose saves Lodestar doesn't know (add the folder \
              in a game's Save backups…)"
         ));
+    }
+    if registry > 0 {
+        out.push(format!("{registry} that keep their progress in the Windows registry, not in files"));
     }
     if emulated > 0 {
         out.push(format!("{emulated} emulated whose saves Lodestar can't find yet"));
@@ -1521,6 +1554,7 @@ mod tests {
             Outcome::NoSaves { known: true, why: Why::NoPrefix },
             Outcome::NoSaves { known: false, why: Why::NoEntry },
             Outcome::NoSaves { known: false, why: Why::SharedPrefix },
+            Outcome::NoSaves { known: false, why: Why::Registry },
             Outcome::NoSaves { known: false, why: Why::Unplaced(crate::saves::emu::Unplaced::NoEmulator) },
             Outcome::Failed("disk".into()),
         ];
@@ -1530,16 +1564,16 @@ mod tests {
         let last = last_all(&results);
         assert_eq!(last.made, [(0, "Game 0".to_string(), 1024)]);
         assert_eq!(last.same, [(1, "Game 1".to_string())]);
-        assert_eq!(last.left.len(), 8);
-        assert_eq!(last.failed, [(10, "Game 10".to_string(), "disk".to_string())]);
+        assert_eq!(last.left.len(), 9);
+        assert_eq!(last.failed, [(11, "Game 11".to_string(), "disk".to_string())]);
         assert_eq!(
             summary(&all, 1, 1024, 1, &last),
             "Save backups: saves of 1 game backed up (1 KB): Game 0. 1 game had no changes since the last backup. 1 game \
              couldn't be backed up. Left out: 3 kept in their store's cloud (Steam 2, Heroic 1; Settings → Save \
              backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
              where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
-             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…); 1 emulated \
-             whose saves Lodestar can't find yet."
+             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…); 1 that keep \
+             their progress in the Windows registry, not in files; 1 emulated whose saves Lodestar can't find yet."
         );
         let same = [Outcome::Same, Outcome::Same];
         let all: Vec<&Outcome> = same.iter().collect();
@@ -1574,6 +1608,45 @@ mod tests {
         assert_eq!(latest_of(&v).map(|b| b.path.clone()), Some("real.zip".into()));
         assert_eq!(latest_of(&v[..2]).map(|b| b.path.clone()), Some("undo.zip".into()), "nothing else");
         assert_eq!(latest_of(&v[..1]), None);
+    }
+
+    /// A game whose saves can't be found is told why: they are in the registry.
+    #[test]
+    fn a_game_page_says_what_is_in_the_registry() {
+        use crate::saves::find::InRegistry;
+        let t = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(t.path());
+        st.config.save_backups.enabled = true;
+        st.library.replace(vec![Game { id: 1, playtime_secs: 60, ..Game::blank("Made-up Climb") }]);
+        let folder = crate::saves::worker::Folder { path: "/p".into(), files: 1, bytes: 1 };
+        let mut say = |registry, folders| {
+            st.saves.page_view = Some((1, Some(View { registry, folders, ..Default::default() })));
+            st.save_status(1).unwrap()
+        };
+        assert_eq!(say(Some(InRegistry::All), vec![]), SaveStatus::Registry);
+        assert_eq!(say(Some(InRegistry::All), vec![folder]), SaveStatus::NotYet);
+        assert_eq!(say(Some(InRegistry::Part), vec![]), SaveStatus::Unknown { shared: false });
+        assert!(SaveStatus::Registry.line(0).contains("Windows registry"));
+    }
+
+    /// Of a game the list doesn't know, only one that was played is said to save somewhere unknown.
+    #[test]
+    fn a_game_never_played_isnt_said_to_have_lost_its_saves() {
+        let t = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(t.path());
+        st.config.save_backups.enabled = true;
+        let mut say = |g: Game, known| {
+            st.library.replace(vec![Game { id: 1, ..g }]);
+            st.saves.page_view = Some((1, Some(View { known, ..Default::default() })));
+            st.save_status(1).unwrap()
+        };
+        let new = || Game::blank("Made-up Climb");
+        assert_eq!(say(new(), false), SaveStatus::NotPlayed);
+        assert_eq!(say(new(), true), SaveStatus::NoSaves { shipped: false });
+        let unknown = SaveStatus::Unknown { shared: false };
+        assert_eq!(say(Game { play_count: 1, ..new() }, false), unknown);
+        assert_eq!(say(Game { playtime_secs: 60, ..new() }, false), unknown);
+        assert_eq!(say(Game { last_played: Some(5), ..new() }, false), unknown);
     }
 
     /// Backups found by name are another game's when that game is on another console or the PC.
@@ -1885,7 +1958,7 @@ mod tests {
                 }],
                 ..Default::default()
             }],
-            aliases: vec![],
+            ..Default::default()
         };
         let cache = st.paths.cache_dir.join("save-backups");
         std::fs::create_dir_all(&cache).unwrap();

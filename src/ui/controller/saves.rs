@@ -40,7 +40,7 @@ impl ControllerUi {
         let status = st.save_status(id);
         if let Some(status) = &status {
             v.push(Item::info("Saves", status.line(crate::model::now_unix())));
-            if matches!(status, crate::saves_app::SaveStatus::NoRom) {
+            if matches!(status, crate::saves_app::SaveStatus::NoRom | crate::saves_app::SaveStatus::Registry) {
                 return v;
             }
             if let (crate::saves_app::SaveStatus::InBackups { .. }, Some(b)) = (status, st.latest_backup(id)) {
@@ -87,8 +87,8 @@ impl ControllerUi {
             let how = "In desktop mode: right-click the game → Save backups… → Add folder…";
             // Why it isn't known is in the status line above, unless that has something else to say
             // (its backups).
-            use crate::saves_app::SaveStatus::{Unknown, Unplaced};
-            v.push(if matches!(status, Some(Unknown { .. } | Unplaced(_))) {
+            use crate::saves_app::SaveStatus::{NotPlayed, Unknown, Unplaced};
+            v.push(if matches!(status, Some(Unknown { .. } | NotPlayed | Unplaced(_))) {
                 Item::info("Add its save folder", how)
             } else if let Some(u) = &view.unplaced {
                 Item::info("Where are its saves?", format!("{} {how}", u.line()))
@@ -139,6 +139,9 @@ impl ControllerUi {
                 })
                 .collect();
             v.push(Item::info("Where its saves are", lines.join("\n")));
+            if view.registry.is_some() {
+                v.push(Item::info("Windows registry", crate::saves::REGISTRY_TOO));
+            }
         }
         v
     }

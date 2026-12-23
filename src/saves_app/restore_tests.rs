@@ -46,7 +46,7 @@ pub(super) fn world(paths: &[&str]) -> World {
                 .collect(),
             ..Default::default()
         }],
-        aliases: vec![],
+        ..Default::default()
     };
     put(&st.paths.cache_dir.join("save-backups/manifest.json"), &serde_json::to_vec(&data).unwrap());
     let home = st.paths.home.clone();
