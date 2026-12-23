@@ -220,13 +220,9 @@ impl Budget {
     }
 }
 
-/// Processor time this thread has used. Unlike the time on the clock, it doesn't run on while
-/// other programs have the processor, so a busy computer doesn't make a font too slow.
+/// Processor time this thread has used.
 fn thread_time() -> Duration {
-    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: `t` is a timespec to write to, and Linux has this clock.
-    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
-    Duration::new(t.tv_sec as u64, t.tv_nsec as u32)
+    super::trial::clock(libc::CLOCK_THREAD_CPUTIME_ID)
 }
 
 /// Run `check` on `data`; a panic inside it refuses the font instead of ending the thread.

@@ -1580,9 +1580,10 @@ impl Measurer for TextMeasurer<'_> {
             align: t.align,
             ..TextStyle::default()
         };
-        let family = self.fonts.family(self.theme, t.family.as_deref());
         let wrap_width = max_w.is_finite().then_some(max_w);
-        let g = layout(self.painter, &t.text, family, t.size.max(4.0), Color32::WHITE, &style, wrap_width, t.max_lines);
+        let g = self.fonts.lay_out(self.painter, self.theme, t.family.as_deref(), |family| {
+            text_job(&t.text, family, t.size.max(4.0), Color32::WHITE, &style, wrap_width, t.max_lines)
+        });
         let size = [g.size().x + 0.5, g.size().y + 1.0 / 64.0];
         #[cfg(test)]
         tests::measured(g);

@@ -1,0 +1,270 @@
+use super::*;
+use crate::theme::paths::ThemeFolder;
+use egui::{FontId, TextFormat};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+
+const LODESTAR: FontFamily = FontFamily::Proportional;
+
+/// A theme with fonts of its own in a window, on a clock the test sets.
+struct Shown {
+    dir: tempfile::TempDir,
+    ctx: Context,
+    fonts: FontRegistry,
+    theme: Box<Theme>,
+    /// Texts laid out on the other thread, pieces included.
+    tried: Arc<AtomicUsize>,
+}
+
+impl Shown {
+    /// A text of one piece takes as many ms on the other thread as it has letters and draws
+    /// `letters`. Each layout takes `here` ms on this one.
+    fn new(files: &[&str], letters: usize, here: u64) -> Shown {
+        let tried = Arc::new(AtomicUsize::new(0));
+        let count = tried.clone();
+        let mut shown = Shown {
+            dir: tempfile::tempdir().unwrap(),
+            ctx: Context::default(),
+            fonts: FontRegistry::new(),
+            theme: Box::new(Theme::new("t", Default::default(), None)),
+            tried,
+        };
+        for file in files {
+            std::fs::write(shown.dir.path().join(file), crate::theme::fonts::bundled::data("titillium-web").unwrap())
+                .unwrap();
+        }
+        shown.fonts.guard = Guard::timed(here, move |job| {
+            count.fetch_add(1, Ordering::SeqCst);
+            (job.text.chars().count() as u64, letters)
+        });
+        shown.load(files);
+        shown
+    }
+
+    /// Use `files` as the theme's fonts, once they are there.
+    fn load(&mut self, files: &[&str]) {
+        let named: String = files.iter().map(|f| format!("\"{f}\" = \"{f}\"\n")).collect();
+        let file = crate::theme::ThemeFile::parse(&format!("[fonts]\n{named}")).unwrap();
+        // Another theme, at an address of its own.
+        let theme = Box::new(Theme::new("t", file, Some(ThemeFolder::open(self.dir.path().into()))));
+        drop(std::mem::replace(&mut self.theme, theme));
+        for _ in 0..100_000 {
+            self.fonts.ensure(&self.ctx, &[&self.theme]);
+            self.frame(&[]);
+            if self.fonts.settled() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("the fonts never arrived");
+    }
+
+    /// Lay out `texts` (font, text, size, width) in one frame. Returns the family of each.
+    fn frame(&mut self, texts: &[(&str, String, f32, f32)]) -> Vec<FontFamily> {
+        let mut families = vec![];
+        let input = egui::RawInput { max_texture_side: Some(1_024), ..Default::default() };
+        let mut out = self.ctx.run_ui(input, |ui| {
+            for (font, text, size, width) in texts {
+                let galley = self.fonts.lay_out(ui.painter(), &self.theme, Some(font), |family| {
+                    let format = TextFormat::simple(FontId::new(*size, family), egui::Color32::WHITE);
+                    let mut job = LayoutJob::single_section(text.clone(), format);
+                    job.wrap.max_width = *width;
+                    job
+                });
+                families.push(galley.job.sections[0].format.font_id.family.clone());
+            }
+        });
+        out.textures_delta.clear();
+        families
+    }
+
+    /// Which of `texts` were drawn in the theme's fonts.
+    fn own(&mut self, texts: &[(&str, String, f32, f32)]) -> Vec<bool> {
+        self.frame(texts).iter().map(|f| *f != LODESTAR).collect()
+    }
+
+    fn slow(&self) -> Vec<&str> {
+        self.fonts.slow_fonts(&self.theme).iter().map(|f| f.file_name().unwrap().to_str().unwrap()).collect()
+    }
+}
+
+/// A text that takes `ms` on the other thread, unlike one of another `nr`.
+fn text(font: &str, nr: usize, ms: usize) -> (&str, String, f32, f32) {
+    (font, "a".repeat(ms), 10.0 + nr as f32 / 16.0, 500.0)
+}
+
+#[test]
+fn a_font_whose_texts_take_too_long_in_one_frame_isnt_used_any_more() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let texts: Vec<_> = (0..60).map(|i| text("own.ttf", i, 32)).collect();
+    let own = s.own(&texts);
+    assert_eq!(own.iter().filter(|own| **own).count(), 37, "37 of 32 ms are 1.2 s");
+    assert!(own.is_sorted_by(|a, b| a >= b), "those after them are in Lodestar's font");
+    assert_eq!(s.slow(), ["own.ttf"]);
+    let tried = s.tried.load(Ordering::SeqCst);
+    assert_eq!(s.own(&texts), [false; 60]);
+    assert_eq!(s.tried.load(Ordering::SeqCst), tried, "not tried any more");
+}
+
+#[test]
+fn the_font_that_took_most_goes_first_and_the_other_if_it_is_too_slow_too() {
+    let mut s = Shown::new(&["a.ttf", "b.ttf"], 1, 0);
+    let texts = |a: usize, b: usize| -> Vec<_> {
+        let a = (0..a).map(|i| text("a.ttf", i, 20));
+        a.chain((0..b).map(|i| text("b.ttf", i, 30))).collect()
+    };
+    s.frame(&texts(20, 40));
+    assert_eq!(s.slow(), ["b.ttf"]);
+    assert_eq!(s.own(&texts(20, 0)), [true; 20]);
+    s.frame(&texts(100, 0));
+    assert_eq!(s.slow(), ["a.ttf", "b.ttf"]);
+}
+
+#[test]
+fn a_font_given_up_on_leaves_the_next_frame_less_time() {
+    let texts = |font, n: usize| (0..n).map(|i| text(font, i, 20)).collect::<Vec<_>>();
+    for (quiet, drawn) in [(0, 29), (1, 50)] {
+        let mut s = Shown::new(&["a.ttf", "b.ttf"], 1, 0);
+        s.frame(&[texts("a.ttf", 60), texts("b.ttf", 60)].concat());
+        assert_eq!(s.slow(), ["a.ttf"]);
+        for _ in 0..quiet {
+            s.frame(&texts("b.ttf", 1));
+        }
+        let own = s.own(&texts("b.ttf", 50)).iter().filter(|own| **own).count();
+        assert_eq!(own, drawn, "0.6 s in the next frame, 1.2 s in others");
+    }
+}
+
+#[test]
+fn a_font_slow_in_each_of_a_few_frames_isnt_used_any_more() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let mut nr = 0;
+    let mut slow = |s: &mut Shown| {
+        let texts: Vec<_> = (0..4)
+            .map(|_| {
+                text(
+                    "own.ttf",
+                    {
+                        nr += 1;
+                        nr
+                    },
+                    32,
+                )
+            })
+            .collect();
+        s.own(&texts)
+    };
+    for _ in 0..3 {
+        for _ in 0..FRAMES - 1 {
+            assert_eq!(slow(&mut s), [true; 4]);
+        }
+        assert_eq!(s.own(&[text("own.ttf", 0, 1)]), [true], "a quick frame between");
+    }
+    for _ in 0..FRAMES {
+        assert_eq!(slow(&mut s), [true; 4]);
+    }
+    assert_eq!(slow(&mut s), [false; 4]);
+    assert_eq!(s.slow(), ["own.ttf"]);
+}
+
+#[test]
+fn a_text_that_only_changes_its_width_counts_for_less() {
+    let mut s = Shown::new(&["own.ttf"], 1, 150);
+    let texts = |width: usize| [("own.ttf", "a name".to_string(), 14.0, 100.0 + width as f32)];
+    for width in 0..60 {
+        assert_eq!(s.own(&texts(width)), [true], "150 ms in a frame while it is dragged");
+    }
+    for _ in 0..FRAMES {
+        assert_eq!(s.own(&texts(59)), [true]);
+    }
+    assert_eq!(s.own(&texts(59)), [false], "laid out anew without a reason");
+}
+
+#[test]
+fn a_font_that_fills_the_texture_in_each_frame_isnt_used_any_more() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let texts = |letters: usize| -> Vec<_> {
+        ('a'..='z').take(letters).map(|c| ("own.ttf", c.to_string(), 300.0, 500.0)).collect()
+    };
+    for _ in 0..20 {
+        assert_eq!(s.own(&texts(6)), [true; 6]);
+    }
+    let frames = (0..20).take_while(|_| s.own(&texts(26)) == [true; 26]).count();
+    assert!((FRAMES.into()..FRAMES as usize + 3).contains(&frames), "{frames} frames");
+    assert_eq!(s.slow(), ["own.ttf"]);
+}
+
+#[test]
+fn a_font_that_turns_letters_into_thousands_isnt_used_any_more() {
+    let mut s = Shown::new(&["own.ttf"], 400_000, 0);
+    assert_eq!(s.own(&[text("own.ttf", 0, 100)]), [false]);
+    assert_eq!(s.tried.load(Ordering::SeqCst), 3, "1.2 million letters after three pieces of four");
+    assert_eq!(s.slow(), ["own.ttf"]);
+    let mut s = Shown::new(&["own.ttf"], 100_000, 0);
+    let texts: Vec<_> = (0..200).map(|i| text("own.ttf", i, 1)).collect();
+    assert_eq!(s.own(&texts).iter().filter(|own| **own).count(), 109, "11 ms each");
+}
+
+#[test]
+fn a_text_nobody_can_wait_for_is_given_up_in_the_piece_it_is_in() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let (go_on, wait) = mpsc::channel::<()>();
+    let (tried, wait) = (s.tried.clone(), std::sync::Mutex::new(wait));
+    s.fonts.guard = Guard::timed(0, move |_| {
+        let piece = tried.fetch_add(1, Ordering::SeqCst);
+        (if piece == 1 { 1_000 } else { 1 }, 1)
+    });
+    // The second piece takes until the test lets it go.
+    let (lay_out, tried) = (s.fonts.guard.layout.clone(), s.tried.clone());
+    s.fonts.guard.layout = Arc::new(move |fonts, job| {
+        let letters = lay_out(fonts, job);
+        if tried.load(Ordering::SeqCst) == 2 {
+            let _ = wait.lock().unwrap().recv();
+        }
+        letters
+    });
+    assert_eq!(s.own(&[text("own.ttf", 0, 1_000)]), [false]);
+    assert_eq!(s.slow(), ["own.ttf"]);
+    drop(go_on);
+    while Arc::strong_count(&s.fonts.guard.threads) > 1 {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(s.tried.load(Ordering::SeqCst), 2, "of 32 pieces");
+}
+
+#[test]
+fn a_font_is_tried_again_when_the_themes_fonts_are_loaded_again() {
+    let mut s = Shown::new(&["own.ttf", "b.ttf"], 1, 0);
+    let texts: Vec<_> = (0..60).map(|i| text("own.ttf", i, 32)).collect();
+    s.frame(&texts);
+    s.load(&["own.ttf", "b.ttf"]);
+    assert_eq!(s.slow(), ["own.ttf"], "the same fonts");
+    s.load(&["own.ttf"]);
+    assert_eq!(s.slow(), [""; 0]);
+    assert_eq!(s.own(&texts[..1]), [true]);
+}
+
+#[test]
+fn a_text_waits_in_lodestars_font_while_too_many_threads_are_still_at_work() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let held = [(); THREADS].map(|()| s.fonts.guard.threads.clone());
+    let generation = s.fonts.generation();
+    let texts = [text("own.ttf", 0, 1)];
+    assert_eq!([s.own(&texts), s.own(&texts)], [[false], [false]]);
+    assert_eq!((s.slow(), s.fonts.generation()), (vec![], generation), "none is too slow");
+    drop(held);
+    assert_eq!(s.own(&texts), [true]);
+    assert!(s.fonts.generation() > generation, "what was laid out meanwhile is laid out again");
+}
+
+#[test]
+fn a_long_text_is_cut_in_pieces_and_a_short_one_isnt() {
+    let job = |n: usize| {
+        LayoutJob::single_section("é".repeat(n), TextFormat::simple(FontId::default(), egui::Color32::WHITE))
+    };
+    let lengths = |n: usize| {
+        crate::theme::fonts::trial::pieces(&job(n)).iter().map(|p| p.text.chars().count()).collect::<Vec<_>>()
+    };
+    assert_eq!([lengths(0), lengths(1), lengths(32)], [[0; 0]; 3]);
+    assert_eq!([lengths(33), lengths(64)], [[32, 1], [32, 32]]);
+}

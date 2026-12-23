@@ -94,6 +94,28 @@ fn letters_of_a_themes_own_font_count_as_large_as_they_are() {
 }
 
 #[test]
+fn a_part_goes_on_in_lodestars_font_when_the_themes_is_too_slow() {
+    let texts = "text = \"a name\"\nstyle = { font = \"own.ttf\" }";
+    let slot = |i: usize| if i == 1 { "text = \"plain\"".into() } else { texts.replace("name", &format!("name {i}")) };
+    for (ms, own) in [(1, true), (2_000, false)] {
+        let mut h = with_font(&stack(3, "text", slot), &font_of_squares(700));
+        h.fonts = FontRegistry::slowed(ms);
+        h.settle_fonts();
+        for frame in 0..3 {
+            let drawn = h.draw(SIZE);
+            let family = |s: &egui::epaint::ClippedShape| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.job.sections[0].format.font_id.family.clone()),
+                _ => None,
+            };
+            let families: Vec<_> = drawn.shapes.iter().filter_map(family).collect();
+            assert_eq!(families.len(), 3);
+            let lodestars = families.iter().all(|f| *f == egui::FontFamily::Proportional);
+            assert_eq!(lodestars, !own, "{ms} ms a text, frame {frame}");
+        }
+    }
+}
+
+#[test]
 fn tall_letters_among_small_ones_count_for_the_rows_they_make() {
     // Each tall letter starts another row of the texture that the small ones after it fill.
     let texts = |i: usize| {

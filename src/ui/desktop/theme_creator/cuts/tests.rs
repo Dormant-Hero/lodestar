@@ -288,6 +288,38 @@ fn a_themes_font_is_looked_at_once_it_is_there() {
 }
 
 #[test]
+fn a_font_too_slow_to_draw_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = library(dir.path(), 1, 0);
+    st.fonts = crate::theme::fonts::FontRegistry::slowed(2_000);
+    let folder = dir.path().join("t");
+    std::fs::create_dir_all(folder.join("fonts")).unwrap();
+    std::fs::write(folder.join("fonts/own.ttf"), crate::theme::fonts::font_of_squares(700)).unwrap();
+    let text = "{ type = \"text\", text = \"abc\", style = { font = \"fonts/own.ttf\" } },";
+    let doc = Doc::new("t".into(), folder, &part("page", text)).unwrap();
+    let mut shown = Preview::default();
+    let mut look = || {
+        let ctx = st.ctx().clone();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let theme = shown.ensure_theme(&doc);
+            st.fonts.ensure(&ctx, &[&theme]);
+            shown.cuts(ui, &mut st, &doc);
+        });
+        out.textures_delta.clear();
+        shown.cuts.found.clone()
+    };
+    let found = (0..500).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        look().pop()
+    });
+    let found = found.unwrap();
+    let said = "The font “fonts/own.ttf” takes too long to draw. The parts of the desktop use Lodestar's own font in \
+                its place,";
+    assert!(found.text.starts_with(said) && found.level == Level::Warning, "{}", found.text);
+    assert_eq!([look(), look()], [[found.clone()], [found]], "still, with the text in Lodestar's font");
+}
+
+#[test]
 fn what_the_file_makes_certain_is_said_once() {
     let text = format!("{{ type = \"text\", text = \"{}\" }},", "word ".repeat(12_000));
     let parts = part("page", &text.repeat(5));

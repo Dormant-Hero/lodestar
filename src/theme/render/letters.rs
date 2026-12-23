@@ -4,7 +4,7 @@
 //! are drawn again in every frame. So what the parts ask for is counted before it is laid out,
 //! and a part stops at the first text with a letter past the limit.
 
-use super::draw::{layout, text_font};
+use super::draw::{text_font, text_job};
 use super::*;
 use crate::theme::fonts::{LetterSize, OwnFont};
 use egui::{FontFamily, FontId, Galley};
@@ -145,7 +145,8 @@ impl Letters {
 }
 
 impl Frame<'_, '_> {
-    /// Lay `text` out in `style` at `px` points (`draw::layout`).
+    /// Lay `text` out in `style` at `px` points, as `draw::layout` does. In a desktop part a
+    /// theme's own font may be too slow to go on with (`FontRegistry::lay_out`).
     pub(super) fn layout(
         &self,
         text: &str,
@@ -155,8 +156,12 @@ impl Frame<'_, '_> {
         wrap_width: Option<f32>,
         max_rows: Option<u32>,
     ) -> Arc<Galley> {
-        let family = self.fonts.family(self.theme, style.font.as_deref());
-        layout(&self.painter, text, family, px, color, style, wrap_width, max_rows)
+        let font = style.font.as_deref();
+        let job = |family| text_job(text, family, px, color, style, wrap_width, max_rows);
+        match self.base.desk {
+            Some(_) => self.fonts.lay_out(&self.painter, self.theme, font, job),
+            None => self.painter.layout_job(job(self.fonts.family(self.theme, font))),
+        }
     }
 
     /// Whether the letters of `text`, to be painted in `style` at `px` points, still fit in this
@@ -172,9 +177,9 @@ impl Frame<'_, '_> {
 
     fn fit_letters(&self, text: &str, style: &TextStyle, px: f32, painting: bool) -> bool {
         let Some(letters) = self.base.desk.and_then(|d| d.letters) else { return true };
-        let font = text_font(px, self.fonts.family(self.theme, style.font.as_deref()));
+        let (family, own) = self.fonts.desk_font(self.theme, style.font.as_deref());
+        let font = text_font(px, family);
         let text = if style.upper() { Cow::Owned(text.to_uppercase()) } else { Cow::Borrowed(text) };
-        let own = self.fonts.own_font(self.theme, style.font.as_deref());
         let px = font.size * self.ppp;
         letters.fit(&text, font, px, own, painting)
     }
@@ -230,7 +235,7 @@ mod tests {
         // What a letter 10 pixels tall takes in a font whose glyphs are all like `size`.
         let taken = |size: LetterSize| {
             let data = egui::FontDefinitions::default().font_data["Ubuntu-Light"].clone();
-            let own = OwnFont::new(data, (0..2_000).map(|g| (g, size)).collect());
+            let own = OwnFont::new(Path::new("own.ttf"), data, (0..2_000).map(|g| (g, size)).collect());
             let mut letters = Letters::default();
             letters.next_frame(16_384);
             assert!(letters.fit("a", FontId::proportional(10.0), 10.0, Some(&own), false));

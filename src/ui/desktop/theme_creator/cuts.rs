@@ -1,6 +1,7 @@
 //! The Check page's lines about where a limit cuts a desktop part off. How much a part holds
 //! follows the game it shows, so each part is laid out for the preview's game, out of sight, in
-//! the largest window, and the renderer says what it left out or no longer makes ahead.
+//! the largest window, and the renderer says what it left out or no longer makes ahead. A font of
+//! the theme that is too slow for the parts has a line here too.
 
 use super::doc::Doc;
 use super::preview::Preview;
@@ -9,6 +10,7 @@ use crate::app::AppState;
 use crate::theme::render::{Cut, DeskScene, DeskUi, ItemPlace, Items, Limit, Renderer, Scene, SceneExtra};
 use crate::theme::{DeskPart, Theme, ViewKind, ViewRef};
 use egui::{Rect, Ui, Vec2, vec2};
+use std::path::Path;
 
 /// The largest window a part is drawn in, in points: 4K at the smallest interface size.
 const WINDOW: Vec2 = vec2(5120.0, 2880.0);
@@ -22,7 +24,7 @@ const ROWS: usize = 130;
 const LOOKS: u8 = 60;
 
 /// What the lines were found for: the theme (its changes and colour scheme), the library, the
-/// fonts loaded, and the collection and game the preview shows.
+/// fonts in use, and the collection and game the preview shows.
 type FoundFor = (u64, Option<String>, u64, u64, usize, usize);
 
 /// The lines of the last look, and what they were found for.
@@ -79,6 +81,7 @@ impl Preview {
                 }
             }
         }
+        found.extend(st.fonts.slow_fonts(&theme).into_iter().map(|file| slow_font(file, &theme)));
         found
     }
 }
@@ -184,6 +187,16 @@ fn finding(cut: &Cut, game: Option<&str>) -> Finding {
     let text = format!("[desktop.views.{}] {shown}{text}", cut.part.key());
     let level = if cut.limit == Limit::Ahead { Level::Note } else { Level::Warning };
     Finding { level, text, at: None, key: Some(format!("desktop.views.{}", cut.part.key())) }
+}
+
+/// The line for the font in `file`, which was too slow.
+fn slow_font(file: &Path, theme: &Theme) -> Finding {
+    let name = theme.dir().and_then(|dir| file.strip_prefix(dir).ok()).unwrap_or(file).display();
+    let text = format!(
+        "The font “{name}” takes too long to draw. The parts of the desktop use Lodestar's own font in its place, \
+         until the theme's fonts are loaded again. Use another font, or a simpler version of this one."
+    );
+    Finding { level: Level::Warning, text, at: None, key: None }
 }
 
 #[cfg(test)]

@@ -33,7 +33,9 @@
 
 pub mod bundled;
 mod check;
+mod guard;
 mod own;
+mod trial;
 
 pub use check::LetterSize;
 #[cfg(test)]
@@ -43,6 +45,7 @@ pub use own::OwnFont;
 use super::{DeskPart, Element, TextStyle, Theme, View};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{FontData, FontDefinitions, FontFamily};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -173,7 +176,9 @@ pub struct FontRegistry {
     /// A family name we registered, used to notice if someone else replaced egui's fonts.
     marker: Option<FontFamily>,
     /// Goes up whenever the fonts text is drawn in change (`generation`).
-    generation: u64,
+    generation: Cell<u64>,
+    /// What the themes' own fonts take in desktop parts.
+    guard: guard::Guard,
     check: Checker,
 }
 
@@ -199,7 +204,8 @@ impl Default for FontRegistry {
             last_sig: vec![],
             dirty: false,
             marker: None,
-            generation: 0,
+            generation: Cell::new(0),
+            guard: guard::Guard::default(),
             check: Arc::new(check::font),
         }
     }
@@ -215,14 +221,14 @@ impl FontRegistry {
         // Families registered last pass are active now.
         if let Some(p) = self.pending.take() {
             self.active = p;
-            self.generation += 1;
+            self.fonts_changed();
         }
         // Someone else replaced egui's font definitions: register ours again.
         if let Some(m) = &self.marker {
             let present = ctx.fonts(|f| f.definitions().families.contains_key(m));
             if !present {
                 self.active.clear();
-                self.generation += 1;
+                self.fonts_changed();
                 self.dirty = true;
             }
         }
@@ -273,7 +279,11 @@ impl FontRegistry {
     /// A number that changes whenever the fonts egui draws text in change (a theme's font became
     /// active, a fallback arrived): text measured before it may measure differently now.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.generation.get()
+    }
+
+    fn fonts_changed(&self) {
+        self.generation.set(self.generation.get() + 1);
     }
 
     /// Every font asked for has arrived and is active in egui (tests wait for this before they
@@ -383,6 +393,11 @@ impl FontRegistry {
         let keys: Vec<String> = sources.iter().map(|(k, _)| k.clone()).collect();
         if self.sent.get(theme).is_some_and(|(_, last)| *last == keys) {
             return;
+        }
+        // One too slow before gets another try.
+        for own in keys.iter().filter_map(|key| self.own.get(key)).filter(|own| own.slow.take()) {
+            log::info!("font {} is tried again", own.file.display());
+            self.fonts_changed();
         }
         self.serial += 1;
         let serial = self.serial;
@@ -753,7 +768,7 @@ fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<(Arc<Fon
                 log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
             }
             let data = Arc::new(data);
-            Some((data.clone(), Some(OwnFont::new(data, c.large))))
+            Some((data.clone(), Some(OwnFont::new(p, data, c.large))))
         }
         Err(why) => {
             log::warn!("font {} not used: {why}", p.display());
