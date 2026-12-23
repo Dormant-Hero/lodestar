@@ -1022,21 +1022,26 @@ impl AppState {
 
     /// Add one of the player's own save folders to a game (and look again).
     pub fn add_own_save_folder(&mut self, id: GameId, path: PathBuf) {
-        if self.number_waits(id) {
-            return;
+        self.own_not_given(id, &path);
+        self.add_save_folder(id, path);
+    }
+
+    /// Whether it is new to the game.
+    fn add_save_folder(&mut self, id: GameId, path: PathBuf) -> bool {
+        if self.number_waits(id) || !self.keepable(&path) {
+            return false;
         }
-        if !self.keepable(&path) {
-            return;
-        }
-        let Some(g) = self.library.get(id) else { return };
+        let Some(g) = self.library.get(id) else { return false };
         let key = self.config.save_backups.key(g);
         let v = self.config.save_backups.own.entry(key).or_default();
-        if !v.contains(&path) {
+        let new = !v.contains(&path);
+        if new {
             v.push(path);
         }
         self.config.save_backups.name_folders(g);
         self.save_config();
         self.look_at_saves(id);
+        new
     }
 
     pub fn remove_own_save_folder(&mut self, id: GameId, path: &Path) {
@@ -1670,8 +1675,9 @@ impl AppState {
 
     /// A restore put saves in folders the player agreed to: they are the game's from now on.
     fn keep_added(&mut self, id: GameId, added: Vec<PathBuf>) {
-        for p in added {
-            self.add_own_save_folder(id, p);
+        let new: Vec<PathBuf> = added.into_iter().filter(|p| self.add_save_folder(id, p.clone())).collect();
+        if let Some(backup) = self.saves.restoring_from.clone() {
+            self.note_given(id, &backup, new);
         }
     }
 

@@ -12,6 +12,10 @@ const ODD: &str = "drive_c/users/player/Documents/Odd Place";
 
 /// Two games in one Wine prefix: "Made-up Valley" (in the list) and "Pretend Hills" (not in it).
 fn two_games(w: &mut World, prefix: &Path) -> [GameId; 2] {
+    games(w, prefix, [("valley.desktop", "Made-up Valley"), ("hills.desktop", "Pretend Hills")])
+}
+
+fn games(w: &mut World, prefix: &Path, of_them: [(&str, &str); 2]) -> [GameId; 2] {
     let of = |id: &str, name: &str| {
         let mut g = ScannedGame::new(Source::Desktop, id, name);
         g.launch = Some(LaunchSpec::Command {
@@ -22,10 +26,10 @@ fn two_games(w: &mut World, prefix: &Path) -> [GameId; 2] {
         });
         g
     };
-    let games = [of("valley.desktop", "Made-up Valley"), of("hills.desktop", "Pretend Hills")];
+    let games = of_them.map(|(id, name)| of(id, name));
     crate::db::Db::open(&w.st.paths.db_file()).unwrap().merge_scan(&games, &[Source::Desktop]).unwrap();
     w.st.reload_library();
-    ["Made-up Valley", "Pretend Hills"].map(|n| w.st.library.games.iter().find(|g| g.name == n).unwrap().id)
+    of_them.map(|(_, n)| w.st.library.games.iter().find(|g| g.name == n).unwrap().id)
 }
 
 /// The question before a restore of `b` is open: what it says of folders it doesn't know.
@@ -225,6 +229,51 @@ fn the_question_about_several_games_is_worked_out_once() {
     assert!(w.st.latest_notes(&[other]).notes.is_empty());
     w.st.forget_offers();
     assert!(!w.st.latest_notes(&ids).notes.iter().any(|n| n.contains("Odd Place")), "looked for again first");
+}
+
+/// Backups of a game that isn't in the library, given to the wrong one with the folder the player had added:
+/// taking them back takes the folder back too, so the right one gets both. One the player adds to that game
+/// themself, before or after, stays its own.
+#[test]
+fn a_wrong_pick_gives_the_added_folder_back() {
+    for its_own in [None, Some("before"), Some("after")] {
+        let (mut w, _, [backup, _], to) = new_computer();
+        let new = w.home.join("Games/new");
+        let [wrong, right] =
+            games(&mut w, &new, [("valley.desktop", "Made-up Valley"), ("far.desktop", "Distant Hills")]);
+        settle(&mut w.st);
+        if its_own == Some("before") {
+            fs::create_dir_all(&to).unwrap();
+            w.st.add_own_save_folder(wrong, to.clone());
+            settle(&mut w.st);
+        }
+        let give = |w: &mut World, id| {
+            let says = asked(w, id, &backup);
+            w.st.restore_to(id, backup.clone());
+            settle(&mut w.st);
+            (says.is_some(), w.st.saves.restored.clone().unwrap().1)
+        };
+        let (named, went) = give(&mut w, wrong);
+        went.unwrap();
+        assert_eq!(named, its_own != Some("before"));
+        assert_eq!(w.st.own_save_folders(wrong), std::slice::from_ref(&to));
+        if its_own == Some("after") {
+            w.st.add_own_save_folder(wrong, to.clone());
+        }
+        let key = w.st.given_to(wrong)[0].0.clone();
+        w.st.take_back(&key);
+        settle(&mut w.st);
+        assert!(to.join("slot.sav").exists(), "no save is changed");
+        if its_own.is_some() {
+            assert_eq!(w.st.own_save_folders(wrong), std::slice::from_ref(&to), "{its_own:?}");
+            continue;
+        }
+        assert!(w.st.own_save_folders(wrong).is_empty());
+        let (named, went) = give(&mut w, right);
+        assert!(named, "asked about for this one too");
+        went.unwrap();
+        assert_eq!(w.st.own_save_folders(right), std::slice::from_ref(&to));
+    }
 }
 
 /// A save file the player picked by itself goes back the same way, and only that file is added.

@@ -3,6 +3,7 @@
 //! take it back; the backups stay in their own folder.
 
 use super::*;
+use crate::saves::Given;
 
 /// The button that takes a wrong pick back, and what it does.
 pub const NOT_ITS: &str = "Not this game's";
@@ -29,7 +30,7 @@ impl AppState {
             self.library.games.iter().find(|g| keys.contains(&c.key(g))).map(|g| g.id)
         };
         let given = c.given.iter().filter(|(k, _)| !owned.contains(*k));
-        given.filter_map(|(k, to)| Some((k.clone(), its(to)?))).collect()
+        given.filter_map(|(k, g)| Some((k.clone(), its(&g.to)?))).collect()
     }
 
     /// The backups at `path` are of a game that isn't in the library: its key and name.
@@ -73,7 +74,7 @@ impl AppState {
             && let Some(g) = self.library.get(id)
         {
             let to = self.config.save_backups.key(g);
-            self.config.save_backups.given.insert(key, to);
+            self.config.save_backups.given.insert(key, Given { to, ..Default::default() });
             self.save_config();
             self.name_backups();
         }
@@ -100,15 +101,60 @@ impl AppState {
         }
         let Some(&id) = self.saves.given.get(key) else { return };
         let from = self.given_to(id).into_iter().find(|(k, _)| k == key).map(|(_, n)| n).unwrap_or_default();
-        self.config.save_backups.given.remove(key);
+        let folders = self.config.save_backups.given.remove(key).map(|g| g.folders).unwrap_or_default();
+        let came_with = self.drop_folders(id, &folders);
         self.save_config();
         self.name_backups();
         self.look_again(id);
         let to = crate::ui::game_name(self, id);
         self.saves.restored = None;
+        let folder = if came_with {
+            format!(" The save folder that came with them isn't {to}'s any more.")
+        } else {
+            String::new()
+        };
         self.notify_long(format!(
-            "The backups of {from} are no longer listed with {to}'s. {to}'s saves stay as they are: to get back those it \
-             had before, restore its \"Before a restore\" backup."
+            "The backups of {from} are no longer listed with {to}'s.{folder} {to}'s saves stay as they are: to get back \
+             those it had before, restore its \"Before a restore\" backup."
         ));
+    }
+
+    /// The save folders a restore of `backup` added to `id` are noted when the backup was given to it: they go
+    /// when it is taken back.
+    pub(super) fn note_given(&mut self, id: GameId, backup: &Path, added: Vec<PathBuf>) {
+        let all = self.saves.totals.iter().flat_map(|t| t.all.iter().flatten());
+        let Some(key) = all.into_iter().find(|b| b.path == backup).map(|b| b.game.key()) else { return };
+        if added.is_empty() || self.saves.given.get(&key) != Some(&id) {
+            return;
+        }
+        if let Some(g) = self.config.save_backups.given.get_mut(&key) {
+            g.folders.extend(added);
+            self.save_config();
+        }
+    }
+
+    /// The player added this folder to the game themself: it stays, whatever it came with before.
+    pub(super) fn own_not_given(&mut self, id: GameId, path: &Path) {
+        for (key, g) in &mut self.config.save_backups.given {
+            if self.saves.given.get(key) == Some(&id) {
+                g.folders.retain(|p| p != path);
+            }
+        }
+    }
+
+    /// Whether any was the game's.
+    fn drop_folders(&mut self, id: GameId, folders: &[PathBuf]) -> bool {
+        let Some(g) = self.library.get(id).filter(|_| !folders.is_empty()) else { return false };
+        let c = &mut self.config.save_backups;
+        let key = c.key(g);
+        let Some(its) = c.own.get_mut(&key) else { return false };
+        let before = its.len();
+        its.retain(|p| !folders.contains(p));
+        let gone = its.len() < before;
+        if its.is_empty() {
+            c.own.remove(&key);
+        }
+        c.name_folders(g);
+        gone
     }
 }

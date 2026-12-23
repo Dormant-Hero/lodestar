@@ -250,10 +250,21 @@ pub struct SavesConfig {
     /// become another game's, and a game added again has another number.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub names: std::collections::BTreeMap<String, String>,
-    /// Backups of a game that isn't in the library which the player restored to one that is: the
-    /// key they are kept under, and that game's.
+    /// Backups of a game that isn't in the library which the player restored to one that is, by the key
+    /// they are kept under.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub given: std::collections::BTreeMap<String, String>,
+    pub given: std::collections::BTreeMap<String, Given>,
+}
+
+/// The game backups were given to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Given {
+    /// Its key.
+    pub to: String,
+    /// The save folders it got with them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<PathBuf>,
 }
 
 /// One game's own choices (empty: the same as all games).
