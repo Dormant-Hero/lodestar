@@ -505,6 +505,19 @@ pub fn layout(
     wrap_width: Option<f32>,
     max_rows: Option<u32>,
 ) -> Arc<Galley> {
+    painter.layout_job(text_job(text, family, px, color, style, wrap_width, max_rows))
+}
+
+/// The text `layout` lays out.
+pub fn text_job(
+    text: &str,
+    family: FontFamily,
+    px: f32,
+    color: Color32,
+    style: &TextStyle,
+    wrap_width: Option<f32>,
+    max_rows: Option<u32>,
+) -> LayoutJob {
     let text = if style.upper() { text.to_uppercase() } else { text.to_string() };
     let format = TextFormat {
         font_id: text_font(px, family),
@@ -528,7 +541,7 @@ pub fn layout(
         Align::Center => egui::Align::Center,
         Align::Right => egui::Align::RIGHT,
     };
-    painter.layout_job(job)
+    job
 }
 
 /// Single line, truncated with "…" at `max_width`.
