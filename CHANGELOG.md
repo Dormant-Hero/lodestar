@@ -3,11 +3,30 @@
 ## Unreleased
 
 ### Save backups
+- **Saves of games you play in RetroArch are backed up too.** Lodestar follows your RetroArch settings to each game's
+  own save files and backs them up on the schedule you chose, like any other game's. Restoring puts back only that
+  game's saves, and asks you to close RetroArch first. ROMs, BIOS files, keys and save states are never part of a
+  backup.
+- Where Lodestar can't find an emulated game's saves yet (other emulators, and the few RetroArch cores that keep all
+  games in one memory card), its Saves section says why, and you can add the folder yourself.
 - **Lodestar says when a game keeps its progress in the Windows registry**, not in files, instead of asking for a save
   folder that doesn't exist. That can't be backed up yet. A game that has save files as well is backed up as before,
   with a note that part of its progress isn't in the backups.
 - A game you haven't played yet is no longer said to save somewhere Lodestar doesn't know: it says it hasn't seen the
   game played yet.
+
+### App icon
+- **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also
+  when Lodestar isn't in your app menu. A new choice shows at once. If Lodestar is in the menu, its taskbar button keeps
+  the icon it has there. Settings and other windows that open beside the main one still need the menu entry
+  (Settings → General → Add Lodestar to the app menu).
+
+### Gamer card
+- With the gamer card open, a click anywhere in the sidebar takes you back to your games: those you clicked, if you
+  clicked a store, platform or collection. With the keyboard, Enter in the sidebar does the same.
+
+### Fixes
+- Esc with a menu open closes only the menu, not also the page behind it.
 
 ## 0.18.23 — 22 December 2026
 

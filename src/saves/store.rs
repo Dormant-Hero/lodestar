@@ -30,6 +30,8 @@ pub struct Backup {
     pub newer: bool,
     /// The save-location list's name for the game (`Index::list`; empty in older backups).
     pub list: String,
+    /// An emulated game's console (`Index::console`).
+    pub console: String,
     /// Its save folders, as they were when it was made, and the bytes it holds from each.
     pub roots: Vec<(PathBuf, u64)>,
 }
@@ -55,6 +57,7 @@ impl Backup {
             saves_bytes: idx.bytes(),
             newer: idx.format > archive::FORMAT,
             list: idx.list.clone(),
+            console: idx.console.clone(),
             roots,
         }
     }

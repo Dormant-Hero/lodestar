@@ -133,6 +133,24 @@ pub struct Index {
     /// older Lodestar reading this one passes it by).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub list: String,
+    /// An emulated game's console (`EmuRef::platform`): a game of the same name on another console,
+    /// or on the PC, isn't it. Empty for other games, and in the copy a restore keeps.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub console: String,
+    /// The RetroArch cores its saves may be of: another core may not read them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cores: Vec<String>,
+}
+
+/// What a backup says of its game besides its id and name, all empty when not known.
+#[derive(Clone, Debug, Default)]
+pub struct About {
+    /// [`Index::list`].
+    pub list: String,
+    /// [`Index::console`].
+    pub console: String,
+    /// [`Index::cores`].
+    pub cores: Vec<String>,
 }
 
 impl Index {
@@ -254,15 +272,16 @@ pub fn part_path(dest: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Write `plan` as the zip `dest` (see the module notes). `dest` must not exist. On any
-/// failure nothing is left behind.
+/// [`write_about`], saying no more than its id and name.
+#[cfg(test)]
 pub fn write(dest: &Path, plan: &Plan) -> Result<Index, Error> {
-    write_listed(dest, plan, "")
+    write_about(dest, plan, &About::default())
 }
 
-/// [`write`], naming the game as the save-location list does (`list`, empty: unknown).
-pub fn write_listed(dest: &Path, plan: &Plan, list: &str) -> Result<Index, Error> {
-    write_in(dest, plan, list, |f| f)
+/// Write `plan` as the zip `dest` (see the module notes), saying more of the game. `dest` must not
+/// exist. On any failure nothing is left behind.
+pub fn write_about(dest: &Path, plan: &Plan, about: &About) -> Result<Index, Error> {
+    write_in(dest, plan, about, |f| f)
 }
 
 /// [`write`] with the file wrapped (tests put a writer that fails part-way, like a full drive).
@@ -272,13 +291,13 @@ pub fn write_with<W: Write + Seek>(
     plan: &Plan,
     wrap: impl FnOnce(std::fs::File) -> W,
 ) -> Result<Index, Error> {
-    write_in(dest, plan, "", wrap)
+    write_in(dest, plan, &About::default(), wrap)
 }
 
 fn write_in<W: Write + Seek>(
     dest: &Path,
     plan: &Plan,
-    list: &str,
+    about: &About,
     wrap: impl FnOnce(std::fs::File) -> W,
 ) -> Result<Index, Error> {
     let part = part_path(dest);
@@ -290,7 +309,7 @@ fn write_in<W: Write + Seek>(
     }
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part).map_err(Error::Write)?;
     let done = (|| {
-        let index = write_zip(wrap(file), plan, list)?;
+        let index = write_zip(wrap(file), plan, about)?;
         // On disk (fsync through any descriptor flushes the file), then read back before it
         // gets its name.
         std::fs::File::open(&part).and_then(|f| f.sync_all()).map_err(Error::Write)?;
@@ -308,7 +327,7 @@ fn write_in<W: Write + Seek>(
     done
 }
 
-fn write_zip<W: Write + Seek>(w: W, plan: &Plan, list: &str) -> Result<Index, Error> {
+fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index, Error> {
     let mut zip = zip::ZipWriter::new(w);
     let mut index = Index {
         format: FORMAT,
@@ -319,7 +338,9 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, list: &str) -> Result<Index, Er
         roots: vec![],
         files: vec![],
         skipped: plan.skipped.clone(),
-        list: list.to_string(),
+        list: about.list.clone(),
+        console: about.console.clone(),
+        cores: about.cores.clone(),
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;
@@ -729,7 +750,8 @@ pub(crate) mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("a.sav"), b"slot one").unwrap();
         let dest = t.path().join("out/2026.zip");
-        let idx = write_listed(&dest, &plan_of(&root, &["a.sav"]), "Made-up Quest").unwrap();
+        let about = About { list: "Made-up Quest".into(), ..Default::default() };
+        let idx = write_about(&dest, &plan_of(&root, &["a.sav"]), &about).unwrap();
         assert_eq!(read_index(&dest).unwrap().list, "Made-up Quest");
         let mut json = serde_json::to_value(&idx).unwrap();
         json.as_object_mut().unwrap().remove("list");

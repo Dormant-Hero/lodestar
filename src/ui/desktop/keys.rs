@@ -25,7 +25,7 @@ impl DesktopUi {
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
             self.focus_search = true;
         }
-        if ctx.text_edit_focused() || ctx.any_popup_open() {
+        if ctx.text_edit_focused() || self.menu_open {
             return;
         }
         // Esc = Done in Arrange mode.

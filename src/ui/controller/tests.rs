@@ -1859,6 +1859,7 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
         saves_bytes: 0,
         newer,
         list: String::new(),
+        console: String::new(),
         roots: vec![],
     }
 }
@@ -1892,10 +1893,10 @@ fn save_backups_show_nothing_until_switched_on() {
     let want = format!("3 · {}", crate::saves::store::day_label(1_800_000_000));
     assert_eq!(line.value.as_deref(), Some(want.as_str()));
     let emulated = ui.game_option_items(&st, 3).into_iter().find(|i| i.label == "Saves").expect("said");
-    assert_eq!(emulated.value.as_deref(), Some("Not backed up yet"), "an emulated game: not yet");
+    assert_eq!(emulated.value.as_deref(), Some(""), "one that isn't downloaded has none here");
     let menu = ControllerUi::save_backup_items(&st, 3);
     assert_eq!(labels_of(&menu), ["Saves"], "nothing to do yet");
-    assert_eq!(menu[0].value.as_deref(), Some("Emulator saves aren't backed up yet."));
+    assert_eq!(menu[0].value.as_deref(), Some("Not on this computer, so there are no saves here to back up."));
     let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
     assert_eq!(cat.label, "Back up saves");
     // When to back up and how long to keep are menus, the one in use selected; a pick is saved

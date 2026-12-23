@@ -1060,7 +1060,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         let dir = super::store::game_dir(req.folder, &req.game);
         let path = super::store::new_path(&dir, req.now);
-        let made = archive::write(&path, &plan).map_err(|e| Error::Undo(e.to_string()))?;
+        let about = archive::About { console: index.console.clone(), cores: index.cores.clone(), ..Default::default() };
+        let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
         for f in &made.files {
             if let Some(d) = made.dest(f) {
                 old_sha.insert(d, f.sha256.clone());

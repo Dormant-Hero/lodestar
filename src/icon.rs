@@ -10,6 +10,7 @@ pub mod child;
 pub mod custom;
 pub(crate) mod kde;
 pub mod menu;
+pub(crate) mod wayland;
 
 use parking_lot::RwLock;
 use std::path::Path;
@@ -223,7 +224,8 @@ pub fn current() -> Art {
     CURRENT.read().clone().unwrap_or(Art::Builtin(default_builtin()))
 }
 
-/// Use `art` from now on (window and tray; the app sends the window its new icon).
+/// Use `art` from now on (window and tray; on X11 the app sends the window its new icon, on
+/// Wayland `wayland` does).
 pub fn set_current(art: Art) {
     *CURRENT.write() = Some(art);
     GENERATION.fetch_add(1, Ordering::Relaxed);
