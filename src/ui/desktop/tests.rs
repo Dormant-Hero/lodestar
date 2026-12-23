@@ -3270,4 +3270,17 @@ fn a_top_bar_tile_moves_with_the_keys() {
     assert_eq!(focus, Some(search), "the focus stays on the tile");
     frame_with(&mut ui, &mut st, vec![key(egui::Key::Delete)]);
     assert!(!st.config.desktop.topbar.shows(I::Search), "Delete takes it off the bar");
+    frame_with(&mut ui, &mut st, vec![key(egui::Key::Enter)]);
+    assert!(st.config.desktop.topbar.shows(I::Search), "Enter off the bar puts it back");
+    // Esc puts a carried tile down and leaves Settings open; Delete works while carried too.
+    for k in [egui::Key::Enter, egui::Key::Escape] {
+        frame_with(&mut ui, &mut st, vec![key(k)]);
+    }
+    assert!(ui.dlg.settings.is_some(), "Esc on a carried tile keeps Settings open");
+    assert!(st.config.desktop.topbar.shows(I::Search));
+    for k in [egui::Key::Enter, egui::Key::Delete] {
+        frame_with(&mut ui, &mut st, vec![key(k)]);
+    }
+    assert!(!st.config.desktop.topbar.shows(I::Search), "Delete on a carried tile takes it off");
+    assert!(ui.dlg.settings.is_some());
 }

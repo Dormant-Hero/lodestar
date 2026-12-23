@@ -473,7 +473,11 @@ fn keys(ui: &Ui, r: &Response, item: TopBarItem, a: Area, carried: &mut Option<T
                 });
             }
         }
-        if pressed(Key::Enter) || pressed(Key::Space) || pressed(Key::Escape) {
+        let off = pressed(Key::Delete) || pressed(Key::Backspace);
+        if off {
+            moves.push(Move::Place(item, Area::Off, usize::MAX));
+        }
+        if off || pressed(Key::Enter) || pressed(Key::Space) || pressed(Key::Escape) {
             *carried = None;
             ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter::default()));
         }
@@ -695,7 +699,6 @@ mod tests {
         assert!(card);
     }
 
-    /// The section's title row says whether the bar was arranged and how much is off it.
     #[test]
     fn the_preview_shrinks_a_wide_bar_to_fit() {
         assert_eq!(preview_scale(300.0, 500.0), 1.0);
@@ -704,6 +707,7 @@ mod tests {
         assert_eq!(preview_scale(10_000.0, 500.0), 0.3);
     }
 
+    /// The section's title row says whether the bar was arranged and how much is off it.
     #[test]
     fn the_summary_says_how_the_bar_is() {
         let mut tb = TopBarChoice::default();

@@ -64,6 +64,9 @@ fn dialog_presses_follow_the_tab_order() {
     assert_eq!(plan(Nav::Down, Mode::Dialog, Focused::Tile), A::Key(Key::ArrowDown));
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Tile), A::Key(Key::Enter));
     assert_eq!(plan(Nav::Favorite, Mode::Dialog, Focused::Tile), A::Key(Key::Delete));
+    // B puts a carried tile down (the tile's Esc), without first dropping the focus.
+    assert_eq!(plan(Nav::Back, Mode::Dialog, Focused::Tile), A::Key(Key::Escape));
+    assert_eq!(plan(Nav::Back, Mode::Dialog, Focused::Other), A::Escape);
     // A presses the focused widget; with nothing focused it first shows where you are.
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Other), A::Key(Key::Enter));
     assert_eq!(plan(Nav::Accept, Mode::Dialog, Focused::Nothing), A::Focus(F::Next));

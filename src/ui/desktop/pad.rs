@@ -88,7 +88,8 @@ pub(super) enum PadAct {
 pub(super) fn plan(nav: Nav, mode: Mode, focused: Focused) -> PadAct {
     use FocusDirection as F;
     if nav == Nav::Back {
-        return PadAct::Escape;
+        // On a tile, B is its Esc (a carried tile is put down); the focus stays for it to see.
+        return if focused == Focused::Tile { PadAct::Key(Key::Escape) } else { PadAct::Escape };
     }
     match mode {
         Mode::Library => match nav {
@@ -487,7 +488,10 @@ impl DesktopUi {
         if !send(ctx, act) {
             self.pad_act(st, act);
         }
-        self.pad.reveal = matches!(act, PadAct::Focus(_));
+        // A tile's D-pad is its arrow keys: the focus (or the carried tile) moves too.
+        let on_tile = focused.is_some_and(|id| self.pad.role(id) == Some(Role::ListItem));
+        let arrow = matches!(act, PadAct::Key(Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown));
+        self.pad.reveal = matches!(act, PadAct::Focus(_)) || (on_tile && arrow);
     }
 
     /// The library's own presses.
