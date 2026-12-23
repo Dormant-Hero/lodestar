@@ -177,3 +177,18 @@ fn everything_waits_while_the_emulator_is_open() {
     restore_now(&h, b).unwrap();
     assert_eq!(read(&h.ra.join("saves/mGBA/Quest.srm")), "save");
 }
+
+/// … and where RetroArch keeps them now, once its save folder was changed.
+#[test]
+fn the_page_agrees_after_the_save_folder_moved() {
+    let h = quest();
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h).path;
+    fs::create_dir_all(h.home.join("Elsewhere")).unwrap();
+    write(&h.ra.join("retroarch.cfg"), b"savefile_directory = \"~/Elsewhere\"\n");
+    restore_now(&h, b.clone()).unwrap();
+    assert_eq!(view(&h).changed, Some(false));
+    assert!(restore_now(&h, b).unwrap().same);
+    write(&h.home.join("Elsewhere/mGBA/Quest.srm"), b"played on");
+    assert_eq!(view(&h).changed, Some(true));
+}

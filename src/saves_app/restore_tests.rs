@@ -597,3 +597,101 @@ fn a_prefix_in_the_launch_options_counts() {
     assert_eq!(fs::read(new.join(ROAMING).join(slot)).unwrap(), b"first");
     assert_eq!(fs::read(old.join(ROAMING).join(slot)).unwrap(), b"second");
 }
+
+impl World {
+    /// The game's page is open: what it says of its saves.
+    fn page(&mut self, id: GameId) -> SaveStatus {
+        self.st.look_for_page(id);
+        settle(&mut self.st);
+        self.st.save_status(id).unwrap()
+    }
+}
+
+/// Two backups of the farm, spring then summer, the saves lost since, and its page open.
+fn two_seasons() -> (World, GameId, PathBuf, [PathBuf; 2]) {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let farm = p.join(ROAMING).join("MadeUpValley").join(FARM);
+    let id = w.game(&p, None);
+    let made = [&b"spring"[..], b"summer, later"].map(|b| {
+        put(&farm, b);
+        w.back_up(id, Kind::AfterPlay);
+        w.st.latest_backup(id).unwrap().path
+    });
+    assert_ne!(made[0], made[1]);
+    put(&farm, b"lost it all");
+    assert!(matches!(w.page(id), SaveStatus::Changed { .. }));
+    (w, id, farm, made)
+}
+
+/// The game's page follows a restore of its newest backup, also one of several games.
+#[test]
+fn the_page_says_backed_up_after_restoring_the_newest() {
+    let (mut w, id, farm, [_, summer]) = two_seasons();
+    w.restore(id, summer).unwrap();
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    put(&farm, b"autumn");
+    w.st.restore_latest(&[id]);
+    settle(&mut w.st);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+}
+
+/// … and of an earlier one, or of the saves from before a restore: they are in a backup as well.
+#[test]
+fn the_page_says_backed_up_after_restoring_an_earlier_one() {
+    let (mut w, id, farm, [spring, _]) = two_seasons();
+    w.restore(id, spring.clone()).unwrap();
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    w.st.count_saves();
+    settle(&mut w.st);
+    let undo = w.st.backups_of(id).into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap();
+    w.restore(id, undo.path).unwrap();
+    assert_eq!(fs::read(&farm).unwrap(), b"lost it all");
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    // Of the same size as spring's, but not what any backup has.
+    put(&farm, b"winter");
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::Changed { .. })));
+}
+
+/// In another prefix than when it was backed up, the page compares the saves there, as a restore
+/// does: the same ones are backed up.
+#[test]
+fn the_page_and_a_restore_agree_after_a_move_to_another_prefix() {
+    let mut w = world(&["<winDocuments>/Maker/Valley", "<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "steamuser");
+    let docs = "Documents/Maker/Valley";
+    put(&old.join("drive_c/users/player").join(docs).join("Config/User.ini"), b"[user]");
+    put(&old.join(ROAMING).join("MadeUpValley").join(FARM), b"the farm");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+
+    let id = w.game(&new, None);
+    let user = new.join("drive_c/users/steamuser");
+    // The game wrote its folder's name in another case there.
+    put(&user.join("Documents/maker/valley/Config/User.ini"), b"[user]");
+    w.restore(id, b.clone()).unwrap();
+    let said = w.page(id);
+    assert!(said.backed_up(), "{said:?}");
+    assert_eq!(
+        w.restore(id, b.clone()).unwrap(),
+        "Nothing to restore: Made-up Valley already has every save in this backup."
+    );
+    assert!(w.st.save_status(id).unwrap().backed_up());
+    // A save made since: worth a backup, and the restore doesn't say they are the same.
+    put(&user.join("AppData/Roaming/MadeUpValley/Saves/Farm_2/Farm_2"), b"another");
+    assert_eq!(
+        w.restore(id, b).unwrap(),
+        "Nothing to restore: Made-up Valley already has every save in this backup. 1 other file(s) in the save \
+         folders that the backup doesn't have were left as they are."
+    );
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::Changed { .. })));
+    // The scheduled backup keeps them from where they are now.
+    w.back_up(id, Kind::Timed);
+    assert_eq!(w.st.backups_of(id).iter().filter(|b| b.kind == Kind::Timed).count(), 1);
+}

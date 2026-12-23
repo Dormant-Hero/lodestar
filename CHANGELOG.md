@@ -16,6 +16,9 @@
   game played yet.
 - **Restore… always asks its question where you can see it.** "Restore saves?" could open behind the list of backups,
   so that Restore… seemed to do nothing. It also no longer opens by itself later, after a backup.
+- **After you put back an earlier backup, the game's page says its saves are backed up**, not that they changed.
+- **After you moved a game to another Wine prefix, its page compares its saves where they are now.** It said they had
+  changed since the backup even when they were the same ones.
 - **The question before a restore says exactly what happens**: the save files the backup replaces are backed up first,
   and any others stay.
 - When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many

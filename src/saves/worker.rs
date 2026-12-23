@@ -716,7 +716,15 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     }
     backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
-    let changed = newest.filter(|_| l.found.file_count() > 0 && !l.shipped).map(|n| changed_since(&l.found, &n.path));
+    let holds = |b: &Backup| {
+        archive::read_index(&b.path).is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l.found, g, env, m)))
+    };
+    // An earlier backup (or the saves from before a restore) put back: they are in that one.
+    let (files, bytes) = (l.found.file_count(), folders.iter().map(|f| f.bytes).sum::<u64>());
+    let earlier = |b: &&Backup| !b.newer && b.files == files && b.saves_bytes == bytes && holds(b);
+    let changed = newest
+        .filter(|_| files > 0 && !l.shipped)
+        .map(|n| !holds(n) && !backups.iter().filter(|b| b.path != n.path).any(|b| earlier(&b)));
     View {
         changed,
         shipped: l.shipped,
@@ -739,13 +747,34 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     }
 }
 
-/// Whether the saves found differ from those in `backup`: other files, a file of another size, or
+/// A backup's list with its folders where a restore would put them now (the game may run in another
+/// prefix since), when they aren't all where they were; as it is when that can't be told.
+fn where_now(
+    idx: archive::Index,
+    found: &super::walk::Found,
+    g: &GameInfo,
+    env: &Env,
+    m: Option<&Manifest>,
+) -> archive::Index {
+    if idx.roots.iter().all(|r| found.roots.contains_key(Path::new(&r.path))) {
+        return idx;
+    }
+    let Ok(roots) = super::aim::aim(g, env, m, &idx).roots else { return idx };
+    let mut now = restore::without_link_twins(archive::Index { roots, ..idx });
+    for r in &mut now.roots {
+        if let Some(p) = restore::resolve_ci(Path::new(&r.path)).ok().and_then(|p| Some(p.to_str()?.to_string())) {
+            r.path = p;
+        }
+    }
+    now
+}
+
+/// Whether the saves found differ from those in the backup `idx`: other files, a file of another size, or
 /// one written since that holds something else. Only the files of another time are read (many
 /// games write the same save again when they close), and none when those are too big to read just
 /// to know.
-fn changed_since(found: &super::walk::Found, backup: &Path) -> bool {
+fn changed_since(found: &super::walk::Found, idx: &archive::Index) -> bool {
     const READ_AT_MOST: u64 = 256 * 1024 * 1024;
-    let Ok(idx) = archive::read_index(backup) else { return true };
     let mut then = std::collections::HashMap::new();
     for f in &idx.files {
         let Some(r) = idx.roots.get(f.root) else { return true };
@@ -887,7 +916,7 @@ fn back_up_into(
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
         && let Some(n) = &newest
-        && !changed_since(&l.found, &n.path)
+        && archive::read_index(&n.path).is_ok_and(|idx| !changed_since(&l.found, &idx))
     {
         return Outcome::Same;
     }
