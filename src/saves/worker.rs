@@ -743,9 +743,10 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     }
     backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    let read = Hashes::default();
     let holds = |b: &Backup| {
         archive::read_index(&b.path)
-            .is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l.found, g, env, m), &g.off))
+            .is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l.found, g, env, m), &g.off, &read))
     };
     // An earlier backup (or the saves from before a restore) put back: they are in that one.
     let (files, bytes) = (l.found.file_count(), folders.iter().map(|f| f.bytes).sum::<u64>());
@@ -783,8 +784,7 @@ fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path) ->
     let found = find::locate(g, env, m).found;
     let idx = where_now(idx, &found, g, env, m);
     let Some(newest) = idx.files.iter().map(|f| f.mtime).max() else { return 0 };
-    let its: HashSet<PathBuf> =
-        idx.files.iter().filter_map(|f| Some(Path::new(&idx.roots.get(f.root)?.path).join(&f.rel))).collect();
+    let its: HashSet<PathBuf> = idx.files.iter().filter_map(|f| file_now(&idx, f)).collect();
     let time = |p: &Path| std::fs::symlink_metadata(p).map_or(0, |m| std::os::unix::fs::MetadataExt::mtime(&m));
     let here = found.roots.iter().flat_map(|(root, files)| files.iter().map(move |f| root.join(f)));
     here.filter(|p| !its.contains(p) && time(p) > newest).count()
@@ -812,17 +812,28 @@ fn where_now(
     now
 }
 
+/// Where a restore would put a backup's file, its folders as [`where_now`] has them: in a Wine prefix,
+/// over the file there whose name differs only in capitals.
+fn file_now(idx: &archive::Index, f: &archive::FileRec) -> Option<PathBuf> {
+    let p = Path::new(&idx.roots.get(f.root)?.path).join(&f.rel);
+    Some(restore::resolve_ci(&p).unwrap_or(p))
+}
+
+/// The SHA-256 of the saves here, each read once however many backups they are compared with.
+type Hashes = std::cell::RefCell<std::collections::HashMap<PathBuf, Option<String>>>;
+
 /// Whether the saves found differ from those in the backup `idx`: other files, a file of another size, or
 /// one written since that holds something else. Files in `off`, the folders the player left out
 /// since, don't count. Only the files of another time are read (many
 /// games write the same save again when they close), and none when those are too big to read just
 /// to know.
-fn changed_since(found: &super::walk::Found, idx: &archive::Index, off: &[PathBuf]) -> bool {
+fn changed_since(found: &super::walk::Found, idx: &archive::Index, off: &[PathBuf], read: &Hashes) -> bool {
+    use std::os::unix::fs::MetadataExt;
     const READ_AT_MOST: u64 = 256 * 1024 * 1024;
     let mut then = std::collections::HashMap::new();
     for f in &idx.files {
-        let Some(r) = idx.roots.get(f.root) else { return true };
-        then.insert(Path::new(&r.path).join(&f.rel), f);
+        let Some(p) = file_now(idx, f) else { return true };
+        then.insert(p, f);
     }
     let (mut touched, mut bytes) = (vec![], 0);
     for (root, files) in &found.roots {
@@ -834,7 +845,7 @@ fn changed_since(found: &super::walk::Found, idx: &archive::Index, off: &[PathBu
             let p = root.join(f);
             let Ok(m) = std::fs::symlink_metadata(&p) else { return true };
             let Some(old) = then.remove(&p).filter(|old| old.size == m.len()) else { return true };
-            if old.mtime != std::os::unix::fs::MetadataExt::mtime(&m) {
+            if (old.mtime, i64::from(old.mtime_nsec)) != (m.mtime(), m.mtime_nsec()) {
                 bytes += m.len();
                 touched.push((p, &old.sha256));
             }
@@ -842,7 +853,10 @@ fn changed_since(found: &super::walk::Found, idx: &archive::Index, off: &[PathBu
     }
     then.keys().any(|p| !off.iter().any(|o| p.starts_with(o)))
         || bytes > READ_AT_MOST
-        || touched.iter().any(|(p, sha)| archive::sha_file(p).as_ref() != Some(*sha))
+        || touched.into_iter().any(|(p, sha)| {
+            let mut read = read.borrow_mut();
+            read.entry(p).or_insert_with_key(|p| archive::sha_file(p)).as_ref() != Some(sha)
+        })
 }
 
 /// [`back_up_into`], for tests.
@@ -960,7 +974,7 @@ fn back_up_into(
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
         && let Some(n) = &newest
-        && archive::read_index(&n.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[]))
+        && archive::read_index(&n.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[], &Hashes::default()))
     {
         return Outcome::Same;
     }

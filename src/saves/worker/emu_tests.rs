@@ -215,6 +215,24 @@ fn a_restore_copies_what_it_replaces_and_the_page_agrees() {
     assert_eq!(view(&h).changed, Some(true));
 }
 
+/// Two saves of one size written within a second are two saves.
+#[test]
+fn a_save_of_the_same_second_is_not_taken_for_an_earlier_one() {
+    let h = quest();
+    let quest = h.ra.join("saves/mGBA/Quest.srm");
+    let at = |text: &str, nanos: u32| {
+        fs::write(&quest, text).unwrap();
+        let time = std::time::UNIX_EPOCH + std::time::Duration::new(1_700_000_000, nanos);
+        fs::File::options().write(true).open(&quest).unwrap().set_modified(time).unwrap();
+    };
+    at("first", 1_000);
+    back_up_now(&h, Kind::Manual);
+    at("again", 2_000);
+    assert_eq!(view(&h).changed, Some(true));
+    at("first", 3_000);
+    assert_eq!(view(&h).changed, Some(false), "written again, the same");
+}
+
 /// … and where RetroArch keeps them now, once its save folder was changed.
 #[test]
 fn the_page_agrees_after_the_save_folder_moved() {

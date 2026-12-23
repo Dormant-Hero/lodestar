@@ -821,8 +821,20 @@ fn the_page_and_a_restore_agree_after_a_move_to_another_prefix() {
         "Nothing to restore: Made-up Valley already has every save in this backup."
     );
     assert!(w.st.save_status(id).unwrap().backed_up());
+    // A save the backup has, played on under other capitals: replaced, so it isn't said to stay.
+    let valley = user.join("AppData/Roaming/MadeUpValley");
+    fs::remove_dir_all(&valley).unwrap();
+    put(&valley.join("saves/farm_1/farm_1"), b"played on");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    fs::File::options().write(true).open(valley.join("saves/farm_1/farm_1")).unwrap().set_modified(later).unwrap();
+    w.st.count_newer(id, &b);
+    settle(&mut w.st);
+    assert_eq!(w.st.newer_note(id, &b), None);
+    w.restore(id, b.clone()).unwrap();
+    assert_eq!(fs::read(valley.join("saves/farm_1/farm_1")).unwrap(), b"the farm");
+    assert!(w.page(id).backed_up(), "{:?}", w.st.save_status(id));
     // A save made since: worth a backup, and the restore doesn't say they are the same.
-    put(&user.join("AppData/Roaming/MadeUpValley/Saves/Farm_2/Farm_2"), b"another");
+    put(&valley.join("saves/Farm_2/Farm_2"), b"another");
     assert_eq!(
         w.restore(id, b).unwrap(),
         "Nothing to restore: Made-up Valley already has every save in this backup. 1 other file(s) in the save \
