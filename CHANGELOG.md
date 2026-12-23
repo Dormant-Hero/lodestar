@@ -102,6 +102,8 @@
   Save backups page. Games with very long Japanese or Chinese names, which couldn't be backed up, now can.
 - **When Lodestar can't read one of a game's save folders, it says so** on the game's page and after the backup, and
   names the folder. The rest is backed up, and such a backup never takes the place of a complete one.
+- **An interrupted restore waits for its drive.** If Lodestar was closed during a restore and the drive with the saves
+  isn't connected at the next start, it says so and puts your earlier saves back once the drive is there.
 
 ### Top bar
 - **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or

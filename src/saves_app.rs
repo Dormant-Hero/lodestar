@@ -855,8 +855,8 @@ impl AppState {
     /// half-written backups are tidied, and the list is checked when due.
     fn saves_start(&mut self) {
         self.saves.started = true;
-        let journal = self.paths.data_dir.join("save-backups/restore-journal.json");
-        if self.config.save_backups.enabled || journal.exists() {
+        let journal = self.paths.data_dir.join("save-backups");
+        if self.config.save_backups.enabled || crate::saves::restore::unfinished(&journal) {
             self.saves_send(Job::Recover);
         }
         if self.config.save_backups.enabled {

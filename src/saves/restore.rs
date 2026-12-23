@@ -29,7 +29,9 @@
 //! one or the restored one, the old ones are put back. When any file is neither (the game ran
 //! since), nothing is put back, so the saves stay one consistent set as the game last left them,
 //! and every set-aside original is kept beside its file as `<name>.before-restore`. A journal
-//! from another computer is never acted on.
+//! from another computer is never acted on. One whose save folder isn't there (its drive isn't
+//! connected) waits under another name, so it holds up no other restore, and is finished once the
+//! folder is back ([`recover_waiting`]).
 //!
 //! Inside a Wine prefix names are matched without regard to case, as Windows games see them.
 
@@ -341,6 +343,10 @@ pub struct Recovered {
     pub settled: bool,
     /// Restored files left in place because their folder is a link now (never followed).
     pub behind_link: usize,
+    /// Nothing done yet: this save folder isn't there. The journal waits for it.
+    pub away: Option<PathBuf>,
+    /// A save folder was made again meanwhile, without the originals that were set aside here in it.
+    pub lost: Option<PathBuf>,
 }
 
 impl Recovered {
@@ -359,9 +365,24 @@ impl Recovered {
         if let Some(why) = &self.held {
             return format!("{g}: an interrupted restore is finished once the game is closed ({why}).");
         }
+        if let Some(p) = &self.away {
+            return format!(
+                "{g}: a restore was interrupted, and the save folder {} isn't there now. If it is on a drive, connect \
+                 it: Lodestar then puts your earlier saves back. If you deleted the folder, there is nothing to do: \
+                 the saves from before the restore are in the game's backups too, as \"Before a restore\".",
+                p.display()
+            );
+        }
         if !self.settled {
             return format!(
                 "{g}: a restore was interrupted and not every file could be put back yet; Lodestar tries again next time."
+            );
+        }
+        if let Some(p) = &self.lost {
+            return format!(
+                "{g}: a restore was interrupted, and its save folder was made again since, so the saves there were left \
+                 as they are. The earlier ones were in {}, and are in the game's backups too, as \"Before a restore\".",
+                p.display()
             );
         }
         let kept = |n: usize| format!(" The earlier version of {n} file(s) is kept beside it as \".before-restore\".");
@@ -406,11 +427,64 @@ impl Recovered {
 /// is Err while anything may write its saves: then nothing is done yet. None: nothing to do.
 pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>) -> Option<Recovered> {
     let path = journal_path(journal_dir);
-    let bytes = std::fs::read(&path).ok()?;
+    let r = recover_one(journal_dir, &path, idle)?;
+    if r.away.is_some() {
+        // Under a name of its own: other restores go on meanwhile.
+        let free = |n: &u32| !waiting_path(journal_dir, *n).exists();
+        if let Some(n) = (1..100).find(free) {
+            let _ = std::fs::rename(&path, waiting_path(journal_dir, n));
+            archive::sync_dir(Some(journal_dir));
+        }
+    }
+    Some(r)
+}
+
+fn waiting_path(dir: &Path, n: u32) -> PathBuf {
+    dir.join(format!("restore-journal.waiting-{n}.json"))
+}
+
+/// An interrupted restore is still to be finished.
+pub fn unfinished(journal_dir: &Path) -> bool {
+    journal_path(journal_dir).exists() || (1..100).any(|n| waiting_path(journal_dir, n).exists())
+}
+
+/// Finish the interrupted restores that waited for a save folder which is back now.
+pub fn recover_waiting(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>) -> Vec<Recovered> {
+    let there = (1..100).map(|n| waiting_path(journal_dir, n)).filter(|p| p.exists());
+    there.filter_map(|p| recover_one(journal_dir, &p, idle)).filter(|r| r.away.is_none()).collect()
+}
+
+/// Of the save folders where files were being swapped: the first that isn't there, and the first staging
+/// folder that is gone with the originals in it, while other files are where those were.
+fn missing(j: &Journal) -> (Option<PathBuf>, Option<PathBuf>) {
+    let (mut away, mut lost) = (None, None);
+    for s in &j.stages {
+        let Some(root) = s.parent().filter(|_| j.state != State::Staging) else { continue };
+        if walk::kind_of(root) == FsKind::Missing {
+            away.get_or_insert(root.to_path_buf());
+        } else if j.state == State::Swapping && walk::kind_of(s) == FsKind::Missing {
+            // An original is where it was or in there. (An empty folder may be where a drive goes.)
+            let had: Vec<&Entry> =
+                j.entries.iter().filter(|e| e.had_original && e.aside.parent() == Some(s.as_path())).collect();
+            if had.is_empty() {
+                continue;
+            }
+            if had.iter().all(|e| walk::kind_of(&e.dest) == FsKind::Missing) {
+                away.get_or_insert(root.to_path_buf());
+            } else if had.iter().all(|e| sha_of(&e.dest) != e.old_sha) {
+                lost.get_or_insert(s.clone());
+            }
+        }
+    }
+    (away, lost)
+}
+
+fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>) -> Option<Recovered> {
+    let bytes = std::fs::read(path).ok()?;
     let set_aside = |why: &str| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let to = journal_dir.join(format!("restore-journal.{why}-{now}.json"));
-        let moved = std::fs::rename(&path, &to).is_ok();
+        let moved = std::fs::rename(path, &to).is_ok();
         archive::sync_dir(Some(journal_dir));
         log::warn!("a restore journal was set aside ({why}): {}", to.display());
         moved
@@ -432,12 +506,14 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
         r.held = Some(why);
         return Some(r);
     }
+    r.was_done = j.state == State::Committed;
+    (r.away, r.lost) = missing(&j);
+    if r.away.is_some() {
+        return Some(r);
+    }
     let all_back = match j.state {
         State::Staging => true,
-        State::Committed => {
-            r.was_done = true;
-            true
-        }
+        State::Committed => true,
         State::Swapping => {
             // Look first, change nothing: is every file the restore swaps the old one, the restored
             // one, or gone? Then none of them was written since, and the whole set goes back as it
@@ -452,7 +528,8 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
                 sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
             });
             let mut ok = true;
-            if played {
+            // (Nor is a part put back beside a folder made again.)
+            if played || r.lost.is_some() {
                 // Nothing put back: the saves stay one set, as the game left them.
                 r.played_since = true;
                 for e in &j.entries {
@@ -491,7 +568,7 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
     let (tidied, kept) = if all_back { tidy_after(&j) } else { (false, vec![]) };
     r.unknown.extend(kept);
     if tidied {
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path);
         archive::sync_dir(Some(journal_dir));
         r.settled = true;
     }

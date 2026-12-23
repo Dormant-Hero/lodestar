@@ -560,15 +560,18 @@ fn do_job(
     };
     // An interrupted restore is settled before anything else reads or writes saves (never while
     // anything may write them): not as a game starts, which may not be seen running yet.
-    if needs_lock
-        && !matches!(job, Job::LearnStart { .. })
-        && let Some(r) = restore::recover(&ctx.journal_dir(), &|w: &restore::Watched| {
+    if needs_lock && !matches!(job, Job::LearnStart { .. }) {
+        let idle = |w: &restore::Watched| {
             busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
-        })
-    {
-        match &r.held {
-            Some(why) => log::info!("an interrupted restore waits: {why}"),
-            None => send(Done::Recovered(r)),
+        };
+        let dir = ctx.journal_dir();
+        for r in restore::recover(&dir, &idle).into_iter().chain(restore::recover_waiting(&dir, &idle)) {
+            match &r.held {
+                Some(why) => log::info!("an interrupted restore waits: {why}"),
+                // (Which folder isn't logged. Of a finished one, only leftovers wait there.)
+                None if r.away.is_some() && r.was_done => log::info!("a restore's leftovers wait for its save folder"),
+                None => send(Done::Recovered(r)),
+            }
         }
     }
     // Before anything is read, written or restored under a game's number: whether it is its own.
