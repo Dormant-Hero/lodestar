@@ -792,6 +792,53 @@ fn a_folder_left_out_after_a_backup_is_no_change() {
     assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
 }
 
+/// … and a restore of that backup leaves it as it is, also a folder the list names, or one in it.
+#[test]
+fn a_restore_writes_nothing_in_a_folder_left_out() {
+    let (mut w, id, [a, b]) = two_folders();
+    let (farm, photo, deep) = (a.join(FARM), b.join("photo.sav"), a.join("Mods/config.sav"));
+    put(&deep, b"a mod's");
+    w.back_up(id, Kind::Manual);
+    let all = w.st.latest_backup(id).unwrap();
+    assert_eq!(all.files, 3);
+    w.st.leave_out_save_folder(id, b.clone());
+    w.st.leave_out_save_folder(id, a.join("Mods"));
+    settle(&mut w.st);
+    let spoil = |w: &mut World| {
+        for f in [&farm, &photo, &deep] {
+            put(f, b"since");
+        }
+        w.st.saves.newer = None;
+        w.st.count_newer(id, &all.path);
+        settle(&mut w.st);
+        w.st.left_note(id, &all.path)
+    };
+    let now = || [&farm, &photo, &deep].map(|f| String::from_utf8(fs::read(f).unwrap()).unwrap());
+    let note = spoil(&mut w).unwrap();
+    assert!(note.contains("Valley won't be put back") && note.contains("Mods won't be put back"), "{note}");
+    let said = w.restore(id, all.path.clone()).unwrap();
+    assert!(said.contains("you left that folder out"), "{said}");
+    assert_eq!(now(), ["the farm", "since", "since"]);
+    let said = w.restore(id, all.path.clone()).unwrap();
+    assert!(said.contains("already has every other save") && said.contains("you left that folder out"), "{said}");
+    // Included again, all of it comes back.
+    w.st.include_save_folder(id, &b);
+    w.st.include_save_folder(id, &a.join("Mods"));
+    settle(&mut w.st);
+    assert_eq!(spoil(&mut w), None);
+    w.restore(id, all.path.clone()).unwrap();
+    assert_eq!(now(), ["the farm", "a photo", "a mod's"]);
+    // Everything left out: nothing is changed, and it says why.
+    for f in [&a, &b] {
+        w.st.leave_out_save_folder(id, f.clone());
+    }
+    settle(&mut w.st);
+    spoil(&mut w);
+    let why = w.restore(id, all.path.clone()).unwrap_err();
+    assert!(why.contains("you left that folder out"), "{why}");
+    assert_eq!(now(), ["since"; 3]);
+}
+
 /// Every save folder left out: said as that, not as having no saves here.
 #[test]
 fn a_game_whose_folders_are_left_out_still_has_saves() {

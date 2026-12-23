@@ -93,7 +93,7 @@ pub struct Request<'a> {
 #[derive(Clone, Debug, Default)]
 pub struct Placed {
     pub roots: Vec<archive::RootRec>,
-    pub left: Vec<(usize, super::aim::Why)>,
+    pub left: Vec<super::aim::Left>,
 }
 
 /// What recovery asks about before it touches an interrupted restore's files: nothing that may
@@ -793,8 +793,26 @@ pub(super) fn without_link_twins(index: archive::Index) -> archive::Index {
     without(index, &twins)
 }
 
+/// The backup without what a restore leaves alone, and which of its folders that leaves out whole.
+pub(super) fn without_left(mut index: archive::Index, left: &[super::aim::Left]) -> (archive::Index, Vec<usize>) {
+    let had: Vec<bool> = (0..index.roots.len()).map(|i| index.files.iter().any(|f| f.root == i)).collect();
+    index.files.retain(|f| {
+        let rel = archive::plain_rel(&f.rel);
+        !left.iter().any(|l| {
+            l.root == f.root && l.files.as_ref().is_none_or(|files| rel.as_ref().is_some_and(|r| files.contains(r)))
+        })
+    });
+    let gone: Vec<usize> = (0..index.roots.len())
+        .filter(|i| {
+            left.iter().any(|l| l.root == *i && l.files.is_none())
+                || (had[*i] && !index.files.iter().any(|f| f.root == *i))
+        })
+        .collect();
+    (without(index, &gone), gone)
+}
+
 /// The backup without its save folders `gone` and their files.
-pub(super) fn without(mut index: archive::Index, gone: &[usize]) -> archive::Index {
+fn without(mut index: archive::Index, gone: &[usize]) -> archive::Index {
     if gone.is_empty() {
         return index;
     }
@@ -989,10 +1007,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if index.roots.len() != then.len() {
         return Err(Error::Unreadable("its save folders couldn't be read".into()));
     }
-    let gone: Vec<usize> = left.iter().map(|(i, _)| *i).collect();
-    let left: Vec<(PathBuf, super::aim::Why)> =
-        left.into_iter().filter_map(|(i, why)| Some((PathBuf::from(&index.roots.get(i)?.path), why))).collect();
-    let index = without(index, &gone);
+    let (index, gone) = without_left(index, &left);
+    let left: Vec<(PathBuf, super::aim::Why)> = left.into_iter().map(|l| (l.at, l.why)).collect();
     then = then.into_iter().enumerate().filter(|(i, _)| !gone.contains(i)).map(|(_, t)| t).collect();
     if let Some((p, why)) = left.first().filter(|_| index.files.is_empty()) {
         return Err(Error::Unplaced(why.line(&p.display().to_string())));

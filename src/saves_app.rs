@@ -431,8 +431,8 @@ pub struct Batch {
 pub enum Went {
     /// Its latest backup is back; `notes`: what else to know ([`restore_notes`], may be empty).
     Restored { notes: String },
-    /// It already had every save in its latest backup.
-    Same,
+    /// It already had every save in its latest backup, but for those `notes` names (may be empty).
+    Same { notes: String },
     /// Not restored, and why.
     Not(String),
 }
@@ -443,7 +443,10 @@ impl Went {
         match self {
             Went::Restored { notes } if notes.is_empty() => format!("Saves restored for {name}."),
             Went::Restored { notes } => format!("Saves restored for {name}. {notes}"),
-            Went::Same => format!("{name}: already has every save in its latest backup."),
+            Went::Same { notes } if notes.is_empty() => {
+                format!("{name}: already has every save in its latest backup.")
+            }
+            Went::Same { notes } => format!("{name}: already has every other save in its latest backup. {notes}"),
             Went::Not(why) => format!("{name}: not restored ({why})."),
         }
     }
@@ -1388,7 +1391,9 @@ impl AppState {
                 self.saves.restoring = None;
                 self.saves.restoring_from = None;
                 let went = match result {
-                    Ok(r) if r.same => Went::Same,
+                    Ok(r) if r.same => {
+                        Went::Same { notes: left_folders_note(&r, &self.paths.home).unwrap_or_default() }
+                    }
                     Ok(r) => Went::Restored { notes: restore_notes(&r, &self.paths.home) },
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
@@ -1414,8 +1419,10 @@ impl AppState {
                 self.saves.restoring_from = None;
                 let line = match &result {
                     Ok(r) if r.same => {
-                        let mut t = format!("Nothing to restore: {name} already has every save in this backup.");
-                        for note in left_alone_note(r).into_iter().chain(self.saves.fuller.take()) {
+                        let left = left_folders_note(r, &self.paths.home);
+                        let every = if left.is_some() { "every other" } else { "every" };
+                        let mut t = format!("Nothing to restore: {name} already has {every} save in this backup.");
+                        for note in left.into_iter().chain(left_alone_note(r)).chain(self.saves.fuller.take()) {
                             t.push(' ');
                             t.push_str(&note);
                         }
@@ -1651,7 +1658,8 @@ fn names(v: &[&str]) -> String {
 fn batch_summary(done: &[(GameId, String, Went)]) -> String {
     let ok: Vec<&str> =
         done.iter().filter(|(_, _, w)| matches!(w, Went::Restored { .. })).map(|(_, n, _)| n.as_str()).collect();
-    let same: Vec<&str> = done.iter().filter(|(_, _, w)| *w == Went::Same).map(|(_, n, _)| n.as_str()).collect();
+    let same: Vec<&str> =
+        done.iter().filter(|(_, _, w)| matches!(w, Went::Same { .. })).map(|(_, n, _)| n.as_str()).collect();
     let mut parts = vec![];
     if !ok.is_empty() {
         parts.push(format!(
@@ -1960,7 +1968,7 @@ mod tests {
     fn restore_latest_says_how_each_game_went() {
         let done = vec![
             (1, "Alpha".to_string(), Went::Restored { notes: String::new() }),
-            (2, "Beta".to_string(), Went::Same),
+            (2, "Beta".to_string(), Went::Same { notes: String::new() }),
             (3, "Gamma".to_string(), Went::Not("Delta is running".to_string())),
             (4, "Omega".to_string(), Went::Restored { notes: "1 file(s) changed while restoring.".into() }),
         ];

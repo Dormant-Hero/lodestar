@@ -556,8 +556,7 @@ fn do_job(
             let count = newer_beside(&game, &env, m, &backup);
             let left = archive::read_index(&backup).map(|idx| {
                 let super::aim::Aim { roots, left, .. } = super::aim::aim(&game, &env, m, &idx);
-                let path = |i: usize| Some(PathBuf::from(&roots.as_ref().ok()?.get(i)?.path));
-                left.into_iter().filter_map(|(i, why)| Some((path(i)?, why))).collect()
+                left.into_iter().filter(|_| roots.is_ok()).map(|l| (l.at, l.why)).collect()
             });
             send(Done::Newer { id: game.id, backup, found: Beside { count, left: left.unwrap_or_default() } });
         }
@@ -659,7 +658,7 @@ fn do_job(
             // The save folders are watched too (a program with a file open there). In a folder
             // others share (`~/.config`), only the game's files there.
             let mut roots: Vec<PathBuf> = vec![];
-            let kept = |n: &usize| !left.iter().any(|(i, _)| i == n);
+            let kept = |n: &usize| !left.iter().any(|l| l.root == *n && l.files.is_none());
             for (n, r) in now_at.iter().flatten().enumerate().filter(|(n, _)| kept(n)) {
                 let root = PathBuf::from(&r.path);
                 if places.shared_root(&root) {
@@ -922,8 +921,7 @@ fn where_now(
         return idx;
     }
     let super::aim::Aim { roots: Ok(roots), left, .. } = super::aim::aim(g, env, m, &idx) else { return idx };
-    let left: Vec<usize> = left.into_iter().map(|(i, _)| i).collect();
-    let mut now = restore::without_link_twins(restore::without(archive::Index { roots, ..idx }, &left));
+    let mut now = restore::without_link_twins(restore::without_left(archive::Index { roots, ..idx }, &left).0);
     for r in &mut now.roots {
         if let Some(p) = restore::resolve_ci(Path::new(&r.path)).ok().and_then(|p| Some(p.to_str()?.to_string())) {
             r.path = p;

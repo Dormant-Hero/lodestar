@@ -384,7 +384,7 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
             for (_, name, w) in &b.done {
                 let colour = match w {
                     Went::Restored { .. } => tone(ChipTone::Good, pal),
-                    Went::Same => pal.dim,
+                    Went::Same { .. } => pal.dim,
                     Went::Not(_) => pal.danger,
                 };
                 let text = w.line(name);

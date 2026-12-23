@@ -38,8 +38,8 @@
   them no longer shows the saves as changed since the backup.
 - **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
   old prefix was backed up, and the page said "Backed up". Now both are.
-- When you left out a folder that Lodestar had found by itself, restoring an earlier backup no longer writes there. The
-  question before a restore says so.
+- **A folder you left out is never written to by a restore**, also not from a backup made before you left it out. The
+  question before a restore says so. Include the folder again to restore it too.
 - **A game never gets another game's backups because Lutris gave it the same number.** Lutris can give a removed game's
   number to the next game you add. Lodestar now keeps the two apart and, when it can't tell whether the backups are the
   game's, asks you on its page. A game you renamed or moved keeps its backups. Nothing is deleted.

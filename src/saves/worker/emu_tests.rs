@@ -87,6 +87,29 @@ fn a_save_comes_back_and_nothing_beside_it_is_touched() {
     assert_eq!(read(&h.home.join("roms/gba/Quest.gba")), "rom");
 }
 
+/// One of the game's files left out since: a restore puts back the others only.
+#[test]
+fn a_file_left_out_is_not_restored() {
+    let h = quest();
+    let dir = h.ra.join("saves/mGBA");
+    let (save, clock) = (dir.join("Quest.srm"), write(&dir.join("Quest.rtc"), b"clock"));
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h);
+    assert_eq!(b.files, 2);
+    for f in [&save, &clock] {
+        fs::write(f, b"since").unwrap();
+    }
+    let info = || find::GameInfo { off: vec![clock.clone()], ..h.info() };
+    let got = job(&h, Job::Restore { game: info(), backup: b.path.clone() });
+    let ok = got.iter().any(|d| matches!(d, Done::Restored { result: Ok(r), .. } if r.left.len() == 1));
+    assert!(ok, "{got:?}");
+    assert_eq!((read(&save).as_str(), read(&clock).as_str()), ("save", "since"));
+    // In a folder the player added, nothing is left out.
+    let own = find::GameInfo { off: vec![clock.clone()], own: vec![dir.clone()], ..h.info() };
+    job(&h, Job::Restore { game: own, backup: b.path });
+    assert_eq!(read(&clock), "clock");
+}
+
 #[test]
 fn a_restore_goes_where_the_emulator_saves_now() {
     let mut h = quest();
