@@ -146,6 +146,8 @@ pub enum Error {
     NotAllowed(PathBuf),
     /// Where a save folder is now can't be told (why, and what to do).
     Unplaced(String),
+    /// The game's Wine prefix isn't made yet: the game has to be started once first.
+    StartFirst(String),
     /// A link (or something that isn't a folder) on the way to a save file.
     Link(PathBuf),
     /// Something other than a plain file where a save file goes.
@@ -183,7 +185,7 @@ impl std::fmt::Display for Error {
                     p.display()
                 )
             }
-            Error::Unplaced(why) => write!(f, "{why} {unchanged}"),
+            Error::Unplaced(why) | Error::StartFirst(why) => write!(f, "{why} {unchanged}"),
             Error::Link(p) => {
                 write!(f, "{} is a link; Lodestar never restores through links. {unchanged}", p.display())
             }

@@ -576,6 +576,33 @@ fn two_users_saves_are_not_mixed() {
     assert_eq!(files(&w.home), before);
 }
 
+/// The game's new prefix isn't made yet, or has no user: "Restore latest" says to start it first, on
+/// the page with why; nothing is changed.
+#[test]
+fn restore_latest_says_which_games_to_start_first() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    put(&old.join(ROAMING).join("MadeUpValley/slot.sav"), b"first");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let id = w.game(&new, None);
+    for made in [false, true] {
+        if made {
+            fs::create_dir_all(new.join("drive_c")).unwrap();
+        }
+        let before = files(&w.home);
+        w.st.restore_latest(&[id]);
+        settle(&mut w.st);
+        let (line, why) = w.st.saves.batch.as_ref().unwrap().start_first().expect("told apart");
+        assert_eq!(line, "Start Made-up Valley once, close it, then restore again.");
+        assert!(why.contains(&new.display().to_string()), "{why}");
+        let toast = w.st.toasts.iter().last().unwrap().text.clone();
+        assert_eq!(toast, "Made-up Valley needs to be started once first.");
+        assert_eq!(files(&w.home), before);
+    }
+}
+
 /// `WINEPREFIX` in the game's own launch options (or command) is the prefix it runs in.
 #[test]
 fn a_prefix_in_the_launch_options_counts() {

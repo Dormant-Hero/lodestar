@@ -2428,6 +2428,48 @@ fn a_double_click_on_the_backups_page_leaves_its_question_open() {
     assert!(drawn_at(&shown, "Restore saves?").is_some(), "still open");
 }
 
+/// "Restore latest" on the row of a game that isn't shown: it is shown then, with how it went.
+#[test]
+fn restore_latest_on_a_row_shows_how_it_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let games = [(1, "Made-up Quest"), (2, "Pretend Hills")];
+    st.library = Library::new(games.map(|(id, name)| fake_game(id, name, Source::Desktop)).to_vec());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    for (id, name) in games {
+        let saves = st.paths.home.join(".local/share").join(name);
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+        st.add_own_save_folder(id, saves.clone());
+        st.back_up_saves(&[id]);
+        saves_settle(&mut st);
+        std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+    }
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+        saves_settle(&mut st);
+    }
+    for (_, name) in games {
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let row = drawn_at(&shown, name).expect("its row").center().y;
+        let rows = shown.iter().filter(|(_, g)| g.text() == "Restore latest").map(|(r, _)| *r);
+        let far = |r: &egui::Rect| (r.center().y - row).abs();
+        let button = rows.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        click_at(&mut ui, &mut st, button);
+        saves_settle(&mut st);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let yes = drawn_last_at(&shown, "Restore").expect("the question's Restore");
+        click_at(&mut ui, &mut st, yes);
+        saves_settle(&mut st);
+        st.toasts.clear();
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let said = shown.iter().filter(|(_, g)| g.text().starts_with(&format!("Saves restored for {name}."))).count();
+        assert_eq!(said, 1, "{name}");
+    }
+}
+
 /// With its save folders left out, the question before a restore doesn't say there are no saves here.
 #[test]
 fn the_restore_question_knows_of_saves_in_left_out_folders() {

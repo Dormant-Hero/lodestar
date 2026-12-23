@@ -521,6 +521,29 @@ pub struct Batch {
     pub done: Vec<(GameId, String, Went)>,
 }
 
+impl Batch {
+    /// The games that have to be started once before their saves can be restored: one line for all of
+    /// them, and why, game by game.
+    pub fn start_first(&self) -> Option<(String, String)> {
+        let of = |(_, n, w): &(GameId, String, Went)| match w {
+            Went::StartFirst(why) => Some((n.clone(), format!("{n}: {why}"))),
+            _ => None,
+        };
+        let (names, why): (Vec<String>, Vec<String>) = self.done.iter().filter_map(of).unzip();
+        let line = match names.as_slice() {
+            [] => return None,
+            [one] => format!("Start {one} once, close it, then restore again."),
+            more => format!("Start these games once, close them, then restore again: {}.", more.join(", ")),
+        };
+        Some((line, why.join("\n\n")))
+    }
+
+    /// How each other game went.
+    pub fn others(&self) -> impl Iterator<Item = &(GameId, String, Went)> {
+        self.done.iter().filter(|(_, _, w)| !matches!(w, Went::StartFirst(_)))
+    }
+}
+
 /// How one game of "Restore latest for these" went.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Went {
@@ -531,6 +554,8 @@ pub enum Went {
     Same { notes: String, settings: bool },
     /// Not restored, and why.
     Not(String),
+    /// Not restored: the game has to be started once first, and why.
+    StartFirst(String),
 }
 
 impl Went {
@@ -548,7 +573,7 @@ impl Went {
                 format!("{name}: already has every save in its latest backup.")
             }
             Went::Same { notes, .. } => format!("{name}: already has every other save in its latest backup. {notes}"),
-            Went::Not(why) => format!("{name}: not restored ({why})."),
+            Went::Not(why) | Went::StartFirst(why) => format!("{name}: not restored ({why})."),
         }
     }
 }
@@ -1658,7 +1683,7 @@ impl AppState {
                     self.notify_long(r.message());
                 }
             }
-            Done::Restored { id, name, result, added, tidy }
+            Done::Restored { id, name, result, added, start_first, tidy }
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
                 self.saves.restoring = None;
@@ -1677,12 +1702,12 @@ impl AppState {
                     }
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
-                        Went::Not(why)
+                        if start_first { Went::StartFirst(why) } else { Went::Not(why) }
                     }
                 };
                 // The game's own result follows (its page and menus show the last one).
                 let line = match &went {
-                    Went::Not(why) => Err(why.clone()),
+                    Went::Not(why) | Went::StartFirst(why) => Err(why.clone()),
                     w => Ok(w.line(&name)),
                 };
                 self.saves.restored = Some((id, line));
@@ -1694,7 +1719,7 @@ impl AppState {
                 self.count_saves();
                 self.restore_next();
             }
-            Done::Restored { id, name, result, added, tidy } => {
+            Done::Restored { id, name, result, added, tidy, .. } => {
                 self.saves.restoring = None;
                 self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
@@ -1944,46 +1969,30 @@ pub(crate) fn names(v: &[&str]) -> String {
     }
 }
 
-/// "Restore latest for these", game by game: which were restored, which already had those saves,
-/// and which weren't, with why.
+/// "Restore latest for these" in one short line: how many games were restored, already had those saves
+/// or weren't restored. The Save backups page has the rest ([`Batch::start_first`], [`Went::line`]).
 fn batch_summary(done: &[(GameId, String, Went)]) -> String {
-    let ok: Vec<&str> =
-        done.iter().filter(|(_, _, w)| matches!(w, Went::Restored { .. })).map(|(_, n, _)| n.as_str()).collect();
-    let same: Vec<&str> =
-        done.iter().filter(|(_, _, w)| matches!(w, Went::Same { .. })).map(|(_, n, _)| n.as_str()).collect();
-    let mut parts = vec![];
-    if !ok.is_empty() {
-        parts.push(format!(
-            "Latest backups restored: {}. The save files that were replaced are kept as \"Before a restore\" backups.",
-            names(&ok)
-        ));
-    }
-    if !same.is_empty() {
-        parts.push(format!(
-            "Nothing to restore, they already have everything in their latest backup: {}.",
-            names(&same)
-        ));
-    }
-    let settings = |w: &Went| matches!(w, Went::Restored { settings: true, .. } | Went::Same { settings: true, .. });
-    let only: Vec<&str> = done.iter().filter(|(_, _, w)| settings(w)).map(|(_, n, _)| n.as_str()).collect();
-    if !only.is_empty() {
-        parts.push(format!("Only settings were in the backup, not the saves: {}.", names(&only)));
-    }
-    let not: Vec<String> = done
-        .iter()
-        .filter_map(|(_, n, w)| if let Went::Not(why) = w { Some(format!("{n} ({why})")) } else { None })
-        .collect();
-    let notes: Vec<String> = done
-        .iter()
-        .filter_map(|(_, n, w)| match w {
-            Went::Restored { notes, .. } if !notes.is_empty() => Some(format!("{n}: {notes}")),
-            _ => None,
-        })
-        .collect();
-    if !not.is_empty() {
-        parts.push(format!("Not restored: {}.", not.join("; ")));
-    }
-    parts.extend(notes);
+    let mut parts: Vec<String> = vec![];
+    // One game by its name, else how many.
+    let mut say = |is: &dyn Fn(&Went) -> bool, line: &dyn Fn(&str, bool) -> String| {
+        let of: Vec<&str> = done.iter().filter(|(_, _, w)| is(w)).map(|(_, n, _)| n.as_str()).collect();
+        match of.as_slice() {
+            [] => {}
+            [one] => parts.push(line(one, true)),
+            more => parts.push(line(&format!("{} games", more.len()), false)),
+        }
+    };
+    say(&|w| matches!(w, Went::Restored { settings: false, .. }), &|who, _| format!("Saves restored for {who}."));
+    say(&|w| matches!(w, Went::Restored { settings: true, .. }), &|who, _| {
+        format!("Only settings restored for {who}, no saves.")
+    });
+    say(&|w| matches!(w, Went::Same { .. }), &|who, one| {
+        format!("{who} already {} everything in the latest backup.", if one { "has" } else { "have" })
+    });
+    say(&|w| matches!(w, Went::StartFirst(_)), &|who, one| {
+        format!("{who} {} to be started once first.", if one { "needs" } else { "need" })
+    });
+    say(&|w| matches!(w, Went::Not(_)), &|who, _| format!("Not restored: {who}."));
     if parts.is_empty() { "Nothing to restore.".to_string() } else { parts.join(" ") }
 }
 
@@ -2283,10 +2292,23 @@ mod tests {
         ];
         assert_eq!(
             batch_summary(&done),
-            "Latest backups restored: Alpha and Omega. The save files that were replaced are kept as \"Before a restore\" backups. \
-             Nothing to restore, they already have everything in their latest backup: Beta. Not restored: Gamma (Delta is running). Omega: 1 file(s) \
-             changed while restoring."
+            "Saves restored for 2 games. Beta already has everything in the latest backup. Not restored: Gamma."
         );
+        // What the page has besides: every game but those to start once, which share a line.
+        let first = |n: &str| (9, n.to_string(), Went::StartFirst(format!("no prefix at /p/{n}")));
+        let settings = (5, "Sigma".to_string(), Went::Restored { notes: String::new(), settings: true });
+        let mut b = Batch { done: vec![done[0].clone(), first("Pi"), settings], ..Default::default() };
+        assert_eq!(
+            batch_summary(&b.done),
+            "Saves restored for Alpha. Only settings restored for Sigma, no saves. Pi needs to be started once first."
+        );
+        assert_eq!(b.start_first().unwrap().0, "Start Pi once, close it, then restore again.");
+        b.done.extend(["Rho", "Tau"].map(first));
+        assert!(batch_summary(&b.done).ends_with("no saves. 3 games need to be started once first."));
+        let (line, why) = b.start_first().unwrap();
+        assert_eq!(line, "Start these games once, close them, then restore again: Pi, Rho, Tau.");
+        assert_eq!(why, "Pi: no prefix at /p/Pi\n\nRho: no prefix at /p/Rho\n\nTau: no prefix at /p/Tau");
+        assert_eq!(b.others().map(|(_, n, _)| n.as_str()).collect::<Vec<_>>(), ["Alpha", "Sigma"]);
         assert_eq!(done[0].2.line("Alpha"), "Saves restored for Alpha.");
         assert_eq!(done[2].2.line("Gamma"), "Gamma: not restored (Delta is running).");
         assert_eq!(batch_summary(&[]), "Nothing to restore.");

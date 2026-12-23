@@ -215,7 +215,12 @@ impl DesktopUi {
             }
             Click::TickNone => page.checked.clear(),
             Click::Ask(a) => page.ask = Some(a),
-            Click::Restore(Ask::One { id, backup, .. }) => st.restore_saves(id, backup.path),
+            Click::Restore(Ask::One { id, backup, .. }) => {
+                // The game is shown: how its restore goes is said there, and stays.
+                let its = st.backed_up_games().into_iter().find(|e| e.id == Some(id));
+                page.sel = its.map(|e| e.key).or(page.sel.take());
+                st.restore_saves(id, backup.path);
+            }
             Click::Restore(Ask::Many { ids, .. }) => {
                 page.checked.clear();
                 st.restore_latest(&ids);
@@ -397,14 +402,18 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
-            for (_, name, w) in &b.done {
+            for (_, name, w) in b.others() {
                 let colour = match w {
                     Went::Restored { .. } => tone(ChipTone::Good, pal),
                     Went::Same { .. } => pal.dim,
-                    Went::Not(_) => pal.danger,
+                    Went::Not(_) | Went::StartFirst(_) => pal.danger,
                 };
                 let text = w.line(name);
                 ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+            }
+            if let Some((line, why)) = b.start_first() {
+                let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
+                ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
             }
             for (i, (_, name, _)) in b.queue.iter().enumerate() {
                 ui.horizontal(|ui| {

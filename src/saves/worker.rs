@@ -309,6 +309,8 @@ pub enum Done {
         result: Result<Restored, String>,
         /// The folders agreed to that it put saves in: the game's from now on.
         added: Vec<PathBuf>,
+        /// It was refused as the game has to be started once first (`restore::Error::StartFirst`).
+        start_first: bool,
         tidy: Tidy,
     },
     Looked {
@@ -806,7 +808,9 @@ fn do_job(
                 idle: &idle,
                 now: now(),
             };
-            let mut result = restore::restore(&req, restore::Faults::default()).map_err(|e| match e {
+            let result = restore::restore(&req, restore::Faults::default());
+            let start_first = matches!(result, Err(restore::Error::StartFirst(_)));
+            let mut result = result.map_err(|e| match e {
                 restore::Error::NotAllowed(p) => {
                     let never = places.shared_root(&p) || env.never.iter().any(|n| p.starts_with(n));
                     super::aim::not_its(&p, never).to_string()
@@ -825,7 +829,7 @@ fn do_job(
             }
             let tidy = ctx.tidy(&stay);
             let added = if result.is_ok() { added } else { vec![] };
-            send(Done::Restored { id: game.id, name: game.game.name.clone(), result, added, tidy });
+            send(Done::Restored { id: game.id, name: game.game.name.clone(), result, added, start_first, tidy });
             // (Folders it made in the prefix weren't there when it was looked through.)
             env.numbered = Default::default();
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
@@ -865,6 +869,7 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             name: game.game.name.clone(),
             result: Err(format!("Nothing was changed: {LOCKED}.")),
             added: vec![],
+            start_first: false,
             tidy: Tidy::default(),
         }),
         Job::Look { game } => {

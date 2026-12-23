@@ -57,6 +57,9 @@
   store's cloud. Restoring an earlier backup leaves such a folder as it is and says so.
 - **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
   old prefix was backed up, and the page said "Backed up". Now both are.
+- **Shorter messages after "Restore latest".** The message says in one line how many games were restored and how many
+  you need to start once first. The Save backups page lists the games to start in one line, with the folders when you
+  point at it. Restore latest on a game's row also shows that game, so you can see how it went.
 - **A save folder you added yourself comes back on a new computer too.** Restoring its backup there was refused until you
   added the same folder again. Now the question before the restore names the folder and where it goes, and Restore puts
   the saves back and adds the folder to the game's save folders. This also works for backups you already have.

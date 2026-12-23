@@ -506,7 +506,7 @@ impl Now<'_> {
         let p = match &self.prefix {
             PrefixNow::At(p) => p,
             PrefixNow::NotYet(p) => {
-                return Err(Error::Unplaced(format!(
+                return Err(Error::StartFirst(format!(
                     "{} runs in the Wine prefix {} now, which isn't there yet. Start the game once so it is made, close \
                      it, then restore again. If it no longer runs with Wine or Proton, put the files back by hand: the \
                      backup is a zip file.",
@@ -611,7 +611,7 @@ impl Now<'_> {
         }
         match places.as_slice() {
             [(_, to)] => Ok(to.clone()),
-            [] if users.is_empty() => Err(Error::Unplaced(format!(
+            [] if users.is_empty() => Err(Error::StartFirst(format!(
                 "{}'s Wine prefix ({}) has no user folder yet. Start the game once so it is made, close it, then restore \
                  again.",
                 self.name,
@@ -883,7 +883,7 @@ mod tests {
             fs::create_dir_all(&own).unwrap();
             let g = GameInfo { launch_prefix: Some(new.clone()), own: vec![own], ..Default::default() };
             let i = index(&from, "<prefix>/drive_c/users/player/AppData/Roaming/Valley");
-            matches!(aim(&g, &env, None, &i).roots, Err(Error::Unplaced(_)))
+            matches!(aim(&g, &env, None, &i).roots, Err(Error::Unplaced(_) | Error::StartFirst(_)))
         };
         let in_old = old.join("drive_c/users/player/AppData/Local/Valley");
         assert!(refused(home.join("ValleyMods")) && refused(home.join("mods/Valley")) && refused(in_old));
