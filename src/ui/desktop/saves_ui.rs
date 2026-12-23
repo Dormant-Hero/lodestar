@@ -592,7 +592,8 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
             let sub = if b.newer {
                 format!("{} · Made by a newer Lodestar: update Lodestar to restore it", size_label(b.size))
             } else {
-                format!("{} · {}", size_label(b.size), b.kind.label())
+                let what = if b.settings { " · only its settings" } else { "" };
+                format!("{} · {}{what}", size_label(b.size), b.kind.label())
             };
             row(ui, pal, &when_label(b.created), &[(sub, pal.dim)], |ui| {
                 if b.newer {

@@ -2563,6 +2563,34 @@ fn the_restore_question_knows_of_saves_in_left_out_folders() {
     }
 }
 
+/// A game's Save backups dialog says which of its backups have only its settings.
+#[test]
+fn the_dialog_says_which_backups_are_settings_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let list = serde_json::json!({"games": [{"name": "Made-up Quest", "files": [{"path": "<xdgData>/madeup"}]}]});
+    std::fs::write(st.paths.cache_dir.join("save-backups/manifest.json"), list.to_string()).unwrap();
+    for name in ["UserSettings.ini", "slot.sav"] {
+        std::fs::write(saves.join(name), name).unwrap();
+        st.back_up_saves(&[1]);
+        saves_settle(&mut st);
+    }
+    let mut ui = DesktopUi::new();
+    ui.dlg.saves = super::saves_ui::SavesDlg::open(&mut st, 1);
+    let mut shown = vec![];
+    for _ in 0..4 {
+        saves_settle(&mut st);
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    let rows: Vec<&str> = shown.iter().map(|(_, g)| g.text()).filter(|t| t.contains("· Backed up by you")).collect();
+    let said: Vec<bool> = rows.iter().map(|t| t.ends_with(" · only its settings")).collect();
+    assert_eq!(said, [false, true], "the newest first: {rows:?}");
+}
+
 /// The top bar's texts in a 1400 px window after a few frames.
 fn top_bar_texts(ui: &mut DesktopUi, st: &mut AppState) -> Vec<String> {
     let mut shown = vec![];
