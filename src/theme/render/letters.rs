@@ -22,9 +22,7 @@ const LETTER: usize = 4_000;
 const OUTLINE: f32 = 20.0;
 
 /// How often egui draws a letter of one size: once for each quarter of a pixel it may start at.
-/// The scripts with thousands of letters (from here on) always start at a whole one.
 const STARTS: u8 = 4;
-const WHOLE_PIXELS: char = '\u{2e80}';
 
 /// The largest letter egui keeps in the texture, in pixels across or down, and the widest
 /// texture it makes.
@@ -137,7 +135,7 @@ impl Letters {
                 Drawn::Letter(c) if c.is_ascii() => &mut asked.ascii[c as usize],
                 _ => asked.others.entry(drawn).or_default(),
             };
-            let starts = if c < WHOLE_PIXELS { STARTS } else { 1 };
+            let starts = if on_whole_pixels(c) { 1 } else { STARTS };
             for order in [ASKED, PAINTED].into_iter().filter(|o| new[*o]) {
                 if asked[order] >= starts {
                     continue;
@@ -206,6 +204,11 @@ impl Frame<'_, '_> {
         let px = font.size * self.ppp;
         letters.fit(&text, font, px, own, painting)
     }
+}
+
+/// Whether egui draws `c` at whole pixels only: the scripts with thousands of letters.
+fn on_whole_pixels(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{2b740}'..='\u{2b81f}')
 }
 
 #[cfg(test)]
@@ -282,5 +285,15 @@ mod tests {
             assert_eq!(fit(&letters, &sorted, false), 24, "{side}");
             assert!(fit(&letters, &mixed, true) < 24, "{side}");
         }
+    }
+
+    #[test]
+    fn only_kana_and_ideographs_start_at_whole_pixels() {
+        assert!(['\u{3042}', '\u{4e00}', '\u{9fff}'].into_iter().all(on_whole_pixels));
+        assert!(
+            !['a', '\u{2e80}', '\u{ac00}', '\u{e123}', '\u{f900}', '\u{ff21}', '\u{1f600}']
+                .into_iter()
+                .any(on_whole_pixels)
+        );
     }
 }
