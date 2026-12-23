@@ -96,11 +96,19 @@ pub struct Row {
 pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifest>) -> Vec<Row> {
     let roms = std::sync::Arc::new(super::emu::guard::Roms::of(games));
     let others = std::sync::Arc::new(find::others::Others::of(games, &config.save_backups));
+    let c = &config.save_backups;
+    let copy = |g: &Game| {
+        let own = c.games.get(&c.key(g)).and_then(crate::saves::GameRules::when);
+        let on = own.unwrap_or_else(|| c.when()) != super::rules::When::ByHand;
+        find::copies::Copy { info: GameInfo::of(g, c), on }
+    };
+    let by_id: std::collections::HashMap<_, &Game> = games.iter().map(|g| (g.id, g)).collect();
     games
         .iter()
         .filter(|g| crate::saves_app::can_back_up(g))
         .map(|g| {
             let mut info = GameInfo { others: Some(others.clone()), ..GameInfo::of(g, &config.save_backups) };
+            info.copies = others.copies(g.id).iter().filter_map(|id| by_id.get(id)).map(|g| copy(g)).collect();
             if let Some(e) = &mut info.emu {
                 e.roms = Some(roms.clone());
             }
@@ -231,6 +239,18 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
                     if files.len() == 1 { "" } else { "s" },
                     super::size_label(size(root, files))
                 );
+            }
+            for p in &l.numbered.found {
+                let _ = writeln!(out, "    (found by the game's number: {})", super::short_path(p, home));
+            }
+            for (p, why) in &l.numbered.passed {
+                let _ = writeln!(out, "    not taken: {} {}", super::short_path(p, home), why.line());
+            }
+            if l.numbered.cut {
+                let _ = writeln!(out, "    (its prefix holds too much to look through all of it by the game's number)");
+            }
+            for (p, whose) in &l.theirs {
+                let _ = writeln!(out, "    left to {}: {}", whose.copy(), super::short_path(p, home));
             }
             if l.found.too_many {
                 let _ = writeln!(out, "    (stopped at {} files: not a save folder)", super::walk::MAX_FILES);

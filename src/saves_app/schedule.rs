@@ -327,7 +327,7 @@ impl AppState {
     }
 
     /// When this game's saves are backed up: its own choice, else as all games.
-    fn game_when(&self, g: &Game) -> When {
+    pub(super) fn game_when(&self, g: &Game) -> When {
         self.game_rules(g).when().unwrap_or_else(|| self.config.save_backups.when())
     }
 

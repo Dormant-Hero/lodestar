@@ -380,6 +380,31 @@ mod tests {
         }
     }
 
+    /// A copy of a game looks after a save folder by its own backup, never by another game's that is
+    /// under the same number.
+    #[test]
+    fn another_copys_backups_are_its_own_only() {
+        use crate::saves::find::copies::newest;
+        let (w, mut c) = (World::new(About::default()), SavesConfig::default());
+        let folder = w.t.path().join("backups");
+        let game = |name: &str| Game { source: Source::Lutris, source_id: "12".into(), ..Game::blank(name) };
+        let of = |c: &SavesConfig, name: &str| newest(&GameInfo::of(&game(name), c), &folder).map(|b| b.game.name);
+        assert_eq!(of(&c, "Made-up Quest").as_deref(), Some("Made-up Quest"));
+        assert_eq!(of(&c, "Another Quest"), None, "not settled yet");
+        // Its own is in the first game's folder, and older.
+        let it = GameRef { source: "lutris".into(), source_id: "12".into(), name: "Another Quest".into() };
+        let root = w.t.path().join("home/Games/Quest/saves");
+        let roots = vec![RootIn { path: root, portable: String::new(), files: vec!["a.sav".into()] }];
+        let path = store::new_path(&store::game_dir(&folder, &it), 1_600_000_000);
+        let plan = Plan { game: it, kind: Kind::Manual, created: 1_600_000_000, roots, skipped: vec![] };
+        archive::write_about(&path, &plan, &About::default()).unwrap();
+        assert_eq!(of(&c, "Another Quest").as_deref(), Some("Another Quest"));
+        let h = Holder { name: "Another Quest".into(), id: "12-abc".into(), ..Holder::default() };
+        c.numbers.insert("lutris-12".into(), vec![h]);
+        assert_eq!(of(&c, "Another Quest").as_deref(), Some("Another Quest"));
+        assert_eq!(of(&c, "Made-up Quest").as_deref(), Some("Made-up Quest"));
+    }
+
     /// The game asked about gets another name in Lutris: it keeps its id and its answer.
     #[test]
     fn a_game_with_its_own_id_keeps_it_when_renamed() {

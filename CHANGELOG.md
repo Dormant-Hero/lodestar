@@ -43,6 +43,12 @@
   was shown as backed up. Its settings are still backed up.
 - Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
   them no longer shows the saves as changed since the backup.
+- **More saves are found for games that run with Wine or Proton outside Steam**, also in a prefix several games share:
+  those in a folder named for the game's number in a store. The page says so, and you can leave the folder out. A folder
+  that may be another game's in your library is never taken.
+- **Two copies of one game no longer back up each other's saves**: a Windows version leaves those of the Linux version to
+  it, and a copy from no store leaves Steam's folder to the Steam version, once that copy's saves are backed up or in its
+  store's cloud. Restoring an earlier backup leaves such a folder as it is and says so.
 - **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
   old prefix was backed up, and the page said "Backed up". Now both are.
 - **A folder you left out is never written to by a restore**, also not from a backup made before you left it out. The
@@ -52,6 +58,13 @@
   game's, asks you on its page. A game you moved keeps its backups; after you rename one in Lutris, Lodestar may ask once.
   Nothing is deleted.
 - A game you removed from Lutris and added again gets back the save folders you added for it and those you left out.
+
+### Top bar
+- **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or
+  right of the bar, or take it off. It works with the keyboard and a controller too, and a small preview shows the
+  result. Reset brings back the standard layout; until you change something, the bar stays as it is.
+- What you take off stays in reach: under the More button (•••) on the bar, or with a right-click on the bar if you
+  switch the More button off. A filter you took off that is still on shows by the search, so you can see it and clear it.
 
 ### Settings
 - **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under

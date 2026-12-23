@@ -1019,6 +1019,69 @@ fn a_guessed_folder_that_was_left_out_is_not_restored() {
     assert_eq!((fs::read(&game).unwrap(), fs::read(&tool).unwrap()), (b"the save".to_vec(), b"used since".to_vec()));
 }
 
+/// Saves in a folder named for the game's number in a store, in a prefix others share: backed up,
+/// put back once lost, and where the game runs now; the other games' beside them stay as they are.
+#[test]
+fn saves_in_a_folder_named_for_the_games_number_are_backed_up_and_restored() {
+    let mut w = world(&["<root>/savegames/<storeUserId>/77123"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/other"));
+    prefix(&old, "player");
+    prefix(&new, "steamuser");
+    let store = old.join(ROAMING).join("Some Store");
+    put(&store.join("77123/remote/slot0.dat"), b"the save");
+    put(&store.join("88123/remote/slot0.dat"), b"another game's");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.page(id).backed_up());
+    let b = w.st.latest_backup(id).unwrap();
+    assert_eq!(b.files, 1);
+    fs::remove_dir_all(store.join("77123")).unwrap();
+    put(&store.join("88123/remote/slot0.dat"), b"played on");
+    w.restore(id, b.path.clone()).unwrap();
+    assert_eq!(fs::read(store.join("77123/remote/slot0.dat")).unwrap(), b"the save");
+    assert_eq!(fs::read(store.join("88123/remote/slot0.dat")).unwrap(), b"played on");
+    let id = w.game(&new, None);
+    w.restore(id, b.path.clone()).unwrap();
+    let there = new.join("drive_c/users/steamuser/AppData/Roaming/Some Store");
+    assert_eq!(fs::read(there.join("77123/remote/slot0.dat")).unwrap(), b"the save");
+    assert!(!there.join("88123").exists());
+    w.page(id);
+    assert!(w.st.page_saves(id).unwrap().by_number, "said on the page, as it may be wrong");
+    // It isn't the game's after all: left out, an earlier backup doesn't write there either.
+    put(&there.join("77123/remote/slot0.dat"), b"something else's");
+    w.st.leave_out_save_folder(id, there.join("77123"));
+    settle(&mut w.st);
+    w.st.count_newer(id, &b.path);
+    settle(&mut w.st);
+    assert!(w.st.left_note(id, &b.path).unwrap().contains("won't be put back"), "said before");
+    let said = w.restore(id, b.path.clone()).unwrap_err();
+    assert!(said.contains("you left that folder out"), "{said}");
+    assert_eq!(fs::read(there.join("77123/remote/slot0.dat")).unwrap(), b"something else's");
+    w.st.include_save_folder(id, &there.join("77123"));
+    settle(&mut w.st);
+    // The library has the game twice: whose the folder is can't be told.
+    let mut g = ScannedGame::new(Source::Desktop, "valley-2.desktop", "Made-Up Valley!");
+    g.launch = Some(LaunchSpec::Command { program: "true".into(), args: vec![], cwd: None, env: vec![] });
+    let mut db = crate::db::Db::open(&w.st.paths.db_file()).unwrap();
+    let first = w.st.library.get(id).unwrap().launch.clone();
+    let mut again = ScannedGame::new(Source::Desktop, "valley.desktop", "Made-up Valley");
+    again.launch = first;
+    db.merge_scan(&[again, g], &[Source::Desktop]).unwrap();
+    w.st.reload_library();
+    assert_eq!(w.st.library.games.len(), 2);
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(!w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    assert_eq!(w.st.page_saves(id).unwrap().passed.len(), 1);
+    let said = w.restore(id, b.path.clone()).unwrap_err();
+    assert!(said.contains("twice") && said.contains("Add that folder"), "{said}");
+    // Told which, it goes there.
+    w.st.add_own_save_folder(id, there.join("77123"));
+    settle(&mut w.st);
+    w.restore(id, b.path).unwrap();
+    assert_eq!(fs::read(there.join("77123/remote/slot0.dat")).unwrap(), b"the save");
+}
+
 /// The library's games again, by their id in their source.
 fn library(w: &mut World, games: Vec<ScannedGame>) {
     let mut sources: Vec<Source> = games.iter().map(|g| g.source).collect();
@@ -1028,8 +1091,107 @@ fn library(w: &mut World, games: Vec<ScannedGame>) {
     w.st.reload_library();
 }
 
+/// "Made-up Valley" from no store, in the Wine prefix `p` (none: a Linux one).
+fn valley(id: &str, p: Option<&Path>) -> ScannedGame {
+    let mut g = ScannedGame::new(Source::Desktop, id, "Made-up Valley");
+    let env = p.map(|p| ("WINEPREFIX".into(), p.to_string_lossy().into_owned())).into_iter().collect();
+    g.launch = Some(LaunchSpec::Command { program: "true".into(), args: vec![], cwd: None, env });
+    g
+}
+
 fn id_of(w: &World, id: &str) -> GameId {
     w.st.library.games.iter().find(|g| g.source_id == id).unwrap().id
+}
+
+/// What the game's page shows, opened anew.
+fn folders(w: &mut World, id: GameId) -> Vec<PathBuf> {
+    w.st.saves.page_view = None;
+    w.page(id);
+    w.st.page_saves(id).unwrap().folders.iter().map(|f| f.path.clone()).collect()
+}
+
+/// The library has a game's Windows version and its native one: each keeps to its own saves, once
+/// the native one's are in a backup of its own.
+#[test]
+fn a_windows_copy_leaves_the_linux_copys_saves_to_it() {
+    let mut w = world(&["<winAppData>/MadeUpValley", "<xdgData>/MadeUpValley"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].files[1].when[0].os = Some("linux".into());
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let windows = p.join(ROAMING).join("MadeUpValley");
+    let linux = w.home.join(".local/share/MadeUpValley");
+    put(&windows.join("slot.sav"), b"windows");
+    put(&linux.join("slot.sav"), b"linux");
+    library(&mut w, vec![valley("wine", Some(&p))]);
+    let id = id_of(&w, "wine");
+    let both = vec![linux.clone(), windows.clone()];
+    assert_eq!(folders(&mut w, id), both, "no other copy: a wrong guess loses nothing");
+    w.back_up(id, Kind::Manual);
+    let earlier = w.st.latest_backup(id).unwrap().path;
+
+    library(&mut w, vec![valley("wine", Some(&p)), valley("native", None)]);
+    let (id, native) = (id_of(&w, "wine"), id_of(&w, "native"));
+    assert_eq!(folders(&mut w, id), both, "nobody else backs them up yet");
+    w.back_up(native, Kind::Manual);
+    assert_eq!(folders(&mut w, id), std::slice::from_ref(&windows));
+    assert_eq!(w.st.page_saves(id).unwrap().theirs.len(), 1);
+    assert_eq!(folders(&mut w, native), std::slice::from_ref(&linux));
+    // An earlier backup has them too: they stay as they are, and that is said.
+    put(&windows.join("slot.sav"), b"spoiled");
+    put(&linux.join("slot.sav"), b"played on");
+    let said = w.restore(id, earlier.clone()).unwrap();
+    assert!(said.contains("the Linux version"), "{said}");
+    assert_eq!(fs::read(windows.join("slot.sav")).unwrap(), b"windows");
+    assert_eq!(fs::read(linux.join("slot.sav")).unwrap(), b"played on");
+    // The native one is backed up only by hand, or that folder left out there: as before.
+    w.st.set_game_when(native, Some(crate::saves::rules::When::ByHand));
+    assert_eq!(folders(&mut w, id), both);
+    w.st.set_game_when(native, None);
+    assert_eq!(folders(&mut w, id), [windows]);
+    w.st.leave_out_save_folder(native, linux.clone());
+    settle(&mut w.st);
+    assert_eq!(folders(&mut w, id), both);
+    w.restore(id, earlier).unwrap();
+    assert_eq!(fs::read(linux.join("slot.sav")).unwrap(), b"linux");
+}
+
+/// A copy from no store doesn't take Steam's own folder of the same game in the library.
+#[test]
+fn a_copy_from_no_store_leaves_steams_folder_to_the_steam_copy() {
+    let mut w = world(&["<winAppData>/MadeUpValley", "<root>/userdata/<storeUserId>/4242/remote"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].steam = vec![4242];
+    data.games[0].files[1].when = vec![When { os: None, store: Some("steam".into()) }];
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    let steam = w.home.join(".local/share/Steam");
+    fs::create_dir_all(steam.join("steamapps")).unwrap();
+    let remote = steam.join("userdata/77/4242/remote");
+    put(&remote.join("slot.sav"), b"steam's");
+    let p = w.home.join("Games/valley");
+    prefix(&p, "player");
+    let own = p.join(ROAMING).join("MadeUpValley");
+    put(&own.join("slot.sav"), b"this copy's");
+    library(&mut w, vec![valley("wine", Some(&p))]);
+    let id = id_of(&w, "wine");
+    assert_eq!(folders(&mut w, id), [remote.clone(), own.clone()], "it may really save there");
+    w.back_up(id, Kind::Manual);
+    let earlier = w.st.latest_backup(id).unwrap().path;
+    // Steam's cloud keeps them.
+    let mut g = ScannedGame::new(Source::Steam, "4242", "Made-up Valley");
+    g.launch = Some(LaunchSpec::Steam { appid: 4242 });
+    library(&mut w, vec![valley("wine", Some(&p)), g]);
+    let id = id_of(&w, "wine");
+    assert_eq!(folders(&mut w, id), std::slice::from_ref(&own));
+    put(&remote.join("slot.sav"), b"played on");
+    let said = w.restore(id, earlier).unwrap();
+    assert!(said.contains("the Steam version"), "{said}");
+    assert_eq!(fs::read(remote.join("slot.sav")).unwrap(), b"played on");
+    let steams = id_of(&w, "4242");
+    assert_eq!(folders(&mut w, steams), [remote]);
 }
 
 /// Two people's Steam accounts on this computer: one backup has the saves of both, and every
