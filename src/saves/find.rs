@@ -1585,6 +1585,20 @@ pub fn game_folders(l: &Located, env: &Env) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The one of the game's folders `path` is in, for its name (`<base>/…`): its install folder, else (a
+/// Lutris game added by hand has only its .exe) the outermost of the others. `folders`: [`game_folders`].
+pub fn base_of(install: Option<&Path>, folders: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    match install {
+        Some(d) => Some(d.to_path_buf()),
+        None => outermost(folders).into_iter().find(|d| path.starts_with(d)).cloned(),
+    }
+}
+
+/// The folders that are in none of the others.
+pub fn outermost(folders: &[PathBuf]) -> Vec<&PathBuf> {
+    folders.iter().filter(|d| !folders.iter().any(|o| o != *d && d.starts_with(o))).collect()
+}
+
 /// Whether `d`, in the prefix others share `prefix`, isn't a game's own folder: it holds the
 /// prefix's drive, is one of the drive's folders that hold many programs (`Program Files`,
 /// `Games` …; a game's own `drive_c/FALLOUT2` is fine), or is in its users' or Windows' folders.

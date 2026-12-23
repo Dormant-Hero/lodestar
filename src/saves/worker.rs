@@ -1355,7 +1355,8 @@ fn back_up_found(
             super::size_label(bytes)
         ));
     }
-    let base = g.install_dir.as_deref();
+    let folders = find::game_folders(l, env);
+    let base = |root: &Path| find::base_of(g.install_dir.as_deref(), &folders, root);
     let listed = store::list_game(folder, &g.game, &g.split);
     // Never older than the game's newest backup (a clock set back): the newest stays the one
     // made last, so the backups-kept limit never takes it.
@@ -1370,7 +1371,7 @@ fn back_up_found(
             .iter()
             .map(|(root, files)| archive::RootIn {
                 path: root.clone(),
-                portable: find::portable(root, l.prefix.as_deref(), base, &env.home),
+                portable: find::portable(root, l.prefix.as_deref(), base(root).as_deref(), &env.home),
                 files: files.iter().cloned().collect(),
             })
             .collect(),
@@ -1978,6 +1979,34 @@ mod tests {
         // Bought elsewhere (no store's cloud keeps it): backed up.
         let other = GameInfo { stores: &[], ..g };
         assert_eq!(back_up(&other, &env, Some(&m), &folder, Kind::AfterPlay, 400, true), Outcome::Same);
+    }
+
+    /// A game added to Lutris by hand has only its program's folders: its save folder is named by the outer one,
+    /// so that it is found where the game is on another computer.
+    #[test]
+    fn a_save_folder_beside_a_hand_added_program_is_named_by_the_games_folder() {
+        use super::super::manifest::{Data, Entry, FileEntry};
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().to_path_buf();
+        let own = home.join("Games/Valley");
+        for f in ["bin/valley", "saves/a.sav"] {
+            fs::create_dir_all(own.join(f).parent().unwrap()).unwrap();
+            fs::write(own.join(f), b"one").unwrap();
+        }
+        let files = vec![FileEntry { path: "<base>/saves".into(), ..Default::default() }];
+        let games = vec![Entry { name: "Valley".into(), files, ..Default::default() }];
+        let m = Manifest::new(Data { games, ..Default::default() });
+        let g = GameInfo {
+            game: archive::GameRef { source: "lutris".into(), source_id: "1".into(), name: "Valley".into() },
+            names: vec!["Valley".into()],
+            bases: vec![own.join("bin"), own],
+            ..Default::default()
+        };
+        let folder = home.join("backups");
+        assert!(matches!(back_up(&g, &env_at(&home), Some(&m), &folder, Kind::Manual, 100, false), Outcome::Made(_)));
+        let made = store::list_game(&folder, &g.game, &g.split);
+        let idx = archive::read_index(&made[0].path).unwrap();
+        assert_eq!(idx.roots.iter().map(|r| r.portable.as_str()).collect::<Vec<_>>(), ["<base>/saves"]);
     }
 
     /// The Save backups page's list of games a backup of many games leaves out: the same games

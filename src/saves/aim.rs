@@ -205,8 +205,10 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
             let path = match path {
                 Ok(p) => p,
                 Err(why) => {
-                    // (In the home folder it is placed by its name there alone.)
+                    // (In the home folder it is placed by its name there alone. Never where the game's folder was
+                    // on another computer: the list says it is in that one.)
                     let home = named(r, "<home>").map(|(_, rel)| env.home.join(rel));
+                    let home = home.filter(|at| now.by_the_list(at, &files, &places).is_empty());
                     offers.extend(home.and_then(|to| Offer::of((g, env, m), prefix, r, &files, &to)));
                     return Err(why);
                 }
@@ -228,7 +230,8 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                     path.display()
                 )));
             }
-            let portable = find::portable(&path, prefix, now.install.as_deref(), &env.home);
+            let base = find::base_of(now.install.as_deref(), &now.bases, &path);
+            let portable = find::portable(&path, prefix, base.as_deref(), &env.home);
             let path = path.to_str().ok_or_else(|| Error::NotAllowed(path.clone()))?.to_string();
             Ok(RootRec { path, portable, added: r.added })
         })
@@ -387,6 +390,11 @@ impl Now<'_> {
         if fits(places, &at, files) {
             return Ok(at);
         }
+        // The game's own folder, from before its name was kept for a game without an install folder.
+        let cands = self.by_the_list(&at, files, places);
+        if !cands.is_empty() {
+            return self.the_one(cands, &at);
+        }
         // Wine made the prefix's Documents a link to the home folder's; now it is a real folder.
         let docs = crate::emulation::detect::xdg_user_dir(&self.env.home, "xdg-documents");
         if let (PrefixNow::At(p), Some(rel)) =
@@ -400,6 +408,57 @@ impl Now<'_> {
         // (A folder others share, or Lodestar's, never becomes the game's by adding it.)
         let never = places.shared_root(&at) || self.env.never.iter().any(|n| at.starts_with(n));
         Err(not_its(&at, never))
+    }
+
+    /// Where the list has the save folder `path` in the game's own folder (`<base>/…`), which was elsewhere:
+    /// the places that would be in its folders now.
+    fn by_the_list(&self, path: &Path, files: &[PathBuf], places: &Places) -> Vec<PathBuf> {
+        // (Those in home the list names as such.)
+        let env = self.env;
+        if files.is_empty() || [&env.xdg_data, &env.xdg_config].iter().any(|d| path.starts_with(d)) {
+            return vec![];
+        }
+        let parts: Vec<Component> = path.components().collect();
+        let mut out: Vec<PathBuf> = vec![];
+        let mut same_name: Vec<PathBuf> = vec![];
+        for b in &self.bases {
+            for n in 0..parts.len() {
+                let (was, rel) = parts.split_at(parts.len() - n);
+                let at = rel.iter().fold(b.clone(), |d, c| d.join(c));
+                let named = |f: &PathBuf| places.patterns.iter().any(|x| x.base == *b && x.takes(&at.join(f)));
+                if !files.iter().all(named) {
+                    continue;
+                }
+                if was.last().map(|c| c.as_os_str()) == b.file_name() && !same_name.contains(&at) {
+                    same_name.push(at.clone());
+                }
+                if !out.contains(&at) {
+                    out.push(at);
+                }
+            }
+        }
+        // (The folder had the name of one of the game's: that one.)
+        if same_name.len() == 1 { same_name } else { out }
+    }
+
+    /// The one of `cands` the saves of `path` go to: the only one, or the only one with saves now.
+    fn the_one(&self, mut cands: Vec<PathBuf>, path: &Path) -> Result<PathBuf, Error> {
+        if cands.len() > 1 {
+            let has: Vec<PathBuf> = cands.iter().filter(|c| self.saves_in(c)).cloned().collect();
+            if has.len() == 1 {
+                cands = has;
+            }
+        }
+        if let [one] = cands.as_slice() {
+            return Ok(one.clone());
+        }
+        Err(Error::Unplaced(format!(
+            "These saves were in {}, and {} has more than one folder now that could be theirs. Add the one it saves in to \
+             its Save backups (Advanced → Add folder…), then restore again. If that doesn't help, put the files back by \
+             hand: the backup is a zip file.",
+            path.display(),
+            self.name
+        )))
     }
 
     /// `path` is one of the player's own folders for the game, is in one, or holds their own file.
@@ -453,7 +512,18 @@ impl Now<'_> {
         // (Minecraft: this instance's own folder for worlds.)
         let worlds = self.install.as_deref().filter(|_| self.minecraft).map(|b| find::worlds_in(b, rel));
         let rel = worlds.as_deref().unwrap_or(rel);
-        match &self.install {
+        // (A Lutris game added by hand has no install folder: the folders of its program.)
+        let install = match (&self.install, find::outermost(&self.bases).as_slice()) {
+            (None, _) if fits(places, path, files) => return Ok(path.to_path_buf()),
+            (None, [one]) => Some((*one).clone()),
+            (None, [_, _, ..]) => {
+                let listed = self.by_the_list(path, files, places);
+                let all = || find::outermost(&self.bases).into_iter().map(|b| b.join(rel)).collect();
+                return self.the_one(if listed.is_empty() { all() } else { listed }, path);
+            }
+            (install, _) => (*install).clone(),
+        };
+        match &install {
             Some(b) if same_dir(was, b) => Ok(b.join(rel)),
             Some(b) if walk::kind_of(b) == Kind::Dir => {
                 let to = b.join(rel);
@@ -491,7 +561,6 @@ impl Now<'_> {
                 self.name,
                 b.display()
             ))),
-            None if fits(places, path, files) => Ok(path.to_path_buf()),
             None => Err(Error::Unplaced(format!(
                 "These saves go in {}'s install folder, and Lodestar doesn't know where that is now. Install the game, \
                  then restore again.",
@@ -950,5 +1019,82 @@ mod tests {
         };
         assert!(matches!(of(&data), Err(Error::Unplaced(_))));
         assert_eq!(of(&config).unwrap()[0].path, config.to_string_lossy());
+    }
+
+    fn env_in(home: &Path) -> Env {
+        let (xdg_data, xdg_config) = (home.join(".local/share"), home.join(".config"));
+        Env { home: home.to_path_buf(), xdg_data, xdg_config, ..Default::default() }
+    }
+
+    /// The list knows "Valley" by these paths.
+    fn valley(paths: &[&str]) -> Manifest {
+        use super::super::manifest::{Data, Entry, FileEntry};
+        let file = |p: &&str| FileEntry { path: p.to_string(), tags: vec!["save".into()], ..Default::default() };
+        let entry = Entry { name: "Valley".into(), files: paths.iter().map(file).collect(), ..Default::default() };
+        Manifest::new(Data { games: vec![entry], ..Default::default() })
+    }
+
+    /// A game known by the folders of its program alone (added to Lutris by hand), which is elsewhere on this
+    /// computer: its saves go in its own folder, whether the backup has that folder's name or is from before,
+    /// and the old computer's folder is never offered.
+    #[test]
+    fn saves_in_a_hand_added_games_own_folder_go_where_it_is_now() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let env = env_in(&home);
+        let m = valley(&["<base>/saves", "<xdgData>/Valley/saves"]);
+        let (old, new) = (home.join("Games/Valley"), home.join("Spiele/Linux/Valley"));
+        fs::create_dir_all(new.join("bin")).unwrap();
+        let game = |bases: &[&PathBuf]| GameInfo {
+            names: vec!["Valley".into()],
+            bases: bases.iter().map(|b| b.to_path_buf()).collect(),
+            others: Some(Default::default()),
+            ..Default::default()
+        };
+        let from = old.join("saves");
+        for portable in ["<base>/saves", "<home>/Games/Valley/saves", ""] {
+            // (Its program is in `bin`: the folder above is the game's too.)
+            for bases in [vec![&new], vec![&new.join("bin"), &new]] {
+                let a = aim(&game(&bases), &env, Some(&m), &index(&from, portable));
+                let r = &a.roots.unwrap()[0];
+                assert_eq!(
+                    (r.path.as_str(), r.portable.as_str()),
+                    (new.join("saves").to_str().unwrap(), "<base>/saves")
+                );
+                assert!(a.offers.is_empty(), "{portable}: {:?}", a.offers);
+            }
+        }
+        // Two folders of that name could be meant: refused, unless only one has saves.
+        let two = home.join("Copies/Valley");
+        fs::create_dir_all(&two).unwrap();
+        for portable in ["<base>/saves", "<home>/Games/Valley/saves"] {
+            let a = aim(&game(&[&new, &two]), &env, Some(&m), &index(&from, portable));
+            assert!(matches!(a.roots, Err(Error::Unplaced(_))) && a.offers.is_empty(), "{portable}: {:?}", a.offers);
+        }
+        fs::create_dir_all(two.join("saves")).unwrap();
+        fs::write(two.join("saves/slot.sav"), b"x").unwrap();
+        let a = aim(&game(&[&new, &two]), &env, Some(&m), &index(&from, "<base>/saves"));
+        assert_eq!(a.roots.unwrap()[0].path, two.join("saves").to_string_lossy());
+        // Where the game is isn't known here, or the list doesn't have the folder: as before.
+        let i = index(&from, "<home>/Games/Valley/saves");
+        assert!(aim(&game(&[]), &env, Some(&m), &i).roots.is_err());
+        let a = aim(&game(&[&new]), &env, Some(&valley(&["<xdgData>/Valley"])), &i);
+        assert!(a.roots.is_err());
+        assert_eq!(a.offers.iter().map(|o| &o.at[..]).collect::<Vec<_>>(), [std::slice::from_ref(&from)]);
+    }
+
+    /// Nothing moved: they go back where they were.
+    #[test]
+    fn a_hand_added_game_that_did_not_move_keeps_its_folder() {
+        let t = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(t.path()).unwrap();
+        let env = env_in(&home);
+        let (own, from) = (home.join("Games/Valley"), home.join("Games/Valley/bin/saves"));
+        fs::create_dir_all(own.join("bin")).unwrap();
+        let g = GameInfo { bases: vec![own.join("bin"), own], names: vec!["Valley".into()], ..Default::default() };
+        for portable in ["<base>/bin/saves", "<base>/saves", "<home>/Games/Valley/bin/saves"] {
+            let roots = aim(&g, &env, Some(&valley(&["<base>/saves"])), &index(&from, portable)).roots;
+            assert_eq!(roots.unwrap()[0].path, from.to_string_lossy(), "{portable}");
+        }
     }
 }
