@@ -28,6 +28,8 @@ pub enum Why {
     SharedPrefix,
     /// The list knows it, its saves are inside a Wine / Proton prefix, and Lodestar found none.
     NoPrefix,
+    /// A Minecraft instance: Lodestar knows where its worlds are, and it has none yet.
+    NoWorlds,
     /// The list knows it, and nothing is at any of its save paths here.
     NothingThere,
     /// An online game: automatic backups leave it out.
@@ -65,6 +67,8 @@ impl Why {
             } else {
                 Why::Found
             }
+        } else if !g.launcher_saves.is_empty() {
+            Why::NoWorlds
         } else if !l.known && l.prefix.is_some() && !l.prefix_own {
             Why::SharedPrefix
         } else if !l.known {
@@ -89,6 +93,7 @@ impl Why {
                  (add its save folder)"
             }
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
+            Why::NoWorlds => "Minecraft instances without worlds yet",
             Why::NothingThere => "in the list, but nothing is at its save paths",
             Why::Shipped => "no saves yet: only files the game came with (empty placeholders, default settings)",
             Why::Registry => "its progress is in the Windows registry, not in files: that can't be backed up yet",

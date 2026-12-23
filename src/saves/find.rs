@@ -322,6 +322,26 @@ pub fn launcher_saves(source: crate::model::Source, install_dir: Option<&Path>) 
     }
 }
 
+/// `rel` in a Minecraft instance's folder: when it is one of the places of its worlds, the one this
+/// instance uses. (An instance with both game folders uses `.minecraft`.)
+pub fn worlds_in(instance: &Path, rel: &Path) -> PathBuf {
+    let [new, old, plain] = ["minecraft/saves", ".minecraft/saves", "saves"].map(Path::new);
+    if ![new, old, plain].contains(&rel) {
+        return rel.to_path_buf();
+    }
+    let there = |p: &Path| walk::kind_of(&instance.join(p)) != walk::Kind::Missing;
+    let now = if there(Path::new("instance.json")) {
+        plain
+    } else if there(Path::new(".minecraft")) {
+        old
+    } else if there(Path::new("minecraft")) || rel == plain && there(Path::new("instance.cfg")) {
+        new
+    } else {
+        rel
+    };
+    now.to_path_buf()
+}
+
 /// The prefix the player set in the game's own launch options or command (`WINEPREFIX=… %command%`):
 /// Lodestar starts the game in it, whatever its launcher says. Not when only a launcher is started
 /// (Steam, Heroic, Lutris): the launcher starts the game, in the prefix of its own settings.
@@ -659,6 +679,8 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out.found.skip = g.off.iter().chain(&env.never).cloned().collect();
     out.prefix_own = out.prefix.as_deref().is_some_and(|p| own_prefix(g, env, p));
     out.folders = g.install_dir.iter().chain(&g.bases).cloned().collect();
+    // (Its launcher says where they are, without the list.)
+    out.known = !g.launcher_saves.is_empty();
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
     // The files the list calls settings, not saves (for Steam Cloud and Heroic below).
     // Each file the list's paths find, by the most specific path finding it: whether that path is
@@ -3428,6 +3450,25 @@ mod tests {
         }
     }
 
+    /// Worlds go to the folder the instance uses, whichever they were backed up from.
+    #[test]
+    fn worlds_go_where_the_instance_keeps_them() {
+        let h = home();
+        let of = |name: &str, has: &[&str], rel: &str| {
+            let inst = h.env.home.join(name);
+            has.iter().for_each(|f| touch(&inst.join(f)));
+            worlds_in(&inst, Path::new(rel)).to_string_lossy().into_owned()
+        };
+        let (new, old) = ("minecraft/saves", ".minecraft/saves");
+        assert_eq!(of("a", &["instance.cfg", "minecraft/options.txt"], old), new);
+        assert_eq!(of("b", &["instance.cfg", ".minecraft/options.txt"], new), old);
+        assert_eq!(of("c", &["instance.cfg", ".minecraft/options.txt", "minecraft/options.txt"], new), old);
+        assert_eq!(of("d", &["instance.json", "options.txt"], old), "saves");
+        // Not started yet: as it was, but for one of a launcher that has no such folder.
+        assert_eq!((of("e", &["instance.cfg"], old), of("e", &[], "saves")), (old.to_string(), new.to_string()));
+        assert_eq!(of("a", &[], "minecraft/screenshots"), "minecraft/screenshots");
+    }
+
     /// A Steam game's own Steam Cloud folder is found also when the list doesn't name it, and
     /// says Steam Cloud keeps its saves.
     #[test]
@@ -3444,6 +3485,11 @@ mod tests {
         let l = locate(&g, &h.env, Some(&Manifest::default()));
         assert_eq!(l.found.roots.keys().collect::<Vec<_>>(), [&inst.join("minecraft/saves")]);
         assert_eq!(l.found.file_count(), 1);
+        // Without worlds, Lodestar still knows where they would be.
+        let why = |g: &GameInfo| super::super::report::Why::of(&locate(g, &h.env, None), g, &[]);
+        assert_eq!(why(&g), super::super::report::Why::Found);
+        fs::remove_dir_all(inst.join("minecraft/saves")).unwrap();
+        assert_eq!(why(&g), super::super::report::Why::NoWorlds);
         // Only a Minecraft instance's folder is read so.
         assert!(launcher_saves(crate::model::Source::Steam, Some(&inst)).is_empty());
         assert!(launcher_saves(crate::model::Source::Minecraft, None).is_empty());

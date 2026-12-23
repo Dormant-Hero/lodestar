@@ -262,6 +262,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 "No saves in your folders for it yet."
             } else if !d.off.is_empty() {
                 "You left out every folder Lodestar found (Advanced)."
+            } else if st.library.get(d.id).is_some_and(|g| g.source == crate::model::Source::Minecraft) {
+                crate::saves::NO_WORLDS
             } else if v.known || v.unplaced.is_some() {
                 "No saves of this game were found on this computer."
             } else if new {

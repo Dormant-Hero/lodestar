@@ -1471,3 +1471,49 @@ fn a_new_computer_with_reversed_numbers_gets_every_game_its_own_saves() {
     }
     assert_eq!(files(&roaming).len(), names.len(), "and nothing else");
 }
+
+impl World {
+    /// Minecraft instances of a launcher, by folder: each a game of its name, and no other.
+    pub fn instances(&mut self, folders: &[(&str, &Path)]) -> Vec<GameId> {
+        let of = |(name, dir): &(&str, &Path)| {
+            let id = format!("prism:{}", dir.file_name().unwrap().to_string_lossy());
+            let mut g = ScannedGame::new(Source::Minecraft, id, *name);
+            g.install_dir = Some(dir.to_path_buf());
+            g
+        };
+        let games: Vec<ScannedGame> = folders.iter().map(of).collect();
+        let mut db = crate::db::Db::open(&self.st.paths.db_file()).unwrap();
+        db.merge_scan(&games, &[Source::Minecraft]).unwrap();
+        self.st.reload_library();
+        settle(&mut self.st);
+        folders.iter().map(|(n, _)| self.st.library.games.iter().find(|g| g.name == *n).unwrap().id).collect()
+    }
+}
+
+/// An instance made again, with the other game folder: its worlds go where it reads them. Before, it
+/// says that it has no worlds yet, on its page and in the list of what is left out.
+#[test]
+fn worlds_go_back_to_the_folder_the_instance_uses() {
+    let mut w = world(&[]);
+    let inst = w.home.join("PrismLauncher/instances/Pretend");
+    put(&inst.join("instance.cfg"), b"[General]");
+    let level = inst.join(".minecraft/saves/My World/level.dat");
+    put(&level, b"world");
+    let id = w.instances(&[("Minecraft: Pretend", &inst)])[0];
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    fs::remove_dir_all(inst.join(".minecraft")).unwrap();
+    put(&inst.join("minecraft/options.txt"), b"fov:70");
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(inst.join("minecraft/saves/My World/level.dat")).unwrap(), b"world");
+    assert!(!inst.join(".minecraft").exists(), "the launcher would use that one then");
+
+    let empty = ["Empty", "Bare"].map(|n| w.home.join("PrismLauncher/instances").join(n));
+    empty.iter().for_each(|d| put(&d.join("minecraft/options.txt"), b"fov:70"));
+    let ids = w.instances(&[("Minecraft: Empty", &empty[0]), ("Minecraft: Bare", &empty[1])]);
+    assert_eq!(w.page(ids[0]), SaveStatus::NoWorlds);
+    w.st.back_up_all_saves();
+    settle(&mut w.st);
+    let left = &w.st.saves.last_all.as_ref().unwrap().left;
+    assert_eq!(left.iter().map(|(_, _, o)| LeftOut::of(o)).collect::<Vec<_>>(), [LeftOut::NoWorlds; 2]);
+}

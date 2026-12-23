@@ -106,6 +106,8 @@ struct Now<'a> {
     /// The game's own folders: its install folder, a Lutris game's .exe folder.
     bases: Vec<PathBuf>,
     install: Option<PathBuf>,
+    /// It is a Minecraft instance.
+    minecraft: bool,
     /// The player's own folders for the game, as they set them.
     own: &'a [PathBuf],
     /// The backup holds saves of more than one Windows user.
@@ -168,6 +170,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         prefix: find::prefix_now(g, env),
         bases: find::game_folders(&located, env),
         install: g.install_dir.clone(),
+        minecraft: !g.launcher_saves.is_empty(),
         own: &g.own,
         many_users: users_in(index) > 1,
         known_then: index.roots.iter().any(|r| r.portable.starts_with("<prefix>")),
@@ -435,6 +438,9 @@ impl Now<'_> {
         files: &[PathBuf],
         places: &Places,
     ) -> Result<PathBuf, Error> {
+        // (Minecraft: this instance's own folder for worlds.)
+        let worlds = self.install.as_deref().filter(|_| self.minecraft).map(|b| find::worlds_in(b, rel));
+        let rel = worlds.as_deref().unwrap_or(rel);
         match &self.install {
             Some(b) if same_dir(was, b) => Ok(b.join(rel)),
             Some(b) if walk::kind_of(b) == Kind::Dir => {

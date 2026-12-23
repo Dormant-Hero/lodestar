@@ -162,6 +162,8 @@ pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its 
 /// Said after [`UNKNOWN_GAME`] for a game whose Wine prefix other games use too.
 pub const SHARED_PREFIX_NOTE: &str =
     "Its Wine prefix may hold other games too, so Lodestar doesn't guess which folders there are this game's.";
+/// A Minecraft instance without worlds.
+pub const NO_WORLDS: &str = "This Minecraft instance has no worlds yet.";
 /// [`UNKNOWN_GAME`] for one Lodestar has never seen played: it may just have no saves yet.
 pub const NOT_PLAYED: &str = "Lodestar hasn't seen this game played yet.";
 pub const NOT_PLAYED_ADD: &str = "If you already have saves, add its save folder.";

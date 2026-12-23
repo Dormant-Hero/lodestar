@@ -879,6 +879,7 @@ fn note(k: LeftOut) -> String {
         LeftOut::SharedPrefix => "Lodestar doesn't guess there: click a game to add its save folder.".into(),
         LeftOut::Registry => "Lodestar can't back that up yet.".into(),
         LeftOut::Emulated => "Click a game to see why, or to add its save folder.".into(),
+        LeftOut::NoWorlds => "They are backed up once they have a world.".into(),
         LeftOut::NoSaves => "Not installed, or not played here yet.".into(),
     }
 }

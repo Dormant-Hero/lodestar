@@ -241,6 +241,8 @@ pub enum SaveStatus {
     InBackups { when: i64, settings: bool },
     /// No saves here yet: `shipped`, only the files the game came with.
     NoSaves { shipped: bool },
+    /// A Minecraft instance without worlds.
+    NoWorlds,
     /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
     /// games too.
     Unknown { shared: bool },
@@ -304,6 +306,7 @@ impl SaveStatus {
                                                       have saved in it, add its save folder."
                 .into(),
             SaveStatus::NoSaves { shipped: false } => "No saves found yet".into(),
+            SaveStatus::NoWorlds => crate::saves::NO_WORLDS.into(),
             SaveStatus::Unknown { shared: false } => "Lodestar doesn't know where this game saves.".into(),
             SaveStatus::Unknown { shared: true } => "Lodestar doesn't know where this game saves. It runs in a Wine \
                                                       prefix other games share, so Lodestar doesn't guess which \
@@ -329,6 +332,7 @@ impl SaveStatus {
             SaveStatus::InBackups { settings: true, .. } => "Only settings in your backups".into(),
             SaveStatus::InBackups { .. } => "In your backups".into(),
             SaveStatus::NoSaves { .. } => "No saves yet".into(),
+            SaveStatus::NoWorlds => "No worlds yet".into(),
             SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
             SaveStatus::NotPlayed => "Not played yet".into(),
             SaveStatus::Registry => "Can't be backed up yet".into(),
@@ -429,6 +433,8 @@ pub enum LeftOut {
     Registry,
     /// Emulated, and Lodestar can't tell where their emulator saves.
     Emulated,
+    /// Minecraft instances without worlds.
+    NoWorlds,
     /// No saves on this computer.
     NoSaves,
 }
@@ -441,6 +447,7 @@ impl LeftOut {
             Outcome::NoSaves { why: crate::saves::report::Why::NoEntry, .. } => LeftOut::Unknown,
             Outcome::NoSaves { why: crate::saves::report::Why::SharedPrefix, .. } => LeftOut::SharedPrefix,
             Outcome::NoSaves { why: crate::saves::report::Why::Registry, .. } => LeftOut::Registry,
+            Outcome::NoSaves { why: crate::saves::report::Why::NoWorlds, .. } => LeftOut::NoWorlds,
             Outcome::NoSaves { why: crate::saves::report::Why::Unplaced(_), .. } => LeftOut::Emulated,
             _ => LeftOut::NoSaves,
         }
@@ -454,6 +461,7 @@ impl LeftOut {
             LeftOut::SharedPrefix => "In a Wine prefix other games may share".into(),
             LeftOut::Registry => "Their progress is in the Windows registry".into(),
             LeftOut::Emulated => "Emulated games whose saves Lodestar can't find yet".into(),
+            LeftOut::NoWorlds => "Minecraft instances without worlds yet".into(),
             LeftOut::NoSaves => "No saves found on this computer".into(),
         }
     }
@@ -1396,6 +1404,7 @@ impl AppState {
             (false, None) if v.shipped => SaveStatus::NoSaves { shipped: true },
             (false, None) if !v.known && !own && never_played(g) => SaveStatus::NotPlayed,
             (false, None) if !v.known && !own => SaveStatus::Unknown { shared: v.prefix_shared },
+            (false, None) if g.source == Source::Minecraft && !own => SaveStatus::NoWorlds,
             (false, None) => SaveStatus::NoSaves { shipped: false },
         })
     }

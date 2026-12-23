@@ -57,6 +57,10 @@
   store's cloud. Restoring an earlier backup leaves such a folder as it is and says so.
 - **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
   old prefix was backed up, and the page said "Backed up". Now both are.
+- A Minecraft instance without worlds is no longer listed as a game whose saves Lodestar can't find: it says that there
+  are no worlds yet.
+- Restoring a Minecraft backup puts the worlds in the folder the instance uses now, also when that has another name than
+  the one they were backed up from.
 - **Shorter messages after "Restore latest".** The message says in one line how many games were restored and how many
   you need to start once first. The Save backups page lists the games to start in one line, with the folders when you
   point at it. Restore latest on a game's row also shows that game, so you can see how it went.
