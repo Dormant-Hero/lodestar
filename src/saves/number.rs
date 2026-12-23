@@ -1,19 +1,19 @@
 //! Lutris numbers that change hands. Lutris can give the number of a removed game to the next one
 //! added, and a game's backups, added folders and choices are filed under it: the new game would
 //! get the other's. So what is under a number is checked to be this game's
-//! ([`settle`], by the name Lutris gives, the save-location list, or the place), and a game it isn't
+//! ([`settle`], by the name Lutris gives or the save-location list), and a game it isn't
 //! of gets an id of its own (`12-3fa9c1`) until the player says otherwise. Nothing is deleted, and
 //! the other game's backups stay as they are.
 //!
 //! Only Lutris: other launchers' ids are store ids, names or random, never given out twice.
 
-use super::find::{self, Env, GameInfo};
+use super::find::GameInfo;
 use super::manifest::Manifest;
 use super::store::{self, Backup};
 use crate::model::{GameId, Source};
 use crate::saves_app::name_key;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Whose backups and choices a game has, when its Lutris number was another game's (settings).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,7 +64,7 @@ pub fn reuses(source: Source) -> bool {
 
 /// Check that what is kept under the game's number is its own; when it isn't, `g` gets an id of its
 /// own, with none of the other's folders. None: nothing to note.
-pub fn settle(g: &mut GameInfo, folder: &Path, env: &Env, m: Option<&Manifest>) -> Option<(GameId, Found)> {
+pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<(GameId, Found)> {
     let n = g.number.take()?;
     let backups = store::list_game(folder, &g.game);
     if backups.is_empty() && n.folders_of.is_none() && n.others.is_empty() {
@@ -78,14 +78,14 @@ pub fn settle(g: &mut GameInfo, folder: &Path, env: &Env, m: Option<&Manifest>) 
     for h in &n.others {
         let game = super::archive::GameRef { source_id: h.id.clone(), ..g.game.clone() };
         let theirs = store::list_game(folder, &game);
-        if !theirs.is_empty() && belongs(g, &n.name, &theirs, env, m) {
+        if !theirs.is_empty() && belongs(g, &n.name, &theirs, None, m) {
             g.game = game;
             g.own.clear();
             g.off.clear();
             return Some((g.id, Found::Holder(Holder { name: n.name, ..h.clone() })));
         }
     }
-    if backups.is_empty() && n.folders_of.is_none() || belongs(g, &n.name, &backups, env, m) {
+    if backups.is_empty() && n.folders_of.is_none() || belongs(g, &n.name, &backups, n.folders_of.as_deref(), m) {
         return same;
     }
     let was = backups.first().map(|b| b.game.name.clone()).or(n.folders_of).unwrap_or_default();
@@ -102,30 +102,28 @@ fn named(name: &str, backups: &[Backup]) -> bool {
     !name.is_empty() && backups.iter().any(|b| name_key(&b.game.name) == name || name_key(&b.store_name) == name)
 }
 
-/// Whether these backups (or, with none, the folders kept for it) are of the game as it is now. The
-/// name the player gave it says nothing: it may have come from the other game with the number.
-fn belongs(g: &GameInfo, name: &str, backups: &[Backup], env: &Env, m: Option<&Manifest>) -> bool {
+/// Whether these backups (or, with none, the folders kept for the game `folders_of`) are of the
+/// game the launcher now calls `name`: made under that name, or both are one game in the
+/// save-location list. The place says nothing: another game may be in the first one's old prefix
+/// or folder. Nor does the name the player gave it: it may have come from the other game.
+fn belongs(g: &GameInfo, name: &str, backups: &[Backup], folders_of: Option<&str>, m: Option<&Manifest>) -> bool {
     if named(name, backups) {
         return true;
     }
-    let bare = GameInfo { own: vec![], off: vec![], names: vec![name.to_string()], ..g.clone() };
-    let l = find::locate(&bare, env, m);
-    let mut listed = backups.iter().map(|b| b.list.as_str()).filter(|l| !l.is_empty()).peekable();
-    if let Some((entry, _)) = &l.entry
-        && listed.peek().is_some()
-    {
-        // The list says which game each is, whatever the place: another may be in its old prefix.
-        return listed.any(|l| l == entry);
-    }
-    let kept: Vec<&PathBuf> = match backups {
-        [] => g.own.iter().chain(&g.off).collect(),
-        b => b.iter().flat_map(|b| b.roots.iter().map(|(r, _)| r)).collect(),
+    let listed = |steam, gog, name: &str| {
+        let m = m?;
+        m.find(steam, gog, &[name]).or_else(|| m.find_registry_only(steam, gog, &[name])).map(|e| e.name.clone())
     };
-    let mut places = find::game_folders(&l, env);
-    places.extend(l.prefix.clone().filter(|_| l.prefix_own));
-    // (Backups name a folder without links.)
-    let real: Vec<PathBuf> = places.iter().filter_map(|p| std::fs::canonicalize(p).ok()).collect();
-    kept.iter().any(|k| places.iter().chain(&real).any(|p| k.starts_with(p)))
+    let Some(now) = listed(g.steam_appid, g.gog_id, name) else { return false };
+    // (Backups from before the list's name was kept in them have only the game's.)
+    let then = |b: &Backup| match b.list.is_empty() {
+        true => listed(None, None, if b.store_name.is_empty() { &b.game.name } else { &b.store_name }),
+        false => Some(b.list.clone()),
+    };
+    match backups {
+        [] => folders_of.and_then(|n| listed(None, None, n)).is_some_and(|l| l == now),
+        b => b.iter().filter_map(then).any(|l| l == now),
+    }
 }
 
 #[cfg(test)]
@@ -139,7 +137,6 @@ mod tests {
     /// A backup folder with one backup of "Made-up Quest", number 12, whose saves were in `Quest`.
     struct World {
         t: tempfile::TempDir,
-        env: Env,
     }
 
     impl World {
@@ -159,14 +156,14 @@ mod tests {
             };
             let path = store::new_path(&store::game_dir(&t.path().join("backups"), &game), 1_700_000_000);
             archive::write_about(&path, &plan, &about).unwrap();
-            World { env: Env::detect(&home, vec![], vec![]), t }
+            World { t }
         }
 
         /// What is found for the game that has the number 12 now, and the id it goes by.
         fn settle(&self, g: Game, c: &SavesConfig, m: Option<&Manifest>) -> (Option<Found>, String) {
             let g = Game { id: 1, source: Source::Lutris, source_id: "12".into(), ..g };
             let mut info = GameInfo::of(&g, c);
-            let found = settle(&mut info, &self.t.path().join("backups"), &self.env, m);
+            let found = settle(&mut info, &self.t.path().join("backups"), m);
             (found.map(|f| f.1), info.game.source_id)
         }
 
@@ -175,10 +172,12 @@ mod tests {
         }
     }
 
+    /// (With "MQ Remade", another name of "Made-up Quest".)
     fn list(names: &[&str]) -> Manifest {
         let files = vec![FileEntry { path: "<base>/saves".into(), tags: vec!["save".into()], when: vec![] }];
         let entry = |n: &&str| Entry { name: n.to_string(), files: files.clone(), ..Default::default() };
-        Manifest::new(Data { games: names.iter().map(entry).collect(), ..Default::default() })
+        let aliases = vec![("MQ Remade".to_string(), "Made-up Quest".to_string())];
+        Manifest::new(Data { games: names.iter().map(entry).collect(), aliases, ..Default::default() })
     }
 
     fn asked(f: &(Option<Found>, String)) -> bool {
@@ -187,18 +186,19 @@ mod tests {
     }
 
     #[test]
-    fn a_number_is_the_games_own_by_name_or_place() {
+    fn a_number_is_the_games_own_by_name_never_by_place() {
         let (w, c) = (World::new(About::default()), SavesConfig::default());
         let own = (None, "12".to_string());
         assert_eq!(w.settle(w.installed("Made-Up QUEST", "Elsewhere"), &c, None), own, "its name");
-        assert_eq!(w.settle(w.installed("Quest Remade", "Quest"), &c, None), own, "renamed, in its folder");
+        // Renamed where it is, or another game put in its place: that can't be told.
+        assert!(asked(&w.settle(w.installed("Quest Remade", "Quest"), &c, None)));
         assert!(asked(&w.settle(w.installed("Another Quest", "Another"), &c, None)));
         // A name the player gave may have come with the library's row from the game before.
         let named = Game { user_name: Some("Made-up Quest".into()), ..w.installed("Another Quest", "Another") };
         assert!(asked(&w.settle(named, &c, None)));
         // Only Lutris gives a number again.
         let mut manual = GameInfo::of(&Game { source_id: "12".into(), ..Game::blank("Another Quest") }, &c);
-        assert_eq!(settle(&mut manual, &w.t.path().join("backups"), &w.env, None), None);
+        assert_eq!(settle(&mut manual, &w.t.path().join("backups"), None), None);
     }
 
     #[test]
@@ -209,15 +209,22 @@ mod tests {
         assert_eq!(w.settle(g, &SavesConfig::default(), None).0, None);
     }
 
-    /// Another game installed in the first one's old place: the list tells them apart.
+    /// Another game in the first one's old place: the list tells them apart, or
+    /// the player does.
     #[test]
-    fn two_entries_of_the_list_are_two_games_wherever_they_are() {
-        let w = World::new(About { list: "Made-up Quest".into(), ..Default::default() });
-        let (c, both) = (SavesConfig::default(), list(&["Made-up Quest", "Another Quest"]));
-        assert!(asked(&w.settle(w.installed("Another Quest", "Quest"), &c, Some(&both))));
-        // Not in the list, the place says it.
+    fn only_the_list_says_that_two_names_are_one_game() {
+        let c = SavesConfig::default();
+        let both = list(&["Made-up Quest", "Another Quest"]);
         let one = list(&["Made-up Quest"]);
-        assert_eq!(w.settle(w.installed("Another Quest", "Quest"), &c, Some(&one)).0, None);
+        // (An older Lodestar didn't keep the list's name in a backup.)
+        for kept in ["Made-up Quest", ""] {
+            let w = World::new(About { list: kept.into(), ..Default::default() });
+            for m in [&both, &one] {
+                assert!(asked(&w.settle(w.installed("Another Quest", "Quest"), &c, Some(m))), "{kept:?}");
+            }
+            let own = (None, "12".to_string());
+            assert_eq!(w.settle(w.installed("MQ Remade", "Elsewhere"), &c, Some(&one)), own, "{kept:?}");
+        }
     }
 
     #[test]
@@ -229,8 +236,11 @@ mod tests {
         c.own.insert("lutris-12".into(), vec![folder]);
         c.names.insert("lutris-12".into(), "Made-up Quest".into());
         assert_eq!(w.settle(w.installed("Made-up Quest", "Else"), &c, None).0, None);
-        assert_eq!(w.settle(w.installed("Quest Remade", "Quest"), &c, None).0, Some(Found::Same));
-        assert!(asked(&w.settle(w.installed("Another Quest", "Another"), &c, None)));
+        let one = list(&["Made-up Quest"]);
+        assert_eq!(w.settle(w.installed("MQ Remade", "Else"), &c, Some(&one)).0, Some(Found::Same));
+        for (name, dir) in [("Quest Remade", "Quest"), ("Another Quest", "Another")] {
+            assert!(asked(&w.settle(w.installed(name, dir), &c, Some(&one))));
+        }
     }
 
     /// The game asked about gets another name in Lutris: it keeps its id and its answer.
@@ -255,9 +265,12 @@ mod tests {
         let roots = vec![RootIn { path: saves, portable: String::new(), files: vec!["b.sav".into()] }];
         let plan = Plan { game, kind: Kind::Manual, created: 1_700_000_100, roots, skipped: vec![] };
         archive::write_about(&path, &plan, &About::default()).unwrap();
-        let (found, id) = w.settle(w.installed("Another Quest Deluxe", "Another"), &c, None);
+        let mut data = list(&["Another Quest"]).data;
+        data.aliases = vec![("AQ Deluxe".into(), "Another Quest".into())];
+        let m = Manifest::new(data);
+        let (found, id) = w.settle(w.installed("AQ Deluxe", "Another"), &c, Some(&m));
         assert_eq!(id, h.id);
-        assert_eq!(found, Some(Found::Holder(Holder { name: "Another Quest Deluxe".into(), ..h })));
+        assert_eq!(found, Some(Found::Holder(Holder { name: "AQ Deluxe".into(), ..h })));
         // The first game, added again under its number: its own.
         assert_eq!(w.settle(w.installed("Made-up Quest", "Quest"), &c, None), (None, "12".into()));
     }

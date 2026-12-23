@@ -516,10 +516,9 @@ fn do_job(
     }
     // Before anything is read, written or restored under a game's number: whether it is its own.
     if job.games_mut().iter().any(|g| g.number.is_some()) {
-        let env = ctx.env();
         let m = the_list(ctx, list);
         for g in job.games_mut() {
-            if let Some((id, found)) = super::number::settle(g, &ctx.folder, &env, m) {
+            if let Some((id, found)) = super::number::settle(g, &ctx.folder, m) {
                 send(Done::Number { id, found });
             }
         }
