@@ -2220,6 +2220,7 @@ fn parts_drawn_together_keep_their_arrangements_however_much_they_hold() {
 fn a_part_at_rest_asks_for_no_frames() {
     let src = format!("{PAGE}type = \"box\"\nbackground = \"#202020\"\n{}", child("r", "width = 10\nheight = 10"));
     let mut h = Harness::new(&src);
+    h.settle_fonts();
     for _ in 0..3 {
         h.draw(vec2(300.0, 200.0));
     }
