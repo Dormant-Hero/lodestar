@@ -145,6 +145,79 @@ fn a_backup_never_writes_over_what_isnt_the_games_save() {
     }
 }
 
+/// Some cores write the whole changed disk as the save: it holds the game, and is still its save.
+#[test]
+fn a_save_that_is_the_whole_game_is_backed_up_and_comes_back_whole() {
+    // Both sides of a disk, as FCEUmm writes them, without the header the game file may have.
+    let mut disk = vec![0u8; 2 * 65_500];
+    disk[..15].copy_from_slice(b"\x01*NINTENDO-HVC*");
+    disk[65_500..][..15].copy_from_slice(b"\x01*NINTENDO-HVC*");
+    let mut played = disk.clone();
+    played[70_000..70_004].copy_from_slice(b"save");
+    // A 64DD disk after the cartridge's saves, as ParaLLEl N64 writes them.
+    let mut with_64dd = vec![0u8; 70_924_480];
+    with_64dd[70_000_000..70_000_004].copy_from_slice(b"save");
+    for (console, rom, core, name, save) in [
+        ("nintendo_famicom_disk", "fds/Quest.fds", "fceumm", "FCEUmm", &played),
+        // A zipped disk in the folder of the NES games.
+        ("nintendo_nes", "nes/Quest.zip", "fceumm", "FCEUmm", &played),
+        ("nintendo_64", "n64/Quest.ndd", "parallel_n64", "ParaLLEl N64", &with_64dd),
+    ] {
+        let mut h = home(console, rom, &[core]);
+        h.game.source_id = "quest".into();
+        let game = write(&h.home.join("roms").join(rom), &disk);
+        let at = write(&h.ra.join("saves").join(name).join("Quest.srm"), save);
+        assert!(matches!(back_up_now(&h, Kind::Manual), Outcome::Made(_)), "{rom}");
+        let b = newest(&h);
+        assert_eq!((b.files, view(&h).refused), (1, 0), "{rom}: the save, not the game file");
+        // Over another state of it, and when it is gone.
+        write(&at, &disk);
+        restore_now(&h, b.path.clone()).unwrap();
+        assert!(fs::read(&at).unwrap() == *save, "{rom}");
+        fs::remove_file(&at).unwrap();
+        restore_now(&h, b.path).unwrap();
+        assert!(fs::read(&at).unwrap() == *save, "{rom}");
+        assert!(fs::read(&game).unwrap() == disk, "{rom}: the game file is as it was");
+    }
+}
+
+/// A Game Boy and a NES game of one name, and RetroArch's whole save folder added for one.
+#[test]
+fn a_namesakes_save_isnt_in_the_backup_nor_written_by_a_restore() {
+    let mut h = home("nintendo_gameboy", "gb/Quest.gb", &["gambatte"]);
+    h.game.source_id = "quest".into();
+    h.game.edits.emulator_args = "--appendconfig=/x.cfg".into();
+    h.own = vec![h.ra.join("saves")];
+    h.save("Gambatte/Quest.srm");
+    h.save("FCEUmm/Quest.srm");
+    back_up_now(&h, Kind::Manual);
+    let b = newest(&h);
+    assert_eq!(b.files, 1);
+    let (mine, theirs) = (h.own[0].join("Gambatte/Quest.srm"), h.own[0].join("FCEUmm/Quest.srm"));
+    fs::write(&mine, b"worse").unwrap();
+    fs::write(&theirs, b"played on").unwrap();
+    restore_now(&h, b.path).unwrap();
+    assert_eq!((read(&mine), read(&theirs)), ("save".into(), "played on".into()));
+    // Nor by a backup that has it.
+    let info = h.info();
+    let plan = archive::Plan {
+        game: info.game.clone(),
+        kind: Kind::Manual,
+        created: 1_000,
+        roots: vec![archive::RootIn {
+            path: h.own[0].clone(),
+            portable: String::new(),
+            files: vec!["Gambatte/Quest.srm".into(), "FCEUmm/Quest.srm".into()],
+        }],
+        skipped: vec![],
+    };
+    let path = store::new_path(&store::game_dir(&h.home.join("backups"), &info.game), 1_000);
+    archive::write(&path, &plan).unwrap();
+    fs::write(&theirs, b"played further").unwrap();
+    assert!(restore_now(&h, path).is_err());
+    assert_eq!(read(&theirs), "played further");
+}
+
 #[test]
 fn a_game_whose_place_isnt_known_says_why() {
     let h = home("atari_2600", "2600/Quest.a26", &["stella"]);

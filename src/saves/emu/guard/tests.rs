@@ -158,6 +158,36 @@ fn too_large_links_and_an_unknown_library_are_refused() {
     assert_eq!(Guard::of(&e).refuses(&save), Some(Refused::Unchecked));
 }
 
+/// ParaLLEl N64's save of a 64DD game holds the whole disk: larger than any other save.
+#[test]
+fn only_a_nintendo_64_save_may_be_as_large_as_a_64dd_disk() {
+    const DISK_AND_SAVES: u64 = 0x0435_B0C0 + 0x800 + 4 * 0x8000 + 0x8000 + 0x2_0000;
+    let t = tempfile::tempdir().unwrap();
+    let mut e = game(t.path());
+    let sized = |name: &str, size| {
+        let p = write(&t.path().join("saves").join(name), b"");
+        fs::File::create(&p).unwrap().set_len(size).unwrap();
+        p
+    };
+    let root = RootRec { path: t.path().join("saves").to_string_lossy().into_owned(), ..Default::default() };
+    let back = |g: &Guard, rel: &str, size| {
+        g.allows_restore(std::slice::from_ref(&root), &[FileRec { rel: rel.into(), size, ..Default::default() }])
+            .is_ok()
+    };
+    let srm = sized("Quest.srm", DISK_AND_SAVES);
+    assert_eq!(Guard::of(&e).refuses(&srm), Some(Refused::TooLarge), "a Saturn game");
+    assert!(!back(&Guard::of(&e), "New.srm", DISK_AND_SAVES));
+    let mut n64 = (*e.game).clone();
+    n64.emu.as_mut().unwrap().platform = "nintendo_64".into();
+    e.game = Arc::new(n64);
+    let g = Guard::of(&e);
+    assert_eq!(g.refuses(&srm), None);
+    assert!(back(&g, "Quest.srm", DISK_AND_SAVES));
+    assert_eq!(g.refuses(&sized("Quest.srm", LARGEST_N64 + 1)), Some(Refused::TooLarge));
+    assert_eq!(g.refuses(&sized("Quest.sav", LARGEST + 1)), Some(Refused::TooLarge), "not a file of that core");
+    assert!(!back(&g, "New.srm", LARGEST_N64 + 1) && !back(&g, "New.sav", LARGEST + 1));
+}
+
 #[test]
 fn a_backup_that_would_write_over_a_game_or_key_is_refused() {
     let t = tempfile::tempdir().unwrap();

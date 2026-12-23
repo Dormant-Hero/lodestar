@@ -120,6 +120,37 @@ fn saves_beside_the_rom_come_without_the_rom() {
     assert_eq!(h.found(), ["roms/gba/Quest.srm"]);
 }
 
+/// Cores name the changes to a disk like RetroArch names a patch, which it looks for beside the ROM.
+#[test]
+fn a_patch_beside_the_rom_isnt_a_save() {
+    for (core, folder, patch) in [("mesen", "Mesen", "Quest.ips"), ("nestopia", "Nestopia", "Quest.ups")] {
+        let h = home("nintendo_nes", "nes/Quest.nes", &[core]);
+        h.save(&format!("{folder}/{patch}"));
+        assert_eq!(h.found(), [format!(".config/retroarch/saves/{folder}/{patch}")], "in the save folder it is one");
+        let cfg = "savefiles_in_content_dir = \"true\"\nsort_savefiles_enable = \"false\"\n";
+        write(&h.ra.join("retroarch.cfg"), cfg.as_bytes());
+        write(&h.home.join("roms/nes").join(patch), b"translation");
+        assert_eq!((h.found(), h.unplaced()), (vec![], None));
+        write(&h.home.join("roms/nes/Quest.srm"), b"save");
+        assert_eq!(h.found(), ["roms/nes/Quest.srm"]);
+    }
+}
+
+/// A disk's changes are what the player did, and the cores keep them beside it under a patch's name.
+#[test]
+fn a_disks_changes_beside_it_are_its_save() {
+    for (platform, rom) in [("nintendo_famicom_disk", "fds/Quest.bin"), ("nintendo_nes", "nes/Quest.fds")] {
+        for (core, save) in [("mesen", "Quest.ips"), ("nestopia", "Quest.ups")] {
+            let h = home(platform, rom, &[core]);
+            let cfg = "savefiles_in_content_dir = \"true\"\nsort_savefiles_enable = \"false\"\n";
+            write(&h.ra.join("retroarch.cfg"), cfg.as_bytes());
+            let beside = Path::new("roms").join(rom).with_file_name(save);
+            write(&h.home.join(&beside), b"changes");
+            assert_eq!(h.found(), [beside.display().to_string()], "{platform} {core}");
+        }
+    }
+}
+
 #[test]
 fn a_core_that_makes_its_own_folder_or_uses_other_endings() {
     let h = home("sega_saturn", "saturn/Quest.cue", &["kronos"]);
@@ -256,6 +287,42 @@ fn an_action_with_another_core_counts_too() {
     assert_eq!(h.found().len(), 2);
 }
 
+/// An action whose arguments replace the profile's: they may name another core, whose saves aren't
+/// in the profile's folder.
+#[test]
+fn replaced_arguments_must_name_the_profiles_own_core() {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba", "vbam"]);
+    h.game.edits.emulator = Some("retroarch".into());
+    h.game.edits.emulator_profile = Some("mgba".into());
+    h.save("VBA-M/Quest.srm");
+    let own = h.ra.join("cores/vbam_libretro.so").display().to_string();
+    for (args, found) in [
+        ("-L {core} {rom}".to_string(), 1),
+        ("-f \"--libretro={core}\" {rom}".to_string(), 1),
+        (format!("-L \"{own}\" {{rom}}"), 1),
+        ("-L /x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("-L/x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("--libretro /x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("--libretro=/x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("-L {core} -L /x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("{rom}".to_string(), 0),
+    ] {
+        h.game.edits.actions = vec![GameAction {
+            kind: ActionKind::Emulator,
+            emulator: Some("retroarch".into()),
+            profile: Some("vbam".into()),
+            args: args.clone(),
+            replace_args: true,
+            ..Default::default()
+        }];
+        assert_eq!(h.found().len(), found, "{args}");
+    }
+    // For Play's own way, the page says why.
+    h.game.edits.actions.clear();
+    h.reg.emulators[0].args = "-L /x/snes9x2010_libretro.so {rom}".into();
+    assert_eq!(h.unplaced(), Some(Unplaced::Arguments));
+}
+
 #[test]
 fn in_a_folder_of_the_players_only_files_named_like_the_game() {
     // For a core whose files aren't known.
@@ -273,6 +340,67 @@ fn in_a_folder_of_the_players_only_files_named_like_the_game() {
     h.own = vec![h.home.join("elsewhere/slot.dat"), h.home.join("roms/2600"), h.home.join("gone")];
     assert_eq!(h.found(), ["elsewhere/slot.dat", "roms/2600/Quest.sav"]);
     assert_eq!(h.locate().own_missing, [h.home.join("gone")]);
+}
+
+/// The whole save folder of RetroArch, added because the game's place in it can't be told.
+#[test]
+fn a_namesake_of_another_console_is_left_alone() {
+    let mut h = home("nintendo_gameboy", "handheld/Quest.gb", &["gambatte"]);
+    h.game.edits.emulator_args = "--appendconfig=/x.cfg".into();
+    let mine =
+        ["Gambatte/Quest.srm", "mGBA/Quest.srm", "gb/Quest.srm", "handheld/Quest.srm", "old/Quest.srm", "Quest.srm"];
+    let others = [
+        "FCEUmm/Quest.srm",
+        "Genesis Plus GX Wide/Quest.srm",
+        // A core whose own files Lodestar doesn't know.
+        "QuickNES/Quest.sav",
+        "nes/Quest.srm",
+        "Super Nintendo/deep/Quest.srm",
+        // Another game of the library, in a folder whose name says nothing.
+        "tv games/Quest.srm",
+    ];
+    for f in mine.iter().chain(&others) {
+        h.save(f);
+    }
+    h.own = vec![h.ra.join("saves")];
+    let emu = EmuRef {
+        platform: "nintendo_nes".into(),
+        rom: write(&h.home.join("roms/TV Games/Quest.nes"), b"rom"),
+        ..Default::default()
+    };
+    let mut other = h.game.clone();
+    other.emu = Some(emu);
+    let mut info = h.info();
+    info.emu.as_mut().unwrap().roms = Some(Arc::new(guard::Roms::of([&h.game, &other])));
+    let l = find::locate(&info, &h.env(), None);
+    let (root, files) = l.found.roots.first_key_value().unwrap();
+    let mut want: Vec<PathBuf> = mine.iter().map(PathBuf::from).collect();
+    want.sort();
+    assert_eq!((root, files.iter().cloned().collect::<Vec<_>>()), (&h.own[0], want));
+    // What a restore may write is the same.
+    let saves = l.emu.unwrap();
+    assert!(mine.iter().all(|f| saves.holds(&h.own[0].join(f))));
+    assert!(others.iter().all(|f| !saves.holds(&h.own[0].join(f))));
+    // A folder they chose by itself is theirs to choose.
+    h.own = vec![h.ra.join("saves/FCEUmm")];
+    assert_eq!(h.found(), [".config/retroarch/saves/FCEUmm/Quest.srm"]);
+}
+
+/// A colour game's save in a folder `gb` is its own, unless the library has a namesake there.
+#[test]
+fn consoles_people_keep_in_one_folder_arent_told_apart_by_its_name() {
+    let mut h = home("nintendo_gameboycolor", "colour/Quest.gbc", &["gambatte"]);
+    h.game.edits.emulator_args = "--appendconfig=/x.cfg".into();
+    h.save("gb/Quest.srm");
+    h.save("gba/Quest.srm");
+    h.own = vec![h.ra.join("saves")];
+    assert_eq!(h.found(), [".config/retroarch/saves/gb/Quest.srm"]);
+    let mut other = h.game.clone();
+    let rom = write(&h.home.join("roms/gb/Quest.gb"), b"rom");
+    other.emu = Some(EmuRef { platform: "nintendo_gameboy".into(), rom, ..Default::default() });
+    let mut info = h.info();
+    info.emu.as_mut().unwrap().roms = Some(Arc::new(guard::Roms::of([&h.game, &other])));
+    assert!(find::locate(&info, &h.env(), None).found.roots.is_empty(), "the namesake's");
 }
 
 #[test]
