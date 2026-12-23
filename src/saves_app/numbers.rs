@@ -15,6 +15,8 @@ pub struct NumberAsk {
     pub of: String,
     /// The game that had the number.
     pub was: String,
+    /// More games that did, whose backups are with its.
+    pub others: Vec<String>,
     /// It has backups (else only folders or choices).
     pub backups: bool,
     pub same: bool,
@@ -29,17 +31,25 @@ impl NumberAsk {
     /// The question, or (answered) what holds now.
     pub fn text(&self) -> String {
         let what = if self.backups { "backups" } else { "save folders and choices" };
+        let of = self.games();
         match (self.answered, self.same) {
             (false, _) => {
-                format!(
-                    "There are {what} of \"{}\" under this game's number in Lutris. Are they this game's?",
-                    self.was
-                )
+                format!("There are {what} of {of} under this game's number in Lutris. Are they this game's?")
             }
-            (true, true) => format!("The {what} of \"{}\" are this game's too, as you said.", self.was),
+            (true, true) => format!("The {what} of {of} are this game's too, as you said."),
             (true, false) => {
-                format!("The {what} of \"{}\", which had this game's number in Lutris, aren't this game's.", self.was)
+                format!("The {what} of {of}, which had this game's number in Lutris, aren't this game's.")
             }
+        }
+    }
+
+    /// The games it is about, as an answer is for all of them: `"One", "Two" and 2 others`.
+    fn games(&self) -> String {
+        let all: Vec<String> = std::iter::once(&self.was).chain(&self.others).map(|n| format!("\"{n}\"")).collect();
+        match all.as_slice() {
+            [one] => one.clone(),
+            [first @ .., last] if all.len() <= 3 => format!("{} and {last}", first.join(", ")),
+            _ => format!("{}, {} and {} others", all[0], all[1], all.len() - 2),
         }
     }
 }
@@ -82,7 +92,18 @@ impl AppState {
             let backups = t.per_game.get(&key).is_some_and(|(n, _)| *n > 0);
             let kept = c.own.contains_key(&key) || c.off.contains_key(&key) || c.games.contains_key(&key);
             let (of, was) = (a.of.clone(), a.was.clone());
-            (backups || kept).then_some(NumberAsk { of, was, backups, same: a.same, answered: a.answered })
+            // All that a yes gives the game, but for its own.
+            let own = c.key(g);
+            let under = c.linked(&key).into_iter().filter(|k| *k != own).collect::<Vec<_>>();
+            let backed = t.all.iter().filter(|bs| bs.first().is_some_and(|b| under.contains(&b.game.key())));
+            let mut others: Vec<String> = vec![];
+            for n in backed.flatten().map(|b| b.launcher_name()) {
+                let new = |o: &String| name_key(o) != name_key(n);
+                if new(&was) && others.iter().all(new) {
+                    others.push(n.to_string());
+                }
+            }
+            (backups || kept).then_some(NumberAsk { of, was, others, backups, same: a.same, answered: a.answered })
         };
         c.holder(g).into_iter().flat_map(|h| &h.asks).filter_map(ask).collect()
     }
@@ -738,6 +759,36 @@ mod tests {
             assert_eq!(names_in(&st, id(&st, name)), [name; 2]);
         }
         assert_eq!(st.backed_up_games().len(), 2);
+    }
+
+    /// An answer is for all the games whose backups are under the number, so the question names them.
+    #[test]
+    fn the_question_names_every_earlier_game() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let root = saves(&st, "all", b"one");
+        let games = ["One", "Two", "Three", "Four"];
+        let want = [
+            "backups of \"Quest One\" under",
+            "backups of \"Quest Two\" and \"Quest One\" under",
+            "backups of \"Quest Three\", \"Quest Two\" and \"Quest One\" under",
+            "backups of \"Quest Four\", \"Quest Three\" and 2 others under",
+        ];
+        for (n, (name, want)) in games.into_iter().zip(want).enumerate() {
+            // (Two of each: every game is named once.)
+            for at in [1, 2] {
+                old_backup(&st, "12", &format!("Quest {name}"), &root, 1_700_000_000 + 10 * n as i64 + at);
+            }
+            st.config.save_backups.numbers.clear();
+            library(&mut st, &[("12", &format!("Newest {n}"))]);
+            st.count_saves();
+            settle(&mut st);
+            settle(&mut st);
+            let ask = st.number_ask(id(&st, &format!("Newest {n}"))).unwrap();
+            assert!(ask.text().contains(want), "{}", ask.text());
+        }
     }
 
     /// Before it is known whose they are, no backup is removed.
