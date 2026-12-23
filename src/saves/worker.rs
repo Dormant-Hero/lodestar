@@ -926,6 +926,7 @@ fn do_job(
                 fits_file: &fits_file,
                 watch_dirs: dirs,
                 steam_appid: game.steam_appid,
+                windows: game.ignores_case(located.prefix.is_some()),
                 folder: &ctx.folder,
                 journal_dir: &ctx.journal_dir(),
                 allowed,
@@ -1117,9 +1118,10 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     let read = Hashes::default();
+    let windows = g.ignores_case(l.prefix.is_some());
     let holds = |b: &Backup| {
         archive::read_index(&b.path)
-            .is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l.found, g, env, m), &g.off, &read))
+            .is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l, g, env, m), &g.off, windows, &read))
     };
     // An earlier backup (or the saves from before a restore) put back: they are in that one.
     let (files, bytes) = (l.found.file_count(), folders.iter().map(|f| f.bytes).sum::<u64>());
@@ -1136,10 +1138,10 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         let same = newest.is_some_and(|(b, same)| same && b.path == n.path);
         !same
             && archive::read_index(&n.path).is_ok_and(|idx| {
-                let idx = where_now(idx, &l.found, g, env, m);
+                let idx = where_now(idx, &l, g, env, m);
                 let gone = |p: &PathBuf| super::walk::kind_of(p) == super::walk::Kind::Missing;
                 let left = |p: &PathBuf| g.off.iter().any(|o| p.starts_with(o));
-                idx.files.iter().filter_map(|f| file_now(&idx, f)).any(|p| gone(&p) && !left(&p))
+                idx.files.iter().filter_map(|f| file_now(&idx, f, windows)).any(|p| gone(&p) && !left(&p))
             })
     });
     let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
@@ -1215,45 +1217,42 @@ fn with_offers(mut g: GameInfo, env: &Env, m: Option<&Manifest>, idx: &archive::
 /// The saves here that are newer than every file of `backup`, and not in it.
 fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path) -> usize {
     let Ok(idx) = archive::read_index(backup) else { return 0 };
-    let found = find::locate(g, env, m).found;
-    let idx = where_now(idx, &found, g, env, m);
+    let l = find::locate(g, env, m);
+    let (idx, windows) = (where_now(idx, &l, g, env, m), g.ignores_case(l.prefix.is_some()));
     let Some(newest) = idx.files.iter().map(|f| f.mtime).max() else { return 0 };
-    let its: HashSet<PathBuf> = idx.files.iter().filter_map(|f| file_now(&idx, f)).collect();
+    let its: HashSet<PathBuf> = idx.files.iter().filter_map(|f| file_now(&idx, f, windows)).collect();
     let time = |p: &Path| std::fs::symlink_metadata(p).map_or(0, |m| std::os::unix::fs::MetadataExt::mtime(&m));
-    let here = found.roots.iter().flat_map(|(root, files)| files.iter().map(move |f| root.join(f)));
+    let here = l.found.roots.iter().flat_map(|(root, files)| files.iter().map(move |f| root.join(f)));
     here.filter(|p| !its.contains(p) && time(p) > newest).count()
 }
 
 /// A backup's list with its folders where a restore would put them now (the game may run in another
 /// prefix since), when they aren't all where they were; as it is when that can't be told.
-fn where_now(
-    idx: archive::Index,
-    found: &super::walk::Found,
-    g: &GameInfo,
-    env: &Env,
-    m: Option<&Manifest>,
-) -> archive::Index {
+fn where_now(idx: archive::Index, l: &find::Located, g: &GameInfo, env: &Env, m: Option<&Manifest>) -> archive::Index {
     // (A folder in the home folder may go to its launcher's Flatpak now, and the other way round.)
     let apps = env.home.join(".var/app");
-    let flatpak = found.roots.keys().any(|r| r.starts_with(&apps));
-    if !flatpak && idx.roots.iter().all(|r| found.roots.contains_key(Path::new(&r.path))) {
+    let flatpak = l.found.roots.keys().any(|r| r.starts_with(&apps));
+    if !flatpak && idx.roots.iter().all(|r| l.found.roots.contains_key(Path::new(&r.path))) {
         return idx;
     }
     let super::aim::Aim { roots: Ok(roots), left, .. } = super::aim::aim(g, env, m, &idx) else { return idx };
     let mut now = restore::without_link_twins(restore::without_left(archive::Index { roots, ..idx }, &left).0);
+    let windows = g.ignores_case(l.prefix.is_some());
     for r in &mut now.roots {
-        if let Some(p) = restore::resolve_ci(Path::new(&r.path)).ok().and_then(|p| Some(p.to_str()?.to_string())) {
+        if let Some(p) =
+            restore::resolve_ci(Path::new(&r.path), windows).ok().and_then(|p| Some(p.to_str()?.to_string()))
+        {
             r.path = p;
         }
     }
     now
 }
 
-/// Where a restore would put a backup's file, its folders as [`where_now`] has them: in a Wine prefix,
-/// over the file there whose name differs only in capitals.
-fn file_now(idx: &archive::Index, f: &archive::FileRec) -> Option<PathBuf> {
+/// Where a restore would put a backup's file, its folders as [`where_now`] has them: for a
+/// `windows` game, over the file there whose name differs only in capitals.
+fn file_now(idx: &archive::Index, f: &archive::FileRec, windows: bool) -> Option<PathBuf> {
     let p = Path::new(&idx.roots.get(f.root)?.path).join(&f.rel);
-    Some(restore::resolve_ci(&p).unwrap_or(p))
+    Some(restore::resolve_ci(&p, windows).unwrap_or(p))
 }
 
 /// The SHA-256 of the saves here, each read once however many backups they are compared with.
@@ -1264,12 +1263,18 @@ type Hashes = std::cell::RefCell<std::collections::HashMap<PathBuf, Option<Strin
 /// since, don't count. Only the files of another time are read (many
 /// games write the same save again when they close), and none when those are too big to read just
 /// to know.
-fn changed_since(found: &super::walk::Found, idx: &archive::Index, off: &[PathBuf], read: &Hashes) -> bool {
+fn changed_since(
+    found: &super::walk::Found,
+    idx: &archive::Index,
+    off: &[PathBuf],
+    windows: bool,
+    read: &Hashes,
+) -> bool {
     use std::os::unix::fs::MetadataExt;
     const READ_AT_MOST: u64 = 256 * 1024 * 1024;
     let mut then = std::collections::HashMap::new();
     for f in &idx.files {
-        let Some(p) = file_now(idx, f) else { return true };
+        let Some(p) = file_now(idx, f, windows) else { return true };
         then.insert(p, f);
     }
     let (mut touched, mut bytes) = (vec![], 0);
@@ -1500,7 +1505,9 @@ fn back_up_found(
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
         && let Some(n) = newest
-        && archive::read_index(&n.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[], &Hashes::default()))
+        && archive::read_index(&n.path).is_ok_and(|idx| {
+            !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &Hashes::default())
+        })
     {
         return Outcome::Same;
     }
@@ -1514,7 +1521,8 @@ fn back_up_found(
                 && as_whole(b)
                 && b.files == l.found.file_count()
                 && b.saves_bytes == bytes
-                && archive::read_index(&b.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[], &read))
+                && archive::read_index(&b.path)
+                    .is_ok_and(|idx| !changed_since(&l.found, &idx, &[], g.ignores_case(l.prefix.is_some()), &read))
         };
         if listed.iter().any(|b| holds(&b)) {
             return Outcome::Same;

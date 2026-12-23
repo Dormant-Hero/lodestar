@@ -170,7 +170,7 @@ fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) ->
         let own = |p: &Path| g.own.iter().any(|o| p.starts_with(super::emu::real(o)));
         if !own(&to) {
             let off: Vec<PathBuf> = g.off.iter().filter(|o| !own(o)).cloned().collect();
-            left.extend(left_out(&off, i, &to, &files));
+            left.extend(left_out(&off, false, i, &to, &files));
         }
         let portable = find::portable(&to, None, None, &env.home);
         let path = to.to_str().ok_or_else(|| Error::NotAllowed(to.clone()))?.to_string();
@@ -209,6 +209,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     };
     let moved = GameInfo { own: now.own(&g.own, index), ..g.clone() };
     let places = find::places(&moved, env, m);
+    let windows = g.ignores_case(now.located.prefix.is_some());
     let mut left = vec![];
     let mut all: Option<Places> = None;
     let mut offers: Vec<Offer> = vec![];
@@ -235,7 +236,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                 // A left-out folder that only Lodestar's own look finds isn't known as the game's any more.
                 let all = all.get_or_insert_with(|| find::places(&GameInfo { off: vec![], ..moved.clone() }, env, m));
                 let path = now.place(r, &files, all).ok();
-                path.filter(|p| left_out(&g.off, i, p, &files).iter().any(|l| l.files.is_none())).ok_or(why)
+                path.filter(|p| left_out(&g.off, windows, i, p, &files).iter().any(|l| l.files.is_none())).ok_or(why)
             });
             let path = match path {
                 Ok(p) => p,
@@ -248,7 +249,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                     return Err(why);
                 }
             };
-            let off = left_out(&g.off, i, &path, &files);
+            let off = left_out(&g.off, windows, i, &path, &files);
             let whole = off.iter().any(|l| l.files.is_none());
             left.extend(off);
             // (One the player added goes back with a word also where it may anyway, in the game's own prefix
@@ -319,9 +320,9 @@ fn would_guess(g: &GameInfo, env: &Env, l: &Located, path: &Path) -> bool {
 
 /// What of the backup's folder `root`, which goes to `path` with `files`, the player left out: all of it,
 /// or the files in folders in it.
-fn left_out(off: &[PathBuf], root: usize, path: &Path, files: &[PathBuf]) -> Vec<Left> {
-    // (As it is on disk: a restore writes over a name that differs only in capitals.)
-    let on_disk = |p: &Path| super::restore::resolve_ci(p).unwrap_or_else(|_| p.to_path_buf());
+fn left_out(off: &[PathBuf], windows: bool, root: usize, path: &Path, files: &[PathBuf]) -> Vec<Left> {
+    // (As it is on disk: a restore writes over a name that differs only in capitals, for a `windows` game.)
+    let on_disk = |p: &Path| super::restore::resolve_ci(p, windows).unwrap_or_else(|_| p.to_path_buf());
     let path = on_disk(path);
     if off.iter().any(|o| path.starts_with(o)) {
         return vec![Left { root, files: None, at: path, why: Why::LeftOut }];

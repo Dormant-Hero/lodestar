@@ -90,6 +90,8 @@ pub struct Request<'a> {
     /// (see [`Watched`]).
     pub watch_dirs: Vec<PathBuf>,
     pub steam_appid: Option<u64>,
+    /// It is a Windows game ([`super::find::GameInfo::ignores_case`]).
+    pub windows: bool,
     pub now: i64,
 }
 
@@ -1009,16 +1011,16 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 
 // ---- restoring -------------------------------------------------------------------------------
 
-/// `p` as a Windows game sees it: inside a Wine prefix (after `drive_c`), each existing part is
-/// found whatever its case, so a restore never adds `Save1.sav` beside the game's `save1.sav`.
-/// Two parts that differ only in case: Ambiguous.
-pub(super) fn resolve_ci(p: &Path) -> Result<PathBuf, Error> {
+/// `p` as a Windows game sees it: each existing part is found whatever its case, so a restore never
+/// adds `Save1.sav` beside the game's `save1.sav`. For another game (not `windows`) only inside a Wine
+/// prefix (after `drive_c`). Two parts that differ only in case: Ambiguous.
+pub(super) fn resolve_ci(p: &Path, windows: bool) -> Result<PathBuf, Error> {
     let mut out = PathBuf::new();
-    let mut in_prefix = false;
+    let mut ignores_case = windows;
     let mut exists = true;
     for c in p.components() {
         let name = c.as_os_str();
-        if !in_prefix || !exists || walk::kind_of(&out.join(name)) != FsKind::Missing {
+        if !ignores_case || !exists || walk::kind_of(&out.join(name)) != FsKind::Missing {
             out.push(name);
         } else {
             let want = name.to_string_lossy().to_lowercase();
@@ -1037,7 +1039,7 @@ pub(super) fn resolve_ci(p: &Path) -> Result<PathBuf, Error> {
         }
         exists = exists && walk::kind_of(&out) != FsKind::Missing;
         if name == "drive_c" {
-            in_prefix = true;
+            ignores_case = true;
         }
     }
     Ok(out)
@@ -1129,7 +1131,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             return Err(Error::NotAllowed(root));
         }
         shared.push(is_shared);
-        let root = resolve_ci(&root)?;
+        let root = resolve_ci(&root, req.windows)?;
         check_root(&root)?;
         roots.push(root);
     }
@@ -1145,7 +1147,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let rel = archive::plain_rel(&f.rel)
             .filter(|_| f.root < roots.len())
             .ok_or_else(|| Error::Unreadable(format!("{} isn't a plain path", f.rel)))?;
-        let dest = resolve_ci(&roots[f.root].join(rel))?;
+        let dest = resolve_ci(&roots[f.root].join(rel), req.windows)?;
         if never.iter().any(|n| dest.starts_with(n)) {
             return Err(Error::NotAllowed(dest));
         }

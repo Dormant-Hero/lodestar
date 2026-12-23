@@ -1741,3 +1741,44 @@ fn a_lutris_folder_that_holds_the_prefix_is_not_the_games_own() {
         }
     }
 }
+
+/// The game's folder on the other computer had other capitals: a Windows game's saves go into the folder that
+/// is there, also outside a Wine prefix and one the player left out; a Linux game's folder is another one.
+#[test]
+fn capitals_dont_matter_to_a_windows_game_wherever_it_is() {
+    for (windows, from_library) in [(true, true), (true, false), (false, true)] {
+        let mut w = world(&["<base>/SAVE", "<base>/save"]);
+        let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+        let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+        data.games[0].files.iter_mut().for_each(|f| f.when.clear());
+        put(&list, &serde_json::to_vec(&data).unwrap());
+        let (install, p) = (w.home.join("Games/Valley"), w.home.join("Games/prefix"));
+        prefix(&p, "player");
+        let mut g = valley("game", windows.then_some(&*p));
+        g.install_dir = Some(install.clone());
+        g.platform = from_library.then(|| if windows { "windows" } else { "linux" }.into());
+        library(&mut w, vec![g]);
+        let id = id_of(&w, "game");
+        put(&install.join("SAVE/Slot.sav"), b"the save");
+        w.back_up(id, Kind::Manual);
+        let b = w.st.latest_backup(id).unwrap().path;
+        fs::remove_dir_all(install.join("SAVE")).unwrap();
+        put(&install.join("save/slot.sav"), b"a new game");
+        w.restore(id, b.clone()).unwrap();
+        let mut now: Vec<PathBuf> = files(&install).into_keys().collect();
+        now.sort();
+        let there = install.join("save/slot.sav");
+        if !windows {
+            assert_eq!(now, [install.join("SAVE/Slot.sav"), there]);
+            continue;
+        }
+        assert_eq!((now, fs::read(&there).unwrap()), (vec![there.clone()], b"the save".to_vec()));
+        assert!(w.page(id).backed_up(), "{:?}", w.page(id));
+        // Left out by the name it has here.
+        put(&there, b"played on");
+        w.st.leave_out_save_folder(id, install.join("save"));
+        settle(&mut w.st);
+        assert!(w.restore(id, b).unwrap_err().contains("you left that folder out"));
+        assert_eq!(fs::read(&there).unwrap(), b"played on");
+    }
+}

@@ -27,6 +27,8 @@ pub struct GameInfo {
     /// Names to match the list by (the player's name for it, then the store's).
     pub names: Vec<String>,
     pub install_dir: Option<PathBuf>,
+    /// It is a Windows game (false: a Linux one), when the library knows.
+    pub windows: Option<bool>,
     pub steam_appid: Option<u64>,
     pub gog_id: Option<u64>,
     /// The prefix from the game's launch (`WINEPREFIX`, Steam's compat data).
@@ -376,6 +378,12 @@ fn options_prefix(g: &crate::model::Game) -> Option<PathBuf> {
 }
 
 impl GameInfo {
+    /// It is a Windows game: the capitals of its folders' and files' names don't matter to it. `prefix`: it
+    /// has a Wine prefix here, which says so when the library doesn't know.
+    pub fn ignores_case(&self, prefix: bool) -> bool {
+        self.emu.is_none() && self.windows.unwrap_or(prefix)
+    }
+
     /// The name its launcher gives it, when the player gave it another; else empty.
     pub fn store_name(&self) -> String {
         self.names.get(1).cloned().unwrap_or_default()
@@ -404,6 +412,11 @@ impl GameInfo {
             },
             names,
             install_dir: g.install_dir.clone(),
+            windows: g.platform.as_deref().map(str::to_lowercase).and_then(|p| match p {
+                p if p.contains("windows") => Some(true),
+                p if p.contains("linux") => Some(false),
+                _ => None,
+            }),
             steam_appid: g.steam_appid().map(u64::from),
             gog_id: (g.source == Source::Gog).then(|| g.source_id.parse().ok()).flatten(),
             launch_prefix: options_prefix(g).or(crate::launch::ActionVars::of(g).prefix.map(PathBuf::from)),

@@ -90,6 +90,8 @@
   computer".
 - **Saves in the own folder of a game you added to Lutris by hand can be restored** when that folder is somewhere else
   now, or on a new computer.
+- Restoring a Windows game's saves never makes a second folder beside one whose name differs only in capitals, also
+  when the game is outside its Wine prefix.
 - Restoring saves from a game's own folder to a game that a Lutris installer set up puts them beside the game, not in
   the Wine prefix's top folder.
 - **Saves of Linux games started by a Flatpak Steam, Heroic or Lutris are found.** Those launchers give their games a
