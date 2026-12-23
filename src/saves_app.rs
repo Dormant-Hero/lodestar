@@ -111,6 +111,13 @@ pub struct SavesState {
     away_looked: Option<std::time::Instant>,
     /// It was said after a game that the folder is away (once, until it is back).
     away_told: bool,
+    /// An interrupted restore is still to be finished: when to try next.
+    unfinished: Option<std::time::Instant>,
+    /// … but not those that were tried and couldn't be ([`crate::saves::restore::Recovered::stuck`]), by
+    /// their journals: only other jobs try them again.
+    unfinished_stuck: std::collections::HashSet<PathBuf>,
+    /// What was said of each, or logged (once, until it is finished).
+    unfinished_told: std::collections::HashSet<(PathBuf, String)>,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
 }
@@ -867,7 +874,11 @@ impl AppState {
     fn saves_start(&mut self) {
         self.saves.started = true;
         let journal = self.paths.data_dir.join("save-backups");
-        if self.config.save_backups.enabled || crate::saves::restore::unfinished(&journal) {
+        let unfinished = crate::saves::restore::unfinished(&journal, &self.saves.unfinished_stuck);
+        if unfinished {
+            self.saves.unfinished = Some(std::time::Instant::now() + PAGE_AGAIN);
+        }
+        if self.config.save_backups.enabled || unfinished {
             self.saves_send(Job::Recover);
         }
         if self.config.save_backups.enabled {
@@ -1870,6 +1881,54 @@ impl AppState {
         self.ctx().request_repaint_after(left.unwrap_or(PAGE_AGAIN));
     }
 
+    /// While an interrupted restore is unfinished: try now and then, as its drive may be back or the program
+    /// it waits for closed. With backups off too, and while another window is in front (the file manager,
+    /// where the drive is connected); not while a game runs.
+    fn finish_restore(&mut self) {
+        let Some(due) = self.saves.unfinished else { return };
+        if !self.launcher.active_games().is_empty() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let left = due.checked_duration_since(now).filter(|left| !left.is_zero());
+        if left.is_none() && !self.saves.busy {
+            let but = self.saves.unfinished_stuck.clone();
+            if !crate::saves::restore::unfinished(&self.paths.data_dir.join("save-backups"), &but) {
+                self.saves.unfinished = None;
+                return;
+            }
+            self.saves.unfinished = Some(now + PAGE_AGAIN);
+            self.saves_send(Job::Finish { but });
+        }
+        self.ctx().request_repaint_after(left.unwrap_or(PAGE_AGAIN));
+    }
+
+    /// What became of an interrupted restore: said once, however often it is tried.
+    fn restore_recovered(&mut self, r: &crate::saves::restore::Recovered) {
+        if r.stuck() {
+            self.saves.unfinished_stuck.insert(r.journal.clone());
+        } else {
+            self.saves.unfinished_stuck.remove(&r.journal);
+        }
+        if r.settled {
+            self.saves.unfinished_told.retain(|(j, _)| *j != r.journal);
+        } else {
+            if !r.stuck() {
+                self.saves.unfinished = Some(std::time::Instant::now() + PAGE_AGAIN);
+            }
+            if !self.saves.unfinished_told.insert((r.journal.clone(), r.message())) {
+                return;
+            }
+        }
+        // (Which folder isn't logged. Of a finished one, only leftovers wait there.)
+        match &r.held {
+            Some(why) => log::info!("an interrupted restore waits: {why}"),
+            None if r.away.is_some() && r.was_done => log::info!("a restore's leftovers wait for its save folder"),
+            None if r.settled && r.was_done && r.unknown.is_empty() => log::info!("{}", r.message()),
+            None => self.notify_long(r.message()),
+        }
+    }
+
     /// The backup folder was changed (Settings): nothing known of the one before is shown.
     pub fn saves_folder_changed(&mut self) {
         self.saves.page_view = None;
@@ -1940,6 +1999,7 @@ impl AppState {
         self.learn_timer();
         self.poll_folder_picker();
         self.look_for_folder();
+        self.finish_restore();
         let Some(w) = &self.saves.worker else { return };
         {
             let active = self.launcher.active_games();
@@ -2052,13 +2112,7 @@ impl AppState {
                 self.saves.contents.insert(backup, holds);
             }
             Done::ListChecked { checked, meta } => self.save_list_checked(&checked, meta),
-            Done::Recovered(r) => {
-                if r.settled && r.was_done && r.unknown.is_empty() {
-                    log::info!("{}", r.message());
-                } else {
-                    self.notify_long(r.message());
-                }
-            }
+            Done::Recovered(r) => self.restore_recovered(&r),
             Done::Restored { id, name, result, added, start_first, tidy }
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
@@ -2779,6 +2833,108 @@ mod tests {
         assert_eq!(done[0].2.line("Alpha"), "Saves restored for Alpha.");
         assert_eq!(done[2].2.line("Gamma"), "Gamma: not restored (Delta is running).");
         assert_eq!(batch_summary(&[]), "Nothing to restore.");
+    }
+
+    /// A restore of two files in `saves` is cut off, and Lodestar with it. The backup folder.
+    fn cut_off_at(root: &Path, saves: &Path) -> PathBuf {
+        let folder = crate::test_support::made(root.join("backups"));
+        let mut st = AppState::for_test(root);
+        let id = game(&mut st);
+        let key = st.config.save_backups.key(&st.library.games[0]);
+        st.config.save_backups.own.insert(key, vec![saves.to_path_buf()]);
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(folder.clone());
+        for n in ["a", "b"] {
+            crate::test_support::write_file(&saves.join(n), b"earlier");
+        }
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        let backup = st.backups_of(id).pop().unwrap().path;
+        for n in ["a", "b"] {
+            std::fs::write(saves.join(n), b"played on").unwrap();
+        }
+        crate::saves::restore::cut_off(&backup, &folder, &st.paths.data_dir.join("save-backups"), &st.paths.home);
+        folder
+    }
+
+    /// One whose files can't be put back is said once, and only other jobs try it again.
+    #[test]
+    fn an_interrupted_restore_that_cant_be_finished_is_said_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let saves = dir.path().join("home/saves");
+        let folder = cut_off_at(dir.path(), &saves);
+        let hidden = std::fs::read_dir(&saves).unwrap().flatten().map(|e| e.path()).find(|p| p.is_dir()).unwrap();
+        let may_write = |yes: bool| {
+            let mode = if yes { 0o755 } else { 0o555 };
+            std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may_write(false);
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups.folder = Some(folder);
+        let said = |st: &AppState, what: &str| st.toasts.iter().filter(|t| t.text.contains(what)).count();
+        settle(&mut st);
+        assert_eq!(said(&st, "not every file could be put back"), 1);
+        st.saves.unfinished = Some(Instant::now());
+        st.poll_saves();
+        assert!(st.saves.unfinished.is_none() && !st.saves.busy, "not tried again by itself");
+        for _ in 0..2 {
+            st.saves_send(Job::Recover);
+            settle(&mut st);
+        }
+        assert_eq!((said(&st, "not every file could be put back"), st.saves.unfinished), (1, None));
+        may_write(true);
+        st.saves_send(Job::Recover);
+        settle(&mut st);
+        assert_eq!(said(&st, "put back as they were"), 1);
+        assert_eq!(std::fs::read(saves.join("a")).unwrap(), b"played on");
+    }
+
+    /// A restore was cut off, and the drive with the saves isn't there at the next start: it is finished once the
+    /// drive is back, by nothing else than Lodestar being open, but not while a game runs.
+    #[test]
+    fn an_interrupted_restore_is_finished_when_its_drive_is_back() {
+        for enabled in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (saves, drive) = (dir.path().join("home/mnt/saves"), dir.path().join("drive"));
+            let folder = cut_off_at(dir.path(), &saves);
+            std::fs::rename(&saves, &drive).unwrap();
+
+            let mut st = AppState::for_test(dir.path());
+            st.config.save_backups.enabled = enabled;
+            st.config.save_backups.folder = Some(folder.clone());
+            let id = st.library.games[0].id;
+            let said = |st: &AppState, what: &str| st.toasts.iter().filter(|t| t.text.contains(what)).count();
+            settle(&mut st);
+            // (As when the time has passed.)
+            let look = |st: &mut AppState| {
+                assert!(st.saves.unfinished.is_some());
+                st.saves.unfinished = Some(Instant::now());
+                st.poll_saves();
+                settle(st);
+            };
+            for _ in 0..3 {
+                look(&mut st);
+            }
+            assert_eq!((said(&st, "isn't there now"), said(&st, "put back as they were")), (1, 0), "{enabled}");
+
+            // Back, while a game runs.
+            std::fs::rename(&drive, &saves).unwrap();
+            st.launcher.pretend_running(id);
+            look(&mut st);
+            assert_eq!(said(&st, "put back as they were"), 0);
+            st.launcher.pretend_stopped(id);
+            look(&mut st);
+            assert_eq!((said(&st, "isn't there now"), said(&st, "put back as they were")), (1, 1), "{enabled}");
+            for n in ["a", "b"] {
+                assert_eq!(std::fs::read(saves.join(n)).unwrap(), b"played on");
+            }
+            assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 2, "nothing left over");
+            // Then there is nothing more to look for.
+            st.saves.unfinished = Some(Instant::now());
+            st.poll_saves();
+            assert!(st.saves.unfinished.is_none() && !st.saves.busy);
+        }
     }
 
     /// The drive with the chosen backup folder isn't connected: nothing is backed up or restored, the folder

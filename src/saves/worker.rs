@@ -158,6 +158,10 @@ pub enum Job {
     CheckList { force: bool },
     /// Finish an interrupted restore, tidy half-written backups.
     Recover,
+    /// An interrupted restore is still to be finished: its drive may be back, or the game closed. (Every job
+    /// does that first; this one does nothing else.) `but`: the journals of those that can't be, by
+    /// [`restore::Recovered::stuck`].
+    Finish { but: HashSet<PathBuf> },
     /// A game whose saves aren't known was played: which folders changed (nothing is reported).
     Learn(Box<learn::Play>),
     /// A play of a game (all its entries) ended: what changes in its folders until then is its own.
@@ -180,6 +184,7 @@ impl Job {
             | Job::Contents { .. }
             | Job::CheckList { .. }
             | Job::Recover
+            | Job::Finish { .. }
             | Job::Folder { .. }
             | Job::Changes { .. }
             | Job::Differs { .. } => &mut [],
@@ -593,13 +598,9 @@ fn do_job(
             busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
         };
         let dir = ctx.journal_dir();
-        for r in restore::recover(&dir, &idle).into_iter().chain(restore::recover_waiting(&dir, &idle)) {
-            match &r.held {
-                Some(why) => log::info!("an interrupted restore waits: {why}"),
-                // (Which folder isn't logged. Of a finished one, only leftovers wait there.)
-                None if r.away.is_some() && r.was_done => log::info!("a restore's leftovers wait for its save folder"),
-                None => send(Done::Recovered(r)),
-            }
+        let but = if let Job::Finish { but } = &job { but.clone() } else { HashSet::new() };
+        for r in restore::recover_all(&dir, &but, &idle) {
+            send(Done::Recovered(r));
         }
     }
     // Before anything is read, written or restored under a game's number: whether it is its own.
@@ -641,6 +642,7 @@ fn do_job(
             send(Done::Folder(made.map(|()| (dir, to)).map_err(|e| e.to_string())));
         }
         Job::Recover => store::clean_parts(&ctx.folder),
+        Job::Finish { .. } => {}
         Job::CheckList { force } => {
             let checked = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), force);
             if matches!(checked, Checked::Updated(_)) {

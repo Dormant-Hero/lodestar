@@ -31,13 +31,14 @@
 //! and every set-aside original is kept beside its file as `<name>.before-restore`. A journal
 //! from another computer is never acted on. One whose save folder isn't there (its drive isn't
 //! connected) waits under another name, so it holds up no other restore, and is finished once the
-//! folder is back ([`recover_waiting`]).
+//! folder is back ([`recover_waiting`]; looked at now and then while Lodestar is open).
 //!
 //! Inside a Wine prefix names are matched without regard to case, as Windows games see them.
 
 use super::archive::{self, Index, Kind, Reader};
 use super::walk::{self, Kind as FsKind};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -343,6 +344,8 @@ pub struct Recovered {
     pub broken: bool,
     /// Everything is settled (the journal is gone).
     pub settled: bool,
+    /// The journal it was in.
+    pub journal: PathBuf,
     /// Restored files left in place because their folder is a link now (never followed).
     pub behind_link: usize,
     /// Nothing done yet: this save folder isn't there. The journal waits for it.
@@ -352,6 +355,12 @@ pub struct Recovered {
 }
 
 impl Recovered {
+    /// Tried, with its save folder there and nothing in the way, and not every file could be put back: trying
+    /// again soon would go the same way.
+    pub fn stuck(&self) -> bool {
+        !self.settled && self.held.is_none() && self.away.is_none()
+    }
+
     pub fn message(&self) -> String {
         let g = &self.game;
         if self.broken {
@@ -445,14 +454,29 @@ fn waiting_path(dir: &Path, n: u32) -> PathBuf {
     dir.join(format!("restore-journal.waiting-{n}.json"))
 }
 
-/// An interrupted restore is still to be finished.
-pub fn unfinished(journal_dir: &Path) -> bool {
-    journal_path(journal_dir).exists() || (1..100).any(|n| waiting_path(journal_dir, n).exists())
+/// An interrupted restore is still to be finished, one whose journal isn't in `but`.
+pub fn unfinished(journal_dir: &Path, but: &HashSet<PathBuf>) -> bool {
+    let waiting = (1..100).map(|n| waiting_path(journal_dir, n));
+    std::iter::once(journal_path(journal_dir)).chain(waiting).any(|p| !but.contains(&p) && p.exists())
+}
+
+/// [`recover`] and [`recover_waiting`], leaving the journals `but` as they are.
+pub fn recover_all(
+    journal_dir: &Path,
+    but: &HashSet<PathBuf>,
+    idle: &dyn Fn(&Watched) -> Result<(), String>,
+) -> Vec<Recovered> {
+    let now = if but.contains(&journal_path(journal_dir)) { None } else { recover(journal_dir, idle) };
+    now.into_iter().chain(recover_waiting(journal_dir, but, idle)).collect()
 }
 
 /// Finish the interrupted restores that waited for a save folder which is back now.
-pub fn recover_waiting(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>) -> Vec<Recovered> {
-    let there = (1..100).map(|n| waiting_path(journal_dir, n)).filter(|p| p.exists());
+fn recover_waiting(
+    journal_dir: &Path,
+    but: &HashSet<PathBuf>,
+    idle: &dyn Fn(&Watched) -> Result<(), String>,
+) -> Vec<Recovered> {
+    let there = (1..100).map(|n| waiting_path(journal_dir, n)).filter(|p| !but.contains(p) && p.exists());
     there.filter_map(|p| recover_one(journal_dir, &p, idle)).filter(|r| r.away.is_none()).collect()
 }
 
@@ -493,9 +517,10 @@ fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Resul
     };
     let Ok(j) = serde_json::from_slice::<Journal>(&bytes) else {
         let settled = set_aside("unreadable");
-        return Some(Recovered { game: "Save backups".into(), broken: true, settled, ..Default::default() });
+        let (game, journal) = ("Save backups".into(), path.to_path_buf());
+        return Some(Recovered { game, broken: true, settled, journal, ..Default::default() });
     };
-    let mut r = Recovered { game: j.game.clone(), ..Default::default() };
+    let mut r = Recovered { game: j.game.clone(), journal: path.to_path_buf(), ..Default::default() };
     if !j.machine.is_empty() && j.machine != machine_id() {
         r.other_computer = true;
         r.settled = set_aside("other-computer");
@@ -1043,6 +1068,34 @@ pub(super) fn resolve_ci(p: &Path, windows: bool) -> Result<PathBuf, Error> {
         }
     }
     Ok(out)
+}
+
+/// A restore of `backup` that is cut off with its files half swapped, for tests.
+#[cfg(test)]
+pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path) {
+    let req = Request {
+        backup,
+        game: peek(backup).unwrap().game,
+        split: Default::default(),
+        store_name: String::new(),
+        also: vec![],
+        place: &|i| Ok(Placed { roots: i.roots.clone(), left: vec![] }),
+        fits: &|_| true,
+        shared: &|_| false,
+        fits_file: &|_| false,
+        watch_dirs: vec![],
+        steam_appid: None,
+        windows: false,
+        folder,
+        journal_dir,
+        allowed: vec![allowed.to_path_buf()],
+        exact: vec![],
+        never: vec![],
+        idle: &|| Ok(()),
+        now: 2_000,
+    };
+    assert!(restore(&req, Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    assert!(unfinished(journal_dir, &HashSet::new()));
 }
 
 /// Restore `req.backup` (see the module notes). When it fails with the saves as they were, the
