@@ -30,6 +30,8 @@ pub enum Why {
     NoPrefix,
     /// The list knows it, and nothing is at any of its save paths here.
     NothingThere,
+    /// Only its settings or logs are at its save paths. They are backed up all the same.
+    Settings,
     /// Only files the game came with are at its save paths (empty placeholders, its default
     /// settings): no saves yet.
     Shipped,
@@ -51,7 +53,13 @@ impl Why {
         } else if l.found.file_count() > 0 && l.shipped {
             Why::Shipped
         } else if l.found.file_count() > 0 {
-            if find::left_out(l, g, backed).is_some() { Why::Cloud } else { Why::Found }
+            if find::left_out(l, g, backed).is_some() {
+                Why::Cloud
+            } else if l.only_settings {
+                Why::Settings
+            } else {
+                Why::Found
+            }
         } else if !l.known && l.prefix.is_some() && !l.prefix_own {
             Why::SharedPrefix
         } else if !l.known {
@@ -68,6 +76,7 @@ impl Why {
         match self {
             Why::Found => "saves found",
             Why::Cloud => "saves found, left out: its store keeps them in the cloud",
+            Why::Settings => "only settings or logs found, not its saves (backed up all the same)",
             Why::NoEntry => "not in the save-location list",
             Why::SharedPrefix => {
                 "not in the save-location list, in a Wine prefix that may hold other games, so nothing is guessed \
@@ -159,6 +168,7 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     let listed = [
         Why::Found,
         Why::Cloud,
+        Why::Settings,
         Why::NoEntry,
         Why::SharedPrefix,
         Why::NoPrefix,
@@ -181,6 +191,7 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
     let groups = [
         Why::Found,
         Why::Cloud,
+        Why::Settings,
         Why::Shipped,
         Why::NothingThere,
         Why::NoPrefix,

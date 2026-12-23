@@ -116,7 +116,10 @@ pub enum Job {
         game: GameInfo,
     },
     /// What the backups use in all.
-    Totals,
+    /// `own`: the player's own folders, by game key.
+    Totals {
+        own: std::collections::BTreeMap<String, Vec<PathBuf>>,
+    },
     /// How many of these games each cloud source keeps the saves of (Settings).
     CloudCounts {
         games: Vec<GameInfo>,
@@ -166,7 +169,7 @@ impl Job {
                 games
             }
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
-            Job::Totals | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
+            Job::Totals { .. } | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
             // (Never of emulated games.)
             Job::Learn(_) | Job::LearnEnd { .. } | Job::LearnStart { .. } => &mut [],
         }
@@ -505,7 +508,7 @@ fn do_job(
 ) {
     let needs_lock = !matches!(
         job,
-        Job::Totals
+        Job::Totals { .. }
             | Job::CheckList { .. }
             | Job::CloudCounts { .. }
             | Job::Survey { .. }
@@ -580,9 +583,9 @@ fn do_job(
             learn::play_ended(&keys, until, &ctx.journal_dir());
         }
         Job::LearnStart { game, now } => learn::before_play(&game.key(), now, &ctx.journal_dir()),
-        Job::Totals => {
+        Job::Totals { own } => {
             let split = ctx.limits.lock().split.clone();
-            send(Done::Totals(totals(&ctx.folder, &split)));
+            send(Done::Totals(totals(&ctx.folder, &split, &own, the_list(ctx, list))));
         }
         Job::CloudCounts { games } => {
             let mut env = ctx.env();
@@ -869,8 +872,16 @@ fn left_out(l: &find::Located, g: &GameInfo, backed: &[CloudSource], why: super:
     find::left_out(l, g, backed).zip(find::cloud_source(l, g)).map(|(store, source)| Outcome::Cloud(store, source))
 }
 
-fn totals(folder: &Path, split: &store::Split) -> Totals {
-    let all = store::list_all(folder, split);
+fn totals(
+    folder: &Path,
+    split: &store::Split,
+    own: &std::collections::BTreeMap<String, Vec<PathBuf>>,
+    m: Option<&Manifest>,
+) -> Totals {
+    let mut all = store::list_all(folder, split);
+    for b in all.iter_mut().flatten() {
+        b.check_settings(own.get(&b.game.key()).map_or(&[], Vec::as_slice), m);
+    }
     let per_game = all
         .iter()
         .filter_map(|v| {
@@ -914,6 +925,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     for other in &g.adopted {
         backups.extend(store::list_game(folder, other, &g.split));
     }
+    backups.iter_mut().for_each(|b| b.check_settings(&g.own, m));
     backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     let read = Hashes::default();

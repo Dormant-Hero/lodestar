@@ -31,7 +31,9 @@ pub struct Backup {
     pub newer: bool,
     /// The save-location list's name for the game (`Index::list`; empty in older backups).
     pub list: String,
-    /// It has only the game's settings (`Index::settings`).
+    /// It has only the game's settings: `Index::settings`, or all its files are settings or logs by
+    /// their names (a backup from before that was told by them too). The list may know better
+    /// ([`Backup::check_settings`]).
     pub settings: bool,
     /// The launcher's name for it, when the player gave it another (`Index::store_name`).
     pub store_name: String,
@@ -77,8 +79,26 @@ impl Backup {
             list: idx.list.clone(),
             store_name: idx.store_name.clone(),
             console: idx.console.clone(),
-            settings: idx.settings,
+            settings: idx.settings || only_settings(idx),
             roots,
+        }
+    }
+
+    /// Told by the names of its files alone, it may be of the game's saves after all: where the list
+    /// names such a file as one, and in the player's own folders (`own`), as they know best.
+    pub fn check_settings(&mut self, own: &[PathBuf], m: Option<&super::manifest::Manifest>) {
+        if !self.settings || self.newer {
+            return;
+        }
+        let chosen = self.roots.iter().any(|(r, _)| own.iter().any(|o| o.starts_with(r) || r.starts_with(o)));
+        let names = [&self.list, &self.store_name, &self.game.name].map(String::as_str);
+        let names: Vec<&str> = names.into_iter().filter(|n| !n.is_empty()).collect();
+        let entry = m.and_then(|m| m.find(None, None, &names));
+        if (chosen || entry.is_some())
+            && let Ok(idx) = archive::read_index(&self.path)
+            && (chosen || idx.files.iter().any(|f| entry.is_some_and(|e| e.names_save(file_name(&f.rel)))))
+        {
+            self.settings = idx.settings;
         }
     }
 
@@ -91,6 +111,17 @@ impl Backup {
     pub fn shares_a_folder(&self, other: &Backup) -> bool {
         self.roots.iter().any(|(r, _)| other.roots.iter().any(|(o, _)| o == r))
     }
+}
+
+fn file_name(rel: &str) -> &str {
+    rel.rsplit('/').next().unwrap_or(rel)
+}
+
+/// All its files are settings or logs by their names.
+fn only_settings(idx: &Index) -> bool {
+    !idx.files.is_empty()
+        && idx.console.is_empty()
+        && idx.files.iter().all(|f| super::names::surely_no_save(file_name(&f.rel)))
 }
 
 /// A folder however its path is spelled (through a link, or a drive mounted at two paths): the

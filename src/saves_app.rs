@@ -1235,14 +1235,18 @@ impl AppState {
         // (Where its store's cloud keeps its saves, that is said.)
         if v.only_settings && v.cloud.is_none() {
             // Its saves were here once: they are in the backups, no folder is missing.
-            if let Some(b) = latest.filter(|_| v.gone) {
+            if let Some(b) = latest.filter(|b| v.gone && !b.settings) {
                 return Some(SaveStatus::InBackups { when: b.created });
             }
             let registry = v.registry == Some(crate::saves::find::InRegistry::All);
             return Some(SaveStatus::OnlySettings { registry });
         }
+        if let Some(c) = v.cloud.filter(|_| v.only_settings && latest.is_some_and(|b| b.settings)) {
+            return Some(SaveStatus::Cloud(c));
+        }
         let found = !v.folders.is_empty() && !v.shipped;
-        Some(match (found, latest) {
+        // (A backup of its settings alone doesn't bring its saves back.)
+        Some(match (found, latest.filter(|b| found || !b.settings)) {
             (true, Some(b)) if v.changed == Some(true) => {
                 SaveStatus::Changed { when: b.created, count: v.backups.len() }
             }
@@ -1352,7 +1356,7 @@ impl AppState {
 
     /// Ask what the backups use (Settings).
     pub fn count_saves(&mut self) {
-        self.saves_send(Job::Totals);
+        self.saves_send(Job::Totals { own: self.config.save_backups.own.clone() });
     }
 
     /// Count the games each cloud source keeps the saves of (Settings → Save backups).

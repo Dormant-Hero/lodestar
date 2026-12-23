@@ -596,8 +596,9 @@ pub struct Located {
     /// (a `dummy.txt` in its save folder), with or without files the list calls settings (its
     /// default `.ini`). Never with a folder of the player's.
     pub shipped: bool,
-    /// Every file found is one the list calls settings: its saves are somewhere the list doesn't
-    /// know (or there are none yet). Never with a folder of the player's.
+    /// Every file found is one the list calls settings, or settings or a log by its name where the
+    /// list names only the folder: its saves are somewhere the list doesn't know (or there are none
+    /// yet). Never with a folder of the player's.
     pub only_settings: bool,
     /// Its progress is in the Windows registry, by the list's word: never backed up.
     pub registry: Option<InRegistry>,
@@ -847,18 +848,27 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     // ships `Data/SaveGame/dummy.txt` and its `ubi.ini`), not saves.
     if g.own.is_empty() && out.found.file_count() > 0 {
         let setting = |r: &Path, f: &Path| settings.get(&r.join(f)).is_some_and(|(_, s)| *s);
-        let (mut empty, mut other) = (0, 0);
+        let entry = manifest.and_then(|m| m.find(g.steam_appid, g.gog_id, &names));
+        let by_name = |f: &Path| {
+            let n = f.file_name().unwrap_or_default().to_string_lossy();
+            g.emu.is_none() && super::names::surely_no_save(&n) && !entry.is_some_and(|e| e.names_save(&n))
+        };
+        // (`saves`: those that may be.)
+        let (mut empty, mut other, mut saves) = (0, 0, 0);
         for (r, fs) in &out.found.roots {
             for f in fs {
                 match std::fs::symlink_metadata(r.join(f)).map(|m| m.len()) {
                     Ok(0) => empty += 1,
                     _ if setting(r, f) => {}
-                    _ => other += 1,
+                    _ => {
+                        other += 1;
+                        saves += usize::from(!by_name(f));
+                    }
                 }
             }
         }
         out.shipped = empty > 0 && other == 0;
-        out.only_settings = empty == 0 && other == 0;
+        out.only_settings = !out.shipped && saves == 0;
     }
     // 5. The player's own folders and files (never left out).
     // They are walked on their own, so the list's folders never leave them out by filling the

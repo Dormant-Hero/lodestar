@@ -987,6 +987,83 @@ fn a_game_with_only_settings_found_is_not_said_to_be_backed_up() {
     assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
 }
 
+/// The list names only the folder, and all there is are settings and logs by their names: said, and
+/// still backed up. Also of a backup from before that was told, which nothing would replace.
+#[test]
+fn settings_and_logs_in_a_save_folder_are_not_said_to_be_saves() {
+    for files in [&["saves/keyBind.bnd"][..], &["AppConfig.ini", "Player.log"]] {
+        for from_before in [false, true] {
+            let mut w = world(&["<winDocuments>/Maker/Valley"]);
+            w.st.config.save_backups.show_mark = true;
+            let p = w.home.join("Games/shared");
+            prefix(&p, "player");
+            let valley = p.join("drive_c/users/player/Documents/Maker/Valley");
+            files.iter().for_each(|f| put(&valley.join(f), b"not a save"));
+            let id = w.game(&p, None);
+            let mark = |w: &World| mark_of(&w.st.saves, &w.st.config.save_backups, w.st.library.get(id).unwrap());
+            if from_before {
+                let b = w.st.library.get(id).map(|g| w.st.game_info(g).game).unwrap();
+                let plan = crate::saves::archive::Plan {
+                    game: b.clone(),
+                    kind: Kind::AfterPlay,
+                    created: 1_700_000_000,
+                    roots: vec![crate::saves::archive::RootIn {
+                        path: valley.clone(),
+                        portable: String::new(),
+                        files: files.iter().map(PathBuf::from).collect(),
+                    }],
+                    skipped: vec![],
+                };
+                let dir = crate::saves::store::game_dir(w.st.config.save_backups.folder.as_ref().unwrap(), &b);
+                fs::create_dir_all(&dir).unwrap();
+                let path = crate::saves::store::new_path(&dir, plan.created);
+                crate::saves::archive::write_about(&path, &plan, &Default::default()).unwrap();
+            }
+            w.back_up(id, Kind::AfterPlay);
+            assert_eq!(w.st.backups_of(id).len(), 1, "{files:?}: backed up");
+            assert_eq!(mark(&w), None, "{files:?} {from_before}");
+            let said = w.page(id);
+            assert_eq!(said, SaveStatus::OnlySettings { registry: false }, "{files:?} {from_before}");
+            assert!(w.st.latest_backup(id).unwrap().settings);
+            // Those gone too: its saves aren't in the backups.
+            files.iter().for_each(|f| fs::remove_file(valley.join(f)).unwrap());
+            assert_eq!(w.page(id), SaveStatus::NoSaves { shipped: false }, "{files:?} {from_before}");
+            // Then it is saved.
+            put(&valley.join("saves/slot.dat"), b"the save");
+            w.back_up(id, Kind::AfterPlay);
+            assert!(mark(&w).is_some() && w.page(id).backed_up(), "{files:?} {from_before}");
+        }
+    }
+}
+
+/// A game whose real save looks like settings is backed up: where the list names such a file, where
+/// only its ending does, and in a folder the player added.
+#[test]
+fn a_save_that_looks_like_settings_is_still_a_save() {
+    let folder = "<winDocuments>/Maker/Valley";
+    for (path, file, own) in [
+        ("<winDocuments>/Maker/Valley/config.cfg", "config.cfg", false),
+        ("<winDocuments>/Maker/Valley/*.ini", "GameSettings.ini", false),
+        (folder, "progress.ini", false),
+        ("<winDocuments>/Elsewhere", "AppConfig.ini", true),
+    ] {
+        let mut w = world(&[path]);
+        w.st.config.save_backups.show_mark = true;
+        let p = w.home.join("Games/shared");
+        prefix(&p, "player");
+        let valley = p.join("drive_c/users/player/Documents/Maker/Valley");
+        put(&valley.join(file), b"the save");
+        let id = w.game(&p, None);
+        if own {
+            w.st.add_own_save_folder(id, valley.clone());
+        }
+        w.back_up(id, Kind::AfterPlay);
+        assert!(w.page(id).backed_up(), "{path} {file}: {:?}", w.st.save_status(id));
+        assert!(mark_of(&w.st.saves, &w.st.config.save_backups, w.st.library.get(id).unwrap()).is_some(), "{file}");
+        assert!(!w.st.latest_backup(id).unwrap().settings, "{file}");
+    }
+}
+
 /// Folders the list doesn't name, taken from a game's own prefix: one that the player left out since
 /// is not written to by a restore of an earlier backup, and the question says so. The others are.
 #[test]
