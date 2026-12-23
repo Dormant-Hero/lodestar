@@ -4,10 +4,10 @@
 //! are drawn again in every frame. So what the parts ask for is counted before it is laid out,
 //! and a part stops at the first text with a letter past the limit.
 
-use super::draw::text_font;
+use super::draw::{layout, text_font};
 use super::*;
 use crate::theme::fonts::{LetterSize, OwnFont};
-use egui::{FontFamily, FontId};
+use egui::{FontFamily, FontId, Galley};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 
@@ -145,6 +145,20 @@ impl Letters {
 }
 
 impl Frame<'_, '_> {
+    /// Lay `text` out in `style` at `px` points (`draw::layout`).
+    pub(super) fn layout(
+        &self,
+        text: &str,
+        px: f32,
+        color: Color32,
+        style: &TextStyle,
+        wrap_width: Option<f32>,
+        max_rows: Option<u32>,
+    ) -> Arc<Galley> {
+        let family = self.fonts.family(self.theme, style.font.as_deref());
+        layout(&self.painter, text, family, px, color, style, wrap_width, max_rows)
+    }
+
     /// Whether the letters of `text`, to be painted in `style` at `px` points, still fit in this
     /// frame. Those of a controller view always do.
     pub(super) fn letters_fit(&self, text: &str, style: &TextStyle, px: f32) -> bool {

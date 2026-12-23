@@ -964,13 +964,12 @@ impl Renderer {
             }
             let sh = f.sh();
             let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
-            let family = f.fonts.family(f.theme, style.font.as_deref());
             let color = fade(style.color.get().to_egui(), common.opacity.get());
             let px = (style.font_size.get() * sh * f.ts).max(4.0);
             if !parts.iter().all(|(p, _)| f.letters_fit(p, style, px)) {
                 return;
             }
-            self.draw_chips(f, common, &parts, style, background.as_ref().map(Brush::average), px, pad, family, color);
+            self.draw_chips(f, common, &parts, style, background.as_ref().map(Brush::average), px, pad, color);
             return;
         }
         let t = f.base.resolve(text, false);

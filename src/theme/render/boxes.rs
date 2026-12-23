@@ -901,9 +901,8 @@ impl Renderer {
                 let parts = stack::chip_parts(&f.base, text);
                 collapse_when(parts.is_empty(), n);
                 let [left, top, ..] = sides(common.padding.as_deref());
-                let family = f.fonts.family(f.theme, style.font.as_deref());
                 let px = style.font_size.get().max(4.0);
-                let size = chips_size(&f.painter, &parts, family, px, style, background.is_some(), vec2(left, top));
+                let size = chips_size(f, &parts, px, style, background.is_some(), vec2(left, top));
                 n.content = Content::Fixed([size.x, size.y]);
             }
             Element::Text { common, text, style, overflow, max_lines, .. } => {

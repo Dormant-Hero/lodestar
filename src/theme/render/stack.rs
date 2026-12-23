@@ -409,8 +409,7 @@ impl Renderer {
         let sh = f.sh();
         let px = (style.font_size.get() * sh * f.ts).max(4.0);
         let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
-        let fam = f.fonts.family(f.theme, style.font.as_deref());
-        let size = chips_size(&f.painter, &parts, fam, px, style, background.is_some(), pad);
+        let size = chips_size(f, &parts, px, style, background.is_some(), pad);
         let w = boxed[0].unwrap_or_else(|| con.limit[0].map_or(size.x, |l| size.x.min(l)));
         Some(Sized {
             size: vec2(w, boxed[1].unwrap_or(size.y)),
