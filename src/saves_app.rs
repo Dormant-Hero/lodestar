@@ -1186,7 +1186,17 @@ impl AppState {
         let games: Vec<GameInfo> =
             self.library.games.iter().filter(|g| can_back_up(g)).map(|g| self.game_info(g)).collect();
         self.saves.left_out = None;
-        self.saves_send(Job::Survey { games });
+        self.saves_send(Job::Survey { games, all: true });
+    }
+
+    /// These games were restored: whether a backup of many games still leaves them out.
+    fn survey_again(&mut self, ids: &[GameId]) {
+        if self.saves.left_out.is_none() || ids.is_empty() {
+            return;
+        }
+        let games = ids.iter().filter_map(|id| self.library.get(*id));
+        let games = games.map(|g| self.game_info(g)).collect();
+        self.saves_send(Job::Survey { games, all: false });
     }
 
     /// Ask what a backup holds (`saves.contents`), once.
@@ -1431,6 +1441,9 @@ impl AppState {
         }
         let Some(b) = self.saves.batch.take() else { return };
         let line = batch_summary(&b.done);
+        let put_back = |w: &Went| matches!(w, Went::Restored { .. } | Went::Same { .. });
+        let ids: Vec<GameId> = b.done.iter().filter(|(_, _, w)| put_back(w)).map(|(id, ..)| *id).collect();
+        self.survey_again(&ids);
         self.saves.batch = Some(b);
         self.notify_long(line);
     }
@@ -1883,7 +1896,19 @@ impl AppState {
                 }
             }
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
-            Done::Survey(v) => self.saves.left_out = Some(v),
+            Done::Survey { found, of: None } => self.saves.left_out = Some(found),
+            Done::Survey { found, of: Some(of) } => {
+                // (What the last "Back up all" left out is counted beside this list.)
+                let last = self.saves.last_all.as_mut().map(|l| &mut l.left);
+                for left in self.saves.left_out.as_mut().into_iter().chain(last) {
+                    left.retain(|(id, ..)| !of.contains(id) || found.iter().any(|(f, ..)| f == id));
+                    for f in &found {
+                        if let Some(l) = left.iter_mut().find(|(id, ..)| *id == f.0) {
+                            *l = f.clone();
+                        }
+                    }
+                }
+            }
             Done::Contents { backup, holds } => {
                 self.saves.contents.insert(backup, holds);
             }
@@ -1985,6 +2010,7 @@ impl AppState {
                     }
                 }
                 self.saves.restored = Some((id, line));
+                self.survey_again(&[id]);
                 self.saves_tidied(tidy, false);
                 self.count_saves();
             }

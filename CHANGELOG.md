@@ -80,6 +80,8 @@
   you need to start once first. The Save backups page lists the games to start in one line, with the folders when you
   point at it, and each restored game in a short line; point at one to see where its saves were and are now. Restore
   latest on a game's row also shows that game, so you can see how it went.
+- Right after a restore, the Save backups page no longer lists the restored games under "No saves found on this
+  computer".
 - **Saves in the own folder of a game you added to Lutris by hand can be restored** when that folder is somewhere else
   now, or on a new computer.
 - **Saves of Linux games started by a Flatpak Steam, Heroic or Lutris are found.** Those launchers give their games a

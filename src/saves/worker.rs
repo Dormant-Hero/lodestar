@@ -126,8 +126,9 @@ pub enum Job {
     Totals { own: std::collections::BTreeMap<String, Vec<PathBuf>> },
     /// How many of these games each cloud source keeps the saves of (Settings).
     CloudCounts { games: Vec<GameInfo> },
-    /// Which of these games a backup of many games leaves out, and why (the Save backups page).
-    Survey { games: Vec<GameInfo> },
+    /// Which of these games a backup of many games leaves out, and why (the Save backups page). `all`: these
+    /// are all there are, not some that changed.
+    Survey { games: Vec<GameInfo>, all: bool },
     /// What a backup holds (the Save backups page): from its index, nothing unpacked.
     Contents { backup: PathBuf },
     /// How many saves here are newer than a backup's and not in it: a restore leaves them there.
@@ -154,7 +155,7 @@ impl Job {
         match self {
             Job::Backup { games, .. }
             | Job::CloudCounts { games }
-            | Job::Survey { games }
+            | Job::Survey { games, .. }
             | Job::Numbers { games }
             | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
@@ -337,8 +338,12 @@ pub enum Done {
     Totals(Totals),
     /// By cloud source, the games whose saves it keeps (none left out: only sources with games).
     CloudCounts(Vec<(CloudSource, usize)>),
-    /// The games a backup of many games leaves out, with why (`Outcome::Cloud` / `NoSaves`).
-    Survey(Vec<(GameId, String, Outcome)>),
+    /// The games a backup of many games leaves out, with why (`Outcome::Cloud` / `NoSaves`). `of`: only these
+    /// were looked at.
+    Survey {
+        found: Vec<(GameId, String, Outcome)>,
+        of: Option<Vec<GameId>>,
+    },
     /// What a backup holds, or why it couldn't be read.
     Contents {
         backup: PathBuf,
@@ -627,10 +632,11 @@ fn do_job(
             env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
             send(Done::CloudCounts(cloud_counts(&games, &env, the_list(ctx, list))));
         }
-        Job::Survey { games } => {
+        Job::Survey { games, all } => {
             let mut env = ctx.env();
             env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
-            send(Done::Survey(survey(&games, &env, the_list(ctx, list), &ctx.cloud_backed)));
+            let found = survey(&games, &env, the_list(ctx, list), &ctx.cloud_backed);
+            send(Done::Survey { found, of: (!all).then(|| games.iter().map(|g| g.id).collect()) });
         }
         Job::Contents { backup } => {
             // Only a backup in the backup folder (a zip's index, nothing unpacked): no `..` that

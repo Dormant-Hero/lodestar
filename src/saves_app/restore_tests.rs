@@ -193,6 +193,52 @@ fn a_backup_from_before_the_flatpak_goes_to_the_flatpaks_folder() {
     assert!(said.contains("already has every save in its latest backup.") && said.contains(&after), "{said}");
 }
 
+/// A new computer: right after a restore, of several games or of one, the Save backups page no longer says that
+/// they have no saves here, in either mode.
+#[test]
+fn restored_games_are_no_longer_said_to_have_no_saves() {
+    for mode in [crate::app::Mode::Desktop, crate::app::Mode::Controller] {
+        let mut w = world(&["<winAppData>/MadeUpValley"]);
+        w.st.mode = mode;
+        let steam = w.home.join(".local/share/Steam/steamapps");
+        let games = ["4343", "4545", "4646"].map(|n| (n, steam.join("compatdata").join(n).join("pfx")));
+        let mut scanned = vec![];
+        for (n, p) in &games {
+            prefix(p, "steamuser");
+            put(&p.join("drive_c/users/steamuser/AppData/Roaming/Tale").join(n).join("slot.sav"), n.as_bytes());
+            let mut g = ScannedGame::new(Source::Steam, *n, format!("Unlisted Tale {n}"));
+            g.launch = Some(LaunchSpec::Steam { appid: n.parse().unwrap() });
+            scanned.push(g);
+        }
+        library(&mut w, scanned);
+        let ids = games.each_ref().map(|(n, _)| id_of(&w, n));
+        w.st.back_up_as(&ids, Kind::Manual, false);
+        settle(&mut w.st);
+        for (_, p) in &games {
+            fs::remove_dir_all(p.join("drive_c/users/steamuser/AppData/Roaming/Tale")).unwrap();
+        }
+        w.st.back_up_all_saves();
+        settle(&mut w.st);
+        w.st.open_backups_page();
+        settle(&mut w.st);
+        let left = |w: &World| {
+            let v = |l: &[(GameId, String, Outcome)]| l.iter().map(|(id, ..)| *id).collect::<Vec<_>>();
+            let listed = v(w.st.saves.left_out.as_ref().unwrap());
+            assert_eq!(listed, v(&w.st.saves.last_all.as_ref().unwrap().left), "one count for both");
+            listed
+        };
+        assert_eq!(left(&w).len(), 3);
+        w.st.restore_latest(&ids[..2]);
+        settle(&mut w.st);
+        assert_eq!(left(&w), ids[2..], "several");
+        w.page(ids[2]);
+        let b = w.st.latest_backup(ids[2]).unwrap().path;
+        w.restore(ids[2], b).unwrap();
+        assert!(left(&w).is_empty(), "one");
+        assert!(w.st.save_status(ids[2]).unwrap().backed_up());
+    }
+}
+
 /// The other half of the report: a first start in the new prefix is backed up too, so the newest
 /// backup holds next to nothing. Restoring it says so and names the earlier one, and the question
 /// before it does too.
