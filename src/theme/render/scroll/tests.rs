@@ -105,6 +105,7 @@ fn another_game_starts_at_the_top() {
 #[test]
 fn a_part_at_rest_after_scrolling_asks_for_no_more_frames() {
     let mut h = Harness::new(&page());
+    h.settle_fonts();
     h.draw(SIZE);
     wheel(&mut h, pos2(200.0, 100.0), -60.0);
     settle(&mut h);
