@@ -35,6 +35,7 @@ const CORES: &[Core] = &[
     core!("mesen", "Mesen", [".srm", ".ips"]),
     core!("mesen-s", "Mesen-S", [".srm", ".bs"]),
     core!("nestopia", "Nestopia", [".srm", ".sav", ".ups", ".ips"]),
+    // For a Famicom Disk System game its `.srm` is the whole disk, the player's changes in it.
     core!("fceumm", "FCEUmm", [".srm"]),
     // Mega CD games share `scd_U.brm` and the like, unless its settings say otherwise.
     Core {
@@ -51,6 +52,7 @@ const CORES: &[Core] = &[
     },
     core!("picodrive", "PicoDrive", [".srm"]),
     core!("mupen64plus_next", "Mupen64Plus-Next", [".srm"]),
+    // With a 64DD disk, its `.srm` holds that whole disk too.
     core!("parallel_n64", "ParaLLEl N64", [".srm"]),
     core!("melonds", "melonDS", [".sav"]),
     core!("melondsds", "melonDS DS", [".srm", ".public.sav", ".private.sav", ".banner.sav"]),
