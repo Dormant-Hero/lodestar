@@ -30,10 +30,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Self-update: checking the downloaded AppImage against the release's SHA-256 (pure Rust).
 sha2 = "0.10"
-# What egui draws for a text in a theme's own font, to count it before it is drawn (egui's own
-# shaper and splitter, at its versions; no new crates).
-harfrust = "0.12"
-unicode-segmentation = "1"
 # A library add-on's console card: its name drawn as outlines in the card's typeface (already
 # in the tree through egui; no new crate).
 skrifa = { version = "0.44", default-features = false, features = ["std"] }

@@ -255,24 +255,6 @@ pub(crate) fn font_of_squares(side: i16) -> Vec<u8> {
     truetype(&vec![square(side); 500])
 }
 
-/// A font of 500 small squares that draws `glyphs` for an "a", of which those past 400 are nearly
-/// eight times the text's size across.
-pub(crate) fn font_that_swaps_a_for(glyphs: &[u16]) -> Vec<u8> {
-    let squares: Vec<Vec<u8>> = (0..500).map(|g| square(if g > 400 { 7_900 } else { 500 })).collect();
-    let mut tables = truetype_tables(&squares);
-    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
-    let a = skrifa::FontRef::new(titillium).unwrap().charmap().map('a').unwrap().to_u32() as u16;
-    let words = |words: &[u16]| words.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>();
-    let scripts = [words(&[1]), b"DFLT".to_vec(), words(&[8, 4, 0, 0, 0xffff, 1, 0])].concat();
-    let features = [words(&[1]), b"ccmp".to_vec(), words(&[8, 0, 1, 0])].concat();
-    let n = glyphs.len() as u16;
-    let swap = [&[1, 10 + 2 * n, 1, 8, n][..], glyphs, &[1, 1, a]].concat();
-    let lookups = [words(&[1, 4, 2, 0, 1, 8]), words(&swap)].concat();
-    let (s, f) = (scripts.len() as u16, features.len() as u16);
-    tables.push((*b"GSUB", [words(&[1, 0, 10, 10 + s, 10 + s + f]), scripts, features, lookups].concat()));
-    sfnt(tables)
-}
-
 #[test]
 fn the_check_tells_what_glyphs_out_of_the_ordinary_take() {
     let large = |font: Vec<u8>| super::font(&FontData::from_owned(font)).unwrap().large;

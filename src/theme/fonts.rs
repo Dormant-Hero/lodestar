@@ -37,8 +37,8 @@ mod own;
 
 pub use check::LetterSize;
 #[cfg(test)]
-pub(crate) use check::tests::{font_of_squares, font_that_swaps_a_for};
-pub use own::{Drawn, OwnFont};
+pub(crate) use check::tests::font_of_squares;
+pub use own::OwnFont;
 
 use super::{DeskPart, Element, TextStyle, Theme, View};
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -753,7 +753,7 @@ fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<(Arc<Fon
                 log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
             }
             let data = Arc::new(data);
-            Some((data.clone(), OwnFont::new(data, c.large)))
+            Some((data.clone(), Some(OwnFont::new(data, c.large))))
         }
         Err(why) => {
             log::warn!("font {} not used: {why}", p.display());

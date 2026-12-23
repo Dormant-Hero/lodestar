@@ -1,7 +1,7 @@
 //! The limit on the letters a window's parts draw in one frame (`letters`).
 
 use super::*;
-use crate::theme::fonts::{font_of_squares, font_that_swaps_a_for};
+use crate::theme::fonts::font_of_squares;
 
 const SIZE: Vec2 = vec2(1600.0, 1000.0);
 
@@ -79,27 +79,18 @@ fn with_font(src: &str, font: &[u8]) -> Harness {
 }
 
 #[test]
-fn letters_of_a_themes_own_font_count_as_what_they_are_drawn_with() {
-    let texts = |text: &str| stack(60, "text", |i| format!("text = \"{text}\"\nstyle = {{ font_size = {} }}", 10 + i));
-    let seven: Vec<u16> = (401..408).collect();
-    for (what, text, font) in [
-        ("letters nearly eight times the size of their text", "bcd", font_of_squares(7_900)),
-        ("small letters swapped for them", "a", font_that_swaps_a_for(&seven)),
-    ] {
-        let mut h = with_font(&texts(text), &font);
-        h.settle_fonts();
-        let mut painted = vec![];
-        for _ in 0..3 {
-            painted.push(sizes(&h.draw(SIZE)).len());
-            assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Letters, "text")], "{what}");
-            assert!(fill(&h) < 0.8, "{what}: the texture is {} full", fill(&h));
-        }
-        assert!(painted[0] > 5 && painted.iter().all(|n| *n == painted[0]), "{what}: {painted:?}");
-    }
-    let mut h = with_font(&texts("bcd"), &font_that_swaps_a_for(&seven));
+fn letters_of_a_themes_own_font_count_as_large_as_they_are() {
+    // Nearly eight times the size of their text.
+    let texts = stack(60, "text", |i| format!("text = \"bcd\"\nstyle = {{ font_size = {} }}", 10 + i));
+    let mut h = with_font(&texts, &font_of_squares(7_900));
     h.settle_fonts();
-    h.draw(SIZE);
-    assert_eq!(cuts(&h), [], "its other letters are ordinary ones");
+    let mut painted = vec![];
+    for _ in 0..3 {
+        painted.push(sizes(&h.draw(SIZE)).len());
+        assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Letters, "text")]);
+        assert!(fill(&h) < 0.8, "the texture is {} full", fill(&h));
+    }
+    assert!(painted[0] > 5 && painted.iter().all(|n| *n == painted[0]), "{painted:?}");
 }
 
 #[test]
@@ -116,16 +107,6 @@ fn tall_letters_among_small_ones_count_for_the_rows_they_make() {
         h.draw(SIZE);
         assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Letters, "text")]);
         assert!(fill(&h) < 0.8, "the texture is {} full", fill(&h));
-    }
-}
-
-#[test]
-fn a_text_a_font_makes_far_longer_isnt_drawn() {
-    let text = format!("{PAGE}type = \"text\"\ntext = \"aaaa\"\n");
-    for (glyphs, drawn) in [(8, 1), (100, 0)] {
-        let mut h = with_font(&text, &font_that_swaps_a_for(&vec![7; glyphs]));
-        h.settle_fonts();
-        assert_eq!((sizes(&h.draw(SIZE)).len(), cuts(&h).len()), (drawn, 1 - drawn), "{glyphs}");
     }
 }
 
@@ -202,23 +183,6 @@ fn a_name_in_place_of_a_small_picture_keeps_its_size() {
     let mut h = Harness::new(&format!("{PAGE}type = \"image\"\nfallback_text = \"Abc\"\nheight = 40\n"));
     h.settle_fonts();
     assert_eq!(sizes(&h.draw(SIZE)), [14.0]);
-}
-
-#[test]
-fn another_font_under_the_same_name_is_shaped_anew() {
-    let text = format!("{PAGE}type = \"text\"\ntext = \"aaaa\"\n");
-    let mut h = with_font(&text, &font_that_swaps_a_for(&[7; 100]));
-    h.settle_fonts();
-    assert_eq!(sizes(&h.draw(SIZE)).len(), 0);
-    let folder = h.theme.dir().unwrap().to_path_buf();
-    std::fs::write(folder.join("other.ttf"), font_of_squares(500)).unwrap();
-    let mut file = h.theme.file.clone();
-    file.fonts.regular = Some("other.ttf".into());
-    h.theme = Theme::new("own", file, Some(crate::theme::paths::ThemeFolder::open(folder)));
-    // As a theme read anew, though it lies where the last one did.
-    h.fonts.ensure(&h.ctx, &[]);
-    h.settle_fonts();
-    assert_eq!(sizes(&h.draw(SIZE)).len(), 1);
 }
 
 /// Whether four texts of these letters, 20 points larger each, fit on a screen with `ppp` pixels
