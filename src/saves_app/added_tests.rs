@@ -412,17 +412,18 @@ fn a_crafted_backup_is_refused() {
         "<home>/Prefixes/all".into(),
         // (These by the files.)
         "<home>/Prefixes/brought".into(),
-        "<prefix>/drive_c/Odd".into(),
+        format!("{user}/Odd Place"),
     ];
     let file = |portable: &str| match portable {
         "<home>/Prefixes/brought" => "drive_c/users/player/Documents/slot.sav",
-        "<prefix>/drive_c/Odd" => "Start Menu/Programs/Startup/slot.sav",
+        "<prefix>/drive_c/users/player/Odd Place" => "Start Menu/Programs/Startup/slot.sav",
         _ => "slot.sav",
     };
     w.st.add_own_save_folder(other, p.join("drive_c/users/player/Documents/Its place"));
     for d in ["Games/another pfx/drive_c", "Prefixes/all/one/pfx/drive_c"] {
         fs::create_dir_all(w.home.join(d)).unwrap();
     }
+    let mut named: Vec<&String> = vec![];
     for (n, portable) in bad.iter().enumerate() {
         // (A path that fits the name, as in a real backup: else the name says nothing.)
         let below = portable.split_once(">/").map_or("etc", |(_, rel)| rel);
@@ -443,7 +444,10 @@ fn a_crafted_backup_is_refused() {
             let b = store::new_path(&store::game_dir(&folder, &game), when);
             let about = archive::About { added: vec![(source.clone(), added)], ..Default::default() };
             archive::write_about(&b, &plan, &about).unwrap();
-            assert_eq!(asked(&mut w, id, &b), None, "{portable}");
+            if asked(&mut w, id, &b).is_some() {
+                named.push(portable);
+                continue;
+            }
             let offer = Offer { at: vec![at.clone()], added: true, files: false };
             w.st.saves.newer.as_mut().unwrap().2.as_mut().unwrap().offers = vec![offer];
             w.restore(id, b).unwrap_err();
@@ -452,4 +456,5 @@ fn a_crafted_backup_is_refused() {
             assert!(w.st.own_save_folders(id).is_empty(), "{portable}");
         }
     }
+    assert!(named.is_empty(), "asked about: {named:#?}");
 }
