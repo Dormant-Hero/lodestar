@@ -234,16 +234,26 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         ui.add_space(10.0);
         let gap = 10.0;
         let w = ((ui.available_width() - 2.0 * gap) / 3.0).floor();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
+        if side_by_side(w, widest_tile(ui)) {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for a in BAR {
+                    ui.vertical(|ui| {
+                        ui.set_width(w);
+                        caption(ui, pal, a);
+                        area(ui, pal, &board, a, &mut carried, &mut moves);
+                    });
+                }
+            });
+        } else {
+            // Too narrow for three columns (Settings in a small window of its own): one under
+            // another, so no tile runs out of its area.
             for a in BAR {
-                ui.vertical(|ui| {
-                    ui.set_width(w);
-                    caption(ui, pal, a);
-                    area(ui, pal, &board, a, &mut carried, &mut moves);
-                });
+                caption(ui, pal, a);
+                area(ui, pal, &board, a, &mut carried, &mut moves);
+                ui.add_space(6.0);
             }
-        });
+        }
         ui.add_space(8.0);
         caption(ui, pal, Area::Off);
         area(ui, pal, &board, Area::Off, &mut carried, &mut moves);
@@ -391,9 +401,26 @@ fn locked_menu_tile(ui: &mut Ui, pal: &Pal) {
 
 /// One tile: a grip and its name. `carried`: picked up with the keyboard or a pad. Dragged with
 /// the mouse it follows the pointer and leaves a faint copy where it was.
+/// A tile's width: its name, the grip and the margins.
+fn tile_width(ui: &Ui, item: TopBarItem) -> f32 {
+    ui.painter().layout_no_wrap(item.label().into(), TILE_FONT, egui::Color32::WHITE).size().x + 32.0
+}
+
+const TILE_FONT: egui::FontId = egui::FontId::proportional(13.0);
+
+/// The widest tile there can be, with its area's margins.
+fn widest_tile(ui: &Ui) -> f32 {
+    TopBarItem::ALL.iter().map(|&i| tile_width(ui, i)).fold(0.0, f32::max) + 18.0
+}
+
+/// Whether the three parts fit side by side in columns `column` wide.
+fn side_by_side(column: f32, widest: f32) -> bool {
+    column >= widest
+}
+
 fn tile(ui: &mut Ui, pal: &Pal, item: TopBarItem, carried: bool) -> Response {
-    let g = ui.painter().layout_no_wrap(item.label().into(), egui::FontId::proportional(13.0), pal.text);
-    let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 32.0, 30.0), Sense::hover());
+    let g = ui.painter().layout_no_wrap(item.label().into(), TILE_FONT, pal.text);
+    let (rect, _) = ui.allocate_exact_size(vec2(tile_width(ui, item), 30.0), Sense::hover());
     let r = ui.interact(rect, tile_id(item), Sense::click_and_drag());
     let spoken = if carried { format!("{}, picked up", item.label()) } else { item.label().to_string() };
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ListItem, true, &spoken));
@@ -697,6 +724,12 @@ mod tests {
         b.apply(&mut tb, &mut card, false);
         assert_eq!(tb.lanes().left, [I::Card, I::Views], "{tb:?}");
         assert!(card);
+    }
+
+    #[test]
+    fn narrow_columns_put_the_parts_one_under_another() {
+        assert!(side_by_side(180.0, 175.0));
+        assert!(!side_by_side(113.0, 175.0), "Settings at its own window's smallest");
     }
 
     #[test]
