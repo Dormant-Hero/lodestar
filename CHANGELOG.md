@@ -20,7 +20,8 @@
 - **After you moved a game to another Wine prefix, its page compares its saves where they are now.** It said they had
   changed since the backup even when they were the same ones.
 - **The question before a restore says exactly what happens**: the save files the backup replaces are backed up first,
-  and any others stay.
+  and any others stay. When newer saves will stay beside the restored ones, it says how many, as some games carry on
+  from the newest.
 - When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
   other files there are that the backup doesn't have.
 - The size limits no longer remove a backup you have just restored.

@@ -160,13 +160,9 @@ impl ControllerUi {
         let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)).or(listed).cloned() else {
             return;
         };
-        let mut text = RESTORE_NOTE.to_string();
-        if let Some(note) = st.fuller_backup_note(id, &b.path) {
-            text = format!("{note}\n\n{text}");
-        }
-        if let Some(note) = st.restore_cloud_note(&[id]) {
-            text = format!("{text}\n\n{note}");
-        }
+        st.saves.newer = None;
+        st.count_newer(id, &b.path);
+        let text = restore_text(st, id, &b.path);
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),
             format!("Restore the backup from {}?", store::when_in_text(b.created)),
@@ -196,8 +192,21 @@ impl ControllerUi {
     fn refresh_save_backups(&mut self, st: &AppState) {
         self.refresh_backups_page(st);
         for m in &mut self.menus {
-            if let MenuKind::SaveBackups(id) = m.kind {
-                m.replace_items(Self::save_backup_items(st, id));
+            match m.kind {
+                MenuKind::SaveBackups(id) => m.replace_items(Self::save_backup_items(st, id)),
+                // The saves that will stay are counted while it asks.
+                MenuKind::RestoreSaves(id) => {
+                    let mut items = m.items.clone();
+                    let asked = items.iter().find_map(|i| match &i.act {
+                        Some(Act::RestoreSaves(_, path)) => Some(path.clone()),
+                        _ => None,
+                    });
+                    if let (Some(path), Some(first)) = (asked, items.first_mut()) {
+                        *first = Item::info("Restore", restore_text(st, id, &path));
+                        m.replace_items(items);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -362,6 +371,7 @@ impl ControllerUi {
             matches!(
                 k,
                 MenuKind::SaveBackups(_)
+                    | MenuKind::RestoreSaves(_)
                     | MenuKind::Settings
                     | MenuKind::GameOptions(_)
                     | MenuKind::Library
@@ -394,7 +404,7 @@ impl ControllerUi {
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
-            &s.notice,
+            (&s.notice, &s.newer),
             (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),
@@ -415,6 +425,17 @@ impl ControllerUi {
         }
         self.refresh_quick(st);
     }
+}
+
+/// What the question before a restore says.
+fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
+    let notes = [
+        st.fuller_backup_note(id, backup),
+        Some(RESTORE_NOTE.to_string()),
+        st.newer_note(id, backup),
+        st.restore_cloud_note(&[id]),
+    ];
+    notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// The game's own choices.

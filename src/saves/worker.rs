@@ -97,6 +97,11 @@ pub enum Job {
     Contents {
         backup: PathBuf,
     },
+    /// How many saves here are newer than a backup's and not in it: a restore leaves them there.
+    Newer {
+        game: GameInfo,
+        backup: PathBuf,
+    },
     /// Check the save-location list (`force`: "Check now").
     CheckList {
         force: bool,
@@ -110,7 +115,7 @@ impl Job {
     pub fn games_mut(&mut self) -> &mut [GameInfo] {
         match self {
             Job::Backup { games, .. } | Job::CloudCounts { games } | Job::Survey { games } => games,
-            Job::Restore { game, .. } | Job::Look { game } => std::slice::from_mut(game),
+            Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
             Job::Totals | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
         }
     }
@@ -236,6 +241,11 @@ pub enum Done {
     Contents {
         backup: PathBuf,
         holds: Result<super::contents::Holds, String>,
+    },
+    Newer {
+        id: GameId,
+        backup: PathBuf,
+        count: usize,
     },
     ListChecked {
         checked: Checked,
@@ -396,7 +406,12 @@ fn do_job(
 ) {
     let needs_lock = !matches!(
         job,
-        Job::Totals | Job::CheckList { .. } | Job::CloudCounts { .. } | Job::Survey { .. } | Job::Contents { .. }
+        Job::Totals
+            | Job::CheckList { .. }
+            | Job::CloudCounts { .. }
+            | Job::Survey { .. }
+            | Job::Contents { .. }
+            | Job::Newer { .. }
     );
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
@@ -452,6 +467,12 @@ fn do_job(
                 Err("not in the backup folder".to_string())
             };
             send(Done::Contents { backup, holds });
+        }
+        Job::Newer { game, backup } => {
+            let mut env = ctx.env();
+            env.read_steam_cloud(game.steam_appid);
+            let count = newer_beside(&game, &env, the_list(ctx, list), &backup);
+            send(Done::Newer { id: game.id, backup, count });
         }
         Job::Look { game } => {
             let mut env = ctx.env();
@@ -747,6 +768,19 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
     }
+}
+
+/// The saves here that are newer than every file of `backup`, and not in it.
+fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path) -> usize {
+    let Ok(idx) = archive::read_index(backup) else { return 0 };
+    let found = find::locate(g, env, m).found;
+    let idx = where_now(idx, &found, g, env, m);
+    let Some(newest) = idx.files.iter().map(|f| f.mtime).max() else { return 0 };
+    let its: HashSet<PathBuf> =
+        idx.files.iter().filter_map(|f| Some(Path::new(&idx.roots.get(f.root)?.path).join(&f.rel))).collect();
+    let time = |p: &Path| std::fs::symlink_metadata(p).map_or(0, |m| std::os::unix::fs::MetadataExt::mtime(&m));
+    let here = found.roots.iter().flat_map(|(root, files)| files.iter().map(move |f| root.join(f)));
+    here.filter(|p| !its.contains(p) && time(p) > newest).count()
 }
 
 /// A backup's list with its folders where a restore would put them now (the game may run in another

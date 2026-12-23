@@ -65,6 +65,9 @@ pub struct SavesState {
     pub page_view: Option<(GameId, Option<View>)>,
     /// … an emulated game's emulators as they were then: looked at again when they change.
     page_emulators: PageEmulators,
+    /// The question before a restore: how many newer saves here the backup doesn't have (None
+    /// while they are counted).
+    pub newer: Option<(GameId, PathBuf, Option<usize>)>,
 }
 
 /// A game with backups, as the Save backups page lists it.
@@ -1064,6 +1067,34 @@ impl AppState {
         }
     }
 
+    /// The question before a restore is open: count the newer saves here that `backup` doesn't have
+    /// (once for each question, see [`newer_note`](Self::newer_note)).
+    pub fn count_newer(&mut self, id: GameId, backup: &Path) {
+        if self.saves.newer.as_ref().is_some_and(|(i, b, _)| *i == id && b == backup) {
+            return;
+        }
+        let Some(g) = self.library.get(id) else { return };
+        let game = self.game_info_adopting(g);
+        self.saves.newer = Some((id, backup.to_path_buf(), None));
+        self.saves_send(Job::Newer { game, backup: backup.to_path_buf() });
+    }
+
+    /// What the question says of saves that will stay beside the restored ones, once counted.
+    pub fn newer_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let (_, _, n) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        match (*n)? {
+            0 => None,
+            1 => Some(
+                "1 save file here is newer than this backup and not in it. It stays, and the game may carry on from it."
+                    .into(),
+            ),
+            n => Some(format!(
+                "{n} save files here are newer than this backup and not in it. They stay, and the game may carry on \
+                 from one of them."
+            )),
+        }
+    }
+
     /// The dialog / menu closed.
     pub fn close_saves_view(&mut self) {
         self.saves.view = None;
@@ -1162,6 +1193,13 @@ impl AppState {
             Done::Totals(t) => {
                 self.saves.totals = Some(t);
                 self.name_backups();
+            }
+            Done::Newer { id, backup, count } => {
+                if let Some((i, b, n)) = &mut self.saves.newer
+                    && (*i, &*b) == (id, &backup)
+                {
+                    *n = Some(count);
+                }
             }
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey(v) => self.saves.left_out = Some(v),
@@ -2094,6 +2132,43 @@ mod tests {
             // Changing the one that stays leaves the other's choices when it has its own.
             st.set_game_when(a.id, Some(When::Daily));
             assert!(st.config.save_backups.games.contains_key("lutris-34"));
+        }
+    }
+
+    /// The question before a restore counts the saves that are newer than the backup and not in it.
+    #[test]
+    fn the_question_counts_newer_saves_the_backup_does_not_have() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let saves = st.paths.home.join(".local/share/madeup");
+        std::fs::create_dir_all(&saves).unwrap();
+        let at = |name: &str, secs: u64| {
+            let f = std::fs::File::create(saves.join(name)).unwrap();
+            f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+        };
+        at("auto_07.sav", 1_000);
+        st.add_own_save_folder(id, saves.clone());
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        st.count_saves();
+        settle(&mut st);
+        let b = st.latest_backup(id).unwrap().path;
+        for (name, secs, says) in [
+            ("auto_06.sav", 900, None),
+            ("auto_08.sav", 1_100, Some("1 save file")),
+            ("auto_09.sav", 1_200, Some("2 save files")),
+        ] {
+            at(name, secs);
+            st.saves.newer = None;
+            st.count_newer(id, &b);
+            assert_eq!(st.newer_note(id, &b), None, "not counted yet");
+            settle(&mut st);
+            let note = st.newer_note(id, &b);
+            assert_eq!(note.is_some(), says.is_some(), "{note:?}");
+            assert!(says.is_none_or(|s| note.unwrap().starts_with(s)));
         }
     }
 
