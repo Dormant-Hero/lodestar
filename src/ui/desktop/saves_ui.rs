@@ -117,17 +117,16 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         _ => None,
     };
     // Asked once, when the backups are listed: with none to ask about, not later either (after a
-    // backup made meanwhile).
+    // backup made meanwhile). An answer to an earlier look may not have them yet.
     if let Some(v) = &view {
-        if std::mem::take(&mut d.ask_latest)
-            && let Some(b) = crate::saves_app::latest_of(&v.backups)
-        {
-            d.confirm = Some(b.clone());
+        let latest = crate::saves_app::latest_of(&v.backups).filter(|_| d.ask_latest);
+        let one = v.backups.iter().find(|b| d.ask_backup.as_ref() == Some(&b.path));
+        let found = one.or(latest).cloned();
+        if found.is_some() || st.saves.looks == 0 {
+            (d.ask_latest, d.ask_backup) = (false, None);
         }
-        if let Some(p) = d.ask_backup.take()
-            && let Some(b) = v.backups.iter().find(|b| b.path == p)
-        {
-            d.confirm = Some(b.clone());
+        if found.is_some() {
+            d.confirm = found;
         }
     }
     // Nothing of it here now: nothing to keep first (the question says so).

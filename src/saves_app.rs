@@ -70,6 +70,8 @@ pub struct SavesState {
     /// The question before a restore: how many newer saves here the backup doesn't have (None
     /// while they are counted).
     pub newer: Option<(GameId, PathBuf, Option<usize>)>,
+    /// Looks asked for and not answered: what is shown may still change.
+    pub looks: usize,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
 }
@@ -999,6 +1001,7 @@ impl AppState {
         let game = self.game_info_adopting(g);
         let keep = self.saves.view.take().filter(|(v, _)| *v == id).and_then(|(_, v)| v);
         self.saves.view = Some((id, keep));
+        self.saves.looks += 1;
         self.saves_send(Job::Look { game });
     }
 
@@ -1026,6 +1029,7 @@ impl AppState {
         let game = self.game_info_adopting(g);
         self.saves.page_emulators = emulators;
         self.saves.page_view = Some((id, None));
+        self.saves.looks += 1;
         self.saves_send(Job::Look { game });
     }
 
@@ -1120,6 +1124,7 @@ impl AppState {
         }
         if let Some(g) = self.library.get(id) {
             let game = self.game_info_adopting(g);
+            self.saves.looks += 1;
             self.saves_send(Job::Look { game });
         }
     }
@@ -1248,7 +1253,8 @@ impl AppState {
                 self.saves.progress = None;
             }
             Done::Progress { done, total, name } => self.saves.progress = Some((done, total, name)),
-            Done::Looked { id, view } => {
+            Done::Looked { id, view, asked } => {
+                self.saves.looks = self.saves.looks.saturating_sub(usize::from(asked));
                 self.saves.locked_at = view.locked.then(std::time::Instant::now);
                 if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
                     self.saves.page_view = Some((id, Some(view.clone())));
@@ -2244,7 +2250,7 @@ mod tests {
         st.config.save_backups.enabled = true;
         st.look_for_page(id);
         settle(&mut st);
-        st.saves_done(Done::Looked { id, view: View { locked: true, ..Default::default() } });
+        st.saves_done(Done::Looked { id, view: View { locked: true, ..Default::default() }, asked: true });
         assert_eq!(st.save_status(id), Some(SaveStatus::Locked));
         st.look_for_page(id);
         assert!(!st.saves.busy, "not at once");

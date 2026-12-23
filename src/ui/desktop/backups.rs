@@ -6,7 +6,7 @@
 //! did, and the games it leaves out with why. Shown in place of the games, like Statistics; Esc
 //! or "Back to games" closes it.
 
-use super::dialogs::{Buttons, footer, modal, title};
+use super::dialogs::{Buttons, footer, modal_esc_only, title};
 use super::emulation_ui::{ChipTone, card, empty_row, group_title, row_separator, tone};
 use super::settings::Tab;
 use super::{Action, DesktopUi, Pal};
@@ -854,7 +854,7 @@ fn ask(
     fam: &egui::FontFamily,
 ) -> Option<bool> {
     let mut answer = None;
-    let (_, close) = modal(ctx, "ls_backups_ask", pal, 460.0, |ui| {
+    let (_, close) = modal_esc_only(ctx, "ls_backups_ask", pal, 460.0, |ui| {
         let (head, sub, text) = match a {
             Ask::One { name, backup, .. } => (
                 "Restore saves?".to_string(),

@@ -241,6 +241,8 @@ pub enum Done {
     Looked {
         id: GameId,
         view: View,
+        /// Asked for by a `Job::Look` (else it follows a restore).
+        asked: bool,
     },
     Totals(Totals),
     /// By cloud source, the games whose saves it keeps (none left out: only sources with games).
@@ -489,7 +491,7 @@ fn do_job(
             env.read_steam_cloud(game.steam_appid);
             let have_list = the_list(ctx, list).is_some();
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, have_list);
-            send(Done::Looked { id: game.id, view });
+            send(Done::Looked { id: game.id, view, asked: true });
         }
         Job::Backup { games, kind, by_hand } => {
             if ctx.online
@@ -555,7 +557,9 @@ fn do_job(
             send(Done::BackedUp { kind, results, tidy });
         }
         Job::Restore { game, backup } => {
-            let env = ctx.env();
+            let mut env = ctx.env();
+            // (For what is said of Steam Cloud when the page looks again.)
+            env.read_steam_cloud(game.steam_appid);
             // Where the backup's save folders are now.
             let index = restore::peek(&backup).unwrap_or_default();
             let super::aim::Aim { roots: now_at, places } = super::aim::aim(&game, &env, the_list(ctx, list), &index);
@@ -638,7 +642,7 @@ fn do_job(
             let tidy = store::enforce(&ctx.folder, &limits, &stay, now());
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
-            send(Done::Looked { id: game.id, view });
+            send(Done::Looked { id: game.id, view, asked: false });
         }
     }
 }
@@ -660,7 +664,9 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             result: Err(format!("Nothing was changed: {LOCKED}.")),
             tidy: Tidy::default(),
         }),
-        Job::Look { game } => send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() } }),
+        Job::Look { game } => {
+            send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() }, asked: true })
+        }
         _ => {}
     }
 }

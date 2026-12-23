@@ -2350,6 +2350,72 @@ fn a_restore_with_no_backup_never_asks_later() {
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "and nothing is asked");
 }
 
+/// An answer to a look from before the window opened may lack the backup asked about (a game
+/// added again): the question waits for the answers still to come.
+#[test]
+fn a_restore_waits_for_the_look_that_lists_its_backup() {
+    use crate::saves::worker::View;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    st.count_saves();
+    saves_settle(&mut st);
+    let backup = st.latest_backup(1).unwrap();
+    let mut ui = DesktopUi::new();
+    ui.push(Action::RestoreBackup(1, backup.path.clone()));
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    let full = st.saves.view.clone();
+    ui.dlg.saves = None;
+    // Again, with an older look's answer first.
+    ui.push(Action::RestoreBackup(1, backup.path));
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    (st.saves.looks, st.saves.view) = (1, Some((1, Some(View::default()))));
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Restore saves?").is_none());
+    (st.saves.looks, st.saves.view) = (0, full);
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Restore saves?").is_some());
+}
+
+/// The Save backups page's question isn't answered by the second click of a double-click either.
+#[test]
+fn a_double_click_on_the_backups_page_leaves_its_question_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+        saves_settle(&mut st);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let restore = drawn_last_at(&shown, "Restore saves").expect("the game's newest backup");
+    let shown = click_at(&mut ui, &mut st, restore);
+    assert!(drawn_at(&shown, "Restore saves?").is_some());
+    let shown = click_at(&mut ui, &mut st, restore);
+    assert!(drawn_at(&shown, "Restore saves?").is_some(), "still open");
+}
+
 /// With its save folders left out, the question before a restore doesn't say there are no saves here.
 #[test]
 fn the_restore_question_knows_of_saves_in_left_out_folders() {
