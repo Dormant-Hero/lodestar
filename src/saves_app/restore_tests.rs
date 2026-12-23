@@ -927,7 +927,7 @@ fn a_game_with_only_settings_found_is_not_said_to_be_backed_up() {
     let said = w.page(id);
     assert!(!said.backed_up() && said.line(0).starts_with("Only this game's settings were found"), "{said:?}");
     // The player adds the folder, or the game saves where the list says: backed up.
-    let own = p.join("drive_c/users/player/AppData/Local/SomeEmu/41410");
+    let own = p.join("drive_c/users/player/AppData/Local/SomeStore/41410");
     put(&own.join("save0.qsd"), b"the save");
     w.st.add_own_save_folder(id, own.clone());
     w.back_up(id, Kind::AfterPlay);
@@ -938,6 +938,51 @@ fn a_game_with_only_settings_found_is_not_said_to_be_backed_up() {
     put(&valley.join("SaveData/1.qsd"), b"the save");
     w.back_up(id, Kind::AfterPlay);
     assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+}
+
+/// Folders the list doesn't name, taken from a game's own prefix: one that the player left out since
+/// is not written to by a restore of an earlier backup, and the question says so. The others are.
+#[test]
+fn a_guessed_folder_that_was_left_out_is_not_restored() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let steam = w.home.join(".local/share/Steam/steamapps");
+    let p = steam.join("compatdata/4343/pfx");
+    prefix(&p, "steamuser");
+    let roaming = p.join("drive_c/users/steamuser/AppData/Roaming");
+    let (game, tool) = (roaming.join("Unlisted Tale/slot.sav"), roaming.join("Some Tool/data.bin"));
+    put(&game, b"the save");
+    put(&tool, b"the tool's");
+    let mut g = ScannedGame::new(Source::Steam, "4343", "Unlisted Tale");
+    g.launch = Some(LaunchSpec::Steam { appid: 4343 });
+    library(&mut w, vec![g]);
+    let id = id_of(&w, "4343");
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap();
+    assert_eq!(b.files, 2);
+    w.st.leave_out_save_folder(id, tool.parent().unwrap().to_path_buf());
+    settle(&mut w.st);
+    put(&game, b"spoiled");
+    put(&tool, b"used since");
+    w.st.count_newer(id, &b.path);
+    settle(&mut w.st);
+    let note = w.st.left_note(id, &b.path).unwrap();
+    assert!(note.contains("Some Tool won't be put back") && !note.contains("Unlisted Tale"), "{note}");
+    let said = w.restore(id, b.path).unwrap();
+    assert!(said.contains("you left that folder out"), "{said}");
+    assert_eq!((fs::read(&game).unwrap(), fs::read(&tool).unwrap()), (b"the save".to_vec(), b"used since".to_vec()));
+}
+
+/// The library's games again, by their id in their source.
+fn library(w: &mut World, games: Vec<ScannedGame>) {
+    let mut sources: Vec<Source> = games.iter().map(|g| g.source).collect();
+    sources.dedup();
+    let mut db = crate::db::Db::open(&w.st.paths.db_file()).unwrap();
+    db.merge_scan(&games, &sources).unwrap();
+    w.st.reload_library();
+}
+
+fn id_of(w: &World, id: &str) -> GameId {
+    w.st.library.games.iter().find(|g| g.source_id == id).unwrap().id
 }
 
 /// Two people's Steam accounts on this computer: one backup has the saves of both, and every
@@ -964,4 +1009,56 @@ fn a_backup_of_two_steam_accounts_says_so_before_a_restore() {
     assert_ne!(one, both);
     assert!(w.st.accounts_note(id, &both).unwrap().contains("2 Steam accounts"));
     assert!(w.st.accounts_notes(&[id]).unwrap().starts_with("Made-up Valley: "));
+}
+
+/// A folder the player added is in the prefix the game used before: the same folder in its new
+/// prefix is backed up with it, and each goes back to its own place.
+#[test]
+fn an_added_folder_is_followed_to_a_new_prefix() {
+    let mut w = world(&["<winDocuments>/Elsewhere"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let own = old.join(ROAMING).join("Hidden/Valley");
+    let there = new.join(ROAMING).join("Hidden/Valley");
+    put(&own.join("slot.sav"), b"before");
+    let id = w.game(&old, None);
+    w.st.add_own_save_folder(id, own.clone());
+    settle(&mut w.st);
+    w.back_up(id, Kind::AfterPlay);
+    let first = w.st.latest_backup(id).unwrap().path;
+    assert!(w.page(id).backed_up());
+
+    // Moved, and played there.
+    let id = w.game(&new, None);
+    put(&there.join("slot.sav"), b"played on");
+    put(&new.join(ROAMING).join("Other/slot.sav"), b"another game's");
+    assert!(matches!(w.page(id), SaveStatus::Changed { .. }), "{:?}", w.page(id));
+    let v = w.st.page_saves(id).unwrap();
+    assert_eq!(v.folders.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), [own.clone(), there.clone()]);
+    assert_eq!(v.own_before, std::slice::from_ref(&own));
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.page(id).backed_up());
+    let both = w.st.latest_backup(id).unwrap().path;
+    assert_ne!(both, first);
+    for f in [&own, &there] {
+        put(&f.join("slot.sav"), b"spoiled");
+    }
+    w.restore(id, both.clone()).unwrap();
+    assert_eq!(fs::read(own.join("slot.sav")).unwrap(), b"before");
+    assert_eq!(fs::read(there.join("slot.sav")).unwrap(), b"played on");
+    // The one from before the move goes where the game saves now.
+    w.restore(id, first).unwrap();
+    assert_eq!(fs::read(there.join("slot.sav")).unwrap(), b"before");
+    // Left out like any folder found.
+    w.st.leave_out_save_folder(id, there.clone());
+    settle(&mut w.st);
+    let v = w.st.page_saves(id).unwrap();
+    assert_eq!(v.folders.iter().map(|f| f.path.clone()).collect::<Vec<_>>(), std::slice::from_ref(&own));
+    for f in [&own, &there] {
+        put(&f.join("slot.sav"), b"since");
+    }
+    assert!(w.restore(id, both).unwrap().contains("you left that folder out"));
+    assert_eq!(fs::read(own.join("slot.sav")).unwrap(), b"before");
+    assert_eq!(fs::read(there.join("slot.sav")).unwrap(), b"since");
 }

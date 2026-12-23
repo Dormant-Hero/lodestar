@@ -8,6 +8,9 @@
 //! names only a placeholder's whole folder (all of Documents) is never taken, nor anything
 //! inside the backup folder or Lodestar's own folders.
 
+pub mod moved;
+pub mod others;
+
 use super::manifest::{Entry, Manifest};
 use super::walk::{self, Found, Pattern};
 use std::path::{Path, PathBuf};
@@ -50,6 +53,9 @@ pub struct GameInfo {
     pub bases: Vec<PathBuf>,
     /// How many games of its launcher use its prefix (0: not known).
     pub prefix_games: usize,
+    /// The library's games ([`others`]). None: not given, and then no folder is taken for its saves by
+    /// the game's number.
+    pub others: Option<std::sync::Arc<others::Others>>,
     /// Whether what is kept under its Lutris number is its own isn't settled yet.
     pub number: Option<super::number::Unsettled>,
     /// Whether what runs the game keeps its saves in the store's cloud.
@@ -353,6 +359,7 @@ impl GameInfo {
             steam_roots: vec![],
             steam_users: vec![],
             prefix_games: 0,
+            others: None,
             number: c.unsettled(g),
             syncs,
             adopted: vec![],
@@ -559,6 +566,9 @@ pub struct Located {
     pub registry: Option<InRegistry>,
     /// An emulated game: where its emulator may keep its saves, or why that can't be told.
     pub emu: Option<super::emu::Saves>,
+    /// The player's own folders that are in another prefix than the game's, and where the same
+    /// ones are in its own.
+    pub moved: Vec<moved::Moved>,
 }
 
 /// How much of a Windows game's progress is in the registry.
@@ -799,10 +809,18 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &own_broad, &mut own);
         }
     }
-    out.found.too_many |= own.too_many;
-    out.found.skipped.extend(own.skipped);
-    for (root, files) in own.roots {
-        out.found.roots.entry(root).or_default().extend(files);
+    // … and the same ones in the prefix the game uses now (Lodestar's find: it may be left out).
+    out.moved = moved::moved(g, env, manifest, out.prefix_own);
+    let mut now = walk::Found { skip: out.found.skip.clone(), ..Default::default() };
+    for m in &out.moved {
+        walk::walk(&Pattern { base: m.now.clone(), rest: vec![], ci: false }, &own_broad, &mut now);
+    }
+    for f in [own, now] {
+        out.found.too_many |= f.too_many;
+        out.found.skipped.extend(f.skipped);
+        for (root, files) in f.roots {
+            out.found.roots.entry(root).or_default().extend(files);
+        }
     }
     // 6. Never the backup folder or Lodestar's own: a root inside one goes, and a root holding one
     // (`~/.config` for a game's single file there) keeps its other files.
@@ -821,7 +839,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out.found.roots.retain(|root, files| !files.is_empty() && root.parent().is_some());
     // A folder others share (home, `.config`, the folder of a file of the player's own) takes no
     // other save folder into itself: a restore writes only the game's own files there.
-    let own_files = own_file_dirs(g);
+    let own_files = own_file_dirs(g.own.iter().chain(out.moved.iter().map(|m| &m.now)));
     out.found.merge_nested(|r| shared_folder(env, r) || own_files.iter().any(|d| d == r));
     for p in &g.own {
         let there = p.is_absolute()
@@ -835,7 +853,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
 }
 
 /// A Steam game's Steam Cloud folders here (`userdata/<user>/<app id>/remote`, each Steam user).
-fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
+pub(super) fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
     let Some(id) = g.steam_appid else { return vec![] };
     let mut v = vec![];
     for root in env.steam_roots.iter().chain(&g.steam_roots) {
@@ -1384,12 +1402,10 @@ pub fn shared_folder(env: &Env, d: &Path) -> bool {
         || env.never.iter().any(|n| n.starts_with(d))
 }
 
-/// The folders of the player's own files for `g` (not their folders): such a folder may hold
+/// The folders of the player's own files (`own`; not their folders): such a folder may hold
 /// anything else, so it is the game's only file by file.
-pub fn own_file_dirs(g: &GameInfo) -> Vec<PathBuf> {
-    g.own
-        .iter()
-        .filter(|p| p.is_absolute() && walk::kind_of(p) == walk::Kind::File)
+pub fn own_file_dirs<'a>(own: impl Iterator<Item = &'a PathBuf>) -> Vec<PathBuf> {
+    own.filter(|p| p.is_absolute() && walk::kind_of(p) == walk::Kind::File)
         .filter_map(|p| p.parent().map(Path::to_path_buf))
         .collect()
 }
@@ -1494,13 +1510,14 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
     out.dirs.extend(game_folders(&l, env));
     // The player's own folders, and their files: that file, in its folder. One that is gone (when
     // a restore is wanted most) may have been either.
-    out.shared = own_file_dirs(g);
+    let own: Vec<&PathBuf> = g.own.iter().chain(l.moved.iter().map(|m| &m.now)).collect();
+    out.shared = own_file_dirs(own.iter().copied());
     // A folder a list's path starts at in a prefix others share (`<winAppData>` for
     // `<winAppData>/game.sav`) is the game's only for the list's files there.
     if let Some(p) = shared_prefix {
         out.shared.extend(out.patterns.iter().filter(|pat| pat.base.starts_with(p)).map(|pat| pat.base.clone()));
     }
-    for p in g.own.iter().filter(|p| p.is_absolute()) {
+    for p in own.into_iter().filter(|p| p.is_absolute()) {
         let kind = walk::kind_of(p);
         if kind != walk::Kind::File && !shared_folder(env, p) {
             out.dirs.push(p.clone());
@@ -1992,6 +2009,7 @@ mod tests {
                 .collect(),
             install_dirs: vec!["MadeUp".into()],
             steam: vec![4242],
+            steam_main: Some(4242),
             gog: vec![],
             steam_cloud: true,
             cloud: vec!["steam".into()],

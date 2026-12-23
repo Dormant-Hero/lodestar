@@ -26,9 +26,34 @@ use std::path::{Component, Path, PathBuf};
 pub struct Aim {
     /// The backup's save folders as they are now, in its order; or why one can't be told.
     pub roots: Result<Vec<RootRec>, Error>,
+    /// Those of them (by their place in `roots`) that a restore leaves alone.
+    pub left: Vec<(usize, Why)>,
     /// Where the game may keep its saves ([`find::places`]), with the player's own folders in an
     /// earlier prefix followed to the one it runs in now.
     pub places: Places,
+}
+
+/// Why a folder of a backup isn't put back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Why {
+    /// Lodestar had taken it for the game's by itself ([`told`]), and the player left it out.
+    LeftOut,
+}
+
+impl Why {
+    /// In plain words, for the question before a restore.
+    pub fn before(self, at: &str) -> String {
+        match self {
+            Why::LeftOut => format!("The files from {at} won't be put back: you left that folder out."),
+        }
+    }
+
+    /// … and after it, about the saves of the folder `at`.
+    pub fn line(self, at: &str) -> String {
+        match self {
+            Why::LeftOut => format!("The files from {at} weren't put back: you left that folder out."),
+        }
+    }
 }
 
 /// The game as it is now, for one restore.
@@ -79,8 +104,8 @@ fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) ->
         Ok(RootRec { path, portable })
     };
     let roots = index.roots.iter().enumerate().map(place).collect::<Result<Vec<_>, Error>>();
-    let roots = roots.and_then(|roots| apart(index, roots));
-    Aim { roots, places }
+    let roots = roots.and_then(|roots| apart(index, roots, &[]));
+    Aim { roots, left: vec![], places }
 }
 
 pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
@@ -102,6 +127,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     };
     let moved = GameInfo { own: now.own(&g.own, index), ..g.clone() };
     let places = find::places(&moved, env, m);
+    let mut left = vec![];
     let roots = index
         .roots
         .iter()
@@ -109,15 +135,26 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         .map(|(i, r)| {
             let files: Vec<PathBuf> =
                 index.files.iter().filter(|f| f.root == i).filter_map(|f| plain_rel(&f.rel)).collect();
-            let path = now.place(r, &files, &places)?;
             let prefix = if let PrefixNow::At(p) = &now.prefix { Some(p.as_path()) } else { None };
+            let path = now.place(r, &files, &places)?;
+            if g.off.iter().any(|o| path.starts_with(o)) && !told(g, env, &places, &path) {
+                left.push((i, Why::LeftOut));
+            }
             let portable = find::portable(&path, prefix, now.install.as_deref(), &env.home);
             let path = path.to_str().ok_or_else(|| Error::NotAllowed(path.clone()))?.to_string();
             Ok(RootRec { path, portable })
         })
         .collect::<Result<Vec<_>, Error>>()
-        .and_then(|roots| apart(index, roots));
-    Aim { roots, places }
+        .and_then(|roots| apart(index, roots, &left));
+    Aim { roots, left, places }
+}
+
+/// The save-location list, the player or the store's cloud says that the game saves in `path`; else
+/// Lodestar found it by itself (in the game's own prefix, by its number, in the prefix it moved to).
+fn told(g: &GameInfo, env: &Env, places: &Places, path: &Path) -> bool {
+    path.ancestors().any(|a| places.patterns.iter().any(|p| p.holds(a)))
+        || g.own.iter().any(|o| path.starts_with(o) || o.starts_with(path))
+        || find::steam_cloud_dirs(g, env).iter().any(|d| path.starts_with(d))
 }
 
 /// How many Windows users (but Public) the backup holds saves of.
@@ -133,7 +170,8 @@ fn users_in(index: &Index) -> usize {
 
 /// Two folders of the backup that would go to one place hold the same files (a folder once found
 /// by two names), or it can't be told which is meant.
-fn apart(index: &Index, roots: Vec<RootRec>) -> Result<Vec<RootRec>, Error> {
+fn apart(index: &Index, roots: Vec<RootRec>, left: &[(usize, Why)]) -> Result<Vec<RootRec>, Error> {
+    let left = |i: usize| left.iter().any(|(l, _)| *l == i);
     let files = |i: usize| {
         index
             .files
@@ -144,7 +182,12 @@ fn apart(index: &Index, roots: Vec<RootRec>) -> Result<Vec<RootRec>, Error> {
     };
     for (i, r) in roots.iter().enumerate() {
         for j in 0..i {
-            if roots[j].path == r.path && index.roots[i].path != index.roots[j].path && files(i) != files(j) {
+            if !left(i)
+                && !left(j)
+                && roots[j].path == r.path
+                && index.roots[i].path != index.roots[j].path
+                && files(i) != files(j)
+            {
                 return Err(Error::Unplaced(format!(
                     "This backup holds two different sets of saves ({} and {}) that would both go to {} now. Put back \
                      the one you want by hand: the backup is a zip file.",
@@ -169,13 +212,13 @@ fn named(r: &RootRec, name: &str) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// `path` split at its Wine prefix: (the prefix, `drive_c/…`).
-fn at_drive(path: &Path) -> Option<(PathBuf, PathBuf)> {
+pub(super) fn at_drive(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let parts: Vec<Component> = path.components().collect();
     let i = parts.iter().position(|c| c.as_os_str() == "drive_c").filter(|i| *i > 0)?;
     Some((parts[..i].iter().collect(), parts[i..].iter().collect()))
 }
 
-fn same_dir(a: &Path, b: &Path) -> bool {
+pub(super) fn same_dir(a: &Path, b: &Path) -> bool {
     a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
@@ -607,7 +650,7 @@ impl Now<'_> {
 
 /// The Windows folder `tail` (below a user's folder) starts with: its names (today's first), and
 /// how many parts of `tail` name it.
-fn shell_of(tail: &Path) -> Option<(Vec<&'static [&'static str]>, usize)> {
+pub(super) fn shell_of(tail: &Path) -> Option<(Vec<&'static [&'static str]>, usize)> {
     let parts: Vec<String> = tail.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
     SHELL.iter().find_map(|(new, old)| {
         let used = [new, old].into_iter().find(|n| starts_ci(&parts, n))?.len();

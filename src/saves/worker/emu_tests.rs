@@ -281,7 +281,7 @@ fn a_restore_copies_what_it_replaces_and_the_page_agrees() {
         fs::File::options().write(true).open(p).unwrap().set_modified(soon).unwrap();
     }
     let count = job(&h, Job::Newer { game: h.info(), backup: made[1].clone() });
-    assert!(matches!(count[..], [Done::Newer { count: 1, .. }]), "{count:?}");
+    assert!(matches!(count[..], [Done::Newer { found: Beside { count: 1, .. }, .. }]), "{count:?}");
     let r = restore_now(&h, made[1].clone()).unwrap();
     // (Other games save there too, so the files left aren't counted after it.)
     assert_eq!((read(&quest).as_str(), read(&clock).as_str(), r.left_alone), ("second", "clock", 0));

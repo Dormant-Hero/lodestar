@@ -63,6 +63,23 @@ impl Pattern {
         !parts.is_empty() && go(&self.rest, &parts, self.ci)
     }
 
+    /// Whether `dir` is in a folder this pattern names, or around one.
+    pub fn meets(&self, dir: &Path) -> bool {
+        if self.base.starts_with(dir) {
+            return true;
+        }
+        let Some(rel) = self.below(dir) else { return false };
+        for (i, part) in rel.iter().enumerate() {
+            match self.rest.get(i) {
+                None => return true,
+                Some(p) if p == "**" => return true,
+                Some(p) if glob_match(p, &part.to_string_lossy(), self.ci) => {}
+                Some(_) => return false,
+            }
+        }
+        true
+    }
+
     /// Whether `root` is a folder this pattern can give as a save folder: below `base`, each part
     /// after it matching the pattern's part there (a `**` matches the rest).
     pub fn holds(&self, root: &Path) -> bool {

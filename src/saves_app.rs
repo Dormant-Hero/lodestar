@@ -69,9 +69,10 @@ pub struct SavesState {
     pub page_view: Option<(GameId, Option<View>)>,
     /// … an emulated game's emulators as they were then: looked at again when they change.
     page_emulators: PageEmulators,
-    /// The question before a restore: how many newer saves here the backup doesn't have (None
-    /// while they are counted).
-    pub newer: Option<(GameId, PathBuf, Option<usize>)>,
+    /// … and how the game started then, so where its prefix is.
+    page_start: Option<PageStart>,
+    /// The question before a restore: what it leaves as it is (None while that is looked up).
+    pub newer: Option<(GameId, PathBuf, Option<crate::saves::worker::Beside>)>,
     /// Looks asked for and not answered: what is shown may still change.
     pub looks: usize,
     /// The games whose Lutris number was looked into this session, by the name Lutris gives them.
@@ -166,6 +167,9 @@ fn page_emulators(g: &Game) -> PageEmulators {
     let found = crate::emulation::registry::current().map_or(0, |r| std::sync::Arc::as_ptr(&r) as usize);
     Some((found, g.edits.emulator.clone(), g.edits.emulator_profile.clone(), g.edits.emulator_args.clone()))
 }
+
+/// How a game is started, where it is installed, and the player's own launch options.
+type PageStart = (Option<crate::model::LaunchSpec>, Option<PathBuf>, Option<crate::model::LaunchOverride>);
 
 /// What a game page's Saves section says about a game, first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -469,8 +473,15 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
             r.kept.len()
         ));
     }
+    t.extend(left_folders_note(r, home));
     t.extend(left_alone_note(r));
     t.join(" ")
+}
+
+/// The save folders of the backup that weren't put back, when there are any.
+fn left_folders_note(r: &crate::saves::restore::Restored, home: &Path) -> Option<String> {
+    let lines: Vec<String> = r.left.iter().map(|(p, why)| why.line(&crate::saves::short_path(p, home))).collect();
+    (!lines.is_empty()).then(|| lines.join(" "))
 }
 
 /// The files in the save folders that the restored backup doesn't have, when there are any.
@@ -563,6 +574,14 @@ impl AppState {
         if emulated.peek().is_some() {
             let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
             emulated.for_each(|e| e.roms = Some(roms.clone()));
+        }
+        // The library's games, for which folders may be another's.
+        if !job.games_mut().is_empty() {
+            let games = &self.library.games;
+            let others = std::sync::Arc::new(crate::saves::find::others::Others::of(games, &self.config.save_backups));
+            for g in job.games_mut() {
+                g.others = Some(others.clone());
+            }
         }
         if self.saves.worker.is_none() {
             let ui = self.ctx().clone();
@@ -1071,11 +1090,18 @@ impl AppState {
         }
         let Some(g) = self.library.get(id).filter(|g| can_back_up(g)) else { return };
         let emulators = page_emulators(g);
-        if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) && self.saves.page_emulators == emulators {
+        let as_then =
+            |(launch, dir, own): &PageStart| (launch, dir, own) == (&g.launch, &g.install_dir, &g.launch_override);
+        if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id)
+            && self.saves.page_emulators == emulators
+            && self.saves.page_start.as_ref().is_none_or(as_then)
+        {
             return;
         }
+        let start = (g.launch.clone(), g.install_dir.clone(), g.launch_override.clone());
         let game = self.game_info_adopting(g);
         self.saves.page_emulators = emulators;
+        self.saves.page_start = Some(start);
         self.saves.page_view = Some((id, None));
         self.saves.looks += 1;
         self.saves_send(Job::Look { game });
@@ -1189,10 +1215,19 @@ impl AppState {
         self.saves_send(Job::Newer { game, backup: backup.to_path_buf() });
     }
 
+    /// What the question says of the backup's folders that won't be put back.
+    pub fn left_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        let line =
+            |(p, why): &(PathBuf, crate::saves::aim::Why)| why.before(&crate::saves::short_path(p, &self.paths.home));
+        let lines: Vec<String> = found.as_ref()?.left.iter().map(line).collect();
+        (!lines.is_empty()).then(|| lines.join(" "))
+    }
+
     /// What the question says of saves that will stay beside the restored ones, once counted.
     pub fn newer_note(&self, id: GameId, backup: &Path) -> Option<String> {
-        let (_, _, n) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
-        match (*n)? {
+        let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        match found.as_ref()?.count {
             0 => None,
             1 => Some(
                 "1 save file here is newer than this backup and not in it. It stays, and the game may carry on from it."
@@ -1326,11 +1361,11 @@ impl AppState {
                     self.look_again(id);
                 }
             }
-            Done::Newer { id, backup, count } => {
+            Done::Newer { id, backup, found } => {
                 if let Some((i, b, n)) = &mut self.saves.newer
                     && (*i, &*b) == (id, &backup)
                 {
-                    *n = Some(count);
+                    *n = Some(found);
                 }
             }
             Done::Number { id, found } => self.number_settled(id, found),

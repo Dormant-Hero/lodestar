@@ -168,8 +168,12 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
     });
     if let Some(b) = d.confirm.clone() {
         st.count_newer(d.id, &b.path);
-        let notes =
-            [st.accounts_note(d.id, &b.path), st.newer_note(d.id, &b.path), st.fuller_backup_note(d.id, &b.path)];
+        let notes = [
+            st.accounts_note(d.id, &b.path),
+            st.left_note(d.id, &b.path),
+            st.newer_note(d.id, &b.path),
+            st.fuller_backup_note(d.id, &b.path),
+        ];
         let answer = confirm_restore(ctx, &b, &d.name, (none_here, &notes), blocked, pal, fam);
         if answer.is_some() {
             st.saves.newer = None;
@@ -375,11 +379,14 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                         if i > 0 {
                             row_separator(ui, pal);
                         }
-                        let sub = match v.folders.iter().find(|f| &f.path == p) {
+                        let mut sub = match v.folders.iter().find(|f| &f.path == p) {
                             Some(f) => format!("{} · {}", files_word(f.files), size_label(f.bytes)),
                             None if v.own_missing.contains(p) => "No saves here yet".into(),
                             None => "Backed up with a folder above".into(),
                         };
+                        if v.own_before.contains(p) {
+                            sub.push_str(" · In another Wine prefix than the game's");
+                        }
                         folder_row(ui, p, (home, prefix), &[(sub, pal.dim)], RowButton::Remove, pal, asked);
                     }
                 });

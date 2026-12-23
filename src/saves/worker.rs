@@ -215,6 +215,8 @@ pub struct View {
     pub prefix: Option<PathBuf>,
     /// The player's own folders that have no files.
     pub own_missing: Vec<PathBuf>,
+    /// Those in another Wine prefix than the game's, whose place in its own has saves too.
+    pub own_before: Vec<PathBuf>,
     /// The folders were found in the game's own prefix (the list had nothing there).
     pub guessed: bool,
     /// The game has a Wine prefix other games use too: nothing is guessed in it.
@@ -246,6 +248,15 @@ pub struct View {
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
     pub refused: usize,
+}
+
+/// What a restore of a backup leaves as it is, for the question before it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Beside {
+    /// How many saves here are newer than the backup and not in it.
+    pub count: usize,
+    /// The backup's folders that won't be put back, and why.
+    pub left: Vec<(PathBuf, super::aim::Why)>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -298,7 +309,7 @@ pub enum Done {
     Newer {
         id: GameId,
         backup: PathBuf,
-        count: usize,
+        found: Beside,
     },
     /// What is kept under a game's number is another's, or its own though it has another name.
     Number {
@@ -541,8 +552,14 @@ fn do_job(
         Job::Newer { game, backup } => {
             let mut env = ctx.env();
             env.read_steam_cloud(game.steam_appid);
-            let count = newer_beside(&game, &env, the_list(ctx, list), &backup);
-            send(Done::Newer { id: game.id, backup, count });
+            let m = the_list(ctx, list);
+            let count = newer_beside(&game, &env, m, &backup);
+            let left = archive::read_index(&backup).map(|idx| {
+                let super::aim::Aim { roots, left, .. } = super::aim::aim(&game, &env, m, &idx);
+                let path = |i: usize| Some(PathBuf::from(&roots.as_ref().ok()?.get(i)?.path));
+                left.into_iter().filter_map(|(i, why)| Some((path(i)?, why))).collect()
+            });
+            send(Done::Newer { id: game.id, backup, found: Beside { count, left: left.unwrap_or_default() } });
         }
         Job::Look { game } => {
             let mut env = ctx.env();
@@ -621,7 +638,8 @@ fn do_job(
             env.read_steam_cloud(game.steam_appid);
             // Where the backup's save folders are now.
             let index = restore::peek(&backup).unwrap_or_default();
-            let super::aim::Aim { roots: now_at, places } = super::aim::aim(&game, &env, the_list(ctx, list), &index);
+            let super::aim::Aim { roots: now_at, left, places } =
+                super::aim::aim(&game, &env, the_list(ctx, list), &index);
             let located = find::locate(&game, &env, the_list(ctx, list));
             let mut allowed = vec![env.home.clone()];
             allowed.extend(located.prefix.clone());
@@ -641,7 +659,8 @@ fn do_job(
             // The save folders are watched too (a program with a file open there). In a folder
             // others share (`~/.config`), only the game's files there.
             let mut roots: Vec<PathBuf> = vec![];
-            for (n, r) in now_at.iter().flatten().enumerate() {
+            let kept = |n: &usize| !left.iter().any(|(i, _)| i == n);
+            for (n, r) in now_at.iter().flatten().enumerate().filter(|(n, _)| kept(n)) {
                 let root = PathBuf::from(&r.path);
                 if places.shared_root(&root) {
                     roots.extend(index.files.iter().filter(|f| f.root == n).map(|f| root.join(&f.rel)));
@@ -670,7 +689,7 @@ fn do_job(
                 if let Some(guard) = &guard {
                     guard.allows_restore(&roots, &i.files)?;
                 }
-                Ok(roots)
+                Ok(restore::Placed { roots, left: left.clone() })
             };
             let fits = |root: &Path| places.hold(root);
             let shared = |root: &Path| places.shared_root(root);
@@ -801,8 +820,9 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let l = find::locate(g, env, m);
     let size = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut folders = vec![];
+    let own_files = find::own_file_dirs(g.own.iter().chain(l.moved.iter().map(|m| &m.now)));
     for (root, files) in &l.found.roots {
-        if g.emu.is_some() || find::shared_folder(env, root) || find::own_file_dirs(g).contains(root) {
+        if g.emu.is_some() || find::shared_folder(env, root) || own_files.contains(root) {
             // A folder others share (`~/.config`): only the game's files there, each its own line,
             // so leaving one out leaves out that file, not the folder.
             folders.extend(files.iter().map(|f| Folder { path: root.join(f), files: 1, bytes: size(&root.join(f)) }));
@@ -848,6 +868,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
             })
     });
     let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
+    let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
+    let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
         changed,
         held,
@@ -864,6 +886,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         prefix_shared: l.prefix.is_some() && !l.prefix_own,
         prefix: l.prefix,
         own_missing: l.own_missing,
+        own_before,
         guessed: l.guessed,
         skipped: l.found.skipped.len(),
         have_list,
@@ -898,8 +921,9 @@ fn where_now(
     if idx.roots.iter().all(|r| found.roots.contains_key(Path::new(&r.path))) {
         return idx;
     }
-    let Ok(roots) = super::aim::aim(g, env, m, &idx).roots else { return idx };
-    let mut now = restore::without_link_twins(archive::Index { roots, ..idx });
+    let super::aim::Aim { roots: Ok(roots), left, .. } = super::aim::aim(g, env, m, &idx) else { return idx };
+    let left: Vec<usize> = left.into_iter().map(|(i, _)| i).collect();
+    let mut now = restore::without_link_twins(restore::without(archive::Index { roots, ..idx }, &left));
     for r in &mut now.roots {
         if let Some(p) = restore::resolve_ci(Path::new(&r.path)).ok().and_then(|p| Some(p.to_str()?.to_string())) {
             r.path = p;

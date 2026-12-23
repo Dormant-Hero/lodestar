@@ -105,7 +105,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         game: game(),
         store_name: String::new(),
         also: vec![],
-        place: &|i| Ok(i.roots.clone()),
+        place: &|i| Ok(Placed { roots: i.roots.clone(), left: vec![] }),
         fits: &|_| true,
         shared: &|_| false,
         fits_file: &|_| false,
@@ -969,7 +969,7 @@ fn an_interrupted_restore_to_another_place_is_put_back_there() {
         let place = |i: &Index| {
             let mut roots = i.roots.clone();
             roots[0].path = new.to_string_lossy().into_owned();
-            Ok(roots)
+            Ok(Placed { roots, left: vec![] })
         };
         let mut r = req(&f, &idle);
         r.place = &place;
@@ -1010,7 +1010,7 @@ fn a_new_place_is_checked_like_any() {
         let place = |i: &Index| {
             let mut roots = i.roots.clone();
             roots[0].path = to.to_string_lossy().into_owned();
-            Ok(roots)
+            Ok(Placed { roots, left: vec![] })
         };
         let mut r = req(&f, &idle);
         r.place = &place;
