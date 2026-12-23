@@ -120,6 +120,22 @@ fn saves_beside_the_rom_come_without_the_rom() {
     assert_eq!(h.found(), ["roms/gba/Quest.srm"]);
 }
 
+/// Cores name the changes to a disk like RetroArch names a patch, which it looks for beside the ROM.
+#[test]
+fn a_patch_beside_the_rom_isnt_a_save() {
+    for (core, folder, patch) in [("mesen", "Mesen", "Quest.ips"), ("nestopia", "Nestopia", "Quest.ups")] {
+        let h = home("nintendo_nes", "nes/Quest.nes", &[core]);
+        h.save(&format!("{folder}/{patch}"));
+        assert_eq!(h.found(), [format!(".config/retroarch/saves/{folder}/{patch}")], "in the save folder it is one");
+        let cfg = "savefiles_in_content_dir = \"true\"\nsort_savefiles_enable = \"false\"\n";
+        write(&h.ra.join("retroarch.cfg"), cfg.as_bytes());
+        write(&h.home.join("roms/nes").join(patch), b"translation");
+        assert_eq!((h.found(), h.unplaced()), (vec![], None));
+        write(&h.home.join("roms/nes/Quest.srm"), b"save");
+        assert_eq!(h.found(), ["roms/nes/Quest.srm"]);
+    }
+}
+
 #[test]
 fn a_core_that_makes_its_own_folder_or_uses_other_endings() {
     let h = home("sega_saturn", "saturn/Quest.cue", &["kronos"]);

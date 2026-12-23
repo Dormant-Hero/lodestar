@@ -104,9 +104,12 @@ const OTHERS: &[&str] = &[
     "_2.mcd",
 ];
 
-/// Every ending of a save file, after the game's name. Not `.ips` and `.ups`: beside a ROM, those
-/// are patches for it.
+/// Beside a ROM, a file with its name and one of these is a patch RetroArch applies to it.
+pub const PATCHES: &[&str] = &[".ips", ".ups"];
+
+/// Every ending of a save file, after the game's name. Not [`PATCHES`]: in a folder the player
+/// adds, they may be just that.
 pub fn endings() -> impl Iterator<Item = &'static str> {
     let of_cores = CORES.iter().flat_map(|c| c.files.iter().map(|(_, end)| *end));
-    of_cores.filter(|e| !matches!(*e, ".ips" | ".ups")).chain(OTHERS.iter().copied())
+    of_cores.filter(|e| !PATCHES.contains(e)).chain(OTHERS.iter().copied())
 }

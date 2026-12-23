@@ -230,7 +230,11 @@ impl EmuGame {
                 return Err(Unplaced::Away);
             }
             let Some(dir) = filing.dir(core.library, f) else { continue };
-            for (sub, end) in core.files.iter().filter(|(_, end)| !shared || *end != ".srm") {
+            let beside_rom = f.parent().is_some_and(|d| real(d) == dir);
+            for (sub, end) in core.files {
+                if (shared && *end == ".srm") || (beside_rom && cores::PATCHES.contains(end)) {
+                    continue;
+                }
                 let file = Path::new(sub).join(format!("{name}{end}"));
                 known |= walk::kind_of(&dir.join(&file)) == Kind::File;
                 out.files.push(SaveFile { dir: dir.clone(), file, core: core.library });
