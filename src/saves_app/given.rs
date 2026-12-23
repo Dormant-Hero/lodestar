@@ -74,11 +74,25 @@ impl AppState {
             && let Some(g) = self.library.get(id)
         {
             let to = self.config.save_backups.key(g);
-            self.config.save_backups.given.insert(key, Given { to, ..Default::default() });
+            self.config.save_backups.given.insert(key.clone(), Given { to, ..Default::default() });
+            self.save_config();
+            self.name_backups();
+            self.saves.giving = Some(key);
+        }
+        self.restore_saves(id, backup);
+        // (Not even begun.)
+        if self.saves.restoring.is_none() {
+            self.given_if(false);
+        }
+    }
+
+    /// The restore to a game just picked went ahead, or was refused: then the backups aren't its.
+    pub(super) fn given_if(&mut self, went: bool) {
+        if let Some(key) = self.saves.giving.take().filter(|_| !went) {
+            self.config.save_backups.given.remove(&key);
             self.save_config();
             self.name_backups();
         }
-        self.restore_saves(id, backup);
     }
 
     /// The backups given to a game: their key, and the name of the game they are of.

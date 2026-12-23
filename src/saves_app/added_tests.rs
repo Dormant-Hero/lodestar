@@ -276,6 +276,32 @@ fn a_wrong_pick_gives_the_added_folder_back() {
     }
 }
 
+/// A pick whose restore is refused gives the game nothing: its own backup stays its latest.
+#[test]
+fn a_pick_that_is_refused_is_not_kept() {
+    let (mut w, _, [backup, _], _) = new_computer();
+    let new = w.home.join("Games/new");
+    let [id, _] = games(&mut w, &new, [("valley.desktop", "Made-up Valley"), ("far.desktop", "Distant Hills")]);
+    settle(&mut w.st);
+    put(&new.join("drive_c/users/player/AppData/Roaming/MadeUpValley/slot.sav"), b"valley");
+    w.back_up(id, Kind::Manual);
+    // (The other game's is newer than its own.)
+    let own = w.st.latest_backup(id).unwrap().path;
+    let older = made_before(&w, &own, 500);
+    fs::remove_file(&own).unwrap();
+    w.st.count_saves();
+    settle(&mut w.st);
+    assert_eq!(w.st.latest_backup(id).unwrap().path, older);
+    // (Nothing asked about its folder.)
+    w.st.saves.newer = None;
+    w.st.restore_to(id, backup.clone());
+    settle(&mut w.st);
+    assert!(matches!(&w.st.saves.restored, Some((i, Err(_))) if *i == id), "{:?}", w.st.saves.restored);
+    assert!(w.st.config.save_backups.given.is_empty() && w.st.given_to(id).is_empty());
+    assert_eq!(w.st.latest_backup(id).unwrap().path, older);
+    assert!(w.st.backed_up_games().iter().any(|e| e.id.is_none() && e.backups.iter().any(|b| b.path == backup)));
+}
+
 /// A save file the player picked by itself goes back the same way, and only that file is added.
 #[test]
 fn a_file_the_player_added_goes_back() {

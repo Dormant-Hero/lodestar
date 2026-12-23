@@ -36,6 +36,8 @@ pub struct SavesState {
     pub orphans: std::collections::HashMap<String, i64>,
     /// The backups the player gave to a game of the library (`SavesConfig::given`), by their key.
     given: std::collections::HashMap<String, GameId>,
+    /// … the key of those being restored to the game they were just given to.
+    giving: Option<String>,
     /// By cloud source, the games whose saves it keeps (Settings), once asked.
     pub cloud_counts: Option<Vec<(crate::saves::CloudSource, usize)>>,
     /// The last time the limits removed backups, or a game was over them (Settings shows it).
@@ -1903,6 +1905,7 @@ impl AppState {
             }
             Done::Restored { id, name, result, added, tidy, .. } => {
                 self.saves.restoring = None;
+                self.given_if(result.is_ok());
                 self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
                 let line = match &result {
