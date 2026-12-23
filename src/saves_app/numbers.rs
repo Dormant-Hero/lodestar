@@ -190,13 +190,14 @@ impl AppState {
             }
             // (Renamed since it was asked: it is looked into again.)
             Found::Holder(h, _) if name_key(&h.name) != name_key(&g.name) || c.holder(g).is_some() => return,
-            Found::Holder(h, rest) => {
+            Found::Holder(mut h, rest) => {
                 let was = h.asks.iter().find(|a| a.of == g.source_id).map(|a| a.was.clone()).unwrap_or_default();
                 let number = SavesConfig::number_key(g);
                 let all = c.numbers.entry(number.clone()).or_default();
                 // (Not for one that had an id of its own: that has what it set last.)
-                let new = !all.iter().any(|o| o.id == h.id);
-                all.retain(|o| o.id != h.id);
+                let before = all.iter().position(|o| o.id == h.id).map(|i| all.remove(i));
+                let new = before.is_none();
+                before.into_iter().for_each(|o| h.keep_answers(o));
                 all.push(h);
                 // What was set for this game under the number goes with it to its own id.
                 let key = c.key(g);
@@ -867,6 +868,32 @@ mod tests {
             st.name_backups();
             assert_eq!(ask(&st), asked, "{n} of that name");
         }
+    }
+
+    /// Renamed, renamed back, and renamed again with nothing backed up in between: what the player
+    /// said still holds, also after a restart.
+    #[test]
+    fn a_game_renamed_back_and_forth_keeps_the_answer() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, renamed, folder) = number_reused(dir.path());
+        st.answer_number(renamed, "12", true);
+        settle(&mut st);
+        for name in ["Made-up Quest", "Another Quest"] {
+            library(&mut st, &[("12", name)]);
+            settle(&mut st);
+        }
+        let c = st.config.save_backups.clone();
+        drop(st);
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups = c;
+        st.reload_library();
+        st.count_saves();
+        settle(&mut st);
+        settle(&mut st);
+        let g = id(&st, "Another Quest");
+        assert_eq!(names_in(&st, g), ["Made-up Quest"]);
+        assert_eq!(st.own_save_folders(g), [folder]);
+        assert!(st.number_asks(g).iter().all(|a| a.answered && a.same), "{:?}", st.number_asks(g));
     }
 
     /// Before it is known whose they are, no backup is removed.

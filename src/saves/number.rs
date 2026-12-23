@@ -40,6 +40,23 @@ impl Holder {
         names.extend(Some(self.name.clone()).filter(|n| !names.contains(n)));
         Holder { name, names, ..self.clone() }
     }
+
+    /// This takes the place of `was`, which has the same id: what the player said stays.
+    pub fn keep_answers(&mut self, was: Holder) {
+        for n in was.names.into_iter().chain([was.name]) {
+            if name_key(&n) != name_key(&self.name) && !self.names.contains(&n) {
+                self.names.push(n);
+            }
+        }
+        for a in was.asks {
+            match self.asks.iter_mut().find(|b| b.of == a.of) {
+                Some(b) if a.answered || !b.answered => *b = a,
+                Some(_) => {}
+                None => self.asks.push(a),
+            }
+        }
+        self.asks.retain(|a| a.of != self.id);
+    }
 }
 
 /// Whether what another game left is this game's.
@@ -182,7 +199,8 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
         let h = &o.holder;
         let game = GameRef { source_id: h.id.clone(), ..g.game.clone() };
         let theirs = list(g, &game);
-        let one = listed_as_one(g, &n.name, &h.name, m) || !its_names(g, &n.name, &theirs, m).is_empty();
+        let had = h.names.iter().any(|o| name_key(o) == name_key(&n.name));
+        let one = had || listed_as_one(g, &n.name, &h.name, m) || !its_names(g, &n.name, &theirs, m).is_empty();
         if its.is_empty() && one {
             g.game = game;
             (g.own, g.off) = (o.own.clone(), o.off.clone());
@@ -403,6 +421,41 @@ mod tests {
         c.numbers.insert("lutris-12".into(), vec![h]);
         assert_eq!(of(&c, "Another Quest").as_deref(), Some("Another Quest"));
         assert_eq!(of(&c, "Made-up Quest").as_deref(), Some("Made-up Quest"));
+    }
+
+    /// What the player said isn't lost with an entry that takes the place of one with the same id.
+    #[test]
+    fn an_entry_keeps_the_answers_of_the_one_before() {
+        let ask = |of: &str, answered| Ask { of: of.into(), same: answered, answered, ..Ask::default() };
+        let was = Holder {
+            name: "Made-up Quest".into(),
+            names: vec!["Another Quest".into()],
+            id: "12-abc".into(),
+            asks: vec![ask("12", true), ask("12-def", false)],
+        };
+        let asks = vec![ask("12-abc", false), ask("12-def", true)];
+        let mut h = Holder { name: "Another Quest".into(), id: "12-abc".into(), asks, ..Holder::default() };
+        h.keep_answers(was);
+        assert_eq!(h.names, ["Made-up Quest"]);
+        assert_eq!(h.asks, [ask("12-def", true), ask("12", true)]);
+    }
+
+    /// A game gets back a name it had before, and nothing says so but its entry: it keeps its id and
+    /// its answers.
+    #[test]
+    fn a_game_with_a_name_it_had_before_keeps_its_id() {
+        let w = World::new(About::default());
+        let mut c = SavesConfig::default();
+        let Some(Found::Holder(mut h, _)) = w.settle(w.installed("Another Quest", "Another"), &c, None).0 else {
+            panic!("not asked")
+        };
+        (h.asks[0].answered, h.names) = (true, vec!["Third Quest".into()]);
+        c.numbers.insert("lutris-12".into(), vec![h.clone()]);
+        let (found, id) = w.settle(w.installed("Third Quest", "Another"), &c, None);
+        assert_eq!(id, h.id);
+        let names = vec!["Third Quest".into(), "Another Quest".into()];
+        let now = Holder { name: "Third Quest".into(), names, ..h };
+        assert_eq!(found, Some(Found::Holder(now, Unnamed::default())));
     }
 
     /// The game asked about gets another name in Lutris: it keeps its id and its answer.
