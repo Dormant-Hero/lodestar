@@ -32,7 +32,7 @@ pub(super) fn emulator_folders(
     pal: &Pal,
 ) -> (bool, bool) {
     let mut ch = false;
-    group_title_at(ui, p, "folders", "EMULATOR FOLDERS", pal);
+    group_title_at(ui, p, "folders", "Emulator folders", pal);
     hint_text(
         ui,
         "Folders with portable emulators, one sub-folder each (…/Emulators/DuckStation). Searched when Find emulators \
@@ -217,7 +217,7 @@ pub(super) fn folder_row_text(
 /// Returns (config changed, scan settings changed).
 pub(super) fn rom_folders(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, pal: &Pal) -> (bool, bool) {
     let mut scan = false;
-    group_title(ui, "ROM FOLDERS", pal);
+    super::super::settings::page_heading(ui, "ROM folders", pal);
     hint_text(
         ui,
         "Where your games are. Folders named after consoles (ps2, gc, 3ds …) are recognised by themselves.",
@@ -472,7 +472,7 @@ pub(super) fn exclusions(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, key: &
 
 pub(super) fn bios_folders(ui: &mut Ui, st: &mut AppState, p: &mut EmuPage, pal: &Pal) -> bool {
     let mut ch = false;
-    group_title(ui, "BIOS FOLDERS", pal);
+    super::super::settings::page_heading(ui, "BIOS folders", pal);
     hint_text(
         ui,
         "Folders with BIOS files. An emulator's own folder comes first: what is there is what it uses. Also found by \

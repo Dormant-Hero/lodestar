@@ -23,7 +23,7 @@ pub(super) fn emulators(
     pal: &Pal,
 ) -> (bool, bool) {
     let mut ch = false;
-    group_title_at(ui, p, "emulators", "EMULATORS", pal);
+    group_title_at(ui, p, "emulators", "Emulators", pal);
     ui.add_space(4.0);
     card(ui, pal, |ui| {
         let mut first = true;

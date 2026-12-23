@@ -243,7 +243,11 @@ impl ControllerUi {
         v.push(Item::heading("Save backups"));
         v.push(
             Item::value("Back up game saves", settings::on(c.enabled), Act::Setting(menu::Setting::SaveBackups))
-                .with_help("Lodestar keeps copies of your games' saves, so you can go back to an earlier one."),
+                .with_help(format!(
+                    "Lodestar keeps copies of your games' saves, so you can go back to an earlier one. {}: {}",
+                    crate::saves::EXPERIMENTAL,
+                    crate::saves::EXPERIMENTAL_NOTE
+                )),
         );
         if !c.enabled {
             return;

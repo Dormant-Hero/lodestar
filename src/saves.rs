@@ -169,6 +169,10 @@ pub const REGISTRY_GAME: &str =
 pub const REGISTRY_TOO: &str = "Part of its progress is in the Windows registry and isn't in its backups.";
 /// … and of an emulated game.
 pub const NO_STATES: &str = "Save states aren't backed up, only the saves made in the game itself.";
+/// The tag at Save backups' headings, and what it means.
+pub const EXPERIMENTAL: &str = "Experimental";
+pub const EXPERIMENTAL_NOTE: &str = "Save backups are new, and Lodestar may miss some games' saves. Keep a copy of your \
+                                     own of any save you can't lose.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
 pub const RESTORE_NOTE: &str = "The save files it replaces are backed up first: restoring that backup puts them back. \
                                  Files it adds stay, and so do save files here that it doesn't have.";
