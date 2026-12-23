@@ -36,6 +36,13 @@
 - Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
   them no longer shows the saves as changed since the backup.
 
+### Top bar
+- **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or
+  right of the bar, or take it off. It works with the keyboard and a controller too, and a small preview shows the
+  result. Reset brings back the standard layout; until you change something, the bar stays as it is.
+- What you take off stays in reach: under the More button (•••) on the bar, or with a right-click on the bar if you
+  switch the More button off. A filter you took off that is still on shows by the search, so you can see it and clear it.
+
 ### Settings
 - **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under
   headings you can fold, with a short explanation under a setting's name and its switch or choice at the right.
