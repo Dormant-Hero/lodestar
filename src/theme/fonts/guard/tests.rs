@@ -198,17 +198,26 @@ fn a_text_that_only_changes_its_width_counts_for_less() {
 }
 
 #[test]
-fn a_font_that_fills_the_texture_in_each_frame_isnt_used_any_more() {
+fn a_font_that_fills_over_half_the_texture_in_a_frame_leaves_it_empty() {
     let mut s = Shown::new(&["own.ttf"], 1, 0);
     let texts = |letters: usize| -> Vec<_> {
-        ('a'..='z').take(letters).map(|c| ("own.ttf", c.to_string(), 300.0, 500.0)).collect()
+        ('!'..='~').take(letters).map(|c| ("own.ttf", c.to_string(), 150.0, 500.0)).collect()
     };
-    for _ in 0..20 {
-        assert_eq!(s.own(&texts(6)), [true; 6]);
+    let full = |s: &Shown| s.ctx.fonts(|f| f.font_atlas_fill_ratio());
+    // Rather more than half, but over a few frames.
+    let mut letters = 0;
+    while full(&s) < 0.65 {
+        letters += 1;
+        assert_eq!(s.own(&texts(letters)), vec![true; letters]);
     }
-    let frames = (0..20).take_while(|_| s.own(&texts(26)) == [true; 26]).count();
-    assert!((FRAMES.into()..FRAMES as usize + 3).contains(&frames), "{frames} frames");
+    s.frame(&[]);
+    assert!(full(&s) >= 0.65, "kept");
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let own = s.own(&texts(letters));
+    assert!(own[0] && !own[letters - 1], "{own:?}");
     assert_eq!(s.slow(), ["own.ttf"]);
+    s.frame(&[]);
+    assert!(full(&s) < 0.1, "{}", full(&s));
 }
 
 #[test]

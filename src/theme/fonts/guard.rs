@@ -1,8 +1,8 @@
 //! Keeps a theme's own font from freezing the window in desktop parts. A font decides by rules of
 //! its own what is drawn for a text, so nothing short of drawing says how long that takes. Each
 //! text new to a font is laid out on another thread first (`trial`), and what each font takes is
-//! added up in every frame. One that takes too much isn't used any more in desktop parts, until
-//! a theme's fonts are loaded again: Lodestar's own font is.
+//! added up in every frame, as is how full the texture gets. One that takes too much isn't used any
+//! more in desktop parts, until a theme's fonts are loaded again: Lodestar's own font is.
 
 use super::trial::{Clock, Layout, Trial, clock};
 use super::{FontRegistry, OwnFont, Theme};
@@ -20,13 +20,17 @@ use std::time::Duration;
 const TEXT: Duration = Duration::from_millis(500);
 const FRAME: Duration = Duration::from_millis(1_200);
 
-/// The time they may take in each of `FRAMES` frames in a row. A frame that has to draw every
-/// letter again counts as one that takes longer: egui empties the texture it keeps them in when
-/// that is nearly full, and does so in each frame when one fills it. A text laid out before that only
+/// The time they may take in each of `FRAMES` frames in a row. A text laid out before that only
 /// has another width counts for a tenth: while the covers' size is dragged every name gets one in
 /// each frame, which for 800 names takes the slowest real font 48 ms.
 const STEADY: Duration = Duration::from_millis(100);
 const FRAMES: u8 = 5;
+
+/// How much of the texture that egui keeps letters in one frame may fill. Those counted beforehand
+/// (`render/letters.rs`) fill less, but a font may draw others. egui empties a texture that is
+/// nearly full, so one frame that fills it would have every letter drawn again in each, and one
+/// that is over half full can take 1 GB.
+const FILL: f32 = 0.5;
 
 /// What each letter drawn counts for in every frame. A font that turns one letter into hundreds
 /// takes no time once laid out, but all of them are kept, and copied for each frame.
@@ -65,7 +69,7 @@ struct Use {
     steady: Duration,
     /// Frames in a row until this one that each took more than `STEADY`.
     slow: u8,
-    /// How full the texture was after the last text.
+    /// How full the texture was before the first text.
     fill: f32,
     /// Fonts given up on in frames in a row until this one, and whether one was in this.
     lost: u32,
@@ -89,6 +93,11 @@ impl Default for Guard {
 /// The letters `galley` draws.
 fn letters(galley: &Galley) -> usize {
     galley.rows.iter().map(|row| row.glyphs.len()).sum()
+}
+
+/// How full the texture is.
+fn fill(ctx: &Context) -> f32 {
+    ctx.fonts(|f| f.font_atlas_fill_ratio())
 }
 
 impl FontRegistry {
@@ -182,9 +191,8 @@ impl FontRegistry {
         own.spent.set(own.spent.get() + steady);
         now.spent += took;
         now.steady += steady;
-        now.fill = ctx.fonts(|f| f.font_atlas_fill_ratio());
         self.guard.frame.set(now);
-        let left = self.left().is_some();
+        let left = self.left().is_some() && fill(ctx) - now.fill <= FILL;
         if !left && !own.slow.get() {
             self.give_up_dearest(ctx);
         }
@@ -204,13 +212,10 @@ impl FontRegistry {
         if last.generation != generation || tried.len() > TRIED {
             tried.clear();
         }
-        let fill = ctx.fonts(|f| f.font_atlas_fill_ratio());
-        // Other fonts come with a texture of their own.
-        let emptied = last.generation == generation && fill < last.fill;
-        let mut now = Use { nr, generation, fill, ..Use::default() };
+        let mut now = Use { nr, generation, fill: fill(ctx), ..Use::default() };
         if last.nr + 1 == nr {
             now.lost = if last.losing { last.lost } else { 0 };
-            now.slow = if emptied || last.steady > STEADY { last.slow + 1 } else { 0 };
+            now.slow = if last.steady > STEADY { last.slow + 1 } else { 0 };
         }
         self.guard.frame.set(now);
         if now.slow == FRAMES {
@@ -235,11 +240,13 @@ impl FontRegistry {
     fn give_up(&self, ctx: &Context, own: &OwnFont) {
         own.slow.set(true);
         let now = self.guard.frame.get();
-        self.guard.frame.set(Use { slow: 0, lost: now.lost + 1, losing: true, ..now });
+        self.guard.frame.set(Use { slow: 0, fill: fill(ctx), lost: now.lost + 1, losing: true, ..now });
         log::warn!("font {} is too slow: desktop parts use the built-in font instead", own.file.display());
         // What is laid out in the font is laid out again.
         self.fonts_changed();
-        ctx.request_repaint();
+        // Lodestar has none of these, but setting them makes egui start again with an empty
+        // texture, and draw another frame.
+        ctx.set_glyph_rasterizers(vec![]);
     }
 }
 
