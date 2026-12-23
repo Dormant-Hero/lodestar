@@ -108,6 +108,8 @@ struct Now<'a> {
     install: Option<PathBuf>,
     /// It is a Minecraft instance.
     minecraft: bool,
+    /// The backup has worlds from both of its game folders.
+    both_worlds: bool,
     /// The player's own folders for the game, as they set them.
     own: &'a [PathBuf],
     /// The backup holds saves of more than one Windows user.
@@ -171,6 +173,9 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         bases: find::game_folders(&located, env),
         install: g.install_dir.clone(),
         minecraft: !g.launcher_saves.is_empty(),
+        both_worlds: ["<base>/minecraft/saves", "<base>/.minecraft/saves"]
+            .iter()
+            .all(|n| index.roots.iter().any(|r| r.portable == *n)),
         own: &g.own,
         many_users: users_in(index) > 1,
         known_then: index.roots.iter().any(|r| r.portable.starts_with("<prefix>")),
@@ -542,7 +547,12 @@ impl Now<'_> {
         places: &Places,
     ) -> Result<PathBuf, Error> {
         // (Minecraft: this instance's own folder for worlds.)
-        let worlds = self.install.as_deref().filter(|_| self.minecraft).map(|b| find::worlds_in(b, rel));
+        // (With worlds from both of its game folders, and both here: each in its own.)
+        let there = |b: &Path, rel: &Path| rel.parent().is_some_and(|d| walk::kind_of(&b.join(d)) != Kind::Missing);
+        let both = |b: &Path| {
+            self.both_worlds && ["minecraft/saves", ".minecraft/saves"].iter().all(|w| there(b, Path::new(w)))
+        };
+        let worlds = self.install.as_deref().filter(|b| self.minecraft && !both(b)).map(|b| find::worlds_in(b, rel));
         let rel = worlds.as_deref().unwrap_or(rel);
         // (A Lutris game added by hand has no install folder: the folders of its program.)
         let install = match (&self.install, find::outermost(&self.bases).as_slice()) {

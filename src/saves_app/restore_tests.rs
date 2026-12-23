@@ -1494,6 +1494,33 @@ impl World {
     }
 }
 
+/// An instance with worlds in both of its game folders: each goes back to its own. With one of the
+/// folders gone it can't be told how to put both in the other.
+#[test]
+fn worlds_of_both_game_folders_go_back_to_their_own() {
+    let mut w = world(&[]);
+    let inst = w.home.join("PrismLauncher/instances/Pretend");
+    put(&inst.join("instance.cfg"), b"[General]");
+    let levels = [".minecraft", "minecraft"].map(|d| inst.join(d).join("saves/My World/level.dat"));
+    let texts: [&[u8]; 2] = [b"one", b"the other"];
+    levels.iter().zip(texts).for_each(|(l, t)| put(l, t));
+    let id = w.instances(&[("Minecraft: Pretend", &inst)])[0];
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    levels.iter().for_each(|l| put(l, b"played on"));
+    w.restore(id, b.clone()).unwrap();
+    levels.iter().zip(texts).for_each(|(l, t)| assert_eq!(fs::read(l).unwrap(), t, "{l:?}"));
+    // The worlds are gone, the game folders are there.
+    for d in [".minecraft", "minecraft"] {
+        fs::remove_dir_all(inst.join(d).join("saves")).unwrap();
+    }
+    w.restore(id, b.clone()).unwrap();
+    levels.iter().zip(texts).for_each(|(l, t)| assert_eq!(fs::read(l).unwrap(), t, "{l:?}"));
+    fs::remove_dir_all(inst.join("minecraft")).unwrap();
+    assert!(w.restore(id, b).unwrap_err().contains("two different sets of saves"));
+    assert!(!inst.join("minecraft").exists());
+}
+
 /// An instance made again, with the other game folder: its worlds go where it reads them. Before, it
 /// says that it has no worlds yet, on its page and in the list of what is left out.
 #[test]
