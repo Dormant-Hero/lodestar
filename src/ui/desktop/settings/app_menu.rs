@@ -1,8 +1,28 @@
 //! Settings → General → Startup: Lodestar in the app menu, for the AppImage (app_menu_app.rs).
 
+use super::rows;
 use super::*;
 use crate::app_menu::State;
-use crate::app_menu_app::{self, ADD, ADD_THIS, CHANGED, Do, IN_MENU, Outcome, REMOVE, WHY};
+use crate::app_menu_app::{self, CHANGED, Do, IN_MENU, Outcome, WHY};
+use crate::ui::desktop::emulation_ui::row_separator;
+
+/// The row's title.
+const TITLE: &str = "Lodestar in the app menu";
+
+/// What the row says under its title and the buttons it offers, right to left. `other`: where
+/// Lodestar's own entry starts another copy (`~` for home), when it does; `file`: someone else's
+/// entry, the same way.
+fn plan(state: &State, other: Option<&str>, file: Option<&str>) -> (String, Vec<(&'static str, Do)>) {
+    match state {
+        State::Missing => (WHY.into(), vec![("Add", Do::Add)]),
+        State::Ours(_) => match other {
+            Some(path) => (app_menu_app::starts_other(path), vec![("Remove", Do::Remove), ("Use this copy", Do::Add)]),
+            None => (IN_MENU.into(), vec![("Remove", Do::Remove)]),
+        },
+        State::Changed => (CHANGED.into(), vec![("Remove", Do::Remove)]),
+        State::Theirs(_) => (app_menu_app::theirs(file.unwrap_or_default()), vec![]),
+    }
+}
 
 /// Nothing when Lodestar doesn't run from an AppImage. `looked`: the menu was looked at since
 /// Settings opened.
@@ -13,46 +33,57 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, looked: &mut bool, pal: &Pal
         st.look_at_app_menu();
     }
     let Some(state) = &shown.state else { return };
-    let mut click = None;
-    let mut button = |ui: &mut Ui, label: &str, what: Do| {
-        if ui.add_enabled(!shown.busy, egui::Button::new(label)).clicked() {
-            click = Some(what);
-        }
+    let other = match state {
+        State::Ours(starts) => (Some(starts) != st.app_menu.appimage.as_ref()).then(|| st.tilde(starts)),
+        _ => None,
     };
-    ui.add_space(6.0);
-    match state {
-        State::Missing => {
-            button(ui, ADD, Do::Add);
-            hint_text(ui, WHY, pal);
-        }
-        State::Ours(starts) => {
-            let other = (Some(starts) != st.app_menu.appimage.as_ref()).then(|| st.tilde(starts));
-            ui.horizontal_wrapped(|ui| {
-                if other.is_some() {
-                    button(ui, ADD_THIS, Do::Add);
-                } else {
-                    ui.label(IN_MENU);
-                }
-                button(ui, REMOVE, Do::Remove);
-            });
-            if let Some(path) = other {
-                hint_text(ui, &app_menu_app::starts_other(&path), pal);
+    let file = match state {
+        State::Theirs(file) => Some(st.tilde(file)),
+        _ => None,
+    };
+    let (sub, buttons) = plan(state, other.as_deref(), file.as_deref());
+    let mut click = None;
+    row_separator(ui, pal);
+    rows::row(ui, pal, TITLE, &sub, None, |ui| {
+        for (label, what) in buttons {
+            if ui.add_enabled(!shown.busy, egui::Button::new(label)).clicked() {
+                click = Some(what);
             }
         }
-        State::Changed => {
-            button(ui, REMOVE, Do::Remove);
-            hint_text(ui, CHANGED, pal);
-        }
-        State::Theirs(file) => hint_text(ui, &app_menu_app::theirs(&st.tilde(file)), pal),
-    }
+    });
     if let Some(text) = shown.last_text() {
-        let failed = matches!(shown.last, Some(Outcome::Failed(_)));
-        ui.label(RichText::new(text).size(12.0).color(if failed { pal.danger } else { pal.dim }));
+        if matches!(shown.last, Some(Outcome::Failed(_))) {
+            rows::warning(ui, pal, text);
+        } else {
+            rows::note(ui, pal, text);
+        }
     }
     if st.app_icon.test_home {
-        hint_text(ui, "Test home in use (LODESTAR_HOME): the app menu here is the test home's.", pal);
+        rows::note(ui, pal, "Test home in use (LODESTAR_HOME): the app menu here is the test home's.");
     }
     if let Some(what) = click {
         st.change_app_menu(what);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn the_row_says_where_lodestar_is_in_the_menu() {
+        let (sub, b) = plan(&State::Missing, None, None);
+        assert_eq!((sub.as_str(), b), (WHY, vec![("Add", Do::Add)]));
+        let ours = State::Ours(PathBuf::from("/a/Lodestar.AppImage"));
+        assert_eq!(plan(&ours, None, None), (IN_MENU.into(), vec![("Remove", Do::Remove)]));
+        let (sub, b) = plan(&ours, Some("~/Old/Lodestar.AppImage"), None);
+        assert!(sub.contains("~/Old/Lodestar.AppImage"), "{sub}");
+        assert_eq!(b, [("Remove", Do::Remove), ("Use this copy", Do::Add)]);
+        assert_eq!(plan(&State::Changed, None, None).1, [("Remove", Do::Remove)]);
+        let theirs = State::Theirs(PathBuf::from("/x"));
+        let (sub, b) = plan(&theirs, None, Some("~/.local/share/applications/lodestar.desktop"));
+        assert!(sub.ends_with("lodestar.desktop"), "{sub}");
+        assert!(b.is_empty(), "someone else's entry is left alone");
     }
 }
