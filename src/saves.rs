@@ -165,6 +165,10 @@ pub const REGISTRY_GAME: &str =
     "This game keeps its progress in the Windows registry, not in files. Lodestar can't back that up yet.";
 /// Said by the folders found of such a game.
 pub const REGISTRY_TOO: &str = "Part of its progress is in the Windows registry and isn't in its backups.";
+/// The tag at Save backups' headings, and what it means.
+pub const EXPERIMENTAL: &str = "Experimental";
+pub const EXPERIMENTAL_NOTE: &str = "Save backups are new, and Lodestar may miss some games' saves. Keep a copy of your \
+                                     own of any save you can't lose.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
 pub const RESTORE_NOTE: &str = "Your current saves are backed up first: restoring that backup puts them back. Files \
                                  this backup adds stay.";

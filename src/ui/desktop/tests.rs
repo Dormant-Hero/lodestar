@@ -2208,6 +2208,9 @@ fn the_save_backups_page_is_one_switch_until_on() {
     }
     let shown = frame_with(&mut ui, &mut st, vec![]);
     assert!(drawn_at(&shown, "Back up game saves").is_some());
+    let (title, tag) = (drawn_at(&shown, "Save backups").unwrap(), drawn_at(&shown, "Experimental"));
+    assert!(tag.is_some(), "said before it is switched on: {title:?}");
+    assert!(drawn_at(&shown, crate::saves::EXPERIMENTAL_NOTE).is_some());
     assert!(drawn_at(&shown, "Back up all saves now").is_none());
     assert!(drawn_at(&shown, "Backup folder").is_none());
     assert!(!st.saves.busy, "nothing is asked of the save-backups thread while off");

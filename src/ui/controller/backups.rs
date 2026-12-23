@@ -24,7 +24,9 @@ impl ControllerUi {
     /// Menu → Library → Save backups.
     pub(super) fn open_backups_page(&mut self, st: &mut AppState, now: f64) {
         st.open_backups_page();
-        let m = Menu::new(MenuKind::BackupsPage, "Save backups", self.backups_page_items(st), now).wide();
+        let m = Menu::new(MenuKind::BackupsPage, "Save backups", self.backups_page_items(st), now)
+            .with_subtitle(crate::saves::EXPERIMENTAL)
+            .wide();
         self.menus.push(m);
     }
 

@@ -7,7 +7,7 @@
 //! or "Back to games" closes it.
 
 use super::dialogs::{Buttons, footer, modal, title};
-use super::emulation_ui::{ChipTone, card, empty_row, group_title, row_separator, tone};
+use super::emulation_ui::{ChipTone, card, empty_row, experimental_tag, group_title, row_separator, tone};
 use super::settings::Tab;
 use super::{Action, DesktopUi, Pal};
 use crate::app::AppState;
@@ -266,7 +266,9 @@ fn header(
     click: &mut Option<Click>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Save backups").family(bold.clone()).size(24.0).strong().color(pal.text));
+        let title = ui.label(RichText::new("Save backups").family(bold.clone()).size(24.0).strong().color(pal.text));
+        let tag = experimental_tag(ui, title.rect, pal);
+        ui.advance_cursor_after_rect(tag);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.add(egui::Button::new(RichText::new("Back to games").size(13.5))).on_hover_text("Esc").clicked() {
                 *click = Some(Click::Close);

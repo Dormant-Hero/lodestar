@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Save backups
+- **Save backups are now marked Experimental.** They are new, and Lodestar may miss some games' saves, so keep a copy of
+  your own of any save you can't lose. Your backups and settings stay as they are.
 - **Saves of games you play in RetroArch are backed up too.** Lodestar follows your RetroArch settings to each game's
   own save files and backs them up on the schedule you chose, like any other game's. Restoring puts back only that
   game's saves, and asks you to close RetroArch first. BIOS files, keys and save states are never part of a backup.

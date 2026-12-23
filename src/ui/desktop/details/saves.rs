@@ -5,7 +5,7 @@
 //! same list as the Save backups page's (`backups::backup_list`).
 
 use super::super::backups::{BackupClick, Read, backup_list};
-use super::super::emulation_ui::{ChipTone, tone};
+use super::super::emulation_ui::{ChipTone, experimental_tag, tone};
 use super::super::settings::Tab;
 use super::super::settings::saves::pick_combo;
 use super::super::{Action, Pal};
@@ -104,7 +104,9 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let mut acts = vec![];
     let id = s.id;
     ui.add_space(space_above);
-    ui.label(RichText::new("Saves").family(look.bold.clone()).size(look.heading_pt).strong().color(pal.text));
+    let title = RichText::new("Saves").family(look.bold.clone()).size(look.heading_pt).strong().color(pal.text);
+    let title = ui.label(title);
+    experimental_tag(ui, title.rect, pal);
     ui.add_space(6.0);
     // The status, with its mark.
     let (icon, colour) = match &s.status {

@@ -7,7 +7,7 @@ use super::*;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{short_path, size_label};
 use crate::ui::desktop::add::{Pick, PickKind};
-use crate::ui::desktop::emulation_ui::{card, empty_row, plural, row, row_separator, tone};
+use crate::ui::desktop::emulation_ui::{card, empty_row, experimental_tag, plural, row, row_separator, tone};
 
 /// Choices for the limit per game and in total, in MB.
 const GAME_LIMITS_MB: [u64; 5] = [512, 1024, 2048, 5 * 1024, 10 * 1024];
@@ -39,7 +39,10 @@ const LISTED: usize = 10;
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     let p = &mut d.saves;
     let mut ch = false;
-    heading(ui, "Save backups", pal);
+    let title = rows::page_heading(ui, "Save backups", pal);
+    experimental_tag(ui, title.rect, pal);
+    ui.add(egui::Label::new(RichText::new(crate::saves::EXPERIMENTAL_NOTE).size(12.5).color(pal.dim)).wrap());
+    ui.add_space(6.0);
     let c = &mut st.config.save_backups;
     let mut switched = false;
     card(ui, pal, |ui| {
