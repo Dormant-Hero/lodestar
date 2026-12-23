@@ -41,6 +41,9 @@
   was shown as backed up. Its settings are still backed up.
 - Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
   them no longer shows the saves as changed since the backup.
+- **More saves are found for games that run with Wine or Proton outside Steam**, also in a prefix several games share:
+  those in a folder named for the game's number in a store. The page says so, and you can leave the folder out. A folder
+  that may be another game's in your library is never taken.
 - **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
   old prefix was backed up, and the page said "Backed up". Now both are.
 - **A folder you left out is never written to by a restore**, also not from a backup made before you left it out. The

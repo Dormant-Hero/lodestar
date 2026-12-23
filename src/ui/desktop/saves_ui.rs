@@ -338,6 +338,18 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             pal,
         );
     }
+    if v.by_number {
+        ui.add_space(4.0);
+        hint_text(
+            ui,
+            "A folder here was found by the game's number in its store. Leave out any that aren't its saves.",
+            pal,
+        );
+    }
+    for (p, why) in &v.passed {
+        ui.add_space(4.0);
+        hint_text(ui, &format!("{} {}", crate::saves::short_path(p, home), why.line()), pal);
+    }
     if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
         ui.add_space(4.0);
         let text = format!(

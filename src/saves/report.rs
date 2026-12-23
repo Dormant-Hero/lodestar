@@ -232,6 +232,15 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
                     super::size_label(size(root, files))
                 );
             }
+            for p in &l.numbered.found {
+                let _ = writeln!(out, "    (found by the game's number: {})", super::short_path(p, home));
+            }
+            for (p, why) in &l.numbered.passed {
+                let _ = writeln!(out, "    not taken: {} {}", super::short_path(p, home), why.line());
+            }
+            if l.numbered.cut {
+                let _ = writeln!(out, "    (its prefix holds too much to look through all of it by the game's number)");
+            }
             if l.found.too_many {
                 let _ = writeln!(out, "    (stopped at {} files: not a save folder)", super::walk::MAX_FILES);
             }

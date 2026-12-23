@@ -1019,6 +1019,69 @@ fn a_guessed_folder_that_was_left_out_is_not_restored() {
     assert_eq!((fs::read(&game).unwrap(), fs::read(&tool).unwrap()), (b"the save".to_vec(), b"used since".to_vec()));
 }
 
+/// Saves in a folder named for the game's number in a store, in a prefix others share: backed up,
+/// put back once lost, and where the game runs now; the other games' beside them stay as they are.
+#[test]
+fn saves_in_a_folder_named_for_the_games_number_are_backed_up_and_restored() {
+    let mut w = world(&["<root>/savegames/<storeUserId>/77123"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/other"));
+    prefix(&old, "player");
+    prefix(&new, "steamuser");
+    let store = old.join(ROAMING).join("Some Store");
+    put(&store.join("77123/remote/slot0.dat"), b"the save");
+    put(&store.join("88123/remote/slot0.dat"), b"another game's");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.page(id).backed_up());
+    let b = w.st.latest_backup(id).unwrap();
+    assert_eq!(b.files, 1);
+    fs::remove_dir_all(store.join("77123")).unwrap();
+    put(&store.join("88123/remote/slot0.dat"), b"played on");
+    w.restore(id, b.path.clone()).unwrap();
+    assert_eq!(fs::read(store.join("77123/remote/slot0.dat")).unwrap(), b"the save");
+    assert_eq!(fs::read(store.join("88123/remote/slot0.dat")).unwrap(), b"played on");
+    let id = w.game(&new, None);
+    w.restore(id, b.path.clone()).unwrap();
+    let there = new.join("drive_c/users/steamuser/AppData/Roaming/Some Store");
+    assert_eq!(fs::read(there.join("77123/remote/slot0.dat")).unwrap(), b"the save");
+    assert!(!there.join("88123").exists());
+    w.page(id);
+    assert!(w.st.page_saves(id).unwrap().by_number, "said on the page, as it may be wrong");
+    // It isn't the game's after all: left out, an earlier backup doesn't write there either.
+    put(&there.join("77123/remote/slot0.dat"), b"something else's");
+    w.st.leave_out_save_folder(id, there.join("77123"));
+    settle(&mut w.st);
+    w.st.count_newer(id, &b.path);
+    settle(&mut w.st);
+    assert!(w.st.left_note(id, &b.path).unwrap().contains("won't be put back"), "said before");
+    let said = w.restore(id, b.path.clone()).unwrap_err();
+    assert!(said.contains("you left that folder out"), "{said}");
+    assert_eq!(fs::read(there.join("77123/remote/slot0.dat")).unwrap(), b"something else's");
+    w.st.include_save_folder(id, &there.join("77123"));
+    settle(&mut w.st);
+    // The library has the game twice: whose the folder is can't be told.
+    let mut g = ScannedGame::new(Source::Desktop, "valley-2.desktop", "Made-Up Valley!");
+    g.launch = Some(LaunchSpec::Command { program: "true".into(), args: vec![], cwd: None, env: vec![] });
+    let mut db = crate::db::Db::open(&w.st.paths.db_file()).unwrap();
+    let first = w.st.library.get(id).unwrap().launch.clone();
+    let mut again = ScannedGame::new(Source::Desktop, "valley.desktop", "Made-up Valley");
+    again.launch = first;
+    db.merge_scan(&[again, g], &[Source::Desktop]).unwrap();
+    w.st.reload_library();
+    assert_eq!(w.st.library.games.len(), 2);
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(!w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    assert_eq!(w.st.page_saves(id).unwrap().passed.len(), 1);
+    let said = w.restore(id, b.path.clone()).unwrap_err();
+    assert!(said.contains("twice") && said.contains("Add that folder"), "{said}");
+    // Told which, it goes there.
+    w.st.add_own_save_folder(id, there.join("77123"));
+    settle(&mut w.st);
+    w.restore(id, b.path).unwrap();
+    assert_eq!(fs::read(there.join("77123/remote/slot0.dat")).unwrap(), b"the save");
+}
+
 /// The library's games again, by their id in their source.
 fn library(w: &mut World, games: Vec<ScannedGame>) {
     let mut sources: Vec<Source> = games.iter().map(|g| g.source).collect();

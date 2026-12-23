@@ -9,10 +9,12 @@
 //! inside the backup folder or Lodestar's own folders.
 
 pub mod moved;
+pub mod numbered;
 pub mod others;
 
 use super::manifest::{Entry, Manifest};
 use super::walk::{self, Found, Pattern};
+use numbered::Numbered;
 use std::path::{Path, PathBuf};
 
 /// What the backup thread needs to know about a game (taken on the UI thread).
@@ -257,6 +259,27 @@ fn steam_secret(f: &Path) -> bool {
     name.starts_with("ssfn") || ["loginusers.vdf", "config.vdf", "local.vdf", "registry.vdf"].contains(&name.as_str())
 }
 
+/// `word` is in `s` with no letter right before it (nor after it, when `whole`).
+fn has_word(s: &str, word: &str, whole: bool) -> bool {
+    s.match_indices(word).any(|(i, _)| {
+        !s[..i].ends_with(|c: char| c.is_alphabetic())
+            && !(whole && s[i + word.len()..].starts_with(|c: char| c.is_alphabetic()))
+    })
+}
+
+/// A file that may hold a login, by its name: no folder with one in it is taken by itself.
+fn is_login(name: &str) -> bool {
+    let n = name.to_lowercase();
+    ["cookie", "credential", "login", "password", "passwd", "token", "session id", "sessionid", "oauth"]
+        .iter()
+        .any(|w| n.contains(w))
+        || has_word(&n, "auth", true)
+        || has_word(&n, "account", false)
+        || [".pem", ".key", "key.txt", "keys.txt"].iter().any(|e| n.ends_with(e))
+        || n.contains("key4.db")
+        || n.contains("local state")
+}
+
 /// Whether `d` is Steam's own folder (Steam for Windows in a prefix): its `steam.exe` or
 /// `steamapps` is there.
 fn is_steam_root(d: &Path) -> bool {
@@ -394,6 +417,8 @@ pub struct Env {
     /// Steam games' Auto-Cloud rules, by app id ([`Env::read_steam_cloud`]); a game not in it, or
     /// with none: its cloud mark is taken for every file beside it.
     pub steam_cloud: std::collections::HashMap<u64, Vec<CloudRule>>,
+    /// The numbered folders of each prefix looked through so far.
+    pub numbered: numbered::Seen,
 }
 
 /// One of a Steam game's Auto-Cloud rules (`ufs/savefiles` in Steam's app info): Steam Cloud keeps
@@ -519,6 +544,7 @@ impl Env {
             epic: vec![home.join(".local/share").join(crate::scan::epic_launcher::DATA_FOLDER)],
             never,
             steam_cloud: Default::default(),
+            numbered: Default::default(),
         }
     }
 }
@@ -566,6 +592,8 @@ pub struct Located {
     pub registry: Option<InRegistry>,
     /// An emulated game: where its emulator may keep its saves, or why that can't be told.
     pub emu: Option<super::emu::Saves>,
+    /// Where a folder named for the game's number may be.
+    pub numbered: Numbered,
     /// The player's own folders that are in another prefix than the game's, and where the same
     /// ones are in its own.
     pub moved: Vec<moved::Moved>,
@@ -781,6 +809,17 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             }
             out.cloud_unsynced = out.cloud.take();
         }
+    }
+    // A folder named for the game's number, in its prefix. (Steam keeps its games' saves itself, and
+    // what a store's cloud keeps is looked after.)
+    if let (Some(m), Some(p)) = (manifest, out.prefix.as_deref())
+        && let Some(entry) = m.find(g.steam_appid, g.gog_id, &names)
+        && g.steam_appid.is_none()
+        && out.cloud.is_none()
+    {
+        let mut numbered = Numbered::of(m, entry, p, env);
+        numbered.find(g, entry, m, p, env, &mut out.found);
+        out.numbered = numbered;
     }
     // Only empty placeholders, with or without settings: the files a game comes with (Rayman 2
     // ships `Data/SaveGame/dummy.txt` and its `ubi.ini`), not saves.
@@ -1425,6 +1464,8 @@ pub struct Places {
     /// An emulated game: its emulator's folders hold other games' saves too, so every folder is
     /// its only file by file.
     pub emu: Option<super::emu::Saves>,
+    /// Its folders named for its number.
+    pub numbered: Numbered,
     /// This computer's shared folders (see [`shared_folder`]).
     pub env: Env,
 }
@@ -1434,7 +1475,9 @@ impl Places {
     /// one ([`Places::shared_root`]) never is: its files are checked one by one.
     pub fn hold(&self, root: &Path) -> bool {
         !self.shared_root(root)
-            && (self.dirs.iter().any(|d| root.starts_with(d)) || self.patterns.iter().any(|p| p.holds(root)))
+            && (self.dirs.iter().any(|d| root.starts_with(d))
+                || self.patterns.iter().any(|p| p.holds(root))
+                || self.numbered.holds(root))
     }
 
     /// A save folder that is the game's only file by file: each file a restore puts there must be
@@ -1456,6 +1499,7 @@ impl Places {
         file.parent().is_some_and(|d| {
             !shared_folder(&self.env, d)
                 && (self.dirs.iter().any(|x| d.starts_with(x))
+                    || self.numbered.holds(d)
                     || d.ancestors().any(|a| self.patterns.iter().any(|p| p.holds(a))))
         })
     }
@@ -1530,6 +1574,13 @@ pub fn places(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Places {
         }
     }
     out.env = env.clone();
+    // (Whatever a store's cloud keeps now: a backup may have such a folder.)
+    if let (Some(m), Some(p)) = (manifest, l.prefix.as_deref())
+        && let Some(entry) = m.find(g.steam_appid, g.gog_id, &names).filter(|_| g.steam_appid.is_none())
+    {
+        out.numbered = Numbered::of(m, entry, p, env);
+        out.numbered.settle(g, entry, m, p, env);
+    }
     for (root, files) in l.found.roots {
         if out.shared_root(&root) {
             out.files.extend(files.iter().map(|f| root.join(f)));

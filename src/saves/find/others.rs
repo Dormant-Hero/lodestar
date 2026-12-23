@@ -68,6 +68,9 @@ impl Others {
 /// What in a prefix may be another game's than the one looked at.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Taken {
+    /// The library has the game from two stores: whose a folder of its name or number is can't be
+    /// told. (Not with Steam's: its saves are in Steam's own folders.)
+    pub twin: bool,
     patterns: Vec<Pattern>,
     dirs: Vec<PathBuf>,
     numbers: HashSet<String>,
@@ -96,6 +99,7 @@ impl Taken {
             let theirs = m.filter(|_| o.listed).and_then(|m| m.find(o.steam, o.gog, &names));
             let same = o.titles.iter().any(|t| mine.contains(t))
                 || matches!((entry, theirs), (Some(a), Some(b)) if a.name == b.name);
+            out.twin |= same && o.listed && o.steam.is_none();
             out.dirs.extend(o.own.iter().chain(&o.install_dir).filter(|d| !broad(d) && !broad(&real(d))).cloned());
             if same {
                 continue;

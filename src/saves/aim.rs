@@ -162,7 +162,17 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                 let path = now.place(r, &files, all).ok();
                 path.filter(|p| left_out(&g.off, i, p, &files).iter().any(|l| l.files.is_none())).ok_or(why)
             })?;
-            left.extend(left_out(&g.off, i, &path, &files));
+            let off = left_out(&g.off, i, &path, &files);
+            let whole = off.iter().any(|l| l.files.is_none());
+            left.extend(off);
+            if !whole && !places.hold(&path) && places.numbered.unsure(&path) {
+                return Err(Error::Unplaced(format!(
+                    "Your library has {} twice, so Lodestar can't tell which one the saves in {} are of. Add that folder \
+                     in this game's Save backups (Advanced → Add folder…), then restore again.",
+                    now.name,
+                    path.display()
+                )));
+            }
             let portable = find::portable(&path, prefix, now.install.as_deref(), &env.home);
             let path = path.to_str().ok_or_else(|| Error::NotAllowed(path.clone()))?.to_string();
             Ok(RootRec { path, portable })

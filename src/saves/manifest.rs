@@ -187,6 +187,23 @@ impl Manifest {
         Manifest { data, files, registry_only, other_ids }
     }
 
+    /// The numbers of `e` that a folder of its saves may have for a name, wherever it is: those no
+    /// other game of the list has, one with its progress in the registry or no known saves included.
+    /// Not a short one: sizes, languages, years and versions are folder names too.
+    pub fn numbers_of(&self, e: &Entry) -> Vec<String> {
+        let mut v: Vec<u64> = e
+            .numbers()
+            .filter(|n| *n >= SHORTEST_NUMBER)
+            .filter(|n| !self.registry_only.by_number.contains_key(n) && !self.other_ids.contains(n))
+            .filter(|n| {
+                self.files.by_number.get(n).is_some_and(|of| of.is_some_and(|i| self.data.games[i].name == e.name))
+            })
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v.iter().map(u64::to_string).collect()
+    }
+
     /// Whether `n` is a number of any game of the list.
     pub fn numbered(&self, n: u64) -> bool {
         self.files.by_number.contains_key(&n)

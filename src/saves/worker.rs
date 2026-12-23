@@ -219,6 +219,10 @@ pub struct View {
     pub own_before: Vec<PathBuf>,
     /// The folders were found in the game's own prefix (the list had nothing there).
     pub guessed: bool,
+    /// Folders were found by the game's number (`find::numbered`).
+    pub by_number: bool,
+    /// … and those that may hold its saves but weren't taken.
+    pub passed: Vec<(PathBuf, find::numbered::Passed)>,
     /// The game has a Wine prefix other games use too: nothing is guessed in it.
     pub prefix_shared: bool,
     /// Links and special files skipped.
@@ -745,6 +749,8 @@ fn do_job(
             }
             let tidy = ctx.tidy(&stay);
             send(Done::Restored { id: game.id, name: game.game.name.clone(), result, tidy });
+            // (Folders it made in the prefix weren't there when it was looked through.)
+            env.numbered = Default::default();
             let view = look(&game, &env, the_list(ctx, list), &ctx.folder, true);
             send(Done::Looked { id: game.id, view, asked: false });
         }
@@ -913,6 +919,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         own_missing: l.own_missing,
         own_before,
         guessed: l.guessed,
+        by_number: !l.numbered.found.is_empty(),
+        passed: l.numbered.passed,
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,
