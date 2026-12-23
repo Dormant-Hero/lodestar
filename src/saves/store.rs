@@ -4,7 +4,7 @@
 //!
 //! The limits (how long each game's are kept: `rules::Keep`, a size per game, a size in total) remove the oldest
 //! backups first and say what they removed. Never removed: the backup just made, a game's newest
-//! backup, the newest from each place it kept saves in and one that held far more there than those
+//! backup, its newest that isn't only settings, the newest from each place it kept saves in and one that held far more there than those
 //! after it (`always_kept`: the game may have been started in a new, empty Wine prefix since), the
 //! one it was last restored from (`worker`), any
 //! "before a restore" backup (it may hold the only copy of saves the player had; a restore never
@@ -41,6 +41,8 @@ pub struct Backup {
     pub console: String,
     /// Its save folders, as they were when it was made, and the bytes it holds from each.
     pub roots: Vec<(PathBuf, u64)>,
+    /// The same without the files that are settings or logs; none for one with only settings.
+    pub save_roots: Vec<(PathBuf, u64)>,
 }
 
 impl Backup {
@@ -59,14 +61,18 @@ impl Backup {
 
     fn of(path: PathBuf, idx: &Index, size: u64) -> Backup {
         // (A folder none of whose files could go in the backup says nothing.)
-        let mut roots: Vec<Option<u64>> = vec![None; idx.roots.len()];
-        for f in &idx.files {
-            if let Some(bytes) = roots.get_mut(f.root) {
-                *bytes = Some(bytes.unwrap_or(0).saturating_add(f.size));
+        let held = |counts: &dyn Fn(&archive::FileRec) -> bool| -> Vec<(PathBuf, u64)> {
+            let mut roots: Vec<Option<u64>> = vec![None; idx.roots.len()];
+            for f in idx.files.iter().filter(|f| counts(f)) {
+                if let Some(bytes) = roots.get_mut(f.root) {
+                    *bytes = Some(bytes.unwrap_or(0).saturating_add(f.size));
+                }
             }
-        }
-        let roots = idx.roots.iter().zip(roots).filter_map(|(r, bytes)| Some((PathBuf::from(&r.path), bytes?)));
-        let roots = roots.collect();
+            let roots = idx.roots.iter().zip(roots);
+            roots.filter_map(|(r, bytes)| Some((PathBuf::from(&r.path), bytes?))).collect()
+        };
+        let settings = idx.settings || only_settings(idx);
+        let no_save = |f: &archive::FileRec| idx.console.is_empty() && super::names::surely_no_save(file_name(&f.rel));
         Backup {
             path,
             game: idx.game.clone(),
@@ -79,8 +85,9 @@ impl Backup {
             list: idx.list.clone(),
             store_name: idx.store_name.clone(),
             console: idx.console.clone(),
-            settings: idx.settings || only_settings(idx),
-            roots,
+            settings,
+            roots: held(&|_| true),
+            save_roots: held(&|f| !settings && !no_save(f)),
         }
     }
 
@@ -173,15 +180,27 @@ impl Most {
 /// would keep a backup for every slot ever deleted. Save folders beside each other can be places
 /// too, though (`~/saves/old` and `~/saves/new`), so each counts as one as well, for up to
 /// [`BESIDE`] backups of a place.
+///
+/// The same again for the saves alone: settings and logs, however many bytes, stand for no save that
+/// was there before.
 fn always_kept(list: &[Backup]) -> Vec<PathBuf> {
+    let mut kept = kept_by(list.iter(), |b| &b.roots);
+    kept.extend(kept_by(list.iter().filter(|b| !b.save_roots.is_empty()), |b| &b.save_roots));
+    kept.sort_by(|a, b| b.cmp(a));
+    kept.dedup();
+    kept
+}
+
+/// Those no limit removes, going by the bytes each `holds` from its folders.
+fn kept_by<'a>(list: impl Iterator<Item = &'a Backup>, held: impl Fn(&Backup) -> &[(PathBuf, u64)]) -> Vec<PathBuf> {
     use std::collections::HashMap;
     let (mut places, mut folders) = (Most::default(), Most::default());
     let mut beside: HashMap<Spot, usize> = HashMap::new();
     let mut kept = vec![];
-    for b in list.iter().filter(|b| b.kind != Kind::BeforeRestore) {
+    for b in list.filter(|b| b.kind != Kind::BeforeRestore) {
         // By place: the bytes, and the save folders in it.
         let mut holds: HashMap<Spot, (u64, HashMap<Spot, u64>)> = HashMap::new();
-        for (root, bytes) in &b.roots {
+        for (root, bytes) in held(b) {
             let (sum, folders) = holds.entry(spot(root.parent().unwrap_or(root))).or_default();
             *sum = sum.saturating_add(*bytes);
             let one = folders.entry(spot(root)).or_default();
@@ -995,6 +1014,55 @@ mod tests {
         let grown = make(30_000, 10_000);
         enforce(&f.folder, &last(1), &[], 100_000);
         assert!(!real[1].exists() && !small[8].exists() && grown.exists());
+    }
+
+    /// The saves are gone and the settings beside them go on changing, or are all there is in another
+    /// folder: the last backup with each folder's saves stays, however small they are, by every limit.
+    #[test]
+    fn settings_do_not_stand_for_the_saves_that_were_there() {
+        let limits = [
+            last(5),
+            last(1),
+            Limits { keep: Keep::Days(1), ..Default::default() },
+            Limits { per_game: Some(1), ..last(0) },
+            Limits { total: Some(1), ..last(0) },
+        ];
+        let write = |f: &Folder, when: i64, held: &[(&str, &str, usize)]| {
+            let mut plan = plan_of(&f.saves, &[]);
+            plan.created = when;
+            for (dir, file, bytes) in held {
+                let path = f.saves.join(dir);
+                fs::create_dir_all(&path).unwrap();
+                fs::write(path.join(file), vec![when as u8; *bytes]).unwrap();
+                match plan.roots.iter_mut().find(|r| r.path == path) {
+                    Some(r) => r.files.push(file.into()),
+                    None => {
+                        plan.roots.push(archive::RootIn { path, portable: String::new(), files: vec![file.into()] })
+                    }
+                }
+            }
+            let p = new_path(&game_dir(&f.folder, &plan.game), when);
+            archive::write(&p, &plan).unwrap();
+            p
+        };
+        const SETTINGS: &str = "GameSettings.ini";
+        for l in &limits {
+            // One folder; then two, the saves of the other one go on.
+            let f = folder();
+            let saves: Vec<PathBuf> =
+                (1..3).map(|i| write(&f, i * 1_000, &[("a", "1.dat", 200), ("a", SETTINGS, 40_000)])).collect();
+            let later: Vec<PathBuf> = (3..12).map(|i| write(&f, i * 1_000, &[("a", SETTINGS, 40_000)])).collect();
+            enforce(&f.folder, l, &[], 1_000_000);
+            assert!(saves[1].exists() && later[8].exists() && !later[0].exists(), "{l:?}");
+            assert!(!saves[0].exists(), "{l:?}");
+
+            let f = folder();
+            let both = write(&f, 1_000, &[("x/a", "1.dat", 200), ("x/a", SETTINGS, 40_000), ("y/b", "2.dat", 200)]);
+            let later: Vec<PathBuf> =
+                (2..12).map(|i| write(&f, i * 1_000, &[("x/a", SETTINGS, 40_000), ("y/b", "2.dat", 200)])).collect();
+            enforce(&f.folder, l, &[], 1_000_000);
+            assert!(both.exists() && later[9].exists() && !later[0].exists(), "{l:?}");
+        }
     }
 
     /// A game with a folder for each save slot: backups don't pile up with the slots deleted.
