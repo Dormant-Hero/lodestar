@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 
 pub mod aim;
 pub mod archive;
+pub mod changes;
 pub mod contents;
 pub mod emu;
 pub mod find;
@@ -335,7 +336,7 @@ impl SavesConfig {
         self.when = if usual { String::new() } else { w.code() };
     }
 
-    /// Some games are backed up once a day or a week.
+    /// Some games are backed up once a day or a week, or when their saves change.
     pub fn timed(&self) -> bool {
         self.when().every().is_some() || self.games.values().any(|g| g.when().is_some_and(|w| w.every().is_some()))
     }
@@ -602,6 +603,12 @@ mod tests {
             let read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
             assert_eq!((read.when(), &read), (w, &c));
         }
+        // "When its saves change" is after playing for a Lodestar that doesn't know it, before and after
+        // there was a choice of when: for all games, and for one with a choice of its own.
+        c.set_when(When::OnChange);
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("after_play = true") && text.contains("when = \"change\""), "{text}");
+        assert!(c.timed());
         c.set_when(When::Daily);
         assert!(c.timed());
         // Turned off there: off here too.

@@ -779,7 +779,8 @@ impl AppState {
     }
 
     fn game_info(&self, g: &Game) -> GameInfo {
-        GameInfo::of(g, &self.config.save_backups)
+        let on_change = self.game_when(g) == crate::saves::rules::When::OnChange;
+        GameInfo { on_change, ..GameInfo::of(g, &self.config.save_backups) }
     }
 
     /// [`game_info`](Self::game_info), with the backups it made while it had another id
@@ -1694,6 +1695,7 @@ impl AppState {
                 }
             }
             Done::Number { id, found } => self.number_settled(id, found),
+            Done::Changes(keys) => self.saves_changed(keys),
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey(v) => self.saves.left_out = Some(v),
             Done::Contents { backup, holds } => {

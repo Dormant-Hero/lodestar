@@ -74,6 +74,8 @@ pub struct GameInfo {
     pub emu: Option<super::emu::EmuGame>,
     /// An online game automatic backups leave out ([`super::online::left_out`]).
     pub online: bool,
+    /// Backed up when its saves change (`rules::When::OnChange`): how they are is kept for the next look.
+    pub on_change: bool,
     /// No folder is guessed to be its saves ([`super::online::never_alone`]).
     pub never_alone: bool,
 }
@@ -414,6 +416,7 @@ impl GameInfo {
             prefix_games: 0,
             others: None,
             copies: vec![],
+            on_change: false,
             number: c.unsettled(g),
             split: c.split(),
             syncs,

@@ -57,6 +57,9 @@
   store's cloud. Restoring an earlier backup leaves such a folder as it is and says so.
 - **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
   old prefix was backed up, and the page said "Backed up". Now both are.
+- **Saves can be backed up when they change.** The new choice "When its saves change" under When to back up also covers
+  games you play outside Lodestar and save files you copy in. While Lodestar is open and no game runs, it looks every few
+  minutes and backs up only what really changed. You can choose it for all games or for one.
 - **Restore to a game…** Backups of a game that isn't in your library can be restored to one that is, for example a
   Minecraft instance that has another name now. You pick the game, and Lodestar asks before it changes anything. A wrong
   pick can be taken back.

@@ -3,6 +3,7 @@
 //! Started on the first job.
 
 use super::archive::{self, Kind};
+use super::changes::{AllSeen, Seen};
 use super::find::{self, Env, GameInfo};
 use super::learn::look as learn;
 use super::manifest::{self, Checked, Manifest, Meta};
@@ -115,6 +116,9 @@ pub enum Job {
     },
     /// A game's save folders and backups (the Save backups dialog / menu).
     Look { game: GameInfo },
+    /// Which of these games' saves (by key) changed since they were last looked at in full, by their
+    /// files' sizes and times (`changes`): those backed up when their saves change.
+    Changes { keys: Vec<String> },
     /// What the backups use in all.
     /// `own`: the player's own folders, by game key.
     Totals { own: std::collections::BTreeMap<String, Vec<PathBuf>> },
@@ -152,7 +156,9 @@ impl Job {
             | Job::Numbers { games }
             | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
-            Job::Totals { .. } | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
+            Job::Totals { .. } | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover | Job::Changes { .. } => {
+                &mut []
+            }
             // (Never of emulated games.)
             Job::Learn(_) | Job::LearnEnd { .. } | Job::LearnStart { .. } => &mut [],
         }
@@ -344,6 +350,8 @@ pub enum Done {
         id: GameId,
         found: Option<super::number::Found>,
     },
+    /// The games whose saves changed ([`Job::Changes`]), by key.
+    Changes(Vec<String>),
     ListChecked {
         checked: Checked,
         meta: Meta,
@@ -374,7 +382,7 @@ impl Worker {
                     let _ = out.send(d);
                     repaint();
                 };
-                if matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Learn(_)) {
+                if matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Changes { .. } | Job::Learn(_)) {
                     // On a thread of its own: one that was made to give way can't be hurried again.
                     std::thread::scope(|s| {
                         s.spawn(|| {
@@ -513,6 +521,7 @@ fn do_job(
             | Job::Newer { .. }
             | Job::Offers { .. }
             | Job::Numbers { .. }
+            | Job::Changes { .. }
     );
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
@@ -555,6 +564,18 @@ fn do_job(
     }
     match job {
         Job::Numbers { .. } => {}
+        Job::Changes { keys } => {
+            let dir = ctx.journal_dir();
+            let mut all = AllSeen::load(&dir);
+            let had = all.0.len();
+            // (Tests don't wait for what they just wrote to settle.)
+            let settles = if cfg!(test) { 0 } else { super::changes::SETTLES };
+            let changed = all.look(&keys, now(), settles, &|| asked() || !running.lock().is_empty());
+            if all.0.len() != had {
+                all.save(&dir);
+            }
+            send(Done::Changes(changed));
+        }
         Job::Recover => store::clean_parts(&ctx.folder),
         Job::CheckList { force } => {
             let checked = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), force);
@@ -660,6 +681,7 @@ fn do_job(
             let quiet = kind == Kind::Timed;
             let mut last = None;
             let mut open = vec![];
+            let mut seen = vec![];
             for (i, g) in games.iter().enumerate() {
                 // A game started, or the player asked for something: the rest another time.
                 if quiet && (!running.lock().is_empty() || (i > 0 && asked())) {
@@ -685,16 +707,20 @@ fn do_job(
                     results.push((g.id, g.game.name.clone(), Outcome::Online));
                     continue;
                 }
-                let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made);
+                let mut r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made, &mut seen);
                 if matches!(r, Outcome::Changing(_)) {
                     // The game (or Steam) was still writing: once more, a little later.
                     std::thread::sleep(std::time::Duration::from_secs(3));
                     if quiet && !running.lock().is_empty() {
                         break;
                     }
-                    r = back_up_into(g, &env, the_list(ctx, list), &ctx.folder, kind, now(), backed, &mut made);
+                    let m = the_list(ctx, list);
+                    r = back_up_into(g, &env, m, &ctx.folder, kind, now(), backed, &mut made, &mut seen);
                 }
-                if let Outcome::Changing(why) = r {
+                // (Backed up when its saves change: the next look has it.)
+                if !(quiet && g.on_change)
+                    && let Outcome::Changing(why) = r
+                {
                     r = Outcome::Failed(why);
                 }
                 match &r {
@@ -714,6 +740,7 @@ fn do_job(
                 }
                 results.push((g.id, g.game.name.clone(), r));
             }
+            keep_seen(&ctx.journal_dir(), seen);
             // This job's backups are kept whatever their time says (a clock set back).
             let tidy = ctx.tidy(&made);
             send(Done::BackedUp { kind, results, open, tidy });
@@ -1166,11 +1193,62 @@ pub fn back_up(
     skip_cloud: bool,
 ) -> Outcome {
     let backed: &[CloudSource] = if skip_cloud { &[] } else { &CloudSource::ALL };
-    back_up_into(g, env, m, folder, kind, now, backed, &mut vec![])
+    back_up_into(g, env, m, folder, kind, now, backed, &mut vec![], &mut vec![])
+}
+
+/// How the saves of the games looked at in full were then ([`Job::Changes`] compares with it).
+fn keep_seen(dir: &Path, seen: Vec<(String, Seen)>) {
+    if seen.is_empty() {
+        return;
+    }
+    let mut all = AllSeen::load(dir);
+    let before = all.clone();
+    for (key, s) in seen {
+        match all.0.get_mut(&key).filter(|_| s.is_empty()) {
+            // No saves here now, and there were: their drive may be back later, with them as they were.
+            Some(before) => before.again(),
+            None => drop(all.0.insert(key, s)),
+        }
+    }
+    if all != before {
+        all.save(dir);
+    }
+}
+
+/// How the saves found are now, to tell later whether they changed.
+fn see(g: &GameInfo, env: &Env, l: &find::Located) -> Seen {
+    Seen::of(&l.found, by_file(g, env, l))
+}
+
+/// Whether other files than the game's are in a save folder too: only its own files there are its.
+fn by_file<'a>(g: &'a GameInfo, env: &'a Env, l: &find::Located) -> impl Fn(&Path) -> bool + use<'a> {
+    let single = find::own_file_dirs(g.own.iter().chain(l.moved.iter().map(|m| &m.now)));
+    move |root| g.emu.is_some() || find::shared_folder(env, root) || single.iter().any(|d| d == root)
+}
+
+/// The game, or something else that may write its saves, runs without Lodestar, and wrote some lately.
+/// (A launcher left open in its prefix doesn't.)
+fn played_elsewhere(g: &GameInfo, env: &Env, l: &find::Located, seen: &Seen) -> bool {
+    const LATELY: i64 = 30 * 60;
+    if !seen.changed_within(LATELY, now()) {
+        return false;
+    }
+    let (mut roots, by_file) = (vec![], by_file(g, env, l));
+    for (root, files) in &l.found.roots {
+        if by_file(root) {
+            roots.extend(files.iter().map(|f| root.join(f)));
+        } else {
+            roots.push(root.clone());
+        }
+    }
+    let mut dirs: Vec<PathBuf> = l.prefix.iter().cloned().collect();
+    dirs.extend(find::game_folders(l, env));
+    process_in(Path::new("/proc"), &Watch::of(&roots, dirs, g.steam_appid, &env.home)).is_some()
 }
 
 /// Back up one game's saves (not when its store's cloud keeps them, unless the source is in
-/// `backed`: see [`find::left_out`]), adding the backup it made to `made`.
+/// `backed`: see [`find::left_out`]), adding the backup it made to `made`, and how its saves were to `seen`
+/// (for a game backed up when they change).
 #[allow(clippy::too_many_arguments)]
 fn back_up_into(
     g: &GameInfo,
@@ -1181,10 +1259,36 @@ fn back_up_into(
     now: i64,
     backed: &[CloudSource],
     made: &mut Vec<PathBuf>,
+    seen: &mut Vec<(String, Seen)>,
 ) -> Outcome {
     let l = find::locate(g, env, m);
+    if !g.on_change {
+        return back_up_found(g, env, &l, folder, kind, now, backed, made, None);
+    }
+    // (Before they are read: what changes from here on is a change.)
+    let as_now = see(g, env, &l);
+    let r = back_up_found(g, env, &l, folder, kind, now, backed, made, Some(&as_now));
+    if !matches!(r, Outcome::Failed(_) | Outcome::Changing(_)) {
+        seen.push((g.game.key(), as_now));
+    }
+    r
+}
+
+/// … whose saves are at `l` (`seen`: for a game backed up when they change).
+#[allow(clippy::too_many_arguments)]
+fn back_up_found(
+    g: &GameInfo,
+    env: &Env,
+    l: &find::Located,
+    folder: &Path,
+    kind: Kind,
+    now: i64,
+    backed: &[CloudSource],
+    made: &mut Vec<PathBuf>,
+    seen: Option<&Seen>,
+) -> Outcome {
     // Why, for Save logs (the game's name and counts only: a folder may be a setting's value).
-    let why = super::report::Why::of(&l, g, backed);
+    let why = super::report::Why::of(l, g, backed);
     let mut said = format!("save backups: {}: {}", g.game.name, why.words());
     if let Some(c) = l.cloud {
         said.push_str(&format!(" ({} keeps them too)", super::cloud_name(c)));
@@ -1204,7 +1308,7 @@ fn back_up_into(
     }
     // Over the limit, the folders were read only in part: such a backup could hold none of the
     // saves. Not made; the backups there are kept.
-    if l.found.too_many && find::left_out(&l, g, backed).is_none() {
+    if l.found.too_many && find::left_out(l, g, backed).is_none() {
         log::info!(
             "save backups: {}: more than {} files in its save folders, not backed up",
             g.game.name,
@@ -1216,7 +1320,7 @@ fn back_up_into(
             "50,000"
         ));
     }
-    if let Some(o) = left_out(&l, g, backed, why) {
+    if let Some(o) = left_out(l, g, backed, why) {
         return o;
     }
     let bytes: u64 = l
@@ -1265,16 +1369,34 @@ fn back_up_into(
         plan.roots.retain(|r| !r.files.is_empty());
     }
     let dir = store::game_dir(folder, &g.game);
-    let newest = listed.into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
+    let newest = listed.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     // On schedule: the files' sizes and times say whether anything changed.
     if kind == Kind::Timed
-        && let Some(n) = &newest
+        && let Some(n) = newest
         && archive::read_index(&n.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[], &Hashes::default()))
     {
         return Outcome::Same;
     }
+    if kind == Kind::Timed
+        && let Some(seen) = seen
+    {
+        // An earlier backup, or the saves from before a restore, was put back: they are in that one.
+        let read = Hashes::default();
+        let holds = |b: &&Backup| {
+            !b.newer
+                && b.files == l.found.file_count()
+                && b.saves_bytes == bytes
+                && archive::read_index(&b.path).is_ok_and(|idx| !changed_since(&l.found, &idx, &[], &read))
+        };
+        if listed.iter().any(|b| holds(&b)) {
+            return Outcome::Same;
+        }
+        if played_elsewhere(g, env, l, seen) {
+            return Outcome::Changing("it is being played".into());
+        }
+    }
     // Nothing changed since the newest: found by hashing the files, before writing anything.
-    if let Some(n) = &newest
+    if let Some(n) = newest
         && archive::read_index(&n.path).is_ok_and(|old| plan.same_as(&old))
     {
         return Outcome::Same;
@@ -1286,7 +1408,7 @@ fn back_up_into(
         cores: l.emu.as_ref().map(super::emu::Saves::cores).unwrap_or_default(),
         settings: l.only_settings,
         store_name: g.store_name(),
-        added: added_roots(g, &l),
+        added: added_roots(g, l),
     };
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {
@@ -1819,7 +1941,7 @@ mod tests {
         let env = env_at(&home);
         let folder = home.join("backups");
         let after = |backed: &[CloudSource], now| {
-            back_up_into(&g, &env, Some(&m), &folder, Kind::AfterPlay, now, backed, &mut vec![])
+            back_up_into(&g, &env, Some(&m), &folder, Kind::AfterPlay, now, backed, &mut vec![], &mut vec![])
         };
         assert_eq!(after(&[], 100), Outcome::Cloud("origin", CloudSource::Ea));
         // Another source chosen: still left out.

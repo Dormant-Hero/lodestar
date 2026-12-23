@@ -1,6 +1,7 @@
 //! When games' saves are backed up on their own (Settings → Save backups, `rules::When`): each
-//! time a game closes, every few times, or once a day or week while Lodestar is open. The timed
-//! ones run quietly, at low priority, a few games at a time, and never while a game runs.
+//! time a game closes, also when they changed some other way, every few times, or once a day or week
+//! while Lodestar is open. The timed ones run quietly, at low priority, a few games at a time, and
+//! never while a game runs.
 
 use crate::app::AppState;
 use crate::model::{Game, GameId};
@@ -10,14 +11,14 @@ use crate::saves::find::GameInfo;
 use crate::saves::rules::{Keep, When, day_of};
 use crate::saves::worker::{Job, Outcome};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// The first look after Lodestar starts, or after a schedule was chosen: starting and the player
 /// come first.
 const FIRST: Duration = Duration::from_secs(2 * 60);
-/// Between looks for games whose day or week is up.
+/// Between looks for games whose day or week is up, or whose saves changed.
 const EVERY: Duration = Duration::from_secs(10 * 60);
 /// While a game runs, or other save-backup work does.
 const WAIT: Duration = Duration::from_secs(60);
@@ -80,9 +81,17 @@ impl Schedule {
         self.looked.get(key).is_none_or(|&t| t > now || day_of(now) - day_of(t) >= every)
     }
 
+    /// The game is to be tried again, but not yet.
+    fn waits(&self, key: &str, now: i64) -> bool {
+        self.again.get(key).is_some_and(|&t| now < t && t - now <= NO_SAVES)
+    }
+
     /// The game was looked at `now`, with this outcome.
-    fn done(&mut self, key: String, r: &Outcome, now: i64) {
+    fn done(&mut self, key: String, when: When, r: &Outcome, now: i64) {
         let wait = match r {
+            // Being played or written: soon. None here: whenever they come (back), or in a day.
+            Outcome::Changing(_) if when == When::OnChange => Some(EVERY.as_secs() as i64),
+            Outcome::NoSaves { .. } if when == When::OnChange => None,
             Outcome::Failed(_) | Outcome::Changing(_) => Some(FAILED),
             Outcome::NoSaves { .. } => Some(NO_SAVES),
             Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same | Outcome::Cloud(..) | Outcome::Online => None,
@@ -104,6 +113,10 @@ pub struct Timer {
     schedule: Option<Schedule>,
     /// The next look (None: no timed schedule is in use).
     at: Option<Instant>,
+    /// When the saves of games backed up when they change were last looked at ([`Job::Changes`]).
+    looked: Option<Instant>,
+    /// The games (by key) whose saves changed since: backed up next.
+    changed: HashSet<String>,
     /// A timed backup failed, and it was said (once a run; the log has each).
     told: bool,
 }
@@ -129,7 +142,7 @@ impl AppState {
         let Some(g) = self.library.get(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
         let key = self.config.save_backups.key(g);
         let now = match self.game_when(g) {
-            When::AfterPlay => true,
+            When::AfterPlay | When::OnChange => true,
             When::EveryPlays(n) => {
                 let plays = self.schedule().plays.entry(key).or_default();
                 *plays = plays.saturating_add(1);
@@ -154,7 +167,8 @@ impl AppState {
         self.schedule().plays.get(&key).copied().unwrap_or(0)
     }
 
-    /// Per tick: once a game's day or week is up, its saves are backed up if they changed.
+    /// Per tick: once a game's day or week is up, its saves are backed up if they changed; every few
+    /// minutes, the games to back up when their saves change are looked at.
     pub(super) fn saves_timer(&mut self) {
         let c = &self.config.save_backups;
         if !c.enabled || !c.timed() {
@@ -175,16 +189,41 @@ impl AppState {
         } else if self.back_up_due(crate::model::now_unix()) {
             WAIT
         } else {
-            EVERY
+            self.look_for_changes()
         };
         self.saves.timer.at = Some(Instant::now() + next);
         self.ctx().request_repaint_after(next);
     }
 
-    /// Send the next few games whose time is up. False: none is.
+    /// Look which saves changed, of the games to back up then, unless that was just done. The answer is
+    /// [`saves_changed`](Self::saves_changed). Returns when to look next.
+    fn look_for_changes(&mut self) -> Duration {
+        if let Some(left) = self.saves.timer.looked.and_then(|t| EVERY.checked_sub(t.elapsed())) {
+            return left;
+        }
+        let c = &self.config.save_backups;
+        let games = self.library.games.iter().filter(|g| super::can_back_up(g) && self.game_when(g) == When::OnChange);
+        let keys: Vec<String> = games.filter(|g| !crate::saves::online::left_out(g, c)).map(|g| c.key(g)).collect();
+        if !keys.is_empty() {
+            self.saves.timer.looked = Some(Instant::now());
+            self.saves_send(Job::Changes { keys });
+        }
+        EVERY
+    }
+
+    /// These games' saves changed ([`Job::Changes`]).
+    pub(super) fn saves_changed(&mut self, keys: Vec<String>) {
+        if !keys.is_empty() {
+            self.saves.timer.changed = keys.into_iter().collect();
+            self.saves.timer.at = Some(Instant::now());
+            self.ctx().request_repaint();
+        }
+    }
+
+    /// Send the next few games whose time is up, or whose saves changed. False: none is.
     fn back_up_due(&mut self, now: i64) -> bool {
         self.schedule();
-        let Some(s) = &self.saves.timer.schedule else { return false };
+        let Timer { schedule: Some(s), changed, .. } = &self.saves.timer else { return false };
         // (Emulated games wait until their emulators were looked for.)
         let emulators = crate::emulation::registry::current().is_some();
         let games: Vec<GameInfo> = self
@@ -192,7 +231,11 @@ impl AppState {
             .games
             .iter()
             .filter(|g| super::can_back_up(g) && (emulators || g.emu.is_none()))
-            .filter(|g| s.due(&self.config.save_backups.key(g), self.game_when(g), now))
+            .filter(|g| {
+                let (key, when) = (self.config.save_backups.key(g), self.game_when(g));
+                let changed = when == When::OnChange && changed.contains(&key) && !s.waits(&key, now);
+                changed || s.due(&key, when, now)
+            })
             // Emulated games cost little (nothing is searched), and there may be thousands.
             .scan(0, |sum, g| {
                 *sum += if g.emu.is_some() { 1 } else { EMULATED_AS_ONE };
@@ -201,7 +244,11 @@ impl AppState {
             .map(|g| self.game_info(g))
             .collect();
         if games.is_empty() {
+            self.saves.timer.changed.clear();
             return false;
+        }
+        for g in &games {
+            self.saves.timer.changed.remove(&g.game.key());
         }
         self.settle_game_rules(games.iter().map(|g| g.id).collect());
         self.saves_send(Job::Backup { games, kind: Kind::Timed, by_hand: false });
@@ -213,8 +260,9 @@ impl AppState {
     pub(super) fn timed_done(&mut self, results: &[(GameId, String, Outcome)]) {
         let now = crate::model::now_unix();
         for (id, name, r) in results {
-            if let Some(key) = self.library.get(*id).map(|g| self.config.save_backups.key(g)) {
-                self.schedule().done(key, r, now);
+            let game = self.library.get(*id).map(|g| (self.config.save_backups.key(g), self.game_when(g)));
+            if let Some((key, when)) = game {
+                self.schedule().done(key, when, r, now);
             }
             match r {
                 Outcome::Made(_) | Outcome::Settings(_) => self.look_again(*id),
@@ -381,7 +429,7 @@ mod tests {
             t += if day_of(t + 600) == day_of(t) { 600 } else { 1 };
         }
         assert!(s.due("a", When::Daily, t), "never looked at");
-        s.done("a".into(), &Outcome::Same, t - 7_200);
+        s.done("a".into(), When::Weekly, &Outcome::Same, t - 7_200);
         assert!(!s.due("a", When::Daily, t));
         assert!(s.due("a", When::Daily, t + 1), "the next day, though not 24 hours later");
         assert!(!s.due("a", When::Weekly, t + 1 + 5 * DAY + 7_200));
@@ -389,10 +437,10 @@ mod tests {
         assert!(s.due("a", When::Weekly, t - 7_201), "the clock was set back");
         assert!(!s.due("a", When::AfterPlay, t + 99 * DAY) && !s.due("b", When::ByHand, t));
         // One that failed is tried again in an hour, not next week.
-        s.done("a".into(), &Outcome::Failed("full".into()), t);
+        s.done("a".into(), When::Weekly, &Outcome::Failed("full".into()), t);
         assert!(!s.due("a", When::Weekly, t + 60) && s.due("a", When::Weekly, t + 3_600));
         assert!(s.due("a", When::Weekly, t - 9 * DAY), "the clock was set back");
-        s.done("a".into(), &Outcome::Made(1), t + 3_600);
+        s.done("a".into(), When::Weekly, &Outcome::Made(1), t + 3_600);
         assert!(!s.due("a", When::Weekly, t + 7_200));
     }
 
@@ -516,5 +564,94 @@ mod tests {
         due_now(&mut st);
         assert!(!st.saves.busy);
         assert_eq!(crate::config::Config::load(&st.paths).save_backups, st.config.save_backups);
+    }
+
+    /// Look at what changed now, and back up what did.
+    fn look_now(st: &mut AppState) {
+        st.saves.timer.looked = None;
+        for _ in 0..4 {
+            due_now(st);
+            settle(st);
+        }
+    }
+
+    /// Backed up when it closes, and when its saves changed without Lodestar starting it: files copied in,
+    /// an older save put in place, played elsewhere. Not when only a file's time changed, and not while
+    /// it is being played.
+    #[test]
+    fn what_changed_some_other_way_is_backed_up_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id, saves) = setup(dir.path());
+        st.config.save_backups.set_when(When::OnChange);
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id), [Kind::Timed], "it had none");
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 1);
+        let said = st.toasts.len();
+        std::fs::write(saves.join("b.sav"), b"copied in").unwrap();
+        st.launcher.pretend_running(id);
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 1, "not while a game runs");
+        st.launcher.pretend_stopped(id);
+        due_now(&mut st);
+        settle(&mut st);
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id), [Kind::Timed, Kind::Timed]);
+        assert_eq!(st.toasts.len(), said, "nothing is said");
+        // Written again as it was.
+        std::fs::write(saves.join("b.sav"), b"copied in").unwrap();
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 2, "nothing really changed");
+        // As in an earlier backup: that one has it.
+        std::fs::remove_file(saves.join("b.sav")).unwrap();
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 2, "an earlier backup has them");
+        // A program that Lodestar didn't start has the save open.
+        std::fs::write(saves.join("a.sav"), b"further on").unwrap();
+        let open = std::fs::File::open(saves.join("a.sav")).unwrap();
+        let mut game = std::process::Command::new("sleep").arg("60").stdin(open).spawn().unwrap();
+        look_now(&mut st);
+        let while_open = kinds(&mut st, id).len();
+        game.kill().unwrap();
+        game.wait().unwrap();
+        assert_eq!(while_open, 2, "still being played");
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 2, "tried again a little later");
+        st.schedule().again.values_mut().for_each(|t| *t -= EVERY.as_secs() as i64);
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 3);
+        assert_eq!(st.toasts.len(), said, "nothing is said");
+        // Its drive isn't connected, and then is: with a save made elsewhere on it.
+        std::fs::rename(&saves, dir.path().join("away")).unwrap();
+        st.schedule().looked.clear();
+        look_now(&mut st);
+        std::fs::rename(dir.path().join("away"), &saves).unwrap();
+        std::fs::write(saves.join("a.sav"), b"made elsewhere").unwrap();
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 4);
+        // Played in Lodestar: at once.
+        std::fs::write(saves.join("a.sav"), b"played").unwrap();
+        st.saves_after_play(id);
+        settle(&mut st);
+        assert_eq!(kinds(&mut st, id)[0], Kind::AfterPlay);
+        // Its own choice stands.
+        st.set_game_when(id, Some(When::ByHand));
+        std::fs::write(saves.join("a.sav"), b"and once more").unwrap();
+        look_now(&mut st);
+        assert_eq!(kinds(&mut st, id).len(), 5);
+    }
+
+    /// One look is asked for every few minutes, not one after the other.
+    #[test]
+    fn a_look_at_what_changed_comes_every_few_minutes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, ..) = setup(dir.path());
+        st.config.save_backups.set_when(When::OnChange);
+        look_now(&mut st);
+        let sent = st.saves.sent;
+        due_now(&mut st);
+        assert_eq!(st.saves.sent, sent);
+        let left = st.saves.timer.at.unwrap().saturating_duration_since(Instant::now());
+        assert!(left > EVERY / 2 && left <= EVERY, "{left:?}");
     }
 }
