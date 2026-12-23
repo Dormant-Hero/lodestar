@@ -66,8 +66,9 @@
 - **You choose where games are marked as backed up**: in the game list, on the game's page, or both. The switches are
   under Mark games that are backed up. In controller mode only the game's page has the mark.
 - **"Saves changed since backup" on a game's page now offers to back them up**: click it, then Back up now. In controller
-  mode, the game's Options start with Back up saves now. The page also notices by itself when the saves change while it
-  is open. If you only back up by hand, it says when a game with saves has no backup yet.
+  mode, the game's Options then start with Back up saves now. Both are there while the mark on the game's page is on. The
+  page also notices by itself when the saves change while it is open. If you only back up by hand, it says when a game
+  with saves has no backup yet.
 - **Restore to a game…** Backups of a game that isn't in your library can be restored to one that is, for example a
   Minecraft instance that has another name now. You pick the game, and Lodestar asks before it changes anything. A wrong
   pick can be taken back.
