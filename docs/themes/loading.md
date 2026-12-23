@@ -172,7 +172,7 @@ in the file:
 | looks for the pointer (hover and press) made ahead in a part, its copies counted | 1,000, fewer when their texts or lists are very long; past them each is made the first time it is needed ([desktop.md](desktop.md), "States") |
 | what a part reads and draws: its texts, conditions and lists, and its gradients, tiled pictures, badges and stars, once for every copy | about 4 MB, with a text it shows counted 16 times (so 250 KB of text to show) |
 | what all the tiles, all the list rows or all the group headers in the window read and draw together | about 16 MB |
-| letters all the desktop parts in the window draw in one frame, a letter counted once for every font and size it shows in | about 3,500 at sizes for reading (14,000 in Japanese or Chinese), fewer of large ones |
+| letters all the desktop parts in the window draw in one frame, a letter counted once for every font and size it shows in | about 3,500 at sizes for reading (14,000 in Japanese or Chinese), fewer of large ones or in a font with large ones |
 
 A part with too many elements, too much to read or draw or too many letters is cut off, at the same place in every
 frame: what comes after isn't drawn. When tiles together have too much, the last ones stay empty. The creator's Check
