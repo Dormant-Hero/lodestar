@@ -6,15 +6,20 @@
 
 use super::draw::text_font;
 use super::*;
+use crate::theme::fonts::{Drawn, LetterSize, OwnFont};
 use egui::{FontFamily, FontId};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
+use std::collections::hash_map::Entry;
+use std::rc::Rc;
 
-/// What new letters may take in a frame: each `LETTER` and the square of its size in pixels, of
+/// What new letters may take in a frame: each `LETTER` and the square pixels of its box, of
 /// which one takes about a nanosecond to draw. A letter itself takes nearer 10,000: it counts for
 /// less so that a window full of text is drawn whole, in twelve sizes and with Japanese names.
+/// A glyph of a theme's own font may take more (`LetterSize`), each pixel of its outline `OUTLINE`.
 pub(super) const LETTERS: usize = 64_000_000;
 const LETTER: usize = 4_000;
+const OUTLINE: f32 = 20.0;
 
 /// How often egui draws a letter of one size: once for each quarter of a pixel it may start at.
 /// The scripts with thousands of letters (from here on) always start at a whole one.
@@ -30,7 +35,10 @@ pub struct Letters {
     /// as it is measured and again as it is painted.
     fitted: RefCell<HashSet<u64>>,
     /// By the size, as its bits, and the family of their font.
-    drawn: RefCell<HashMap<(u32, FontFamily), Drawn>>,
+    asked: RefCell<HashMap<(u32, FontFamily), Asked>>,
+    /// What the texts in a theme's own font are drawn with, by their hash, kept while they are
+    /// asked for in each frame.
+    shaped: RefCell<HashMap<u64, Shaped>>,
     /// A text of the pass being made (`Frame::read_up_to`) didn't fit.
     pub(super) over: Cell<bool>,
 }
@@ -38,9 +46,19 @@ pub struct Letters {
 /// How often each letter of a font has been asked for in this frame, up to as often as it is
 /// drawn.
 #[derive(Debug)]
-struct Drawn {
+struct Asked {
     ascii: [u8; 128],
-    others: HashMap<char, u8>,
+    others: HashMap<Drawn, u8>,
+}
+
+/// None for a text that becomes too many glyphs.
+type Glyphs = Option<Rc<[(Drawn, char)]>>;
+
+#[derive(Debug)]
+struct Shaped {
+    glyphs: Glyphs,
+    /// In this frame.
+    asked: bool,
 }
 
 impl Letters {
@@ -50,42 +68,73 @@ impl Letters {
         self.left.set(LETTERS);
         self.room.set(side * side / 2);
         self.fitted.get_mut().clear();
-        self.drawn.get_mut().clear();
+        self.asked.get_mut().clear();
+        self.shaped.get_mut().retain(|_, s| std::mem::take(&mut s.asked));
     }
 
-    /// Whether `text` can be drawn in `font`, whose letters are `px` pixels tall. Once one can't,
-    /// no letter new to the frame is drawn any more.
-    fn fit(&self, text: &str, font: FontId, px: f32) -> bool {
+    /// Whether `text`, which is drawn with `glyphs` when `font` is a theme's own (`shape`), can
+    /// be drawn in `font`, whose text is `px` pixels tall. Once one can't, no letter new to the
+    /// frame is drawn any more.
+    fn fit(&self, text: &str, font: FontId, px: f32, own: Option<(&OwnFont, Glyphs)>) -> bool {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (text, &font).hash(&mut h);
         let text_key = h.finish();
         if self.fitted.borrow().contains(&text_key) {
             return true;
         }
-        let area = (px * px) as usize;
-        let mut drawn = self.drawn.borrow_mut();
-        let font = (font.size.to_bits(), font.family);
-        let drawn = drawn.entry(font).or_insert_with(|| Drawn { ascii: [0; 128], others: HashMap::new() });
+        let (own, glyphs, letters) = match own {
+            Some((own, Some(glyphs))) => (Some(own), glyphs, ""),
+            Some((_, None)) => return self.stop(),
+            None => (None, Rc::default(), text),
+        };
+        let letter = |c| (Drawn::Letter(c), c);
+        let mut asked = self.asked.borrow_mut();
+        let new = || Asked { ascii: [0; 128], others: HashMap::new() };
+        let asked = asked.entry((font.size.to_bits(), font.family)).or_insert_with(new);
         // A text cut short ends in "…".
-        for c in text.chars().chain(['…']).filter(|c| !c.is_whitespace()) {
-            let asked = match drawn.ascii.get_mut(c as usize) {
-                Some(n) => n,
-                None => drawn.others.entry(c).or_default(),
+        for (drawn, c) in glyphs.iter().copied().chain(letters.chars().chain(['…']).map(letter)) {
+            let asked = match drawn {
+                Drawn::Letter(c) if c.is_whitespace() => continue,
+                Drawn::Letter(c) if c.is_ascii() => &mut asked.ascii[c as usize],
+                _ => asked.others.entry(drawn).or_default(),
             };
-            if *asked == if c < WHOLE_PIXELS { STARTS } else { 1 } {
+            if *asked >= if c < WHOLE_PIXELS { STARTS } else { 1 } {
                 continue;
             }
-            if self.left.get() < LETTER + area || self.room.get() < area {
-                self.left.set(0);
-                self.over.set(true);
-                return false;
+            let size = own.map_or(LetterSize::ORDINARY, |own| own.size(drawn));
+            let area = (size.width * px * size.height * px) as usize;
+            let cost = LETTER + area + (size.outline * px * OUTLINE + size.time) as usize;
+            if self.left.get() < cost || self.room.get() < area {
+                return self.stop();
             }
             *asked += 1;
-            self.left.set(self.left.get() - LETTER - area);
+            self.left.set(self.left.get() - cost);
             self.room.set(self.room.get() - area);
         }
         self.fitted.borrow_mut().insert(text_key);
         true
+    }
+
+    fn stop(&self) -> bool {
+        self.left.set(0);
+        self.over.set(true);
+        false
+    }
+
+    /// What `text` is drawn with in `own`, the font that `of` tells from others. A text new to
+    /// the frame after one that didn't fit isn't looked at.
+    fn shape(&self, text: &str, own: &OwnFont, of: impl Hash, elsewhere: impl FnMut(char) -> bool) -> Glyphs {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (text, of).hash(&mut h);
+        let mut shaped = self.shaped.borrow_mut();
+        let entry = shaped.entry(h.finish());
+        if self.left.get() == 0 && matches!(entry, Entry::Vacant(_)) {
+            return None;
+        }
+        let new = || Shaped { glyphs: own.drawn(text, elsewhere).map(Rc::from), asked: true };
+        let shaped = entry.or_insert_with(new);
+        shaped.asked = true;
+        shaped.glyphs.clone()
     }
 }
 
@@ -96,8 +145,12 @@ impl Frame<'_, '_> {
         let Some(letters) = self.base.desk.and_then(|d| d.letters) else { return true };
         let font = text_font(px, self.fonts.family(self.theme, style.font.as_deref()));
         let text = if style.upper() { Cow::Owned(text.to_uppercase()) } else { Cow::Borrowed(text) };
+        let own = self.fonts.own_font(self.theme, style.font.as_deref()).map(|own| {
+            let elsewhere = |c| self.painter.ctx().fonts_mut(|f| f.has_glyph(&font, c));
+            (own, letters.shape(&text, own, (&font.family, self.fonts.generation()), elsewhere))
+        });
         let px = font.size * self.ppp;
-        letters.fit(&text, font, px)
+        letters.fit(&text, font, px, own)
     }
 }
 
@@ -112,7 +165,7 @@ mod tests {
         let mut taken = |texts: &[&str]| {
             letters.next_frame(2048);
             for text in texts {
-                assert!(letters.fit(text, FontId::proportional(10.0), 10.0));
+                assert!(letters.fit(text, FontId::proportional(10.0), 10.0, None));
             }
             (LETTERS - letters.left.get()) / (LETTER + 100) - texts.len().min(4)
         };
@@ -129,7 +182,7 @@ mod tests {
         let keyboard = (' '..='~').collect::<String>().repeat(4);
         let names: String = ('\u{4e00}'..).take(3_000).collect();
         // On a screen with two pixels to a point.
-        let fits = |text: &str, size: f32| letters.fit(text, FontId::proportional(size), size * 2.0);
+        let fits = |text: &str, size: f32| letters.fit(text, FontId::proportional(size), size * 2.0, None);
         assert!((12..24).all(|size| fits(&keyboard, size as f32)));
         assert!(fits(&names, 14.0) && fits(&names, 20.0));
     }
@@ -138,7 +191,7 @@ mod tests {
     fn letters_stop_at_what_the_texture_holds_too() {
         let mut letters = Letters::default();
         letters.next_frame(1024);
-        let fits = |size: f32| letters.fit("ab", FontId::proportional(size), size);
+        let fits = |size: f32| letters.fit("ab", FontId::proportional(size), size, None);
         assert!(fits(300.0), "270,000 of 524,288 square pixels");
         assert!(!fits(301.0) && letters.over.get());
         assert!(!fits(12.0), "none new after it");

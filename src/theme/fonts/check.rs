@@ -26,12 +26,32 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+/// What drawing a letter takes, one glyph, in text one pixel tall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LetterSize {
+    /// The box around it, in pixels.
+    pub width: f32,
+    pub height: f32,
+    /// The length of its outline, in pixels, when that is out of the ordinary, else 0.
+    pub outline: f32,
+    /// The nanoseconds finding its outline takes at any size, when that is out of the ordinary,
+    /// else 0.
+    pub time: f32,
+}
+
+impl LetterSize {
+    /// More than most letters take.
+    pub const ORDINARY: LetterSize = LetterSize { width: 1.0, height: 1.0, outline: 0.0, time: 0.0 };
+}
+
 /// What the check saw in a font it let through.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub(super) struct Checked {
+    /// What the glyphs out of the ordinary take.
+    pub large: HashMap<u32, LetterSize>,
     /// Glyphs of a line of text egui laid out in the font.
     pub laid_out: usize,
     /// Glyphs outlined: every glyph the font has.
@@ -109,6 +129,14 @@ const GLYPH_TIME: Duration = Duration::from_micros(100);
 /// millisecond; egui would take as long on the UI thread at each new size of that glyph.
 const MAX_GLYPH_TIME: Duration = Duration::from_millis(50);
 
+/// The longest outline, in sizes of its text, and the longest time for finding it, of an
+/// ordinary letter. Real fonts stay under both: 63 times the size and half a millisecond.
+const ORDINARY_OUTLINE: f32 = 64.0;
+const ORDINARY_TIME: Duration = Duration::from_millis(1);
+
+/// The time outlining the built-in symbols takes on the computer these times were measured on.
+const SYMBOLS_TIME: Duration = Duration::from_micros(6_500);
+
 /// The most glyphs drawing one glyph may read: the glyph itself, its parts, their parts and so
 /// on, a glyph counted each time it is used. Real fonts read a few dozen at most. The reader
 /// limits only how deep parts nest, so a glyph of 1,024 parts that are each 1,024 parts, and so
@@ -142,9 +170,38 @@ fn within(data: &FontData, time: Duration, per_glyph: Duration) -> Result<Checke
     if most_parts(&font, count) > MAX_GLYPH_PARTS {
         return Err(Refused::TooComplex);
     }
-    let (glyphs, outline_errors) = outline_every_glyph(&font, count, &budget)?;
+    let Outlined { glyphs, errors, sizes } = outline_every_glyph(&font, count, &budget)?;
     let laid_out = lay_out_sample(data, &font, &budget, glyphs)?;
-    Ok(Checked { laid_out, glyphs, outline_errors })
+    Ok(Checked { large: large(&sizes, slowness()), laid_out, glyphs, outline_errors: errors })
+}
+
+/// What the glyphs of `sizes` out of the ordinary take, on a computer `slowness` times as slow
+/// as the one the times were measured on.
+fn large(sizes: &[LetterSize], slowness: f32) -> HashMap<u32, LetterSize> {
+    let past = |n: f32, ordinary: f32| if n > ordinary { n } else { 0.0 };
+    let size = |s: &LetterSize| LetterSize {
+        width: s.width.max(1.0),
+        height: s.height.max(1.0),
+        outline: past(s.outline, ORDINARY_OUTLINE),
+        time: past(s.time / slowness, ORDINARY_TIME.as_nanos() as f32),
+    };
+    (0..).zip(sizes.iter().map(size)).filter(|(_, s)| *s != LetterSize::ORDINARY).collect()
+}
+
+/// How many times as long as the computer the times were measured on this one takes to outline
+/// the built-in symbols.
+fn slowness() -> f32 {
+    static SLOWNESS: OnceLock<f32> = OnceLock::new();
+    *SLOWNESS.get_or_init(|| {
+        let budget = Budget { start: thread_time(), time: Duration::MAX, per_glyph: Duration::ZERO };
+        let outlined = skrifa::FontRef::new(super::BUILTIN_SYMBOLS_TTF)
+            .map_err(|e| Refused::Unreadable(e.to_string()))
+            .and_then(|font| outline_every_glyph(&font, glyph_count(&font)?, &budget));
+        match outlined {
+            Ok(_) => (thread_time() - budget.start).as_secs_f32() / SYMBOLS_TIME.as_secs_f32(),
+            Err(_) => 1.0,
+        }
+    })
 }
 
 /// The processor time a check may take: `time`, plus `per_glyph` for each glyph outlined.
@@ -214,14 +271,26 @@ fn glyph_count(font: &skrifa::FontRef) -> Result<u16, Refused> {
     if (usize::from(count)..loca.len()).any(has_data) { Err(Refused::TooComplex) } else { Ok(count) }
 }
 
+/// What outlining every glyph found.
+struct Outlined {
+    glyphs: u32,
+    /// Those that couldn't be.
+    errors: u32,
+    /// What each glyph takes, in the font's order. egui sets the font's hinting up again whenever the size of the letters
+    /// it draws changes, so each has that in its time.
+    sizes: Vec<LetterSize>,
+}
+
 /// Outline every glyph as egui draws it, and read its advance. egui hints the glyphs it draws
 /// (Lodestar never turns hinting off) and draws them unhinted only when the font's hinting
-/// can't be set up. Returns (glyphs outlined, glyphs that couldn't be).
-fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> Result<(u32, u32), Refused> {
+/// can't be set up.
+fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> Result<Outlined, Refused> {
     let outlines = font.outline_glyphs();
     let (size, location) = (Size::new(SIZE), LocationRef::default());
     let target: skrifa::outline::Target = egui::FontTweak::default().hinting_target.into();
+    let started = thread_time();
     let hinting = HintingInstance::new(&outlines, size, location, target).ok();
+    let set_up = thread_time() - started;
     let settings = || match &hinting {
         Some(h) => DrawSettings::hinted(h, false),
         None => DrawSettings::unhinted(size, location),
@@ -236,6 +305,7 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
     };
     let metrics = font.glyph_metrics(size, location);
     let (mut glyphs, mut errors) = (0, 0);
+    let mut sizes = Vec::with_capacity(count.into());
     let mut last = budget.check(0)?;
     for g in 0..count {
         let id = GlyphId::new(g.into());
@@ -249,8 +319,10 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
             Some(o) => o.draw(settings(), &mut extent).is_ok(),
             None => false,
         };
+        let mut letter = LetterSize { width: 0.0, height: 0.0, outline: extent.length / SIZE, time: 0.0 };
         if let Some(b) = extent.bounds.bounding_box() {
             let (across, down) = ((b.x_max - b.x_min) / SIZE, (b.y_max - b.y_min) / SIZE);
+            (letter.width, letter.height) = (across, down);
             let times = across.max(down);
             // A size that isn't a number is refused too.
             if !(..=MAX_GLYPH_SIZE).contains(&times)
@@ -259,7 +331,7 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
                 return Err(Refused::TooBig(times));
             }
         }
-        if !(..=MAX_GLYPH_OUTLINE).contains(&(extent.length / SIZE * FONT_PX)) {
+        if !(..=MAX_GLYPH_OUTLINE).contains(&(letter.outline * FONT_PX)) {
             return Err(Refused::TooComplex);
         }
         glyphs += 1;
@@ -270,9 +342,11 @@ fn outline_every_glyph(font: &skrifa::FontRef, count: u16, budget: &Budget) -> R
         if now - last > MAX_GLYPH_TIME {
             return Err(Refused::TooSlow);
         }
+        letter.time = (set_up + now - last).as_nanos() as f32;
+        sizes.push(letter);
         last = now;
     }
-    Ok((glyphs, errors))
+    Ok(Outlined { glyphs, errors, sizes })
 }
 
 /// A glyph's outline as egui fills it: the box around it, and its length. A curve is measured
@@ -511,4 +585,4 @@ pub(super) fn still_kept(files: &[&String], kept: &HashMap<String, u64>) -> Hash
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

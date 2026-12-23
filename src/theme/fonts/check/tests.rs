@@ -250,6 +250,52 @@ fn square(side: i16) -> Vec<u8> {
     glyph
 }
 
+/// A font whose every letter is a square, `side` thousandths of the text's size across.
+pub(crate) fn font_of_squares(side: i16) -> Vec<u8> {
+    truetype(&vec![square(side); 500])
+}
+
+/// A font of 500 small squares that draws `glyphs` for an "a", of which those past 400 are nearly
+/// eight times the text's size across.
+pub(crate) fn font_that_swaps_a_for(glyphs: &[u16]) -> Vec<u8> {
+    let squares: Vec<Vec<u8>> = (0..500).map(|g| square(if g > 400 { 7_900 } else { 500 })).collect();
+    let mut tables = truetype_tables(&squares);
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web");
+    let a = skrifa::FontRef::new(titillium).unwrap().charmap().map('a').unwrap().to_u32() as u16;
+    let words = |words: &[u16]| words.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>();
+    let scripts = [words(&[1]), b"DFLT".to_vec(), words(&[8, 4, 0, 0, 0xffff, 1, 0])].concat();
+    let features = [words(&[1]), b"ccmp".to_vec(), words(&[8, 0, 1, 0])].concat();
+    let n = glyphs.len() as u16;
+    let swap = [&[1, 10 + 2 * n, 1, 8, n][..], glyphs, &[1, 1, a]].concat();
+    let lookups = [words(&[1, 4, 2, 0, 1, 8]), words(&swap)].concat();
+    let (s, f) = (scripts.len() as u16, features.len() as u16);
+    tables.push((*b"GSUB", [words(&[1, 0, 10, 10 + s, 10 + s + f]), scripts, features, lookups].concat()));
+    sfnt(tables)
+}
+
+#[test]
+fn the_check_tells_what_glyphs_out_of_the_ordinary_take() {
+    let large = |font: Vec<u8>| super::font(&FontData::from_owned(font)).unwrap().large;
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web").to_vec();
+    assert!(large(titillium).values().all(|s| s.width * s.height < 1.2 && (s.outline, s.time) == (0.0, 0.0)));
+    let sizes = large(truetype(&[square(500), square(2_000), vec![], square(5_000), square(900)]));
+    let mut boxes: Vec<(u32, f32, f32)> = sizes.iter().map(|(g, s)| (*g, s.width.round(), s.height.round())).collect();
+    boxes.sort_unstable_by_key(|b| b.0);
+    assert_eq!(boxes, [(1, 2.0, 2.0), (3, 5.0, 5.0)]);
+    let zigzags = large(truetype(&[zigzag(4, 500), zigzag(1_000, 500)]));
+    assert!(zigzags.len() == 1 && zigzags[&1].outline > 400.0, "{zigzags:?}");
+    let slow = large(truetype(&[square(500), hinted_triangle(0), hinted_triangle(1)]));
+    assert!(slow.len() == 1 && slow.values().all(|s| s.time > 1e6), "{slow:?}");
+}
+
+#[test]
+fn times_are_counted_as_on_the_computer_they_were_measured_on() {
+    let took = |ms: f32| super::LetterSize { time: ms * 1e6, ..super::LetterSize::ORDINARY };
+    let large = |slowness| super::large(&[took(0.5), took(6.0), took(3.0)], slowness);
+    assert_eq!(large(1.0), HashMap::from([(1, took(6.0)), (2, took(3.0))]));
+    assert_eq!(large(4.0), HashMap::from([(1, took(1.5))]));
+}
+
 #[test]
 fn a_glyph_too_big_to_draw_at_the_tallest_text_is_refused() {
     // Titillium's em is 1,000 units: at the tallest text, a square 8 ems across covers the
@@ -378,7 +424,7 @@ fn egui_lays_out_only_a_font_whose_outlines_passed() {
     let egui_alone = |d: &FontData| {
         let budget = super::Budget { start: super::thread_time(), time: super::CHECK_TIME, per_glyph: Duration::ZERO };
         let laid_out = super::lay_out_sample(d, &skrifa::FontRef::new(d.bytes()).unwrap(), &budget, 0)?;
-        Ok(super::Checked { laid_out, glyphs: 0, outline_errors: 0 })
+        Ok(super::Checked { large: Default::default(), laid_out, glyphs: 0, outline_errors: 0 })
     };
     assert!(matches!(super::guarded(&data, egui_alone), Err(Refused::Panicked)));
     assert!(matches!(super::font(&data), Err(Refused::TooBig(_))), "refused before egui gets it");
