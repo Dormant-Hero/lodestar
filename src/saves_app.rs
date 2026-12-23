@@ -68,7 +68,12 @@ pub struct SavesState {
     /// The question before a restore: how many newer saves here the backup doesn't have (None
     /// while they are counted).
     pub newer: Option<(GameId, PathBuf, Option<usize>)>,
+    /// The last look found another Lodestar busy with save backups.
+    pub locked_at: Option<std::time::Instant>,
 }
+
+/// How long after "another Lodestar is busy" a game's page looks again.
+const LOCKED_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// A game with backups, as the Save backups page lists it.
 #[derive(Clone, Debug)]
@@ -604,6 +609,11 @@ impl AppState {
             .collect()
     }
 
+    fn adopted_keys(&self, id: Option<GameId>) -> Vec<String> {
+        let Some(g) = id.and_then(|id| self.library.get(id)) else { return vec![] };
+        self.adopted_backups(g).iter().filter_map(|bs| Some(bs.first()?.game.key())).collect()
+    }
+
     /// A game's backups, its own and those from when it had another id, newest first.
     pub fn backups_of(&self, id: GameId) -> Vec<crate::saves::store::Backup> {
         let Some(g) = self.library.get(id) else { return vec![] };
@@ -970,6 +980,16 @@ impl AppState {
     /// A game page shows this game's Saves section: what is found, once (again after a backup or
     /// a restore of it, or a folder added).
     pub fn look_for_page(&mut self, id: GameId) {
+        // Another Lodestar was busy then: asked again after a while.
+        if let Some(at) = self.saves.locked_at.filter(|_| !self.saves.busy) {
+            match LOCKED_AGAIN.checked_sub(at.elapsed()) {
+                Some(left) => self.ctx().request_repaint_after(left),
+                None => {
+                    self.saves.locked_at = None;
+                    self.look_again(id);
+                }
+            }
+        }
         if !self.config.save_backups.enabled {
             return;
         }
@@ -1101,6 +1121,13 @@ impl AppState {
         self.saves.restored = None;
     }
 
+    /// The backup folder was changed (Settings): nothing known of the one before is shown.
+    pub fn saves_folder_changed(&mut self) {
+        self.saves.page_view = None;
+        self.saves.contents.clear();
+        self.count_saves();
+    }
+
     /// Ask what the backups use (Settings).
     pub fn count_saves(&mut self) {
         self.saves_send(Job::Totals);
@@ -1126,6 +1153,8 @@ impl AppState {
     /// Save backups switched on or off (Settings).
     pub fn saves_switched(&mut self) {
         self.save_config();
+        // What was found before may have changed while they were off.
+        self.saves.page_view = None;
         if self.config.save_backups.enabled {
             self.saves_send(Job::Recover);
             self.saves_send(Job::CheckList { force: false });
@@ -1183,6 +1212,7 @@ impl AppState {
             }
             Done::Progress { done, total, name } => self.saves.progress = Some((done, total, name)),
             Done::Looked { id, view } => {
+                self.saves.locked_at = view.locked.then(std::time::Instant::now);
                 if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
                     self.saves.page_view = Some((id, Some(view.clone())));
                 }
@@ -1191,8 +1221,19 @@ impl AppState {
                 }
             }
             Done::Totals(t) => {
+                // A game looked at before the backup folder was listed: backups from when it had
+                // another id may be its too.
+                let shown = [&self.saves.page_view, &self.saves.view].map(|v| v.as_ref().map(|(id, _)| *id));
+                let before = shown.map(|id| self.adopted_keys(id));
                 self.saves.totals = Some(t);
                 self.name_backups();
+                let after = shown.map(|id| self.adopted_keys(id));
+                if let Some(id) = shown[0].filter(|_| before[0] != after[0]) {
+                    self.look_again(id);
+                }
+                if let Some(id) = shown[1].filter(|_| before[1] != after[1] && shown[0] != shown[1]) {
+                    self.look_again(id);
+                }
             }
             Done::Newer { id, backup, count } => {
                 if let Some((i, b, n)) = &mut self.saves.newer
@@ -2135,6 +2176,26 @@ mod tests {
         }
     }
 
+    /// A page that found another Lodestar busy looks again after a while.
+    #[test]
+    fn a_page_that_found_another_lodestar_busy_looks_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        st.config.save_backups.enabled = true;
+        st.look_for_page(id);
+        settle(&mut st);
+        st.saves_done(Done::Looked { id, view: View { locked: true, ..Default::default() } });
+        assert_eq!(st.save_status(id), Some(SaveStatus::Locked));
+        st.look_for_page(id);
+        assert!(!st.saves.busy, "not at once");
+        st.saves.locked_at = Instant::now().checked_sub(LOCKED_AGAIN);
+        st.look_for_page(id);
+        settle(&mut st);
+        assert_ne!(st.save_status(id), Some(SaveStatus::Locked));
+        assert!(st.saves.locked_at.is_none());
+    }
+
     /// The question before a restore counts the saves that are newer than the backup and not in it.
     #[test]
     fn the_question_counts_newer_saves_the_backup_does_not_have() {
@@ -2170,6 +2231,31 @@ mod tests {
             assert_eq!(note.is_some(), says.is_some(), "{note:?}");
             assert!(says.is_none_or(|s| note.unwrap().starts_with(s)));
         }
+    }
+
+    /// Another backup folder: the page shows what is in that one.
+    #[test]
+    fn another_backup_folder_shows_its_own_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let saves = st.paths.home.join(".local/share/madeup");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"one").unwrap();
+        st.add_own_save_folder(id, saves);
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        st.look_for_page(id);
+        settle(&mut st);
+        assert_eq!(st.page_saves(id).unwrap().backups.len(), 1);
+        st.config.save_backups.folder = Some(dir.path().join("elsewhere"));
+        st.saves_folder_changed();
+        st.look_for_page(id);
+        settle(&mut st);
+        assert_eq!(st.save_status(id), Some(SaveStatus::NotYet));
+        assert!(st.page_saves(id).unwrap().backups.is_empty());
     }
 
     /// A game added to the library again under a new id (Lutris gives a reinstalled game one)

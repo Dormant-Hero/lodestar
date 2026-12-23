@@ -686,6 +686,51 @@ fn the_limits_leave_the_backup_just_restored() {
     assert!(oldest.exists(), "the one just restored");
 }
 
+/// The page of a game added again shows its backups though it was open before they were listed.
+#[test]
+fn a_page_open_before_the_backups_are_listed_finds_an_added_again_games() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    put(&old.join(ROAMING).join("MadeUpValley").join(FARM), b"the farm");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    // Added again: another id, in a new prefix.
+    let mut g = ScannedGame::new(Source::Desktop, "valley-2.desktop", "Made-up Valley");
+    g.launch = Some(LaunchSpec::Command {
+        program: "wine".into(),
+        args: vec!["valley.exe".into()],
+        cwd: None,
+        env: vec![("WINEPREFIX".into(), new.to_string_lossy().into_owned())],
+    });
+    let mut db = crate::db::Db::open(&w.st.paths.db_file()).unwrap();
+    db.merge_scan(&[g], &[Source::Desktop]).unwrap();
+    w.st.reload_library();
+    let id = w.st.library.games.iter().find(|g| g.source_id == "valley-2.desktop").unwrap().id;
+    w.st.saves.totals = None;
+    w.page(id);
+    w.st.count_saves();
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::InBackups { .. })), "{:?}", w.st.save_status(id));
+    assert_eq!(w.st.page_saves(id).unwrap().backups.len(), 1);
+}
+
+/// Save backups switched off and on: the page looks again.
+#[test]
+fn the_page_looks_again_after_save_backups_were_off() {
+    let (mut w, id, farm, [_, summer]) = two_seasons();
+    w.restore(id, summer).unwrap();
+    assert!(w.page(id).backed_up());
+    for on in [false, true] {
+        w.st.config.save_backups.enabled = on;
+        w.st.saves_switched();
+        put(&farm, b"played while they were off");
+    }
+    settle(&mut w.st);
+    assert!(matches!(w.page(id), SaveStatus::Changed { .. }));
+}
+
 /// In another prefix than when it was backed up, the page compares the saves there, as a restore
 /// does: the same ones are backed up.
 #[test]

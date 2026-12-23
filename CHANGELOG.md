@@ -25,6 +25,8 @@
 - When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
   other files there are that the backup doesn't have.
 - The size limits no longer remove a backup you have just restored.
+- A game's page is up to date after you change the backup folder or switch save backups off and on, and shows the
+  backups of a game you added again from the start.
 
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also
