@@ -135,6 +135,8 @@ struct Now<'a> {
     many_users: bool,
     /// The backup has a folder named by the game's prefix: it was known when it was made.
     known_then: bool,
+    /// The folder of the Steam that runs the game.
+    steam: Option<PathBuf>,
 }
 
 /// Windows' own folders in a user folder: today's name, then Windows XP's.
@@ -201,6 +203,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
             .all(|n| index.roots.iter().any(|r| r.portable == *n)),
         own: &g.own,
         many_users: users_in(index) > 1,
+        steam: find::sandbox::steam_of(g, env),
         known_then: index.roots.iter().any(|r| r.portable.starts_with("<prefix>")),
         located,
     };
@@ -391,6 +394,15 @@ pub(super) fn at_drive(path: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((parts[..i].iter().collect(), parts[i..].iter().collect()))
 }
 
+/// A folder in Steam's own for its accounts (`userdata/<account>/<app id>/…`): the account, and what is
+/// below the account's folder.
+fn in_userdata(path: &Path) -> Option<(String, PathBuf)> {
+    let parts: Vec<_> = path.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    let number = |i: usize| parts.get(i).is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()));
+    let i = (0..parts.len()).find(|i| parts[*i] == "userdata" && number(i + 1) && number(i + 2))?;
+    Some((parts[i + 1].to_string(), path.components().skip(i + 2).collect()))
+}
+
 pub(super) fn same_dir(a: &Path, b: &Path) -> bool {
     a == b || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
@@ -481,6 +493,9 @@ impl Now<'_> {
         }
         if fits(places, &at, files) {
             return Ok(at);
+        }
+        if let Some((account, rel)) = in_userdata(&at) {
+            return self.in_steam(&account, &rel, files, places).ok_or_else(|| not_its(&at, false));
         }
         // The game's own folder, from before its name was kept for a game without an install folder.
         let cands = self.by_the_list(&at, files, places);
@@ -596,12 +611,28 @@ impl Now<'_> {
         others.into_iter().map(|other| Two { goes: to.to_path_buf(), other }).collect()
     }
 
+    /// A folder Steam keeps for the game, `rel` in the folder of the Steam account `account`: in the Steam that
+    /// runs the game now, for the same account or the only one there.
+    fn in_steam(&self, account: &str, rel: &Path, files: &[PathBuf], places: &Places) -> Option<PathBuf> {
+        let steam = self.steam.as_ref()?;
+        let mut here = find::steam_user_ids(steam);
+        if here.iter().any(|a| a == account) {
+            here.retain(|a| a == account);
+        }
+        let [one] = here.as_slice() else { return None };
+        Some(steam.join("userdata").join(one).join(rel)).filter(|to| fits(places, to, files))
+    }
+
     /// Where the list has the save folder `path` in the game's own folder (`<base>/…`), which was elsewhere:
     /// the places that would be in its folders now.
     fn by_the_list(&self, path: &Path, files: &[PathBuf], places: &Places) -> Vec<PathBuf> {
         // (Those in home the list names as such.)
         let env = self.env;
         if files.is_empty() || [&env.xdg_data, &env.xdg_config].iter().any(|d| path.starts_with(d)) {
+            return vec![];
+        }
+        // (Nor is one of Steam's own ever in the game's.)
+        if in_userdata(path).is_some() {
             return vec![];
         }
         let parts: Vec<Component> = path.components().collect();

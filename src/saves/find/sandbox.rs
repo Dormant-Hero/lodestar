@@ -233,8 +233,25 @@ pub fn of(g: &GameInfo, env: &Env, prefix: Option<&Path>) -> Option<&'static App
         return g.lutris_flatpak.then_some(&LUTRIS);
     }
     let steams = g.steam_appid.is_some() || g.game.source == Source::Steam.key();
+    (steams && flatpak_steam(g, env)).then_some(&STEAM)
+}
+
+/// The Flatpak Steam runs `g`, a Steam game.
+fn flatpak_steam(g: &GameInfo, env: &Env) -> bool {
     let its = |l: &PathBuf| g.install_dir.as_ref().is_some_and(|d| d.starts_with(l));
-    (steams && (env.runs.only_steam || env.runs.steam.iter().any(its))).then_some(&STEAM)
+    env.runs.only_steam || env.runs.steam.iter().any(its)
+}
+
+/// The folder of the Steam that runs `g`, a Steam game (a Windows one too). None when it can't be told.
+pub fn steam_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
+    if g.steam_appid.is_none() || g.lutris_id.is_some() || g.emu.is_some() {
+        return None;
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (flatpak, its) = (flatpak_steam(g, env), real(&STEAM.dir(env)));
+    let mut roots = env.steam_roots.iter().filter(|r| real(r).starts_with(&its) == flatpak);
+    let first = roots.next()?;
+    roots.all(|r| real(r) == real(first)).then(|| first.clone())
 }
 
 /// The Flatpak of the launcher `g` is from, whether that runs it or not.

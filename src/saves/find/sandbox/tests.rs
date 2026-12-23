@@ -360,3 +360,37 @@ fn two_save_folders_side_by_side_both_follow_the_launcher() {
         }
     }
 }
+
+/// What Steam keeps for a game goes to the Steam that runs it now, for the same account or the only one there:
+/// never to a folder of the same name in the game's own folder.
+#[test]
+fn what_steam_keeps_goes_to_the_steam_that_runs_the_game() {
+    let m = list(&["<root>/userdata/<storeUserId>/<storeGameId>/remote", "<base>/remote"]);
+    let steam =
+        |flatpak: bool| if flatpak { format!("{}/.local/share/Steam", V[0]) } else { ".local/share/Steam".into() };
+    for from_flatpak in [false, true] {
+        let then = pc(from_flatpak);
+        put(&then.home.join(steam(from_flatpak)).join("userdata/77/4242/remote/slot.sav"), "x");
+        let i = then.backup(0, &m);
+        assert_eq!(i.roots.len(), 1);
+        for (accounts, to) in [
+            (&["77"][..], Some("77")),
+            (&["88"], Some("88")),
+            (&["77", "88"], Some("77")),
+            (&["88", "99"], None),
+            (&[], None),
+        ] {
+            let now = pc(!from_flatpak);
+            let its = now.home.join(steam(!from_flatpak));
+            for a in accounts {
+                fs::create_dir_all(its.join("userdata").join(a)).unwrap();
+            }
+            let install = its.join("steamapps/common/Valley");
+            fs::create_dir_all(&install).unwrap();
+            let g = GameInfo { install_dir: Some(install), ..now.game(0) };
+            let to = to.map(|a| its.join("userdata").join(a).join("4242/remote").to_str().unwrap().to_string());
+            let roots = aim(&g, &now.env(), Some(&m), &i).roots;
+            assert_eq!(roots.ok().map(|r| r[0].path.clone()), to, "{accounts:?} {from_flatpak}");
+        }
+    }
+}

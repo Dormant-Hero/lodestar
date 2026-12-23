@@ -307,7 +307,7 @@ fn is_steam_root(d: &Path) -> bool {
 }
 
 /// Steam's user ids in a Steam folder (the folders in its `userdata`: names only).
-fn steam_user_ids(root: &Path) -> Vec<String> {
+pub(super) fn steam_user_ids(root: &Path) -> Vec<String> {
     let mut users: Vec<String> = std::fs::read_dir(root.join("userdata"))
         .into_iter()
         .flatten()
