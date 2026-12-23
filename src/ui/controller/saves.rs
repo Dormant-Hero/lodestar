@@ -128,7 +128,8 @@ impl ControllerUi {
                     v.push(Item { act: None, ..Item::value(label, "Made by a newer Lodestar", Act::Read) });
                     continue;
                 }
-                let value = format!("{} · {}", size_label(b.size), b.kind.label());
+                let what = if b.settings { " · only its settings" } else { "" };
+                let value = format!("{} · {}{what}", size_label(b.size), b.kind.label());
                 // What it holds, and Restore this backup (asked first).
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }

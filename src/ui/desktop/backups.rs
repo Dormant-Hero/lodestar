@@ -544,6 +544,7 @@ fn game_row(
     let ng = truncated(p, &e.name, egui::FontId::proportional(14.0), fg, text_w);
     p.galley(pos2(x, rect.top() + 9.0), ng, fg);
     let sub = format!("{} · {} · {}", when_label(e.newest), backups_word(e.backups.len()), size_label(e.bytes));
+    let sub = if e.only_settings() { format!("Only its settings, not its saves · {sub}") } else { sub };
     let sg = truncated(p, &sub, egui::FontId::proportional(12.0), pal.dim, text_w);
     p.galley(pos2(x, rect.top() + 31.0), sg, pal.dim);
     // Restore latest.
@@ -609,6 +610,10 @@ fn game_panel(
             );
         }
         _ => {}
+    }
+    if e.only_settings() {
+        let text = format!("{} Its backups don't have them either.", crate::saves::ONLY_SETTINGS);
+        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(tone(ChipTone::Warn, pal))).wrap());
     }
     // How the last restore of this game went.
     if let Some(id) = e.id {
@@ -699,7 +704,8 @@ fn backup_row(ui: &mut Ui, b: &Backup, shown: bool, restore: bool, blocked: bool
                 let sub = if b.newer {
                     format!("{} · made by a newer Lodestar: update Lodestar to restore it", size_label(b.size))
                 } else {
-                    format!("{} · {} · {}", b.kind.label(), files_label(b.files), size_label(b.size))
+                    let what = if b.settings { " · only its settings" } else { "" };
+                    format!("{} · {} · {}{what}", b.kind.label(), files_label(b.files), size_label(b.size))
                 };
                 ui.label(RichText::new(sub).size(12.0).color(pal.dim));
             });

@@ -74,6 +74,7 @@ impl ControllerUi {
                         backups_word(g.backups.len()),
                         size_label(g.bytes)
                     );
+                    let value = if g.only_settings() { format!("Only its settings · {value}") } else { value };
                     v.push(Item::value(&g.name, value, Act::BackupsGame(g.key.clone())));
                 }
             }
@@ -121,12 +122,16 @@ impl ControllerUi {
             )),
             _ => {}
         }
+        if g.only_settings() {
+            v.push(Item::info(crate::saves::ONLY_SETTINGS, "Its backups don't have them either."));
+        }
         v.push(Item::heading("Backups"));
         for b in &g.backups {
             let value = if b.newer {
                 "Made by a newer Lodestar".to_string()
             } else {
-                format!("{} · {} · {}", b.kind.label(), files_label(b.files), size_label(b.size))
+                let what = if b.settings { " · only its settings" } else { "" };
+                format!("{} · {} · {}{what}", b.kind.label(), files_label(b.files), size_label(b.size))
             };
             v.push(Item::value(store::when_label(b.created), value, Act::BackupContents(b.path.clone())));
         }

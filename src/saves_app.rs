@@ -114,10 +114,20 @@ pub struct BackedUp {
 }
 
 impl BackedUp {
+    /// None of its backups has its saves, only its settings.
+    pub fn only_settings(&self) -> bool {
+        only_settings(&self.backups)
+    }
+
     /// Its newest backup this Lodestar can restore ([`latest_of`]).
     pub fn latest(&self) -> Option<&crate::saves::store::Backup> {
         latest_of(&self.backups)
     }
+}
+
+/// There are backups, and none has the game's saves, only its settings.
+pub fn only_settings(backups: &[crate::saves::store::Backup]) -> bool {
+    !backups.is_empty() && backups.iter().all(|b| b.settings)
 }
 
 /// The backup "Restore saves" and "Restore latest" put back: the newest this Lodestar can
@@ -1595,7 +1605,9 @@ impl AppState {
                             }
                         }
                         Outcome::Same if one && kind == Kind::Manual => {
-                            self.notify(format!("{name}: no changes since the last backup."))
+                            let settings = only_settings(&self.backups_of(*id));
+                            let but = if settings { " It has only its settings, no saves were found." } else { "" };
+                            self.notify(format!("{name}: no changes since the last backup.{but}"))
                         }
                         Outcome::Cloud(c, _) if one && kind == Kind::Manual => self.notify(format!(
                             "{name}: left out, {} keeps its saves. Back it up from its Save backups to keep a copy \
@@ -1659,7 +1671,7 @@ impl AppState {
                 }
                 if !one {
                     let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();
-                    let last = last_all(&results);
+                    let last = last_all(&results, |id| only_settings(&self.backups_of(id)));
                     let mut text = summary(&outcomes, made, bytes, failed.len(), &last);
                     self.saves.left_out = Some(last.left.clone());
                     self.saves.last_all = Some(last);
@@ -1731,7 +1743,7 @@ impl AppState {
 }
 
 /// A backup of many games, game by game.
-fn last_all(results: &[(GameId, String, Outcome)]) -> LastAll {
+fn last_all(results: &[(GameId, String, Outcome)], only_settings: impl Fn(GameId) -> bool) -> LastAll {
     let mut l = LastAll {
         when: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
         ..Default::default()
@@ -1741,6 +1753,7 @@ fn last_all(results: &[(GameId, String, Outcome)]) -> LastAll {
         match r {
             Outcome::Made(b) => l.made.push((id, name, *b)),
             Outcome::Settings(b) => l.made.push((id, format!("{name} (only its settings)"), *b)),
+            Outcome::Same if only_settings(id) => l.same.push((id, format!("{name} (only its settings)"))),
             Outcome::Same => l.same.push((id, name)),
             Outcome::Cloud(..) | Outcome::NoSaves { .. } => l.left.push((id, name, r.clone())),
             Outcome::Failed(why) | Outcome::Changing(why) => l.failed.push((id, name, why.clone())),
@@ -1921,7 +1934,7 @@ mod tests {
         let all: Vec<&Outcome> = r.iter().collect();
         let results: Vec<(GameId, String, Outcome)> =
             r.iter().enumerate().map(|(i, o)| (i as GameId, format!("Game {i}"), o.clone())).collect();
-        let last = last_all(&results);
+        let last = last_all(&results, |_| false);
         assert_eq!(last.made, [(0, "Game 0".to_string(), 1024)]);
         assert_eq!(last.same, [(1, "Game 1".to_string())]);
         assert_eq!(last.left.len(), 9);

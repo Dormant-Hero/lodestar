@@ -1025,6 +1025,12 @@ fn settings_and_logs_in_a_save_folder_are_not_said_to_be_saves() {
             let said = w.page(id);
             assert_eq!(said, SaveStatus::OnlySettings { registry: false }, "{files:?} {from_before}");
             assert!(w.st.latest_backup(id).unwrap().settings);
+            assert!(w.st.backed_up_games()[0].only_settings(), "the Save backups page");
+            let toasts = w.st.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+            assert!(!toasts.iter().any(|t| t.starts_with("Saves backed up")), "{toasts:?}");
+            w.back_up(id, Kind::Manual);
+            let t = w.st.toasts.iter().last().unwrap().text.clone();
+            assert!(t.ends_with("last backup. It has only its settings, no saves were found."), "{t}");
             // Those gone too: its saves aren't in the backups.
             files.iter().for_each(|f| fs::remove_file(valley.join(f)).unwrap());
             assert_eq!(w.page(id), SaveStatus::NoSaves { shipped: false }, "{files:?} {from_before}");
@@ -1032,6 +1038,7 @@ fn settings_and_logs_in_a_save_folder_are_not_said_to_be_saves() {
             put(&valley.join("saves/slot.dat"), b"the save");
             w.back_up(id, Kind::AfterPlay);
             assert!(mark(&w).is_some() && w.page(id).backed_up(), "{files:?} {from_before}");
+            assert!(!w.st.backed_up_games()[0].only_settings());
         }
     }
 }

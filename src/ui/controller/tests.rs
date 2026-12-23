@@ -2365,6 +2365,16 @@ fn the_save_backups_page_lists_games_and_restores_the_newest() {
         m.items.iter().filter(|i| matches!(i.act, Some(Act::BackupsGame(_)))).map(|i| i.label.as_str()).collect();
     assert_eq!(games, ["Bravo", "Alpha"], "newest backup first");
     assert!(m.items.iter().any(|i| i.act == Some(Act::RestorePickMenu)));
+    // Only its settings are in Bravo's: said in the list and beside each backup.
+    let bravo = |st: &AppState, ui: &mut ControllerUi| {
+        ui.open_backups_game(st, format!("{}-2", Source::Steam.key()), 0.0);
+        let says = |v: &[Item]| v.iter().any(|i| i.value.as_deref().is_some_and(|v| v.contains("nly its settings")));
+        let said = says(&ui.menus.pop().unwrap().items);
+        (says(&ui.backups_page_items(st)), said)
+    };
+    assert_eq!(bravo(&st, &mut ui), (false, false));
+    st.saves.totals.as_mut().unwrap().all[1][0].settings = true;
+    assert_eq!(bravo(&st, &mut ui), (true, true));
     let key = format!("{}-1", Source::Steam.key());
     ui.menu_act(&mut st, Act::BackupsGame(key), 0.0);
     let m = ui.menus.last().unwrap();
