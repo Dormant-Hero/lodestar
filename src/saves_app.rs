@@ -10,6 +10,7 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
+mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME};
 mod schedule;
@@ -51,6 +52,8 @@ pub struct SavesState {
     told_over_game: std::collections::HashSet<String>,
     /// Backups once a day or week, or every few plays (schedule.rs).
     timer: schedule::Timer,
+    /// Learning where games save (learn.rs).
+    learning: learn::Learning,
     /// How long backups are kept and their space, as the thread reads them when a job is done.
     limits: std::sync::Arc<parking_lot::Mutex<crate::saves::store::Limits>>,
     pub(crate) started: bool,
@@ -1345,6 +1348,7 @@ impl AppState {
             self.saves_start();
         }
         self.saves_timer();
+        self.learn_timer();
         let Some(w) = &self.saves.worker else { return };
         {
             let active = self.launcher.active_games();

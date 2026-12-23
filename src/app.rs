@@ -572,6 +572,7 @@ impl AppState {
                 self.non_play_sessions.remove(&id);
                 let now = now_unix();
                 self.session_starts.insert(id, now);
+                self.learn_before_play(id, now);
                 match self.db.record_launch(id, now) {
                     Ok(prev) => {
                         self.launch_undo.insert(id, (prev, game.last_played));
@@ -773,7 +774,7 @@ impl AppState {
     /// A play session of `id` ended after `secs` of play: keep it in the play history. Steam
     /// games started through the Steam client too (Steam counts their playtime, Lodestar keeps
     /// when they were played). `launched`: when this run started it (`session_starts`).
-    fn record_session(&mut self, id: GameId, secs: u64, launched: Option<i64>) {
+    fn record_session(&mut self, id: GameId, secs: u64, launched: Option<i64>) -> i64 {
         let started = self
             .launcher
             .adopted_start(id)
@@ -789,6 +790,7 @@ impl AppState {
             Ok(false) => self.history_reload_at = Some(Instant::now()),
             Err(e) => log::warn!("keeping the play session of game {id}: {e:#}"),
         }
+        started
     }
 
     pub(crate) fn reload_library(&mut self) {
@@ -1170,6 +1172,7 @@ impl AppState {
             return;
         }
         log::info!("game {id} exited after {secs}s");
+        self.learn_game_ended(id);
         // New unlocks show when the player comes back to the game's page.
         if let Some(g) = self.library.get(id) {
             let g = g.clone();
@@ -1197,7 +1200,8 @@ impl AppState {
         }
         let started = self.session_starts.remove(&id);
         if play && !foreign && !failed && secs > 0 {
-            self.record_session(id, secs, started);
+            let started = self.record_session(id, secs, started);
+            self.learn_after_play(id, started, secs);
         }
         if foreign {
             self.history_reload_at = Some(Instant::now() + HISTORY_RELOAD_AFTER_FOREIGN);

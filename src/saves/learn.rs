@@ -5,7 +5,8 @@
 //!
 //! A wrong folder is worse than none (a later restore would put old files into it), so whatever
 //! leaves a doubt is never asked about.
-#![cfg_attr(not(test), expect(dead_code, reason = "the look after a play uses it, in the next step"))]
+
+pub mod look;
 
 use super::find::{self, is_login};
 use std::collections::{HashMap, HashSet};
@@ -57,14 +58,15 @@ impl Known {
     }
 }
 
-/// How sure it is that a folder holds the game's saves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// How sure it is that a folder holds the game's saves, surest first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Sure {
     /// The player can be asked.
     Clear,
     /// Likely, outside the prefix's user folders: asked once a second play changes it too.
     Waiting,
     /// Shown only to a player who looks for it.
+    #[default]
     Unsure,
 }
 
@@ -330,6 +332,11 @@ fn kind(parts: &[&str], user: Option<usize>, names: &[String]) -> Kind {
     Kind::MayBe
 }
 
+/// A file that isn't a log, settings or a login, by its name alone.
+pub fn may_be_save(name: &str) -> bool {
+    kind(&[name], None, &[]) == Kind::MayBe
+}
+
 /// A place in a prefix (`rel`, from the prefix) as it is compared with other prefixes: lower case,
 /// long numbers in the file's name alike (a date, a session). Not in its folders': there one is a
 /// game's id, and a store's emulation has the same files for each. Any user's folder is the same
@@ -525,13 +532,8 @@ pub fn learn(changed: &[Changed], k: &Known) -> Vec<Find> {
     if out.iter().filter(|f| f.sure == Sure::Clear).count() > MAX_CLEAR {
         out.iter_mut().for_each(|f| f.sure = Sure::Unsure);
     }
-    let rank = |s: Sure| match s {
-        Sure::Clear => 0,
-        Sure::Waiting => 1,
-        Sure::Unsure => 2,
-    };
     out.sort_by(|a, b| {
-        let key = |f: &Find| (rank(f.sure), !f.by_id, std::cmp::Reverse(f.files));
+        let key = |f: &Find| (f.sure, !f.by_id, std::cmp::Reverse(f.files));
         key(a).cmp(&key(b)).then_with(|| a.folder.cmp(&b.folder))
     });
     out

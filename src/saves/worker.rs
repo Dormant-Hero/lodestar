@@ -4,6 +4,7 @@
 
 use super::archive::{self, Kind};
 use super::find::{self, Env, GameInfo};
+use super::learn::look as learn;
 use super::manifest::{self, Checked, Manifest, Meta};
 use super::restore::{self, Recovered, Restored};
 use super::store::{self, Backup, Limits, Tidy};
@@ -143,6 +144,18 @@ pub enum Job {
     },
     /// Finish an interrupted restore, tidy half-written backups.
     Recover,
+    /// A game whose saves aren't known was played: which folders changed (nothing is reported).
+    Learn(Box<learn::Play>),
+    /// A play of a game (all its entries) ended: what changes in its folders until then is its own.
+    LearnEnd {
+        games: Vec<super::archive::GameRef>,
+        until: i64,
+    },
+    /// It starts again: whether the folders noticed have changed since.
+    LearnStart {
+        game: super::archive::GameRef,
+        now: i64,
+    },
 }
 
 impl Job {
@@ -154,6 +167,8 @@ impl Job {
             }
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
             Job::Totals | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover => &mut [],
+            // (Never of emulated games.)
+            Job::Learn(_) | Job::LearnEnd { .. } | Job::LearnStart { .. } => &mut [],
         }
     }
 }
@@ -359,7 +374,7 @@ impl Worker {
                     let _ = out.send(d);
                     repaint();
                 };
-                if matches!(job, Job::Backup { kind: Kind::Timed, .. }) {
+                if matches!(job, Job::Backup { kind: Kind::Timed, .. } | Job::Learn(_)) {
                     // On a thread of its own: one that was made to give way can't be hurried again.
                     std::thread::scope(|s| {
                         s.spawn(|| {
@@ -510,8 +525,9 @@ fn do_job(
         None
     };
     // An interrupted restore is settled before anything else reads or writes saves (never while
-    // anything may write them).
+    // anything may write them): not as a game starts, which may not be seen running yet.
     if needs_lock
+        && !matches!(job, Job::LearnStart { .. })
         && let Some(r) = restore::recover(&ctx.journal_dir(), &|w: &restore::Watched| {
             busy_check(running, &Watch::of(&w.roots, w.dirs.clone(), w.steam_appid, &ctx.paths.home))
         })
@@ -541,6 +557,24 @@ fn do_job(
             }
             send(Done::ListChecked { checked, meta: manifest::read_meta(&ctx.paths.cache_dir) });
         }
+        Job::Learn(play) => {
+            let mut env = ctx.env();
+            env.read_steam_cloud(play.game.steam_appid);
+            // A game started, or the player asked for something: not this time.
+            let stop = || asked() || !running.lock().is_empty();
+            // Without the list, a game it knows would look like one it doesn't.
+            if let Some(m) = the_list(ctx, list)
+                && let Some(n) = learn::after_play(&play, &env, m, &ctx.journal_dir(), &stop)
+            {
+                // Not which folders.
+                log::info!("save backups: {}: {n} folders may hold its saves", play.game.game.name);
+            }
+        }
+        Job::LearnEnd { games, until } => {
+            let keys: Vec<String> = games.iter().map(archive::GameRef::key).collect();
+            learn::play_ended(&keys, until, &ctx.journal_dir());
+        }
+        Job::LearnStart { game, now } => learn::before_play(&game.key(), now, &ctx.journal_dir()),
         Job::Totals => send(Done::Totals(totals(&ctx.folder))),
         Job::CloudCounts { games } => {
             let mut env = ctx.env();

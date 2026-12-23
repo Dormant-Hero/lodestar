@@ -1705,7 +1705,7 @@ fn epic_launcher_prefix(dir: &Path, app: &str) -> PathBuf {
 
 /// The user folders in a prefix (`steamuser`, the login name, any other but Public); the names
 /// Wine and Proton use when it has none yet.
-fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
+pub(super) fn prefix_users(prefix: &Path, env: &Env) -> Vec<String> {
     let mut v = user_dirs(prefix);
     if v.is_empty() {
         v.push("steamuser".into());
