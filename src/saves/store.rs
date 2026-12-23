@@ -353,13 +353,40 @@ pub fn safe_name(s: &str) -> String {
         .trim()
         .trim_start_matches('.')
         .to_string();
-    if out.chars().count() > 80 {
-        out = out.chars().take(80).collect::<String>().trim_end().to_string();
+    if out.chars().count() > LONGEST {
+        out = cut(&out, LONGEST, usize::MAX);
     }
     if out.is_empty() { "Game".into() } else { out }
 }
 
+/// The most characters of a game's name, or of its key, in a folder's name.
+const LONGEST: usize = 80;
+/// … and the most bytes of its key there: a folder's whole name may have 255.
+const KEY_BYTES: usize = 120;
+
+/// As much of the beginning of `s` as fits in both.
+fn cut(s: &str, chars: usize, bytes: usize) -> String {
+    let fits = |(i, c): &(usize, char)| i + c.len_utf8() <= bytes;
+    s.char_indices().take(chars).take_while(fits).map(|(_, c)| c).collect::<String>().trim_end().to_string()
+}
+
+/// The end of a game's folder: its key. One too long is cut and gets a short checksum, as the keys of two
+/// games may begin alike.
 fn dir_suffix(key: &str) -> String {
+    use sha2::Digest;
+    if !is_long(key) {
+        return plain_suffix(key);
+    }
+    let sum = archive::hex(&sha2::Sha256::digest(key.as_bytes())[..4]);
+    format!(" ({} {sum})", cut(&safe_name(key), LONGEST - 9, KEY_BYTES - 9))
+}
+
+fn is_long(key: &str) -> bool {
+    key.chars().count() > LONGEST || key.len() > KEY_BYTES
+}
+
+/// … as folders had it before that: a long key was only cut, and several games had one folder.
+fn plain_suffix(key: &str) -> String {
     format!(" ({})", safe_name(key))
 }
 
@@ -423,18 +450,40 @@ fn launcher_name<'a>(game: &'a GameRef, store_name: &'a str) -> &'a str {
 /// The game's folder in `folder`: the one already there for its key (the name may have
 /// changed since), else a new name.
 pub fn game_dir(folder: &Path, game: &GameRef) -> PathBuf {
-    let suffix = dir_suffix(&game.key());
-    dir_of(folder, &suffix).unwrap_or_else(|| folder.join(format!("{}{suffix}", safe_name(&game.name))))
+    let key = game.key();
+    let holds = |d: &PathBuf| list_dir(d).iter().any(|b| b.game.key() == key);
+    let suffix = dir_suffix(&key);
+    let there = dir_of(folder, &suffix).or_else(|| dirs_of(folder, &key).into_iter().find(holds));
+    // (255 bytes, less a few for a file system that allows fewer.)
+    let name = || cut(&safe_name(&game.name), LONGEST, 250 - suffix.len());
+    there.unwrap_or_else(|| folder.join(format!("{}{suffix}", name())))
 }
 
 /// The folder in `folder` whose name ends in `suffix` ([`dir_suffix`]).
 fn dir_of(folder: &Path, suffix: &str) -> Option<PathBuf> {
-    let rd = std::fs::read_dir(folder).ok()?;
-    rd.flatten()
+    ending(folder, suffix).into_iter().next()
+}
+
+fn ending(folder: &Path, suffix: &str) -> Vec<PathBuf> {
+    let Ok(rd) = std::fs::read_dir(folder) else { return vec![] };
+    let mut v: Vec<PathBuf> = rd
+        .flatten()
         .filter(|e| e.file_name().to_string_lossy().ends_with(suffix))
         .map(|e| e.path())
         .filter(|p| super::walk::kind_of(p) == super::walk::Kind::Dir)
-        .min()
+        .collect();
+    v.sort();
+    v
+}
+
+/// The folders that may have backups of the game `key`: its own; and for a long key those from before it had a
+/// checksum there, which other games may share.
+fn dirs_of(folder: &Path, key: &str) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = dir_of(folder, &dir_suffix(key)).into_iter().collect();
+    if is_long(key) {
+        v.extend(ending(folder, &plain_suffix(key)));
+    }
+    v
 }
 
 /// A new backup's path in the game's folder (a second one in the same second gets `-2` …).
@@ -459,7 +508,7 @@ pub fn list_game(folder: &Path, game: &GameRef, split: &Split) -> Vec<Backup> {
     keys.dedup();
     let mut v = vec![];
     for k in keys {
-        let mut one = dir_of(folder, &dir_suffix(&k)).map(|d| list_dir(&d)).unwrap_or_default();
+        let mut one: Vec<Backup> = dirs_of(folder, &k).iter().flat_map(|d| list_dir(d)).collect();
         one.retain(|b| b.game.key() == k);
         split.apply(&mut one);
         v.extend(one);
@@ -505,33 +554,24 @@ pub fn list_all(folder: &Path, split: &Split) -> Vec<Vec<Backup>> {
         .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(')')))
         .collect();
     dirs.sort();
-    let lists: Vec<Vec<Backup>> = dirs
-        .iter()
-        .map(|d| {
-            let mut v = list_dir(d);
-            // A folder holds one game's backups; anything else in it is left alone.
-            if let Some(key) = v.first().map(|b| b.game.key()) {
-                let suffix = format!(" ({})", safe_name(&key));
-                if d.file_name().is_some_and(|n| n.to_string_lossy().ends_with(&suffix)) {
-                    v.retain(|b| b.game.key() == key);
-                } else {
-                    v.clear();
-                }
-            }
-            v
-        })
-        .filter(|v| !v.is_empty())
-        .collect();
-    if split.0.is_empty() {
-        return lists;
-    }
-    // One list for each game, wherever its backups are.
-    let mut at: std::collections::HashMap<String, usize> = Default::default();
+    // One list for each game, wherever its backups are. (Two folders of one game stay apart unless Lodestar made
+    // them so: a long key's, or a game's that had another's number.)
+    let mut at: std::collections::HashMap<(String, Option<usize>), usize> = Default::default();
     let mut all: Vec<Vec<Backup>> = vec![];
-    for mut v in lists {
+    for (n, d) in dirs.iter().enumerate() {
+        let name = d.file_name().unwrap_or_default().to_string_lossy();
+        let mut v = list_dir(d);
+        // A folder holds the backups of the game it is named for (or several, by long keys that begin alike);
+        // anything else in it is left alone.
+        v.retain(|b| {
+            let key = b.game.key();
+            name.ends_with(&plain_suffix(&key)) || is_long(&key) && name.ends_with(&dir_suffix(&key))
+        });
         split.apply(&mut v);
         for b in v {
-            let i = *at.entry(b.game.key()).or_insert(all.len());
+            let key = b.game.key();
+            let apart = (split.0.is_empty() && !is_long(&key)).then_some(n);
+            let i = *at.entry((key, apart)).or_insert(all.len());
             if i == all.len() {
                 all.push(vec![]);
             }
@@ -1172,6 +1212,64 @@ mod tests {
             enforce(&f.folder, m, &Limits { own, ..last(2) }, &[], 100_000);
             assert_eq!(real.exists(), stays, "case {i}");
             assert_eq!(later.iter().filter(|p| p.exists()).count(), 2, "case {i}");
+        }
+    }
+
+    /// Two games whose long keys begin alike: each has its own folder, and those that share one from before are
+    /// told apart by what the backups say, on the page and by the limits.
+    #[test]
+    fn long_names_that_begin_alike_are_two_games() {
+        let long = "auto-1234abcd/Super Nintendo Entertainment System/Made-up Quest of the Longest Legend";
+        let ids = ["Disc 1", "Disc 2"].map(|n| format!("{long} ({n}) (Europe).sfc"));
+        let game = |i: usize| GameRef { source: "steam".into(), source_id: ids[i].clone(), name: format!("Quest {i}") };
+        let f = folder();
+        let at = |dir: &Path, i: usize, when: i64| {
+            fs::write(f.saves.join("s.sav"), format!("{i} {when}")).unwrap();
+            let plan = archive::Plan { game: game(i), created: when, ..plan_of(&f.saves, &["s.sav"]) };
+            let p = new_path(dir, when);
+            archive::write(&p, &plan).unwrap();
+            p
+        };
+        let there = |i: usize| list_game(&f.folder, &game(i), &Split::default()).len();
+        // As it was: one folder for both.
+        let shared = f.folder.join(format!("Quest 0{}", plain_suffix(&game(0).key())));
+        assert_eq!(plain_suffix(&game(0).key()), plain_suffix(&game(1).key()));
+        at(&shared, 0, 1_000);
+        // The second game has none yet: not in the first one's folder.
+        assert_eq!(game_dir(&f.folder, &game(0)), shared);
+        assert_ne!(game_dir(&f.folder, &game(1)), shared);
+        (2..6).for_each(|n| drop(at(&shared, 1, n * 1_000)));
+        assert_eq!(game_dir(&f.folder, &game(1)), shared, "its backups are there");
+        let all = |f: &Folder| {
+            let lists = list_all(&f.folder, &Split::default());
+            let mut v: Vec<_> = lists.iter().map(|l| (l[0].game.name.clone(), l.len())).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(all(&f), [("Quest 0".to_string(), 1), ("Quest 1".to_string(), 4)]);
+        assert_eq!((there(0), there(1)), (1, 4));
+        // A folder of its own beside the shared one: one game all the same.
+        at(&f.folder.join(format!("Quest 1{}", dir_suffix(&game(1).key()))), 1, 7_000);
+        assert_eq!(all(&f), [("Quest 0".to_string(), 1), ("Quest 1".to_string(), 5)]);
+        enforce(&f.folder, None, &last(1), &[], 9_000);
+        assert_eq!((there(0), there(1)), (1, 1));
+        // New ones from the start.
+        let f = folder();
+        assert_ne!(game_dir(&f.folder, &game(0)), game_dir(&f.folder, &game(1)));
+    }
+
+    /// A folder's name may have 255 bytes, and Japanese letters have three each.
+    #[test]
+    fn long_japanese_names_can_be_backed_up() {
+        let name = "不思議のダンジョンと時の探検隊".repeat(8);
+        for (source_id, name) in [(format!("auto-1234abcd/{name}.nds"), name.clone()), ("12".into(), name)] {
+            let f = folder();
+            fs::write(f.saves.join("s.sav"), b"x").unwrap();
+            let game = GameRef { source: "emulator".into(), source_id, name };
+            let plan = archive::Plan { game: game.clone(), ..plan_of(&f.saves, &["s.sav"]) };
+            archive::write(&new_path(&game_dir(&f.folder, &game), 1_000), &plan).unwrap();
+            assert_eq!(list_game(&f.folder, &game, &Split::default()).len(), 1);
+            assert_eq!(list_all(&f.folder, &Split::default()).len(), 1);
         }
     }
 

@@ -98,6 +98,8 @@
 - **Lodestar keeps the backups of a removed game apart from those of the game that got its Lutris number**, and asks you
   when it can't tell whose they are.
 - A game you removed from Lutris and added again gets back the save folders you added for it and those you left out.
+- **Two games with long names that begin alike no longer share one backup folder**, where only one of them was on the
+  Save backups page. Games with very long Japanese or Chinese names, which couldn't be backed up, now can.
 
 ### Top bar
 - **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or
