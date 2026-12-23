@@ -287,6 +287,28 @@ fn an_action_with_another_core_counts_too() {
     assert_eq!(h.found().len(), 2);
 }
 
+/// What is said of where the game saves is about what Play runs, not about the default emulator.
+#[test]
+fn an_action_marked_play_is_plays_own_way() {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba"]);
+    let other = h.home.join("bin/mgba");
+    let retroarch = h.reg.emulators[0].clone();
+    let kind = InstallKind::Binary { path: other };
+    let name = "mGBA".to_string();
+    h.reg.emulators.push(Emulator { id: "mgba".into(), def: "mgba".into(), name, kind, cores: vec![], ..retroarch });
+    h.save("mGBA/Quest.srm");
+    let not_found = Some(Unplaced::Emulator("mGBA".into()));
+    for (default, action, unplaced) in [("retroarch", "mgba", not_found.clone()), ("mgba", "retroarch", None)] {
+        h.game.edits.emulator = Some(default.into());
+        let emulator = Some(action.to_string());
+        h.game.edits.actions =
+            vec![GameAction { kind: ActionKind::Emulator, emulator, play: true, ..Default::default() }];
+        assert_eq!((h.found().len(), h.unplaced()), (1, unplaced), "Play runs {action}");
+        h.game.edits.actions[0].play = false;
+        assert_eq!(h.unplaced(), not_found.clone().filter(|_| default == "mgba"), "Play runs {default}");
+    }
+}
+
 /// An action whose arguments replace the profile's: they may name another core, whose saves aren't
 /// in the profile's folder.
 #[test]

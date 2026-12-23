@@ -206,6 +206,9 @@ impl EmuGame {
         ways.extend(roms::list(g).iter().skip(1).filter_map(|r| Some((rom(Some(&r.key))?, None))));
         let actions = || g.edits.actions.iter().filter(|a| a.kind == ActionKind::Emulator);
         ways.extend(actions().filter_map(|a| Some((rom(a.rom.as_deref())?, Some(a)))));
+        // An action marked Play is what Play runs, whatever emulator is the default.
+        let play = g.play_action().filter(|a| a.kind == ActionKind::Emulator);
+        let own = play.and_then(|p| ways.iter().position(|(_, a)| a.is_some_and(|a| std::ptr::eq(a, p)))).unwrap_or(0);
         for (i, (e, action)) in ways.iter().enumerate() {
             out.names.extend(named(e));
             let chosen = match action {
@@ -219,7 +222,7 @@ impl EmuGame {
                 }
                 None => Err(Unplaced::NoEmulator),
             };
-            if i == 0 {
+            if i == own {
                 out.unplaced = placed.err();
             }
         }
