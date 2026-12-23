@@ -198,6 +198,10 @@ impl AppState {
                 let before = all.iter().position(|o| o.id == h.id).map(|i| all.remove(i));
                 let new = before.is_none();
                 before.into_iter().for_each(|o| h.keep_answers(o));
+                let renamed = self.saves.renamed.get(&id).copied().unwrap_or_default();
+                for a in h.asks.iter_mut().filter(|a| !a.answered) {
+                    a.since = a.since.max(renamed);
+                }
                 all.push(h);
                 // What was set for this game under the number goes with it to its own id.
                 let key = c.key(g);
@@ -246,9 +250,36 @@ impl AppState {
         new.into_iter().for_each(|id| self.look_again(id));
     }
 
+    /// The games' names changed in Lutris, or another game got their number (which it is can't be told):
+    /// remember it, for [`answer_anothers`](Self::answer_anothers). Before the library is replaced.
+    pub(crate) fn note_renamed(&mut self, games: &[Game]) {
+        let before = || self.library.games.iter().chain(&self.excl.games);
+        let was: std::collections::HashMap<GameId, &str> =
+            before().filter(|g| reuses(g.source)).map(|g| (g.id, g.name.as_str())).collect();
+        let changed = |g: &&Game| was.get(&g.id).is_some_and(|n| name_key(n) != name_key(&g.name));
+        let ids: Vec<GameId> = games.iter().filter(changed).map(|g| g.id).collect();
+        // (A game of the same scan was added after this.)
+        let last = before().map(|g| g.added).max().unwrap_or_default();
+        self.saves.renamed.extend(ids.into_iter().map(|id| (id, last)));
+    }
+
+    /// The backups and folders a game of the library is still asked about, by key: until then they
+    /// are nobody else's.
+    pub(super) fn undecided(&self) -> std::collections::HashSet<String> {
+        let c = &self.config.save_backups;
+        let mut v = std::collections::HashSet::new();
+        for g in self.library.games.iter().filter(|_| !c.numbers.is_empty()) {
+            for a in c.holder(g).into_iter().flat_map(|h| &h.asks).filter(|a| !a.answered) {
+                v.extend(c.linked(&format!("{}-{}", g.source.key(), a.of)));
+            }
+        }
+        v
+    }
+
     /// What is asked about and is, by its backups, of other games of the library needs no question:
-    /// they find those by name. The answer can still be changed. Whether there was any.
-    fn answer_anothers(&mut self) -> bool {
+    /// they find those by name. Only when the game asked about can't be the one those were made for,
+    /// renamed since. The answer can still be changed. Whether there was any.
+    pub(super) fn answer_anothers(&mut self) -> bool {
         let c = &self.config.save_backups;
         let Some(t) = self.saves.totals.as_ref().filter(|_| c.numbers.values().flatten().any(asks)) else {
             return false;
@@ -264,11 +295,27 @@ impl AppState {
         // Whether the backup is of one other game, by its launcher's name, else by the list's.
         let of_one = |b: &crate::saves::store::Backup, g: &Game| {
             let all = |n: &str| named.get(&name_key(n)).filter(|v| !v.is_empty());
-            let Some(all) = all(b.launcher_name()).or_else(|| all(&b.list)) else { return false };
+            let all = all(b.launcher_name()).or_else(|| all(&b.list))?;
             // (From another launcher only when this one has none.)
             let same = all.iter().filter(|o| o.source == g.source).count();
             let one = if same > 0 { same == 1 } else { all.len() == 1 };
-            one && all.iter().all(|o| o.id != g.id)
+            let one = all.iter().find(|o| same == 0 || o.source == g.source).filter(|_| one);
+            one.copied().filter(|_| all.iter().all(|o| o.id != g.id))
+        };
+        // Its own backups are under another number: Lutris numbered the games anew.
+        let elsewhere = |g: &Game| {
+            let number = SavesConfig::number_key(g);
+            let own = format!("{number}-");
+            let its = |b: &crate::saves::store::Backup| {
+                let key = b.game.key();
+                b.game.source == g.source.key()
+                    && name_key(b.launcher_name()) == name_key(&g.name)
+                    && key != number
+                    && !key.starts_with(&own)
+            };
+            let named = named.get(&name_key(&g.name));
+            named.is_some_and(|v| v.iter().filter(|o| o.source == g.source).count() == 1)
+                && t.all.iter().flatten().any(its)
         };
         let mut found: Vec<(String, String)> = vec![];
         for g in self.library.games.iter().filter(|g| reuses(g.source)) {
@@ -278,7 +325,14 @@ impl AppState {
                 // (Its own are filed under its own id, once they are listed anew.)
                 let theirs = |b: &&crate::saves::store::Backup| name_key(b.launcher_name()) != name_key(&g.name);
                 let mut bs = bs.into_iter().flat_map(|bs| bs.iter()).filter(theirs).peekable();
-                if bs.peek().is_some() && bs.all(|b| of_one(b, g)) {
+                // The game came into the library after they were made, or the other one did (as it was
+                // added to Lutris again).
+                let new = |b: &crate::saves::store::Backup, o: &Game| {
+                    a.since == 0 && g.added > b.created || o.source == g.source && o.added > b.created.max(a.since)
+                };
+                let numbered_anew = elsewhere(g);
+                let theirs = |b| of_one(b, g).is_some_and(|o| numbered_anew || new(b, o));
+                if bs.peek().is_some() && bs.all(theirs) {
                     found.push((h.id.clone(), a.of.clone()));
                 }
             }
@@ -340,10 +394,6 @@ impl AppState {
     /// under it has another name. Each once, so the question is there before anything is backed up.
     pub(super) fn check_numbers(&mut self) {
         self.part_shared_folders();
-        // (A game added since may be the one asked about.)
-        if self.answer_anothers() {
-            self.save_config();
-        }
         let c = &self.config.save_backups;
         let Some(t) = self.saves.totals.as_ref().filter(|_| c.enabled) else { return };
         let mut named: std::collections::HashMap<String, Vec<String>> = Default::default();
@@ -379,7 +429,9 @@ impl AppState {
         let has = |c: &SavesConfig, key: &str| c.own.contains_key(key) || c.off.contains_key(key);
         let games = || self.library.games.iter().chain(&self.excl.games);
         let mut new = c.clone();
-        let owned: std::collections::HashSet<String> = games().flat_map(|g| c.linked(&c.key(g))).collect();
+        let mut owned: std::collections::HashSet<String> = games().flat_map(|g| c.linked(&c.key(g))).collect();
+        // (Nor what a game is asked about: it may be that one's.)
+        owned.extend(self.undecided());
         for (key, name) in c.names.iter().filter(|(k, _)| !owned.contains(*k) && has(c, k)) {
             // (Of a game that had several ids, what it had last, by any of its names.)
             if c.last_linked(key) != *key && has(c, &c.last_linked(key)) {
@@ -420,6 +472,14 @@ mod tests {
             games.iter().map(|(id, name)| ScannedGame::new(Source::Lutris, *id, *name)).collect();
         let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
         db.merge_scan(&games, &[Source::Lutris]).unwrap();
+        st.reload_library();
+        settle(st);
+    }
+
+    /// The game was added to the library a while after all the rest.
+    fn added_later(st: &mut AppState, name: &str) {
+        let db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+        db.set_added(id(st, name), crate::model::now_unix() + 1000).unwrap();
         st.reload_library();
         settle(st);
     }
@@ -780,6 +840,7 @@ mod tests {
         assert_eq!(names_in(&st, other), ["Another Quest"; 2]);
         assert_eq!(st.own_save_folders(other), [folder]);
         library(&mut st, &[("12", "Another Quest"), ("30", "Made-up Quest")]);
+        added_later(&mut st, "Made-up Quest");
         let quest = id(&st, "Made-up Quest");
         assert_eq!(names_in(&st, quest), ["Made-up Quest"]);
         assert_eq!(st.own_save_folders(quest), [quest_folder]);
@@ -842,6 +903,7 @@ mod tests {
         let (mut st, other, _) = number_reused(dir.path());
         assert!(st.number_ask(other).is_some_and(|a| !a.answered), "nobody has them");
         library(&mut st, &[("12", "Another Quest"), ("31", "Made-up Quest")]);
+        added_later(&mut st, "Made-up Quest");
         let ask = st.number_ask(id(&st, "Another Quest"));
         assert!(ask.is_none_or(|a| a.answered && !a.same));
         assert_eq!(names_in(&st, id(&st, "Made-up Quest")), ["Made-up Quest"]);
@@ -867,6 +929,74 @@ mod tests {
             all.iter_mut().flatten().filter(|b| b.path == path).for_each(|b| b.list = "Made-up Quest".into());
             st.name_backups();
             assert_eq!(ask(&st), asked, "{n} of that name");
+        }
+    }
+
+    /// The game that has the number 12 is renamed while another game of the library has its old name:
+    /// it is asked about its backups and added folder, and the other one gets neither meanwhile.
+    #[test]
+    fn a_renamed_game_is_asked_though_another_has_its_old_name() {
+        // (`seen`: Lodestar saw the name change; else an older one did.)
+        for (other, seen, same) in [
+            (Source::Lutris, true, true),
+            (Source::Lutris, false, false),
+            (Source::Steam, true, false),
+            (Source::Steam, false, true),
+        ] {
+            let case = format!("{other:?}, seen: {seen}, same: {same}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut st = AppState::for_test(dir.path());
+            st.config.save_backups.enabled = true;
+            st.config.save_backups.show_mark = true;
+            st.config.save_backups.folder = Some(dir.path().join("backups"));
+            let games = |st: &mut AppState, name: &str| {
+                let games =
+                    [ScannedGame::new(Source::Lutris, "12", name), ScannedGame::new(other, "30", "Made-up Quest")];
+                let mut db = crate::db::Db::open(&st.paths.db_file()).unwrap();
+                db.merge_scan(&games, &[Source::Lutris, Source::Steam]).unwrap();
+                st.reload_library();
+                settle(st);
+                settle(st);
+            };
+            games(&mut st, "Made-up Quest");
+            let of = |st: &AppState, number: &str| st.library.games.iter().find(|g| g.source_id == number).unwrap().id;
+            let folder = saves(&st, "quest", b"one");
+            let renamed = of(&st, "12");
+            st.add_own_save_folder(renamed, folder.clone());
+            // (On a new computer: from before the library was made.)
+            let at = if seen { 1_700_000_000 } else { crate::model::now_unix() + 10 };
+            old_backup(&st, "12", "Made-up Quest", &folder, at);
+            st.count_saves();
+            settle(&mut st);
+            if !seen {
+                let (c, file) = (st.config.save_backups.clone(), st.paths.db_file());
+                drop(st);
+                let g = [ScannedGame::new(Source::Lutris, "12", "MQ (old version)")];
+                crate::db::Db::open(&file).unwrap().merge_scan(&g, &[]).unwrap();
+                st = AppState::for_test(dir.path());
+                st.config.save_backups = c;
+            }
+            games(&mut st, "MQ (old version)");
+            st.count_saves();
+            settle(&mut st);
+            settle(&mut st);
+            let (renamed, other) = (of(&st, "12"), of(&st, "30"));
+            let ask = st.number_ask(renamed).unwrap_or_else(|| panic!("{case}: not asked"));
+            assert!(!ask.answered, "{case}: answered by itself");
+            let mark = |st: &AppState| {
+                super::super::mark_of(&st.saves, &st.config.save_backups, st.library.get(other).unwrap())
+            };
+            assert!(st.backups_of(other).is_empty() && mark(&st).is_none(), "{case}: the other game finds them");
+            assert!(st.own_save_folders(other).is_empty(), "{case}: the other game has the folder");
+            assert_eq!(st.backed_up_games().iter().map(|b| b.id).collect::<Vec<_>>(), [None], "{case}");
+            st.answer_number(renamed, "12", same);
+            settle(&mut st);
+            let (its, not) = if same { (renamed, other) } else { (other, renamed) };
+            assert_eq!(names_in(&st, its), ["Made-up Quest"], "{case}");
+            assert!(st.backups_of(not).is_empty() && st.own_save_folders(not).is_empty(), "{case}");
+            if same || st.library.get(other).unwrap().source == Source::Lutris {
+                assert_eq!(st.own_save_folders(its), [folder], "{case}");
+            }
         }
     }
 

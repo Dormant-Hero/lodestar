@@ -88,6 +88,9 @@ pub struct SavesState {
     numbers_recount: bool,
     /// … and those it is known of.
     numbers_known: std::collections::HashSet<(GameId, String)>,
+    /// Lutris games whose name changed this session ([`AppState::note_renamed`]), and when the last game
+    /// before that was added.
+    renamed: std::collections::HashMap<GameId, i64>,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
 }
@@ -674,6 +677,10 @@ impl AppState {
     /// The backup folder was listed, or the library changed: which backups are found by name.
     pub(crate) fn name_backups(&mut self) {
         self.forget_old_names();
+        // (A game added since may be the one asked about.)
+        if self.answer_anothers() {
+            self.save_config();
+        }
         self.follow_folders();
         self.saves.numbers_open = self.open_numbers();
         self.saves_limits_changed();
@@ -686,7 +693,8 @@ impl AppState {
     fn orphan_names(&self) -> std::collections::HashMap<String, i64> {
         let mut v = std::collections::HashMap::new();
         let Some(t) = self.saves.totals.as_ref() else { return v };
-        let owned = self.library_keys();
+        let mut owned = self.library_keys();
+        owned.extend(self.undecided());
         for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key()))) {
             for b in self.linked_backups(&bs[0].game.key()).into_iter().flatten() {
                 let keys = [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs)));
@@ -717,7 +725,8 @@ impl AppState {
     /// library and added again: Lutris gives such a game a new id).
     pub fn adopted_backups(&self, g: &Game) -> Vec<&[crate::saves::store::Backup]> {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
-        let owned = self.library_keys();
+        let mut owned = self.library_keys();
+        owned.extend(self.undecided());
         let names = game_names(&self.config.save_backups, g);
         // Those games before it left under its Lutris number: only as the player said.
         let c = &self.config.save_backups;
@@ -979,12 +988,16 @@ impl AppState {
                 by_name.entry(n).or_insert(g.id);
             }
         }
+        let undecided = self.undecided();
         let mut v: Vec<BackedUp> = vec![];
         let mut at: std::collections::HashMap<GameId, usize> = Default::default();
         for bs in &t.all {
             let Some(first) = bs.first() else { continue };
             // Its game by store and id, else (made under another id) by name.
             let id = by_ref.get(&first.game.key()).copied().or_else(|| {
+                if undecided.contains(&first.game.key()) {
+                    return None;
+                }
                 let bs = self.linked_backups(&first.game.key());
                 bs.into_iter()
                     .flat_map(|bs| bs.iter().map(move |b| (b, console_in(bs))))

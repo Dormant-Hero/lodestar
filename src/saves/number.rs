@@ -59,6 +59,10 @@ impl Holder {
     }
 }
 
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
 /// Whether what another game left is this game's.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -74,6 +78,10 @@ pub struct Ask {
     /// The added and left-out folders this game got with that.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gave: Vec<PathBuf>,
+    /// Lodestar saw the name of the game that is asked change (it was renamed, or is another game now):
+    /// a game added after this time isn't one that was there before. 0: it didn't.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub since: i64,
 }
 
 /// A game that shared the number before, with what is kept for it in the settings.

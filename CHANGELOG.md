@@ -53,10 +53,8 @@
   old prefix was backed up, and the page said "Backed up". Now both are.
 - **A folder you left out is never written to by a restore**, also not from a backup made before you left it out. The
   question before a restore says so. Include the folder again to restore it too.
-- **A game never gets another game's backups because Lutris gave it the same number.** Lutris can give a removed game's
-  number to the next game you add. Lodestar now keeps the two apart and, when it can't tell whether the backups are the
-  game's, asks you on its page. A game you moved keeps its backups; after you rename one in Lutris, Lodestar may ask once.
-  Nothing is deleted.
+- **Lodestar keeps the backups of a removed game apart from those of the game that got its Lutris number**, and asks you
+  when it can't tell whose they are.
 - A game you removed from Lutris and added again gets back the save folders you added for it and those you left out.
 
 ### Top bar
