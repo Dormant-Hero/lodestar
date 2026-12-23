@@ -66,10 +66,24 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             ch |= switch_row(
                 ui,
                 "Mark games that are backed up",
-                "A floppy disk with a tick beside the game's name, and on its page.",
+                "A floppy disk with a tick on games whose saves are backed up.",
                 &mut c.show_mark,
                 pal,
             );
+            if c.show_mark {
+                let sub = |ui: &mut Ui, title: &str, says: &str, on: &mut bool| {
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0);
+                        ui.vertical(|ui| changed = switch_row(ui, title, says, on, pal));
+                    });
+                    changed
+                };
+                ch |= sub(ui, "In the game list", "Beside the game's name.", &mut c.mark_list);
+                let page =
+                    "It also says there when the saves changed since the last backup, and offers to back them up.";
+                ch |= sub(ui, "On the game's page", page, &mut c.mark_page);
+            }
         }
     });
     if switched {

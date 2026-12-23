@@ -1953,6 +1953,45 @@ impl ControllerUi {
     }
 }
 
+/// A game whose saves changed since its backup has "Back up saves now" first in its Options, and
+/// the page's switch takes it away. No list has the mark here, so that switch isn't offered.
+#[test]
+fn options_offer_a_backup_when_the_saves_changed() {
+    use crate::saves::worker::{Folder, View};
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    let view = |changed| View {
+        backups: vec![a_backup("/b/new.zip", 1_800_000_000, false)],
+        folders: vec![Folder { path: "/s".into(), files: 1, bytes: 1 }],
+        known: true,
+        changed: Some(changed),
+        ..Default::default()
+    };
+    let offered = |ui: &ControllerUi, st: &AppState| {
+        labels_of(&ui.game_option_items(st, 1)).iter().position(|l| l == "Back up saves now")
+    };
+    st.saves.page_view = Some((1, Some(view(false))));
+    assert_eq!(offered(&ui, &st), None);
+    st.saves.page_view = Some((1, Some(view(true))));
+    assert_eq!(offered(&ui, &st), Some(0));
+    ui.open_game_options(&st, 1, 0.0);
+    ui.menu_act(&mut st, Act::BackUpSaves(1), 0.0);
+    assert!(st.saves.busy && ui.menus.is_empty(), "backed up, back on the page");
+    let marks = |st: &AppState| {
+        let on = |i: Item| (i.label.clone(), i.value.clone().unwrap_or_default());
+        let v: Vec<_> = ControllerUi::settings_items(st, 0).into_iter().map(on).collect();
+        ["Mark games that are backed up", "On the game's page", "In the game list"]
+            .map(|l| v.iter().find(|(label, _)| label == l).map(|(_, v)| v.clone()))
+    };
+    let on = Some("On".to_string());
+    assert_eq!(marks(&st), [on.clone(), on.clone(), None]);
+    settings::apply(&mut st.config, menu::Setting::SavesMarkPage);
+    assert_eq!(offered(&ui, &st), None);
+    assert_eq!(marks(&st)[1].as_deref(), Some("Off"));
+    settings::apply(&mut st.config, menu::Setting::SavesMark);
+    assert_eq!(marks(&st), [Some("Off".into()), None, None]);
+}
+
 /// The Library menu backs up the category the player is in: its games.
 #[test]
 fn the_category_line_backs_up_the_category_on_screen() {

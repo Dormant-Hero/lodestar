@@ -604,8 +604,7 @@ fn playing_text(
 /// The game page's "Saves" stat: what is known of its saves, short, and whether they are backed
 /// up (the mark's tick). Only while save backups are on and the mark is (Settings).
 fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
-    let c = &st.config.save_backups;
-    if !c.enabled || !c.show_mark {
+    if !st.config.save_backups.marks_page() {
         return None;
     }
     st.look_for_page(id);

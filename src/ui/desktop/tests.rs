@@ -2282,6 +2282,74 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
 }
 
+/// On the game's page, "Saves changed since backup" offers to back up now: two clicks. The switches under
+/// "Mark games that are backed up" show with it, and the one for the page takes the chip away.
+#[test]
+fn the_saves_chip_offers_to_back_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves.clone());
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        st.saves.page_view = None;
+        frame_with(ui, st, vec![]);
+        saves_settle(st);
+        for _ in 0..2 {
+            frame_with(ui, st, vec![]);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let not_yet = "Not backed up yet";
+    let count = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().filter(|(_, g)| g.text() == what).count()
+    };
+    let before = count(&look(&mut ui, &mut st), not_yet);
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    assert_eq!(count(&look(&mut ui, &mut st), not_yet), before + 1, "only when nothing backs it up by itself");
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let chip = "Saves changed since backup";
+    assert!(drawn_at(&look(&mut ui, &mut st), chip).is_none());
+    std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+    let shown = look(&mut ui, &mut st);
+    let at = drawn_at(&shown, chip).expect("the chip");
+    let buttons = count(&shown, "Back up now");
+    click_at(&mut ui, &mut st, at);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert_eq!(count(&shown, "Back up now"), buttons + 1, "offered");
+    let offer = drawn_last_at(&shown, "Back up now").unwrap();
+    click_at(&mut ui, &mut st, offer);
+    saves_settle(&mut st);
+    assert_eq!(st.backups_of(1).len().max(st.page_saves(1).unwrap().backups.len()), 2);
+    let shown = look(&mut ui, &mut st);
+    assert!(drawn_at(&shown, chip).is_none() && drawn_at(&shown, "Backed up").is_some());
+    st.config.save_backups.mark_page = false;
+    assert!(drawn_at(&look(&mut ui, &mut st), "Backed up").is_none());
+
+    ui.push(Action::Settings(settings::Tab::SaveBackups));
+    let settings = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+        }
+        let shown = frame_with(ui, st, vec![]);
+        let rows = ["Mark games that are backed up", "In the game list", "On the game's page"];
+        (
+            rows.map(|t| drawn_at(&shown, t).is_some()),
+            shown.iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>(),
+        )
+    };
+    let (rows, shown) = settings(&mut ui, &mut st);
+    assert_eq!(rows, [true; 3], "{shown:?}");
+    st.config.save_backups.show_mark = false;
+    assert_eq!(settings(&mut ui, &mut st).0, [true, false, false]);
+}
+
 /// The question before a restore is drawn over the list of backups however often it is opened,
 /// from the game's page or the list, with the backups listed before the window shows or after; and
 /// the second click of a double-click doesn't answer it.

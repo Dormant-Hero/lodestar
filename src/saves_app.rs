@@ -98,10 +98,14 @@ pub struct SavesState {
     /// Lutris games whose name changed this session ([`AppState::note_renamed`]), and when the last game
     /// before that was added.
     renamed: std::collections::HashMap<GameId, i64>,
+    /// When the saves of the game on the open page were last looked at (None: being looked at now).
+    page_looked: Option<std::time::Instant>,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
 }
 
+/// While a game's page is open, how often it looks whether the saves changed (by sizes and times only).
+const PAGE_AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long after "another Lodestar is busy" a game's page looks again.
 const LOCKED_AGAIN: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -356,10 +360,10 @@ pub fn never_played(g: &Game) -> bool {
     g.play_count == 0 && g.playtime_secs == 0 && g.last_played.is_none()
 }
 
-/// The game's mark in the lists (`show_mark`): its newest backup's time, when it has one and save
+/// The game's mark in the lists (`SavesConfig::marks_list`): its newest backup's time, when it has one and save
 /// backups are on. From the backup folder's counts (`Totals::per_game`), never a disk read.
 pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Option<i64> {
-    if !c.enabled || !c.show_mark {
+    if !c.marks_list() {
         return None;
     }
     let key = c.key(g);
@@ -1343,6 +1347,7 @@ impl AppState {
             && self.saves.page_emulators == emulators
             && self.saves.page_start.as_ref().is_none_or(as_then)
         {
+            self.watch_page(id);
             return;
         }
         let start = (g.launch.clone(), g.install_dir.clone(), g.launch_override.clone());
@@ -1352,6 +1357,24 @@ impl AppState {
         self.saves.page_view = Some((id, None));
         self.saves.looks += 1;
         self.saves_send(Job::Look { game });
+    }
+
+    /// The game's page is open: say soon when its saves change. Not while a game runs, nor while the
+    /// player is in another window (once back, it looks at once).
+    fn watch_page(&mut self, id: GameId) {
+        let Some((_, Some(view))) = &self.saves.page_view else { return };
+        let Some(at) = self.saves.page_looked.filter(|_| !view.seen.is_empty()) else { return };
+        if !self.launcher.active_games().is_empty() || !self.ctx().input(|i| i.focused) {
+            return;
+        }
+        match PAGE_AGAIN.checked_sub(at.elapsed()).filter(|left| !left.is_zero()) {
+            Some(left) => self.ctx().request_repaint_after(left),
+            None => {
+                let seen = view.seen.clone();
+                self.saves.page_looked = None;
+                self.saves_send(Job::Differs { id, seen });
+            }
+        }
     }
 
     /// What a game page's Saves section says first about this game (`page_view`, else what the
@@ -1423,6 +1446,18 @@ impl AppState {
             (false, None) if g.source == Source::Minecraft && !own => SaveStatus::NoWorlds,
             (false, None) => SaveStatus::NoSaves { shipped: false },
         })
+    }
+
+    /// The game's page reminds the player to back it up: its saves changed since its newest backup, or,
+    /// when it is only backed up by hand, it has saves and no backup.
+    pub fn needs_backup(&self, id: GameId) -> bool {
+        let by_hand = |g: &Game| self.game_when(g) == crate::saves::rules::When::ByHand;
+        self.config.save_backups.marks_page()
+            && match self.save_status(id) {
+                Some(SaveStatus::Changed { .. }) => true,
+                Some(SaveStatus::NotYet) => self.library.get(id).is_some_and(by_hand),
+                _ => false,
+            }
     }
 
     /// What to say about cloud saves before restoring these games: the one game's own note when it
@@ -1661,6 +1696,7 @@ impl AppState {
                 self.saves.looks = self.saves.looks.saturating_sub(usize::from(asked));
                 self.saves.locked_at = view.locked.then(std::time::Instant::now);
                 if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
+                    self.saves.page_looked = Some(std::time::Instant::now());
                     self.saves.page_view = Some((id, Some(view.clone())));
                 }
                 if self.saves.view.as_ref().is_some_and(|(v, _)| *v == id) {
@@ -1696,6 +1732,12 @@ impl AppState {
             }
             Done::Number { id, found } => self.number_settled(id, found),
             Done::Changes(keys) => self.saves_changed(keys),
+            Done::Differs { id, yes } => {
+                self.saves.page_looked = Some(std::time::Instant::now());
+                if yes {
+                    self.look_again(id);
+                }
+            }
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey(v) => self.saves.left_out = Some(v),
             Done::Contents { backup, holds } => {
@@ -2705,6 +2747,56 @@ mod tests {
             st.set_game_when(a.id, Some(When::Daily));
             assert!(st.config.save_backups.games.contains_key("lutris-34"));
         }
+    }
+
+    /// An open game page says by itself that the saves changed, and so do they in the lists it is asked
+    /// for; not while a game runs. Whether that is a reminder follows the switches.
+    #[test]
+    fn an_open_page_says_soon_that_the_saves_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        let id = game(&mut st);
+        st.saves.started = true;
+        st.config.save_backups.enabled = true;
+        st.config.save_backups.folder = Some(dir.path().join("backups"));
+        let saves = dir.path().join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("a.sav"), b"one").unwrap();
+        st.add_own_save_folder(id, saves.clone());
+        // (The window has the keyboard.)
+        let _ = st.ctx().clone().run_ui(egui::RawInput { focused: true, ..Default::default() }, |_| {});
+        // The page is drawn, a while after it last looked.
+        let drawn = |st: &mut AppState| {
+            if st.saves.page_looked.is_some() {
+                st.saves.page_looked = Instant::now().checked_sub(PAGE_AGAIN);
+            }
+            for _ in 0..2 {
+                st.look_for_page(id);
+                settle(st);
+            }
+            st.save_status(id).unwrap()
+        };
+        // Saves without a backup: said where backups are made by hand only.
+        assert_eq!(drawn(&mut st), SaveStatus::NotYet);
+        assert!(!st.needs_backup(id), "it is backed up when it closes");
+        st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+        assert!(st.needs_backup(id));
+        st.back_up_game_saves(id);
+        settle(&mut st);
+        assert!(drawn(&mut st).backed_up() && !st.needs_backup(id));
+        std::fs::write(saves.join("a.sav"), b"further on").unwrap();
+        st.launcher.pretend_running(id);
+        assert!(drawn(&mut st).backed_up(), "not looked at while a game runs");
+        st.launcher.pretend_stopped(id);
+        assert!(matches!(drawn(&mut st), SaveStatus::Changed { .. }) && st.needs_backup(id));
+        // Nothing is asked again before its time.
+        let sent = st.saves.sent;
+        st.look_for_page(id);
+        assert_eq!(st.saves.sent, sent);
+        st.config.save_backups.mark_page = false;
+        assert!(!st.needs_backup(id));
+        std::fs::write(saves.join("a.sav"), b"one").unwrap();
+        assert!(drawn(&mut st).backed_up(), "as in its backup again");
     }
 
     /// A page that found another Lodestar busy looks again after a while.

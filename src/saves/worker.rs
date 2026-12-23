@@ -119,6 +119,8 @@ pub enum Job {
     /// Which of these games' saves (by key) changed since they were last looked at in full, by their
     /// files' sizes and times (`changes`): those backed up when their saves change.
     Changes { keys: Vec<String> },
+    /// Whether the saves of the game on the open game page are still as they were (`View::seen`).
+    Differs { id: GameId, seen: Seen },
     /// What the backups use in all.
     /// `own`: the player's own folders, by game key.
     Totals { own: std::collections::BTreeMap<String, Vec<PathBuf>> },
@@ -156,9 +158,12 @@ impl Job {
             | Job::Numbers { games }
             | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
-            Job::Totals { .. } | Job::Contents { .. } | Job::CheckList { .. } | Job::Recover | Job::Changes { .. } => {
-                &mut []
-            }
+            Job::Totals { .. }
+            | Job::Contents { .. }
+            | Job::CheckList { .. }
+            | Job::Recover
+            | Job::Changes { .. }
+            | Job::Differs { .. } => &mut [],
             // (Never of emulated games.)
             Job::Learn(_) | Job::LearnEnd { .. } | Job::LearnStart { .. } => &mut [],
         }
@@ -212,6 +217,8 @@ impl View {
 /// What Look found.
 #[derive(Clone, Debug, Default)]
 pub struct View {
+    /// How the saves were, to tell when they change while the page is open.
+    pub seen: Seen,
     pub folders: Vec<Folder>,
     pub backups: Vec<Backup>,
     /// The list knows the game.
@@ -352,6 +359,11 @@ pub enum Done {
     },
     /// The games whose saves changed ([`Job::Changes`]), by key.
     Changes(Vec<String>),
+    /// [`Job::Differs`].
+    Differs {
+        id: GameId,
+        yes: bool,
+    },
     ListChecked {
         checked: Checked,
         meta: Meta,
@@ -522,6 +534,7 @@ fn do_job(
             | Job::Offers { .. }
             | Job::Numbers { .. }
             | Job::Changes { .. }
+            | Job::Differs { .. }
     );
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
@@ -576,6 +589,7 @@ fn do_job(
             }
             send(Done::Changes(changed));
         }
+        Job::Differs { id, seen } => send(Done::Differs { id, yes: seen.differs() }),
         Job::Recover => store::clean_parts(&ctx.folder),
         Job::CheckList { force } => {
             let checked = manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), force);
@@ -983,6 +997,7 @@ fn totals(
 
 fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list: bool) -> View {
     let l = find::locate(g, env, m);
+    let seen = see(g, env, &l);
     let size = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut folders = vec![];
     let own_files = find::own_file_dirs(g.own.iter().chain(l.moved.iter().map(|m| &m.now)));
@@ -1039,6 +1054,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
+        seen,
         changed,
         held,
         gone,

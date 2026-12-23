@@ -398,7 +398,13 @@ impl ControllerUi {
             Act::SavesWhen(id, w) => self.pick_saves_when(st, id, w),
             Act::SavesKeepMenu(id) => self.open_saves_keep(st, id, now),
             Act::SavesKeep(id, k) => self.pick_saves_keep(st, id, k),
-            Act::BackUpSaves(id) => st.back_up_game_saves(id),
+            Act::BackUpSaves(id) => {
+                st.back_up_game_saves(id);
+                // (From the game's Saves menu it stays: the backup is listed there.)
+                if matches!(self.menus.last().map(|m| &m.kind), Some(MenuKind::GameOptions(_))) {
+                    self.close_menus(st);
+                }
+            }
             Act::SavesNumber(id, of, same) => {
                 st.answer_number(id, &of, same);
                 self.refresh_save_backups(st);

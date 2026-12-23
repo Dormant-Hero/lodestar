@@ -210,6 +210,11 @@ pub struct SavesConfig {
     /// Mark the games whose saves are backed up (a floppy disk with a tick in the list, on the
     /// game page).
     pub show_mark: bool,
+    /// … in the game list, and on the game's page (none there without `show_mark`).
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub mark_list: bool,
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub mark_page: bool,
     /// The cloud sources ([`CloudSource::key`]) whose games are backed up with the others and
     /// after playing too. Not named: those games are backed up only one by one, by hand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -293,6 +298,8 @@ impl Default for SavesConfig {
             after_play: true,
             when: String::new(),
             show_mark: true,
+            mark_list: true,
+            mark_page: true,
             cloud_sources: vec![],
             folder: None,
             keep: 5,
@@ -323,6 +330,16 @@ impl SavesConfig {
             let order = |k: &String| CloudSource::ALL.iter().position(|s| s.key() == k);
             self.cloud_sources.sort_by_key(order);
         }
+    }
+
+    /// The game list marks the games that are backed up.
+    pub fn marks_list(&self) -> bool {
+        self.enabled && self.show_mark && self.mark_list
+    }
+
+    /// A game's page has the mark, and says when its saves changed since.
+    pub fn marks_page(&self) -> bool {
+        self.enabled && self.show_mark && self.mark_page
     }
 
     /// When games' saves are backed up on their own.
@@ -616,6 +633,22 @@ mod tests {
         assert_eq!(c.when(), When::ByHand);
         c = toml::from_str("after_play = true\nwhen = \"before-play\"").unwrap();
         assert_eq!(c.when(), When::AfterPlay);
+    }
+
+    /// Both places have the mark until one is switched off, and neither does without the main switch.
+    #[test]
+    fn where_the_mark_shows() {
+        let of = |t: &str| {
+            let c: SavesConfig = toml::from_str(t).unwrap();
+            assert_eq!(toml::from_str::<SavesConfig>(&toml::to_string(&c).unwrap()).unwrap(), c);
+            (c.marks_list(), c.marks_page())
+        };
+        assert_eq!(of("enabled = true"), (true, true));
+        assert_eq!(of("enabled = true\nmark_list = false"), (false, true));
+        assert_eq!(of("enabled = true\nmark_page = false"), (true, false));
+        assert_eq!(of("enabled = true\nshow_mark = false\nmark_list = true"), (false, false));
+        assert_eq!(of(""), (false, false));
+        assert!(!toml::to_string(&SavesConfig::default()).unwrap().contains("mark_"), "written once switched off");
     }
 
     /// A game's own choices stand over the ones for all games; without any it isn't written.

@@ -318,6 +318,7 @@ pub enum Setting {
     SaveBackups,
     /// Mark the games that are backed up.
     SavesMark,
+    SavesMarkPage,
     /// Back up this cloud source's games with the others too, or not.
     SavesCloud(crate::saves::CloudSource),
 }

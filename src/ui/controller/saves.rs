@@ -277,8 +277,19 @@ impl ControllerUi {
                 settings::on(c.show_mark),
                 Act::Setting(menu::Setting::SavesMark),
             )
-            .with_help("A floppy disk with a tick on the game page."),
+            .with_help("A floppy disk with a tick on games whose saves are backed up."),
         );
+        // (No list has the mark in controller mode: that switch is in desktop mode.)
+        if c.show_mark {
+            v.push(
+                Item::value(
+                    "On the game's page",
+                    settings::on(c.mark_page),
+                    Act::Setting(menu::Setting::SavesMarkPage),
+                )
+                .with_help("The page also says when the saves changed since the last backup."),
+            );
+        }
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));

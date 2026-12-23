@@ -190,6 +190,12 @@ impl ControllerUi {
             // Not installed: Install leads (Play would only fail or open the store anyway).
             items.push(Item::action(st.install_label(g), Act::Install(id)));
         } else {
+            // (Its page says so: this is one press away in Options, so it comes first.)
+            if st.needs_backup(id) {
+                let changed = matches!(st.save_status(id), Some(crate::saves_app::SaveStatus::Changed { .. }));
+                let why = if changed { "Saves changed" } else { "Not backed up yet" };
+                items.push(Item::value("Back up saves now", why, Act::BackUpSaves(id)));
+            }
             items.push(Item::action("Play", Act::Play(id)));
             // The game's other actions ("Settings", "Launcher" …); the main one is what Play runs.
             for (i, a) in g.edits.actions.iter().enumerate() {
