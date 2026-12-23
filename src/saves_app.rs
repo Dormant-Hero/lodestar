@@ -36,10 +36,15 @@ pub struct SavesState {
     pub list: Option<Meta>,
     /// A restore is running for this game.
     pub restoring: Option<GameId>,
+    /// What to add when the backup being restored turns out to be the saves there already: an
+    /// earlier one holds more.
+    fuller: Option<String>,
     /// The last restore's outcome for the open view (Ok = done, Err = why not).
     pub restored: Option<(GameId, Result<String, String>)>,
     /// "Over your total limit" was said this session (it is said once).
     told_over: bool,
+    /// The games said to be over the limit per game this session (each once).
+    told_over_game: std::collections::HashSet<String>,
     /// Backups once a day or week, or every few plays (schedule.rs).
     timer: schedule::Timer,
     /// How long backups are kept and their space, as the thread reads them when a job is done.
@@ -58,6 +63,8 @@ pub struct SavesState {
     pub show_page: bool,
     /// The game a game page's Saves section shows, and what was found (None while it looks).
     pub page_view: Option<(GameId, Option<View>)>,
+    /// … an emulated game's emulators as they were then: looked at again when they change.
+    page_emulators: PageEmulators,
 }
 
 /// A game with backups, as the Save backups page lists it.
@@ -90,13 +97,65 @@ pub fn latest_of(backups: &[crate::saves::store::Backup]) -> Option<&crate::save
     usable().find(|b| b.kind != Kind::BeforeRestore).or_else(|| usable().next())
 }
 
+/// An earlier backup that holds clearly more than `b`, so a restore of `b` may not bring back the
+/// saves the player is after: the game was started in a new, empty place (another Wine prefix), or
+/// began again, and what it wrote there was backed up since. The newest of them; None for the
+/// copies a restore kept.
+pub fn fuller<'a>(
+    backups: &'a [crate::saves::store::Backup],
+    b: &crate::saves::store::Backup,
+) -> Option<&'a crate::saves::store::Backup> {
+    backups
+        .iter()
+        .filter(|o| {
+            let real = !o.newer && o.kind != Kind::BeforeRestore && b.kind != Kind::BeforeRestore;
+            real && o.created < b.created && {
+                if o.shares_a_folder(b) {
+                    // The same folders: saves grow and shrink, so only when most of it is gone.
+                    o.saves_bytes > b.saves_bytes.saturating_mul(crate::saves::store::FAR_MORE)
+                } else {
+                    // Another folder: when it has clearly more.
+                    o.saves_bytes > b.saves_bytes.saturating_mul(2)
+                }
+            }
+        })
+        .max_by_key(|o| o.created)
+}
+
+/// [`fuller`], as the question before a restore says it.
+fn fuller_note(backups: &[crate::saves::store::Backup], b: &crate::saves::store::Backup) -> Option<String> {
+    use crate::saves::{contents::files_label, size_label};
+    let o = fuller(backups, b)?;
+    let elsewhere =
+        if o.shares_a_folder(b) { "" } else { " It is from when the game kept its saves in another folder." };
+    Some(format!(
+        "An earlier backup, from {}, holds more: {}, {} (this one: {}, {}).{elsewhere} If the saves you want aren't in this \
+         one, restore the earlier one.",
+        crate::saves::store::when_in_text(o.created),
+        files_label(o.files),
+        size_label(o.saves_bytes),
+        files_label(b.files),
+        size_label(b.saves_bytes),
+    ))
+}
+
+/// The emulators found (which look for them it was, 0: none yet), and the game's own choice of
+/// emulator, profile and arguments.
+type PageEmulators = Option<(usize, Option<String>, Option<String>, String)>;
+
+fn page_emulators(g: &Game) -> PageEmulators {
+    g.emu.as_ref()?;
+    let found = crate::emulation::registry::current().map_or(0, |r| std::sync::Arc::as_ptr(&r) as usize);
+    Some((found, g.edits.emulator.clone(), g.edits.emulator_profile.clone(), g.edits.emulator_args.clone()))
+}
+
 /// What a game page's Saves section says about a game, first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveStatus {
     /// Save backups are switched off.
     Off,
-    /// An emulated game: its emulator's saves aren't backed up (yet).
-    Emulated,
+    /// An emulated game that isn't downloaded.
+    NoRom,
     /// Streamed: its saves stay where it runs.
     Streamed,
     /// Looking for its saves.
@@ -120,6 +179,8 @@ pub enum SaveStatus {
     /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
     /// games too.
     Unknown { shared: bool },
+    /// An emulated game whose emulator's save place can't be told.
+    Unplaced(crate::saves::emu::Unplaced),
 }
 
 impl SaveStatus {
@@ -129,7 +190,8 @@ impl SaveStatus {
         let backups = |n: usize| if n == 1 { "1 backup".to_string() } else { format!("{n} backups") };
         match self {
             SaveStatus::Off => "Save backups are off (Settings → Save backups).".into(),
-            SaveStatus::Emulated => "Emulator saves aren't backed up yet.".into(),
+            SaveStatus::NoRom => "Not on this computer, so there are no saves here to back up.".into(),
+            SaveStatus::Unplaced(why) => why.line(),
             SaveStatus::Streamed => "A streamed game's saves stay where it runs.".into(),
             SaveStatus::Looking => "Looking for its saves…".into(),
             SaveStatus::Locked => crate::saves::LOCKED_NOTE.into(),
@@ -164,15 +226,15 @@ impl SaveStatus {
         use crate::saves::store::ago_label;
         match self {
             SaveStatus::Off => "Off".into(),
-            SaveStatus::Emulated | SaveStatus::NotYet => "Not backed up yet".into(),
-            SaveStatus::Streamed | SaveStatus::Looking | SaveStatus::Locked => String::new(),
+            SaveStatus::NotYet => "Not backed up yet".into(),
+            SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Looking | SaveStatus::Locked => String::new(),
             SaveStatus::BackedUp { when, .. } => format!("Backed up {}", ago_label(*when, now)),
             SaveStatus::Last { when, .. } => format!("Last backup {}", ago_label(*when, now)),
             SaveStatus::Changed { .. } => "Changed since the last backup".into(),
             SaveStatus::Cloud(c) => format!("In {}", crate::saves::cloud_name(c)),
             SaveStatus::InBackups { .. } => "In your backups".into(),
             SaveStatus::NoSaves { .. } => "No saves yet".into(),
-            SaveStatus::Unknown { .. } => "Folder not known".into(),
+            SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
         }
     }
 
@@ -191,7 +253,9 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
     let key = format!("{}-{}", g.source.key(), g.source_id);
     let own = s.totals.as_ref()?.per_game.get(&key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
     // Else its backups from when it had another id (found by its name).
-    own.or_else(|| [g.display_name(), g.name.as_str()].map(name_key).iter().find_map(|k| s.orphans.get(k).copied()))
+    own.or_else(|| {
+        [g.display_name(), &g.name].iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied())
+    })
 }
 
 /// A name as backups are matched by once a game's id has changed (it was removed from the
@@ -199,6 +263,25 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
 /// Escape" and "Rayman 2 - The Great Escape" are one).
 pub fn name_key(s: &str) -> String {
     s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// A name as [`SavesState::orphans`] has it: a game of that name on another console (`console`, empty
+/// for a PC game) is another game.
+fn orphan_key(name: &str, console: &str) -> String {
+    match name_key(name) {
+        k if k.is_empty() || console.is_empty() => k,
+        k => format!("{k} ({console})"),
+    }
+}
+
+/// An emulated game's console, empty for other games.
+fn console_of(g: &Game) -> &str {
+    g.emu.as_ref().map_or("", |e| &e.platform)
+}
+
+/// The console of a folder of backups: the copy a restore keeps doesn't say it.
+fn console_in(bs: &[crate::saves::store::Backup]) -> &str {
+    bs.iter().map(|b| b.console.as_str()).find(|c| !c.is_empty()).unwrap_or_default()
 }
 
 /// A library game's names, as [`name_key`]s.
@@ -228,6 +311,8 @@ pub enum LeftOut {
     Unknown,
     /// In a Wine prefix other games may share: nothing is guessed there.
     SharedPrefix,
+    /// Emulated, and Lodestar can't tell where their emulator saves.
+    Emulated,
     /// No saves on this computer.
     NoSaves,
 }
@@ -238,6 +323,7 @@ impl LeftOut {
             Outcome::Cloud(_, s) => LeftOut::Cloud(*s),
             Outcome::NoSaves { why: crate::saves::report::Why::NoEntry, .. } => LeftOut::Unknown,
             Outcome::NoSaves { why: crate::saves::report::Why::SharedPrefix, .. } => LeftOut::SharedPrefix,
+            Outcome::NoSaves { why: crate::saves::report::Why::Unplaced(_), .. } => LeftOut::Emulated,
             _ => LeftOut::NoSaves,
         }
     }
@@ -247,6 +333,7 @@ impl LeftOut {
             LeftOut::Cloud(s) => format!("{} keeps their saves in its cloud", s.name()),
             LeftOut::Unknown => "Lodestar doesn't know where their saves are".into(),
             LeftOut::SharedPrefix => "In a Wine prefix other games may share".into(),
+            LeftOut::Emulated => "Emulated games whose saves Lodestar can't find yet".into(),
             LeftOut::NoSaves => "No saves found on this computer".into(),
         }
     }
@@ -302,10 +389,23 @@ impl Went {
     }
 }
 
-/// What a finished restore adds after "Saves restored": files that changed while it ran and
-/// files it left alone (empty when neither).
-pub fn restore_notes(r: &crate::saves::restore::Restored) -> String {
+/// What a finished restore adds after "Saves restored": where they are when that isn't where they
+/// were backed up, files that changed while it ran and files it left alone (empty when none).
+pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String {
     let mut t = vec![];
+    if let Some((then, now)) = r.moved.first() {
+        let short = |p: &Path| crate::saves::short_path(p, home);
+        let more = match r.moved.len() - 1 {
+            0 => String::new(),
+            1 => " (and one more folder)".to_string(),
+            n => format!(" (and {n} more folders)"),
+        };
+        t.push(format!(
+            "They were backed up from {} and are now in {}, where the game keeps them today{more}.",
+            short(then),
+            short(now)
+        ));
+    }
     if !r.kept.is_empty() {
         t.push(format!(
             "{} file(s) changed while restoring; the earlier version of each is kept beside it as \
@@ -329,9 +429,15 @@ impl Batch {
     }
 }
 
-/// Games whose saves Lodestar can look for (not emulated, streamed or cloud games yet).
+/// Games whose saves Lodestar can look for: not streamed or cloud games, nor a RomM game that isn't
+/// downloaded.
 pub fn can_back_up(g: &Game) -> bool {
-    !matches!(g.source, Source::Emulator | Source::Romm | Source::Moonlight) && !g.is_cloud()
+    !no_rom(g) && g.source != Source::Moonlight && !g.is_cloud()
+}
+
+/// An emulated game without its game file here.
+fn no_rom(g: &Game) -> bool {
+    matches!(g.source, Source::Emulator | Source::Romm) && g.emu.is_none()
 }
 
 impl AppState {
@@ -387,8 +493,14 @@ impl AppState {
         }
     }
 
-    fn saves_send(&mut self, job: Job) {
+    fn saves_send(&mut self, mut job: Job) {
         let ctx = self.saves_ctx();
+        // Which files are games', for the last check of an emulated game's saves.
+        let mut emulated = job.games_mut().iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
+        if emulated.peek().is_some() {
+            let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
+            emulated.for_each(|e| e.roms = Some(roms.clone()));
+        }
         if self.saves.worker.is_none() {
             let ui = self.ctx().clone();
             self.saves.worker = Some(Worker::start(move || ui.request_repaint()));
@@ -433,14 +545,15 @@ impl AppState {
     }
 
     /// The newest backup of each name whose backups no game of the library owns by store and id
-    /// (`SavesState::orphans`), by `name_key`.
+    /// (`SavesState::orphans`), by [`orphan_key`].
     fn orphan_names(&self) -> std::collections::HashMap<String, i64> {
         let mut v = std::collections::HashMap::new();
         let Some(t) = self.saves.totals.as_ref() else { return v };
         let owned = self.library_keys();
         for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key()))) {
             for b in bs {
-                for k in [name_key(&b.game.name), name_key(&b.list)].into_iter().filter(|k| !k.is_empty()) {
+                let keys = [&b.game.name, &b.list].map(|n| orphan_key(n, console_in(bs)));
+                for k in keys.into_iter().filter(|k| !k.is_empty()) {
                     let e = v.entry(k).or_insert(b.created);
                     *e = (*e).max(b.created);
                 }
@@ -464,6 +577,7 @@ impl AppState {
         t.all
             .iter()
             .filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key())) && backups_named(bs, &names))
+            .filter(|bs| console_in(bs) == console_of(g))
             .map(Vec::as_slice)
             .collect()
     }
@@ -590,7 +704,9 @@ impl AppState {
             .collect();
         if games.is_empty() {
             if kind == Kind::Manual {
-                self.notify("Emulated, streamed and cloud games' saves can't be backed up.");
+                self.notify(
+                    "Saves of streamed and cloud games, and of games that aren't downloaded, can't be backed up.",
+                );
             }
             return;
         }
@@ -630,6 +746,7 @@ impl AppState {
             return;
         }
         let game = self.game_info_adopting(g);
+        self.saves.fuller = self.fuller_backup_note(id, &backup);
         self.saves.restoring = Some(id);
         self.saves.restored = None;
         self.saves_send(Job::Restore { game, backup });
@@ -676,7 +793,8 @@ impl AppState {
         let mut games: Vec<&Game> = self.library.games.iter().collect();
         games.sort_by_key(|g| (!g.installed, g.id));
         for g in games {
-            for n in [g.display_name(), g.name.as_str()].map(name_key).into_iter().filter(|k| !k.is_empty()) {
+            let names = [g.display_name(), g.name.as_str()].map(|n| orphan_key(n, console_of(g)));
+            for n in names.into_iter().filter(|k| !k.is_empty()) {
                 by_name.entry(n).or_insert(g.id);
             }
         }
@@ -687,7 +805,7 @@ impl AppState {
             // Its game by store and id, else (made under another id) by name.
             let id = by_ref.get(&(first.game.source.as_str(), first.game.source_id.as_str())).copied().or_else(|| {
                 bs.iter()
-                    .flat_map(|b| [name_key(&b.game.name), name_key(&b.list)])
+                    .flat_map(|b| [&b.game.name, &b.list].map(|n| orphan_key(n, console_in(bs))))
                     .find_map(|k| by_name.get(&k).copied().filter(|_| !k.is_empty()))
             });
             if let Some(i) = id.and_then(|id| at.get(&id).copied()) {
@@ -732,6 +850,37 @@ impl AppState {
     /// A game's newest backup this Lodestar can restore.
     pub fn latest_backup(&self, id: GameId) -> Option<crate::saves::store::Backup> {
         latest_of(&self.backups_of(id)).cloned()
+    }
+
+    /// What to say before restoring `backup` when an earlier backup of the game holds more.
+    pub fn fuller_backup_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let mut list = self.backups_of(id);
+        if list.is_empty()
+            && let Some((_, Some(v))) = self.saves.view.as_ref().filter(|(v, _)| *v == id)
+        {
+            list = v.backups.clone();
+        }
+        let b = list.iter().find(|b| b.path == backup)?;
+        fuller_note(&list, b)
+    }
+
+    /// The same for the newest backup of several games: which of them to look at first.
+    pub fn fuller_backups_note(&self, ids: &[GameId]) -> Option<String> {
+        let of: Vec<&str> = ids
+            .iter()
+            .filter(|id| {
+                let list = self.backups_of(**id);
+                latest_of(&list).is_some_and(|b| fuller(&list, b).is_some())
+            })
+            .filter_map(|id| self.library.get(*id).map(Game::display_name))
+            .collect();
+        (!of.is_empty()).then(|| {
+            format!(
+                "{}: an earlier backup holds more than the newest one. If the saves you want are in that one, restore it \
+                 from the game's own backups instead.",
+                names(&of)
+            )
+        })
     }
 
     /// "Restore latest" for these games, one after the other: each game's newest backup goes back
@@ -799,11 +948,16 @@ impl AppState {
     /// A game page shows this game's Saves section: what is found, once (again after a backup or
     /// a restore of it, or a folder added).
     pub fn look_for_page(&mut self, id: GameId) {
-        if !self.config.save_backups.enabled || self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
+        if !self.config.save_backups.enabled {
             return;
         }
         let Some(g) = self.library.get(id).filter(|g| can_back_up(g)) else { return };
+        let emulators = page_emulators(g);
+        if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) && self.saves.page_emulators == emulators {
+            return;
+        }
         let game = self.game_info_adopting(g);
+        self.saves.page_emulators = emulators;
         self.saves.page_view = Some((id, None));
         self.saves_send(Job::Look { game });
     }
@@ -812,8 +966,8 @@ impl AppState {
     /// backup folder's list knows while it looks).
     pub fn save_status(&self, id: GameId) -> Option<SaveStatus> {
         let g = self.library.get(id)?;
-        if matches!(g.source, Source::Emulator | Source::Romm) {
-            return Some(SaveStatus::Emulated);
+        if no_rom(g) {
+            return Some(SaveStatus::NoRom);
         }
         if !can_back_up(g) {
             return Some(SaveStatus::Streamed);
@@ -835,6 +989,12 @@ impl AppState {
         let latest = latest_of(&v.backups);
         let found = !v.folders.is_empty() && !v.shipped;
         let own = !self.own_save_folders(id).is_empty();
+        // (Whatever its other actions saved, or its backups hold: what Play uses isn't backed up.)
+        match &v.unplaced {
+            Some(crate::saves::emu::Unplaced::NotLooked) => return Some(SaveStatus::Looking),
+            Some(why) if !own => return Some(SaveStatus::Unplaced(why.clone())),
+            _ => {}
+        }
         Some(match (found, latest) {
             (true, Some(b)) if v.changed == Some(true) => {
                 SaveStatus::Changed { when: b.created, count: v.backups.len() }
@@ -1001,7 +1161,7 @@ impl AppState {
                 self.saves.restoring = None;
                 let went = match result {
                     Ok(r) if r.same => Went::Same,
-                    Ok(r) => Went::Restored { notes: restore_notes(&r) },
+                    Ok(r) => Went::Restored { notes: restore_notes(&r, &self.paths.home) },
                     Err(why) => {
                         log::info!("save backups: {name}: the restore didn't go ahead");
                         Went::Not(why)
@@ -1024,7 +1184,10 @@ impl AppState {
             Done::Restored { id, name, result, tidy } => {
                 self.saves.restoring = None;
                 let line = match &result {
-                    Ok(r) if r.same => Ok(format!("{name}'s saves are already the ones in this backup.")),
+                    Ok(r) if r.same => {
+                        let note = self.saves.fuller.take().map(|n| format!(" {n}")).unwrap_or_default();
+                        Ok(format!("{name}'s saves are already the ones in this backup.{note}"))
+                    }
                     Ok(r) => {
                         let mut t = format!("Saves restored for {name}.");
                         if r.undo.is_some() {
@@ -1033,7 +1196,7 @@ impl AppState {
                                  back (files this restore added stay).",
                             );
                         }
-                        let notes = restore_notes(r);
+                        let notes = restore_notes(r, &self.paths.home);
                         if !notes.is_empty() {
                             t.push(' ');
                             t.push_str(&notes);
@@ -1092,6 +1255,11 @@ impl AppState {
                                  add its save folder (Save backups… in desktop mode)."
                             ))
                         }
+                        Outcome::NoSaves { why: crate::saves::report::Why::Unplaced(u), .. }
+                            if one && kind == Kind::Manual =>
+                        {
+                            self.notify(format!("{name}: nothing backed up. {}", u.line()))
+                        }
                         Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
                             format!("No saves of {name} were found on this computer.")
                         } else {
@@ -1149,9 +1317,15 @@ impl AppState {
 
     /// The limits removed something, or a game is over them: said (`quiet`: only in Settings).
     fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy, quiet: bool) {
-        // Still over the total after removing all it may: said once a session (the backups left
-        // are the newest of each game and those made before a restore).
-        if tidy.over_total.is_some() && tidy.removed.is_empty() && tidy.over_game.is_empty() {
+        // A game over its limit with what is always kept is so after every play: said once.
+        let told = &mut self.saves.told_over_game;
+        tidy.over_game.retain(|(name, _)| !told.contains(name));
+        if !quiet {
+            told.extend(tidy.over_game.iter().map(|(name, _)| name.clone()));
+        }
+        // Still over the total after removing all it may, as after every backup from then on: said
+        // once a session (the backups left are those always kept: `store::enforce`).
+        if tidy.over_total.is_some() {
             if self.saves.told_over {
                 tidy.over_total = None;
             }
@@ -1256,7 +1430,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
         .collect();
     let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
     let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
-    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared;
+    let emulated = count(&|r| matches!(r, Outcome::NoSaves { why: Why::Unplaced(_), .. }));
+    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared - emulated;
     let mut t = if made > 0 {
         let made_names: Vec<&str> = last.made.iter().map(|(_, n, _)| n.as_str()).collect();
         format!(
@@ -1295,11 +1470,17 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
              in a game's Save backups…)"
         ));
     }
+    if emulated > 0 {
+        out.push(format!("{emulated} emulated whose saves Lodestar can't find yet"));
+    }
     if !out.is_empty() {
         t.push_str(&format!(" Left out: {}.", out.join("; ")));
     }
     t
 }
+
+#[cfg(test)]
+mod restore_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1340,6 +1521,7 @@ mod tests {
             Outcome::NoSaves { known: true, why: Why::NoPrefix },
             Outcome::NoSaves { known: false, why: Why::NoEntry },
             Outcome::NoSaves { known: false, why: Why::SharedPrefix },
+            Outcome::NoSaves { known: false, why: Why::Unplaced(crate::saves::emu::Unplaced::NoEmulator) },
             Outcome::Failed("disk".into()),
         ];
         let all: Vec<&Outcome> = r.iter().collect();
@@ -1348,15 +1530,16 @@ mod tests {
         let last = last_all(&results);
         assert_eq!(last.made, [(0, "Game 0".to_string(), 1024)]);
         assert_eq!(last.same, [(1, "Game 1".to_string())]);
-        assert_eq!(last.left.len(), 7);
-        assert_eq!(last.failed, [(9, "Game 9".to_string(), "disk".to_string())]);
+        assert_eq!(last.left.len(), 8);
+        assert_eq!(last.failed, [(10, "Game 10".to_string(), "disk".to_string())]);
         assert_eq!(
             summary(&all, 1, 1024, 1, &last),
             "Save backups: saves of 1 game backed up (1 KB): Game 0. 1 game had no changes since the last backup. 1 game \
              couldn't be backed up. Left out: 3 kept in their store's cloud (Steam 2, Heroic 1; Settings → Save \
              backups → Advanced can include them); 2 with no saves on this computer; 1 that Lodestar doesn't know \
              where their saves are (add the folder in a game's Save backups…); 1 in a Wine prefix that may hold \
-             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…)."
+             other games, whose saves Lodestar doesn't know (add the folder in a game's Save backups…); 1 emulated \
+             whose saves Lodestar can't find yet."
         );
         let same = [Outcome::Same, Outcome::Same];
         let all: Vec<&Outcome> = same.iter().collect();
@@ -1380,6 +1563,8 @@ mod tests {
             saves_bytes: 0,
             newer,
             list: String::new(),
+            console: String::new(),
+            roots: vec![],
         };
         let v = [
             b("newer.zip", Kind::Manual, true),
@@ -1389,6 +1574,53 @@ mod tests {
         assert_eq!(latest_of(&v).map(|b| b.path.clone()), Some("real.zip".into()));
         assert_eq!(latest_of(&v[..2]).map(|b| b.path.clone()), Some("undo.zip".into()), "nothing else");
         assert_eq!(latest_of(&v[..1]), None);
+    }
+
+    /// Backups found by name are another game's when that game is on another console or the PC.
+    #[test]
+    fn backups_found_by_name_are_of_the_same_console() {
+        let t = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(t.path());
+        (st.config.save_backups.enabled, st.config.save_backups.show_mark) = (true, true);
+        let game = |id: GameId, console: &str| {
+            let emu = crate::model::EmuRef { platform: console.into(), ..Default::default() };
+            let (source, emu) = if console.is_empty() { (Source::Gog, None) } else { (Source::Emulator, Some(emu)) };
+            Game { id, source, source_id: id.to_string(), emu, ..Game::blank("Made-up Blocks") }
+        };
+        st.library.replace(vec![game(1, "nintendo_gameboy"), game(2, "nintendo_nes"), game(3, "")]);
+        let b = |id: &str, console: &str, kind, created| crate::saves::store::Backup {
+            path: format!("/b/{id}/{created}.zip").into(),
+            game: crate::saves::archive::GameRef {
+                source: "gone".into(),
+                source_id: id.into(),
+                name: "Made-up Blocks".into(),
+            },
+            created,
+            kind,
+            size: 0,
+            files: 1,
+            saves_bytes: 0,
+            newer: false,
+            list: String::new(),
+            console: console.into(),
+            roots: vec![],
+        };
+        st.saves.totals = Some(crate::saves::worker::Totals {
+            // The copy a restore keeps doesn't say the console; the others in its folder do.
+            all: vec![
+                vec![b("gb", "", Kind::BeforeRestore, 20), b("gb", "nintendo_gameboy", Kind::Manual, 10)],
+                vec![b("pc", "", Kind::Manual, 30)],
+            ],
+            ..Default::default()
+        });
+        st.name_backups();
+        let ids = |id| st.backups_of(id).iter().map(|b| b.game.source_id.clone()).collect::<Vec<_>>();
+        assert_eq!((ids(1), ids(2), ids(3)), (vec!["gb".into(), "gb".into()], vec![], vec!["pc".into()]));
+        let mark = |id| mark_of(&st.saves, &st.config.save_backups, st.library.get(id).unwrap());
+        assert_eq!((mark(1), mark(2), mark(3)), (Some(20), None, Some(30)));
+        let listed: Vec<(Option<GameId>, usize)> =
+            st.backed_up_games().iter().map(|b| (b.id, b.backups.len())).collect();
+        assert_eq!(listed, [(Some(3), 1), (Some(1), 2)]);
     }
 
     #[test]

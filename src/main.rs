@@ -6,6 +6,8 @@ mod addons;
 mod app;
 mod app_icon_app;
 mod app_locate;
+mod app_menu;
+mod app_menu_app;
 mod art;
 mod art_app;
 mod autostart;

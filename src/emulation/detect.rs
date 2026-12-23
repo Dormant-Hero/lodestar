@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 mod flatpak;
+pub(crate) use flatpak::xdg_user_dir;
 pub use flatpak::*;
 mod steam;
 

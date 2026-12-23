@@ -138,7 +138,7 @@ fn read_small(path: &Path) -> std::io::Result<String> {
 }
 
 /// Recursively list `*.desktop` files with their desktop file id.
-fn collect_desktop_files(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) {
+pub(crate) fn collect_desktop_files(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) {
     if depth > 4 {
         return;
     }

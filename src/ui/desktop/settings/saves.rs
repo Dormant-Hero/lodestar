@@ -323,7 +323,7 @@ fn uses_line(st: &AppState) -> (String, String) {
     let mut sub =
         format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game's saves", "games' saves"));
     if st.config.save_backups.total_limit_mb.is_some_and(|mb| t.bytes > mb.saturating_mul(1024 * 1024)) {
-        sub.push_str(" · Over the space you set: the oldest go at the next backup");
+        sub.push_str(" · Over the space you set: the oldest go at the next backup, except those always kept");
     }
     (format!("Backups use {}", size_label(t.bytes)), sub)
 }
@@ -343,8 +343,9 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     });
     hint_text(
         ui,
-        "Over a limit, the oldest backups go first. Each game's newest backup, and the backups made before a \
-         restore, are always kept. This page notes the latest removal until Lodestar closes.",
+        "Over a limit, the oldest backups go first. Always kept: each game's newest backup from each place it has \
+         saved in, one that held far more than the later ones, and those made before a restore. This page notes the \
+         latest removal until Lodestar closes.",
         pal,
     );
     ui.add_space(8.0);

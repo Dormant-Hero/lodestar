@@ -27,6 +27,8 @@ const SOON: Duration = Duration::from_secs(5);
 const CLOSED: Duration = Duration::from_secs(30);
 /// Games in one go (the backup thread also stops between two when the player asks for something).
 const AT_ONCE: usize = 20;
+/// … this many emulated games counting as one.
+const EMULATED_AS_ONE: usize = 15;
 /// Until a game is tried again, in seconds: its backup failed, or it had no saves here (its drive
 /// may not be there).
 const FAILED: i64 = 3_600;
@@ -183,13 +185,19 @@ impl AppState {
     fn back_up_due(&mut self, now: i64) -> bool {
         self.schedule();
         let Some(s) = &self.saves.timer.schedule else { return false };
+        // (Emulated games wait until their emulators were looked for.)
+        let emulators = crate::emulation::registry::current().is_some();
         let games: Vec<GameInfo> = self
             .library
             .games
             .iter()
-            .filter(|g| super::can_back_up(g))
+            .filter(|g| super::can_back_up(g) && (emulators || g.emu.is_none()))
             .filter(|g| s.due(&SavesConfig::key(g), self.game_when(g), now))
-            .take(AT_ONCE)
+            // Emulated games cost little (nothing is searched), and there may be thousands.
+            .scan(0, |sum, g| {
+                *sum += if g.emu.is_some() { 1 } else { EMULATED_AS_ONE };
+                (*sum <= AT_ONCE * EMULATED_AS_ONE).then_some(g)
+            })
             .map(|g| self.game_info(g))
             .collect();
         if games.is_empty() {
@@ -290,6 +298,8 @@ impl AppState {
             .games
             .iter()
             .filter(|(_, r)| names.contains(&super::name_key(&r.name)))
+            // (Which console a removed emulated game was on isn't known.)
+            .filter(|(k, _)| g.emu.is_none() && !k.starts_with("emulator-") && !k.starts_with("romm-"))
             .find(|(k, _)| !self.library.games.iter().any(|g| SavesConfig::key(g) == **k))?;
         let mut rules = rules.clone();
         let own = SavesConfig::key(g);
@@ -413,6 +423,24 @@ mod tests {
             assert_eq!(kinds(&mut st, id).len(), before, "{w:?}");
             assert!(matches!(st.save_status(id), Some(super::super::SaveStatus::Changed { .. })), "its page says so");
         }
+    }
+
+    /// Over a limit with only what is always kept, it is so after every backup, though the one
+    /// before goes each time: said once, and a quiet run (only Settings has it) isn't that once.
+    #[test]
+    fn being_over_a_limit_is_said_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, ..) = setup(dir.path());
+        let mut over = |quiet: bool| {
+            let tidy = crate::saves::store::Tidy {
+                removed: vec![("Quest".into(), 1, 1)],
+                over_game: vec![("Quest".into(), 9)],
+                over_total: Some(9),
+            };
+            st.saves_tidied(tidy, quiet);
+            st.saves.notice.clone().unwrap().matches("over your").count()
+        };
+        assert_eq!([true, true, false, false, true].map(&mut over), [2, 2, 2, 0, 0]);
     }
 
     /// Once a day: a game whose saves changed is backed up quietly (no message, no progress), one
