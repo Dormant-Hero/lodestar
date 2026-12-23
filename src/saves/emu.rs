@@ -113,6 +113,15 @@ fn moves_saves(word: &str) -> bool {
     MOVES_SAVES.contains(&word.split('=').next().unwrap_or(word)) || short("-c") || short("-s")
 }
 
+const FAMICOM_DISK: &str = "nintendo_famicom_disk";
+
+/// Whether people keep games of the consoles `a` and `b` in one folder: a console's disks with its
+/// cartridges, a handheld's colour games with its others.
+fn same_shelf(a: &str, b: &str) -> bool {
+    const SHELVES: &[[&str; 2]] = &[["nintendo_gameboy", "nintendo_gameboycolor"], ["nintendo_nes", FAMICOM_DISK]];
+    a == b || SHELVES.iter().any(|s| s.contains(&a) && s.contains(&b))
+}
+
 /// The core `words` start RetroArch with. None: none, or more than one.
 fn only_core(words: &[String]) -> Option<&str> {
     let given = words.iter().enumerate().filter_map(|(i, w)| match w.as_str() {
@@ -265,9 +274,12 @@ impl EmuGame {
                 return Err(Unplaced::Away);
             }
             let Some(dir) = filing.dir(core.library, f) else { continue };
-            let beside_rom = f.parent().is_some_and(|d| real(d) == dir);
+            // (A disk's `.ips` or `.ups` is where its core keeps what the player changed, there too.)
+            let disk = e.platform == FAMICOM_DISK
+                || f.extension().is_some_and(|x| x.eq_ignore_ascii_case("fds") || x.eq_ignore_ascii_case("qd"));
+            let patch_place = !disk && f.parent().is_some_and(|d| real(d) == dir);
             for (sub, end) in core.files {
-                if (shared && *end == ".srm") || (beside_rom && cores::PATCHES.contains(end)) {
+                if (shared && *end == ".srm") || (patch_place && cores::PATCHES.contains(end)) {
                     continue;
                 }
                 let file = Path::new(sub).join(format!("{name}{end}"));
@@ -393,7 +405,7 @@ impl Saves {
             !self.home.contains(&d)
                 && (self.others.contains(&d)
                     || cores::plays(&d, &self.console) == Some(false)
-                    || platforms::by_folder_name(&d).is_some_and(|p| p.id != self.console))
+                    || platforms::by_folder_name(&d).is_some_and(|p| !same_shelf(p.id, &self.console)))
         };
         self.named(file) && !dirs.iter().any(anothers)
     }

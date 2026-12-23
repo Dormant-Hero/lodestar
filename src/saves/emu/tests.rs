@@ -136,6 +136,21 @@ fn a_patch_beside_the_rom_isnt_a_save() {
     }
 }
 
+/// A disk's changes are what the player did, and the cores keep them beside it under a patch's name.
+#[test]
+fn a_disks_changes_beside_it_are_its_save() {
+    for (platform, rom) in [("nintendo_famicom_disk", "fds/Quest.bin"), ("nintendo_nes", "nes/Quest.fds")] {
+        for (core, save) in [("mesen", "Quest.ips"), ("nestopia", "Quest.ups")] {
+            let h = home(platform, rom, &[core]);
+            let cfg = "savefiles_in_content_dir = \"true\"\nsort_savefiles_enable = \"false\"\n";
+            write(&h.ra.join("retroarch.cfg"), cfg.as_bytes());
+            let beside = Path::new("roms").join(rom).with_file_name(save);
+            write(&h.home.join(&beside), b"changes");
+            assert_eq!(h.found(), [beside.display().to_string()], "{platform} {core}");
+        }
+    }
+}
+
 #[test]
 fn a_core_that_makes_its_own_folder_or_uses_other_endings() {
     let h = home("sega_saturn", "saturn/Quest.cue", &["kronos"]);
@@ -369,6 +384,23 @@ fn a_namesake_of_another_console_is_left_alone() {
     // A folder they chose by itself is theirs to choose.
     h.own = vec![h.ra.join("saves/FCEUmm")];
     assert_eq!(h.found(), [".config/retroarch/saves/FCEUmm/Quest.srm"]);
+}
+
+/// A colour game's save in a folder `gb` is its own, unless the library has a namesake there.
+#[test]
+fn consoles_people_keep_in_one_folder_arent_told_apart_by_its_name() {
+    let mut h = home("nintendo_gameboycolor", "colour/Quest.gbc", &["gambatte"]);
+    h.game.edits.emulator_args = "--appendconfig=/x.cfg".into();
+    h.save("gb/Quest.srm");
+    h.save("gba/Quest.srm");
+    h.own = vec![h.ra.join("saves")];
+    assert_eq!(h.found(), [".config/retroarch/saves/gb/Quest.srm"]);
+    let mut other = h.game.clone();
+    let rom = write(&h.home.join("roms/gb/Quest.gb"), b"rom");
+    other.emu = Some(EmuRef { platform: "nintendo_gameboy".into(), rom, ..Default::default() });
+    let mut info = h.info();
+    info.emu.as_mut().unwrap().roms = Some(Arc::new(guard::Roms::of([&h.game, &other])));
+    assert!(find::locate(&info, &h.env(), None).found.roots.is_empty(), "the namesake's");
 }
 
 #[test]
