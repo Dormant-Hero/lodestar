@@ -4,7 +4,7 @@
 use super::name_key;
 use crate::app::AppState;
 use crate::model::{Game, GameId};
-use crate::saves::number::{Ask, Found, reuses};
+use crate::saves::number::{Ask, Found, Holder, reuses};
 use crate::saves::worker::Job;
 use crate::saves::{GameRules, SavesConfig};
 
@@ -244,6 +244,43 @@ impl AppState {
         !names.is_empty() && names.iter().all(of_one)
     }
 
+    /// A backup folder of several games of the library, none of which has its number any more (all
+    /// were added again): each gets those made under its name, not the whole folder.
+    fn part_shared_folders(&mut self) {
+        let Some(t) = self.saves.totals.as_ref() else { return };
+        let (owned, c) = (self.library_keys(), &self.config.save_backups);
+        let mut new: Vec<(String, Holder)> = vec![];
+        for bs in &t.all {
+            let Some(b) = bs.first().filter(|b| b.game.source == crate::model::Source::Lutris.key()) else { continue };
+            let key = b.game.key();
+            if owned.contains(&key) {
+                continue;
+            }
+            let mut names: Vec<String> = bs.iter().map(|b| name_key(b.launcher_name())).collect();
+            names.sort();
+            names.dedup();
+            let game = |n: &String| {
+                let mut all = self.library.games.iter().filter(|g| reuses(g.source) && name_key(&g.name) == *n);
+                all.next().filter(|_| all.next().is_none())
+            };
+            let games: Vec<&Game> = names.iter().filter(|_| names.len() > 1).filter_map(game).collect();
+            for g in games.iter().filter(|_| games.len() > 1) {
+                let h = Holder { name: g.name.clone(), id: c.id_of(g).to_string(), ..Holder::default() };
+                if !c.numbers.get(&key).is_some_and(|v| v.contains(&h)) {
+                    new.push((key.clone(), h));
+                }
+            }
+        }
+        if new.is_empty() {
+            return;
+        }
+        for (key, h) in new {
+            self.config.save_backups.numbers.entry(key).or_default().push(h);
+        }
+        self.save_config();
+        self.count_saves();
+    }
+
     /// What was looked into for a game's earlier name is looked into again if it gets that name back.
     pub(super) fn forget_old_names(&mut self) {
         let now: std::collections::HashSet<(GameId, &str)> =
@@ -255,6 +292,7 @@ impl AppState {
     /// Ask the backup thread about the games whose number may have been another's: what is kept
     /// under it has another name. Each once, so the question is there before anything is backed up.
     pub(super) fn check_numbers(&mut self) {
+        self.part_shared_folders();
         let c = &self.config.save_backups;
         let Some(t) = self.saves.totals.as_ref().filter(|_| c.enabled) else { return };
         let mut named: std::collections::HashMap<String, Vec<String>> = Default::default();
@@ -681,6 +719,25 @@ mod tests {
         let quest = id(&st, "Made-up Quest");
         assert_eq!(names_in(&st, quest), ["Made-up Quest"]);
         assert_eq!(st.own_save_folders(quest), [quest_folder]);
+    }
+
+    /// Both games were removed and added again: nobody has the number their folder is under.
+    #[test]
+    fn a_folder_of_two_games_added_again_is_parted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (st, ..) = one_folder_for_two(dir.path());
+        // (As after the update, before anything was settled.)
+        let mut c = st.config.save_backups.clone();
+        drop(st);
+        (c.numbers, c.names) = Default::default();
+        let mut st = AppState::for_test(dir.path());
+        st.config.save_backups = c;
+        library(&mut st, &[("30", "Made-up Quest"), ("31", "Another Quest")]);
+        settle(&mut st);
+        for name in ["Made-up Quest", "Another Quest"] {
+            assert_eq!(names_in(&st, id(&st, name)), [name; 2]);
+        }
+        assert_eq!(st.backed_up_games().len(), 2);
     }
 
     /// Before it is known whose they are, no backup is removed.
