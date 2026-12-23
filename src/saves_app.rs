@@ -189,6 +189,9 @@ pub enum SaveStatus {
     Unknown { shared: bool },
     /// There are saves, all in folders the player left out.
     LeftOut,
+    /// Only settings were found, no saves (they are backed up all the same); `registry`: its
+    /// progress is in the Windows registry.
+    OnlySettings { registry: bool },
     /// The list doesn't know it, and it was never played as far as Lodestar knows.
     NotPlayed,
     /// It keeps its progress in the Windows registry, not in files.
@@ -219,6 +222,9 @@ impl SaveStatus {
                 format!("Saves changed since the last backup ({})", ago_label(*when, now))
             }
             SaveStatus::NotYet => "Not backed up yet".into(),
+            SaveStatus::OnlySettings { registry } => {
+                format!("{} {}", crate::saves::ONLY_SETTINGS, crate::saves::only_settings_more(*registry))
+            }
             SaveStatus::LeftOut => "Not backed up: you left out every folder its saves are in.".into(),
             SaveStatus::Cloud(c) => format!("Kept in {} (not backed up here)", crate::saves::cloud_name(c)),
             SaveStatus::InBackups { when } => {
@@ -255,6 +261,7 @@ impl SaveStatus {
             SaveStatus::NotPlayed => "Not played yet".into(),
             SaveStatus::Registry => "Can't be backed up yet".into(),
             SaveStatus::LeftOut => "Left out".into(),
+            SaveStatus::OnlySettings { .. } => "Only settings found".into(),
         }
     }
 
@@ -1035,6 +1042,11 @@ impl AppState {
         if v.left_out {
             return Some(SaveStatus::LeftOut);
         }
+        // (Where its store's cloud keeps its saves, that is said.)
+        if v.only_settings && v.cloud.is_none() {
+            let registry = v.registry == Some(crate::saves::find::InRegistry::All);
+            return Some(SaveStatus::OnlySettings { registry });
+        }
         let latest = latest_of(&v.backups);
         let found = !v.folders.is_empty() && !v.shipped;
         let own = !self.own_save_folders(id).is_empty();
@@ -1721,6 +1733,11 @@ mod tests {
         assert_eq!(say(Some(InRegistry::All), vec![]), SaveStatus::Registry);
         assert_eq!(say(Some(InRegistry::All), vec![folder]), SaveStatus::NotYet);
         assert_eq!(say(Some(InRegistry::Part), vec![]), SaveStatus::Unknown { shared: false });
+        // Only settings found: the progress is still in the registry, so no folder is asked for.
+        let settings = View { registry: Some(InRegistry::All), only_settings: true, ..Default::default() };
+        st.saves.page_view = Some((1, Some(settings)));
+        let said = st.save_status(1).unwrap().line(0);
+        assert!(said.contains("registry") && !said.contains("add its save folder"), "{said}");
         assert!(SaveStatus::Registry.line(0).contains("Windows registry"));
     }
 

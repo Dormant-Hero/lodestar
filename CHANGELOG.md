@@ -27,6 +27,8 @@
 - The size limits no longer remove a backup you have just restored.
 - A game's page is up to date after you change the backup folder or switch save backups off and on, and shows the
   backups of a game you added again from the start.
+- **Lodestar says when it found only a game's settings, not its saves**, and offers to add the save folder. Such a game
+  was shown as backed up. Its settings are still backed up.
 - Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
   them no longer shows the saves as changed since the backup.
 

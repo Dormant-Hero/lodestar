@@ -544,6 +544,9 @@ pub struct Located {
     /// (a `dummy.txt` in its save folder), with or without files the list calls settings (its
     /// default `.ini`). Never with a folder of the player's.
     pub shipped: bool,
+    /// Every file found is one the list calls settings: its saves are somewhere the list doesn't
+    /// know (or there are none yet). Never with a folder of the player's.
+    pub only_settings: bool,
     /// Its progress is in the Windows registry, by the list's word: never backed up.
     pub registry: Option<InRegistry>,
     /// An emulated game: where its emulator may keep its saves, or why that can't be told.
@@ -776,6 +779,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             }
         }
         out.shipped = empty > 0 && other == 0;
+        out.only_settings = empty == 0 && other == 0;
     }
     // 5. The player's own folders and files (never left out).
     // They are walked on their own, so the list's folders never leave them out by filling the

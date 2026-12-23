@@ -84,7 +84,7 @@ impl ControllerUi {
             return v;
         }
         if !view.known && view.folders.is_empty() && !view.left_out {
-            let how = "In desktop mode: right-click the game → Save backups… → Add folder…";
+            let how = ADD_FOLDER;
             // Why it isn't known is in the status line above, unless that has something else to say
             // (its backups).
             use crate::saves_app::SaveStatus::{NotPlayed, Unknown, Unplaced};
@@ -97,6 +97,10 @@ impl ControllerUi {
                     if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() };
                 Item::info("Where are its saves?", format!("{UNKNOWN_GAME}{shared} {how}"))
             });
+            v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+        }
+        if matches!(status, Some(crate::saves_app::SaveStatus::OnlySettings { registry: false })) {
+            v.push(Item::info("Add its save folder", ADD_FOLDER));
             v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         }
         if view.backups.is_empty() {
@@ -139,7 +143,9 @@ impl ControllerUi {
                 })
                 .collect();
             v.push(Item::info("Where its saves are", lines.join("\n")));
-            if view.registry.is_some() {
+            if view.registry.is_some()
+                && !matches!(status, Some(crate::saves_app::SaveStatus::OnlySettings { registry: true }))
+            {
                 v.push(Item::info("Windows registry", crate::saves::REGISTRY_TOO));
             }
         }
@@ -426,6 +432,8 @@ impl ControllerUi {
         self.refresh_quick(st);
     }
 }
+
+const ADD_FOLDER: &str = "In desktop mode: right-click the game → Save backups… → Add folder…";
 
 /// What the question before a restore says.
 fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {

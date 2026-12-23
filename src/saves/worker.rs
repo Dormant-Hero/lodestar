@@ -195,6 +195,8 @@ pub struct View {
     pub changed: Option<bool>,
     /// Nothing was found, and a folder or file the player left out is there.
     pub left_out: bool,
+    /// Only settings were found, no saves (`Located::only_settings`).
+    pub only_settings: bool,
     /// An emulated game: why Lodestar can't tell where its emulator saves.
     pub unplaced: Option<super::emu::Unplaced>,
     /// … and how many files were left out: too large, or not saves.
@@ -754,6 +756,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     View {
         changed,
         shipped: l.shipped,
+        only_settings: l.only_settings,
         registry: l.registry,
         folders,
         backups,

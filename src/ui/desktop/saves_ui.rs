@@ -264,6 +264,18 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             });
             return;
         }
+        if v.only_settings {
+            let registry = v.registry == Some(InRegistry::All);
+            let sub = (crate::saves::only_settings_more(registry).to_string(), pal.dim);
+            row(ui, pal, crate::saves::ONLY_SETTINGS, &[sub], |ui| {
+                asked.add_folder = !registry
+                    && ui
+                        .add_enabled(d.pick.is_none(), egui::Button::new("Add folder…"))
+                        .on_hover_text("A folder with this game's saves that Lodestar should back up")
+                        .clicked();
+            });
+            row_separator(ui, pal);
+        }
         for (i, f) in v.folders.iter().enumerate() {
             if i > 0 {
                 row_separator(ui, pal);
@@ -280,7 +292,7 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
         }
     });
-    if !v.folders.is_empty() && v.registry.is_some() {
+    if !v.folders.is_empty() && v.registry.is_some() && !(v.only_settings && v.registry == Some(InRegistry::All)) {
         ui.add_space(4.0);
         hint_text(ui, REGISTRY_TOO, pal);
     }

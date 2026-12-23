@@ -812,3 +812,36 @@ fn the_page_and_a_restore_agree_after_a_move_to_another_prefix() {
     w.back_up(id, Kind::Timed);
     assert_eq!(w.st.backups_of(id).iter().filter(|b| b.kind == Kind::Timed).count(), 1);
 }
+
+/// Reported: the list knows where a game keeps its settings and its saves, and its saves are
+/// elsewhere (a program that stands in for its store keeps them). Settings alone aren't its saves:
+/// said, and still backed up.
+#[test]
+fn a_game_with_only_settings_found_is_not_said_to_be_backed_up() {
+    let mut w = world(&["<winDocuments>/Maker/Valley/SaveData", "<winDocuments>/Maker/Valley/Config"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].files[1].tags = vec!["config".into()];
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    let p = w.home.join("Games/shared");
+    prefix(&p, "player");
+    let valley = p.join("drive_c/users/player/Documents/Maker/Valley");
+    put(&valley.join("Config/UserEngine.ini"), b"[engine]");
+    let id = w.game(&p, None);
+    w.back_up(id, Kind::AfterPlay);
+    assert_eq!(w.st.backups_of(id).len(), 1, "the settings are backed up");
+    let said = w.page(id);
+    assert!(!said.backed_up() && said.line(0).starts_with("Only this game's settings were found"), "{said:?}");
+    // The player adds the folder, or the game saves where the list says: backed up.
+    let own = p.join("drive_c/users/player/AppData/Local/SomeEmu/41410");
+    put(&own.join("save0.qsd"), b"the save");
+    w.st.add_own_save_folder(id, own.clone());
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    w.st.remove_own_save_folder(id, &own);
+    settle(&mut w.st);
+    assert!(!w.st.save_status(id).unwrap().backed_up());
+    put(&valley.join("SaveData/1.qsd"), b"the save");
+    w.back_up(id, Kind::AfterPlay);
+    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+}
