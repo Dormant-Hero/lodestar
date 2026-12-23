@@ -50,6 +50,8 @@ pub(super) enum Focused {
     Value,
     /// A text field: A leaves it focused (Enter would end the typing and drop the focus).
     Text,
+    /// A tile that can be moved (Settings → Top bar): the D-pad is its arrow keys, X its Delete.
+    Tile,
     Other,
 }
 
@@ -57,6 +59,7 @@ impl Focused {
     fn of(role: Option<Role>) -> Focused {
         match role {
             Some(Role::Slider | Role::SpinButton) => Focused::Value,
+            Some(Role::ListItem) => Focused::Tile,
             _ => Focused::Other,
         }
     }
@@ -85,7 +88,8 @@ pub(super) enum PadAct {
 pub(super) fn plan(nav: Nav, mode: Mode, focused: Focused) -> PadAct {
     use FocusDirection as F;
     if nav == Nav::Back {
-        return PadAct::Escape;
+        // On a tile, B is its Esc (a carried tile is put down); the focus stays for it to see.
+        return if focused == Focused::Tile { PadAct::Key(Key::Escape) } else { PadAct::Escape };
     }
     match mode {
         Mode::Library => match nav {
@@ -118,6 +122,12 @@ pub(super) fn plan(nav: Nav, mode: Mode, focused: Focused) -> PadAct {
         Mode::Dialog => match (nav, focused) {
             (Nav::Left, Focused::Value) => PadAct::Step(false),
             (Nav::Right, Focused::Value) => PadAct::Step(true),
+            // A tile moves the focus by place, or carries itself once picked up (A).
+            (Nav::Left, Focused::Tile) => PadAct::Key(Key::ArrowLeft),
+            (Nav::Right, Focused::Tile) => PadAct::Key(Key::ArrowRight),
+            (Nav::Up, Focused::Tile) => PadAct::Key(Key::ArrowUp),
+            (Nav::Down, Focused::Tile) => PadAct::Key(Key::ArrowDown),
+            (Nav::Favorite, Focused::Tile) => PadAct::Key(Key::Delete),
             (Nav::Up | Nav::Left, _) => PadAct::Focus(F::Previous),
             // A with nothing focused first shows where you are.
             (Nav::Down | Nav::Right, _) | (Nav::Accept, Focused::Nothing) => PadAct::Focus(F::Next),
@@ -183,6 +193,20 @@ pub(super) fn step_preset(p: QuickPreset, by: i8) -> QuickPreset {
 }
 
 /// Mouse or keyboard input among a pass's raw events (the pad's are injected later, never raw).
+/// Whether the pad was used last, as the focus ring shows: hints then name the pad's buttons,
+/// else the keyboard's keys (never both).
+pub(crate) fn used_last(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(used_last_id())).unwrap_or(false)
+}
+
+fn used_last_id() -> Id {
+    Id::unique("ls_pad_used_last")
+}
+
+fn tell_used_last(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(used_last_id(), on));
+}
+
 fn real_input(raw: &[Event]) -> bool {
     raw.iter().any(|e| {
         matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. } | Event::MouseWheel { .. } | Event::Key { .. })
@@ -400,6 +424,7 @@ impl DesktopUi {
     /// At the start of the pass of the window that gets the pad: apply the next press.
     pub(super) fn pad_pass(&mut self, ctx: &egui::Context, st: &mut AppState) {
         ctx.input(|i| self.pad.note_input(&i.raw.events));
+        tell_used_last(ctx, self.pad.ring);
         let page = std::mem::take(&mut self.pad.page);
         let focused = ctx.memory(|m| m.focused());
         let menu_open = egui::Popup::is_any_open(ctx);
@@ -446,6 +471,7 @@ impl DesktopUi {
             return;
         }
         self.pad.ring = true;
+        tell_used_last(ctx, true);
         ctx.request_repaint();
         // The Statistics page: its own controls in order (Tab order would go on into the top
         // bar and the sidebar), and the page scrolls past its ends.
@@ -478,7 +504,10 @@ impl DesktopUi {
         if !send(ctx, act) {
             self.pad_act(st, act);
         }
-        self.pad.reveal = matches!(act, PadAct::Focus(_));
+        // A tile's D-pad is its arrow keys: the focus (or the carried tile) moves too.
+        let on_tile = focused.is_some_and(|id| self.pad.role(id) == Some(Role::ListItem));
+        let arrow = matches!(act, PadAct::Key(Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown));
+        self.pad.reveal = matches!(act, PadAct::Focus(_)) || (on_tile && arrow);
     }
 
     /// The library's own presses.

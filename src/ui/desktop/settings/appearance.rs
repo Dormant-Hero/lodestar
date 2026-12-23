@@ -3,7 +3,7 @@
 
 use super::rows::{self, Section, section};
 use super::*;
-use crate::config::{TitleShown, TopBarItem};
+use crate::config::TitleShown;
 use crate::theme::ThemeInfo;
 use crate::theme::parts::{self, Part};
 use crate::ui::desktop::emulation_ui::{self, row_separator};
@@ -80,11 +80,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         }
     });
     ch |= section(ui, st, d, pal, Section::open("appearance.grid", "Grid"), |ui, st, _| grid(ui, st, pal, desk));
-    let bar_hidden = TopBarItem::ALL.iter().filter(|&&i| !st.config.desktop.topbar.shows(i)).count();
-    let bar = match bar_hidden {
-        0 => "everything shown".to_string(),
-        n => format!("{n} in the More menu"),
-    };
+    let bar = super::topbar::summary(&st.config.desktop.topbar);
     ch |= section(ui, st, d, pal, Section::closed("appearance.topbar", "Top bar").summary(bar), |ui, st, _d| {
         super::topbar::block(ui, st, pal)
     });

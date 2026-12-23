@@ -37,7 +37,12 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
         return;
     }
     // "drag:x1:y1:x2:y2" (points): press, move in steps, release (one batch per frame).
-    if let Some(rest) = k.strip_prefix("drag:") {
+    // "drag-hold:…" the same without the release: the screenshot shows the drag under way.
+    let (hold, drag) = match k.strip_prefix("drag-hold:") {
+        Some(rest) => (true, Some(rest)),
+        None => (false, k.strip_prefix("drag:")),
+    };
+    if let Some(rest) = drag {
         let v: Vec<f32> = rest.split(':').filter_map(|n| n.parse().ok()).collect();
         if let [x1, y1, x2, y2] = v[..] {
             let at = |t: f32| egui::pos2(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t);
@@ -53,7 +58,9 @@ pub(super) fn inject_debug_key(ctx: &egui::Context, k: &str) {
             for i in 1..=10 {
                 q.push_back(vec![egui::Event::PointerMoved(at(i as f32 / 10.0))]);
             }
-            q.push_back(vec![press(at(1.0), false)]);
+            if !hold {
+                q.push_back(vec![press(at(1.0), false)]);
+            }
         }
         return;
     }
