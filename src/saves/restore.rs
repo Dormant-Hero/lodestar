@@ -1,7 +1,8 @@
 //! Restoring a backup without ever damaging the saves that are there now.
 //!
 //! 1. **Check everything first.** The backup is read whole and every file checked against its
-//!    SHA-256; it must be this version's format. Every save folder must be inside the folders
+//!    SHA-256; it must be this version's format. Its save folders are looked up where the game keeps
+//!    them now (`aim`), and each must be inside the folders
 //!    the game may use (home, its prefix, its install folder, Steam's libraries) and not inside
 //!    the backup folder or Lodestar's own; no folder on the way to a file may be a link, and no
 //!    folder may sit where a file goes. The game must not be running. There must be room.
@@ -54,6 +55,9 @@ pub struct Request<'a> {
     /// Keys (`GameRef::key`) of backups that are this game's too: made while it had another id
     /// (removed from the library and added again), found by its name.
     pub also: Vec<String>,
+    /// Where the backup's save folders are now, in its order (`aim::aim`), or why one can't be told.
+    /// Every check below is of these.
+    pub place: &'a dyn Fn(&Index) -> Result<Vec<archive::RootRec>, Error>,
     /// Whether a save folder is one of this game's (its list paths, its own folders, its prefix
     /// or install folder).
     pub fits: &'a dyn Fn(&Path) -> bool,
@@ -107,9 +111,11 @@ pub struct Restored {
     pub left_alone: usize,
     /// Files that changed while restoring, kept beside their place as `.before-restore`.
     pub kept: Vec<PathBuf>,
+    /// The save folders that are elsewhere now than when they were backed up: (then, now).
+    pub moved: Vec<(PathBuf, PathBuf)>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The game (or something that may write its saves) is running.
     Running(String),
@@ -123,6 +129,8 @@ pub enum Error {
     Ambiguous(PathBuf),
     /// A save folder outside where the game may keep saves.
     NotAllowed(PathBuf),
+    /// Where a save folder is now can't be told (why, and what to do).
+    Unplaced(String),
     /// A link (or something that isn't a folder) on the way to a save file.
     Link(PathBuf),
     /// Something other than a plain file where a save file goes.
@@ -160,6 +168,7 @@ impl std::fmt::Display for Error {
                     p.display()
                 )
             }
+            Error::Unplaced(why) => write!(f, "{why} {unchanged}"),
             Error::Link(p) => {
                 write!(f, "{} is a link; Lodestar never restores through links. {unchanged}", p.display())
             }
@@ -735,6 +744,19 @@ fn sha_of(p: &Path) -> Option<String> {
     archive::sha_file(p)
 }
 
+/// The backup's save folders that aren't where they were (`then`: their paths in the backup).
+fn moved_roots(index: &Index, then: &[String]) -> Vec<(PathBuf, PathBuf)> {
+    let mut v: Vec<(PathBuf, PathBuf)> = vec![];
+    let real = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+    for (r, was) in index.roots.iter().zip(then).filter(|(r, was)| r.path != **was) {
+        // (The same folder by another name, as Proton's link `My Documents`, hasn't moved.)
+        if real(&r.path) != real(was) && !v.iter().any(|(_, now)| *now == Path::new(&r.path)) {
+            v.push((was.into(), PathBuf::from(&r.path)));
+        }
+    }
+    v
+}
+
 /// Lodestar 0.18.19 and 0.18.20 found a Proton game's save folders twice: once more through the
 /// links Proton makes for the Windows XP names (`My Documents` → `Documents`). Such a folder, whose
 /// real path is another folder of the same backup with exactly the same files, is left out: those
@@ -747,13 +769,10 @@ fn without_link_twins(mut index: archive::Index) -> archive::Index {
     let mut twins = vec![];
     for (i, r) in index.roots.iter().enumerate() {
         let path = Path::new(&r.path);
-        let Ok(real) = std::fs::canonicalize(path) else { continue };
-        if real == path {
-            continue;
-        }
-        let other = index.roots.iter().position(|o| Path::new(&o.path) == real);
+        // (Not there yet: two that go to one place now are twins by their name.)
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let other = (0..index.roots.len()).find(|j| *j != i && Path::new(&index.roots[*j].path) == real);
         if let Some(j) = other
-            && j != i
             && !twins.contains(&j)
             && files_of(i) == files_of(j)
         {
@@ -943,6 +962,13 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if index.game.key() != req.game.key() && !req.also.contains(&index.game.key()) {
         return Err(Error::OtherGame(index.game.name.clone()));
     }
+    let mut index = index;
+    let then: Vec<String> = index.roots.iter().map(|r| r.path.clone()).collect();
+    index.roots = (req.place)(&index)?;
+    if index.roots.len() != then.len() {
+        return Err(Error::Unreadable("its save folders couldn't be read".into()));
+    }
+    let moved = moved_roots(&index, &then);
     let index = without_link_twins(index);
     let canon = |v: &[PathBuf]| -> Vec<PathBuf> {
         v.iter().map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())).collect()
@@ -1034,7 +1060,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         let dir = super::store::game_dir(req.folder, &req.game);
         let path = super::store::new_path(&dir, req.now);
-        let made = archive::write(&path, &plan).map_err(|e| Error::Undo(e.to_string()))?;
+        let about = archive::About { console: index.console.clone(), cores: index.cores.clone(), ..Default::default() };
+        let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
         for f in &made.files {
             if let Some(d) = made.dest(f) {
                 old_sha.insert(d, f.sha256.clone());
@@ -1084,7 +1111,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         {
             let _ = std::fs::remove_file(&u);
         }
-        return Ok(Restored { written: 0, same: true, undo: None, left_alone, kept: vec![] });
+        return Ok(Restored { written: 0, same: true, undo: None, left_alone, kept: vec![], moved });
     }
     // Room for the staged files on each drive.
     let mut need: std::collections::HashMap<usize, u64> = Default::default();
@@ -1297,7 +1324,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let _ = std::fs::remove_file(journal_path(req.journal_dir));
         archive::sync_dir(Some(req.journal_dir));
     }
-    Ok(Restored { written: j.entries.len(), same: false, undo, left_alone, kept })
+    Ok(Restored { written: j.entries.len(), same: false, undo, left_alone, kept, moved })
 }
 
 /// A swap that failed and was rolled back (`back`: everything as it was), saying when a file

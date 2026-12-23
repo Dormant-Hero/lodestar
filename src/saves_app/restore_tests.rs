@@ -1,0 +1,599 @@
+//! Restoring a game's saves where the game keeps them now: another Wine prefix, install folder or
+//! Windows user name than when they were backed up. Made-up games in a test home.
+
+use super::tests::settle;
+use super::*;
+use crate::model::{LaunchSpec, ScannedGame};
+use crate::saves::manifest::{Data, Entry, FileEntry, When};
+use std::fs;
+
+pub(super) struct World {
+    _dir: tempfile::TempDir,
+    pub st: AppState,
+    pub home: PathBuf,
+}
+
+pub(super) fn put(p: &Path, b: &[u8]) {
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, b).unwrap();
+}
+
+/// A Wine prefix with the user `user`, as Wine makes one.
+pub(super) fn prefix(p: &Path, user: &str) {
+    let u = p.join("drive_c/users").join(user);
+    for d in ["AppData/Roaming", "AppData/Local", "AppData/LocalLow", "Documents"] {
+        fs::create_dir_all(u.join(d)).unwrap();
+    }
+    fs::create_dir_all(p.join("drive_c/users/Public")).unwrap();
+}
+
+/// A library with save backups on and a save-location list naming `paths` for "Made-up Valley".
+pub(super) fn world(paths: &[&str]) -> World {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.config.save_backups.enabled = true;
+    st.config.save_backups.folder = Some(dir.path().join("backups"));
+    let data = Data {
+        games: vec![Entry {
+            name: "Made-up Valley".into(),
+            files: paths
+                .iter()
+                .map(|p| FileEntry {
+                    path: p.to_string(),
+                    tags: vec!["save".into()],
+                    when: vec![When { os: Some("windows".into()), store: None }],
+                })
+                .collect(),
+            ..Default::default()
+        }],
+        aliases: vec![],
+    };
+    put(&st.paths.cache_dir.join("save-backups/manifest.json"), &serde_json::to_vec(&data).unwrap());
+    let home = st.paths.home.clone();
+    World { _dir: dir, st, home }
+}
+
+impl World {
+    /// "Made-up Valley" as the library has it now: started in `prefix`, installed in `install`.
+    pub fn game(&mut self, prefix: &Path, install: Option<&Path>) -> GameId {
+        let mut g = ScannedGame::new(Source::Desktop, "valley.desktop", "Made-up Valley");
+        g.install_dir = install.map(Path::to_path_buf);
+        g.launch = Some(LaunchSpec::Command {
+            program: "wine".into(),
+            args: vec!["valley.exe".into()],
+            cwd: None,
+            env: vec![("WINEPREFIX".into(), prefix.to_string_lossy().into_owned())],
+        });
+        let mut db = crate::db::Db::open(&self.st.paths.db_file()).unwrap();
+        db.merge_scan(&[g], &[Source::Desktop]).unwrap();
+        self.st.reload_library();
+        self.st.library.games.iter().find(|g| g.name == "Made-up Valley").unwrap().id
+    }
+
+    pub fn back_up(&mut self, id: GameId, kind: Kind) {
+        self.st.back_up_as(&[id], kind, true);
+        settle(&mut self.st);
+        self.st.count_saves();
+        settle(&mut self.st);
+    }
+
+    pub fn restore(&mut self, id: GameId, backup: PathBuf) -> Result<String, String> {
+        self.st.restore_saves(id, backup);
+        settle(&mut self.st);
+        self.st.saves.restored.clone().unwrap().1
+    }
+}
+
+/// Every file under `dir` with what it holds.
+fn files(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            let m = fs::symlink_metadata(&p).unwrap();
+            if m.is_dir() {
+                todo.push(p);
+            } else if m.is_file() {
+                out.insert(p.clone(), fs::read(&p).unwrap());
+            }
+        }
+    }
+    out
+}
+
+const ROAMING: &str = "drive_c/users/player/AppData/Roaming";
+const FARM: &str = "Saves/Farm_1/Farm_1";
+
+/// What was reported: a game in a Wine prefix it shared with others is moved to a new, empty one.
+/// Restoring its backup puts the saves where it saves now; the old prefix, still there and still
+/// full, and the other games' files in both stay as they are.
+#[test]
+fn a_restore_follows_the_game_to_its_new_prefix() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    put(&old.join(ROAMING).join("MadeUpValley").join(FARM), b"the real farm");
+    put(&old.join(ROAMING).join("OtherGame/save.dat"), b"another game's");
+    put(&new.join(ROAMING).join("OtherGame/save.dat"), b"another game's, here");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+
+    let id = w.game(&new, None);
+    let (before, others) = (files(&old), files(&new));
+    let b = w.st.latest_backup(id).unwrap().path;
+    let said = w.restore(id, b.clone()).unwrap();
+    assert_eq!(files(&old), before, "nothing in the old prefix changes");
+    let mut now = files(&new);
+    assert_eq!(now.remove(&new.join(ROAMING).join("MadeUpValley").join(FARM)).unwrap(), b"the real farm");
+    assert_eq!(now, others, "nor anything else in the new one");
+    assert_eq!(
+        said,
+        "Saves restored for Made-up Valley. They were backed up from \
+         ~/Games/shared/drive_c/users/player/AppData/Roaming/MadeUpValley and are now in \
+         ~/Games/valley/drive_c/users/player/AppData/Roaming/MadeUpValley, where the game keeps them today."
+    );
+    // Again: they are there. And an undo of a restore goes to the new prefix as well.
+    assert!(w.restore(id, b.clone()).unwrap().contains("already the ones in this backup"));
+    put(&new.join(ROAMING).join("MadeUpValley").join(FARM), b"played on");
+    w.restore(id, b).unwrap();
+    w.st.count_saves();
+    settle(&mut w.st);
+    let undo = w.st.backups_of(id).into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap();
+    w.restore(id, undo.path).unwrap();
+    assert_eq!(fs::read(new.join(ROAMING).join("MadeUpValley").join(FARM)).unwrap(), b"played on");
+    assert_eq!(files(&old), before);
+}
+
+/// The other half of the report: a first start in the new prefix is backed up too, so the newest
+/// backup holds next to nothing. Restoring it says so and names the earlier one, and the question
+/// before it does too.
+#[test]
+fn a_nearly_empty_newest_backup_names_the_earlier_one() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    put(&old.join(ROAMING).join("MadeUpValley").join(FARM), &[b'f'; 5000]);
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let real = w.st.latest_backup(id).unwrap();
+    assert_eq!(w.st.fuller_backup_note(id, &real.path), None);
+    let id = w.game(&new, None);
+    put(&new.join(ROAMING).join("MadeUpValley/startup_preferences"), b"prefs");
+    w.back_up(id, Kind::AfterPlay);
+    let newest = w.st.latest_backup(id).unwrap();
+    assert_ne!(newest.path, real.path);
+    let said = w.restore(id, newest.path.clone()).unwrap();
+    assert!(said.contains("already the ones in this backup. An earlier backup, from "), "{said}");
+    assert!(said.contains("holds more: 1 file, 5 KB (this one: 1 file, 5 bytes). It is from when"), "{said}");
+    assert_eq!(w.st.fuller_backups_note(&[id]).unwrap().split(':').next(), Some("Made-up Valley"));
+    // The earlier one brings the saves back.
+    w.restore(id, real.path).unwrap();
+    assert_eq!(fs::read(new.join(ROAMING).join("MadeUpValley").join(FARM)).unwrap(), [b'f'; 5000]);
+}
+
+/// In the same folder, an earlier backup is named only when most of the saves are gone since.
+#[test]
+fn an_earlier_backup_of_about_the_same_size_is_not_named() {
+    let b = |path: &str, created, bytes, root: &str| crate::saves::store::Backup {
+        path: path.into(),
+        game: Default::default(),
+        created,
+        kind: Kind::AfterPlay,
+        size: bytes,
+        files: 1,
+        saves_bytes: bytes,
+        newer: false,
+        list: String::new(),
+        console: String::new(),
+        roots: vec![(root.into(), bytes)],
+    };
+    let of = |v: &[crate::saves::store::Backup]| fuller(v, &v[0]).map(|b| b.path.clone());
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 300, "/a")]), None);
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 500, "/a")]), Some("old".into()));
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 201, "/b")]), Some("old".into()));
+    assert_eq!(of(&[b("new", 9, 100, "/a"), b("old", 1, 150, "/b")]), None);
+    let undo = crate::saves::store::Backup { kind: Kind::BeforeRestore, ..b("undo", 1, 500, "/a") };
+    assert_eq!(of(&[b("new", 9, 100, "/a"), undo]), None);
+}
+
+/// The prefix was renamed or moved: the old one is gone.
+#[test]
+fn a_renamed_prefix_is_followed() {
+    let mut w = world(&["<winDocuments>/My Games/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/renamed"));
+    prefix(&old, "player");
+    let docs = "drive_c/users/player/Documents/My Games/MadeUpValley/slot.sav";
+    put(&old.join(docs), b"first");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    fs::rename(&old, &new).unwrap();
+    put(&new.join(docs), b"second");
+    let id = w.game(&new, None);
+    let b = w.st.latest_backup(id).unwrap().path;
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(new.join(docs)).unwrap(), b"first");
+    assert!(!old.exists(), "the old prefix isn't made again");
+}
+
+/// Wine names the Windows user after the player, Proton `steamuser`. With two in the prefix, the
+/// one the game has saves for is taken; with none, nothing is restored.
+#[test]
+fn another_windows_user_name_is_followed() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/proton"));
+    prefix(&old, "player");
+    put(&old.join(ROAMING).join("MadeUpValley/slot.sav"), b"first");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    prefix(&new, "steamuser");
+    std::os::unix::fs::symlink("steamuser", new.join("drive_c/users/player")).unwrap();
+    let there = new.join("drive_c/users/steamuser/AppData/Roaming/MadeUpValley/slot.sav");
+    let id = w.game(&new, None);
+    w.restore(id, b.clone()).unwrap();
+    assert_eq!(fs::read(&there).unwrap(), b"first");
+    // Two users, and no saves in either: it can't be told.
+    fs::remove_dir_all(there.parent().unwrap()).unwrap();
+    fs::remove_file(new.join("drive_c/users/player")).unwrap();
+    prefix(&new, "player");
+    let before = files(&w.home);
+    let why = w.restore(id, b.clone()).unwrap_err();
+    assert!(why.contains("the Windows user player, the Windows user steamuser"), "{why}");
+    assert!(why.ends_with("Nothing was changed."), "{why}");
+    assert_eq!(files(&w.home), before);
+    // Started and saved once, as the message says: there.
+    put(&there, b"new game");
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(&there).unwrap(), b"first");
+    assert!(!new.join(ROAMING).join("MadeUpValley").exists());
+}
+
+/// A copied prefix with saves of two users, one of them left over: the backup of one of them
+/// doesn't say which the game uses now. The player's own folder does.
+#[test]
+fn saves_of_two_windows_users_are_not_guessed_between() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/copied"));
+    prefix(&old, "player");
+    put(&old.join(ROAMING).join("MadeUpValley/slot.sav"), b"first");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    prefix(&new, "player");
+    prefix(&new, "steamuser");
+    let live = new.join("drive_c/users/steamuser/AppData/Roaming/MadeUpValley");
+    put(&new.join(ROAMING).join("MadeUpValley/slot.sav"), b"left over");
+    put(&live.join("slot.sav"), b"live");
+    let id = w.game(&new, None);
+    let before = files(&w.home);
+    let why = w.restore(id, b.clone()).unwrap_err();
+    assert!(why.contains("more than one that could be it") && why.contains("Add folder…"), "{why}");
+    assert_eq!(files(&w.home), before);
+    w.st.add_own_save_folder(id, live.clone());
+    settle(&mut w.st);
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(live.join("slot.sav")).unwrap(), b"first");
+    assert_eq!(fs::read(new.join(ROAMING).join("MadeUpValley/slot.sav")).unwrap(), b"left over");
+}
+
+/// The library's folder for the game became one inside the old one, and the old saves are there
+/// yet: the game didn't move, so nothing is made in a new place and called restored.
+#[test]
+fn another_folder_of_the_same_install_is_not_a_move() {
+    let mut w = world(&["<base>/Saves"]);
+    let pfx = w.home.join("Games/pfx");
+    prefix(&pfx, "player");
+    let install = w.home.join("Games/Valley");
+    put(&install.join("Saves/slot.sav"), b"first");
+    put(&install.join("bin/valley.exe"), b"MZ");
+    let id = w.game(&pfx, Some(&install));
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    put(&install.join("Saves/slot.sav"), b"second");
+    let id = w.game(&pfx, Some(&install.join("bin")));
+    let before = files(&w.home);
+    let why = w.restore(id, b.clone()).unwrap_err();
+    assert!(why.contains("can't tell where the game saves now"), "{why}");
+    assert_eq!(files(&w.home), before);
+    // The same with the saves gone, when a restore is wanted most.
+    fs::remove_dir_all(install.join("Saves")).unwrap();
+    assert!(w.restore(id, b.clone()).is_err());
+    assert!(!install.join("bin/Saves").exists() && !install.join("Saves").exists());
+    // As the message says.
+    fs::create_dir_all(install.join("Saves")).unwrap();
+    w.st.add_own_save_folder(id, install.join("Saves"));
+    settle(&mut w.st);
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(install.join("Saves/slot.sav")).unwrap(), b"first");
+    assert!(!install.join("bin/Saves").exists());
+}
+
+/// The player's own folder in a prefix Lodestar didn't know was the game's: taken, until the game
+/// has saves in the prefix it runs in now.
+#[test]
+fn an_own_folder_in_another_prefix_is_asked_about() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (known, other) = (w.home.join("Games/known"), w.home.join("Games/other"));
+    prefix(&known, "player");
+    prefix(&other, "player");
+    let mine = other.join(ROAMING).join("MadeUpValley");
+    put(&mine.join("slot.sav"), b"first");
+    let id = w.game(&known, None);
+    w.st.add_own_save_folder(id, mine.clone());
+    settle(&mut w.st);
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    put(&mine.join("slot.sav"), b"second");
+    w.restore(id, b.clone()).unwrap();
+    assert_eq!(fs::read(mine.join("slot.sav")).unwrap(), b"first");
+    put(&known.join(ROAMING).join("MadeUpValley/slot.sav"), b"in its prefix");
+    let before = files(&w.home);
+    let why = w.restore(id, b).unwrap_err();
+    assert!(why.contains("take it out of its Save backups"), "{why}");
+    assert_eq!(files(&w.home), before);
+}
+
+/// Wine links a prefix's Documents to the home folder's, Proton doesn't: saves in Documents go
+/// from one to the other, both ways.
+#[test]
+fn a_linked_documents_folder_is_followed_both_ways() {
+    for linked_first in [true, false] {
+        let mut w = world(&["<winDocuments>/MadeUpValley"]);
+        let (linked, real) = (w.home.join("Games/linked"), w.home.join("Games/real"));
+        for p in [&linked, &real] {
+            prefix(p, "player");
+        }
+        let docs = w.home.join("Documents");
+        fs::create_dir_all(&docs).unwrap();
+        fs::remove_dir(linked.join("drive_c/users/player/Documents")).unwrap();
+        std::os::unix::fs::symlink(&docs, linked.join("drive_c/users/player/Documents")).unwrap();
+        let in_linked = docs.join("MadeUpValley/slot.sav");
+        let in_real = real.join("drive_c/users/player/Documents/MadeUpValley/slot.sav");
+        let (from, to, old, new) =
+            if linked_first { (&in_linked, &in_real, &linked, &real) } else { (&in_real, &in_linked, &real, &linked) };
+        put(from, b"first");
+        let id = w.game(old, None);
+        w.back_up(id, Kind::AfterPlay);
+        let id = w.game(new, None);
+        let b = w.st.latest_backup(id).unwrap().path;
+        w.restore(id, b).unwrap();
+        assert_eq!(fs::read(to).unwrap(), b"first", "linked first: {linked_first}");
+        assert_eq!(files(&w.home).values().filter(|v| *v == b"first").count(), 2);
+    }
+}
+
+/// A Windows folder the new prefix doesn't have yet is made; a link to nowhere in its place isn't
+/// followed or replaced.
+#[test]
+fn a_folder_the_new_prefix_lacks_is_made() {
+    let mut w = world(&["<home>/Saved Games/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let slot = "drive_c/users/player/Saved Games/MadeUpValley/slot.sav";
+    put(&old.join(slot), b"first");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let id = w.game(&new, None);
+    let b = w.st.latest_backup(id).unwrap().path;
+    let link = new.join("drive_c/users/player/Saved Games");
+    std::os::unix::fs::symlink(w.home.join("nowhere"), &link).unwrap();
+    assert!(w.restore(id, b.clone()).is_err());
+    assert!(!w.home.join("nowhere").exists() && fs::symlink_metadata(&link).unwrap().is_symlink());
+    fs::remove_file(&link).unwrap();
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(new.join(slot)).unwrap(), b"first");
+}
+
+/// Set to run in a prefix that isn't there yet, or in none that is known: nothing is written, also
+/// when its install folder is still in the old prefix.
+#[test]
+fn a_prefix_not_made_yet_is_waited_for() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    let install = old.join("drive_c/GOG Games/Valley");
+    put(&install.join("valley.exe"), b"MZ");
+    let slot = old.join(ROAMING).join("MadeUpValley/slot.sav");
+    put(&slot, b"first");
+    let id = w.game(&old, Some(&install));
+    w.back_up(id, Kind::AfterPlay);
+    put(&slot, b"second");
+    let id = w.game(&new, Some(&install));
+    let b = w.st.latest_backup(id).unwrap().path;
+    let before = files(&w.home);
+    let why = w.restore(id, b.clone()).unwrap_err();
+    assert!(why.contains("which isn't there yet. Start the game once"), "{why}");
+    assert_eq!(files(&w.home), before);
+    // Made, with no user in it yet.
+    fs::create_dir_all(new.join("drive_c")).unwrap();
+    assert!(w.restore(id, b.clone()).unwrap_err().contains("has no user folder yet"));
+    prefix(&new, "player");
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(new.join(ROAMING).join("MadeUpValley/slot.sav")).unwrap(), b"first");
+    assert_eq!(fs::read(&slot).unwrap(), b"second");
+}
+
+/// Saves in the game's own folder on a prefix's drive: installed again under another name (and in
+/// another prefix), they go into the folder it has now; when the game stayed where it was and only
+/// its prefix changed, they stay beside it.
+#[test]
+fn saves_beside_the_program_follow_its_folder() {
+    let mut w = world(&["<base>/Saves", "<base>/options.ini"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let first = old.join("drive_c/GOG Games/Valley");
+    put(&first.join("Saves/slot.sav"), b"first");
+    put(&first.join("options.ini"), b"first options");
+    let id = w.game(&old, Some(&first));
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    // Only the prefix changed.
+    put(&first.join("Saves/slot.sav"), b"second");
+    let id = w.game(&new, Some(&first));
+    w.restore(id, b.clone()).unwrap();
+    assert_eq!(fs::read(first.join("Saves/slot.sav")).unwrap(), b"first");
+    assert!(!new.join("drive_c/GOG Games").exists());
+    // Installed again elsewhere.
+    let again = new.join("drive_c/Program Files/Made-up Valley");
+    put(&again.join("valley.exe"), b"MZ");
+    let id = w.game(&new, Some(&again));
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(again.join("Saves/slot.sav")).unwrap(), b"first");
+    assert_eq!(fs::read(again.join("options.ini")).unwrap(), b"first options");
+    assert!(!new.join("drive_c/GOG Games").exists());
+}
+
+/// A game with no prefix (or outside it) whose install folder moved.
+#[test]
+fn a_moved_install_folder_is_followed() {
+    let mut w = world(&["<base>/save"]);
+    let pfx = w.home.join("Games/pfx");
+    prefix(&pfx, "player");
+    let (old, new) = (w.home.join("Games/Valley"), w.home.join("Games/Made-up Valley 2"));
+    put(&old.join("save/slot.sav"), b"first");
+    let id = w.game(&pfx, Some(&old));
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    // Gone, and not installed anywhere yet.
+    fs::remove_dir_all(&old).unwrap();
+    let id = w.game(&pfx, Some(&new));
+    assert!(w.restore(id, b.clone()).unwrap_err().contains("Install the game, then restore again"));
+    assert!(!new.exists() && !old.exists());
+    fs::create_dir_all(&new).unwrap();
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(new.join("save/slot.sav")).unwrap(), b"first");
+    assert!(!old.exists());
+}
+
+/// The player's own folder for the game, in the prefix it left.
+#[test]
+fn the_players_own_folder_is_followed() {
+    let mut w = world(&["<winAppData>/Elsewhere"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "steamuser");
+    let mine = old.join("drive_c/users/player/AppData/Local/ValleyData");
+    put(&mine.join("slot.sav"), b"first");
+    let id = w.game(&old, None);
+    w.st.add_own_save_folder(id, mine.clone());
+    settle(&mut w.st);
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    put(&mine.join("slot.sav"), b"second");
+    let id = w.game(&new, None);
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(mine.join("slot.sav")).unwrap(), b"second", "the old prefix is left alone");
+    let there = new.join("drive_c/users/steamuser/AppData/Local/ValleyData/slot.sav");
+    assert_eq!(fs::read(there).unwrap(), b"first");
+}
+
+/// A backup without portable names (or with ones that don't fit its paths): the prefix is told by
+/// its `drive_c`; a folder that is still the game's is taken as it is; any other is refused.
+#[test]
+fn a_backup_without_portable_names_is_followed_or_refused() {
+    use crate::saves::{archive, store};
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let id = w.game(&new, None);
+    let game = w.st.game_info(w.st.library.get(id).unwrap()).game;
+    let folder = w.st.config.save_backups.folder.clone().unwrap();
+    let make = |root: &Path, portable: &str, when: i64| {
+        put(&root.join("slot.sav"), b"first");
+        let plan = archive::Plan {
+            game: game.clone(),
+            kind: Kind::Manual,
+            created: when,
+            roots: vec![archive::RootIn {
+                path: root.to_path_buf(),
+                portable: portable.into(),
+                files: vec!["slot.sav".into()],
+            }],
+            skipped: vec![],
+        };
+        let path = store::new_path(&store::game_dir(&folder, &game), when);
+        archive::write(&path, &plan).unwrap();
+        put(&root.join("slot.sav"), b"second");
+        path
+    };
+    let was = old.join(ROAMING).join("MadeUpValley");
+    let to = new.join(ROAMING).join("MadeUpValley/slot.sav");
+    let bad = "<prefix>/drive_c/users/player/AppData/Roaming/../../../../../../.config";
+    for (n, portable) in ["", "<prefix>/drive_c/somewhere/else", bad].into_iter().enumerate() {
+        let b = make(&was, portable, 1_000 + n as i64);
+        let _ = fs::remove_file(&to);
+        w.restore(id, b).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"first", "{portable}");
+        assert_eq!(fs::read(was.join("slot.sav")).unwrap(), b"second", "{portable}");
+    }
+    // Still where the game saves: as it is.
+    let b = make(to.parent().unwrap(), "", 2_000);
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(&to).unwrap(), b"first");
+    // Not one of its folders, and nothing says where it would be.
+    let stray = w.home.join("stray");
+    let b = make(&stray, "", 3_000);
+    let why = w.restore(id, b).unwrap_err();
+    assert!(why.contains("isn't one of the game's save folders") && why.contains("Add folder…"), "{why}");
+    assert_eq!(fs::read(stray.join("slot.sav")).unwrap(), b"second");
+}
+
+/// Saves of two Windows users can't both go to the one the new prefix has.
+#[test]
+fn two_users_saves_are_not_mixed() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/valley"));
+    prefix(&old, "player");
+    prefix(&old, "steamuser");
+    prefix(&new, "steamuser");
+    for u in ["player", "steamuser"] {
+        let slot = format!("drive_c/users/{u}/AppData/Roaming/MadeUpValley/slot.sav");
+        put(&old.join(slot), u.as_bytes());
+    }
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    let b = w.st.latest_backup(id).unwrap().path;
+    let id = w.game(&new, None);
+    let before = files(&w.home);
+    let why = w.restore(id, b.clone()).unwrap_err();
+    assert!(why.contains("two different sets of saves"), "{why}");
+    assert_eq!(files(&w.home), before);
+    // In the prefix they came from, each goes back to its own.
+    for u in ["player", "steamuser"] {
+        let slot = format!("drive_c/users/{u}/AppData/Roaming/MadeUpValley/slot.sav");
+        put(&old.join(slot), b"since");
+    }
+    let id = w.game(&old, None);
+    w.restore(id, b).unwrap();
+    assert_eq!(files(&w.home), before);
+}
+
+/// `WINEPREFIX` in the game's own launch options (or command) is the prefix it runs in.
+#[test]
+fn a_prefix_in_the_launch_options_counts() {
+    let mut w = world(&["<winAppData>/MadeUpValley"]);
+    let (old, new) = (w.home.join("Games/shared"), w.home.join("Games/my valley"));
+    prefix(&old, "player");
+    prefix(&new, "player");
+    let slot = "MadeUpValley/slot.sav";
+    put(&old.join(ROAMING).join(slot), b"first");
+    let id = w.game(&old, None);
+    w.back_up(id, Kind::AfterPlay);
+    put(&old.join(ROAMING).join(slot), b"second");
+    let o = crate::model::LaunchOverride {
+        options: format!("WINEPREFIX=\"{}\" %command%", new.display()),
+        ..Default::default()
+    };
+    crate::db::Db::open(&w.st.paths.db_file()).unwrap().set_launch_override(id, Some(&o)).unwrap();
+    w.st.reload_library();
+    let b = w.st.latest_backup(id).unwrap().path;
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(new.join(ROAMING).join(slot)).unwrap(), b"first");
+    assert_eq!(fs::read(old.join(ROAMING).join(slot)).unwrap(), b"second");
+}

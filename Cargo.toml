@@ -1,6 +1,6 @@
 [package]
 name = "lodestar"
-version = "0.18.22"
+version = "0.18.23"
 edition = "2024"
 description = "Fast game library and controller-mode frontend for Linux"
 license = "MIT"
@@ -37,6 +37,11 @@ skrifa = { version = "0.44", default-features = false, features = ["std"] }
 # the desktop's own pw-cat / pacat / aplay, no audio library is linked).
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "ogg", "vorbis", "flac", "wav", "pcm", "adpcm"] }
 toml = "1"
+# The window's own icon on Wayland (`icon::wayland`), over winit's connection: winit has none
+# there. All of them in the tree through eframe already; they must stay the versions winit uses.
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen", "x11"] }
 ureq = { version = "3", features = ["json"] }
 x11rb = { version = "0.13", features = ["randr"] }
 # OptiScaler per game: its releases come only as .7z (LZMA2 / BCJ in pure Rust; no encryption

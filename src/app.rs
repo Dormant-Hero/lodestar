@@ -305,6 +305,8 @@ pub struct AppState {
     pub logs: crate::logs_app::LogsState,
     /// The app icon and the menu icon (app_icon_app.rs).
     pub app_icon: crate::app_icon_app::AppIconState,
+    /// Lodestar's entry in the app menu (app_menu_app.rs).
+    pub app_menu: crate::app_menu_app::AppMenuState,
 }
 
 /// After a game ends, only the Home button reaches Lodestar for this long.
@@ -435,6 +437,7 @@ impl AppState {
             autostart,
             secrets: Default::default(),
             logs: Default::default(),
+            app_menu: crate::app_menu_app::AppMenuState::new(&paths.home),
             app_icon: crate::app_icon_app::AppIconState::new(
                 crate::icon::menu::user_hicolor(&paths.home),
                 !cfg!(test) && std::env::var_os("LODESTAR_HOME").is_some(),

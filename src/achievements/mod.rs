@@ -538,13 +538,8 @@ impl Hub {
             lib.loaded = true;
             lib.worker = summary::spawn(&self.ctx, self.cache_dir.clone(), self.net.clone());
         }
-        // Answers of the pass.
-        let outs: Vec<summary::Out> = lib.worker.as_ref().map(|(_, rx)| rx.try_iter().collect()).unwrap_or_default();
-        for o in outs {
-            self.take_library(o, config);
-        }
-        let lib = &mut self.lib;
-        // Another RetroAchievements account: its counts aren't this one's.
+        // Another RetroAchievements account: its counts aren't this one's. Before the answers are
+        // taken: at the first sync the saved counts may be among them already.
         let user = summary::ra_user_key(config);
         if user != lib.ra_user {
             let before = lib.all.len();
@@ -553,6 +548,12 @@ impl Hub {
             lib.ra_user = user;
             lib.save_at.get_or_insert_with(|| Instant::now() + SAVE_AFTER);
         }
+        // Answers of the pass.
+        let outs: Vec<summary::Out> = lib.worker.as_ref().map(|(_, rx)| rx.try_iter().collect()).unwrap_or_default();
+        for o in outs {
+            self.take_library(o, config);
+        }
+        let lib = &mut self.lib;
         if let Some((tx, _)) = &lib.worker {
             if lib.sent_config.as_ref() != Some(config) {
                 lib.sent_config = Some(config.clone());
@@ -696,6 +697,13 @@ impl Hub {
         let outs: Vec<card::collect::Out> =
             c.worker.as_ref().map(|(_, rx)| rx.try_iter().collect()).unwrap_or_default();
         let user = summary::ra_user_key(config);
+        // Another RetroAchievements account: its records aren't this one's (before the answers are
+        // taken, as for the counts).
+        if c.saved.ra_user != user {
+            c.saved.games.retain(|_, r| r.service != Service::RetroAchievements);
+            c.saved.ra_user = user.clone();
+            c.changed();
+        }
         for o in outs {
             match o {
                 card::collect::Out::Loaded(saved) => {
@@ -721,12 +729,6 @@ impl Hub {
                     }
                 }
             }
-        }
-        // Another RetroAchievements account: its records aren't this one's.
-        if c.saved.ra_user != user {
-            c.saved.games.retain(|_, r| r.service != Service::RetroAchievements);
-            c.saved.ra_user = user;
-            c.changed();
         }
         let Some((tx, _)) = &c.worker else { return };
         if c.sent_config.as_ref() != Some(config) {

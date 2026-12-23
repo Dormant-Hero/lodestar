@@ -26,6 +26,30 @@ fn closing_and_tray_settings_cycle() {
     assert_eq!((saved.when_closing, saved.tray_icon), (Some(WhenClosing::TrayWhilePlaying), false));
 }
 
+/// Settings → General has the app menu's row for an AppImage only, and it adds and removes the entry.
+#[test]
+fn the_app_menu_entry_in_controller_settings() {
+    use crate::app_menu_app::{ADD, Do, REMOVE};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut ui = ControllerUi::new();
+    let rows = |st: &AppState| -> Vec<String> {
+        let all = ControllerUi::settings_items(st, 0).into_iter();
+        all.filter(|i| matches!(i.act, Some(Act::AppMenu(_)))).map(|i| i.label).collect()
+    };
+    ui.open_settings(&st, 0.0);
+    assert!(rows(&st).is_empty(), "not an AppImage");
+    st.app_menu.appimage = Some(dir.path().join("Lodestar.AppImage"));
+    ui.open_settings(&st, 0.0);
+    assert_eq!(rows(&st), [ADD]);
+    ui.menu_act(&mut st, Act::AppMenu(Do::Add), 0.0);
+    assert!(st.app_menu.places.own.join("lodestar.desktop").is_file());
+    assert_eq!(rows(&st), [REMOVE]);
+    ui.menu_act(&mut st, Act::AppMenu(Do::Remove), 0.0);
+    assert!(!st.app_menu.places.own.join("lodestar.desktop").exists());
+    assert_eq!(rows(&st), [ADD]);
+}
+
 #[test]
 fn start_at_login_in_controller_settings() {
     use crate::autostart::{FILE, OpenIn, State};
@@ -1835,6 +1859,8 @@ fn a_backup(path: &str, created: i64, newer: bool) -> crate::saves::store::Backu
         saves_bytes: 0,
         newer,
         list: String::new(),
+        console: String::new(),
+        roots: vec![],
     }
 }
 
@@ -1867,10 +1893,10 @@ fn save_backups_show_nothing_until_switched_on() {
     let want = format!("3 · {}", crate::saves::store::day_label(1_800_000_000));
     assert_eq!(line.value.as_deref(), Some(want.as_str()));
     let emulated = ui.game_option_items(&st, 3).into_iter().find(|i| i.label == "Saves").expect("said");
-    assert_eq!(emulated.value.as_deref(), Some("Not backed up yet"), "an emulated game: not yet");
+    assert_eq!(emulated.value.as_deref(), Some(""), "one that isn't downloaded has none here");
     let menu = ControllerUi::save_backup_items(&st, 3);
     assert_eq!(labels_of(&menu), ["Saves"], "nothing to do yet");
-    assert_eq!(menu[0].value.as_deref(), Some("Emulator saves aren't backed up yet."));
+    assert_eq!(menu[0].value.as_deref(), Some("Not on this computer, so there are no saves here to back up."));
     let cat = ui.library_items(&st).into_iter().find(|i| i.act == Some(Act::BackUpCategorySaves)).expect("line");
     assert_eq!(cat.label, "Back up saves");
     // When to back up and how long to keep are menus, the one in use selected; a pick is saved

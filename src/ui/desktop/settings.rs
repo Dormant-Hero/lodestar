@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 mod achievements;
 mod app_icon;
+mod app_menu;
 mod appearance;
 mod controller;
 mod display;
@@ -146,6 +147,8 @@ pub(crate) struct SettingsDlg {
     pub(super) all_open: bool,
     /// The font of the dialog's title, which the sections' headings use too.
     pub(super) title_font: egui::FontFamily,
+    /// General: the app menu was looked at since Settings opened.
+    looked_at_menu: bool,
 }
 
 impl SettingsDlg {
@@ -179,6 +182,7 @@ impl SettingsDlg {
             opened: Default::default(),
             all_open: false,
             title_font: egui::FontFamily::Proportional,
+            looked_at_menu: false,
         }
     }
 }

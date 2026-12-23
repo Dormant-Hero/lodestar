@@ -127,6 +127,9 @@ fn menu_line(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, chosen: &Choic
     let name_of = |id: &str| st.app_icon_choices().into_iter().find(|c| c.id == id).map(|c| c.name);
     let menu = st.menu_icon();
     let (text, action) = match &menu {
+        _ if st.missing_from_app_menu() => {
+            ("Lodestar isn't in your app menu. You can add it in Settings → General.".to_string(), None)
+        }
         MenuIcon::Checking => ("Looking at the app menu's icon…".to_string(), None),
         MenuIcon::Shows(id) if *id == chosen.id => ("Your app menu shows it too.".to_string(), None),
         MenuIcon::Shows(id) => (
