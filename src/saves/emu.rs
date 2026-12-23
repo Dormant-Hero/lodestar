@@ -105,6 +105,16 @@ fn moves_saves(word: &str) -> bool {
     MOVES_SAVES.contains(&word.split('=').next().unwrap_or(word)) || short("-c") || short("-s")
 }
 
+/// The core `words` start RetroArch with. None: none, or more than one.
+fn only_core(words: &[String]) -> Option<&str> {
+    let given = words.iter().enumerate().filter_map(|(i, w)| match w.as_str() {
+        "-L" | "--libretro" => Some(words.get(i + 1).map_or("", String::as_str)),
+        w => w.strip_prefix("--libretro=").or_else(|| w.strip_prefix("-L")),
+    });
+    let mut given = given.collect::<Vec<_>>();
+    given.pop().filter(|_| given.is_empty())
+}
+
 /// The game's own launch options may send its saves elsewhere: a command of its own, another home
 /// or config folder, or one of [`MOVES_SAVES`].
 fn launch_moves_saves(g: &Game) -> bool {
@@ -208,10 +218,9 @@ impl EmuGame {
             &e.platform,
             &BuildOpts { fullscreen: None, game: Some(&*self.game), action },
         );
-        // (One `-L` is the profile's own.)
-        let cores =
-            |words: &[String]| words.iter().filter(|w| w.starts_with("-L") || w.starts_with("--libretro")).count();
-        if typed.is_none_or(|words| words.iter().any(|w| moves_saves(w)) || cores(&words) > 1)
+        let own =
+            |words: &[String]| only_core(words).is_some_and(|c| c == "{core}" || Some(c) == profile.core.as_deref());
+        if typed.is_none_or(|words| words.iter().any(|w| moves_saves(w)) || !own(&words))
             || launch_moves_saves(&self.game)
         {
             return Err(Unplaced::Arguments);

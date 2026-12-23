@@ -272,6 +272,42 @@ fn an_action_with_another_core_counts_too() {
     assert_eq!(h.found().len(), 2);
 }
 
+/// An action whose arguments replace the profile's: they may name another core, whose saves aren't
+/// in the profile's folder.
+#[test]
+fn replaced_arguments_must_name_the_profiles_own_core() {
+    let mut h = home("nintendo_gameboyadvance", "gba/Quest.gba", &["mgba", "vbam"]);
+    h.game.edits.emulator = Some("retroarch".into());
+    h.game.edits.emulator_profile = Some("mgba".into());
+    h.save("VBA-M/Quest.srm");
+    let own = h.ra.join("cores/vbam_libretro.so").display().to_string();
+    for (args, found) in [
+        ("-L {core} {rom}".to_string(), 1),
+        ("-f \"--libretro={core}\" {rom}".to_string(), 1),
+        (format!("-L \"{own}\" {{rom}}"), 1),
+        ("-L /x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("-L/x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("--libretro /x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("--libretro=/x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("-L {core} -L /x/snes9x2010_libretro.so {rom}".to_string(), 0),
+        ("{rom}".to_string(), 0),
+    ] {
+        h.game.edits.actions = vec![GameAction {
+            kind: ActionKind::Emulator,
+            emulator: Some("retroarch".into()),
+            profile: Some("vbam".into()),
+            args: args.clone(),
+            replace_args: true,
+            ..Default::default()
+        }];
+        assert_eq!(h.found().len(), found, "{args}");
+    }
+    // For Play's own way, the page says why.
+    h.game.edits.actions.clear();
+    h.reg.emulators[0].args = "-L /x/snes9x2010_libretro.so {rom}".into();
+    assert_eq!(h.unplaced(), Some(Unplaced::Arguments));
+}
+
 #[test]
 fn in_a_folder_of_the_players_only_files_named_like_the_game() {
     // For a core whose files aren't known.
