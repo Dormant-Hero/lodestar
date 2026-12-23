@@ -285,6 +285,8 @@ pub struct Beside {
     /// Its folders Lodestar doesn't know as the game's here: put back, and added to its save folders,
     /// with the player's yes.
     pub offers: Vec<super::aim::Offer>,
+    /// Where the game has saves in another folder too.
+    pub two: Vec<super::aim::Two>,
     /// What else to know of an emulated game's saves ([`super::emu::Saves::restore_notes`]).
     pub emulated: Vec<String>,
 }
@@ -350,7 +352,7 @@ pub enum Done {
     /// `asked`: every backup looked at.
     Offers {
         asked: Vec<(GameId, PathBuf)>,
-        found: Vec<(GameId, PathBuf, Vec<super::aim::Offer>)>,
+        found: Vec<(GameId, PathBuf, Vec<super::aim::Offer>, Vec<super::aim::Two>)>,
     },
     /// Whose what is kept under a game's number is (None: nothing to note).
     Number {
@@ -649,12 +651,13 @@ fn do_job(
             let mut found = Beside::default();
             if let Ok(idx) = archive::read_index(&backup) {
                 let (game, aim) = with_offers(game.clone(), &env, m, &idx);
-                let super::aim::Aim { roots, left, offers, places } = aim;
+                let super::aim::Aim { roots, left, offers, two, places } = aim;
                 found.offers = offers;
                 found.count = newer_beside(&game, &env, m, &backup);
                 if let Ok(roots) = roots {
                     found.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
                     found.emulated.extend(shared_note(&game, idx, roots, &left));
+                    found.two = two;
                     found.left = left.into_iter().map(|l| (l.at, l.why)).collect();
                 }
             }
@@ -666,7 +669,9 @@ fn do_job(
             let of = |(g, b): (GameInfo, PathBuf)| {
                 let idx = archive::read_index(&b).ok()?;
                 let id = g.id;
-                Some((id, b, with_offers(g, &env, m, &idx).1.offers)).filter(|(_, _, o)| !o.is_empty())
+                let aim = with_offers(g, &env, m, &idx).1;
+                let two = if aim.roots.is_ok() { aim.two } else { vec![] };
+                (!aim.offers.is_empty() || !two.is_empty()).then_some((id, b, aim.offers, two))
             };
             let asked = games.iter().map(|g| g.id).zip(backups.iter().cloned()).collect();
             send(Done::Offers { asked, found: games.into_iter().zip(backups).filter_map(of).collect() });
@@ -773,7 +778,7 @@ fn do_job(
                 game.own.extend(added.iter().cloned());
                 aim = super::aim::aim(&game, &env, the_list(ctx, list), &index);
             }
-            let super::aim::Aim { roots: now_at, left, places, .. } = aim;
+            let super::aim::Aim { roots: now_at, left, two, places, .. } = aim;
             let located = find::locate(&game, &env, the_list(ctx, list));
             let mut allowed = vec![env.home.clone()];
             allowed.extend(located.prefix.clone());
@@ -859,6 +864,7 @@ fn do_job(
                 e => e.to_string(),
             });
             if let Ok(r) = &mut result {
+                r.two = two;
                 r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
                 r.emulated.extend(now_at.ok().and_then(|at| shared_note(&game, index.clone(), at, &left)));
             }
@@ -1137,7 +1143,10 @@ fn where_now(
     env: &Env,
     m: Option<&Manifest>,
 ) -> archive::Index {
-    if idx.roots.iter().all(|r| found.roots.contains_key(Path::new(&r.path))) {
+    // (A folder in the home folder may go to its launcher's Flatpak now, and the other way round.)
+    let apps = env.home.join(".var/app");
+    let flatpak = found.roots.keys().any(|r| r.starts_with(&apps));
+    if !flatpak && idx.roots.iter().all(|r| found.roots.contains_key(Path::new(&r.path))) {
         return idx;
     }
     let super::aim::Aim { roots: Ok(roots), left, .. } = super::aim::aim(g, env, m, &idx) else { return idx };

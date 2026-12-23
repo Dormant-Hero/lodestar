@@ -25,6 +25,7 @@ use super::find::{self, Env, GameInfo, Located, Places, PrefixNow};
 use super::manifest::Manifest;
 use super::restore::Error;
 use super::walk::{self, Kind};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 /// Where a backup's save folders go, and what the restore's checks go by.
@@ -35,9 +36,20 @@ pub struct Aim {
     pub left: Vec<Left>,
     /// Its folders that aren't known as the game's here: a restore asks about them first.
     pub offers: Vec<Offer>,
+    /// Those that go to one of two folders here with saves of the game.
+    pub two: Vec<Two>,
     /// Where the game may keep its saves ([`find::places`]), with the player's own folders in an
     /// earlier prefix followed to the one it runs in now.
     pub places: Places,
+}
+
+/// A Linux game has saves both where a folder of a backup goes and in another place: its launcher's
+/// Flatpak has its own folders, beside the player's.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Two {
+    pub goes: PathBuf,
+    /// Left as it is.
+    pub other: PathBuf,
 }
 
 /// A folder of a backup, or part of one, that isn't put back.
@@ -111,6 +123,8 @@ struct Now<'a> {
     minecraft: bool,
     /// The Flatpak launcher that runs it, a Linux game.
     app: Option<&'static find::sandbox::App>,
+    /// The Flatpak of its launcher, whether that runs it or not.
+    flatpak: Option<&'static find::sandbox::App>,
     /// The backup's folders in the home folder, or in such a launcher's.
     spots: Vec<Spot>,
     /// The backup has worlds from both of its game folders.
@@ -162,7 +176,7 @@ fn aim_emulated(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) ->
     };
     let roots = index.roots.iter().enumerate().map(place).collect::<Result<Vec<_>, Error>>();
     let roots = roots.and_then(|roots| apart(index, roots, &left));
-    Aim { roots, left, offers: vec![], places }
+    Aim { roots, left, offers: vec![], two: vec![], places }
 }
 
 pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim {
@@ -174,6 +188,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     let app = find::sandbox::of(g, env, located.prefix.as_deref());
     let now = Now {
         app,
+        flatpak: find::sandbox::kind_of(g),
         spots: index.roots.iter().filter_map(|r| Spot::of(&r.portable, app, env)).collect(),
         name: &g.game.name,
         env,
@@ -197,6 +212,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     // Folders Lodestar's own look finds, but only while the list finds nothing.
     let mut found_anyway: Vec<Offer> = vec![];
     let mut listed = false;
+    let mut two = vec![];
     // (Each of them, so that all there is to ask about is found.)
     let roots: Vec<Result<RootRec, Error>> = index
         .roots
@@ -253,6 +269,9 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                     path.display()
                 )));
             }
+            if !whole {
+                two.extend(now.two(r, &files, &path));
+            }
             let base = find::base_of(now.install.as_deref(), &now.bases, &path);
             let portable = find::portable_in(now.app, &path, prefix, base.as_deref(), env);
             let path = path.to_str().ok_or_else(|| Error::NotAllowed(path.clone()))?.to_string();
@@ -264,7 +283,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     if listed {
         offers.extend(found_anyway);
     }
-    Aim { roots, left, offers, places }
+    Aim { roots, left, offers, two, places }
 }
 
 /// The backup's folder `path` with `files` is backed up with the game as it is set now: its saves are
@@ -383,6 +402,18 @@ fn starts_ci(parts: &[String], names: &[&str]) -> bool {
         && parts.iter().zip(names).all(|(p, n)| p.to_lowercase() == n.to_lowercase())
 }
 
+/// The one of these places last written to, by when its files last changed and when they came there: clear only
+/// when the first says so by a minute or more, and the second doesn't say otherwise (a restore, or a copy, gives
+/// files their old time).
+fn clearly_last(times: &[(i64, i64)]) -> Option<usize> {
+    const APART: i64 = 60;
+    let i = (0..times.len()).max_by_key(|i| times[*i].0)?;
+    let before = |(n, t): (usize, &(i64, i64))| {
+        n == i || t.0 <= times[i].0.saturating_sub(APART) && t.1 < times[i].1.saturating_add(APART)
+    };
+    times.iter().enumerate().all(before).then_some(i)
+}
+
 /// A save folder is the game's by `places`, as a restore checks it: a shared one file by file.
 fn fits(places: &Places, root: &Path, files: &[PathBuf]) -> bool {
     if places.shared_root(root) {
@@ -459,8 +490,9 @@ impl Now<'_> {
     }
 
     /// A folder of a Linux game, when a launcher's Flatpak runs it now or did then: in that launcher's
-    /// folder or the player's own. Where it was if the game has saves there now, or if the backup has the same
-    /// folder from more than one place; else where the only saves are now; else where the launcher has it.
+    /// folder or the player's own. With the same folder from more than one place in the backup, each goes
+    /// where it was. Else it goes where the launcher that runs the game now has it, whatever is in the other
+    /// place. (Lutris' games see both: where the only saves are, or those the game wrote last.)
     fn in_linux_folders(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Option<Result<PathBuf, Error>> {
         let spot = Spot::of(&r.portable, self.app, self.env).filter(|s| s.flatpak || self.app.is_some())?;
         let path = PathBuf::from(&r.path);
@@ -472,19 +504,83 @@ impl Now<'_> {
         // (In the order the list has them.)
         let takes = |p: &walk::Pattern, d: &Path| files.iter().any(|f| p.takes(&d.join(f)) || p.holds(d));
         to.sort_by_key(|d| places.patterns.iter().position(|p| takes(p, d)).unwrap_or(usize::MAX));
-        let own = spot.own.as_ref().filter(|o| to.contains(o));
-        if let Some(own) = own
-            && (self.saves_in(own) || self.spots.iter().any(|s| s.beside(&spot)))
+        let own = |to: &[&PathBuf]| spot.own.clone().filter(|o| to.contains(&o));
+        if self.spots.iter().any(|s| s.beside(&spot))
+            && let Some(own) = own(&to)
         {
-            return Some(Ok(own.clone()));
+            return Some(Ok(own));
+        }
+        // (The player said where.)
+        if to.iter().any(|d| self.is_own(d)) {
+            to.retain(|d| self.is_own(d));
+        }
+        let app = self.app.filter(|a| a.has_own_home()).map(|a| a.dir(self.env));
+        if let Some(dir) = app.filter(|dir| to.iter().any(|d| d.starts_with(dir))) {
+            to.retain(|d| d.starts_with(&dir));
         }
         let has: Vec<&PathBuf> = to.iter().filter(|d| self.saves_in(d)).copied().collect();
+        if has.len() > 1 && self.app.is_some_and(|a| !a.has_own_home()) {
+            let last = self.wrote_last(&has).cloned();
+            return Some(last.ok_or_else(|| {
+                let all: Vec<String> = has.iter().map(|d| d.display().to_string()).collect();
+                Error::Unplaced(format!(
+                    "Lodestar can't tell where {} saves now: it has saves in {}. Add the folder it saves in to its Save \
+                     backups (Advanced → Add folder…), then restore again.",
+                    self.name,
+                    all.join(" and in ")
+                ))
+            }));
+        }
+        if let Some(own) = own(&has) {
+            return Some(Ok(own));
+        }
         match (has.as_slice(), to.first()) {
             ([one], _) => Some(Ok((*one).clone())),
             (_, Some(first)) => Some(Ok((*first).clone())),
             // (One in the home folder is looked at as any other.)
             _ => spot.flatpak.then(|| Err(not_its(all.first().unwrap_or(&path), false))),
         }
+    }
+
+    /// Of the folders `dirs`, all with saves, the one the game wrote to last. When their own files don't tell
+    /// (they were copied from one to the other), all of its saves in the launcher's folder and outside it do.
+    fn wrote_last<'a>(&self, dirs: &[&'a PathBuf]) -> Option<&'a PathBuf> {
+        let newest = |counts: &dyn Fn(&Path) -> bool| {
+            let files = self.located.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
+            let times = files.filter(|f| counts(f)).filter_map(|f| {
+                let m = std::fs::symlink_metadata(f).ok()?;
+                Some((m.mtime(), m.ctime()))
+            });
+            times.fold((i64::MIN, i64::MIN), |a, b| (a.0.max(b.0), a.1.max(b.1)))
+        };
+        let times: Vec<_> = dirs.iter().map(|d| newest(&|f| f.starts_with(d))).collect();
+        if let Some(i) = clearly_last(&times) {
+            return Some(dirs[i]);
+        }
+        let flatpak = self.app?.dir(self.env);
+        let both = [newest(&|f| f.starts_with(&flatpak)), newest(&|f| !f.starts_with(&flatpak))];
+        let inside = clearly_last(&both)? == 0;
+        let mut there = dirs.iter().filter(|d| d.starts_with(&flatpak) == inside);
+        there.next().filter(|_| there.next().is_none()).copied()
+    }
+
+    /// The backup's folder `r` goes to `to`, and the game has saves in the other place too, its launcher's
+    /// Flatpak or the player's own folder.
+    fn two(&self, r: &RootRec, files: &[PathBuf], to: &Path) -> Vec<Two> {
+        let Some(spot) = Spot::of(&r.portable, self.app, self.env) else { return vec![] };
+        if self.spots.iter().any(|s| s.beside(&spot)) {
+            return vec![];
+        }
+        let has = |d: &Path| self.saves_in(d) || files.iter().any(|f| walk::kind_of(&d.join(f)) == Kind::File);
+        let mut others = spot.places(self.app.or(self.flatpak), self.env);
+        others.push(PathBuf::from(&r.path));
+        others.retain(|d| !same_dir(d, to) && has(d));
+        others.sort();
+        others.dedup();
+        if !has(to) {
+            return vec![];
+        }
+        others.into_iter().map(|other| Two { goes: to.to_path_buf(), other }).collect()
     }
 
     /// Where the list has the save folder `path` in the game's own folder (`<base>/…`), which was elsewhere:
@@ -935,6 +1031,18 @@ mod tests {
 
     /// A game whose .exe is right in the old prefix's drive: that drive isn't "beside the program"
     /// for its users' folders.
+    /// A place counts as written last only when its files say so clearly, and nothing came to the other since.
+    #[test]
+    fn the_place_written_last_has_to_be_clear() {
+        assert_eq!(clearly_last(&[(100, 100), (900, 900)]), Some(1));
+        assert_eq!(clearly_last(&[(900, 900), (100, 100)]), Some(0));
+        assert_eq!(clearly_last(&[(900, 900), (880, 880)]), None);
+        // An older save was put back in the first one.
+        assert_eq!(clearly_last(&[(100, 5_000), (900, 900)]), None);
+        assert_eq!(clearly_last(&[(100, 950), (900, 900)]), Some(1));
+        assert_eq!(clearly_last(&[(100, 100), (900, 900), (890, 890)]), None);
+    }
+
     #[test]
     fn a_program_right_in_drive_c_does_not_hold_on_to_the_old_prefix() {
         let t = tempfile::tempdir().unwrap();

@@ -146,6 +146,53 @@ fn a_restore_follows_the_game_to_its_new_prefix() {
     assert_eq!(files(&old), before);
 }
 
+/// The launcher was changed for its Flatpak, and the game was played there since: a backup from before goes to
+/// the Flatpak's folder, though the old saves are still in the home folder. The question and the result name
+/// both, for one game and for several.
+#[test]
+fn a_backup_from_before_the_flatpak_goes_to_the_flatpaks_folder() {
+    let mut w = world(&["<xdgData>/Valley"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].files[0].when = vec![When { os: Some("linux".into()), store: None }];
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    let has = br#"{"installed":[{"appName":"77","platform":"linux"}]}"#;
+    let app = w.home.join(".var/app/com.heroicgameslauncher.hgl");
+    let (old, new) = (w.home.join(".local/share/Valley/slot.sav"), app.join("data/Valley/slot.sav"));
+    put(&w.home.join(".config/heroic/gog_store/installed.json"), has);
+    put(&old, b"from before");
+    library(&mut w, vec![ScannedGame::new(Source::Gog, "77", "Made-up Valley")]);
+    let id = id_of(&w, "77");
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+
+    fs::remove_dir_all(w.home.join(".config/heroic")).unwrap();
+    put(&app.join("config/heroic/gog_store/installed.json"), has);
+    put(&new, b"played there");
+    w.st.count_newer(id, &b);
+    settle(&mut w.st);
+    let (goes, other) = ("~/.var/app/com.heroicgameslauncher.hgl/data/Valley", "~/.local/share/Valley");
+    let before = format!("This game has saves in two folders here. The backup goes to {goes}; {other} stays as it is.");
+    assert_eq!(w.st.left_note(id, &b), Some(before.clone()));
+    assert_eq!(w.st.newer_note(id, &b), None, "what is replaced doesn't stay beside it");
+    w.st.look_for_offers(&[id]);
+    settle(&mut w.st);
+    assert!(w.st.latest_notes_now(&[id]).notes.contains(&format!("Made-up Valley: {before}")));
+
+    let after = format!(
+        "This game has saves in two folders here. The backup's are in {goes}; those in {other} are as they were."
+    );
+    let said = w.restore(id, b.clone()).unwrap();
+    assert!(said.starts_with("Saves restored for Made-up Valley.") && said.contains(&after), "{said}");
+    assert_eq!((fs::read(&old).unwrap(), fs::read(&new).unwrap()), (b"from before".to_vec(), b"from before".to_vec()));
+    let said = w.restore(id, b).unwrap();
+    assert!(said.contains("already has every save in this backup.") && said.contains(&after), "{said}");
+    w.st.restore_latest(&[id]);
+    settle(&mut w.st);
+    let said = w.st.saves.restored.clone().unwrap().1.unwrap();
+    assert!(said.contains("already has every save in its latest backup.") && said.contains(&after), "{said}");
+}
+
 /// The other half of the report: a first start in the new prefix is backed up too, so the newest
 /// backup holds next to nothing. Restoring it says so and names the earlier one, and the question
 /// before it does too.

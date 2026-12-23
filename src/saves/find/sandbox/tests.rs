@@ -156,10 +156,84 @@ fn a_linux_games_saves_are_found_and_put_back_where_its_launcher_has_them() {
                 fs::remove_dir_all(flat.home.join(there)).unwrap();
                 assert_eq!(flat.found(launcher, &m), [here]);
                 let i = flat.backup(launcher, &m);
-                assert_eq!(flat.aimed(launcher, &m, &i).unwrap(), [here], "where the saves are");
+                // (A game of Lutris' sees them there; one of the others doesn't.)
+                let to = if launcher == 2 { here } else { there };
+                assert_eq!(flat.aimed(launcher, &m, &i).unwrap(), [to], "{listed}");
             }
         }
     }
+}
+
+/// The launcher is a Flatpak now, or no longer one, and the saves from before are still in the other place: a
+/// backup from then goes where the game looks now, and both folders are named. A game of Lutris' may look in
+/// either: the one it wrote last, and with nothing to tell that by, neither.
+#[test]
+fn a_backup_from_before_goes_where_the_game_saves_now() {
+    let at = |p: &Path, secs: u64| {
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        fs::File::options().write(true).open(p.join("slot.sav")).unwrap().set_modified(time).unwrap();
+    };
+    let aim_at = |p: &Pc, launcher: usize, m: &Manifest, i: &Index| aim(&p.game(launcher), &p.env(), Some(m), i);
+    for (launcher, its) in PLACES.iter().enumerate() {
+        for (n, listed) in LISTED.iter().enumerate().filter(|(n, _)| its[*n] != NORMAL[*n]) {
+            let m = list(&[listed]);
+            for from_flatpak in [false, true] {
+                // The backup is from the other kind of the launcher, on this very computer.
+                let mut p = pc(!from_flatpak);
+                let (there, here) = (p.home.join(its[n]), p.home.join(NORMAL[n]));
+                let (now, before) = if from_flatpak { (&here, &there) } else { (&there, &here) };
+                put(&before.join("slot.sav"), "a");
+                let i = {
+                    let root = before.to_str().unwrap().to_string();
+                    p.flatpak = from_flatpak;
+                    let app = from_flatpak.then(|| [&STEAM, &HEROIC, &LUTRIS][launcher]);
+                    let portable = portable_in(app, before, None, None, &p.env());
+                    p.flatpak = !from_flatpak;
+                    let file = FileRec { root: 0, rel: "slot.sav".into(), sha256: "a".into(), ..Default::default() };
+                    Index {
+                        roots: vec![RootRec { path: root, portable, ..Default::default() }],
+                        files: vec![file],
+                        ..Default::default()
+                    }
+                };
+                assert!(aim_at(&p, launcher, &m, &i).two.is_empty(), "{listed}: only in one place");
+                put(&now.join("slot.sav"), "b");
+                at(before, 1_000);
+                at(now, 9_000);
+                let a = aim_at(&p, launcher, &m, &i);
+                assert_eq!(a.roots.unwrap()[0].path, now.to_str().unwrap(), "{listed} {from_flatpak}");
+                assert_eq!(a.two, [super::super::super::aim::Two { goes: now.clone(), other: before.clone() }]);
+                // The other one was written last.
+                at(before, 20_000);
+                let a = aim_at(&p, launcher, &m, &i);
+                let to = if launcher == 2 && !from_flatpak { before } else { now };
+                assert_eq!(a.roots.unwrap()[0].path, to.to_str().unwrap(), "{listed} {from_flatpak}");
+                // At the same time: said, until the player adds the one it is.
+                at(now, 20_010);
+                let a = aim_at(&p, launcher, &m, &i);
+                if launcher == 2 && !from_flatpak {
+                    let why = a.roots.unwrap_err().to_string();
+                    let both = [now, before].iter().all(|d| why.contains(d.to_str().unwrap()));
+                    assert!(both && why.contains("Add folder"), "{why}");
+                    for d in [now, before] {
+                        let g = GameInfo { own: vec![d.clone()], ..p.game(launcher) };
+                        assert_eq!(aim(&g, &p.env(), Some(&m), &i).roots.unwrap()[0].path, d.to_str().unwrap());
+                    }
+                } else {
+                    assert_eq!(a.roots.unwrap()[0].path, now.to_str().unwrap(), "{listed} {from_flatpak}");
+                }
+            }
+        }
+    }
+    // The settings were copied over and are as old in both; the saves beside them tell.
+    let (p, m) = (pc(true), list(&["<xdgData>/Valley", "<xdgConfig>/Valley"]));
+    for (place, secs) in [(PLACES[2][0], 9_000), (NORMAL[0], 1_000), (PLACES[2][1], 1_000), (NORMAL[1], 1_000)] {
+        put(&p.home.join(place).join("slot.sav"), "x");
+        at(&p.home.join(place), secs);
+    }
+    let normal = pc(false);
+    put(&normal.home.join(NORMAL[1]).join("slot.sav"), "y");
+    assert_eq!(p.aimed(2, &m, &normal.backup(2, &m)).unwrap(), [PLACES[2][1]]);
 }
 
 /// The launcher that runs the game says where it saves, not the Flatpaks there are; and a Windows game is looked

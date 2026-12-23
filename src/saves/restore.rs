@@ -126,6 +126,8 @@ pub struct Restored {
     pub moved: Vec<(PathBuf, PathBuf)>,
     /// The backup's save folders that weren't put back, and why.
     pub left: Vec<(PathBuf, super::aim::Why)>,
+    /// Where the game has saves in another folder too (filled in by the worker).
+    pub two: Vec<super::aim::Two>,
     /// What else to know of an emulated game's saves (filled in by the worker).
     pub emulated: Vec<String>,
 }
@@ -1169,7 +1171,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             let _ = std::fs::remove_file(&u);
         }
         let (undo, kept, emulated) = (None, vec![], vec![]);
-        return Ok(Restored { written: 0, same: true, undo, left_alone, kept, moved, left, emulated });
+        return Ok(Restored { written: 0, same: true, undo, left_alone, kept, moved, left, two: vec![], emulated });
     }
     // Room for the staged files on each drive.
     let mut need: std::collections::HashMap<usize, u64> = Default::default();
@@ -1383,7 +1385,17 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let _ = std::fs::remove_file(journal_path(req.journal_dir));
         archive::sync_dir(Some(req.journal_dir));
     }
-    Ok(Restored { written: j.entries.len(), same: false, undo, left_alone, kept, moved, left, emulated: vec![] })
+    Ok(Restored {
+        written: j.entries.len(),
+        same: false,
+        undo,
+        left_alone,
+        kept,
+        moved,
+        left,
+        two: vec![],
+        emulated: vec![],
+    })
 }
 
 /// A swap that failed and was rolled back (`back`: everything as it was), saying when a file

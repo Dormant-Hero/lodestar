@@ -99,7 +99,13 @@ fn a_games(rel: &Path) -> bool {
 }
 
 impl App {
-    fn dir(&self, env: &Env) -> PathBuf {
+    /// A game it runs sees none of the player's own home folder.
+    pub fn has_own_home(&self) -> bool {
+        self.home
+    }
+
+    /// The launcher's own folder.
+    pub fn dir(&self, env: &Env) -> PathBuf {
         env.home.join(".var/app").join(self.id)
     }
 
@@ -229,6 +235,19 @@ pub fn of(g: &GameInfo, env: &Env, prefix: Option<&Path>) -> Option<&'static App
     let steams = g.steam_appid.is_some() || g.game.source == Source::Steam.key();
     let its = |l: &PathBuf| g.install_dir.as_ref().is_some_and(|d| d.starts_with(l));
     (steams && (env.runs.only_steam || env.runs.steam.iter().any(its))).then_some(&STEAM)
+}
+
+/// The Flatpak of the launcher `g` is from, whether that runs it or not.
+pub fn kind_of(g: &GameInfo) -> Option<&'static App> {
+    if g.emu.is_some() {
+        None
+    } else if g.lutris_id.is_some() {
+        Some(&LUTRIS)
+    } else if g.heroic_app.is_some() && !g.epic_launcher {
+        Some(&HEROIC)
+    } else {
+        (g.steam_appid.is_some() || g.game.source == Source::Steam.key()).then_some(&STEAM)
+    }
 }
 
 /// `d` is a folder of the Flatpaks' that holds a whole program's files, or holds such folders.

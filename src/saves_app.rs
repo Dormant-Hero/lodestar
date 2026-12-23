@@ -523,6 +523,26 @@ fn offers_line(offers: &[Offer], home: &Path) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n\n"))
 }
 
+/// That the game has saves in another folder than the one a backup goes to, before it is restored or after
+/// (`done`).
+fn two_line(two: &[crate::saves::aim::Two], done: bool, home: &Path) -> Option<String> {
+    let t = two.first()?;
+    let short = |p: &Path| crate::saves::short_path(p, home);
+    let (goes, other) = (short(&t.goes), short(&t.other));
+    let more = match two.len() - 1 {
+        0 => String::new(),
+        1 => " The same goes for one more folder.".to_string(),
+        n => format!(" The same goes for {n} more folders."),
+    };
+    Some(if done {
+        format!(
+            "This game has saves in two folders here. The backup's are in {goes}; those in {other} are as they were.{more}"
+        )
+    } else {
+        format!("This game has saves in two folders here. The backup goes to {goes}; {other} stays as it is.{more}")
+    })
+}
+
 /// What the question before a restore of several games says of their newest backups.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct LatestNotes {
@@ -536,13 +556,16 @@ pub struct LatestNotes {
 #[derive(PartialEq, Eq)]
 struct LatestOf(Vec<GameId>, u64, u64, Option<bool>);
 
+/// A game and its backup, with the folders to ask about and the saves in two places.
+type Offered = (GameId, PathBuf, Vec<Offer>, Vec<crate::saves::aim::Two>);
+
 /// The question before a restore of several games.
 #[derive(Clone, Debug, Default)]
 struct Offers {
     /// The backups it is about.
     asked: Vec<(GameId, PathBuf)>,
-    /// Those with folders to ask about (None while they are looked at).
-    found: Option<Vec<(GameId, PathBuf, Vec<Offer>)>>,
+    /// Those with folders to ask about, or with saves in two places (None while they are looked at).
+    found: Option<Vec<Offered>>,
 }
 
 /// "Restore latest for these": the games still to do and how each went.
@@ -591,8 +614,9 @@ pub enum Went {
     /// `told`: what of it the list of games says too ([`notes_told`]). `settings`: that backup has only
     /// its settings.
     Restored { notes: String, told: String, settings: bool },
-    /// It already had every save in its latest backup, but for those `notes` names (may be empty).
-    Same { notes: String, settings: bool },
+    /// It already had every save in its latest backup, but for those `notes` names (may be empty). `two`: that
+    /// it has saves in another folder as well ([`two_line`], may be empty).
+    Same { notes: String, two: String, settings: bool },
     /// Not restored, and why.
     Not(String),
     /// Not restored: the game has to be started once first, and why.
@@ -621,10 +645,11 @@ impl Went {
             Went::Same { settings: true, .. } => {
                 format!("{name}: already has everything in its latest backup, which has only its settings.")
             }
-            Went::Same { notes, .. } if notes.is_empty() => {
-                format!("{name}: already has every save in its latest backup.")
+            Went::Same { notes, two, .. } => {
+                let every = if notes.is_empty() { "every" } else { "every other" };
+                let more: String = [notes, two].iter().filter(|n| !n.is_empty()).map(|n| format!(" {n}")).collect();
+                format!("{name}: already has {every} save in its latest backup.{more}")
             }
-            Went::Same { notes, .. } => format!("{name}: already has every other save in its latest backup. {notes}"),
             Went::Not(why) | Went::StartFirst(why) => format!("{name}: not restored ({why})."),
         }
     }
@@ -656,6 +681,7 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
             short(now)
         ));
     }
+    t.extend(two_line(&r.two, true, home));
     t.extend(kept_note(r));
     t.extend(left_folders_note(r, home));
     t.extend(left_alone_note(r));
@@ -664,7 +690,8 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
 
 /// Of [`restore_notes`], what isn't as the player would expect.
 fn notes_told(r: &crate::saves::restore::Restored, home: &Path) -> String {
-    kept_note(r).into_iter().chain(left_folders_note(r, home)).collect::<Vec<_>>().join(" ")
+    let two = two_line(&r.two, true, home);
+    two.into_iter().chain(kept_note(r)).chain(left_folders_note(r, home)).collect::<Vec<_>>().join(" ")
 }
 
 /// The files that changed while it ran, when there are any.
@@ -1368,8 +1395,8 @@ impl AppState {
                     batch.done.push((id, name, Went::Not(why)));
                 }
                 Some(b) => {
-                    let its = offers.iter().filter(|(i, p, _)| (*i, p) == (id, &b.path));
-                    let agreed: Vec<PathBuf> = its.flat_map(|(_, _, o)| o).flat_map(|o| o.at.clone()).collect();
+                    let its = offers.iter().filter(|(i, p, ..)| (*i, p) == (id, &b.path));
+                    let agreed: Vec<PathBuf> = its.flat_map(|(_, _, o, _)| o).flat_map(|o| o.at.clone()).collect();
                     if !agreed.is_empty() {
                         batch.agreed.insert(id, agreed);
                     }
@@ -1600,12 +1627,15 @@ impl AppState {
         self.saves_send(Job::Newer { game, backup: backup.to_path_buf() });
     }
 
-    /// What the question says of the backup's folders that won't be put back.
+    /// What the question says of where the saves go: the game has some in another folder too, or some of the
+    /// backup's won't be put back.
     pub fn left_note(&self, id: GameId, backup: &Path) -> Option<String> {
         let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
         let line =
             |(p, why): &(PathBuf, crate::saves::aim::Why)| why.before(&crate::saves::short_path(p, &self.paths.home));
-        let lines: Vec<String> = found.as_ref()?.left.iter().map(line).collect();
+        let found = found.as_ref()?;
+        let two = two_line(&found.two, false, &self.paths.home);
+        let lines: Vec<String> = two.into_iter().chain(found.left.iter().map(line)).collect();
         (!lines.is_empty()).then(|| lines.join(" "))
     }
 
@@ -1639,7 +1669,7 @@ impl AppState {
     pub(crate) fn pretend_offers(&mut self, at: &Path) {
         let o = self.saves.offers.as_mut().expect("asked");
         let offer = Offer { at: vec![at.to_path_buf()], added: true, files: false };
-        o.found = Some(o.asked.iter().map(|(id, b)| (*id, b.clone(), vec![offer.clone()])).collect());
+        o.found = Some(o.asked.iter().map(|(id, b)| (*id, b.clone(), vec![offer.clone()], vec![])).collect());
     }
 
     /// The question about several games was answered with no.
@@ -1667,11 +1697,13 @@ impl AppState {
     /// The same for several games.
     fn offers_notes(&self) -> Option<String> {
         let found = self.saves.offers.as_ref()?.found.as_ref()?;
-        let line = |(id, _, o): &(GameId, PathBuf, Vec<Offer>)| {
+        let line = |(id, _, offers, two): &Offered| {
             let name = self.library.get(*id)?.display_name();
-            Some(format!("{name}: {}", offers_line(o, &self.paths.home)?))
+            let home = &self.paths.home;
+            let both = offers_line(offers, home).into_iter().chain(two_line(two, false, home));
+            Some(both.map(|l| format!("{name}: {l}")).collect::<Vec<_>>())
         };
-        let lines: Vec<String> = found.iter().filter_map(line).collect();
+        let lines: Vec<String> = found.iter().filter_map(line).flatten().collect();
         (!lines.is_empty()).then(|| lines.join("\n\n"))
     }
 
@@ -1871,7 +1903,9 @@ impl AppState {
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
                 let went = match result {
                     Ok(r) if r.same => {
-                        Went::Same { notes: left_folders_note(&r, &self.paths.home).unwrap_or_default(), settings }
+                        let left = left_folders_note(&r, &self.paths.home);
+                        let two = two_line(&r.two, true, &self.paths.home);
+                        Went::Same { notes: left.unwrap_or_default(), two: two.unwrap_or_default(), settings }
                     }
                     // (For one game, its question said the rest.)
                     Ok(r) => {
@@ -1916,7 +1950,10 @@ impl AppState {
                         if settings {
                             t = format!("Nothing to restore. {}", crate::saves::SETTINGS_BACKUP);
                         }
-                        for note in left.into_iter().chain(left_alone_note(r)).chain(self.saves.fuller.take()) {
+                        let two = two_line(&r.two, true, &self.paths.home);
+                        for note in
+                            two.into_iter().chain(left).chain(left_alone_note(r)).chain(self.saves.fuller.take())
+                        {
                             t.push(' ');
                             t.push_str(&note);
                         }
@@ -2507,7 +2544,7 @@ mod tests {
     fn restore_latest_says_how_each_game_went() {
         let done = vec![
             (1, "Alpha".to_string(), Went::Restored { notes: String::new(), told: String::new(), settings: false }),
-            (2, "Beta".to_string(), Went::Same { notes: String::new(), settings: false }),
+            (2, "Beta".to_string(), Went::Same { notes: String::new(), two: String::new(), settings: false }),
             (3, "Gamma".to_string(), Went::Not("Delta is running".to_string())),
             (
                 4,
