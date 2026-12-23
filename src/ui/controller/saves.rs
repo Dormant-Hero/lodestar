@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// "" without any). From what the backup thread last counted, so opening the menu never reads the
 /// backup folder (it may be on a slow or sleeping drive).
 pub(super) fn menu_value(st: &AppState, g: &Game) -> String {
-    let key = format!("{}-{}", g.source.key(), g.source_id);
+    let key = st.config.save_backups.key(g);
     match st.saves.totals.as_ref().and_then(|t| t.per_game.get(&key)) {
         Some(&(n, newest)) if n > 0 => format!("{n} · {}", store::day_label(newest)),
         _ => String::new(),

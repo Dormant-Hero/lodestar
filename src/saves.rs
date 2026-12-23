@@ -343,8 +343,13 @@ impl SavesConfig {
     }
 
     /// A game's key in `own` and `off` (`<source>-<source id>`).
-    pub fn key(g: &crate::model::Game) -> String {
-        format!("{}-{}", g.source.key(), g.source_id)
+    pub fn key(&self, g: &crate::model::Game) -> String {
+        format!("{}-{}", g.source.key(), self.id_of(g))
+    }
+
+    /// The id its backups and choices are kept under.
+    pub fn id_of<'a>(&'a self, g: &'a crate::model::Game) -> &'a str {
+        &g.source_id
     }
 
     /// The folder backups go to.

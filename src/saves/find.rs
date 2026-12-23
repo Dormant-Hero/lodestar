@@ -308,7 +308,7 @@ fn options_prefix(g: &crate::model::Game) -> Option<PathBuf> {
 impl GameInfo {
     /// The game, with the player's own folders and the ones they left out from the settings.
     pub fn of(g: &crate::model::Game, c: &super::SavesConfig) -> GameInfo {
-        let key = super::SavesConfig::key(g);
+        let key = c.key(g);
         let own = c.own.get(&key).cloned().unwrap_or_default();
         let off = c.off.get(&key).cloned().unwrap_or_default();
         use crate::model::Source;
@@ -324,7 +324,7 @@ impl GameInfo {
             id: g.id,
             game: super::archive::GameRef {
                 source: g.source.key().to_string(),
-                source_id: g.source_id.clone(),
+                source_id: c.id_of(g).to_string(),
                 name: g.display_name().to_string(),
             },
             names,

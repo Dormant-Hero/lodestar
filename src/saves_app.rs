@@ -294,7 +294,7 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
     if !c.enabled || !c.show_mark {
         return None;
     }
-    let key = format!("{}-{}", g.source.key(), g.source_id);
+    let key = c.key(g);
     let totals = s.totals.as_ref()?;
     // (Its settings aren't its saves.)
     if totals.settings.contains(&key) {
@@ -523,7 +523,7 @@ impl AppState {
             }
             let gone = limits.named.clone();
             for g in &self.library.games {
-                let key = crate::saves::SavesConfig::key(g);
+                let key = c.key(g);
                 let own = limits.games.get(&key).copied();
                 for n in game_names(g) {
                     match own {
@@ -624,7 +624,7 @@ impl AppState {
 
     /// The keys (`<source>-<source id>`) of the library's games.
     fn library_keys(&self) -> std::collections::HashSet<String> {
-        self.library.games.iter().map(|g| format!("{}-{}", g.source.key(), g.source_id)).collect()
+        self.library.games.iter().map(|g| self.config.save_backups.key(g)).collect()
     }
 
     /// The folders of backups that are this game's though made under another id: no game of the
@@ -651,7 +651,7 @@ impl AppState {
     pub fn backups_of(&self, id: GameId) -> Vec<crate::saves::store::Backup> {
         let Some(g) = self.library.get(id) else { return vec![] };
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
-        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let key = self.config.save_backups.key(g);
         let mut v: Vec<crate::saves::store::Backup> = t
             .all
             .iter()
@@ -680,7 +680,7 @@ impl AppState {
     /// Folders and files Lodestar found for a game that the player left out.
     pub fn left_out_save_folders(&self, id: GameId) -> Vec<PathBuf> {
         let Some(g) = self.library.get(id) else { return vec![] };
-        self.game_info(g).off
+        self.config.save_backups.off.get(&self.config.save_backups.key(g)).cloned().unwrap_or_default()
     }
 
     /// Leave a folder (or file) Lodestar found out of a game's backups (and look again).
@@ -689,7 +689,8 @@ impl AppState {
             return;
         }
         let Some(g) = self.library.get(id) else { return };
-        let v = self.config.save_backups.off.entry(crate::saves::SavesConfig::key(g)).or_default();
+        let key = self.config.save_backups.key(g);
+        let v = self.config.save_backups.off.entry(key).or_default();
         if !v.contains(&path) {
             v.push(path);
         }
@@ -700,7 +701,7 @@ impl AppState {
     /// Back up a folder the player left out again.
     pub fn include_save_folder(&mut self, id: GameId, path: &Path) {
         let Some(g) = self.library.get(id) else { return };
-        let key = crate::saves::SavesConfig::key(g);
+        let key = self.config.save_backups.key(g);
         if let Some(v) = self.config.save_backups.off.get_mut(&key) {
             v.retain(|p| p != path);
             if v.is_empty() {
@@ -714,7 +715,7 @@ impl AppState {
     /// The player's own save folders for a game.
     pub fn own_save_folders(&self, id: GameId) -> Vec<PathBuf> {
         let Some(g) = self.library.get(id) else { return vec![] };
-        self.game_info(g).own
+        self.config.save_backups.own.get(&self.config.save_backups.key(g)).cloned().unwrap_or_default()
     }
 
     /// Add one of the player's own save folders to a game (and look again).
@@ -723,7 +724,7 @@ impl AppState {
             return;
         }
         let Some(g) = self.library.get(id) else { return };
-        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let key = self.config.save_backups.key(g);
         let v = self.config.save_backups.own.entry(key).or_default();
         if !v.contains(&path) {
             v.push(path);
@@ -734,7 +735,7 @@ impl AppState {
 
     pub fn remove_own_save_folder(&mut self, id: GameId, path: &Path) {
         let Some(g) = self.library.get(id) else { return };
-        let key = format!("{}-{}", g.source.key(), g.source_id);
+        let key = self.config.save_backups.key(g);
         if let Some(v) = self.config.save_backups.own.get_mut(&key) {
             v.retain(|p| p != path);
             if v.is_empty() {
@@ -853,7 +854,7 @@ impl AppState {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         // Each frame the page is open: the library by store and id, and by name, once.
         let by_ref: std::collections::HashMap<(&str, &str), GameId> =
-            self.library.games.iter().map(|g| ((g.source.key(), g.source_id.as_str()), g.id)).collect();
+            self.library.games.iter().map(|g| ((g.source.key(), self.config.save_backups.id_of(g)), g.id)).collect();
         let mut by_name: std::collections::HashMap<String, GameId> = Default::default();
         // The installed one first (the same game from two stores), then the oldest in the library.
         let mut games: Vec<&Game> = self.library.games.iter().collect();
@@ -887,7 +888,7 @@ impl AppState {
                 at.insert(id, v.len());
             }
             v.push(BackedUp {
-                key: g.map_or_else(|| first.game.key(), |g| format!("{}-{}", g.source.key(), g.source_id)),
+                key: g.map_or_else(|| first.game.key(), |g| self.config.save_backups.key(g)),
                 id,
                 name: g.map_or_else(|| first.game.name.clone(), |g| g.display_name().to_string()),
                 newest: bs.iter().map(|b| b.created).max().unwrap_or(0),
@@ -1935,7 +1936,7 @@ mod tests {
         let saves = dir.path().join("saves");
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("a.sav"), b"old").unwrap();
-        let key = st.library.get(id).map(crate::saves::SavesConfig::key).unwrap();
+        let key = st.library.get(id).map(|g| st.config.save_backups.key(g)).unwrap();
         st.config.save_backups.own.insert(key, vec![saves.clone()]);
         st.back_up_game_saves(id);
         settle(&mut st);
@@ -2160,7 +2161,7 @@ mod tests {
         st.leave_out_save_folder(id, saves.join("logs"));
         settle(&mut st);
         assert_eq!(st.left_out_save_folders(id), [saves.join("logs")]);
-        let key = crate::saves::SavesConfig::key(st.library.get(id).unwrap());
+        let key = st.config.save_backups.key(st.library.get(id).unwrap());
         assert_eq!(crate::config::Config::load(&st.paths).save_backups.off[&key], [saves.join("logs")]);
         let view = st.saves.view.clone().unwrap().1.unwrap();
         assert_eq!(view.folders.iter().map(|f| f.files).sum::<usize>(), 1);
