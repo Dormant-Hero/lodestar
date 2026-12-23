@@ -217,7 +217,7 @@ pub enum Act {
     /// Back up this game's saves now.
     BackUpSaves(GameId),
     /// Whether the backups under the game's Lutris number, once another game's, are its own.
-    SavesNumber(GameId, bool),
+    SavesNumber(GameId, String, bool),
     /// A on one of its backups: ask first (a centred confirm).
     AskRestoreSaves(GameId, std::path::PathBuf),
     /// The confirm's Restore.

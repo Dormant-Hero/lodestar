@@ -28,12 +28,35 @@ pub struct Holder {
     pub names: Vec<String>,
     /// Its own id, for its backups from now on.
     pub id: String,
+    /// What is asked about what games before it left under the number and under ids of their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asks: Vec<Ask>,
+}
+
+/// Whether what another game left is this game's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Ask {
+    /// The id it is under: the number, or another game's own id.
+    pub of: String,
     /// The other game's name.
     pub was: String,
-    /// What was under the number is this game's after all (the player said so).
+    /// It is this game's after all (the player said so).
     pub same: bool,
     /// The player said whether it is.
     pub answered: bool,
+}
+
+/// A game that shared the number before, with what is kept for it in the settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Other {
+    pub holder: Holder,
+    /// Its added folders.
+    pub own: Vec<PathBuf>,
+    /// Those it left out.
+    pub off: Vec<PathBuf>,
+    /// It has choices of its own.
+    pub chosen: bool,
 }
 
 /// For [`settle`]: a Lutris game not in the settings' list of holders.
@@ -51,7 +74,7 @@ pub struct Unsettled {
     /// The name its added and left-out folders were set for, when it is another one.
     pub folders_of: Option<String>,
     /// The games that shared the number before.
-    pub others: Vec<Holder>,
+    pub others: Vec<Other>,
 }
 
 /// What [`settle`] found.
@@ -76,6 +99,30 @@ pub fn id_for(number: &str, name: &str) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(name_key(name).as_bytes());
     format!("{number}-{:02x}{:02x}{:02x}", hash[0], hash[1], hash[2])
+}
+
+/// The ids of what is one game's as the player said: `id` first, then the others.
+pub fn linked<'a>(holders: impl IntoIterator<Item = &'a Holder>, id: &str) -> Vec<String> {
+    let one = |h: &'a Holder| h.asks.iter().filter(|a| a.same).map(move |a| (&h.id, &a.of));
+    let pairs: Vec<(&String, &String)> = holders.into_iter().flat_map(one).collect();
+    let mut v = vec![id.to_string()];
+    let mut i = 0;
+    while i < v.len() {
+        for (a, b) in &pairs {
+            let other = if **a == v[i] {
+                b
+            } else if **b == v[i] {
+                a
+            } else {
+                continue;
+            };
+            if !v.contains(other) {
+                v.push(other.to_string());
+            }
+        }
+        i += 1;
+    }
+    v
 }
 
 /// Whether `source` gives a removed game's id to another.
@@ -103,22 +150,42 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
     if foreign.is_none() && !its.is_empty() && !before {
         return same;
     }
-    // One of those that shared the number, renamed since.
-    for h in n.others.iter().filter(|_| its.is_empty()) {
+    // One of those that shared the number, renamed since; else each that left something is asked
+    // about, the last one first.
+    let mut asks: Vec<Ask> = vec![];
+    // (Once for what is one game's.)
+    let asked = |asks: &[Ask], id: &str| {
+        let one = linked(n.others.iter().map(|o| &o.holder), id);
+        asks.iter().any(|a| one.contains(&a.of))
+    };
+    for o in n.others.iter().rev() {
+        let h = &o.holder;
         let game = GameRef { source_id: h.id.clone(), ..g.game.clone() };
-        if !its_names(g, &n.name, &list(g, &game), m).is_empty() {
+        let theirs = list(g, &game);
+        let one = listed_as_one(g, &n.name, &h.name, m) || !its_names(g, &n.name, &theirs, m).is_empty();
+        if its.is_empty() && one {
             g.game = game;
-            g.own.clear();
-            g.off.clear();
-            let names = h.names.iter().chain([&h.name]).cloned().collect();
+            (g.own, g.off) = (o.own.clone(), o.off.clone());
+            let mut names = h.names.clone();
+            names.extend(Some(h.name.clone()).filter(|n| !names.contains(n)));
             return Some(Found::Holder(Holder { name: n.name, names, ..h.clone() }, Unnamed::default()));
+        }
+        let left = !theirs.is_empty() || !o.own.is_empty() || !o.off.is_empty() || o.chosen;
+        if left && !asked(&asks, &h.id) {
+            asks.push(Ask { of: h.id.clone(), was: h.name.clone(), ..Ask::default() });
         }
     }
     let folders_its = || n.folders_of.as_deref().is_none_or(|of| listed_as_one(g, &n.name, of, m));
-    if foreign.is_none() && folders_its() && !before {
+    if foreign.is_some() || !folders_its() {
+        let number = &g.game.source_id;
+        if !asked(&asks, number) {
+            let was = foreign.map(|b| b.launcher_name().to_string()).or(n.folders_of).unwrap_or_default();
+            asks.push(Ask { of: number.clone(), was, ..Ask::default() });
+        }
+    }
+    if asks.is_empty() && !before {
         return same;
     }
-    let was = foreign.map(|b| b.launcher_name().to_string()).or(n.folders_of).unwrap_or_default();
     let mut names: Vec<String> = vec![];
     for b in &backups {
         let name = b.launcher_name().to_string();
@@ -147,7 +214,7 @@ pub fn settle(g: &mut GameInfo, folder: &Path, m: Option<&Manifest>) -> Option<F
     g.game.source_id = id_for(&g.game.source_id, &n.name);
     let id = g.game.source_id.clone();
     g.split.add(&number, names.iter().chain([&n.name]).map(String::as_str), &id);
-    Some(Found::Holder(Holder { name: n.name, names, id, was, ..Holder::default() }, rest))
+    Some(Found::Holder(Holder { name: n.name, names, id, asks }, rest))
 }
 
 /// The names (`name_key`s) in these backups that are of the game the launcher now calls `name`: its
@@ -232,7 +299,8 @@ mod tests {
     }
 
     fn asked(f: &(Option<Found>, String)) -> bool {
-        matches!(&f.0, Some(Found::Holder(h, _)) if !h.answered && !h.same && h.was == "Made-up Quest" && h.id == f.1)
+        matches!(&f.0, Some(Found::Holder(h, _)) if h.id == f.1
+            && h.asks == [Ask { of: "12".into(), was: "Made-up Quest".into(), ..Ask::default() }])
             && f.1.starts_with("12-")
     }
 
@@ -302,7 +370,7 @@ mod tests {
         let Some(Found::Holder(mut h, _)) = w.settle(w.installed("Another Quest", "Another"), &c, None).0 else {
             panic!("not asked")
         };
-        h.answered = true;
+        h.asks[0].answered = true;
         c.numbers.insert("lutris-12".into(), vec![h.clone()]);
         let another =
             Game { source: Source::Lutris, source_id: "12".into(), ..w.installed("Another Quest", "Another") };
@@ -321,7 +389,19 @@ mod tests {
         let m = Manifest::new(data);
         let (found, id) = w.settle(w.installed("AQ Deluxe", "Another"), &c, Some(&m));
         assert_eq!(id, h.id);
-        assert_eq!(found, Some(Found::Holder(Holder { name: "AQ Deluxe".into(), ..h }, Unnamed::default())));
+        assert_eq!(
+            found,
+            Some(Found::Holder(
+                Holder { name: "AQ Deluxe".into(), names: vec!["Another Quest".into()], ..h.clone() },
+                Unnamed::default()
+            ))
+        );
+        // Not in the list: its own backups are asked about first, then the first game's.
+        let (found, id) = w.settle(w.installed("Another Quest Deluxe", "Another"), &c, None);
+        let Some(Found::Holder(new, _)) = found else { panic!("not asked") };
+        assert!(new.id == id && id != h.id);
+        let about: Vec<_> = new.asks.iter().map(|a| (a.of.as_str(), a.was.as_str(), a.answered)).collect();
+        assert_eq!(about, [(h.id.as_str(), "Another Quest", false), ("12", "Made-up Quest", false)]);
         // The first game, added again under its number: its own.
         assert_eq!(w.settle(w.installed("Made-up Quest", "Quest"), &c, None), (None, "12".into()));
     }

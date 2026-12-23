@@ -56,7 +56,7 @@ impl ControllerUi {
         }
         // Its Lutris number was another game's: whether what is under it is its own (asked first,
         // and the answer can be changed).
-        if let Some(ask) = st.number_ask(id) {
+        for ask in st.number_asks(id) {
             use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
             v.push(Item::info(
                 if ask.answered { "Backups of another game" } else { "Are these its backups?" },
@@ -64,7 +64,7 @@ impl ControllerUi {
             ));
             for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
                 if !(ask.answered && ask.same == same) {
-                    v.push(Item::action(label, Act::SavesNumber(id, same)));
+                    v.push(Item::action(label, Act::SavesNumber(id, ask.of.clone(), same)));
                 }
             }
         }

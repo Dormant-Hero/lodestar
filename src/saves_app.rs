@@ -11,7 +11,7 @@ use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
 mod numbers;
-pub use numbers::{NUMBER_OTHER, NUMBER_SAME};
+pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};
 mod schedule;
 
 #[derive(Default)]
@@ -327,8 +327,7 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
         return None;
     }
     let newest = |key: &str| totals.per_game.get(key).filter(|(n, _)| *n > 0).map(|(_, newest)| *newest);
-    let lent = || c.holder(g).filter(|h| h.same).and_then(|_| newest(&crate::saves::SavesConfig::number_key(g)));
-    let own = newest(&key).or_else(lent);
+    let own = c.linked(&key).iter().filter_map(|k| newest(k)).max();
     // Else its backups from when it had another id (found by its name).
     own.or_else(|| c.names_of(g).iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied()))
 }
@@ -678,9 +677,7 @@ impl AppState {
     /// The keys (`<source>-<source id>`) of the library's games.
     fn library_keys(&self) -> std::collections::HashSet<String> {
         let c = &self.config.save_backups;
-        let lent = |g: &&Game| c.holder(g).is_some_and(|h| h.same);
-        let lent = self.library.games.iter().filter(lent).map(crate::saves::SavesConfig::number_key);
-        self.library.games.iter().map(|g| c.key(g)).chain(lent).collect()
+        self.library.games.iter().flat_map(|g| c.linked(&c.key(g))).collect()
     }
 
     /// The folders of backups that are this game's though made under another id: no game of the
@@ -690,15 +687,17 @@ impl AppState {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         let owned = self.library_keys();
         let names = game_names(&self.config.save_backups, g);
-        // Those under its Lutris number, when that was another game's: only as the player said.
-        let holder = self.config.save_backups.holder(g);
-        let number = holder.map(|h| (crate::saves::SavesConfig::number_key(g), h.same));
+        // Those games before it left under its Lutris number: only as the player said.
+        let c = &self.config.save_backups;
+        let (own, linked) = (c.key(g), c.linked(&c.key(g)));
+        let asked = c.holder(g).into_iter().flat_map(|h| &h.asks).map(|a| format!("{}-{}", g.source.key(), a.of));
+        let asked: Vec<String> = asked.collect();
         let its = |bs: &[crate::saves::store::Backup]| {
             let Some(key) = bs.first().map(|b| b.game.key()) else { return false };
-            match &number {
-                Some((n, same)) if *n == key => *same,
-                _ => !owned.contains(&key) && backups_named(bs, &names),
+            if key == own {
+                return false;
             }
+            linked.contains(&key) || !asked.contains(&key) && !owned.contains(&key) && backups_named(bs, &names)
         };
         t.all.iter().filter(|bs| its(bs)).filter(|bs| console_in(bs) == console_of(g)).map(Vec::as_slice).collect()
     }
@@ -919,10 +918,9 @@ impl AppState {
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         // Each frame the page is open: the library by store and id, and by name, once.
         let c = &self.config.save_backups;
-        let lent = self.library.games.iter().filter(|g| c.holder(g).is_some_and(|h| h.same));
-        let lent = lent.map(|g| ((g.source.key(), g.source_id.as_str()), g.id));
-        let by_ref: std::collections::HashMap<(&str, &str), GameId> =
-            self.library.games.iter().map(|g| ((g.source.key(), c.id_of(g)), g.id)).chain(lent).collect();
+        let games = self.library.games.iter();
+        let by_ref: std::collections::HashMap<String, GameId> =
+            games.flat_map(|g| c.linked(&c.key(g)).into_iter().map(|k| (k, g.id))).collect();
         let mut by_name: std::collections::HashMap<String, GameId> = Default::default();
         // The installed one first (the same game from two stores), then the oldest in the library.
         let mut games: Vec<&Game> = self.library.games.iter().collect();
@@ -938,7 +936,7 @@ impl AppState {
         for bs in &t.all {
             let Some(first) = bs.first() else { continue };
             // Its game by store and id, else (made under another id) by name.
-            let id = by_ref.get(&(first.game.source.as_str(), first.game.source_id.as_str())).copied().or_else(|| {
+            let id = by_ref.get(&first.game.key()).copied().or_else(|| {
                 bs.iter()
                     .flat_map(|b| [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs))))
                     .find_map(|k| by_name.get(&k).copied().filter(|_| !k.is_empty()))

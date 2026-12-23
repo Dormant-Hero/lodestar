@@ -81,7 +81,7 @@ struct Asked {
     /// The question was answered with Restore.
     restore: Option<Backup>,
     /// Whether the backups under its Lutris number, once another game's, are its own.
-    number: Option<bool>,
+    number: Option<(String, bool)>,
     close: bool,
 }
 
@@ -229,8 +229,8 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     if let Some(b) = asked.restore {
         st.restore_saves(d.id, b.path);
     }
-    if let Some(same) = asked.number {
-        st.answer_number(d.id, same);
+    if let Some((of, same)) = asked.number {
+        st.answer_number(d.id, &of, same);
         d.own = st.own_save_folders(d.id);
         d.off = st.left_out_save_folders(d.id);
     }
@@ -490,14 +490,19 @@ fn in_prefix(path: &Path, prefix: Option<&Path>) -> Option<String> {
 /// The game's number in Lutris was another game's: whether what is kept under it is this game's
 /// (the answer can be changed here).
 fn number(ui: &mut egui::Ui, st: &AppState, id: GameId, pal: &Pal, asked: &mut Asked) {
-    let Some(ask) = st.number_ask(id) else { return };
+    for ask in st.number_asks(id) {
+        number_card(ui, &ask, pal, asked);
+    }
+}
+
+fn number_card(ui: &mut egui::Ui, ask: &crate::saves_app::NumberAsk, pal: &Pal, asked: &mut Asked) {
     card(ui, pal, |ui| {
         ui.add(egui::Label::new(RichText::new(ask.text()).color(pal.text)).wrap());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
                 if !(ask.answered && ask.same == same) && ui.button(label).clicked() {
-                    asked.number = Some(same);
+                    asked.number = Some((ask.of.clone(), same));
                 }
             }
         });

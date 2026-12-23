@@ -385,7 +385,7 @@ impl SavesConfig {
     /// The names a game's backups are found by. Not the one the player gave it when its number was
     /// another game's: that name may be the other's.
     pub fn names_of<'a>(&self, g: &'a crate::model::Game) -> [&'a str; 2] {
-        let own = self.holder(g).is_none_or(|h| h.same);
+        let own = self.holder(g).is_none_or(|h| h.asks.iter().all(|a| a.same));
         [if own { g.display_name() } else { &g.name }, &g.name]
     }
 
@@ -406,6 +406,24 @@ impl SavesConfig {
         } else {
             self.names.insert(key, g.name.clone());
         }
+    }
+
+    /// What is kept for a game that shared a number, for [`number::settle`].
+    fn other(&self, source: crate::model::Source, h: &number::Holder) -> number::Other {
+        let key = format!("{}-{}", source.key(), h.id);
+        let [own, off] = [&self.own, &self.off].map(|all| all.get(&key).cloned().unwrap_or_default());
+        number::Other { holder: h.clone(), own, off, chosen: self.games.contains_key(&key) }
+    }
+
+    /// The keys of what is one game's as the player said: `key` first, then the others.
+    pub fn linked(&self, key: &str) -> Vec<String> {
+        let mut v = vec![key.to_string()];
+        // (`lutris-12-3fa9c1` and `lutris-12` are under `lutris-12`.)
+        let Some((source, id)) = key.split_once('-').filter(|_| !self.numbers.is_empty()) else { return v };
+        let number = format!("{source}-{}", id.split('-').next().unwrap_or(id));
+        let Some(all) = self.numbers.get(&number) else { return v };
+        let own = v.remove(0).split_off(source.len() + 1);
+        number::linked(all, &own).into_iter().map(|id| format!("{source}-{id}")).collect()
     }
 
     /// The added and left-out folders under `from` are from now on those under `to`, for the game `name`.
@@ -447,7 +465,7 @@ impl SavesConfig {
             unnamed,
             before,
             folders_of: of,
-            others: self.numbers.get(&key).cloned().unwrap_or_default(),
+            others: self.numbers.get(&key).into_iter().flatten().map(|h| self.other(g.source, h)).collect(),
         })
     }
 

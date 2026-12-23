@@ -5,12 +5,14 @@ use super::name_key;
 use crate::app::AppState;
 use crate::model::{Game, GameId};
 use crate::saves::SavesConfig;
-use crate::saves::number::{Found, reuses};
+use crate::saves::number::{Ask, Found, reuses};
 use crate::saves::worker::Job;
 
 /// Whether what is under a game's Lutris number is its own: the question, or how it was answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberAsk {
+    /// The id what is asked about is under.
+    pub of: String,
     /// The game that had the number.
     pub was: String,
     /// It has backups (else only folders or choices).
@@ -43,28 +45,43 @@ impl NumberAsk {
 }
 
 impl AppState {
-    /// The question about a game's Lutris number, or its answer (None: there is nothing to ask).
-    pub fn number_ask(&self, id: GameId) -> Option<NumberAsk> {
+    /// The questions about a game's Lutris number, or their answers: one for each game that left
+    /// something there.
+    pub fn number_asks(&self, id: GameId) -> Vec<NumberAsk> {
         let c = &self.config.save_backups;
-        let g = self.library.get(id).filter(|_| c.enabled)?;
-        let h = c.holder(g)?;
-        let key = SavesConfig::number_key(g);
-        let backups = self.saves.totals.as_ref()?.per_game.get(&key).is_some_and(|(n, _)| *n > 0);
-        let kept = c.own.contains_key(&key) || c.off.contains_key(&key) || c.games.contains_key(&key);
-        (backups || kept).then(|| NumberAsk { was: h.was.clone(), backups, same: h.same, answered: h.answered })
+        let g = self.library.get(id).filter(|_| c.enabled);
+        let Some((g, t)) = g.zip(self.saves.totals.as_ref()) else { return vec![] };
+        let ask = |a: &Ask| {
+            let key = format!("{}-{}", g.source.key(), a.of);
+            let backups = t.per_game.get(&key).is_some_and(|(n, _)| *n > 0);
+            let kept = c.own.contains_key(&key) || c.off.contains_key(&key) || c.games.contains_key(&key);
+            let (of, was) = (a.of.clone(), a.was.clone());
+            (backups || kept).then_some(NumberAsk { of, was, backups, same: a.same, answered: a.answered })
+        };
+        c.holder(g).into_iter().flat_map(|h| &h.asks).filter_map(ask).collect()
     }
 
-    /// The player says whether what is under the game's Lutris number is its own. Its backups, added
-    /// folders and choices are then this game's too, or stay the other's: nothing is deleted.
-    pub fn answer_number(&mut self, id: GameId, same: bool) {
+    /// The first of them that isn't answered yet, else the first.
+    pub fn number_ask(&self, id: GameId) -> Option<NumberAsk> {
+        let mut asks = self.number_asks(id);
+        let at = asks.iter().position(|a| !a.answered).unwrap_or(0);
+        (at < asks.len()).then(|| asks.swap_remove(at))
+    }
+
+    /// The player says whether what is under `of` (the game's Lutris number, or the id of another
+    /// game that had it) is its own. Its backups, added folders and choices are then this game's
+    /// too, or stay the other's: nothing is deleted.
+    pub fn answer_number(&mut self, id: GameId, of: &str, same: bool) {
         let Some(g) = self.library.get(id) else { return };
         let c = &mut self.config.save_backups;
-        let (key, number, name) = (c.key(g), SavesConfig::number_key(g), name_key(&g.name));
-        let Some(h) = c.numbers.get_mut(&number).and_then(|v| v.iter_mut().find(|h| name_key(&h.name) == name)) else {
-            return;
-        };
-        let before = std::mem::replace(&mut h.same, same);
-        h.answered = true;
+        let (key, name) = (c.key(g), name_key(&g.name));
+        let h = c.numbers.get_mut(&SavesConfig::number_key(g));
+        let h = h.and_then(|v| v.iter_mut().find(|h| name_key(&h.name) == name));
+        let Some(a) = h.and_then(|h| h.asks.iter_mut().find(|a| a.of == of)) else { return };
+        let before = std::mem::replace(&mut a.same, same);
+        a.answered = true;
+        // What the other game left.
+        let number = format!("{}-{of}", g.source.key());
         if before != same {
             for all in [&mut c.own, &mut c.off] {
                 let theirs = all.get(&number).cloned().unwrap_or_default();
@@ -110,7 +127,7 @@ impl AppState {
             // (Renamed since it was asked: it is looked into again.)
             Found::Holder(h, _) if name_key(&h.name) != name_key(&g.name) || c.holder(g).is_some() => return,
             Found::Holder(h, rest) => {
-                let was = h.was.clone();
+                let was = h.asks.iter().find(|a| a.of == g.source_id).map(|a| a.was.clone()).unwrap_or_default();
                 let number = SavesConfig::number_key(g);
                 let all = c.numbers.entry(number.clone()).or_default();
                 all.retain(|o| o.id != h.id);
@@ -185,8 +202,7 @@ impl AppState {
         let has = |c: &SavesConfig, key: &str| c.own.contains_key(key) || c.off.contains_key(key);
         let games = || self.library.games.iter().chain(&self.excl.games);
         let mut new = c.clone();
-        let mut owned: std::collections::HashSet<String> = games().map(|g| c.key(g)).collect();
-        owned.extend(games().filter(|g| c.holder(g).is_some_and(|h| h.same)).map(SavesConfig::number_key));
+        let owned: std::collections::HashSet<String> = games().flat_map(|g| c.linked(&c.key(g))).collect();
         for (key, name) in c.names.iter().filter(|(k, _)| !owned.contains(*k) && has(c, k)) {
             let mut same = games().filter(|g| name_key(&g.name) == name_key(name));
             let (Some(g), None) = (same.next(), same.next()) else { continue };
@@ -294,13 +310,13 @@ mod tests {
         assert_eq!(st.saves.totals.as_ref().unwrap().backups, 2);
 
         // The same game after all: both games' backups and folders, and back again.
-        st.answer_number(other, true);
+        st.answer_number(other, "12", true);
         settle(&mut st);
         assert_eq!(st.backups_of(other).len(), 2);
         assert_eq!(st.own_save_folders(other), [folder.clone(), quest_folder.clone()]);
         assert_eq!(st.backed_up_games().len(), 1);
         assert!(st.number_ask(other).is_some_and(|a| a.answered && a.same));
-        st.answer_number(other, false);
+        st.answer_number(other, "12", false);
         settle(&mut st);
         assert_eq!(st.backups_of(other).len(), 1);
         assert_eq!(st.own_save_folders(other), [folder]);
@@ -394,9 +410,43 @@ mod tests {
         assert_eq!(st.own_save_folders(quest), [quest_folder]);
         assert_eq!(regular(&st), 2);
         library(&mut st, &[("12", "Another Quest")]);
-        st.answer_number(other, true);
+        st.answer_number(other, "12", true);
         settle(&mut st);
         assert_eq!(regular(&st), 4);
+    }
+
+    /// The game with an id of its own gets another name in Lutris: it is asked about its own backups
+    /// and folders first, and with a yes it has all it had.
+    #[test]
+    fn a_renamed_game_with_its_own_id_keeps_sight_of_its_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, other, _) = number_reused(dir.path());
+        let folder = saves(&st, "another", b"another one");
+        st.add_own_save_folder(other, folder.clone());
+        st.answer_number(other, "12", false);
+        // Renamed before its first backup: only its folder is there.
+        library(&mut st, &[("12", "Quest Deluxe")]);
+        let renamed = id(&st, "Quest Deluxe");
+        let asks: Vec<_> = st.number_asks(renamed).into_iter().map(|a| (a.was, a.backups, a.answered)).collect();
+        assert_eq!(asks, [("Another Quest".into(), false, false), ("Made-up Quest".into(), true, false)]);
+        let of = st.number_ask(renamed).unwrap().of;
+        st.answer_number(renamed, &of, true);
+        settle(&mut st);
+        assert_eq!(st.own_save_folders(renamed), [folder.as_path()]);
+        assert_eq!(st.number_ask(renamed).unwrap().was, "Made-up Quest", "the next question");
+        st.answer_number(renamed, "12", false);
+        back_up(&mut st, renamed);
+        assert_eq!(names_in(&st, renamed), ["Quest Deluxe"]);
+        // … and after it: the backups under both names are its own, and none of the first game's.
+        library(&mut st, &[("12", "Quest Ultimate")]);
+        let renamed = id(&st, "Quest Ultimate");
+        let of = st.number_ask(renamed).unwrap().of;
+        assert!(st.backups_of(renamed).is_empty());
+        st.answer_number(renamed, &of, true);
+        settle(&mut st);
+        assert_eq!(names_in(&st, renamed), ["Quest Deluxe"]);
+        assert_eq!(st.own_save_folders(renamed), [folder]);
+        assert!(st.backed_up_games().iter().any(|b| b.id.is_none() && b.name == "Made-up Quest"));
     }
 
     /// Folders added in 0.18.23, which kept no name with them: the game that has the number now gets
@@ -407,7 +457,7 @@ mod tests {
         let (mut st, other, quest_folder) = number_reused_since(dir.path(), true);
         assert!(st.number_ask(other).is_some_and(|a| !a.answered));
         assert!(st.own_save_folders(other).is_empty(), "nothing is given away while it is asked");
-        st.answer_number(other, false);
+        st.answer_number(other, "12", false);
         settle(&mut st);
         assert!(st.own_save_folders(other).is_empty());
         library(&mut st, &[("12", "Another Quest"), ("30", "Made-up Quest")]);
@@ -423,7 +473,7 @@ mod tests {
         let folder = saves(&st, "another", b"another one");
         st.add_own_save_folder(other, folder.clone());
         back_up(&mut st, other);
-        st.answer_number(other, false);
+        st.answer_number(other, "12", false);
         settle(&mut st);
         let mut c = st.config.save_backups.clone();
         drop(st);
@@ -470,7 +520,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (mut st, other, folder) = number_reused(dir.path());
         std::fs::write(folder.join("slot.sav"), b"later").unwrap();
-        st.answer_number(other, true);
+        st.answer_number(other, "12", true);
         settle(&mut st);
         st.restore_saves(other, st.latest_backup(other).unwrap().path);
         settle(&mut st);
