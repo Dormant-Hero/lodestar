@@ -103,6 +103,23 @@ fn letters_of_a_themes_own_font_count_as_what_they_are_drawn_with() {
 }
 
 #[test]
+fn tall_letters_among_small_ones_count_for_the_rows_they_make() {
+    // Each tall letter starts another row of the texture that the small ones after it fill.
+    let texts = |i: usize| {
+        let (text, size) =
+            if i.is_multiple_of(30) { ("X", 400.0 + i as f32) } else { ("Words", 63.0 + i as f32 / 10.0) };
+        format!("text = \"{text}\"\nstyle = {{ font_size = {size} }}")
+    };
+    let mut h = Harness::new(&stack(300, "text", texts));
+    h.settle_fonts();
+    for _ in 0..3 {
+        h.draw(SIZE);
+        assert_eq!(cuts(&h), [(DeskPart::Page, Limit::Letters, "text")]);
+        assert!(fill(&h) < 0.8, "the texture is {} full", fill(&h));
+    }
+}
+
+#[test]
 fn a_text_a_font_makes_far_longer_isnt_drawn() {
     let text = format!("{PAGE}type = \"text\"\ntext = \"aaaa\"\n");
     for (glyphs, drawn) in [(8, 1), (100, 0)] {
@@ -133,7 +150,7 @@ fn a_text_that_doesnt_fit_isnt_drawn_at_all() {
         ("pills", scaled("chips = true")),
         ("a name too large", in_place_of_a_picture(&letters, 1_600)),
         // Its letters fit once, but not a second time in the size the width leaves them.
-        ("a name made smaller", in_place_of_a_picture(&letters[..11], 1_300)),
+        ("a name made smaller", in_place_of_a_picture(&letters[..6], 1_300)),
     ] {
         let mut h = Harness::new(&src);
         h.settle_fonts();

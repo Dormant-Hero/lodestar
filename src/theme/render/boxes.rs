@@ -636,7 +636,7 @@ impl Renderer {
         // Whether a text that is measured fits is asked first, at the size it is measured in: the
         // pass stops at one that doesn't (`ran_out`).
         let fits = |f: &Frame, text: &str, style: &TextStyle| {
-            f.letters_fit(text.trim_end(), style, style.font_size.get().max(4.0));
+            f.measured_letters_fit(text.trim_end(), style, style.font_size.get().max(4.0));
         };
         for &(i, el) in els {
             if b.read_out() {
