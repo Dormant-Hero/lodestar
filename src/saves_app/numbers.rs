@@ -355,7 +355,8 @@ impl AppState {
             if c.last_linked(key) != *key && has(c, &c.last_linked(key)) {
                 continue;
             }
-            let of: Vec<String> = c.linked(key).iter().filter_map(|k| c.names.get(k)).map(|n| name_key(n)).collect();
+            let of: Vec<String> =
+                c.linked(key).iter().filter_map(|k| c.names.get(k)).flat_map(|n| c.one_by_name(n)).collect();
             let mut same = games().filter(|g| of.contains(&name_key(&g.name)));
             let (Some(g), None) = (same.next(), same.next()) else { continue };
             let its = c.key(g);
@@ -363,6 +364,12 @@ impl AppState {
                 continue;
             }
             new.move_folders(key, &its, &g.name);
+            // (What it had under its other ids is in those already, or was taken out since.)
+            for k in c.linked(key).iter().filter(|k| *k != key) {
+                new.own.remove(k);
+                new.off.remove(k);
+                new.names.remove(k);
+            }
         }
         if new != *c {
             self.config.save_backups = new;
@@ -605,6 +612,14 @@ mod tests {
     /// also when it gets its first name back, and when it is added again under either name.
     #[test]
     fn what_the_player_said_is_one_game_stays_one() {
+        let added_again = [("31", "Another Quest"), ("32", "Made-up Quest")];
+        one_game_through(&[("12", "Made-up Quest"), ("12", "Another Quest"), added_again[0], added_again[1]]);
+        // … also without its first name in between.
+        one_game_through(&added_again);
+        one_game_through(&[added_again[1], added_again[0]]);
+    }
+
+    fn one_game_through(steps: &[(&str, &str)]) {
         let dir = tempfile::tempdir().unwrap();
         let (mut st, renamed, quest_folder) = number_reused(dir.path());
         st.answer_number(renamed, "12", true);
@@ -621,9 +636,7 @@ mod tests {
             v
         };
         assert_eq!(sorted(names_in(&st, renamed)), both);
-        for (number, name) in
-            [("12", "Made-up Quest"), ("12", "Another Quest"), ("31", "Another Quest"), ("32", "Made-up Quest")]
-        {
+        for &(number, name) in steps {
             library(&mut st, &[(number, name)]);
             settle(&mut st);
             let g = id(&st, name);

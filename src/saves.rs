@@ -442,6 +442,24 @@ impl SavesConfig {
         number::linked(all, &own).into_iter().map(|id| format!("{source}-{id}")).collect()
     }
 
+    /// The names of what is one game as the player said, `name`'s among them (`name_key`s).
+    pub fn one_by_name(&self, name: &str) -> Vec<String> {
+        let name_key = crate::saves_app::name_key;
+        let name = name_key(name);
+        let mut v = vec![name.clone()];
+        for all in self.numbers.values() {
+            let names = |h: &number::Holder| -> Vec<String> {
+                let was = h.asks.iter().filter(|a| a.same).map(|a| &a.was);
+                h.names.iter().chain([&h.name]).chain(was).map(|n| name_key(n)).filter(|n| !n.is_empty()).collect()
+            };
+            for h in all.iter().filter(|h| names(h).contains(&name)) {
+                let one = number::linked(all, &h.id);
+                v.extend(all.iter().filter(|o| one.contains(&o.id)).flat_map(names));
+            }
+        }
+        v
+    }
+
     /// The added and left-out folders under `from` are from now on those under `to`, for the game `name`.
     pub fn move_folders(&mut self, from: &str, to: &str, name: &str) {
         for all in [&mut self.own, &mut self.off] {
