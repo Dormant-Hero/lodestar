@@ -17,6 +17,10 @@
 - A game you haven't played yet is no longer said to save somewhere Lodestar doesn't know: it says it hasn't seen the
   game played yet.
 
+### Settings
+- **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under
+  headings you can fold, with a short explanation under a setting's name and its switch or choice at the right.
+
 ### App icon
 - **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also
   when Lodestar isn't in your app menu. A new choice shows at once. If Lodestar is in the menu, its taskbar button keeps
