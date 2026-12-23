@@ -75,27 +75,37 @@ impl AppState {
         let Some(g) = self.library.get(id) else { return };
         let c = &mut self.config.save_backups;
         let key = c.key(g);
-        let Some(its) = c.holder(g).map(|h| h.id.clone()) else { return };
+        let Some(its_id) = c.holder(g).map(|h| h.id.clone()) else { return };
         let h = c.numbers.get_mut(&SavesConfig::number_key(g));
-        let h = h.and_then(|v| v.iter_mut().find(|h| h.id == its));
+        let h = h.and_then(|v| v.iter_mut().find(|h| h.id == its_id));
         let Some(a) = h.and_then(|h| h.asks.iter_mut().find(|a| a.of == of)) else { return };
         let before = std::mem::replace(&mut a.same, same);
         a.answered = true;
+        let gave = if before == same { vec![] } else { std::mem::take(&mut a.gave) };
+        let mut gives = vec![];
         // What the other game left.
         let number = format!("{}-{of}", g.source.key());
         if before != same {
             for all in [&mut c.own, &mut c.off] {
                 let theirs = all.get(&number).cloned().unwrap_or_default();
                 let mut its = all.remove(&key).unwrap_or_default();
-                its.retain(|p| !theirs.contains(p));
                 if same {
-                    its.extend(theirs);
+                    let new: Vec<_> = theirs.into_iter().filter(|p| !its.contains(p)).collect();
+                    gives.extend(new.iter().cloned());
+                    its.extend(new);
+                } else {
+                    // (One it had itself stays.)
+                    its.retain(|p| !gave.contains(p));
                 }
                 if !its.is_empty() {
                     all.insert(key.clone(), its);
                 }
             }
             c.name_folders(g);
+            let h = c.numbers.values_mut().flatten().find(|h| h.id == its_id);
+            if let Some(a) = h.and_then(|h| h.asks.iter_mut().find(|a| a.of == of)) {
+                a.gave = gives;
+            }
             let theirs = c.games.get(&number).cloned().unwrap_or_default();
             let its = c.games.get(&key).cloned().unwrap_or_default();
             if same && its.is_empty() && !theirs.is_empty() {
@@ -522,6 +532,19 @@ mod tests {
         settle(&mut st);
         let tidy = crate::saves::store::enforce(&folder, &st.saves_limits(), &[], 1_800_000_000);
         assert_eq!(tidy.removed.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), ["Made-up Quest"]);
+    }
+
+    /// A folder both games had added stays when a yes is taken back.
+    #[test]
+    fn taking_a_yes_back_leaves_the_games_own_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, other, shared) = number_reused(dir.path());
+        st.add_own_save_folder(other, shared.clone());
+        for same in [true, false] {
+            st.answer_number(other, "12", same);
+            settle(&mut st);
+            assert_eq!(st.own_save_folders(other), [shared.as_path()], "{same}");
+        }
     }
 
     /// Folders added in 0.18.23, which kept no name with them: the game that has the number now gets

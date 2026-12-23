@@ -54,6 +54,9 @@ pub struct Ask {
     pub same: bool,
     /// The player said whether it is.
     pub answered: bool,
+    /// The added and left-out folders this game got with that.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub gave: Vec<PathBuf>,
 }
 
 /// A game that shared the number before, with what is kept for it in the settings.
