@@ -2470,6 +2470,62 @@ fn restore_latest_on_a_row_shows_how_it_went() {
     }
 }
 
+/// Backups of an instance that isn't in the library: "Restore to a game…", the game, the question that
+/// names both, and "Not this game's" for a wrong pick.
+#[test]
+fn backups_of_a_game_not_in_the_library_go_to_the_one_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let instance = |st: &AppState, id: i64, name: &str| {
+        let at = st.paths.home.join("instances").join(name);
+        std::fs::create_dir_all(at.join("minecraft")).unwrap();
+        std::fs::write(at.join("instance.cfg"), "[General]").unwrap();
+        let mut g = fake_game(id, name, Source::Minecraft);
+        g.install_dir = Some(at.clone());
+        (g, at.join("minecraft/saves/Castle/level.dat"))
+    };
+    let (old, was) = instance(&st, 1, "Old Pack");
+    std::fs::create_dir_all(was.parent().unwrap()).unwrap();
+    std::fs::write(&was, b"the castle").unwrap();
+    st.library = Library::new(vec![old]);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    std::fs::remove_dir_all(st.paths.home.join("instances/Old Pack")).unwrap();
+    let (new, level) = instance(&st, 2, "New Pack");
+    st.library = Library::new(vec![fake_game(3, "Another Game", Source::Desktop), new]);
+
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let row = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], start: &str| {
+        shown.iter().rev().find(|(_, g)| g.text().starts_with(start)).map(|(r, _)| *r)
+    };
+    let shown = look(&mut ui, &mut st);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Restore to a game…").expect("the button"));
+    let shown = look(&mut ui, &mut st);
+    let (mine, other) = (row(&shown, "New Pack  ·").unwrap(), row(&shown, "Another Game  ·").unwrap());
+    assert!(mine.top() < other.top(), "the launcher's own instances first");
+    click_at(&mut ui, &mut st, mine);
+    let shown = look(&mut ui, &mut st);
+    let asked = shown.iter().any(|(_, g)| g.text().starts_with("This backup is of Old Pack, not of New Pack."));
+    assert!(asked && !level.exists(), "asked first");
+    click_at(&mut ui, &mut st, drawn_last_at(&shown, "Restore").expect("the question's Restore"));
+    let shown = look(&mut ui, &mut st);
+    assert_eq!(std::fs::read(&level).unwrap(), b"the castle");
+    assert!(drawn_at(&shown, "The backups of Old Pack are listed here too.").is_some());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Not this game's").expect("the way back"));
+    let shown = look(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "Restore to a game…").is_some() || drawn_at(&shown, "Old Pack").is_some());
+    assert!(st.given_to(2).is_empty() && level.exists());
+}
+
 /// With its save folders left out, the question before a restore doesn't say there are no saves here.
 #[test]
 fn the_restore_question_knows_of_saves_in_left_out_folders() {

@@ -116,14 +116,26 @@ impl ControllerUi {
                 );
                 restored_lines(st, id, &mut v);
             }
-            (None, _) => v.push(Item::info(
-                "Not in your library",
-                "This game isn't in your library any more, so its backups can't be restored from Lodestar.",
-            )),
+            (None, _) if st.give_targets(&g.key).is_empty() => {
+                v.push(Item::info("Not in your library", "This game isn't in your library."));
+            }
+            (None, _) => {
+                v.push(
+                    Item::action("Restore to a game…", Act::GivePick(g.key.clone()))
+                        .with_help("Restores its newest backup to a game of your library. It asks first."),
+                );
+                v.push(Item::info(
+                    "Not in your library",
+                    "If you have this game under another name, restore its saves to that game.",
+                ));
+            }
             _ => {}
         }
         if g.only_settings() {
             v.push(Item::info(crate::saves::ONLY_SETTINGS, "Its backups don't have them either."));
+        }
+        if let Some(id) = g.id {
+            super::saves::given_items(st, id, &mut v);
         }
         v.push(Item::heading("Backups"));
         for b in &g.backups {
@@ -136,6 +148,31 @@ impl ControllerUi {
             v.push(Item::value(store::when_label(b.created), value, Act::BackupContents(b.path.clone())));
         }
         v
+    }
+
+    /// "Restore to a game…": the games these backups can go to, each with the question before a restore.
+    pub(super) fn open_give_pick(&mut self, st: &AppState, key: String, now: f64) {
+        let Some(e) = st.backed_up_games().into_iter().find(|g| g.key == key) else { return };
+        let Some(b) = e.latest() else { return };
+        let games = st.give_targets(&key).into_iter().filter_map(|id| st.library.get(id));
+        let item = |g: &crate::model::Game| {
+            Item::value(g.display_name(), super::emu::source_label(g), Act::AskRestoreSaves(g.id, b.path.clone()))
+        };
+        let m = Menu::new(MenuKind::GivePick, "Restore to which game?", games.map(item).collect(), now)
+            .with_subtitle(e.name.clone())
+            .wide();
+        self.menus.push(m);
+    }
+
+    /// The backups aren't of the game they were restored to: back to the page if it has no others.
+    pub(super) fn take_back(&mut self, st: &mut AppState, key: &str) {
+        st.take_back(key);
+        let left = st.backed_up_games();
+        let gone = |m: &Menu| matches!(&m.kind, MenuKind::BackupsGame(k) if left.iter().all(|g| g.key != *k));
+        if self.menus.last().is_some_and(gone) {
+            self.menus.pop();
+        }
+        self.refresh_save_backups(st);
     }
 
     /// A on a backup: what it holds, and Restore this backup.

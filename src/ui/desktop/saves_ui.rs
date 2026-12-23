@@ -84,6 +84,8 @@ struct Asked {
     restore: Option<Backup>,
     /// Whether the backups under its Lutris number, once another game's, are its own.
     number: Option<(String, bool)>,
+    /// Backups restored to this game aren't its own after all (their key).
+    take_back: Option<String>,
     close: bool,
 }
 
@@ -237,6 +239,9 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
         st.answer_number(d.id, &of, same);
         d.own = st.own_save_folders(d.id);
         d.off = st.left_out_save_folders(d.id);
+    }
+    if let Some(key) = asked.take_back {
+        st.take_back(&key);
     }
     !asked.close
 }
@@ -527,6 +532,18 @@ fn in_prefix(path: &Path, prefix: Option<&Path>) -> Option<String> {
 fn number(ui: &mut egui::Ui, st: &AppState, id: GameId, pal: &Pal, asked: &mut Asked) {
     for ask in st.number_asks(id) {
         number_card(ui, &ask, pal, asked);
+    }
+    // Backups of another game the player restored to this one.
+    for (key, from) in st.given_to(id) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(crate::saves_app::given_line(&from)).size(12.5).color(pal.dim));
+            let undo = egui::Button::new(RichText::new(crate::saves_app::NOT_ITS).size(12.5));
+            let undo = ui.add_enabled(st.saves.restoring.is_none(), undo);
+            if undo.on_hover_text(crate::saves_app::NOT_ITS_MORE).clicked() {
+                asked.take_back = Some(key);
+            }
+        });
+        ui.add_space(6.0);
     }
 }
 

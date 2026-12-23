@@ -68,6 +68,7 @@ impl ControllerUi {
                 }
             }
         }
+        given_items(st, id, &mut v);
         let blocked = st.restore_waits(id);
         if blocked {
             let name = crate::ui::launching::running(st).map(|r| crate::ui::game_name(st, r));
@@ -217,7 +218,14 @@ impl ControllerUi {
         if self.menus.last().is_some_and(|m| m.kind == MenuKind::RestoreSaves(id)) {
             self.menus.pop();
         }
-        st.restore_saves(id, path);
+        // (Backups restored to another game: that game's own from now on, so back to the page.)
+        while self.menus.last().is_some_and(|m| m.kind == MenuKind::GivePick) {
+            self.menus.pop();
+            if self.menus.last().is_some_and(|m| matches!(m.kind, MenuKind::BackupsGame(_))) {
+                self.menus.pop();
+            }
+        }
+        st.restore_to(id, path);
         self.refresh_save_backups(st);
     }
 
@@ -415,6 +423,7 @@ impl ControllerUi {
                     | MenuKind::BackupsGame(_)
                     | MenuKind::BackupContents(_)
                     | MenuKind::RestorePick
+                    | MenuKind::GivePick
             )
         };
         if !self.menus.iter().any(|m| shows(&m.kind)) {
@@ -470,6 +479,7 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
     let notes = [
         st.settings_backup(backup).then(|| crate::saves::SETTINGS_BACKUP.to_string()),
         st.fuller_backup_note(id, backup),
+        st.given_note(id, backup),
         Some(RESTORE_NOTE.to_string()),
         st.accounts_note(id, backup),
         st.offers_note(id, backup),
@@ -516,4 +526,12 @@ fn choice_menu<T: Copy + PartialEq>(
     let mut m = Menu::new(kind, title, items, now).wide();
     m.select_act(&row(cur).1);
     m
+}
+
+/// The backups of another game the player restored to this one, with the way to take that back.
+pub(super) fn given_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
+    for (key, from) in st.given_to(id) {
+        v.push(Item::info("Backups of another game", crate::saves_app::given_line(&from)));
+        v.push(Item::action(crate::saves_app::NOT_ITS, Act::TakeBack(key)).with_help(crate::saves_app::NOT_ITS_MORE));
+    }
 }

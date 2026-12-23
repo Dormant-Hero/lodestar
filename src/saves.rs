@@ -244,6 +244,10 @@ pub struct SavesConfig {
     /// become another game's, and a game added again has another number.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub names: std::collections::BTreeMap<String, String>,
+    /// Backups of a game that isn't in the library which the player restored to one that is: the
+    /// key they are kept under, and that game's.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub given: std::collections::BTreeMap<String, String>,
 }
 
 /// One game's own choices (empty: the same as all games).
@@ -299,6 +303,7 @@ impl Default for SavesConfig {
             off: Default::default(),
             numbers: Default::default(),
             names: Default::default(),
+            given: Default::default(),
         }
     }
 }

@@ -11,6 +11,8 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
+mod given;
+pub use given::{NOT_ITS, NOT_ITS_MORE, given_line};
 mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};
@@ -32,6 +34,8 @@ pub struct SavesState {
     /// The newest backup of each game name whose backups no library game owns by store and id
     /// (made under an id it no longer has), for the lists' mark; with `totals`.
     pub orphans: std::collections::HashMap<String, i64>,
+    /// The backups the player gave to a game of the library (`SavesConfig::given`), by their key.
+    given: std::collections::HashMap<String, GameId>,
     /// By cloud source, the games whose saves it keeps (Settings), once asked.
     pub cloud_counts: Option<Vec<(crate::saves::CloudSource, usize)>>,
     /// The last time the limits removed backups, or a game was over them (Settings shows it).
@@ -368,7 +372,8 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
     if s.numbers_open.contains(&g.id) {
         return None;
     }
-    let own = c.linked(&key).iter().filter_map(|k| newest(k)).max();
+    let given = s.given.iter().filter(|(k, to)| **to == g.id && !totals.settings.contains(*k)).map(|(k, _)| k);
+    let own = c.linked(&key).iter().chain(given).filter_map(|k| newest(k)).max();
     // Else its backups from when it had another id (found by its name).
     let when = own.or_else(|| c.names_of(g).iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied()));
     // (A backup of an online game isn't its progress.)
@@ -794,6 +799,7 @@ impl AppState {
         }
         self.follow_folders();
         self.saves.numbers_open = self.open_numbers();
+        self.saves.given = self.given_now();
         self.saves_limits_changed();
         self.saves.orphans = self.orphan_names();
         self.check_numbers();
@@ -806,6 +812,7 @@ impl AppState {
         let Some(t) = self.saves.totals.as_ref() else { return v };
         let mut owned = self.library_keys();
         owned.extend(self.undecided());
+        owned.extend(self.saves.given.keys().cloned());
         for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key()))) {
             for b in self.linked_backups(&bs[0].game.key()).into_iter().flatten() {
                 let keys = [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs)));
@@ -848,6 +855,9 @@ impl AppState {
             let Some(key) = bs.first().map(|b| b.game.key()) else { return false };
             if key == own {
                 return false;
+            }
+            if let Some(to) = self.saves.given.get(&key) {
+                return *to == g.id;
             }
             let named = || self.linked_backups(&key).iter().any(|bs| backups_named(bs, &names));
             linked.contains(&key) || !asked.contains(&key) && !owned.contains(&key) && named()
@@ -1110,7 +1120,8 @@ impl AppState {
         for bs in &t.all {
             let Some(first) = bs.first() else { continue };
             // Its game by store and id, else (made under another id) by name.
-            let id = by_ref.get(&first.game.key()).copied().or_else(|| {
+            let given = self.saves.given.get(&first.game.key());
+            let id = by_ref.get(&first.game.key()).or(given).copied().or_else(|| {
                 if undecided.contains(&first.game.key()) {
                     return None;
                 }
@@ -1175,7 +1186,11 @@ impl AppState {
 
     /// What to say before restoring `backup` when it holds several Steam accounts' saves.
     pub fn accounts_note(&self, id: GameId, backup: &Path) -> Option<String> {
-        let n = self.backups_asked(id).iter().find(|b| b.path == backup)?.steam_accounts();
+        let n = match self.backups_asked(id).iter().find(|b| b.path == backup) {
+            Some(b) => b.steam_accounts(),
+            // (Another game's, to be restored to this one.)
+            None => self.saves.totals.as_ref()?.all.iter().flatten().find(|b| b.path == backup)?.steam_accounts(),
+        };
         (n > 1).then(|| format!("This backup has the saves of {n} Steam accounts. All of them are put back."))
     }
 
@@ -2083,6 +2098,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
 
 #[cfg(test)]
 mod added_tests;
+#[cfg(test)]
+mod given_tests;
 #[cfg(test)]
 mod online_tests;
 #[cfg(test)]

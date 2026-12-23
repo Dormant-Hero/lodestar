@@ -2416,6 +2416,49 @@ fn the_save_backups_page_lists_games_and_restores_the_newest() {
     assert_eq!(folder.value.as_deref(), Some("2 files · 3 KB\nslots/  ·  1 file · 2 KB\nprefs.ini  ·  1 KB"));
 }
 
+/// Backups of a game that isn't in the library: "Restore to a game…" lists the games, picking one asks
+/// with both names, and the answer leads back to the page; a wrong pick can be taken back there.
+#[test]
+fn backups_of_a_game_not_in_the_library_are_restored_to_one() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    let gone = |b: &mut crate::saves::store::Backup| {
+        b.game.source_id = "77".into();
+        b.game.name = "Old Name".into();
+    };
+    st.saves.totals.as_mut().unwrap().all[0].iter_mut().for_each(gone);
+    st.name_backups();
+    let key = st.backed_up_games().into_iter().find(|g| g.id.is_none()).unwrap().key;
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    ui.menu_act(&mut st, Act::BackupsGame(key.clone()), 0.0);
+    let to = |m: &Menu, act: &Act| m.items.iter().any(|i| i.act.as_ref() == Some(act));
+    assert!(to(ui.menus.last().unwrap(), &Act::GivePick(key.clone())));
+    ui.menu_act(&mut st, Act::GivePick(key.clone()), 0.0);
+    let pick = ui.menus.last().unwrap();
+    assert_eq!(pick.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Alpha", "Bravo"]);
+    let newest = std::path::PathBuf::from("/b/a-new.zip");
+    ui.menu_act(&mut st, Act::AskRestoreSaves(1, newest.clone()), 0.0);
+    let c = ui.menus.last().unwrap();
+    assert_eq!((&c.kind, c.selected_act()), (&MenuKind::RestoreSaves(1), Some(&Act::CloseMenu)));
+    let text = c.items[0].value.as_deref().unwrap();
+    assert!(text.contains("This backup is of Old Name, not of Alpha."), "{text}");
+    assert!(st.config.save_backups.given.is_empty(), "only asked");
+    // (What the backup holds is looked up first: Restore waits for it.)
+    st.saves.newer = None;
+    ui.menu_act(&mut st, Act::RestoreSaves(1, newest), 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage));
+    assert_eq!(st.given_to(1), [(key.clone(), "Old Name".to_string())]);
+    st.saves.restoring = None;
+    let its = st.backed_up_games().into_iter().find(|g| g.id == Some(1)).unwrap().key;
+    ui.menu_act(&mut st, Act::BackupsGame(its), 0.0);
+    assert!(to(ui.menus.last().unwrap(), &Act::TakeBack(key.clone())));
+    ui.menu_act(&mut st, Act::TakeBack(key), 0.0);
+    assert!(st.given_to(1).is_empty());
+    // (It has no other backups.)
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage));
+}
+
 /// "Restore latest for several games": tick games, one question naming them; a game running
 /// skips every game, and the page says how each went.
 #[test]

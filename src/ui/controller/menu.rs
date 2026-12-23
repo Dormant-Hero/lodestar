@@ -234,6 +234,9 @@ pub enum Act {
     BackupContents(std::path::PathBuf),
     /// "Restore latest for several games": tick games, then the question.
     RestorePickMenu,
+    /// Pick the game to restore these backups to (their key), or take that back.
+    GivePick(String),
+    TakeBack(String),
     RestoreTick(GameId),
     AskRestoreLatest,
     /// The question's Restore.
@@ -416,6 +419,7 @@ pub enum MenuKind {
     BackupContents(std::path::PathBuf),
     /// "Restore latest for several games" and its question.
     RestorePick,
+    GivePick,
     RestoreLatestAsk,
     /// A game's OptiScaler (optiscaler.rs).
     OptiScaler(GameId),
