@@ -529,8 +529,8 @@ impl DesktopUi {
         // Theme fonts load in the background and become usable a few frames in: look them up
         // every frame (two map lookups), not only when the theme changes.
         self.fonts = style::Fonts {
-            bold: st.fonts.family(&st.desktop_theme, Some("bold")),
-            title: st.fonts.family(&st.desktop_theme, Some("title")),
+            bold: st.fonts.desk_font(&st.desktop_theme, Some("bold")).0,
+            title: st.fonts.desk_font(&st.desktop_theme, Some("title")).0,
         };
     }
 
