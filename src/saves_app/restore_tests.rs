@@ -642,7 +642,9 @@ fn the_page_says_backed_up_after_restoring_the_newest() {
 fn the_page_says_backed_up_after_restoring_an_earlier_one() {
     let (mut w, id, farm, [spring, _]) = two_seasons();
     w.restore(id, spring.clone()).unwrap();
-    assert!(w.st.save_status(id).unwrap().backed_up(), "{:?}", w.st.save_status(id));
+    // The time said is that of the backup that has these saves.
+    let made = w.st.backups_of(id).into_iter().find(|b| b.path == spring).unwrap().created;
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::BackedUp { when, .. }) if when == made));
     w.st.count_saves();
     settle(&mut w.st);
     let undo = w.st.backups_of(id).into_iter().find(|b| b.kind == Kind::BeforeRestore).unwrap();
@@ -784,7 +786,7 @@ fn a_game_whose_folders_are_left_out_still_has_saves() {
         settle(&mut w.st);
     }
     let said = w.st.save_status(id).unwrap().line(0);
-    assert!(said.contains("you left out every folder"), "{said}");
+    assert!(said.contains("you left out every folder") && said.starts_with("No longer"), "{said}");
     // They really are gone: they are in the backups.
     for f in &folders {
         fs::remove_dir_all(f).unwrap();
@@ -792,6 +794,39 @@ fn a_game_whose_folders_are_left_out_still_has_saves() {
     w.st.look_again(id);
     settle(&mut w.st);
     assert!(matches!(w.st.save_status(id), Some(SaveStatus::InBackups { .. })));
+}
+
+/// One folder left out, and the saves in the other lost: they are in the backups, whatever is left
+/// in the folder that was left out.
+#[test]
+fn lost_saves_are_said_to_be_in_the_backups_beside_a_left_out_folder() {
+    let (mut w, id, [a, b]) = two_folders();
+    w.st.leave_out_save_folder(id, b);
+    settle(&mut w.st);
+    fs::remove_dir_all(&a).unwrap();
+    w.st.look_again(id);
+    settle(&mut w.st);
+    assert!(matches!(w.st.save_status(id), Some(SaveStatus::InBackups { .. })), "{:?}", w.st.save_status(id));
+}
+
+/// Its prefix was made again and only its settings are there: the saves are in the backups.
+#[test]
+fn a_game_with_only_settings_left_has_its_saves_in_the_backups() {
+    let mut w = world(&["<winDocuments>/Maker/Valley/SaveData", "<winDocuments>/Maker/Valley/Config"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].files[1].tags = vec!["config".into()];
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    let p = w.home.join("Games/shared");
+    prefix(&p, "player");
+    let valley = p.join("drive_c/users/player/Documents/Maker/Valley");
+    put(&valley.join("Config/UserEngine.ini"), b"[engine]");
+    put(&valley.join("SaveData/1.qsd"), b"the save");
+    let id = w.game(&p, None);
+    w.back_up(id, Kind::AfterPlay);
+    fs::remove_dir_all(valley.join("SaveData")).unwrap();
+    let said = w.page(id);
+    assert!(matches!(said, SaveStatus::InBackups { .. }), "{said:?}");
 }
 
 /// In another prefix than when it was backed up, the page compares the saves there, as a restore

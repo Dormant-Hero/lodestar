@@ -193,8 +193,14 @@ pub struct View {
     pub registry: Option<find::InRegistry>,
     /// Whether the saves found differ from its newest backup's (None: no backup, or no saves).
     pub changed: Option<bool>,
-    /// Nothing was found, and a folder or file the player left out is there.
+    /// The backup that holds the saves as they are here, by when it was made: not always the newest
+    /// (after an earlier one was put back).
+    pub held: Option<i64>,
+    /// Nothing was found, and a folder or file the player left out is there (and its newest backup
+    /// has no saves that were elsewhere).
     pub left_out: bool,
+    /// Its newest backup has files that aren't here now (those in folders left out since aside).
+    pub gone: bool,
     /// Only settings were found, no saves (`Located::only_settings`).
     pub only_settings: bool,
     /// An emulated game: why Lodestar can't tell where its emulator saves.
@@ -751,11 +757,26 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     // An earlier backup (or the saves from before a restore) put back: they are in that one.
     let (files, bytes) = (l.found.file_count(), folders.iter().map(|f| f.bytes).sum::<u64>());
     let earlier = |b: &&Backup| !b.newer && b.files == files && b.saves_bytes == bytes && holds(b);
-    let changed = newest
-        .filter(|_| files > 0 && !l.shipped)
-        .map(|n| !holds(n) && !backups.iter().filter(|b| b.path != n.path).any(|b| earlier(&b)));
+    let newest = newest.map(|n| (n, holds(n)));
+    let held = newest.filter(|_| files > 0 && !l.shipped).and_then(|(n, same)| {
+        let other = || backups.iter().filter(|b| b.path != n.path).find(earlier);
+        if same { Some(n) } else { other() }
+    });
+    let changed = newest.filter(|_| files > 0 && !l.shipped).map(|_| held.is_none());
+    let held = held.map(|b| b.created);
+    let gone = newest.filter(|(_, same)| !same).is_some_and(|(n, _)| {
+        archive::read_index(&n.path).is_ok_and(|idx| {
+            let idx = where_now(idx, &l.found, g, env, m);
+            let gone = |p: &PathBuf| super::walk::kind_of(p) == super::walk::Kind::Missing;
+            let left = |p: &PathBuf| g.off.iter().any(|o| p.starts_with(o));
+            idx.files.iter().filter_map(|f| file_now(&idx, f)).any(|p| gone(&p) && !left(&p))
+        })
+    });
+    let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
     View {
         changed,
+        held,
+        gone,
         shipped: l.shipped,
         only_settings: l.only_settings,
         registry: l.registry,
@@ -772,7 +793,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
         skipped: l.found.skipped.len(),
         have_list,
         locked: false,
-        left_out: files == 0 && g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing),
+        left_out: files == 0 && left && !gone,
         unplaced: l.emu.and_then(|s| s.unplaced),
         refused: l.found.refused,
     }

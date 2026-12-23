@@ -189,8 +189,8 @@ pub enum SaveStatus {
     /// The list doesn't know it and no folder was added; `shared`: its Wine prefix holds other
     /// games too.
     Unknown { shared: bool },
-    /// There are saves, all in folders the player left out.
-    LeftOut,
+    /// There are saves, all in folders the player left out; `backups`: from before that.
+    LeftOut { backups: bool },
     /// Only settings were found, no saves (they are backed up all the same); `registry`: its
     /// progress is in the Windows registry.
     OnlySettings { registry: bool },
@@ -227,7 +227,13 @@ impl SaveStatus {
             SaveStatus::OnlySettings { registry } => {
                 format!("{} {}", crate::saves::ONLY_SETTINGS, crate::saves::only_settings_more(*registry))
             }
-            SaveStatus::LeftOut => "Not backed up: you left out every folder its saves are in.".into(),
+            SaveStatus::LeftOut { backups: false } => {
+                "Not backed up: you left out every folder its saves are in.".into()
+            }
+            SaveStatus::LeftOut { backups: true } => {
+                "No longer backed up: you left out every folder its saves are in. Its backups from before are kept."
+                    .into()
+            }
             SaveStatus::Cloud(c) => format!("Kept in {} (not backed up here)", crate::saves::cloud_name(c)),
             SaveStatus::InBackups { when } => {
                 format!("No saves on this computer. Saves from {} are in your backups.", when_in_text(*when))
@@ -262,7 +268,7 @@ impl SaveStatus {
             SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
             SaveStatus::NotPlayed => "Not played yet".into(),
             SaveStatus::Registry => "Can't be backed up yet".into(),
-            SaveStatus::LeftOut => "Left out".into(),
+            SaveStatus::LeftOut { .. } => "Left out".into(),
             SaveStatus::OnlySettings { .. } => "Only settings found".into(),
         }
     }
@@ -1047,16 +1053,7 @@ impl AppState {
         if v.locked {
             return Some(SaveStatus::Locked);
         }
-        if v.left_out {
-            return Some(SaveStatus::LeftOut);
-        }
-        // (Where its store's cloud keeps its saves, that is said.)
-        if v.only_settings && v.cloud.is_none() {
-            let registry = v.registry == Some(crate::saves::find::InRegistry::All);
-            return Some(SaveStatus::OnlySettings { registry });
-        }
         let latest = latest_of(&v.backups);
-        let found = !v.folders.is_empty() && !v.shipped;
         let own = !self.own_save_folders(id).is_empty();
         // (Whatever its other actions saved, or its backups hold: what Play uses isn't backed up.)
         match &v.unplaced {
@@ -1064,11 +1061,24 @@ impl AppState {
             Some(why) if !own => return Some(SaveStatus::Unplaced(why.clone())),
             _ => {}
         }
+        if v.left_out {
+            return Some(SaveStatus::LeftOut { backups: latest.is_some() });
+        }
+        // (Where its store's cloud keeps its saves, that is said.)
+        if v.only_settings && v.cloud.is_none() {
+            // Its saves were here once: they are in the backups, no folder is missing.
+            if let Some(b) = latest.filter(|_| v.gone) {
+                return Some(SaveStatus::InBackups { when: b.created });
+            }
+            let registry = v.registry == Some(crate::saves::find::InRegistry::All);
+            return Some(SaveStatus::OnlySettings { registry });
+        }
+        let found = !v.folders.is_empty() && !v.shipped;
         Some(match (found, latest) {
             (true, Some(b)) if v.changed == Some(true) => {
                 SaveStatus::Changed { when: b.created, count: v.backups.len() }
             }
-            (true, Some(b)) => SaveStatus::BackedUp { when: b.created, count: v.backups.len() },
+            (true, Some(b)) => SaveStatus::BackedUp { when: v.held.unwrap_or(b.created), count: v.backups.len() },
             (true, None) => match v.left_out(&self.config.save_backups.cloud_backed(), own) {
                 Some(c) => SaveStatus::Cloud(c),
                 None => SaveStatus::NotYet,
@@ -1398,6 +1408,13 @@ impl AppState {
                         {
                             self.notify(format!("{name}: nothing backed up. {}", u.line()))
                         }
+                        Outcome::NoSaves { .. }
+                            if one && kind == Kind::Manual && !self.left_out_save_folders(*id).is_empty() =>
+                        {
+                            self.notify(format!(
+                                "{name}: nothing backed up. No saves were found outside the folders you left out."
+                            ))
+                        }
                         Outcome::NoSaves { known, .. } if one && kind == Kind::Manual => self.notify(if *known {
                             format!("No saves of {name} were found on this computer.")
                         } else if self.library.get(*id).is_some_and(never_played) {
@@ -1418,6 +1435,14 @@ impl AppState {
                         self.plays_backed_up(*id);
                     }
                     self.look_again(*id);
+                }
+                // Backups were removed: the page's may be among them, or hold what is here now.
+                if !tidy.removed.is_empty() {
+                    let shown = [&self.saves.page_view, &self.saves.view].map(|v| v.as_ref().map(|(id, _)| *id));
+                    let other = |id: &GameId| !results.iter().any(|(r, ..)| r == id);
+                    if let Some(id) = shown.into_iter().flatten().find(other) {
+                        self.look_again(id);
+                    }
                 }
                 if !one {
                     let outcomes: Vec<&Outcome> = results.iter().map(|(_, _, r)| r).collect();

@@ -155,7 +155,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 {
                     acts.push(Action::SaveBackups(id));
                 }
-                if s.status != SaveStatus::LeftOut
+                if !matches!(s.status, SaveStatus::LeftOut { .. })
                     && ui
                         .add_enabled(!s.busy, egui::Button::new("Back up now"))
                         .on_hover_text("Back up this game's saves now")
