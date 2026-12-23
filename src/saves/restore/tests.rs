@@ -518,6 +518,47 @@ fn never_through_a_link() {
     assert!(matches!(restore(&req(&h, &idle), Faults::default()), Err(Error::Link(_))));
 }
 
+/// … and the folders after the one left out are restored from their own files in the zip.
+#[test]
+fn a_folder_after_one_through_a_link_restores_its_own_files() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let user = home.join("pfx/drive_c/users/steamuser");
+    let (real, other) = (user.join("Documents/MadeUp"), user.join("Saved Games/MadeUp"));
+    put(&real.join("slot.sav"), b"NEW slot");
+    put(&other.join("slot.sav"), b"NEW, other");
+    put(&other.join("only.sav"), b"NEW, only there");
+    std::os::unix::fs::symlink("./Documents", user.join("My Documents")).unwrap();
+    let root = |path: &Path, files: &[&str]| RootIn {
+        path: path.to_path_buf(),
+        portable: String::new(),
+        files: files.iter().map(PathBuf::from).collect(),
+    };
+    let plan = Plan {
+        game: game(),
+        kind: archive::Kind::Manual,
+        created: 1_000,
+        roots: vec![
+            root(&real, &["slot.sav"]),
+            root(&user.join("My Documents/MadeUp"), &["slot.sav"]),
+            root(&other, &["only.sav", "slot.sav"]),
+        ],
+        skipped: vec![],
+    };
+    let folder = home.join("backups");
+    let backup = super::super::store::new_path(&super::super::store::game_dir(&folder, &game()), 1_000);
+    archive::write(&backup, &plan).unwrap();
+    for f in [real.join("slot.sav"), other.join("slot.sav"), other.join("only.sav")] {
+        put(&f, b"old");
+    }
+    let journal = home.join("data");
+    fs::create_dir_all(&journal).unwrap();
+    let f = Fx { _t: t, home: home.clone(), saves: real.clone(), folder, journal, backup };
+    assert_eq!(restore(&req(&f, &idle), Faults::default()).unwrap().written, 3);
+    let now = [real.join("slot.sav"), other.join("slot.sav"), other.join("only.sav")].map(|p| fs::read(p).unwrap());
+    assert_eq!(now, [b"NEW slot".to_vec(), b"NEW, other".to_vec(), b"NEW, only there".to_vec()]);
+}
+
 /// A backup from 0.18.19 / 0.18.20 that holds a Proton save folder twice (once through the
 /// `My Documents` link) restores, once, through the real folder.
 #[test]

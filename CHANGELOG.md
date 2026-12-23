@@ -26,6 +26,8 @@
   from the newest.
 - When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
   other files there are that the backup doesn't have.
+- Restoring a backup from version 0.18.19 or 0.18.20 of a Proton game with several save folders could fail with "The
+  backup couldn't be prepared". Such backups restore now.
 - The limits no longer remove a backup you are restoring, nor the one each game was last restored from.
 - A game's page is up to date after you change the backup folder or switch save backups off and on, and shows the
   backups of a game you added again from the start.

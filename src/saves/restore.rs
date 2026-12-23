@@ -963,6 +963,10 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         return Err(Error::OtherGame(index.game.name.clone()));
     }
     let mut index = index;
+    // Where the zip has each file: under its folder's number there, which changes here when a folder is left
+    // out. (Files of one name and checksum are the same: any of them does.)
+    let stored: std::collections::HashMap<(String, String), usize> =
+        index.files.iter().map(|f| ((f.rel.clone(), f.sha256.clone()), f.root)).collect();
     let then: Vec<String> = index.roots.iter().map(|r| r.path.clone()).collect();
     index.roots = (req.place)(&index)?;
     if index.roots.len() != then.len() {
@@ -1215,7 +1219,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
                 Err(Ok(e)) => return Err(e.to_string()),
                 Ok(()) => {}
             }
-            stage_file(&mut reader, rec, &staged)
+            let root = stored.get(&(rec.rel.clone(), rec.sha256.clone())).copied().unwrap_or(rec.root);
+            stage_file(&mut reader, &archive::FileRec { root, ..rec.clone() }, &staged)
         })();
         if let Err(why) = step {
             if faults.crash == Some(Point::Stage(n)) {
