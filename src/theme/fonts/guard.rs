@@ -46,7 +46,7 @@ const AGAIN: u64 = 5;
 /// takes no time once laid out, but all of them are kept, and copied for each frame.
 const LETTER: Duration = Duration::from_nanos(100);
 
-/// The most texts remembered as tried.
+/// How many texts are remembered as tried before those the last frame didn't draw are forgotten.
 const TRIED: usize = 20_000;
 
 /// The most threads there may be, those given up on that are still at work included. New texts
@@ -63,8 +63,8 @@ pub(super) struct Guard {
     /// Whether a text waits for a thread.
     waiting: Cell<bool>,
     /// The texts laid out on the other thread, by a hash of their words, font and size, with the
-    /// width they had last.
-    tried: RefCell<HashMap<u64, f32>>,
+    /// width they had last and the frame they were in.
+    tried: RefCell<HashMap<u64, (f32, u64)>>,
     frame: Cell<Use>,
     /// How much of the texture themes' own fonts have filled since it was last empty.
     filled: Cell<f32>,
@@ -186,7 +186,7 @@ impl FontRegistry {
         (&job.text, &job.sections[0].format.font_id, ctx.pixels_per_point().to_bits()).hash(&mut h);
         let text = h.finish();
         if let Some(last) = guard.tried.borrow_mut().get_mut(&text) {
-            return Some(std::mem::replace(last, width) != width);
+            return Some(std::mem::replace(last, (width, now.nr)).0 != width);
         }
         let mut trial = guard.trial.borrow_mut();
         if trial.is_none() {
@@ -205,7 +205,7 @@ impl FontRegistry {
             self.spend(ctx, own, limit, limit);
             return None;
         };
-        guard.tried.borrow_mut().insert(text, width);
+        guard.tried.borrow_mut().insert(text, (width, now.nr));
         let took = took + LETTER * letters as u32;
         self.spend(ctx, own, took, took).then_some(false)
     }
@@ -251,8 +251,10 @@ impl FontRegistry {
             self.fonts_changed();
         }
         let mut tried = self.guard.tried.borrow_mut();
-        if last.generation != generation || tried.len() > TRIED {
+        if last.generation != generation {
             tried.clear();
+        } else if tried.len() > TRIED {
+            tried.retain(|_, (_, frame)| *frame == last.nr);
         }
         let mut now = Use { nr, generation, fill: fill(ctx), ..Use::default() };
         if last.nr + 1 == nr {

@@ -209,6 +209,24 @@ fn a_text_that_only_changes_its_width_counts_for_less() {
 }
 
 #[test]
+fn a_text_is_tried_once_however_many_there_are() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let tried = s.tried.clone();
+    s.fonts.guard = Guard::timed(0, move |_| {
+        tried.fetch_add(1, Ordering::SeqCst);
+        (0, 1)
+    });
+    let n = TRIED + 1;
+    let texts = |nr: usize| (0..n).map(|i| ("own.ttf", format!("{nr} {i}"), 10.0, 500.0)).collect::<Vec<_>>();
+    let mut tried = |nr: usize| {
+        s.frame(&texts(nr));
+        s.tried.load(Ordering::SeqCst)
+    };
+    assert_eq!([0, 0, 0, 1, 1].map(&mut tried), [n, n, n, 2 * n, 2 * n]);
+    assert_eq!(tried(0), 3 * n, "those no longer drawn are forgotten");
+}
+
+#[test]
 fn a_font_that_fills_over_half_the_texture_in_a_frame_leaves_it_empty() {
     let mut s = Shown::new(&["own.ttf"], 1, 0);
     let texts = |letters: usize| -> Vec<_> {
