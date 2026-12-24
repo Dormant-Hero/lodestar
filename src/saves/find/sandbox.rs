@@ -163,6 +163,8 @@ pub struct Runs {
     heroic: HashSet<String>,
     /// Steam's libraries that only the Flatpak has.
     steam: Vec<PathBuf>,
+    /// … and those it doesn't have, but another Steam here.
+    not_steam: Vec<PathBuf>,
     /// There is no other Steam.
     only_steam: bool,
 }
@@ -189,7 +191,9 @@ impl Runs {
                 r.iter().flat_map(|r| crate::scan::steam::library_folders(r)).collect()
             };
             let theirs = libraries(&others);
-            out.steam = libraries(&flatpak).into_iter().filter(|l| !theirs.contains(l)).collect();
+            let its = libraries(&flatpak);
+            out.not_steam = theirs.iter().filter(|l| !its.contains(l)).cloned().collect();
+            out.steam = its.into_iter().filter(|l| !theirs.contains(l)).collect();
             out.only_steam = others.is_empty();
         }
         out
@@ -252,6 +256,13 @@ pub fn steam_of(g: &GameInfo, env: &Env) -> Option<PathBuf> {
     let mut roots = env.steam_roots.iter().filter(|r| real(r).starts_with(&its) == flatpak);
     let first = roots.next()?;
     roots.all(|r| real(r) == real(first)).then(|| first.clone())
+}
+
+/// [`steam_of`] with the Flatpak Steam and another one here, when `g` is in a library that only one of them has.
+pub fn steam_of_two(g: &GameInfo, env: &Env) -> Option<PathBuf> {
+    let d = g.install_dir.as_ref()?;
+    let told = env.runs.steam.iter().chain(&env.runs.not_steam).any(|l| d.starts_with(l));
+    steam_of(g, env).filter(|_| told && !env.runs.only_steam)
 }
 
 /// The Flatpak of the launcher `g` is from, whether that runs it or not.

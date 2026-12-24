@@ -145,6 +145,8 @@ struct Now<'a> {
     known_then: bool,
     /// The folder of the Steam that runs the game.
     steam: Option<PathBuf>,
+    /// … with two Steams here, and known for sure ([`find::sandbox::steam_of_two`]).
+    steam_of_two: Option<PathBuf>,
 }
 
 /// Windows' own folders in a user folder: today's name, then Windows XP's.
@@ -219,6 +221,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         own: &g.own,
         many_users: users_in(index) > 1,
         steam: find::sandbox::steam_of(g, env),
+        steam_of_two: find::sandbox::steam_of_two(g, env),
         known_then: index.roots.iter().any(|r| r.portable.starts_with("<prefix>")),
         located,
     };
@@ -410,13 +413,14 @@ pub(super) fn at_drive(path: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((parts[..i].iter().collect(), parts[i..].iter().collect()))
 }
 
-/// A folder in Steam's own for its accounts (`userdata/<account>/<app id>/…`): the account, and what is
-/// below the account's folder.
-fn in_userdata(path: &Path) -> Option<(String, PathBuf)> {
+/// A folder in Steam's own for its accounts (`userdata/<account>/<app id>/…`): Steam's folder, the account, and
+/// what is below the account's folder.
+fn in_userdata(path: &Path) -> Option<(PathBuf, String, PathBuf)> {
     let parts: Vec<_> = path.components().map(|c| c.as_os_str().to_string_lossy()).collect();
     let number = |i: usize| parts.get(i).is_some_and(|p| p.bytes().all(|b| b.is_ascii_digit()));
     let i = (0..parts.len()).find(|i| parts[*i] == "userdata" && number(i + 1) && number(i + 2))?;
-    Some((parts[i + 1].to_string(), path.components().skip(i + 2).collect()))
+    let steam = path.components().take(i).collect();
+    Some((steam, parts[i + 1].to_string(), path.components().skip(i + 2).collect()))
 }
 
 pub(super) fn same_dir(a: &Path, b: &Path) -> bool {
@@ -480,6 +484,22 @@ impl Now<'_> {
                 _ => Ok(at),
             };
         }
+        // Another Steam's than the one that runs the game now, both here: the list has it in either.
+        if let (Some((was, account, rel)), Some(steam)) = (in_userdata(&at), &self.steam_of_two)
+            && !same_dir(&was, steam)
+            && !self.is_own(&at)
+            && !self.of_both_steams(&path)
+        {
+            return self.in_steam(&account, &rel, files, places).ok_or_else(|| {
+                Error::Unplaced(format!(
+                    "{} runs in the Steam in {} now, and Lodestar can't tell which of its accounts the saves from {} go \
+                     to. Sign in there with the account they are of, then restore again.",
+                    self.name,
+                    steam.display(),
+                    at.display()
+                ))
+            });
+        }
         if let Some(to) = self.in_linux_folders(r, files, places) {
             return to;
         }
@@ -515,7 +535,7 @@ impl Now<'_> {
         if fits(places, &at, files) {
             return Ok(at);
         }
-        if let Some((account, rel)) = in_userdata(&at) {
+        if let Some((_, account, rel)) = in_userdata(&at) {
             return self.in_steam(&account, &rel, files, places).ok_or_else(|| not_its(&at, false));
         }
         // The game's own folder, from before its name was kept for a game without an install folder.
@@ -613,9 +633,28 @@ impl Now<'_> {
         there.next().filter(|_| there.next().is_none()).copied()
     }
 
+    /// The backup has what `path` holds from another Steam too: each goes where it was.
+    fn of_both_steams(&self, path: &Path) -> bool {
+        let Some((steam, _, rel)) = in_userdata(path) else { return false };
+        self.then.iter().filter_map(|p| in_userdata(p)).any(|(s, _, l)| l == rel && !same_dir(&s, &steam))
+    }
+
     /// The backup's folder `r` goes to `to`, and the game has saves in the other place too, its launcher's
-    /// Flatpak or the player's own folder.
+    /// Flatpak or the player's own folder, or another Steam's.
     fn two(&self, r: &RootRec, files: &[PathBuf], to: &Path) -> Vec<Two> {
+        if let Some((steam, _, rel)) = in_userdata(to) {
+            if self.of_both_steams(Path::new(&r.path)) || !self.saves_in(to) {
+                return vec![];
+            }
+            let there = |s: &PathBuf| -> Vec<PathBuf> {
+                find::steam_user_ids(s).iter().map(|a| s.join("userdata").join(a).join(&rel)).collect()
+            };
+            let others = self.env.steam_roots.iter().filter(|s| !same_dir(s, &steam)).flat_map(there);
+            let mut others: Vec<PathBuf> = others.filter(|d| self.saves_in(d)).collect();
+            others.sort();
+            others.dedup();
+            return others.into_iter().map(|other| Two { goes: to.to_path_buf(), other }).collect();
+        }
         let Some(spot) = Spot::of(&r.portable, self.app, self.env) else { return vec![] };
         if self.spots.iter().any(|s| s.beside(&spot)) {
             return vec![];

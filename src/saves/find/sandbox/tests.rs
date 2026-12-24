@@ -394,3 +394,73 @@ fn what_steam_keeps_goes_to_the_steam_that_runs_the_game() {
         }
     }
 }
+
+/// With both Steams here, what Steam keeps for a game goes to the one whose library the game is in, never to the
+/// other because the backup is from there. The question names both when both have saves.
+#[test]
+fn with_both_steams_here_saves_go_to_the_one_that_has_the_game() {
+    let m = list(&["<root>/userdata/<storeUserId>/<storeGameId>/remote"]);
+    let steam =
+        |flatpak: bool| if flatpak { format!("{}/.local/share/Steam", V[0]) } else { ".local/share/Steam".into() };
+    let slot = |a: &str| format!("userdata/{a}/4242/remote");
+    for from_flatpak in [false, true] {
+        let then = pc(from_flatpak);
+        put(&then.home.join(steam(from_flatpak)).join(slot("77")).join("slot.sav"), "x");
+        let i = then.backup(0, &m);
+        // (The accounts of the Steam that has the game now; the one its saves go to; the old one's accounts.)
+        for (accounts, to, old) in [
+            (&["77"][..], Some("77"), &["77"][..]),
+            (&["77"], Some("77"), &[]),
+            (&["88"], Some("88"), &["77"]),
+            (&["88"], Some("88"), &[]),
+            (&["88", "99"], None, &["77"]),
+            (&[], None, &["77"]),
+        ] {
+            let case = format!("{accounts:?} {old:?} {from_flatpak}");
+            let now = pc(false);
+            let both = [false, true].map(|f| now.home.join(steam(f)));
+            for s in &both {
+                put(&s.join("steamapps/libraryfolders.vdf"), "\"libraryfolders\"\n{\n}\n");
+            }
+            let (its, other) = (&both[usize::from(!from_flatpak)], &both[usize::from(from_flatpak)]);
+            for (s, ids) in [(its, accounts), (other, old)] {
+                for a in ids {
+                    fs::create_dir_all(s.join("userdata").join(a)).unwrap();
+                }
+            }
+            let install = its.join("steamapps/common/Valley");
+            fs::create_dir_all(&install).unwrap();
+            let env = || Env::detect(&now.home, both.to_vec(), vec![]);
+            let g = GameInfo { install_dir: Some(install), ..now.game(0) };
+            let a = aim(&g, &env(), Some(&m), &i);
+            let to = to.map(|a| its.join(slot(a)).to_str().unwrap().to_string());
+            assert_eq!(a.roots.ok().map(|r| r[0].path.clone()), to, "{case}");
+            assert!(a.two.is_empty(), "{case}");
+            let (Some(to), ["77"]) = (to, old) else { continue };
+
+            // Saves in both now.
+            put(&other.join(slot("77")).join("slot.sav"), "old");
+            put(&Path::new(&to).join("slot.sav"), "new");
+            let a = aim(&g, &env(), Some(&m), &i);
+            assert_eq!(a.roots.unwrap()[0].path, to, "{case}");
+            let two: Vec<_> = a.two.iter().map(|t| (t.goes.clone(), t.other.clone())).collect();
+            assert_eq!(two, [(PathBuf::from(&to), other.join(slot("77")))], "{case}");
+
+            // Not installed, so it isn't known which Steam runs it: where it was.
+            let gone = GameInfo { install_dir: None, ..now.game(0) };
+            let was = other.join(slot("77")).to_str().unwrap().to_string();
+            assert_eq!(aim(&gone, &env(), Some(&m), &i).roots.unwrap()[0].path, was, "{case}");
+
+            // A backup of both: each where it was.
+            let mut of_both = i.clone();
+            let portable = to.replacen(now.home.to_str().unwrap(), "<home>", 1);
+            of_both.roots.push(RootRec { path: to.clone(), portable, ..Default::default() });
+            of_both.files.push(FileRec { root: 1, rel: "slot.sav".into(), sha256: "y".into(), ..Default::default() });
+            of_both.roots[0].path = was.clone();
+            let a = aim(&g, &env(), Some(&m), &of_both);
+            let paths: Vec<String> = a.roots.unwrap().into_iter().map(|r| r.path).collect();
+            assert_eq!(paths, [was, to], "{case}");
+            assert!(a.two.is_empty(), "{case}");
+        }
+    }
+}
