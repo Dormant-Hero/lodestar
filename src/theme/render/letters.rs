@@ -235,7 +235,7 @@ mod tests {
         // What a letter 10 pixels tall takes in a font whose glyphs are all like `size`.
         let taken = |size: LetterSize| {
             let data = egui::FontDefinitions::default().font_data["Ubuntu-Light"].clone();
-            let own = OwnFont::new(Path::new("own.ttf"), data, (0..2_000).map(|g| (g, size)).collect());
+            let own = OwnFont::new(Path::new("own.ttf"), &data, &(0..2_000).map(|g| (g, size)).collect());
             let mut letters = Letters::default();
             letters.next_frame(16_384);
             assert!(letters.fit("a", FontId::proportional(10.0), 10.0, Some(&own), false));

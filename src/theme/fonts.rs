@@ -767,8 +767,8 @@ fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<(Arc<Fon
             if c.outline_errors > 0 {
                 log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
             }
-            let data = Arc::new(data);
-            Some((data.clone(), Some(OwnFont::new(p, data, c.large))))
+            let own = OwnFont::new(p, &data, &c.large);
+            Some((Arc::new(data), Some(own)))
         }
         Err(why) => {
             log::warn!("font {} not used: {why}", p.display());
