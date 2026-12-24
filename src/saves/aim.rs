@@ -140,6 +140,12 @@ fn takes(lines: &[walk::Pattern], base: &Path, f: &Path) -> bool {
     lines.iter().any(|x| x.base == base && x.takes(f))
 }
 
+/// In one of Windows' own folders on a prefix's drive.
+fn in_windows(path: &Path) -> bool {
+    let its = |d: Component| ["users", "programdata", "windows"].iter().any(|n| d.as_os_str().eq_ignore_ascii_case(n));
+    at_drive(path).is_some_and(|(_, rel)| rel.components().nth(1).is_some_and(its))
+}
+
 /// The same place for a Windows game, which takes no notice of capitals.
 fn same_ci(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
@@ -180,6 +186,8 @@ struct Now<'a> {
     install: Option<PathBuf>,
     /// It is a Lutris game.
     lutris: bool,
+    /// It is a Windows game: capitals don't matter to it.
+    windows: bool,
     /// The list's names for the game's own folder.
     folder_names: Vec<String>,
     /// The backup's folders, as they were.
@@ -266,6 +274,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         bases: find::game_folders(&located, env),
         install: g.install_dir.clone(),
         lutris: g.lutris_id.is_some(),
+        windows: g.ignores_case(located.prefix.is_some()),
         folder_names: m
             .and_then(|m| m.find(g.steam_appid, g.gog_id, &names))
             .map_or(vec![], |e| e.install_dirs.clone()),
@@ -514,6 +523,31 @@ fn fits(places: &Places, root: &Path, files: &[PathBuf]) -> bool {
 impl Now<'_> {
     /// Where the folder `r` with `files` goes.
     fn place(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
+        let to = self.with_the_other(r, files, places)?;
+        // (Its own folder is still there, whatever the rules said: another one's saves may be the game's other ones.)
+        let same = |old: &Path| same_dir(old, &to) || self.windows && same_ci(old, &to);
+        match self.still_there(r, files) {
+            Some(old) if !same(&old) && !(self.own.contains(&to) && !self.whole(&to)) => {
+                Err(self.one_of_these(Path::new(&r.path), &[old, to], false))
+            }
+            _ => Ok(to),
+        }
+    }
+
+    /// The backup's folder `r` itself, when it is in one of the game's own folders of today and has saves of the
+    /// game. (Not one of Windows' own: those are the Wine prefix's, which may be another one now.)
+    fn still_there(&self, r: &RootRec, files: &[PathBuf]) -> Option<PathBuf> {
+        let path = super::restore::resolve_ci(Path::new(&r.path), self.windows).ok()?;
+        if in_windows(&path) || !self.bases.iter().any(|b| path.starts_with(b)) {
+            return None;
+        }
+        let there = |f: &PathBuf| super::restore::resolve_ci(&path.join(f), self.windows).is_ok_and(|f| f.is_file());
+        let has = files.iter().any(there) || !self.bases.contains(&path) && self.saves_in(&path);
+        has.then_some(path)
+    }
+
+    /// Where `r` goes by the rules, and by the other set of saves when the backup has two.
+    fn with_the_other(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
         let to = self.placed(r, files, places);
         let Some((other, sure)) = self.of_two_sets(r, files, places) else { return to };
         // (Both or neither: they would change places, or one would go over the other.)
@@ -930,10 +964,7 @@ impl Now<'_> {
         if !self.lutris || !known || files.is_empty() || r.added != Added::No || self.own.iter().any(|o| o == path) {
             return None;
         }
-        // (Not one of Windows' own.)
-        let windows =
-            |d: Component| ["users", "programdata", "windows"].iter().any(|n| d.as_os_str().eq_ignore_ascii_case(n));
-        if at_drive(path).is_some_and(|(_, rel)| rel.components().nth(1).is_some_and(windows)) {
+        if in_windows(path) {
             return None;
         }
         let mut bases: Vec<&PathBuf> = self.bases.iter().collect();

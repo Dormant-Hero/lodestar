@@ -2247,6 +2247,39 @@ fn a_lutris_save_folder_with_other_capitals_is_the_same_one() {
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The game and its saves are where they were, in both of the list's places, and only its Wine prefix is another one,
+/// not made yet. The backup has one of the two, in other capitals than the list: it never goes over the other one.
+#[test]
+fn a_set_of_saves_never_goes_over_the_other_while_its_own_folder_is_there() {
+    for windows in [true, false] {
+        for (its, other) in [("data/hd/SAVES", "saves"), ("SAVES", "Data/HD/saves"), ("Saves", "data/hd/SAVES")] {
+            for made in [false, true] {
+                let case = format!("{its}, the other in {other}, windows {windows}, prefix made {made}");
+                let mut w = world(&["<base>/saves", "<base>/Data/HD/saves"]);
+                let (game, old, new) = (w.home.join("Games/Lib"), w.home.join("wine/old"), w.home.join("wine/new"));
+                prefix(&old, "player");
+                let id = in_lutris(&mut w, &game, &game.join("x.exe"), &old);
+                w.st.library.update(id, |g| g.platform = windows.then(|| "windows".into()));
+                put(&game.join(its).join("slot.sav"), b"its own");
+                w.back_up(id, Kind::Manual);
+                let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                put(&game.join(its).join("slot.sav"), b"played on");
+                put(&game.join(other).join("slot.sav"), b"the other");
+                fs::remove_dir_all(&old).unwrap();
+                if made {
+                    prefix(&new, "player");
+                }
+                let id = in_lutris(&mut w, &game, &game.join("x.exe"), &new);
+                w.st.library.update(id, |g| g.platform = windows.then(|| "windows".into()));
+                let said = w.restore(id, b);
+                let now = |d: &str| fs::read(game.join(d).join("slot.sav")).unwrap();
+                assert_eq!(now(other), b"the other", "{case}: {said:?}");
+                assert_eq!(now(its), if said.is_ok() { &b"its own"[..] } else { b"played on" }, "{case}: {said:?}");
+            }
+        }
+    }
+}
+
 /// A backup with saves in both places that the list spells out in a Lutris game's folder, and the game is in another
 /// layout or folder now: each set goes to its own place, or nothing is written and the message says how to do it by
 /// hand. Whatever is there now, and whichever of the two folders the player added.

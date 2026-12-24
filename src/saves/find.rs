@@ -2082,7 +2082,8 @@ fn patterns(
                     .cloned()
                     .collect(),
                 &rest,
-                prefix.is_some(),
+                // (Also before a Windows game's prefix is made.)
+                prefix.is_some() || g.ignores_case(false),
                 &env.user,
                 &mut broad,
             ),
