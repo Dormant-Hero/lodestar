@@ -906,20 +906,21 @@ impl Now<'_> {
         if let Some((_, account, rel)) = in_userdata(&at) {
             return self.in_steam(&account, &rel, files, places).ok_or_else(|| not_its(&at, false));
         }
-        // The game's own folder, from before its name was kept for a game without an install folder.
-        let cands = self.by_the_list(&at, files, places);
-        if !cands.is_empty() {
-            return self.the_one(cands, &at);
-        }
         // Wine made the prefix's Documents a link to the home folder's; now it is a real folder.
         let docs = crate::emulation::detect::xdg_user_dir(&self.env.home, "xdg-documents");
-        if let (PrefixNow::At(p), Some(rel)) =
-            (&self.prefix, docs.and_then(|d| Some(at.strip_prefix(d).ok()?.to_path_buf())))
-        {
+        let in_docs = docs.and_then(|d| Some(at.strip_prefix(d).ok()?.to_path_buf()));
+        if let (PrefixNow::At(p), Some(rel)) = (&self.prefix, &in_docs) {
             let to = self.in_user(p, &find::user_dirs(p), None, &Path::new("Documents").join(rel))?;
             if fits(places, &to, files) {
                 return Ok(to);
             }
+        }
+        // The game's own folder, from before its name was kept for a game without an install folder. (Until a Windows
+        // game's prefix is there, what was in Documents may be of that.)
+        let of_prefix = self.windows && in_docs.is_some() && !matches!(self.prefix, PrefixNow::At(_));
+        let cands = if of_prefix { vec![] } else { self.by_the_list(&at, files, places) };
+        if !cands.is_empty() {
+            return self.the_one(cands, &at);
         }
         // (A folder others share, or Lodestar's, never becomes the game's by adding it.)
         let never = places.shared_root(&at) || self.env.never.iter().any(|n| at.starts_with(n));

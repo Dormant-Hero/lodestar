@@ -2438,6 +2438,39 @@ fn saves_never_go_into_an_empty_folder_beside_the_games_own() {
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// Wine's Documents was a link to the home folder's, and the list has a folder of the same name in the game's own: the
+/// saves don't go there, whether the game's prefix is there or not.
+#[test]
+fn saves_from_documents_dont_go_into_the_games_folder() {
+    for made in [false, true] {
+        for its in ["USERS", "users"] {
+            let mut w = world(&["<winDocuments>/Made-up/Valley/users", "<base>/users"]);
+            let (game, p) = (w.home.join("Games/Valley"), w.home.join("wine"));
+            prefix(&p, "player");
+            fs::remove_dir(p.join("drive_c/users/player/Documents")).unwrap();
+            fs::create_dir_all(w.home.join("Documents")).unwrap();
+            std::os::unix::fs::symlink(w.home.join("Documents"), p.join("drive_c/users/player/Documents")).unwrap();
+            let id = in_lutris(&mut w, &game, &game.join("x.exe"), &p);
+            w.st.library.update(id, |g| g.platform = Some("windows".into()));
+            let saves = w.home.join("Documents/mADE-UP/vALLEY").join(its);
+            put(&saves.join("one.sav"), b"the save");
+            w.back_up(id, Kind::Manual);
+            let b = w.st.latest_backup(id).unwrap().path;
+            fs::remove_dir_all(&p).unwrap();
+            fs::remove_dir_all(w.home.join("Documents/mADE-UP")).unwrap();
+            if made {
+                prefix(&p, "player");
+            }
+            let said = w.restore(id, b);
+            let went: Vec<PathBuf> =
+                files(&w.home).into_iter().filter(|(_, s)| s == b"the save").map(|f| f.0).collect();
+            assert!(!went.iter().any(|f| f.starts_with(&game)), "prefix made {made}, {its}: {said:?}");
+            assert_eq!(went.len(), usize::from(said.is_ok()), "prefix made {made}, {its}: {said:?}");
+            assert!(!made || said.is_ok(), "{its}: {said:?}");
+        }
+    }
+}
+
 /// A backup with several of the places that the list spells out in the game's folder shows which folder that was. So
 /// each goes to its own place at once, as long as only one folder here can be the game's.
 #[test]
