@@ -155,6 +155,7 @@ impl Launcher {
             epic_notes: HashMap::new(),
             steam_steps: HashMap::new(),
             steam_shown: Default::default(),
+            steam_opened: Default::default(),
             unstarted_ends: Default::default(),
             epic_seen: Default::default(),
         }
@@ -179,6 +180,17 @@ impl Launcher {
         let (done_tx, done_rx) = unbounded();
         if tx.send(hygiene::Msg::Finish(done_tx)).is_ok() {
             let _ = done_rx.recv_timeout(timeout);
+        }
+    }
+
+    /// Lodestar quits: Steam's windows that were minimised for a game that hasn't started come
+    /// back (waits a moment at most).
+    pub fn leave_steams_windows(&mut self) {
+        if let Some(tx) = self.hygiene.as_ref().filter(|_| !self.hygiene_ids.is_empty()) {
+            let (done_tx, done_rx) = unbounded();
+            if tx.send(hygiene::Msg::Leave(done_tx)).is_ok() {
+                let _ = done_rx.recv_timeout(Duration::from_secs(2));
+            }
         }
     }
 
@@ -211,6 +223,7 @@ impl Launcher {
             if !self.hygiene_cfg.hide_steam && !self.hygiene_cfg.closes_steam() {
                 return;
             }
+            let opened = self.steam_opened.entry(id).insert_entry(Default::default());
             let info = hygiene::LaunchInfo {
                 id,
                 tag: tag.to_string(),
@@ -218,6 +231,7 @@ impl Launcher {
                 prefix: None,
                 client: hygiene::Client::Steam,
                 heroic_was_running: false,
+                steam: Some(hygiene::SteamLaunch { opened: opened.get().clone() }),
             };
             let _ = self.hygiene_tx().send(hygiene::Msg::Launch(info));
             self.hygiene_ids.insert(id);
@@ -243,6 +257,7 @@ impl Launcher {
             prefix: launch_prefix(r),
             client,
             heroic_was_running,
+            steam: None,
         };
         let _ = self.hygiene_tx().send(hygiene::Msg::Launch(info));
         self.hygiene_ids.insert(id);
@@ -463,6 +478,7 @@ impl Launcher {
                     self.forget_epic_note(*id);
                     self.steam_steps.remove(id);
                     self.steam_shown.remove(id);
+                    self.steam_opened.remove(id);
                     if self.active.contains(id) && !self.started.contains(id) {
                         self.unstarted_ends.insert(*id);
                     } else {
@@ -484,6 +500,7 @@ impl Launcher {
                 LaunchEvent::Started { id } => {
                     self.steam_steps.remove(id);
                     self.steam_shown.remove(id);
+                    self.steam_opened.remove(id);
                     if !self.started.contains(id) {
                         self.started.push(*id);
                     }
@@ -700,7 +717,7 @@ impl Launcher {
     }
 
     /// The player asked to see Steam's windows while `id` starts through Steam: brought to the
-    /// front, and (launcher hygiene) none minimised until the game runs.
+    /// front, and (launcher hygiene) none minimised any more for this launch.
     pub fn show_steam(&mut self, id: GameId) {
         self.steam_shown.insert(id);
         if self.hygiene_ids.contains(&id)
@@ -712,9 +729,11 @@ impl Launcher {
         }
     }
 
-    /// The player asked to see Steam's windows while `id` starts ([`Launcher::show_steam`]).
+    /// The player asked to see Steam's windows while `id` starts ([`Launcher::show_steam`]), or
+    /// opened Steam themself.
     pub fn steam_shown(&self, id: GameId) -> bool {
         self.steam_shown.contains(&id)
+            || self.steam_opened.get(&id).is_some_and(|o| o.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     /// An Epic launcher helper of `id` hasn't yet said the link is out or that it gave up

@@ -895,6 +895,8 @@ pub struct Launcher {
     steam_steps: HashMap<GameId, SteamStep>,
     /// Steam launches not started yet whose player asked to see Steam's windows.
     steam_shown: std::collections::HashSet<GameId>,
+    /// Set by launcher hygiene once the player opened Steam themself while the game started.
+    steam_opened: HashMap<GameId, std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Launches that ended before their game was ever seen running (`ended_unstarted`).
     unstarted_ends: std::collections::HashSet<GameId>,
     epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,

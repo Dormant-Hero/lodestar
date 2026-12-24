@@ -166,6 +166,41 @@ fn kwin_raise_script(pids: &[u32]) -> String {
     )
 }
 
+/// Minimised windows of the Steam client's un-minimised, behind the window in front, which keeps
+/// the focus: those with KWin's `ids`, and those titled one of `titles` (KWin doesn't give scripts
+/// a window's X11 id).
+fn kwin_restore_script(ids: &[String], titles: &[String]) -> String {
+    let list = |l: &[String]| serde_json::to_string(l).unwrap_or_else(|_| "[]".into());
+    format!(
+        "const ids = {};\n\
+         const titles = {};\n\
+         const front = workspace.activeWindow;\n\
+         for (const w of workspace.windowList()) {{\n\
+         \x20   const title = String(w.caption).replace(/ <\\d+>\\u200e?$/, \"\");\n\
+         \x20   const steams = /^steam(webhelper)?$/i.test(String(w.resourceClass)) && titles.includes(title);\n\
+         \x20   if ((steams || ids.includes(String(w.internalId))) && w.minimized) {{\n\
+         \x20       w.minimized = false;\n\
+         \x20   }}\n\
+         }}\n\
+         if (front) {{\n\
+         \x20   workspace.raiseWindow(front);\n\
+         \x20   workspace.activeWindow = front;\n\
+         }}\n",
+        list(ids),
+        list(titles)
+    )
+}
+
+/// Bring those windows back up behind the window in front (KWin only).
+pub(super) fn restore(ids: &[String], titles: &[String]) -> bool {
+    if detect() != Compositor::Kwin {
+        return false;
+    }
+    // Run by the time it is loaded; unloaded here, as Lodestar may be about to quit.
+    let name = load_kwin_script("back", &kwin_restore_script(ids, titles));
+    name.inspect(|n| unload_kwin_script(n)).is_some()
+}
+
 /// Bring every normal window of `pids` to the front through the compositor, the newest last
 /// (KWin); Hyprland and Sway focus the first, as [`activate`].
 pub fn show_all(pids: &[u32]) -> Option<&'static str> {
@@ -453,6 +488,13 @@ mod tests {
         let all = kwin_raise_script(&[42, 7]);
         assert!(all.contains("w.minimized = false") && !all.contains("best"), "{all}");
         assert_eq!(all.matches('{').count(), all.matches('}').count(), "{all}");
+        let back = kwin_restore_script(&["{a-b}".into()], &["Steam".into(), "a \"b\"".into()]);
+        assert!(back.contains("const ids = [\"{a-b}\"];\nconst titles = [\"Steam\",\"a \\\"b\\\"\"];"), "{back}");
+        assert!(
+            back.contains(r"replace(/ <\d+>\u200e?$/") && back.contains("workspace.activeWindow = front"),
+            "{back}"
+        );
+        assert_eq!(back.matches('{').count(), back.matches('}').count(), "{back}");
         assert_eq!(show_all(&[]), None);
         assert_eq!(s.matches('{').count(), s.matches('}').count(), "{s}");
         assert_eq!(hyprland_focus_args(42), ["dispatch", "focuswindow", "pid:42"]);

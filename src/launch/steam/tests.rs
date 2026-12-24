@@ -270,8 +270,18 @@ impl Sys for Fake {
         self.0.lock().unwrap().signals += 1;
     }
     fn iconify(&mut self, _: &[u32]) -> usize {
+        panic!("only Steam here");
+    }
+    fn steam_windows(&mut self) -> Vec<crate::launch::winhide::SteamWindow> {
+        vec![crate::launch::winhide::SteamWindow {
+            id: 1,
+            kind: windows::Kind::Main,
+            title: "Steam".into(),
+            minimised: false,
+        }]
+    }
+    fn iconify_steam(&mut self, _: &[u32]) {
         self.0.lock().unwrap().iconified += 1;
-        1
     }
     fn show(&mut self, _: &[u32]) -> usize {
         0
@@ -316,8 +326,20 @@ fn steam_hygiene(w: &Fake, c: HygieneConfig) -> Hygiene<Fake> {
         })
 }
 
+fn hygiene_steam() -> crate::launch::hygiene::SteamLaunch {
+    crate::launch::hygiene::SteamLaunch { opened: Default::default() }
+}
+
 fn steam_launch(id: crate::model::GameId, tag: &str) -> LaunchInfo {
-    LaunchInfo { id, tag: tag.into(), folder: None, prefix: None, client: Client::Steam, heroic_was_running: false }
+    LaunchInfo {
+        id,
+        tag: tag.into(),
+        folder: None,
+        prefix: None,
+        client: Client::Steam,
+        heroic_was_running: false,
+        steam: Some(hygiene_steam()),
+    }
 }
 
 /// Lodestar started Steam for launch t1 (it carries the tag); the game runs under the reaper.

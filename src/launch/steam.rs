@@ -402,6 +402,7 @@ pub fn shutdown(flatpak: bool) {
 }
 
 pub mod logs;
+pub mod windows;
 
 #[cfg(test)]
 mod tests;

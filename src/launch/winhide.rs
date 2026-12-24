@@ -24,6 +24,7 @@
 //! of `pid` is on screen (true) or `limit` has passed (false), woken by the X server's notices;
 //! Err without a display or such a window.
 
+use super::steam::windows::Kind as SteamKind;
 use anyhow::Context as _;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -36,7 +37,7 @@ use x11rb::protocol::xproto::{
 use x11rb::wrapper::ConnectionExt as _;
 
 x11rb::atom_manager! {
-    Atoms: AtomsCookie {
+    pub(super) Atoms: AtomsCookie {
         _NET_CLIENT_LIST,
         _NET_WM_PID,
         _NET_WM_WINDOW_TYPE,
@@ -76,15 +77,7 @@ pub fn iconify_windows_of(display: Option<&str>, pids: &[u32]) -> anyhow::Result
         if !wants_iconify(&conn, w, &atoms, &want)? {
             continue;
         }
-        let ev = ClientMessageEvent {
-            response_type: CLIENT_MESSAGE_EVENT,
-            format: 32,
-            sequence: 0,
-            window: w,
-            type_: atoms.WM_CHANGE_STATE,
-            data: ClientMessageData::from([ICONIC_STATE, 0, 0, 0, 0]),
-        };
-        conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)?;
+        ask_iconify(&conn, root, &atoms, w)?;
         sent += 1;
     }
     if sent > 0 {
@@ -186,6 +179,102 @@ fn store_client_class(conn: &impl Connection, w: Window) -> anyhow::Result<bool>
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
         .any(|p| STORE_CLIENT_CLASSES.iter().any(|c| c.as_bytes().eq_ignore_ascii_case(p))))
+}
+
+/// A normal window of the Steam client's own ([`STORE_CLIENT_CLASSES`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SteamWindow {
+    pub id: Window,
+    pub kind: SteamKind,
+    pub title: String,
+    pub minimised: bool,
+}
+
+/// `w` as a normal window of the Steam client's (None: another program's, a dialog, gone).
+pub(super) fn steam_window(conn: &impl Connection, atoms: &Atoms, w: Window) -> anyhow::Result<Option<SteamWindow>> {
+    if !store_client_class(conn, w)? {
+        return Ok(None);
+    }
+    let prop32 = |prop: u32, ty: u32| -> anyhow::Result<Vec<u32>> {
+        let r = conn.get_property(false, w, prop, ty, 0, 16)?.reply().ok();
+        Ok(r.and_then(|r| r.value32().map(|v| v.collect())).unwrap_or_default())
+    };
+    let types = prop32(atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM.into())?;
+    let transient = prop32(AtomEnum::WM_TRANSIENT_FOR.into(), AtomEnum::WINDOW.into())?.iter().any(|&t| t != 0);
+    if transient || !(types.is_empty() || types.contains(&atoms._NET_WM_WINDOW_TYPE_NORMAL)) {
+        return Ok(None);
+    }
+    let text = |prop: u32, ty: u32| -> anyhow::Result<String> {
+        let r = conn.get_property(false, w, prop, ty, 0, 64)?.reply().ok();
+        Ok(r.map(|r| String::from_utf8_lossy(&r.value).into_owned()).unwrap_or_default())
+    };
+    let mut title = text(atoms._NET_WM_NAME, atoms.UTF8_STRING)?;
+    if title.is_empty() {
+        title = text(AtomEnum::WM_NAME.into(), AtomEnum::ANY.into())?;
+    }
+    let minimised = prop32(atoms.WM_STATE, atoms.WM_STATE)?.first() == Some(&ICONIC_STATE);
+    Ok(Some(SteamWindow { id: w, kind: super::steam::windows::kind(&title), title, minimised }))
+}
+
+/// Every managed normal window of the Steam client's (no display: none).
+pub fn steam_windows(display: Option<&str>) -> anyhow::Result<Vec<SteamWindow>> {
+    let Some((conn, root, atoms)) = open(display)? else { return Ok(vec![]) };
+    let mut out = vec![];
+    for w in candidate_windows(&conn, root, &atoms)? {
+        out.extend(steam_window(&conn, &atoms, w)?);
+    }
+    Ok(out)
+}
+
+/// Ask the window manager to minimise exactly these windows.
+pub fn iconify(display: Option<&str>, windows: &[Window]) -> anyhow::Result<()> {
+    if let Some((conn, root, atoms)) = open(display)? {
+        for &w in windows {
+            ask_iconify(&conn, root, &atoms, w)?;
+        }
+        conn.get_input_focus()?.reply()?;
+    }
+    Ok(())
+}
+
+/// Bring exactly these minimised windows back up, as they would themselves (ICCCM: mapped again).
+pub fn restore(display: Option<&str>, windows: &[Window]) -> anyhow::Result<()> {
+    if let Some((conn, _, _)) = open(display)? {
+        for &w in windows {
+            conn.map_window(w)?;
+        }
+        conn.get_input_focus()?.reply()?;
+    }
+    Ok(())
+}
+
+/// A connection to `display` (None: `$DISPLAY`), its root window and the atoms; None without one.
+pub(super) fn open(
+    display: Option<&str>,
+) -> anyhow::Result<Option<(x11rb::rust_connection::RustConnection, Window, Atoms)>> {
+    let env_display = std::env::var("DISPLAY").ok();
+    let Some(name) = display.or(env_display.as_deref()).filter(|d| !d.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let (conn, screen) = x11rb::connect(Some(name)).with_context(|| format!("X display {name}"))?;
+    let root = conn.setup().roots.get(screen).map(|s| s.root).context("no X screen")?;
+    let atoms = Atoms::new(&conn)?.reply()?;
+    Ok(Some((conn, root, atoms)))
+}
+
+/// Send the window manager the request to minimise `w`.
+pub(super) fn ask_iconify(conn: &impl Connection, root: Window, atoms: &Atoms, w: Window) -> anyhow::Result<()> {
+    let ev = ClientMessageEvent {
+        response_type: CLIENT_MESSAGE_EVENT,
+        format: 32,
+        sequence: 0,
+        window: w,
+        type_: atoms.WM_CHANGE_STATE,
+        data: ClientMessageData::from([ICONIC_STATE, 0, 0, 0, 0]),
+    };
+    conn.send_event(false, root, EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY, ev)?;
+    conn.flush()?;
+    Ok(())
 }
 
 /// `_NET_WM_STATE` client message actions.
@@ -362,7 +451,7 @@ pub fn list_windows(display: Option<&str>) -> anyhow::Result<Vec<String>> {
 
 /// Managed top-level windows: `_NET_CLIENT_LIST` when the WM keeps one, else the root's mapped
 /// children and their children (frames of a reparenting WM hold the client window inside).
-fn candidate_windows(conn: &impl Connection, root: Window, atoms: &Atoms) -> anyhow::Result<Vec<Window>> {
+pub(super) fn candidate_windows(conn: &impl Connection, root: Window, atoms: &Atoms) -> anyhow::Result<Vec<Window>> {
     let list = conn.get_property(false, root, atoms._NET_CLIENT_LIST, AtomEnum::WINDOW, 0, 1 << 16)?.reply()?;
     if let Some(v) = list.value32() {
         let v: Vec<Window> = v.collect();
@@ -415,7 +504,7 @@ fn is_main_window_of(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::Read;
     use std::os::fd::FromRawFd;
@@ -424,9 +513,9 @@ mod tests {
     use x11rb::rust_connection::RustConnection;
 
     /// A private Xvfb (no window manager) for one test; killed on drop.
-    struct Xvfb {
+    pub(in crate::launch) struct Xvfb {
         child: std::process::Child,
-        display: String,
+        pub(in crate::launch) display: String,
     }
 
     impl Drop for Xvfb {
@@ -436,7 +525,7 @@ mod tests {
         }
     }
 
-    fn xvfb() -> Option<Xvfb> {
+    pub(in crate::launch) fn xvfb() -> Option<Xvfb> {
         crate::launch::find_in_path("Xvfb")?;
         let mut fds = [0; 2];
         // SAFETY: plain pipe(2); both ends are owned below.
@@ -472,7 +561,7 @@ mod tests {
         Some(Xvfb { child, display: format!(":{n}") })
     }
 
-    fn window_with_pid(conn: &RustConnection, root: Window, pid: u32, atoms: &Atoms) -> Window {
+    pub(in crate::launch) fn window_with_pid(conn: &RustConnection, root: Window, pid: u32, atoms: &Atoms) -> Window {
         let w = conn.generate_id().unwrap();
         conn.create_window(0, w, root, 0, 0, 50, 50, 0, WindowClass::INPUT_OUTPUT, 0, &CreateWindowAux::new()).unwrap();
         conn.change_property32(PropMode::REPLACE, w, atoms._NET_WM_PID, AtomEnum::CARDINAL, &[pid]).unwrap();
@@ -482,7 +571,7 @@ mod tests {
     }
 
     /// Iconify requests (window ids) the observer saw on the root window within `wait`.
-    fn iconify_requests(obs: &RustConnection, atoms: &Atoms, wait: Duration) -> Vec<Window> {
+    pub(in crate::launch) fn iconify_requests(obs: &RustConnection, atoms: &Atoms, wait: Duration) -> Vec<Window> {
         let t = Instant::now();
         let mut out = vec![];
         while t.elapsed() < wait {
