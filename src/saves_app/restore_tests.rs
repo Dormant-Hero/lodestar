@@ -2271,11 +2271,19 @@ fn a_set_of_saves_never_goes_over_the_other_while_its_own_folder_is_there() {
                 }
                 let id = in_lutris(&mut w, &game, &game.join("x.exe"), &new);
                 w.st.library.update(id, |g| g.platform = windows.then(|| "windows".into()));
-                let said = w.restore(id, b);
+                let said = w.restore(id, b.clone());
                 let now = |d: &str| fs::read(game.join(d).join("slot.sav")).unwrap();
                 assert_eq!(now(other), b"the other", "{case}: {said:?}");
                 assert_eq!(now(its), if said.is_ok() { &b"its own"[..] } else { b"played on" }, "{case}: {said:?}");
-                assert!(!windows || said.is_ok(), "{case}: {said:?}");
+                // (The other place may be the game's by now: it asks for the one it saves in.)
+                if let Err(why) = said {
+                    assert!(why.contains("the folder it saves in to its Save backups"), "{case}: {why}");
+                    w.st.add_own_save_folder(id, game.join(its));
+                    settle(&mut w.st);
+                    w.restore(id, b).unwrap_or_else(|why| panic!("{case}: again {why}"));
+                    let now = |d: &str| fs::read(game.join(d).join("slot.sav")).unwrap();
+                    assert_eq!((now(its), now(other)), (b"its own".to_vec(), b"the other".to_vec()), "{case}");
+                }
             }
         }
     }
@@ -2381,7 +2389,9 @@ fn a_left_over_save_folder_is_told_from_the_games_own() {
                             let add = why.contains("the folder it saves in to its Save backups");
                             // (Its program is right in it, so the folder they added is the one.)
                             let clear = own == new && (!place.is_empty() || exe != "Client/x.exe");
-                            now == before && !clear && !(own == new && add) && (there || own == new)
+                            // (Or that folder's files, which the backup doesn't have, say that the game was moved.)
+                            let moved = added == "Games/Lib/Valley";
+                            now == before && !clear && !(own == new && add) && (there || own == new || moved)
                         }
                         Ok(_) if own == new => at(&new.join("slot.sav")),
                         Ok(_) if there => at(&new.join("slot.sav")) || added.is_empty() && at(&old),
@@ -2895,4 +2905,63 @@ fn capitals_dont_matter_to_a_windows_game_wherever_it_is() {
         assert!(w.restore(id, b).unwrap_err().contains("you left that folder out"));
         assert_eq!(fs::read(&there).unwrap(), b"played on");
     }
+}
+
+/// A Lutris game was moved, its old save folder is still there, and the game has saves now in a place that the backup
+/// doesn't have: nothing goes to the old folder, which may be another of its places by now, or one that it has left.
+#[test]
+fn a_set_of_saves_doesnt_go_to_the_old_folder_when_the_game_saves_elsewhere_now() {
+    let mut wrong = vec![];
+    for (list, was, now, set, saves) in [
+        // (`Valley/Save` is the game's other place now.)
+        (["<base>/Save", "<base>/Valley/Save"], "Valley", "", "Save", "Valley/Save"),
+        (["<base>/x86/Save", "<base>/x64/Save"], "", "Valley", "x64/Save", "x86/Save"),
+        (["<base>/x86/Save", "<base>/x64/Save"], "Old", "Valley", "x64/Save", "x86/Save"),
+    ] {
+        for (left, exe) in [(true, "x.exe"), (false, "x.exe"), (true, "bin/x.exe")] {
+            let case = format!("{set} of {was:?} -> {now:?} with {exe}, left over {left}");
+            let mut w = world(&list);
+            let (lib, p) = (w.home.join("Games/Lib"), w.home.join("wine"));
+            prefix(&p, "player");
+            let id = in_lutris(&mut w, &lib, &lib.join(was).join("x.exe"), &p);
+            let old = lib.join(was).join(set).join("slot.sav");
+            put(&old, b"the save");
+            w.back_up(id, Kind::Manual);
+            let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+            if left {
+                put(&old, b"left over")
+            } else {
+                fs::remove_file(&old).unwrap()
+            }
+            fs::remove_file(lib.join(was).join("x.exe")).unwrap();
+            let at = lib.join(now);
+            let id = in_lutris(&mut w, &lib, &at.join(exe), &p);
+            put(&at.join(saves).join("slot.sav"), b"a new game");
+            if saves == "Valley/Save" {
+                put(&at.join(set).join("slot.sav"), b"a new game");
+            }
+            let before = files(&w.home);
+            let to = at.join(set).join("slot.sav");
+            let right = |w: &World| {
+                let mut all = before.clone();
+                all.insert(to.clone(), b"the save".to_vec());
+                files(&w.home) == all
+            };
+            let said = w.restore(id, b.clone());
+            if said.is_err() && files(&w.home) == before {
+                w.st.add_own_save_folder(id, {
+                    fs::create_dir_all(to.parent().unwrap()).unwrap();
+                    to.parent().unwrap().into()
+                });
+                settle(&mut w.st);
+                let again = w.restore(id, b);
+                if again.is_err() || !right(&w) {
+                    wrong.push(format!("{case}: {said:?}, then {again:?}"));
+                }
+            } else if !right(&w) {
+                wrong.push(format!("{case}: {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }

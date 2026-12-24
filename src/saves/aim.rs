@@ -644,6 +644,28 @@ impl Now<'_> {
         if self.bases.contains(&old) && self.own.iter().any(unclear) {
             return Err(refuse(&self.own.iter().filter(|o| unclear(o)).cloned().collect::<Vec<_>>()));
         }
+        // (Saves in a place that the backup doesn't have say that the game may have moved, or that what was one of the
+        // list's places is another now: `Valley/Save`, the `Save` of a game in `Valley`.)
+        let known = |f: &PathBuf| self.then.iter().any(|t| f.starts_with(t) || low_path(f).starts_with(low_path(t)));
+        let new: Vec<PathBuf> = self.saves_now().filter(|f| !known(f)).collect();
+        if rivals.is_empty() && !new.is_empty() {
+            match to {
+                Ok(to) if !same(&to, &old) => return Err(refuse(&[to])),
+                Err(why) => return Err(why),
+                _ => {}
+            }
+            // (Or they are in a folder of the game's further in, in another of the list's places.)
+            let of = self.bases.iter().filter(|b| old.starts_with(b)).max_by_key(|b| b.components().count());
+            let its = |b: &&PathBuf| of.is_some_and(|of| *b != of && b.starts_with(of)) && !is_bin(b);
+            let lists = |b: &PathBuf, f: &PathBuf| {
+                let ci = |x: &walk::Pattern| walk::Pattern { ci: x.ci || self.windows, ..x.clone() };
+                places.patterns.iter().any(|x| x.base == *b && ci(x).takes(f))
+            };
+            let further = self.bases.iter().filter(its).find(|b| new.iter().any(|f| lists(b, f)));
+            if let (Some(b), Some(rel)) = (further, of.and_then(|of| old.strip_prefix(of).ok())) {
+                return Err(refuse(&[find_dir(b, rel)]));
+            }
+        }
         match to {
             _ if rivals.is_empty() => Ok(old),
             Ok(to) if rivals.iter().any(|o| same(o, &to)) => Ok(to),
