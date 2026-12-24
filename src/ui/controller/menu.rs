@@ -554,8 +554,11 @@ impl Menu {
         if let Some(a) = act {
             self.select_act(&a);
         }
-        if self.items.get(self.sel).is_some_and(|i| i.act.is_none()) {
-            self.move_sel(1);
+        // (The next one that can be picked; at the end of a list that got shorter, the last.)
+        for d in [1, -1] {
+            if self.items.get(self.sel).is_some_and(|i| i.act.is_none()) {
+                self.move_sel(d);
+            }
         }
     }
 
