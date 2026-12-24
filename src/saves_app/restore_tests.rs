@@ -2182,6 +2182,80 @@ fn a_whole_folder_with_two_spelled_out_places_never_misplaces_a_save() {
     assert!(wrong.is_empty(), "{} of {cases} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// A backup with saves in both places that the list spells out in a Lutris game's folder, and the game is in another
+/// layout or folder now: each set goes to its own place, or nothing is written and the message says how to do it by
+/// hand. Whatever is there now, and whichever of the two folders the player added.
+#[test]
+fn two_sets_of_saves_never_change_places() {
+    let (mut wrong, mut right, mut refused) = (vec![], 0, 0);
+    for (list, long) in
+        [(["<base>/Save", "<base>/Valley/Save"], "Valley/Save"), (["<base>/Save", "<base>/data/Save"], "data/Save")]
+    {
+        for game in ["", "Valley"] {
+            for (new, now, exe, p) in [
+                ("New/Lib", "", "x.exe", "New/wine"),
+                ("New/Lib", "", "bin/x.exe", "New/Lib/prefix"),
+                ("New/Valley", "", "x.exe", "New/Valley"),
+                ("Games/Valley", "", "x.exe", "Games/wine"),
+                ("Games/Valley", "", "Client/x.exe", "Games/wine"),
+                ("New/Lib", "Valley", "x.exe", "New/wine"),
+                ("New/Lib", "Valley", "bin/x.exe", "New/Lib"),
+                ("New/Lib", "Game", "x.exe", "New/Lib/prefix"),
+                ("Games/Valley", "Valley", "x.exe", "Games/wine"),
+            ] {
+                for (there, added) in [(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (0, 2), (0, 3), (3, 3)] {
+                    let case =
+                        format!("{long}: {game} -> {new}/{now} with {exe}, prefix {p}, {there} there, {added} added");
+                    let mut w = world(&list);
+                    let (old, oldp) = (w.home.join("Games/Valley"), w.home.join("Games/wine"));
+                    prefix(&oldp, "player");
+                    let id = in_lutris(&mut w, &old, &old.join(game).join("x.exe"), &oldp);
+                    put(&old.join(game).join("Save/slot.sav"), b"short");
+                    put(&old.join(game).join(long).join("slot.sav"), b"long");
+                    w.back_up(id, Kind::Manual);
+                    let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                    fs::remove_dir_all(w.home.join("Games")).unwrap();
+                    let (lutris, p) = (w.home.join(new), w.home.join(p));
+                    prefix(&p, "player");
+                    let at = lutris.join(now);
+                    let id = in_lutris(&mut w, &lutris, &at.join(exe), &p);
+                    fs::create_dir_all(at.join(long).parent().unwrap()).unwrap();
+                    let both = [at.join("Save"), at.join(long)];
+                    for (i, d) in both.iter().enumerate() {
+                        if there >> i & 1 == 1 {
+                            put(&d.join("slot.sav"), b"a new game");
+                        }
+                        if added >> i & 1 == 1 {
+                            fs::create_dir_all(d).unwrap();
+                            w.st.add_own_save_folder(id, d.clone());
+                            settle(&mut w.st);
+                        }
+                    }
+                    let before = files(&w.home);
+                    let said = w.restore(id, b);
+                    let now_there = files(&w.home);
+                    let moved = |f: &PathBuf| now_there.get(f).map(Vec::as_slice);
+                    let own = [&b"short"[..], b"long"];
+                    let good = both.iter().zip(own).all(|(d, s)| moved(&d.join("slot.sav")) == Some(s))
+                        && now_there.values().filter(|v| own.contains(&v.as_slice())).count() == 2;
+                    match &said {
+                        Ok(_) if good => right += 1,
+                        // (The same layout, whatever Lutris' folder is called: it is clear.)
+                        Err(why) if now_there == before && why.contains("by hand") && !why.contains("save once") => {
+                            refused += 1;
+                            if game == now && exe != "Client/x.exe" && [0, 3].contains(&there) && added == 0 {
+                                wrong.push(format!("{case}: needn't be refused: {why}"));
+                            }
+                        }
+                        _ => wrong.push(format!("{case}: {said:?}")),
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong, {right} right, {refused} refused:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A game with saves in both of the list's places, one below a folder with the name of the game's: each goes back to
 /// its own, on this computer and in a folder with another name, also when only one of them has saves now.
 #[test]

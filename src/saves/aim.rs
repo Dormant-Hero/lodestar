@@ -140,6 +140,11 @@ fn takes(lines: &[walk::Pattern], base: &Path, f: &Path) -> bool {
     lines.iter().any(|x| x.base == base && x.takes(f))
 }
 
+/// `rel` in `d`, with the capitals of the folders that are there already.
+fn find_dir(d: &Path, rel: &Path) -> PathBuf {
+    rel.iter().fold(d.to_path_buf(), |at, name| folder_in(&at, name).unwrap_or_else(|| at.join(name)))
+}
+
 /// The folder `name` in `d`, whatever its capitals.
 fn folder_in(d: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
     let same =
@@ -504,6 +509,80 @@ fn fits(places: &Places, root: &Path, files: &[PathBuf]) -> bool {
 impl Now<'_> {
     /// Where the folder `r` with `files` goes.
     fn place(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
+        let to = self.placed(r, files, places);
+        let Some((other, sure)) = self.of_two_sets(r, files, places) else { return to };
+        let low = |p: &Path| p.to_string_lossy().to_lowercase();
+        // (Both or neither: they would change places, or one would go over the other.)
+        to.ok().filter(|to| sure.is_some_and(|sure| low(&sure) == low(to))).ok_or_else(|| {
+            Error::Unplaced(format!(
+                "This backup has two sets of {}'s saves, from {} and from {}, and Lodestar can't tell which goes where \
+                 here. You can put them back by hand: the backup is a zip file, and Open folder in the game's Save \
+                 backups shows it.",
+                self.name,
+                r.path,
+                other.display()
+            ))
+        })
+    }
+
+    /// The backup has saves in two places that the list spells out in the folder of a game in Lutris, one with the
+    /// end of the other's name (`Save` and `Valley/Save`), and the folder `r` is one of them. Then it is known what
+    /// the game's folder was, but not always which one it is now: the other one, and where `r` goes if that is clear.
+    fn of_two_sets(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Option<(PathBuf, Option<PathBuf>)> {
+        let path = Path::new(&r.path);
+        if !self.lutris || files.is_empty() || r.added != Added::No || self.own.iter().any(|o| o == path) {
+            return None;
+        }
+        let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        // What the list spells out below a folder of the game's: its folders up to the first wildcard.
+        let lines: std::collections::BTreeSet<PathBuf> = places
+            .patterns
+            .iter()
+            .filter(|x| self.bases.contains(&x.base))
+            .map(|x| x.rest.iter().take_while(|n| !n.contains(['*', '?', '['])).map(|n| n.to_lowercase()).collect())
+            .collect();
+        let listed = |rel: &Path| !rel.as_os_str().is_empty() && lines.iter().any(|l| l.starts_with(rel));
+        // The game's folder then, the place below it, and the other one.
+        let mut then: Vec<(PathBuf, PathBuf, PathBuf, PathBuf)> = vec![];
+        for was in path.ancestors().skip(1) {
+            let Ok(rel) = path.strip_prefix(was) else { continue };
+            for t in self.then.iter().filter(|t| *t != path && listed(&low(rel))) {
+                let Ok(other) = low(t).strip_prefix(low(was)).map(Path::to_path_buf) else { continue };
+                if listed(&other) && (other.ends_with(low(rel)) || low(rel).ends_with(&other)) {
+                    then.push((was.to_path_buf(), rel.to_path_buf(), other, t.clone()));
+                }
+            }
+        }
+        let (was, rel, other, t) = then.first()?;
+        if then.len() > 1 {
+            return Some((t.clone(), None));
+        }
+        let mut bases: Vec<&PathBuf> = self.bases.iter().collect();
+        bases.sort_by_key(|b| b.components().count());
+        let outer = *bases.first()?;
+        let bin = |b: &Path| {
+            let name = b.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            super::lutris::BIN_DIRS.contains(&name.as_str())
+        };
+        bases.retain(|b| *b == outer || !bin(b));
+        // The only one of the game's folders, or the only one with saves in both places, or the one that is in the
+        // outer one as the game's was in the folder that the backup names.
+        let both = |b: &&PathBuf| [rel, other].iter().all(|d| self.saves_in(&find_dir(b, d)));
+        let inside = named(r, "<base>").and_then(|(base, _)| was.strip_prefix(base).map(low).ok());
+        let same = |b: &&PathBuf| {
+            inside
+                .as_ref()
+                .is_some_and(|i| !i.as_os_str().is_empty() && b.strip_prefix(outer).is_ok_and(|b| low(b) == *i))
+        };
+        let one = |is: &dyn Fn(&&PathBuf) -> bool| {
+            let mut some = bases.iter().copied().filter(|b| is(b));
+            some.next().filter(|_| some.next().is_none())
+        };
+        let base = one(&|_| true).or_else(|| one(&both)).or_else(|| one(&same));
+        Some((t.clone(), base.map(|b| find_dir(b, rel))))
+    }
+
+    fn placed(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
         let path = PathBuf::from(&r.path);
         if let Some(to) = self.in_its_folders(r, files, places) {
             return to;
@@ -1107,7 +1186,11 @@ impl Now<'_> {
         if has.is_empty() && clear {
             return None;
         }
-        Some(Err(self.one_of_these(path, &places.iter().map(|(c, _)| c.to.clone()).collect::<Vec<_>>(), true)))
+        Some(Err(self.one_of_these(
+            path,
+            &places.iter().map(|(c, _)| c.to.clone()).collect::<Vec<_>>(),
+            has.is_empty(),
+        )))
     }
 
     /// The one of `all` that the player added, or the only one in a folder they added. (Not the game's whole folder:
