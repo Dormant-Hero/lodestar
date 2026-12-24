@@ -116,6 +116,21 @@ fn a_part_goes_on_in_lodestars_font_when_the_themes_is_too_slow() {
 }
 
 #[test]
+fn a_text_is_measured_in_lodestars_font_when_the_themes_is_too_slow() {
+    let texts = stack(3, "text", |i| format!("text = \"name {i}\"\nstyle = {{ font = \"own.ttf\" }}"));
+    for (ms, own) in [(1, true), (2_000, false)] {
+        let mut h = with_font(&texts, &font_of_squares(700));
+        h.fonts = FontRegistry::slowed(ms);
+        h.settle_fonts();
+        take_measured();
+        h.draw(SIZE);
+        let family = |g: &Arc<egui::Galley>| g.job.sections[0].format.font_id.family.clone();
+        let lodestars: Vec<_> = take_measured().iter().map(|g| family(g) == egui::FontFamily::Proportional).collect();
+        assert!(lodestars.len() >= 3 && lodestars.iter().all(|l| *l != own), "{ms} ms a text: {lodestars:?}");
+    }
+}
+
+#[test]
 fn tall_letters_among_small_ones_count_for_the_rows_they_make() {
     // Each tall letter starts another row of the texture that the small ones after it fill.
     let texts = |i: usize| {
