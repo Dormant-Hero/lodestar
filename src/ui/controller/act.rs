@@ -405,10 +405,7 @@ impl ControllerUi {
                     self.close_menus(st);
                 }
             }
-            Act::SavesNumber(id, of, same) => {
-                st.answer_number(id, &of, same);
-                self.refresh_save_backups(st);
-            }
+            Act::SavesNumber(id, of, same) => self.answer_number(st, id, &of, same),
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
             Act::BackUpAllSaves => st.back_up_all_saves(),

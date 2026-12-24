@@ -54,6 +54,28 @@ impl NumberAsk {
     }
 }
 
+/// Backups that are held back until the player says whether they are of the game `id`, as the Save backups
+/// page asks it beside them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BackupsAsk {
+    pub id: GameId,
+    /// Its name.
+    pub game: String,
+    /// The id they are under, for [`AppState::answer_number`].
+    pub of: String,
+}
+
+impl BackupsAsk {
+    pub fn text(&self) -> String {
+        format!("These were made under the number {} has in Lutris now. Are they its backups?", self.game)
+    }
+
+    /// The answers, and whether they are then its.
+    pub fn answers(&self) -> [(String, bool); 2] {
+        [(format!("They're {}'s", self.game), true), (NUMBER_OTHER.to_string(), false)]
+    }
+}
+
 /// Something is still asked.
 fn asks(h: &Holder) -> bool {
     h.asks.iter().any(|a| !a.answered)
@@ -118,6 +140,19 @@ impl AppState {
         let mut asks = self.number_asks(id);
         let at = asks.iter().position(|a| !a.answered).unwrap_or(0);
         (at < asks.len()).then(|| asks.swap_remove(at))
+    }
+
+    /// The game that is asked whether the backups under `key` are its, while that isn't answered: until
+    /// then they are no game's, also when a game of their name is in the library.
+    pub fn asked_about(&self, key: &str) -> Option<BackupsAsk> {
+        let c = &self.config.save_backups;
+        let games = self.library.games.iter().filter(|g| c.holder(g).is_some_and(asks));
+        let its = |g: &Game| {
+            let under = |a: &NumberAsk| c.linked(&format!("{}-{}", g.source.key(), a.of)).iter().any(|k| k == key);
+            let ask = self.number_asks(g.id).into_iter().find(|a| !a.answered && under(a))?;
+            Some(BackupsAsk { id: g.id, game: g.display_name().to_string(), of: ask.of })
+        };
+        games.filter_map(its).next()
     }
 
     /// The player says whether what is under `of` (the game's Lutris number, or the id of another
@@ -578,6 +613,41 @@ mod tests {
         assert_eq!(st.backups_of(quest).len(), 1);
         assert_eq!(st.own_save_folders(quest), [quest_folder]);
         assert_eq!(st.backups_of(other).len(), 1);
+    }
+
+    /// Backups another game is asked about are nobody's, though their own game is in the library too: the
+    /// Save backups page asks beside them, and either answer gives them to the right one. (A second computer
+    /// whose library is older than the backup.)
+    #[test]
+    fn backups_held_back_say_whose_they_may_be() {
+        for same in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut st = AppState::for_test(dir.path());
+            st.config.save_backups.enabled = true;
+            st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
+            library(&mut st, &[("12", "Another Quest"), ("30", "Made-up Quest")]);
+            let (other, quest) = (id(&st, "Another Quest"), id(&st, "Made-up Quest"));
+            for game in [other, quest] {
+                crate::db::Db::open(&st.paths.db_file()).unwrap().set_added(game, 1_600_000_000).unwrap();
+            }
+            st.reload_library();
+            let root = saves(&st, "quest", b"one");
+            old_backup(&st, "12", "Made-up Quest", &root, 1_700_000_000);
+            st.count_saves();
+            for _ in 0..3 {
+                settle(&mut st);
+            }
+            let listed = st.backed_up_games();
+            let [e] = listed.as_slice() else { panic!("{listed:?}") };
+            assert_eq!(e.id, None);
+            let ask = st.asked_about(&e.key).expect("asked beside them");
+            assert_eq!((ask.id, ask.game.as_str(), ask.of.as_str()), (other, "Another Quest", "12"));
+            st.answer_number(ask.id, &ask.of, same);
+            settle(&mut st);
+            let listed = st.backed_up_games();
+            assert_eq!(listed.iter().map(|e| e.id).collect::<Vec<_>>(), [Some(if same { other } else { quest })]);
+            assert!(listed.iter().all(|e| st.asked_about(&e.key).is_none()));
+        }
     }
 
     /// Backups the player gave to a game go with it, not with its number: held back and asked about when

@@ -81,6 +81,8 @@ enum Click {
     Give(String),
     /// They aren't of the game they were given to.
     TakeBack(String),
+    /// Whether these backups are the game's that has their Lutris number now: it, their id, yes or no.
+    Number(GameId, String, bool),
     /// A left-out game: its Save backups dialog (where its folder can be added).
     Game(GameId),
 }
@@ -244,6 +246,17 @@ impl DesktopUi {
             }
             Click::Give(key) => page.give = Some((key, String::new())),
             Click::TakeBack(key) => st.take_back(&key),
+            Click::Number(id, of, same) => {
+                // The game they turn out to be of stays shown.
+                let shown = |page: &BackupsPage, st: &AppState| {
+                    let e = st.backed_up_games().into_iter().find(|e| Some(&e.key) == page.sel.as_ref());
+                    e.and_then(|e| Some(e.backups.first()?.path.clone()))
+                };
+                let first = shown(page, st);
+                st.answer_number(id, &of, same);
+                let its = |e: &BackedUp| e.backups.iter().any(|b| Some(&b.path) == first.as_ref());
+                page.sel = st.backed_up_games().into_iter().find(its).map(|e| e.key).or(page.sel.take());
+            }
             Click::Restore(Ask::Many { ids, .. }) => {
                 page.checked.clear();
                 st.restore_latest(&ids);
@@ -540,9 +553,19 @@ fn list(
     }
     if !gone.is_empty() {
         ui.add_space(14.0);
-        group_title(ui, "BACKUPS FOR GAMES NOT IN YOUR LIBRARY", pal);
+        // Those a game is still asked about may be of one that is in the library.
+        let (asked, title) = match gone.iter().filter(|e| st.asked_about(&e.key).is_some()).count() {
+            0 => (false, "BACKUPS FOR GAMES NOT IN YOUR LIBRARY"),
+            n if n == gone.len() => (true, "WHOSE BACKUPS ARE THESE?"),
+            _ => (true, "OTHER BACKUPS"),
+        };
+        group_title(ui, title, pal);
         ui.add_space(2.0);
-        let text = "Kept for you. Add the game to your library again and its backups are found by its name.";
+        let text = if asked {
+            "Kept for you. Pick one to see what Lodestar needs to know about it."
+        } else {
+            "Kept for you. Add the game to your library again and its backups are found by its name."
+        };
         ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal.dim)).wrap());
         ui.add_space(4.0);
         rows(ui, st, &gone, click);
@@ -654,6 +677,17 @@ fn game_panel(
                         .color(tone(ChipTone::Warn, pal)),
                 );
             }
+        }
+        (None, _) if let Some(ask) = st.asked_about(&e.key) => {
+            ui.add(egui::Label::new(RichText::new(ask.text()).size(13.0).color(pal.text)).wrap());
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for (label, same) in ask.answers() {
+                    if ui.add_enabled(!busy, egui::Button::new(label).min_size(vec2(0.0, 30.0))).clicked() {
+                        *click = Some(Click::Number(ask.id, ask.of.clone(), same));
+                    }
+                }
+            });
         }
         (None, _) => {
             let can = !st.give_targets(&e.key).is_empty();

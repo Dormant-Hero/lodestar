@@ -67,7 +67,10 @@ impl ControllerUi {
                 let (mine, gone): (Vec<&BackedUp>, Vec<&BackedUp>) = games.iter().partition(|g| g.id.is_some());
                 for (i, g) in mine.iter().chain(&gone).enumerate() {
                     if i == mine.len() {
-                        v.push(Item::heading("Backups for games not in your library"));
+                        // (Those a game is still asked about may be of one that is.)
+                        let asked = gone.iter().any(|g| st.asked_about(&g.key).is_some());
+                        let title = if asked { "Other backups" } else { "Backups for games not in your library" };
+                        v.push(Item::heading(title));
                     }
                     let value = format!(
                         "{} · {} · {}",
@@ -116,6 +119,12 @@ impl ControllerUi {
                     .with_help("Puts its newest backup back. It asks first."),
                 );
                 restored_lines(st, id, &mut v);
+            }
+            (None, _) if let Some(ask) = st.asked_about(&g.key) => {
+                v.push(Item::info("Whose backups are these?", ask.text()));
+                for (label, same) in ask.answers() {
+                    v.push(Item::action(label, Act::SavesNumber(ask.id, ask.of.clone(), same)));
+                }
             }
             (None, _) if st.give_targets(&g.key).is_empty() => {
                 v.push(Item::info("Not in your library", "This game isn't in your library."));
@@ -168,6 +177,16 @@ impl ControllerUi {
     /// The backups aren't of the game they were restored to: back to the page if it has no others.
     pub(super) fn take_back(&mut self, st: &mut AppState, key: &str) {
         st.take_back(key);
+        self.leave_gone_backups(st);
+    }
+
+    /// Whether what is under `of` is the game's is answered: likewise, as the page may have shown them.
+    pub(super) fn answer_number(&mut self, st: &mut AppState, id: GameId, of: &str, same: bool) {
+        st.answer_number(id, of, same);
+        self.leave_gone_backups(st);
+    }
+
+    fn leave_gone_backups(&mut self, st: &AppState) {
         let left = st.backed_up_games();
         let gone = |m: &Menu| matches!(&m.kind, MenuKind::BackupsGame(k) if left.iter().all(|g| g.key != *k));
         if self.menus.last().is_some_and(gone) {
