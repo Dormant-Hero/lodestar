@@ -2526,6 +2526,65 @@ fn backups_of_a_game_not_in_the_library_are_restored_to_one() {
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage));
 }
 
+/// Backups another game of the library is asked about: the page asks beside them, and the answer leads back
+/// to the list, where they are the right game's.
+#[test]
+fn backups_under_another_games_number_are_asked_about_there() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    let game = |id: i64, name: &str, number: &str| {
+        let mut g = g(id, name);
+        g.source = Source::Lutris;
+        g.source_id = number.into();
+        g
+    };
+    st.library.replace(vec![game(1, "Alpha", "12"), game(2, "Bravo", "30")]);
+    backups_listed(&mut st);
+    let made = |b: &mut crate::saves::store::Backup| {
+        b.game.source = "lutris".into();
+        b.game.source_id = "12".into();
+        b.game.name = "Bravo".into();
+    };
+    let t = st.saves.totals.as_mut().unwrap();
+    t.all.truncate(1);
+    t.all[0].iter_mut().for_each(made);
+    t.per_game.insert("lutris-12".into(), (2, 1_800_000_000));
+    let ask = crate::saves::number::Ask { of: "12".into(), was: "Bravo".into(), ..Default::default() };
+    let its = crate::saves::number::Holder {
+        name: "Alpha".into(),
+        id: "12-abc".into(),
+        asks: vec![ask],
+        ..Default::default()
+    };
+    st.config.save_backups.numbers.insert("lutris-12".into(), vec![its]);
+    st.name_backups();
+    let page = st.backed_up_games();
+    assert_eq!(page.iter().map(|e| e.id).collect::<Vec<_>>(), [None]);
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    ui.menu_act(&mut st, Act::BackupsGame(page[0].key.clone()), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert!(!m.items.iter().any(|i| i.label == "Not in your library"));
+    let no = Act::SavesNumber(1, "12".into(), false);
+    assert!(m.items.iter().any(|i| i.label == "They're Alpha's"));
+    assert!(m.items.iter().any(|i| i.act.as_ref() == Some(&no)));
+    ui.menu_act(&mut st, no, 0.0);
+    assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage));
+    assert_eq!(st.backed_up_games().iter().map(|e| e.id).collect::<Vec<_>>(), [Some(2)]);
+}
+
+/// A list that gets shorter while one of its last lines is picked: the last one left is, not a line that only
+/// says something.
+#[test]
+fn a_menu_that_gets_shorter_keeps_a_line_picked() {
+    let line = |n: &str| Item::action(n, Act::BackupsGame(n.into()));
+    let said = || Item::info("Left out", "One game");
+    let items = vec![line("a"), line("b"), Item::heading("Other"), line("c"), said()];
+    let mut m = Menu::new(MenuKind::BackupsPage, "Save backups", items, 0.0);
+    m.select_act(&Act::BackupsGame("c".into()));
+    m.replace_items(vec![line("a"), line("b"), Item::heading("Other"), said()]);
+    assert_eq!(m.selected_act(), Some(&Act::BackupsGame("b".into())));
+}
+
 /// "Restore latest for several games": tick games, one question naming them; a game running
 /// skips every game, and the page says how each went.
 #[test]

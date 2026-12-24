@@ -2647,6 +2647,48 @@ fn backups_of_a_game_not_in_the_library_go_to_the_one_picked() {
     assert!(st.given_to(2).is_empty() && level.exists());
 }
 
+/// A game of this name is in the library, but another has the Lutris number its backups were made under (a
+/// second computer): the page asks whose they are, and doesn't say the game isn't there.
+#[test]
+fn backups_under_another_games_number_are_asked_about_on_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let game = |id: i64, name: &str, number: &str| {
+        let mut g = fake_game(id, name, Source::Lutris);
+        g.source_id = number.into();
+        g
+    };
+    let saves = st.paths.home.join(".local/share/quest");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    st.library = Library::new(vec![game(1, "Made-up Quest", "12")]);
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    st.library = Library::new(vec![game(2, "Another Quest", "12"), game(3, "Made-up Quest", "30")]);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let says = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().any(|(_, g)| g.text().to_lowercase().contains(&what.to_lowercase()))
+    };
+    let shown = look(&mut ui, &mut st);
+    assert!(says(&shown, "made under the number Another Quest has in Lutris now"));
+    assert!(!says(&shown, "in your library"), "both games are");
+    assert!(drawn_at(&shown, "They're Another Quest's").is_some());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Another game").expect("the other answer"));
+    let shown = look(&mut ui, &mut st);
+    assert_eq!(st.backed_up_games().iter().map(|e| e.id).collect::<Vec<_>>(), [Some(3)]);
+    assert!(drawn_at(&shown, "Restore latest").is_some() && !says(&shown, "in Lutris now"));
+}
+
 /// With its save folders left out, the question before a restore doesn't say there are no saves here.
 #[test]
 fn the_restore_question_knows_of_saves_in_left_out_folders() {
