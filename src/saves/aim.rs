@@ -162,6 +162,10 @@ fn in_windows(path: &Path) -> bool {
     at_drive(path).is_some_and(|(_, rel)| rel.components().nth(1).is_some_and(its))
 }
 
+fn low_path(p: &Path) -> PathBuf {
+    PathBuf::from(p.to_string_lossy().to_lowercase())
+}
+
 /// The same place for a Windows game, which takes no notice of capitals.
 fn same_ci(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
@@ -172,13 +176,29 @@ fn find_dir(d: &Path, rel: &Path) -> PathBuf {
     rel.iter().fold(d.to_path_buf(), |at, name| folder_in(&at, name).unwrap_or_else(|| at.join(name)))
 }
 
-/// The folder `name` in `d`, whatever its capitals.
+/// The folder `name` in `d`, whatever its capitals. None when there are several, and none is spelled just so: the
+/// restore then says that there are two.
 fn folder_in(d: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
-    let same =
-        |e: &std::fs::DirEntry| e.file_name().to_string_lossy().to_lowercase() == name.to_string_lossy().to_lowercase();
-    Some(d.join(name))
-        .filter(|p| p.is_dir())
-        .or_else(|| std::fs::read_dir(d).ok()?.flatten().find(same).map(|e| e.path()).filter(|p| p.is_dir()))
+    let exact = d.join(name);
+    if exact.is_dir() {
+        return Some(exact);
+    }
+    let mut all = alike(d, name).into_iter();
+    all.next().filter(|_| all.next().is_none())
+}
+
+/// The folders in `d` with the name `name`, whatever its capitals.
+fn alike(d: &Path, name: &std::ffi::OsStr) -> Vec<PathBuf> {
+    let low = |n: &std::ffi::OsStr| n.to_string_lossy().to_lowercase();
+    let all = std::fs::read_dir(d).into_iter().flatten().flatten();
+    all.filter(|e| low(&e.file_name()) == low(name)).map(|e| e.path()).filter(|p| p.is_dir()).collect()
+}
+
+/// There is a file in `d` or further in. (Not looked for deeper than any save folder is.)
+fn has_files(d: &Path, deep: usize) -> bool {
+    let all: Vec<_> = std::fs::read_dir(d).into_iter().flatten().flatten().collect();
+    let dir = |e: &std::fs::DirEntry| e.file_type().is_ok_and(|t| t.is_dir());
+    all.iter().any(|e| !dir(e)) || deep > 0 && all.iter().any(|e| has_files(&e.path(), deep - 1))
 }
 
 /// The one of `all` that `is`, when it is the only one.
@@ -540,11 +560,36 @@ fn fits(places: &Places, root: &Path, files: &[PathBuf]) -> bool {
 
 impl Now<'_> {
     /// Where the folder `r` with `files` goes.
-    ///
-    /// The backup may have two sets of saves, in two places that the list spells out in the folder of a game in Lutris,
-    /// one with the end of the other's name (`Save` and `Valley/Save`). Then both go where they show that they belong,
-    /// or neither: they would change places, or one would go over the other.
     fn place(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
+        let to = self.by_the_rules(r, files, places)?;
+        // (Not the very folder that the player added.)
+        match self.empty_beside(&to).filter(|_| !self.own.contains(&to)) {
+            Some(two) => Err(Error::Ambiguous(two)),
+            None => Ok(to),
+        }
+    }
+
+    /// `to`, or a folder it is in, when that is there without any file, and one beside it that differs only in capitals
+    /// has some: a Windows game takes them for one, and it isn't known which. (In the game's folder, or on a prefix's
+    /// drive.)
+    fn empty_beside(&self, to: &Path) -> Option<PathBuf> {
+        if !self.windows && at_drive(to).is_none() {
+            return None;
+        }
+        let its = |d: &&Path| !self.bases.iter().any(|b| b == d) && !d.ends_with("drive_c") && d.parent().is_some();
+        let two = |d: &Path| {
+            let all = alike(d.parent()?, d.file_name()?);
+            let full = |o: &PathBuf| o != d && has_files(o, 8);
+            (all.len() > 1 && d.is_dir() && !has_files(d, 8) && all.iter().any(full)).then(|| d.to_path_buf())
+        };
+        let inside = self.bases.iter().any(|b| to.starts_with(b)) || at_drive(to).is_some();
+        to.ancestors().take_while(its).filter(|_| inside).find_map(two)
+    }
+
+    /// Where `r` goes by the rules. The backup may have two sets of saves, in two places that the list spells out in the
+    /// folder of a game in Lutris, one with the end of the other's name (`Save` and `Valley/Save`). Then both go where
+    /// they show that they belong, or neither: they would change places, or one would go over the other.
+    fn by_the_rules(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
         let to = self.placed(r, files, places);
         let twins = |a: &Path, b: &Path| a.ends_with(b) || b.ends_with(a);
         let two = self.by_the_others(r, files, places, twins);
@@ -574,7 +619,7 @@ impl Now<'_> {
         // Its own folder is still there, and has saves: it goes there, unless the player added the very one it saves in
         // now. Or the game has another folder with the same place in it, which has saves too: then the rules say which
         // of the two, and nothing else.
-        let Some(old) = self.still_there(r, files) else { return to };
+        let Some(old) = self.still_there(r, files)? else { return to };
         let same = |a: &Path, b: &Path| same_dir(a, b) || self.windows && same_ci(a, b);
         let exact = |d: &PathBuf| self.own.contains(d) && (!self.whole(d) || self.has_program(d));
         if to.as_ref().is_ok_and(exact) {
@@ -611,13 +656,16 @@ impl Now<'_> {
 
     /// The backup's folder `r` itself, when it is in one of the game's own folders of today and has saves of the
     /// game. (Not one of Windows' own: those are the Wine prefix's, which may be another one now.)
-    fn still_there(&self, r: &RootRec, files: &[PathBuf]) -> Option<PathBuf> {
-        let path = super::restore::resolve_ci(Path::new(&r.path), self.windows).ok()?;
+    fn still_there(&self, r: &RootRec, files: &[PathBuf]) -> Result<Option<PathBuf>, Error> {
+        let path = Path::new(&r.path);
+        let inside = |b: &PathBuf| path.starts_with(b) || self.windows && low_path(path).starts_with(low_path(b));
         // (Or in the one the player added that holds them.)
         let mut of_game = self.bases.iter().chain(self.own.iter().filter(|o| self.whole(o)));
-        if in_windows(&path) || !of_game.any(|b| path.starts_with(b)) {
-            return None;
+        if in_windows(path) || !of_game.any(inside) {
+            return Ok(None);
         }
+        // (Two that differ only in capitals: the restore says so.)
+        let path = super::restore::resolve_ci(path, self.windows)?;
         // (Each folder is read once: there may be thousands of saves.)
         let mut dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<String>> = Default::default();
         let low = |n: &std::ffi::OsStr| {
@@ -634,7 +682,7 @@ impl Now<'_> {
             dirs.entry(dir.to_path_buf()).or_insert_with(|| read(dir)).contains(&low(name))
         };
         let has = !self.bases.contains(&path) && self.saves_in(&path) || files.iter().any(&mut there);
-        has.then_some(path)
+        Ok(has.then_some(path))
     }
 
     /// The game's program is right in its folder `d`, or in a folder for programs there (`bin`).
@@ -1400,7 +1448,7 @@ impl Now<'_> {
         let drive = || at_drive(path).and_then(|(_, rel)| all.iter().find(|c| same_ci(&c.to, &prefix.join(&rel))));
         let clear = rest.or_else(drive).is_some_and(|rest| {
             let long = |c: &Spare| c.tail.components().count();
-            let first = |c: &Spare| c.tail.iter().next().and_then(|d| folder_in(c.base, d));
+            let first = |c: &Spare| c.tail.iter().next().and_then(|d| alike(c.base, d).into_iter().next());
             let its = spelled(rest);
             // (Not when it is the game's own folder: then the game may have another one in it.)
             let others = || spots.iter().filter(|(_, lines)| apart(lines, &its)).map(|(c, _)| *c);

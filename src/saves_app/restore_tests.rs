@@ -2397,6 +2397,47 @@ fn a_left_over_save_folder_is_told_from_the_games_own() {
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The game's save folder is there twice, in other capitals, and one is empty: the saves never go into that one.
+#[test]
+fn saves_never_go_into_an_empty_folder_beside_the_games_own() {
+    let mut wrong = vec![];
+    for (in_wine, was) in [(false, "Games/Valley"), (true, "old/drive_c/Games/Valley")] {
+        for to in ["Games/Valley", "new/drive_c/Other/Game", "New/Valley"] {
+            for then in ["SAVE DIR", "save dir", "Save Dir"] {
+                for (list, below) in [("<base>/SAVE DIR", ""), ("<base>/SAVE DIR/*/P", "one/P")] {
+                    let case = format!("{was} -> {to}, {then}, {list}, Lutris {}", !in_wine);
+                    let mut w = world(&[list]);
+                    let (old, p, new) = (w.home.join("old"), w.home.join("new"), w.home.join(to));
+                    prefix(&old, "player");
+                    let game = |w: &mut World, at: &Path, p: &Path| {
+                        put(&at.join("x.exe"), b"the program");
+                        if in_wine { w.game(p, Some(at)) } else { in_lutris(w, at, &at.join("x.exe"), p) }
+                    };
+                    let first = w.home.join(was);
+                    let id = game(&mut w, &first, &old);
+                    put(&w.home.join(was).join(then).join(below).join("slot.sav"), b"the save");
+                    w.back_up(id, Kind::Manual);
+                    let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                    fs::remove_dir_all(w.home.join(was)).unwrap();
+                    prefix(&p, "player");
+                    let id = game(&mut w, &new, &p);
+                    put(&new.join("SAVE DIR").join(below).join("slot.sav"), b"a new game");
+                    fs::create_dir_all(new.join("Save Dir")).unwrap();
+                    let before = files(&w.home);
+                    let said = w.restore(id, b);
+                    let now = files(&w.home);
+                    let own = now.get(&new.join("SAVE DIR").join(below).join("slot.sav"));
+                    let good = if said.is_ok() { own.is_some_and(|s| s == b"the save") } else { now == before };
+                    if !good {
+                        wrong.push(format!("{case}: {said:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A backup with several of the places that the list spells out in the game's folder shows which folder that was. So
 /// each goes to its own place at once, as long as only one folder here can be the game's.
 #[test]
