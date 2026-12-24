@@ -231,6 +231,73 @@ fn a_font_that_fills_over_half_the_texture_in_a_frame_leaves_it_empty() {
     assert!(full(&s) < 0.1, "{}", full(&s));
 }
 
+/// Letters that each fill about a two hundredth of the texture, unlike those of another `nr`.
+fn large(nrs: std::ops::Range<usize>) -> Vec<(&'static str, String, f32, f32)> {
+    let letter = |nr: usize| char::from(b'A' + (nr % 26) as u8).to_string();
+    nrs.map(|nr| ("own.ttf", letter(nr), 100.0 + (nr / 26 % 100) as f32 / 8.0, 500.0)).collect()
+}
+
+impl Shown {
+    /// The pixels of the texture, which has 1,048,576 once it is more than half full.
+    fn pixels(&self) -> usize {
+        self.ctx.fonts(|f| f.font_image_size()).iter().product()
+    }
+}
+
+#[test]
+fn a_large_texture_that_a_font_fills_over_time_is_emptied_and_the_font_kept() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    s.fonts.guard.large = 1_024 * 1_024;
+    let (mut emptied, mut before) = (0, 0);
+    for nr in 0..1_000 {
+        assert_eq!(s.own(&large(nr..nr + 2)), [true; 2], "frame {nr}");
+        assert!(before.min(s.pixels()) < 1_024 * 1_024, "only for one frame");
+        emptied += usize::from(s.pixels() < before);
+        before = s.pixels();
+    }
+    assert!(emptied > 2, "{emptied} times");
+}
+
+#[test]
+fn a_font_that_fills_a_large_texture_again_at_once_isnt_used_any_more() {
+    let steps = [0..80, 80..140];
+    for quiet in [0, AGAIN] {
+        let mut s = Shown::new(&["own.ttf"], 1, 0);
+        s.fonts.guard.large = 1_024 * 1_024;
+        for step in &steps {
+            assert_eq!(s.slow(), [""; 0]);
+            s.frame(&large(step.clone()));
+        }
+        assert_eq!((s.pixels(), s.slow()), (1_024 * 1_024, vec![]), "in two steps, neither of them half of it");
+        for _ in 0..quiet {
+            s.frame(&large(0..1));
+            assert!(s.pixels() < 1_024 * 1_024);
+        }
+        for step in &steps {
+            s.frame(&large(step.clone()));
+        }
+        assert_eq!(s.slow().is_empty(), quiet > 0);
+        s.frame(&large(0..1));
+        assert!(s.pixels() < 1_024 * 1_024);
+    }
+}
+
+#[test]
+fn a_large_texture_that_lodestars_letters_fill_stays() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    s.fonts.guard.large = 1_024 * 1_024;
+    for step in [0..80, 80..140, 0..1] {
+        s.frame(&large(step));
+    }
+    assert!(s.pixels() < 1_024 * 1_024, "emptied of the theme's");
+    let lodestars = |nr| large(nr..nr + 70).into_iter().map(|(_, text, size, width)| ("none", text, size, width));
+    s.frame(&lodestars(0).collect::<Vec<_>>());
+    for _ in 0..3 {
+        s.frame(&lodestars(70).chain(large(0..10)).collect::<Vec<_>>());
+        assert_eq!((s.pixels(), s.slow()), (1_024 * 1_024, vec![]));
+    }
+}
+
 #[test]
 fn a_font_that_turns_letters_into_thousands_isnt_used_any_more() {
     let mut s = Shown::new(&["own.ttf"], 400_000, 0);

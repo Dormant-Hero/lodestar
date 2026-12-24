@@ -32,6 +32,16 @@ const FRAMES: u8 = 5;
 /// that is over half full can take 1 GB.
 const FILL: f32 = 0.5;
 
+/// The pixels a texture has when it takes too much memory to keep. At 16,384 by 16,384, the
+/// largest there is, egui's copy and the graphics driver's take 1 GB each, and egui only empties it
+/// at 0.8. A texture half that size takes half of it, and the next smaller width a quarter.
+const LARGE: usize = 16_384 * 16_384;
+
+/// A font that has egui make such a texture again within this many frames of starting with an
+/// empty one isn't used any more. An ordinary one takes longer: 870 Chinese names that all have
+/// another size in each frame fill it in twelve at the fastest.
+const AGAIN: u64 = 5;
+
 /// What each letter drawn counts for in every frame. A font that turns one letter into hundreds
 /// takes no time once laid out, but all of them are kept, and copied for each frame.
 const LETTER: Duration = Duration::from_nanos(100);
@@ -56,6 +66,11 @@ pub(super) struct Guard {
     /// width they had last.
     tried: RefCell<HashMap<u64, f32>>,
     frame: Cell<Use>,
+    /// How much of the texture themes' own fonts have filled since it was last empty.
+    filled: Cell<f32>,
+    /// The frame in which it was last found `LARGE` for these fonts, and how large that is.
+    emptied: Cell<u64>,
+    large: usize,
 }
 
 /// What the themes' own fonts have used.
@@ -86,6 +101,9 @@ impl Default for Guard {
             waiting: Cell::default(),
             tried: RefCell::default(),
             frame: Cell::default(),
+            filled: Cell::default(),
+            emptied: Cell::default(),
+            large: LARGE,
         }
     }
 }
@@ -98,6 +116,12 @@ fn letters(galley: &Galley) -> usize {
 /// How full the texture is.
 fn fill(ctx: &Context) -> f32 {
     ctx.fonts(|f| f.font_atlas_fill_ratio())
+}
+
+/// Have egui start with an empty texture in the next frame, and draw one.
+fn empty_texture(ctx: &Context) {
+    // Lodestar has none of these, but setting them does this.
+    ctx.set_glyph_rasterizers(vec![]);
 }
 
 impl FontRegistry {
@@ -123,11 +147,13 @@ impl FontRegistry {
         let text = job(family);
         let Some(own) = own else { return painter.layout_job(text) };
         if let Some(rewrapped) = self.fits(ctx, own, &text) {
-            let started = (self.guard.clock)(libc::CLOCK_THREAD_CPUTIME_ID);
+            let (before, started) = (fill(ctx), (self.guard.clock)(libc::CLOCK_THREAD_CPUTIME_ID));
             let galley = painter.layout_job(text);
             let took = (self.guard.clock)(libc::CLOCK_THREAD_CPUTIME_ID).saturating_sub(started);
             let letters = LETTER * letters(&galley) as u32;
             self.spend(ctx, own, took + letters, if rewrapped { took / 10 } else { took } + letters);
+            self.guard.filled.set(self.guard.filled.get() + fill(ctx) - before);
+            self.keep_small(ctx);
             return galley;
         }
         painter.layout_job(job(FontFamily::Proportional))
@@ -199,6 +225,22 @@ impl FontRegistry {
         left
     }
 
+    /// Have egui start with an empty texture once these fonts have made it `LARGE`, be it over many
+    /// frames.
+    fn keep_small(&self, ctx: &Context) {
+        let guard = &self.guard;
+        let [width, height] = ctx.fonts(|f| f.font_image_size());
+        if width * height < guard.large || guard.filled.get() < fill(ctx) / 2.0 {
+            return;
+        }
+        let nr = guard.frame.get().nr;
+        match nr - guard.emptied.replace(nr) {
+            0 => {}
+            1..=AGAIN => self.give_up_dearest(ctx),
+            _ => empty_texture(ctx),
+        }
+    }
+
     /// Look at what the last frame took, in the first text of another.
     fn start_frame(&self, ctx: &Context) {
         let (last, nr, generation) = (self.guard.frame.get(), ctx.cumulative_frame_nr(), self.generation());
@@ -218,6 +260,8 @@ impl FontRegistry {
             now.slow = if last.steady > STEADY { last.slow + 1 } else { 0 };
         }
         self.guard.frame.set(now);
+        // Not more than there is, once egui has emptied it.
+        self.guard.filled.set(self.guard.filled.get().min(now.fill));
         if now.slow == FRAMES {
             self.give_up_dearest(ctx);
             while self.own.values().filter(|own| !own.slow.get()).map(|own| own.spent.get()).sum::<Duration>() > STEADY
@@ -244,9 +288,7 @@ impl FontRegistry {
         log::warn!("font {} is too slow: desktop parts use the built-in font instead", own.file.display());
         // What is laid out in the font is laid out again.
         self.fonts_changed();
-        // Lodestar has none of these, but setting them makes egui start again with an empty
-        // texture, and draw another frame.
-        ctx.set_glyph_rasterizers(vec![]);
+        empty_texture(ctx);
     }
 }
 
