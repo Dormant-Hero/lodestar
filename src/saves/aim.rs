@@ -110,6 +110,19 @@ pub fn not_its(at: &Path, never: bool) -> Error {
     ))
 }
 
+/// One of the game's folders (`base`) the saves of a backup may go to.
+struct Spare<'a> {
+    base: &'a PathBuf,
+    /// The folder of the backup it would be, and what was below that.
+    was: PathBuf,
+    tail: PathBuf,
+    to: PathBuf,
+}
+
+/// What Wine and its helpers make in a prefix's own folder, besides its `.reg` files.
+const WINES: &[&str] =
+    &["drive_c", "dosdevices", "winetricks.log", "pfx", "pfx.lock", "version", "config_info", "tracked_files"];
+
 /// The game as it is now, for one restore.
 struct Now<'a> {
     name: &'a str,
@@ -119,8 +132,6 @@ struct Now<'a> {
     /// The game's own folders: its install folder, a Lutris game's .exe folder.
     bases: Vec<PathBuf>,
     install: Option<PathBuf>,
-    /// The folder of its program, when that may be its own folder instead ([`GameInfo::further`]).
-    further: Option<PathBuf>,
     /// It is a Lutris game.
     lutris: bool,
     /// The list's names for the game's own folder.
@@ -208,7 +219,6 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         prefix: find::prefix_now(g, env),
         bases: find::game_folders(&located, env),
         install: g.install_dir.clone(),
-        further: g.further.clone(),
         lutris: g.lutris_id.is_some(),
         folder_names: m
             .and_then(|m| m.find(g.steam_appid, g.gog_id, &names))
@@ -459,6 +469,9 @@ impl Now<'_> {
     /// Where the folder `r` with `files` goes.
     fn place(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
         let path = PathBuf::from(&r.path);
+        if let Some(to) = self.in_its_folders(r, files, places) {
+            return to;
+        }
         if let Some((was, rel)) = named(r, "<prefix>") {
             return self.in_prefix(&path, &was, &rel, files, places);
         }
@@ -512,14 +525,9 @@ impl Now<'_> {
             {
                 return self.in_prefix(&path, &p, &rel, files, places);
             }
-            if r.added == Added::No && !self.is_own(&path) {
-                if let Some(to) = self.of_two(&path, &rel, files, places) {
-                    return to;
-                }
-                let known = fits(places, &path, files);
-                if let Some(to) = self.further_in(&path, &rel, files, places).filter(|_| !known) {
-                    return to;
-                }
+            let known = self.is_own(&path) || r.added != Added::No || fits(places, &path, files);
+            if let Some(to) = self.further_in(&rel, files, places).filter(|_| !known) {
+                return Ok(to);
             }
             let to = self.in_install(&path, &was, &rel, files, places)?;
             // An install folder that holds the prefix (which wasn't known then).
@@ -779,53 +787,153 @@ impl Now<'_> {
         !files.is_empty() && files.iter().all(named)
     }
 
-    /// `rel` of the game's own folder, when that may be either of two: Lutris' folder for the game, which
-    /// holds its prefix too, or the one of its program further in. The one the player added, or with saves
-    /// now, or with the name the list has for the game's folder, or where it was. None: there aren't two.
-    fn of_two(&self, path: &Path, rel: &Path, files: &[PathBuf], places: &Places) -> Option<Result<PathBuf, Error>> {
-        let (outer, inner) = (self.install.as_ref()?, self.further.as_ref()?);
-        let both = [outer, inner].map(|b| b.join(rel));
-        match both.each_ref().map(|at| self.listed(at, files, places)) {
-            [true, true] => {}
-            [false, true] => return Some(Ok(both[1].clone())),
-            _ => return None,
+    /// A folder of a Windows game in Lutris that was in one of the game's own: Lutris' folder for the game may be
+    /// that one or hold it, its program may be further in, and its prefix may be in there too. So each of its folders
+    /// here is looked at, and one is taken only when something says that it is the one. None: there is only one,
+    /// or it wasn't in the game's.
+    fn in_its_folders(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Option<Result<PathBuf, Error>> {
+        let path = Path::new(&r.path);
+        let (PrefixNow::At(p) | PrefixNow::NotYet(p)) = &self.prefix else { return None };
+        let name = r.portable.split('/').next().unwrap_or_default();
+        let known = matches!((name, &self.prefix), ("<base>", _) | ("<prefix>", PrefixNow::At(_)));
+        if !self.lutris || !known || files.is_empty() || r.added != Added::No || self.is_own(path) {
+            return None;
         }
-        // (Not where another folder of the backup was.)
-        let free = |i: usize| both[i] == path || !self.then.contains(&both[i]);
-        let named = |i: usize| {
-            let name = [outer, inner][i].file_name().map(|n| n.to_string_lossy().to_lowercase());
-            self.folder_names.iter().any(|n| Some(n.to_lowercase()) == name)
-        };
-        let says: [&dyn Fn(usize) -> bool; 5] =
-            [&free, &|i| self.is_own(&both[i]), &|i| self.saves_in(&both[i]), &named, &|i| both[i] == path];
-        let one = says.iter().find_map(|says| match (says(0), says(1)) {
-            (true, false) => Some(0),
-            (false, true) => Some(1),
-            _ => None,
+        // (Not one of Windows' own.)
+        let windows =
+            |d: Component| ["users", "programdata", "windows"].iter().any(|n| d.as_os_str().eq_ignore_ascii_case(n));
+        if at_drive(path).is_some_and(|(_, rel)| rel.components().nth(1).is_some_and(windows)) {
+            return None;
+        }
+        let mut bases: Vec<&PathBuf> = self.bases.iter().collect();
+        bases.sort_by_key(|b| b.components().count());
+        let outer = *bases.first()?;
+        if bases.iter().any(|b| !b.starts_with(outer)) {
+            return None;
+        }
+        // Where the list has these files in each of them.
+        let depth = path.components().count();
+        let mut all: Vec<Spare> = vec![];
+        for base in bases {
+            for n in 0..depth {
+                let was: PathBuf = path.components().take(depth - n).collect();
+                let tail: PathBuf = path.components().skip(depth - n).collect();
+                let to = base.join(&tail);
+                let named = |f: &PathBuf| places.patterns.iter().any(|x| x.base == *base && x.takes(&to.join(f)));
+                // (Not where another folder of the backup was.)
+                let free = to == path || !self.then.contains(&to);
+                if free && files.iter().all(named) && !all.iter().any(|c| c.to == to) {
+                    all.push(Spare { base, was, tail, to });
+                }
+            }
+        }
+        if self.bases.len() == 1 {
+            if let Some(why) = all.first().filter(|_| all.len() == 1).and_then(|c| self.maybe_above(c, path)) {
+                return Some(Err(why));
+            }
+            // (With only one, only what isn't in the same place below it as it was, or was beside a prefix's drive.)
+            let same = || named(r, "<base>").is_none_or(|(_, rel)| self.listed(&outer.join(rel), files, places));
+            if !p.starts_with(outer) && (at_drive(path).is_some() || name == "<base>" && same()) {
+                return None;
+            }
+        }
+        // A program folder (`bin`) has the same name wherever the game is.
+        all.retain(|c| {
+            let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let bin = c.base != outer && super::lutris::BIN_DIRS.contains(&name(c.base).as_str());
+            !bin || name(&c.was) == name(c.base)
         });
-        Some(one.map(|i| both[i].clone()).ok_or_else(|| {
-            Error::Unplaced(format!(
-                "These saves were in {}, and Lodestar can't tell whether {} saves in {} or in {} now. Start it, save \
-                 once, close it, then restore again; or add the folder it saves in to its Save backups (Advanced → Add \
-                 folder…).",
-                path.display(),
-                self.name,
-                both[0].display(),
-                both[1].display()
-            ))
-        }))
+        let one = match all.as_slice() {
+            [] => return None,
+            [one] => Some(one),
+            _ => self.the_games(&all, path, p),
+        };
+        let Some(c) = one else {
+            return Some(Err(self.one_of_these(path, &all.iter().map(|c| c.to.clone()).collect::<Vec<_>>())));
+        };
+        Some(if name == "<base>" {
+            self.in_folder(Some(c.base), path, &c.was, &c.tail, files, places)
+        } else {
+            Ok(c.to.clone())
+        })
+    }
+
+    fn one_of_these(&self, path: &Path, folders: &[PathBuf]) -> Error {
+        let folders: Vec<String> = folders.iter().map(|d| d.display().to_string()).collect();
+        Error::Unplaced(format!(
+            "These saves were in {}, and Lodestar can't tell where {} saves now: {}. Start it, save once, close it, then \
+             restore again; or add the folder it saves in to its Save backups (Advanced → Add folder…).",
+            path.display(),
+            self.name,
+            folders.join(" or ")
+        ))
+    }
+
+    /// The only folder known of the game is its program's, on the prefix's drive, and that is in one with files of
+    /// its own: the game's folder may be that one. Not when the program's has the name it had, or the list's.
+    fn maybe_above(&self, c: &Spare, path: &Path) -> Option<Error> {
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+        let its = name(c.base)?;
+        let above = c.base.parent()?;
+        let (_, rel) = at_drive(above)?;
+        let shared = rel.components().count() == 2 && find::SHARED_DRIVE_FOLDERS.contains(&name(above)?.as_str());
+        if shared || rel.components().count() < 2 || c.to == path || self.saves_in(&c.to) {
+            return None;
+        }
+        if name(&c.was).is_some_and(|n| n == its) || self.folder_names.iter().any(|n| n.to_lowercase() == its) {
+            return None;
+        }
+        let mut files = std::fs::read_dir(above).ok()?.flatten();
+        let has = files.any(|e| e.file_type().is_ok_and(|t| t.is_file()));
+        has.then(|| self.one_of_these(path, &[above.join(&c.tail), c.to.clone()]))
+    }
+
+    /// Which of `all`, the folders the saves of `path` may go to, is the game's: the one the player added, the only
+    /// one with saves now, the same as it was, the one whose folder is there already, or by the name of its folder.
+    fn the_games<'c, 'b>(&self, all: &'c [Spare<'b>], path: &Path, prefix: &Path) -> Option<&'c Spare<'b>> {
+        fn only<'c, 'b>(all: &'c [Spare<'b>], is: impl Fn(&Spare) -> bool) -> Option<&'c Spare<'b>> {
+            let mut some = all.iter().filter(|c| is(c));
+            some.next().filter(|_| some.next().is_none())
+        }
+        let begun = |c: &Spare| c.tail.parent().is_some_and(|d| !d.as_os_str().is_empty() && c.base.join(d).is_dir());
+        let sure = only(all, |c| self.is_own(&c.to))
+            .or_else(|| only(all, |c| self.saves_in(&c.to)))
+            .or_else(|| only(all, |c| c.to == path))
+            .or_else(|| only(all, begun));
+        if sure.is_some() {
+            return sure;
+        }
+        // A folder with nothing in it but the next one and the prefix says nothing by its name: the player, or
+        // Lutris, gave it that.
+        let bare = |c: &Spare| {
+            let inner = all.iter().map(|o| o.base).filter(|b| *b != c.base && b.starts_with(c.base));
+            let known: Vec<&Path> = inner.chain([&c.to]).map(PathBuf::as_path).chain([prefix]).collect();
+            known.len() > 2
+                && std::fs::read_dir(c.base).into_iter().flatten().flatten().map(|e| e.path()).all(|e| {
+                    let name = e.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+                    let wine = prefix == c.base && (WINES.contains(&name.as_str()) || name.ends_with(".reg"));
+                    wine || name.starts_with('.') || known.iter().any(|k| k.starts_with(&e))
+                })
+        };
+        // How many folders above the saves have the names they had.
+        let alike = |c: &Spare| {
+            let names = c.was.components().rev().zip(c.base.components().rev());
+            names.take_while(|(a, b)| matches!(a, Component::Normal(_)) && a == b).count()
+        };
+        let most = all.iter().filter(|c| !bare(c)).map(alike).max().filter(|n| *n > 0);
+        if let Some(most) = most {
+            return only(all, |c| !bare(c) && alike(c) == most);
+        }
+        only(all, |c| {
+            let name = c.base.file_name().map(|n| n.to_string_lossy().to_lowercase());
+            self.folder_names.iter().any(|n| Some(n.to_lowercase()) == name) && !bare(c)
+        })
     }
 
     /// `rel` was in a folder that held the game's own folder and its prefix: where the list has it in the
     /// game's folder now. That it was the game's own is told by its name, the same as now or the list's.
     /// None when the list has it as it is.
-    fn further_in(
-        &self,
-        path: &Path,
-        rel: &Path,
-        files: &[PathBuf],
-        places: &Places,
-    ) -> Option<Result<PathBuf, Error>> {
+    fn further_in(&self, rel: &Path, files: &[PathBuf], places: &Places) -> Option<PathBuf> {
         if self.bases.iter().any(|b| self.listed(&b.join(rel), files, places)) {
             return None;
         }
@@ -848,10 +956,7 @@ impl Now<'_> {
             Some((b, below(parts.iter().position(is)?)))
         };
         let (b, rest) = self.bases.iter().find_map(same).or_else(lists)?;
-        if self.further.is_some() {
-            return self.of_two(path, &rest, files, places);
-        }
-        Some(b.join(rest)).filter(|at| self.listed(at, files, places)).map(Ok)
+        Some(b.join(rest)).filter(|at| self.listed(at, files, places))
     }
 
     /// In the game's install folder: as it is now.
@@ -882,7 +987,20 @@ impl Now<'_> {
             }
             (install, _) => (*install).clone(),
         };
-        match &install {
+        self.in_folder(install.as_ref(), path, was, rel, files, places)
+    }
+
+    /// `rel` of the folder `was`, which is `install` now.
+    fn in_folder(
+        &self,
+        install: Option<&PathBuf>,
+        path: &Path,
+        was: &Path,
+        rel: &Path,
+        files: &[PathBuf],
+        places: &Places,
+    ) -> Result<PathBuf, Error> {
+        match install {
             Some(b) if same_dir(was, b) => Ok(b.join(rel)),
             Some(b) if walk::kind_of(b) == Kind::Dir => {
                 let to = b.join(rel);
@@ -1093,11 +1211,8 @@ impl Now<'_> {
         let to = p.join(rel);
         // Beside the prefix's drive: Lutris' folder for the game was its prefix.
         let beside = self.lutris && !rel.starts_with("drive_c");
-        if beside {
-            let two = self.of_two(path, rel, files, places);
-            if let Some(to) = two.or_else(|| self.further_in(path, rel, files, places)) {
-                return to;
-            }
+        if let Some(to) = self.further_in(rel, files, places).filter(|_| beside) {
+            return Ok(to);
         }
         if self.installed_at(&to) && (!beside || self.listed(&to, files, places)) {
             return Ok(to);
@@ -1128,9 +1243,7 @@ impl Now<'_> {
             }
         }
         if let [one] = cands.as_slice() {
-            let further = self.further.as_ref().and_then(|b| one.strip_prefix(b).ok());
-            let two = further.and_then(|rel| self.of_two(path, rel, files, places));
-            return two.unwrap_or_else(|| Ok(one.clone()));
+            return Ok(one.clone());
         }
         // The same prefix, and no sign that the game's folder moved in it.
         if cands.is_empty()

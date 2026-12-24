@@ -94,6 +94,9 @@
   when the game is outside its Wine prefix.
 - Restoring saves from a game's own folder to a game that a Lutris installer set up puts them beside the game, not in
   the Wine prefix's top folder.
+- **More saves of Windows games in Lutris are found and go back to the right folder**: also when Lutris has the folder
+  above the game's, and when the Wine prefix is in the same folder. If more than one of the game's folders could be the
+  one, Restore names them and changes nothing.
 - **Saves of Linux games started by a Flatpak Steam, Heroic or Lutris are found.** Those launchers give their games a
   data folder of their own, and Lodestar looked only in your home folder. (Also those a game keeps in a folder of its
   own in `~/.local`.) A backup also goes from a Flatpak launcher to
