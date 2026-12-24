@@ -522,14 +522,39 @@ fn fits(places: &Places, root: &Path, files: &[PathBuf]) -> bool {
 
 impl Now<'_> {
     /// Where the folder `r` with `files` goes.
+    ///
+    /// The backup may have two sets of saves, in two places that the list spells out in the folder of a game in Lutris,
+    /// one with the end of the other's name (`Save` and `Valley/Save`). Then both go where they show that they belong,
+    /// or neither: they would change places, or one would go over the other.
     fn place(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
-        let to = self.with_the_other(r, files, places)?;
+        let to = self.placed(r, files, places);
+        let twins = |a: &Path, b: &Path| a.ends_with(b) || b.ends_with(a);
+        let two = self.by_the_others(r, files, places, twins).map(|(_, other, sure)| (other, sure));
+        let by_hand = |other: &Path| {
+            Error::Unplaced(format!(
+                "This backup has two sets of {}'s saves, from {} and from {}, and Lodestar can't tell which goes where \
+                 here. You can put them back by hand: the backup is a zip file, and Open folder in the game's Save \
+                 backups shows it.",
+                self.name,
+                r.path,
+                other.display()
+            ))
+        };
+        let to = match (to, &two) {
+            (to, None) => to?,
+            (Ok(to), Some((_, Some(sure)))) if same_ci(sure, &to) => to,
+            // (Not against a folder that the player added.)
+            (Ok(to), Some((_, Some(sure)))) if !self.is_own(&to) => sure.clone(),
+            (Err(_), Some((_, Some(sure)))) => sure.clone(),
+            (_, Some((other, _))) => return Err(by_hand(other)),
+        };
         // (Its own folder is still there, whatever the rules said: another one's saves may be the game's other ones.)
         let same = |old: &Path| same_dir(old, &to) || self.windows && same_ci(old, &to);
         match self.still_there(r, files) {
-            Some(old) if !same(&old) && !(self.own.contains(&to) && !self.whole(&to)) => {
-                Err(self.one_of_these(Path::new(&r.path), &[old, to], false))
-            }
+            Some(old) if !same(&old) && !(self.own.contains(&to) && !self.whole(&to)) => Err(match &two {
+                Some((other, _)) => by_hand(other),
+                None => self.one_of_these(Path::new(&r.path), &[old, to], false),
+            }),
             _ => Ok(to),
         }
     }
@@ -546,27 +571,16 @@ impl Now<'_> {
         has.then_some(path)
     }
 
-    /// Where `r` goes by the rules, and by the other set of saves when the backup has two.
-    fn with_the_other(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
-        let to = self.placed(r, files, places);
-        let Some((other, sure)) = self.of_two_sets(r, files, places) else { return to };
-        // (Both or neither: they would change places, or one would go over the other.)
-        to.ok().filter(|to| sure.is_some_and(|sure| same_ci(&sure, to))).ok_or_else(|| {
-            Error::Unplaced(format!(
-                "This backup has two sets of {}'s saves, from {} and from {}, and Lodestar can't tell which goes where \
-                 here. You can put them back by hand: the backup is a zip file, and Open folder in the game's Save \
-                 backups shows it.",
-                self.name,
-                r.path,
-                other.display()
-            ))
-        })
-    }
-
-    /// The backup has saves in two places that the list spells out in the folder of a game in Lutris, one with the
-    /// end of the other's name (`Save` and `Valley/Save`), and the folder `r` is one of them. Then it is known what
-    /// the game's folder was, but not always which one it is now: the other one, and where `r` goes if that is clear.
-    fn of_two_sets(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Option<(PathBuf, Option<PathBuf>)> {
+    /// What the game's folder in Lutris was, shown by the backup's other folders: `r` and they are in places that the
+    /// list spells out in one folder. That doesn't always say which one it is now. So: that folder, one of the others, and
+    /// where `r` goes if that is clear. (`like`: which of the others count, by the place of `r` and theirs.)
+    fn by_the_others(
+        &self,
+        r: &RootRec,
+        files: &[PathBuf],
+        places: &Places,
+        like: impl Fn(&Path, &Path) -> bool,
+    ) -> Option<(PathBuf, PathBuf, Option<PathBuf>)> {
         let path = Path::new(&r.path);
         if !self.lutris || files.is_empty() || r.added != Added::No || self.own.iter().any(|o| o == path) {
             return None;
@@ -580,20 +594,28 @@ impl Now<'_> {
             .map(|x| x.rest.iter().take_while(|n| !n.contains(['*', '?', '['])).map(|n| n.to_lowercase()).collect())
             .collect();
         let listed = |rel: &Path| !rel.as_os_str().is_empty() && lines.iter().any(|l| l.starts_with(rel));
-        // The game's folder then, the place below it, and the other one.
-        let mut then: Vec<(PathBuf, PathBuf, PathBuf, PathBuf)> = vec![];
+        // The game's folder then, the place below it, and the others.
+        type Others<'a> = Vec<(PathBuf, &'a PathBuf)>;
+        let mut then: Vec<(&Path, &Path, Others)> = vec![];
         for was in path.ancestors().skip(1) {
             let Ok(rel) = path.strip_prefix(was) else { continue };
-            for t in self.then.iter().filter(|t| *t != path && listed(&low(rel))) {
-                let Ok(other) = low(t).strip_prefix(low(was)).map(Path::to_path_buf) else { continue };
-                if listed(&other) && (other.ends_with(low(rel)) || low(rel).ends_with(&other)) {
-                    then.push((was.to_path_buf(), rel.to_path_buf(), other, t.clone()));
-                }
+            if !listed(&low(rel)) {
+                continue;
+            }
+            let others = self.then.iter().filter(|t| *t != path);
+            let others = others.filter_map(|t| Some((low(t).strip_prefix(low(was)).ok()?.to_path_buf(), t)));
+            let others: Vec<_> = others.filter(|(o, _)| listed(o) && like(&low(rel), o)).collect();
+            if !others.is_empty() {
+                then.push((was, rel, others));
             }
         }
-        let (was, rel, other, t) = then.first()?;
+        // (A folder in the game's that has the same places again shows less of them.)
+        let most = then.iter().map(|(_, _, others)| others.len()).max()?;
+        then.retain(|(_, _, others)| others.len() == most);
+        let (was, rel, others) = then.first()?;
+        let (was, other) = (was.to_path_buf(), others.first()?.1.clone());
         if then.len() > 1 {
-            return Some((t.clone(), None));
+            return Some((was, other, None));
         }
         let mut bases: Vec<&PathBuf> = self.bases.iter().collect();
         bases.sort_by_key(|b| b.components().count());
@@ -603,9 +625,17 @@ impl Now<'_> {
             super::lutris::BIN_DIRS.contains(&name.as_str())
         };
         bases.retain(|b| *b == outer || !bin(b));
-        // The only one of the game's folders, or the only one with saves in both places, or the one that is in the
-        // outer one as the game's was in the folder that the backup names.
-        let both = |b: &&PathBuf| [rel, other].iter().all(|d| self.saves_in(&find_dir(b, d)));
+        // The only one of the game's folders (when it isn't the program's, further in), or the only one with saves in
+        // all of these places, or the one that is in the outer one as the game's was in the folder that the backup
+        // names.
+        let to = |base: &'_ PathBuf| find_dir(base, rel);
+        let whole = |b: &&PathBuf| {
+            let (was, tail, to) = (was.clone(), rel.to_path_buf(), to(b));
+            let c = Spare { base: b, was, tail, to, lines: vec![], spelled: true };
+            self.maybe_above(&c, path).is_none()
+        };
+        let all =
+            |b: &&PathBuf| self.saves_in(&to(b)) && others.iter().all(|(other, _)| self.saves_in(&find_dir(b, other)));
         let inside = named(r, "<base>").and_then(|(base, _)| was.strip_prefix(base).map(low).ok());
         let same = |b: &&PathBuf| {
             inside
@@ -616,8 +646,10 @@ impl Now<'_> {
             let mut some = bases.iter().copied().filter(|b| is(b));
             some.next().filter(|_| some.next().is_none())
         };
-        let base = one(&|_| true).or_else(|| one(&both)).or_else(|| one(&same));
-        Some((t.clone(), base.map(|b| find_dir(b, rel))))
+        let base = one(&|_| true).filter(whole).or_else(|| one(&all)).or_else(|| one(&same));
+        // (Only where the list has these very files.)
+        let to = base.map(to).filter(|to| self.listed(to, files, places));
+        Some((was, other, to))
     }
 
     fn placed(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
@@ -1065,7 +1097,7 @@ impl Now<'_> {
             all.retain(|c| c.base == base);
             every.retain(|c| c.base == base);
         }
-        if let Some(to) = self.of_two_listed(r, &every, rests.first(), &patterns, p) {
+        if let Some(to) = self.of_two_listed((r, files, places), &every, rests.first(), &patterns, p) {
             return Some(to);
         }
         if self.bases.len() == 1 && told.is_none() {
@@ -1165,7 +1197,7 @@ impl Now<'_> {
     /// it can't be told. None: there aren't several, or nothing speaks against the backup's own.
     fn of_two_listed(
         &self,
-        r: &RootRec,
+        (r, files, places): (&RootRec, &[PathBuf], &Places),
         all: &[Spare],
         rest: Option<&Spare>,
         lines: &[walk::Pattern],
@@ -1178,14 +1210,14 @@ impl Now<'_> {
             let plain = c.lines.iter().filter(|i| folders(i).all(|n| !n.contains(['*', '?', '['])));
             plain.map(|i| lines[*i].rest.join("/").to_lowercase()).collect()
         };
-        let places: Vec<(&Spare, Vec<String>)> = all
+        let spots: Vec<(&Spare, Vec<String>)> = all
             .iter()
             .filter(|c| !c.tail.as_os_str().is_empty())
             .map(|c| (c, spelled(c)))
             .filter(|(_, lines)| !lines.is_empty())
             .collect();
         let apart = |a: &[String], b: &[String]| !a.iter().any(|l| b.contains(l));
-        if !places.iter().any(|(_, a)| places.iter().any(|(_, b)| apart(a, b))) {
+        if !spots.iter().any(|(_, a)| spots.iter().any(|(_, b)| apart(a, b))) {
             return None;
         }
         // The backup has the other one too, from the same folder: then its own place is clear.
@@ -1196,7 +1228,7 @@ impl Now<'_> {
                 self.then.iter().any(|t| t != path && low(t) == other)
             }
         };
-        if places.iter().any(|(a, _)| places.iter().any(|(b, _)| beside(a, b))) {
+        if spots.iter().any(|(a, _)| spots.iter().any(|(b, _)| beside(a, b))) {
             return None;
         }
         if let Some(c) = self.added_one(all) {
@@ -1204,9 +1236,22 @@ impl Now<'_> {
         }
         let has = self.saved(all, lines);
         let has: Vec<&Spare> =
-            has.iter().map(|i| &all[*i]).filter(|c| places.iter().any(|(o, _)| o.to == c.to)).collect();
+            has.iter().map(|i| &all[*i]).filter(|c| spots.iter().any(|(o, _)| o.to == c.to)).collect();
+        // (Or where the backup's other folders show that it belongs, unless only another place has saves, which none of
+        // those was.)
+        let sure = self.by_the_others(r, files, places, |_, _| true).and_then(|(was, _, to)| Some((was, to?)));
         if let [one] = has.as_slice() {
-            return Some(Ok(one.to.clone()));
+            let low = |p: &Path| PathBuf::from(low(p));
+            let of = |was: &Path| {
+                let spot = low(&was.join(&one.tail));
+                let below = |t: &&PathBuf| *t != path && low(t) != low(was) && low(t).starts_with(low(was));
+                self.then.iter().filter(below).any(|t| low(t).starts_with(&spot) || spot.starts_with(low(t)))
+            };
+            let to = sure.filter(|(was, _)| of(was)).map(|(_, to)| to);
+            return Some(Ok(to.unwrap_or_else(|| one.to.clone())));
+        }
+        if let Some((_, to)) = sure {
+            return Some(Ok(to));
         }
         // (In a prefix it is named from the prefix.)
         let drive = || at_drive(path).and_then(|(_, rel)| all.iter().find(|c| same_ci(&c.to, &prefix.join(&rel))));
@@ -1215,18 +1260,14 @@ impl Now<'_> {
             let first = |c: &Spare| c.tail.iter().next().and_then(|d| folder_in(c.base, d));
             let its = spelled(rest);
             // (Not when it is the game's own folder: then the game may have another one in it.)
-            let others = || places.iter().filter(|(_, lines)| apart(lines, &its)).map(|(c, _)| *c);
+            let others = || spots.iter().filter(|(_, lines)| apart(lines, &its)).map(|(c, _)| *c);
             others().all(|c| long(c) < long(rest) || first(c).is_none())
                 && (others().all(|c| long(c) > long(rest)) || first(rest).is_some_and(|d| !self.whole(&d)))
         });
         if has.is_empty() && clear {
             return None;
         }
-        Some(Err(self.one_of_these(
-            path,
-            &places.iter().map(|(c, _)| c.to.clone()).collect::<Vec<_>>(),
-            has.is_empty(),
-        )))
+        Some(Err(self.one_of_these(path, &spots.iter().map(|(c, _)| c.to.clone()).collect::<Vec<_>>(), has.is_empty())))
     }
 
     /// The one of `all` that the player added, or the only one in a folder they added. (Not the game's whole folder:

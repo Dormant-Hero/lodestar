@@ -2280,6 +2280,80 @@ fn a_set_of_saves_never_goes_over_the_other_while_its_own_folder_is_there() {
     }
 }
 
+/// A backup with several of the places that the list spells out in the game's folder shows which folder that was. So
+/// each goes to its own place at once, as long as only one folder here can be the game's.
+#[test]
+fn saves_from_several_listed_places_show_what_the_games_folder_was() {
+    let lists: [(&[&str], &[&str]); 3] = [
+        (&["<base>/x64/s/Saves/W*", "<base>/x86/s/Saves/W*", "<base>/s/Saves/W*"], &["x64/s/Saves", "x86/s/Saves"]),
+        (
+            &[
+                "<base>/config/a.ini",
+                "<base>/config/top",
+                "<base>/saves",
+                "<base>/D/HD/config/top",
+                "<base>/D/HD/saves",
+            ],
+            &["config/top", "saves", "D/HD/config/top", "D/HD/saves"],
+        ),
+        (&["<base>/Save", "<base>/Full/Save"], &["Save", "Full/Save"]),
+    ];
+    let mut wrong = vec![];
+    for (list, sets) in lists {
+        // (Lutris' folder for the game and its program there, and the prefix: before, and now. None: the same PC, and
+        // the saves are gone.)
+        for (was, now) in [
+            (("Games/Lib/drive_c/GOG Games/Valley", "Games/Lib"), None),
+            (("Games/Valley", "wine/old"), None),
+            (("Games/Valley", "wine/old"), Some(("wine/all/drive_c/GOG Games/Valley", "wine/all"))),
+            (("Games/Lib/drive_c/GOG Games/Valley", "Games/Lib"), Some(("New/drive_c/Games/Valley copy", "New"))),
+            (("Games/Lib/drive_c/GOG Games/Valley", "Games/Lib"), Some(("New/Valley", "wine/new"))),
+        ] {
+            for there in 0..1usize << sets.len() {
+                let case = format!("{sets:?} {was:?} -> {now:?}, {there:b} there");
+                let mut w = world(list);
+                let (old, oldp) = (w.home.join(was.0), w.home.join(was.1));
+                prefix(&oldp, "player");
+                let id = in_lutris(&mut w, &old, &old.join("x.exe"), &oldp);
+                for (i, d) in sets.iter().enumerate() {
+                    put(&old.join(d).join("W1.sav"), format!("save {i}").as_bytes());
+                }
+                if list[0].contains("a.ini") {
+                    put(&old.join("config/a.ini"), b"a setting");
+                }
+                w.back_up(id, Kind::Manual);
+                let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                let (new, id) = match now {
+                    None => {
+                        sets.iter().for_each(|d| fs::remove_dir_all(old.join(d)).unwrap());
+                        (old, id)
+                    }
+                    Some((new, p)) => {
+                        fs::remove_dir_all(w.home.join("Games")).unwrap();
+                        let (new, p) = (w.home.join(new), w.home.join(p));
+                        prefix(&p, "player");
+                        let id = in_lutris(&mut w, &new, &new.join("x.exe"), &p);
+                        (new, id)
+                    }
+                };
+                for (_, d) in sets.iter().enumerate().filter(|(i, _)| there >> i & 1 == 1) {
+                    put(&new.join(d).join("W1.sav"), b"a new game");
+                }
+                let said = w.restore(id, b);
+                let all = |(i, d): (usize, &&str)| {
+                    fs::read(new.join(d).join("W1.sav")).is_ok_and(|s| s == format!("save {i}").as_bytes())
+                };
+                if said.is_err() || !sets.iter().enumerate().all(all) {
+                    wrong.push(format!("{case}: {said:?}"));
+                } else if !matches!(w.page(id), SaveStatus::BackedUp { .. }) {
+                    wrong.push(format!("{case}: right, but the page says {:?}", w.page(id)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A backup with saves in both places that the list spells out in a Lutris game's folder, and the game is in another
 /// layout or folder now: each set goes to its own place, or nothing is written and the message says how to do it by
 /// hand. Whatever is there now, and whichever of the two folders the player added.
