@@ -359,7 +359,10 @@ impl Launcher {
         self.prelaunch.remove(&id);
         let scripts = &plan.scripts;
         if scripts.before_start.is_empty() {
-            job.spawn(&tx)?;
+            if let Err(e) = job.spawn(&tx) {
+                self.never_launched(id);
+                return Err(e);
+            }
             self.logs.insert(id, log_path);
             self.kinds.insert(id, r.kind);
             if tracked {
@@ -436,9 +439,18 @@ impl Launcher {
             self.active.retain(|a| *a != id);
             self.session_scripts.remove(&id);
             self.prelaunch.remove(&id);
+            self.never_launched(id);
             bail!("couldn't start the pre-launch thread: {e}");
         }
         Ok(())
+    }
+
+    /// The launch of `id` failed before it had a process: launcher hygiene lets go of it.
+    pub(super) fn never_launched(&mut self, id: GameId) {
+        self.steam_opened.remove(&id);
+        if self.hygiene_ids.remove(&id) {
+            let _ = self.hygiene_tx().send(hygiene::Msg::Exited(id));
+        }
     }
 
     pub(super) fn mark_active(&mut self, id: GameId) {

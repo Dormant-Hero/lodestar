@@ -2305,3 +2305,20 @@ fn an_epic_launch_is_handed_over_once_its_helper_says_so() {
         assert_eq!(l.epic_handing_over(id), waiting, "{word:?}");
     }
 }
+
+/// A launch that fails before it has a process: launcher hygiene lets go of it (else Steam's
+/// windows would stay hidden from then on).
+#[test]
+fn a_launch_that_never_was_is_over_for_hygiene_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    let (tx, rx) = crossbeam_channel::unbounded();
+    l.hygiene = Some(tx);
+    l.never_launched(7);
+    assert!(rx.try_recv().is_err(), "nothing was registered");
+    l.hygiene_ids.insert(7);
+    l.steam_opened.insert(7, Default::default());
+    l.never_launched(7);
+    assert!(matches!(rx.try_recv(), Ok(crate::launch::hygiene::Msg::Exited(7))));
+    assert!(l.hygiene_ids.is_empty() && l.steam_opened.is_empty());
+}
