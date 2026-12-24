@@ -135,6 +135,20 @@ impl Spare<'_> {
     }
 }
 
+/// One of the list's `lines` for the game's folder `base` has the file `f`.
+fn takes(lines: &[walk::Pattern], base: &Path, f: &Path) -> bool {
+    lines.iter().any(|x| x.base == base && x.takes(f))
+}
+
+/// The folder `name` in `d`, whatever its capitals.
+fn folder_in(d: &Path, name: &std::ffi::OsStr) -> Option<PathBuf> {
+    let same =
+        |e: &std::fs::DirEntry| e.file_name().to_string_lossy().to_lowercase() == name.to_string_lossy().to_lowercase();
+    Some(d.join(name))
+        .filter(|p| p.is_dir())
+        .or_else(|| std::fs::read_dir(d).ok()?.flatten().find(same).map(|e| e.path()).filter(|p| p.is_dir()))
+}
+
 /// The one of `all` that `is`, when it is the only one.
 fn only<'c, 'b>(all: &'c [Spare<'b>], is: impl Fn(&Spare) -> bool) -> Option<&'c Spare<'b>> {
     let mut some = all.iter().filter(|c| is(c));
@@ -771,9 +785,13 @@ impl Now<'_> {
     /// The player's own folders say that the saves in `path` go there. Below one that is the game's whole folder, or
     /// holds it, they don't: only that it is somewhere in there.
     fn added(&self, path: &Path) -> bool {
-        let whole = |o: &PathBuf| self.bases.iter().any(|b| b.starts_with(o));
         let file = |o: &PathBuf| o.parent() == Some(path) && walk::kind_of(o) != Kind::Dir;
-        self.own.iter().any(|o| path == o || path.starts_with(o) && !whole(o) || file(o))
+        self.own.iter().any(|o| path == o || path.starts_with(o) && !self.whole(o) || file(o))
+    }
+
+    /// `folder` is one of the game's own folders, or holds one.
+    fn whole(&self, folder: &Path) -> bool {
+        self.bases.iter().any(|b| b.starts_with(folder))
     }
 
     /// Where the player's own folders say the saves of `path` go, for a place that can't be worked
@@ -910,16 +928,6 @@ impl Now<'_> {
                 return None;
             }
         }
-        if self.bases.len() == 1 {
-            if let Some(why) = all.first().filter(|_| all.len() == 1).and_then(|c| self.maybe_above(c, path)) {
-                return Some(Err(why));
-            }
-            // (With only one, only what isn't in the same place below it as it was, or was beside a prefix's drive.)
-            let same = || named(r, "<base>").is_none_or(|(_, rel)| self.listed(&outer.join(rel), files, places));
-            if !p.starts_with(outer) && (at_drive(path).is_some() || name == "<base>" && same()) {
-                return None;
-            }
-        }
         // A program folder (`bin`) has the same name wherever the game is.
         let not_bin = |c: &Spare| {
             let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -931,6 +939,26 @@ impl Now<'_> {
         };
         all.retain(not_bin);
         every.retain(not_bin);
+        // The game's whole folder is theirs, and the list has a place right in it: it is that one of the game's
+        // folders, and where in it is chosen as always.
+        let told = only(&every, |c| self.own.contains(&c.to) && self.whole(&c.to)).map(|c| c.base);
+        if let Some(base) = told {
+            all.retain(|c| c.base == base);
+            every.retain(|c| c.base == base);
+        }
+        if let Some(to) = self.of_two_listed(r, &every, rests.first(), &patterns, p) {
+            return Some(to);
+        }
+        if self.bases.len() == 1 && told.is_none() {
+            if let Some(why) = all.first().filter(|_| all.len() == 1).and_then(|c| self.maybe_above(c, path)) {
+                return Some(Err(why));
+            }
+            // (With only one, only what isn't in the same place below it as it was, or was beside a prefix's drive.)
+            let same = || named(r, "<base>").is_none_or(|(_, rel)| self.listed(&outer.join(rel), files, places));
+            if !p.starts_with(outer) && (at_drive(path).is_some() || name == "<base>" && same()) {
+                return None;
+            }
+        }
         if every.len() > 1 {
             if let Some(c) = self.added_one(&every) {
                 return Some(Ok(c.to.clone()));
@@ -957,6 +985,7 @@ impl Now<'_> {
         }
         let one = match all.as_slice() {
             [] => return None,
+            [one] if told.is_some() => return Some(Ok(one.to.clone())),
             [one] => Some(one),
             _ => match self.added_one(&all).or_else(|| self.with_saves(&all, &patterns)) {
                 Some(c) => return Some(Ok(c.to.clone())),
@@ -1009,35 +1038,111 @@ impl Now<'_> {
         has.then(|| self.one_of_these(path, &[above.join(&c.tail), c.to.clone()], false))
     }
 
-    /// The one of `all` that the player added, or the only one in a folder they added.
+    /// For a list that spells out several places in the game's folder (`Save` and `Valley/Save`) the path in the
+    /// backup may fit more than one of `all`: which one depends on where the game's folder was in Lutris', and that
+    /// may be another one here. So it is the one with saves now. While none has any, the backup's own (`rest`) may be
+    /// it only if the first folder of the longer one says so: the game comes with that. Some: where it goes, or that
+    /// it can't be told. None: there aren't several, or nothing speaks against the backup's own.
+    fn of_two_listed(
+        &self,
+        r: &RootRec,
+        all: &[Spare],
+        rest: Option<&Spare>,
+        lines: &[walk::Pattern],
+        prefix: &Path,
+    ) -> Option<Result<PathBuf, Error>> {
+        let path = Path::new(&r.path);
+        // (The list's lines for each, as they are for any of the game's folders. Not those with a wildcard for a folder.)
+        let spelled = |c: &Spare| -> Vec<String> {
+            let folders = |i: &usize| lines[*i].rest.iter().take(c.tail.components().count());
+            let plain = c.lines.iter().filter(|i| folders(i).all(|n| !n.contains(['*', '?', '['])));
+            plain.map(|i| lines[*i].rest.join("/").to_lowercase()).collect()
+        };
+        let places: Vec<(&Spare, Vec<String>)> = all
+            .iter()
+            .filter(|c| !c.tail.as_os_str().is_empty())
+            .map(|c| (c, spelled(c)))
+            .filter(|(_, lines)| !lines.is_empty())
+            .collect();
+        let apart = |a: &[String], b: &[String]| !a.iter().any(|l| b.contains(l));
+        if !places.iter().any(|(_, a)| places.iter().any(|(_, b)| apart(a, b))) {
+            return None;
+        }
+        // The backup has the other one too, from the same folder: then its own place is clear.
+        let low = |p: &Path| p.to_string_lossy().to_lowercase();
+        let beside = |a: &Spare, b: &Spare| {
+            a.tail != b.tail && {
+                let other = low(&a.was.join(&b.tail));
+                self.then.iter().any(|t| t != path && low(t) == other)
+            }
+        };
+        if places.iter().any(|(a, _)| places.iter().any(|(b, _)| beside(a, b))) {
+            return None;
+        }
+        if let Some(c) = self.added_one(all) {
+            return Some(Ok(c.to.clone()));
+        }
+        let has = self.saved(all, lines);
+        let has: Vec<&Spare> =
+            has.iter().map(|i| &all[*i]).filter(|c| places.iter().any(|(o, _)| o.to == c.to)).collect();
+        if let [one] = has.as_slice() {
+            return Some(Ok(one.to.clone()));
+        }
+        // (In a prefix it is named from the prefix.)
+        let drive = || at_drive(path).and_then(|(_, rel)| all.iter().find(|c| c.to == prefix.join(&rel)));
+        let clear = rest.or_else(drive).is_some_and(|rest| {
+            let long = |c: &Spare| c.tail.components().count();
+            let first = |c: &Spare| c.tail.iter().next().and_then(|d| folder_in(c.base, d));
+            let its = spelled(rest);
+            // (Not when it is the game's own folder: then the game may have another one in it.)
+            let others = || places.iter().filter(|(_, lines)| apart(lines, &its)).map(|(c, _)| *c);
+            others().all(|c| long(c) < long(rest) || first(c).is_none())
+                && (others().all(|c| long(c) > long(rest)) || first(rest).is_some_and(|d| !self.whole(&d)))
+        });
+        if has.is_empty() && clear {
+            return None;
+        }
+        Some(Err(self.one_of_these(path, &places.iter().map(|(c, _)| c.to.clone()).collect::<Vec<_>>(), true)))
+    }
+
+    /// The one of `all` that the player added, or the only one in a folder they added. (Not the game's whole folder:
+    /// that doesn't say where in it.)
     fn added_one<'c, 'b>(&self, all: &'c [Spare<'b>]) -> Option<&'c Spare<'b>> {
-        only(all, |c| self.own.contains(&c.to)).or_else(|| only(all, |c| self.is_own(&c.to)))
+        only(all, |c| self.own.contains(&c.to) && !self.whole(&c.to)).or_else(|| only(all, |c| self.is_own(&c.to)))
+    }
+
+    /// Which of `all` have saves now. (`lines`: the list's for the game's folders.)
+    fn saved(&self, all: &[Spare], lines: &[walk::Pattern]) -> Vec<usize> {
+        // (A save is only of the innermost that holds it; right in the game's folder, only what the list has there.)
+        let depth = |p: &Path| p.components().count();
+        let holds =
+            |c: &Spare, f: &Path| f.starts_with(&c.to) && (!c.tail.as_os_str().is_empty() || takes(lines, c.base, f));
+        let inner = |f: PathBuf| {
+            let of = all.iter().enumerate().filter(|(_, c)| holds(c, &f));
+            of.max_by_key(|(_, c)| depth(&c.to)).map(|(i, _)| i)
+        };
+        let mut has: Vec<usize> = self.saves_now().filter_map(inner).collect();
+        has.sort();
+        has.dedup();
+        has
+    }
+
+    /// The game's saves that are here now.
+    fn saves_now(&self) -> impl Iterator<Item = PathBuf> {
+        self.located.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)))
     }
 
     /// The only one of `all` with saves now. (`lines`: the list's for the game's folders.)
     fn with_saves<'c, 'b>(&self, all: &'c [Spare<'b>], lines: &[walk::Pattern]) -> Option<&'c Spare<'b>> {
-        // (A save is only of the innermost that holds it; right in the game's folder, only what the list has there.)
-        let taken = |base: &PathBuf, f: &Path| lines.iter().any(|x| x.base == *base && x.takes(f));
-        let now: Vec<PathBuf> =
-            self.located.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
-        let depth = |p: &Path| p.components().count();
-        let holds = |c: &Spare, f: &Path| f.starts_with(&c.to) && (!c.tail.as_os_str().is_empty() || taken(c.base, f));
-        let inner = |f: &PathBuf| {
-            let of = all.iter().enumerate().filter(|(_, c)| holds(c, f));
-            of.max_by_key(|(_, c)| depth(&c.to)).map(|(i, _)| i)
-        };
-        let mut has: Vec<usize> = now.iter().filter_map(inner).collect();
-        has.sort();
-        has.dedup();
-        match has.as_slice() {
+        match self.saved(all, lines).as_slice() {
             [one] => return all.get(*one),
             [_, _, ..] => return None,
             [] => {}
         }
         // The game has others of its saves in one of these folders.
         let theirs = |c: &Spare| {
-            let others = |f: &PathBuf| all.iter().any(|o| o.base != c.base && taken(o.base, f));
-            now.iter().any(|f| taken(c.base, f) && !others(f))
+            let others = |f: &Path| all.iter().any(|o| o.base != c.base && takes(lines, o.base, f));
+            self.saves_now().any(|f| takes(lines, c.base, &f) && !others(&f))
         };
         only(all, theirs)
     }
@@ -1085,23 +1190,15 @@ impl Now<'_> {
     /// How many of the folders the saves go in below `c`'s are there already. None that the program is in: that may
     /// be the game's own folder and not one of these, but for an Unreal game (`Valley/Binaries` beside `Valley/Saved`).
     fn begun(&self, c: &Spare) -> usize {
-        let named = |d: &Path, name: &std::ffi::OsStr| {
-            let same = |e: &std::fs::DirEntry| {
-                e.file_name().to_string_lossy().to_lowercase() == name.to_string_lossy().to_lowercase()
-            };
-            Some(d.join(name))
-                .filter(|p| p.is_dir())
-                .or_else(|| std::fs::read_dir(d).ok()?.flatten().find(same).map(|e| e.path()).filter(|p| p.is_dir()))
-        };
         let mut parts = c.tail.iter();
         if let (Some(project), Some(saved)) = (parts.next(), parts.next())
             && saved.eq_ignore_ascii_case("Saved")
-            && named(c.base, project).is_some_and(|d| named(&d, "Binaries".as_ref()).is_some())
+            && folder_in(c.base, project).is_some_and(|d| folder_in(&d, "Binaries".as_ref()).is_some())
         {
             return usize::MAX;
         }
         let (mut at, mut n) = (c.base.clone(), 0);
-        while let Some(d) = c.tail.iter().nth(n).and_then(|name| named(&at, name)) {
+        while let Some(d) = c.tail.iter().nth(n).and_then(|name| folder_in(&at, name)) {
             (at, n) = (d, n + 1);
         }
         if self.bases.iter().any(|b| b.starts_with(&at)) { 0 } else { n }

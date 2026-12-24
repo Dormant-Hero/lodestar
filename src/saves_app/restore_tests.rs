@@ -1897,10 +1897,24 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
     ];
     // Two that the list spells out, in folders inside each other: the same layout in another folder of Lutris', and
     // others.
-    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/x.exe", &[], true));
+    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/x.exe", &[], false));
     rows.push(odd(PAIR, "Valley/Save/slot.sav", "Game/Save/slot.sav", "New/Valley", "Game/x.exe", &[], false));
     rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/Client/x.exe", &[], false));
-    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/bin/x.exe", &[], true));
+    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/bin/x.exe", &[], false));
+    // The game was further in and isn't now, or the other way round.
+    for lutris in ["Games/Valley", "New/Valley", "New/Lib"] {
+        rows.push(odd(PAIR, "Valley/Save/slot.sav", "Save/slot.sav", lutris, "x.exe", &[], false));
+        rows.push(odd(PAIR, "Valley/Save/slot.sav", "Save/slot.sav", lutris, "bin/x.exe", &[], false));
+        rows.push(odd(PAIR, "Save/slot.sav", "Valley/Save/slot.sav", lutris, "Valley/x.exe", &[], false));
+        rows.push(odd(PAIR, "Save/slot.sav", "Valley/Save/slot.sav", lutris, "Valley/bin/x.exe", &[], false));
+        rows.push(odd(PAIR, "Save/slot.sav", "Game/Save/slot.sav", lutris, "Game/x.exe", &[], false));
+        // The game had its own `Valley`, and is in a folder of that name now: the backup is the same as that of a game
+        // that was in such a folder, so it can't be told.
+        rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Valley/Save/slot.sav", lutris, "Valley/x.exe", &[], false));
+        // The same place in the game's folder: its first folder is there, or the other one's isn't.
+        rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", lutris, "x.exe", &["Valley/a.pak"], true));
+        rows.push(odd(PAIR, "Save/slot.sav", "Save/slot.sav", lutris, "x.exe", &[], true));
+    }
     // The program in a folder for programs.
     rows.push(odd(SAVE, "Save/slot.sav", "Save/slot.sav", "New/Valley", "bin/x.exe", &["setup.exe"], true));
     // Its old place is in the folder it saves in now.
@@ -2048,6 +2062,75 @@ fn a_lutris_games_whole_folder_added_doesnt_bring_back_the_old_place() {
         }
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The player added the game's whole folder, and the list has a place right in it: that says which folder is the
+/// game's, and the saves go where they go in it without that.
+#[test]
+fn a_whole_folder_with_a_listed_place_right_in_it_says_only_which_folder() {
+    let mut wrong = vec![];
+    for (list, save) in [
+        (&["<base>/*.sav", "<base>/Save/*.sav"][..], "Save/slot.sav"),
+        (&["<base>/*.sav", "<base>/Save/*.sav"], "slot.sav"),
+        (&["<base>/*.sav"], "slot.sav"),
+    ] {
+        for exe in ["x.exe", "bin/x.exe", "Client/x.exe"] {
+            for from in ["", "Valley"] {
+                for (new, p) in [("New/Lib", "New/wine"), ("New/Lib", "New/Lib/prefix"), ("Games/Valley", "Games/wine")]
+                {
+                    let case = format!("{list:?} {from}/{save} -> {new}/{save} with {exe}, prefix {p}");
+                    let mut w = world(list);
+                    let old = w.home.join("Games/Valley");
+                    let oldp = w.home.join("Games/wine");
+                    prefix(&oldp, "player");
+                    let id = in_lutris(&mut w, &old, &old.join(from).join("x.exe"), &oldp);
+                    put(&old.join(from).join(save), b"the save");
+                    w.back_up(id, Kind::Manual);
+                    let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                    fs::remove_dir_all(w.home.join("Games")).unwrap();
+                    let (new, p) = (w.home.join(new), w.home.join(p));
+                    prefix(&p, "player");
+                    let id = in_lutris(&mut w, &new, &new.join(exe), &p);
+                    fs::create_dir_all(&new).unwrap();
+                    w.st.add_own_save_folder(id, new.clone());
+                    settle(&mut w.st);
+                    let said = w.restore(id, b);
+                    let went: Vec<_> =
+                        files(&new).into_iter().filter(|(_, v)| v == b"the save").map(|(f, _)| f).collect();
+                    if said.is_err() || went != [new.join(save)] {
+                        wrong.push(format!("{case}: {said:?} {went:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// A game with saves in both of the list's places, one below a folder with the name of the game's: each goes back to
+/// its own, on this computer and in a folder with another name, also when only one of them has saves now.
+#[test]
+fn saves_in_two_listed_places_of_a_lutris_game_each_go_back_to_their_own() {
+    for there in [&[][..], &["Save"], &["Valley/Save"]] {
+        for new in ["Games/Valley", "New/Lib"] {
+            let mut w = world(&["<base>/Save", "<base>/Valley/Save"]);
+            let (old, p) = (w.home.join("Games/Valley"), w.home.join("wine"));
+            prefix(&p, "player");
+            let id = in_lutris(&mut w, &old, &old.join("x.exe"), &p);
+            put(&old.join("Save/slot.sav"), b"one");
+            put(&old.join("Valley/Save/slot.sav"), b"two");
+            w.back_up(id, Kind::Manual);
+            let b = w.st.latest_backup(id).unwrap().path;
+            fs::remove_dir_all(&old).unwrap();
+            let new = w.home.join(new);
+            let id = in_lutris(&mut w, &new, &new.join("x.exe"), &p);
+            put(&new.join("Valley/a.pak"), b"the game's");
+            there.iter().for_each(|d| put(&new.join(d).join("slot.sav"), b"a new game"));
+            w.restore(id, b).unwrap_or_else(|why| panic!("{there:?} {new:?}: {why}"));
+            assert_eq!(fs::read(new.join("Save/slot.sav")).unwrap(), b"one", "{there:?} {new:?}");
+            assert_eq!(fs::read(new.join("Valley/Save/slot.sav")).unwrap(), b"two", "{there:?} {new:?}");
+        }
+    }
 }
 
 /// The list has more than one place in the game's folder, or one that a folder above the game is named like: the
