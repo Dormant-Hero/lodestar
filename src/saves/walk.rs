@@ -106,6 +106,8 @@ pub struct Found {
     pub roots: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     /// Links and special files met (never followed or read).
     pub skipped: Vec<PathBuf>,
+    /// Folders that couldn't be read, or lie too deep: what is in them isn't in `roots`.
+    pub unread: Vec<PathBuf>,
     /// Files of an emulated game that the last check (`emu::guard`) refused.
     pub refused: usize,
     /// The walk stopped at [`MAX_FILES`].
@@ -152,6 +154,12 @@ impl Found {
         self.skip.iter().any(|s| p.starts_with(s))
     }
 
+    fn cant_read(&mut self, dir: &Path) {
+        if !self.skips(dir) && !self.unread.iter().any(|d| d == dir) {
+            self.unread.push(dir.to_path_buf());
+        }
+    }
+
     fn add(&mut self, root: &Path, rel: PathBuf) -> bool {
         if self.skips(&root.join(&rel)) {
             return true;
@@ -179,6 +187,11 @@ pub enum Kind {
     /// A link, a device, a socket …
     Other,
     Missing,
+}
+
+/// `p` can't be looked at, as the folder it is in may not be read.
+fn denied(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
 }
 
 pub fn kind_of(p: &Path) -> Kind {
@@ -231,6 +244,10 @@ fn resolve_literal(base: &Path, parts: &[String], ci: bool, out: &mut Found) -> 
         }
         let exact = p.join(part);
         let next = match kind_of(&exact) {
+            Kind::Missing if denied(&exact) => {
+                out.cant_read(&p);
+                return None;
+            }
             Kind::Missing if ci => find_ci(&p, part)?,
             Kind::Missing => return None,
             _ => exact,
@@ -271,9 +288,22 @@ fn walk_parts(
     depth: usize,
     out: &mut Found,
 ) {
+    // (What can't be read in the home folder, AppData … needn't be the game's.)
+    let its = !broad.iter().any(|b| b == root);
     if out.too_many || depth > MAX_DEPTH {
+        if its && !out.too_many {
+            out.cant_read(dir);
+        }
         return;
     }
+    let in_it = |out: &mut Found| {
+        let before = out.unread.len();
+        let v = entries(dir, out);
+        if !its {
+            out.unread.truncate(before);
+        }
+        v
+    };
     let Some((part, after)) = rest.split_first() else {
         // Matched: a folder means all of it, and is a save folder of its own.
         match kind_of(dir) {
@@ -297,7 +327,7 @@ fn walk_parts(
             return;
         }
         // … or one more, and still `**`.
-        for (name, path) in entries(dir, out) {
+        for (name, path) in in_it(out) {
             if kind_of(&path) == Kind::Dir {
                 walk_parts(root, &path, rel.join(&name), rest, ci, broad, depth + 1, out);
             }
@@ -308,7 +338,7 @@ fn walk_parts(
         // Everything in a placeholder's folder is that whole folder.
         return;
     }
-    for (name, path) in entries(dir, out) {
+    for (name, path) in in_it(out) {
         if glob_match(part, &name.to_string_lossy(), ci) {
             match kind_of(&path) {
                 Kind::Dir => walk_parts(root, &path, rel.join(&name), after, ci, broad, depth + 1, out),
@@ -323,9 +353,21 @@ fn walk_parts(
 
 /// A folder's plain entries (sorted); links and special files go to `skipped`.
 fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                out.cant_read(dir);
+            }
+            return vec![];
+        }
+    };
     let mut v = vec![];
-    for e in rd.flatten() {
+    for e in rd {
+        let Ok(e) = e else {
+            out.cant_read(dir);
+            continue;
+        };
         let path = e.path();
         if out.skips(&path) {
             continue;
@@ -333,6 +375,7 @@ fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
         match kind_of(&path) {
             Kind::File | Kind::Dir => v.push((e.file_name(), path)),
             Kind::Other => out.skipped.push(path),
+            Kind::Missing if denied(&path) => out.cant_read(dir),
             Kind::Missing => {}
         }
     }
@@ -342,7 +385,11 @@ fn entries(dir: &Path, out: &mut Found) -> Vec<(std::ffi::OsString, PathBuf)> {
 
 /// Every plain file under `dir` into `root`'s list (`rel` = `dir` relative to `root`).
 fn all_files(root: &Path, dir: &Path, rel: &Path, depth: usize, out: &mut Found) {
-    if depth > MAX_DEPTH || out.too_many {
+    if out.too_many {
+        return;
+    }
+    if depth > MAX_DEPTH {
+        out.cant_read(dir);
         return;
     }
     for (name, path) in entries(dir, out) {

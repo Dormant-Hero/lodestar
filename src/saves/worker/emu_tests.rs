@@ -18,6 +18,7 @@ fn quest() -> Home {
 fn job(h: &Home, job: Job) -> Vec<Done> {
     let ctx = Ctx {
         folder: h.home.join("backups"),
+        chosen: false,
         limits: Default::default(),
         paths: crate::config::Paths {
             home: h.home.clone(),
@@ -42,11 +43,11 @@ fn back_up_now(h: &Home, kind: Kind) -> Outcome {
 }
 
 fn newest(h: &Home) -> store::Backup {
-    store::list_game(&h.home.join("backups"), &h.info().game).remove(0)
+    store::list_game(&h.home.join("backups"), &h.info().game, &Default::default()).remove(0)
 }
 
 fn restore_now(h: &Home, backup: PathBuf) -> Result<restore::Restored, String> {
-    let got = job(h, Job::Restore { game: h.info(), backup });
+    let got = job(h, Job::Restore { game: h.info(), backup, agreed: vec![] });
     got.into_iter()
         .find_map(|d| if let Done::Restored { result, .. } = d { Some(result) } else { None })
         .expect("a result")
@@ -100,13 +101,13 @@ fn a_file_left_out_is_not_restored() {
         fs::write(f, b"since").unwrap();
     }
     let info = || find::GameInfo { off: vec![clock.clone()], ..h.info() };
-    let got = job(&h, Job::Restore { game: info(), backup: b.path.clone() });
+    let got = job(&h, Job::Restore { game: info(), backup: b.path.clone(), agreed: vec![] });
     let ok = got.iter().any(|d| matches!(d, Done::Restored { result: Ok(r), .. } if r.left.len() == 1));
     assert!(ok, "{got:?}");
     assert_eq!((read(&save).as_str(), read(&clock).as_str()), ("save", "since"));
     // In a folder the player added, nothing is left out.
     let own = find::GameInfo { off: vec![clock.clone()], own: vec![dir.clone()], ..h.info() };
-    job(&h, Job::Restore { game: own, backup: b.path });
+    job(&h, Job::Restore { game: own, backup: b.path, agreed: vec![] });
     assert_eq!(read(&clock), "clock");
 }
 
@@ -262,6 +263,7 @@ fn everything_waits_while_the_emulator_is_open() {
     let exe = h.home.join("bin/retroarch");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
     let mut open = std::process::Command::new(&exe).arg("60").spawn().unwrap();
     let refused = restore_now(&h, b.clone());
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
@@ -291,6 +293,7 @@ fn everything_waits_while_a_wrapped_retroarch_is_open() {
     let exe = h.home.join("store/retroarch");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
     let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
     let refused = restore_now(&h, b);
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });

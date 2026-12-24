@@ -22,6 +22,8 @@ use egui::{RichText, vec2};
 use std::path::{Path, PathBuf};
 
 const CLOSE_GAME_FIRST: &str = "Close the game first";
+/// Why Restore waits a moment.
+pub(super) const LOOKING: &str = AppState::LOOKING;
 
 pub(crate) struct SavesDlg {
     pub id: GameId,
@@ -81,7 +83,9 @@ struct Asked {
     /// The question was answered with Restore.
     restore: Option<Backup>,
     /// Whether the backups under its Lutris number, once another game's, are its own.
-    number: Option<bool>,
+    number: Option<(String, bool)>,
+    /// Backups restored to this game aren't its own after all (their key).
+    take_back: Option<String>,
     close: bool,
 }
 
@@ -170,13 +174,15 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         st.count_newer(d.id, &b.path);
         let notes = [
             st.accounts_note(d.id, &b.path),
+            st.offers_note(d.id, &b.path),
             st.left_note(d.id, &b.path),
             st.emulated_note(d.id, &b.path),
             st.newer_note(d.id, &b.path),
             st.fuller_backup_note(d.id, &b.path),
         ];
+        let blocked = blocked.then_some(CLOSE_GAME_FIRST).or(st.restore_looks().then_some(LOOKING));
         let answer = confirm_restore(ctx, &b, &d.name, (none_here, &notes), blocked, pal, fam);
-        if answer.is_some() {
+        if answer == Some(false) {
             st.saves.newer = None;
         }
         match answer {
@@ -229,10 +235,13 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
     if let Some(b) = asked.restore {
         st.restore_saves(d.id, b.path);
     }
-    if let Some(same) = asked.number {
-        st.answer_number(d.id, same);
+    if let Some((of, same)) = asked.number {
+        st.answer_number(d.id, &of, same);
         d.own = st.own_save_folders(d.id);
         d.off = st.left_out_save_folders(d.id);
+    }
+    if let Some(key) = asked.take_back {
+        st.take_back(&key);
     }
     !asked.close
 }
@@ -258,6 +267,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
                 "No saves in your folders for it yet."
             } else if !d.off.is_empty() {
                 "You left out every folder Lodestar found (Advanced)."
+            } else if st.library.get(d.id).is_some_and(|g| g.source == crate::model::Source::Minecraft) {
+                crate::saves::NO_WORLDS
             } else if v.known || v.unplaced.is_some() {
                 "No saves of this game were found on this computer."
             } else if new {
@@ -359,6 +370,14 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
         );
         hint_text(ui, &text, pal);
     }
+    if st.save_status(d.id) == Some(crate::saves_app::SaveStatus::Online) {
+        ui.add_space(4.0);
+        let text = format!(
+            "{} Back up saves now still does, and so does a schedule of its own or a folder you add.",
+            crate::saves::online::NOTE
+        );
+        hint_text(ui, &text, pal);
+    }
     if let Some(c) = v.left_out(&st.config.save_backups.cloud_backed(), !d.own.is_empty()) {
         ui.add_space(4.0);
         let text = format!(
@@ -375,6 +394,10 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             "Lodestar hasn't downloaded the list of save locations yet: Settings → Save backups → Advanced → Check now.",
             pal,
         );
+    }
+    if let Some(note) = crate::saves_app::unread_note(&v.unread, home) {
+        ui.add_space(4.0);
+        hint_text(ui, &note, pal);
     }
     if v.refused > 0 {
         ui.add_space(4.0);
@@ -511,14 +534,31 @@ fn in_prefix(path: &Path, prefix: Option<&Path>) -> Option<String> {
 /// The game's number in Lutris was another game's: whether what is kept under it is this game's
 /// (the answer can be changed here).
 fn number(ui: &mut egui::Ui, st: &AppState, id: GameId, pal: &Pal, asked: &mut Asked) {
-    let Some(ask) = st.number_ask(id) else { return };
+    for ask in st.number_asks(id) {
+        number_card(ui, &ask, pal, asked);
+    }
+    // Backups of another game the player restored to this one.
+    for (key, from) in st.given_to(id) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(crate::saves_app::given_line(&from)).size(12.5).color(pal.dim));
+            let undo = egui::Button::new(RichText::new(crate::saves_app::NOT_ITS).size(12.5));
+            let undo = ui.add_enabled(st.saves.restoring.is_none(), undo);
+            if undo.on_hover_text(crate::saves_app::NOT_ITS_MORE).clicked() {
+                asked.take_back = Some(key);
+            }
+        });
+        ui.add_space(6.0);
+    }
+}
+
+fn number_card(ui: &mut egui::Ui, ask: &crate::saves_app::NumberAsk, pal: &Pal, asked: &mut Asked) {
     card(ui, pal, |ui| {
         ui.add(egui::Label::new(RichText::new(ask.text()).color(pal.text)).wrap());
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
                 if !(ask.answered && ask.same == same) && ui.button(label).clicked() {
-                    asked.number = Some(same);
+                    asked.number = Some((ask.of.clone(), same));
                 }
             }
         });
@@ -541,7 +581,10 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
     card(ui, pal, |ui| {
         if v.backups.is_empty() {
             // A game with nothing but registry keys: no backup can be made of it.
-            let none = if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
+            let away = st.backup_folder_away(Some(id));
+            let none = if let Some(line) = &away {
+                line.as_str()
+            } else if v.folders.is_empty() && v.registry == Some(InRegistry::All) {
                 "No backups."
             } else {
                 "No backups yet. Back up saves now makes the first one."
@@ -556,7 +599,8 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
             let sub = if b.newer {
                 format!("{} · Made by a newer Lodestar: update Lodestar to restore it", size_label(b.size))
             } else {
-                format!("{} · {}", size_label(b.size), b.kind.label())
+                let what = b.lacks();
+                format!("{} · {}{what}", size_label(b.size), b.kind.label())
             };
             row(ui, pal, &when_label(b.created), &[(sub, pal.dim)], |ui| {
                 if b.newer {
@@ -597,26 +641,28 @@ fn confirm_restore(
     b: &Backup,
     name: &str,
     (none_here, notes): (bool, &[Option<String>]),
-    blocked: bool,
+    blocked: Option<&str>,
     pal: &Pal,
     fam: &egui::FontFamily,
 ) -> Option<bool> {
     let mut answer = None;
     // (Not answered by the second click of a double-click on Restore….)
     let (_, close) = modal_esc_only(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
-        title(ui, "Restore saves?", Some(name), pal, fam);
+        title(ui, &format!("Restore {}?", b.what()), Some(name), pal, fam);
         let note = if none_here {
             "There are no saves of it on this computer now, so there is nothing to keep first."
         } else {
             RESTORE_NOTE
         };
-        let text = format!("Restore the backup from {}? {note}", when_in_text(b.created));
+        let only = if b.settings { format!("{} ", crate::saves::SETTINGS_BACKUP) } else { String::new() };
+        let text = format!("Restore the backup from {}? {only}{note}", when_in_text(b.created));
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
         for note in notes.iter().flatten() {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
         }
-        let buttons = Buttons::primary("Restore", !blocked).danger().disabled_hint(CLOSE_GAME_FIRST).cancel("Cancel");
+        let hint = blocked.unwrap_or_default();
+        let buttons = Buttons::primary("Restore", blocked.is_none()).danger().disabled_hint(hint).cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
         if f.primary {
             answer = Some(true);

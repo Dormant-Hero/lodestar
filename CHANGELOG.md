@@ -2,69 +2,6 @@
 
 ## Unreleased
 
-### Save backups
-- **Save backups are now marked Experimental.** They are new, and Lodestar may miss some games' saves, so keep a copy of
-  your own of any save you can't lose. Your backups and settings stay as they are.
-- **Saves of games you play in RetroArch are backed up too.** Lodestar follows your RetroArch settings to each game's
-  own save files and backs them up on the schedule you chose, like any other game's. Restoring puts back only that
-  game's saves, and asks you to close RetroArch first. BIOS files, keys and save states are never part of a backup.
-  Nor are ROMs, unless the save itself holds the game: the FCEUmm core saves a Famicom Disk System game as a copy of
-  its whole disk, for example. Its Saves section says so then.
-- Where Lodestar can't find an emulated game's saves yet (other emulators, RetroArch cores it doesn't know yet, and
-  Mega CD and Dreamcast games whose core keeps all games' saves in the same files), its Saves section says why, and you
-  can add the folder yourself.
-- Lodestar notices an open RetroArch however it was started, so a restore isn't undone when it closes. If you back up a
-  game yourself while its emulator is open, Lodestar says that a newer save may still follow.
-- If RetroArch is set to load a save state when a game starts, Lodestar says so before a restore, as the state can bring
-  back other progress than the saves you restore.
-- When two games share one RetroArch save file because their game files have the same name, both say so.
-- **Lodestar says when a game keeps its progress in the Windows registry**, not in files, instead of asking for a save
-  folder that doesn't exist. That can't be backed up yet. A game that has save files as well is backed up as before,
-  with a note that part of its progress isn't in the backups.
-- A game you haven't played yet is no longer said to save somewhere Lodestar doesn't know: it says it hasn't seen the
-  game played yet.
-- **Restore… always asks its question where you can see it.** "Restore saves?" could open behind the list of backups,
-  so that Restore… seemed to do nothing. It also no longer opens by itself later, after a backup.
-- **After you put back an earlier backup, the game's page says its saves are backed up**, not that they changed.
-- **After you moved a game to another Wine prefix, its page compares its saves where they are now.** It said they had
-  changed since the backup even when they were the same ones.
-- **The question before a restore says exactly what happens**: the save files the backup replaces are backed up first,
-  and any others stay. When newer saves will stay beside the restored ones, it says how many, as some games carry on
-  from the newest.
-- Before a restore, Lodestar says when the backup has the saves of several Steam accounts: all of them are put back.
-- When there is nothing to restore, Lodestar says that the game already has every save in the backup, and how many
-  other files there are that the backup doesn't have.
-- Restoring a backup from version 0.18.19 or 0.18.20 of a Proton game with several save folders could fail with "The
-  backup couldn't be prepared". Such backups restore now.
-- The limits no longer remove a backup you are restoring, nor the one each game was last restored from.
-- A game's page is up to date after you change the backup folder or switch save backups off and on, and shows the
-  backups of a game you added again from the start.
-- **Lodestar says when it found only a game's settings, not its saves**, and offers to add the save folder. Such a game
-  was shown as backed up. Its settings are still backed up.
-- Leaving out every save folder of a game is said as that, not as having no saves on this computer. Leaving out one of
-  them no longer shows the saves as changed since the backup.
-- **More saves are found for games that run with Wine or Proton outside Steam**, also in a prefix several games share:
-  those in a folder named for the game's number in a store. The page says so, and you can leave the folder out. A folder
-  that may be another game's in your library is never taken.
-- **Two copies of one game no longer back up each other's saves**: a Windows version leaves those of the Linux version to
-  it, and a copy from no store leaves Steam's folder to the Steam version, once that copy's saves are backed up or in its
-  store's cloud. Restoring an earlier backup leaves such a folder as it is and says so.
-- **When you move a game to another Wine prefix, a save folder you added yourself is followed there.** Only the one in the
-  old prefix was backed up, and the page said "Backed up". Now both are.
-- **A folder you left out is never written to by a restore**, also not from a backup made before you left it out. The
-  question before a restore says so. Include the folder again to restore it too.
-- **A game never gets another game's backups because Lutris gave it the same number.** Lutris can give a removed game's
-  number to the next game you add. Lodestar now keeps the two apart and, when it can't tell whether the backups are the
-  game's, asks you on its page. A game you renamed or moved keeps its backups. Nothing is deleted.
-- A game you removed from Lutris and added again gets back the save folders you added for it and those you left out.
-
-### Top bar
-- **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or
-  right of the bar, or take it off. It works with the keyboard and a controller too, and a small preview shows the
-  result. Reset brings back the standard layout; until you change something, the bar stays as it is.
-- What you take off stays in reach: under the More button (•••) on the bar, or with a right-click on the bar if you
-  switch the More button off. A filter you took off that is still on shows by the search, so you can see it and clear it.
-
 ### Starting Steam games
 - **When Steam updates itself before a game starts, Lodestar says so**: "Steam is updating itself…", in desktop and
   controller mode. Before, it only said that the game was starting.
@@ -76,6 +13,63 @@
   of that launch. A Steam window you open yourself, from the tray, the app menu or the taskbar, also stays open.
 - When you cancel a launch, a game doesn't start or you close Lodestar meanwhile, Steam's windows are no longer left
   minimised. With "Minimise Steam while playing" off, nothing is hidden.
+
+## 0.18.24 — 25 December 2026
+
+### Save backups
+- **Save backups are now marked Experimental.** Lodestar may still miss some games' saves, so keep a copy of your own of
+  any save you can't lose. Your backups and settings stay as they are.
+
+**New computer, new folders**
+- **Restore finds where a game saves now**, not only where it saved when you made the backup: after a move to another
+  Wine prefix or folder, on a new computer, and between a normal Steam, Heroic or Lutris and its Flatpak.
+- **If more than one folder could be the right one, Lodestar says so and changes nothing.** The message says what to do.
+- **Most save folders you added yourself come back on a new computer too.** The question before the restore names the
+  folder and where it goes. For the few that don't, Restore asks you to add the folder first.
+- **Restore to a game…** puts a backup into another game in your library, such as a Minecraft instance that has a new
+  name. A wrong pick can be taken back.
+
+**More saves found**
+- **Linux games** started by a Flatpak Steam, Heroic or Lutris.
+- **Windows games** in Lutris and in Wine prefixes that several games share.
+- **RetroArch games**, each with its own save files. BIOS files, keys and save states are never backed up, and ROMs only
+  when the save itself holds the game. For other emulators, and a few RetroArch cores, you can add the folder yourself.
+
+**When backups are made**
+- **"When its saves change"** is a new choice under When to back up. It also covers games you play outside Lodestar. It
+  works while Lodestar is open and no game runs, at most once in 6 hours for each game.
+- **Online games** such as Rocket League, Fall Guys and Brawlhalla are no longer backed up by themselves, as their
+  progress is on their servers. You can still back one up yourself.
+- **"Saves changed since backup" on a game's page can be clicked** to back them up. In controller mode it is in the
+  game's Options.
+- **You choose where games are marked as backed up**: in the game list, on the game's page, or both.
+
+**Lodestar tells you more**
+- When it found only a game's settings and not its saves. Such a game was shown as backed up before.
+- When a game keeps its progress in the Windows registry, which can't be backed up yet.
+- When it can't read one of a game's save folders, and which one.
+- When the backup folder isn't there, for example because its drive isn't connected. Nothing is backed up elsewhere
+  meanwhile, and your backups are back as soon as the drive is.
+- Exactly what a restore will do, before you say yes. After "Restore latest", which games you need to start once first.
+
+**Fixed**
+- The restore question could open behind the list of backups, so that Restore… seemed to do nothing.
+- A restore that was interrupted now waits for its drive, and is undone once the drive is there.
+- A folder you left out is never written to by a restore.
+- The limits on backups always keep the newest one that has a game's saves.
+- Two games with long names that begin alike no longer share one backup folder, and games with very long Japanese or
+  Chinese names can be backed up.
+- Two copies of one game no longer back up each other's saves, and a game that got a removed game's Lutris number no
+  longer gets its backups.
+- Backups from 0.18.19 and 0.18.20 of Proton games with several save folders can be restored.
+- If your backup folder has saves inside it, those games are backed up again.
+
+### Top bar
+- **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or
+  right of the bar, or take it off. It works with the keyboard and a controller too, and a small preview shows the
+  result. Reset brings back the standard layout; until you change something, the bar stays as it is.
+- What you take off stays in reach: under the More button (•••) on the bar, or with a right-click on the bar if you
+  switch the More button off. A filter you took off that is still on shows by the search, so you can see it and clear it.
 
 ### Settings
 - **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under
@@ -93,6 +87,7 @@
 
 ### Fixes
 - Esc with a menu open closes only the menu, not also the page behind it.
+- Lodestar no longer freezes, which happened rarely, when a dialog opens just as something ends in the background.
 
 ## 0.18.23 — 22 December 2026
 

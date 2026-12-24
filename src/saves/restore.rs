@@ -29,13 +29,16 @@
 //! one or the restored one, the old ones are put back. When any file is neither (the game ran
 //! since), nothing is put back, so the saves stay one consistent set as the game last left them,
 //! and every set-aside original is kept beside its file as `<name>.before-restore`. A journal
-//! from another computer is never acted on.
+//! from another computer is never acted on. One whose save folder isn't there (its drive isn't
+//! connected) waits under another name, so it holds up no other restore, and is finished once the
+//! folder is back ([`recover_waiting`]; looked at now and then while Lodestar is open).
 //!
 //! Inside a Wine prefix names are matched without regard to case, as Windows games see them.
 
 use super::archive::{self, Index, Kind, Reader};
 use super::walk::{self, Kind as FsKind};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -52,6 +55,8 @@ pub struct Request<'a> {
     pub backup: &'a Path,
     /// The game it is restored for: the backup must be this game's, or one of [`also`](Self::also).
     pub game: archive::GameRef,
+    /// Which backups in another game's folder are its own.
+    pub split: super::store::Split,
     /// The launcher's name for it (`archive::Index::store_name`), for the copy a restore keeps.
     pub store_name: String,
     /// Keys (`GameRef::key`) of backups that are this game's too: made while it had another id
@@ -86,6 +91,8 @@ pub struct Request<'a> {
     /// (see [`Watched`]).
     pub watch_dirs: Vec<PathBuf>,
     pub steam_appid: Option<u64>,
+    /// It is a Windows game ([`super::find::GameInfo::ignores_case`]).
+    pub windows: bool,
     pub now: i64,
 }
 
@@ -124,6 +131,8 @@ pub struct Restored {
     pub moved: Vec<(PathBuf, PathBuf)>,
     /// The backup's save folders that weren't put back, and why.
     pub left: Vec<(PathBuf, super::aim::Why)>,
+    /// Where the game has saves in another folder too (filled in by the worker).
+    pub two: Vec<super::aim::Two>,
     /// What else to know of an emulated game's saves (filled in by the worker).
     pub emulated: Vec<String>,
 }
@@ -144,6 +153,8 @@ pub enum Error {
     NotAllowed(PathBuf),
     /// Where a save folder is now can't be told (why, and what to do).
     Unplaced(String),
+    /// The game's Wine prefix isn't made yet: the game has to be started once first.
+    StartFirst(String),
     /// A link (or something that isn't a folder) on the way to a save file.
     Link(PathBuf),
     /// Something other than a plain file where a save file goes.
@@ -181,7 +192,7 @@ impl std::fmt::Display for Error {
                     p.display()
                 )
             }
-            Error::Unplaced(why) => write!(f, "{why} {unchanged}"),
+            Error::Unplaced(why) | Error::StartFirst(why) => write!(f, "{why} {unchanged}"),
             Error::Link(p) => {
                 write!(f, "{} is a link; Lodestar never restores through links. {unchanged}", p.display())
             }
@@ -333,11 +344,25 @@ pub struct Recovered {
     pub broken: bool,
     /// Everything is settled (the journal is gone).
     pub settled: bool,
+    /// A save folder that had no saves before was made again meanwhile: what is in it stays.
+    pub made_again: bool,
+    /// The journal it was in.
+    pub journal: PathBuf,
     /// Restored files left in place because their folder is a link now (never followed).
     pub behind_link: usize,
+    /// Nothing done yet: this save folder isn't there. The journal waits for it.
+    pub away: Option<PathBuf>,
+    /// A save folder was made again meanwhile, without the originals that were set aside here in it.
+    pub lost: Option<PathBuf>,
 }
 
 impl Recovered {
+    /// Tried, with its save folder there and nothing in the way, and not every file could be put back: trying
+    /// again soon would go the same way.
+    pub fn stuck(&self) -> bool {
+        !self.settled && self.held.is_none() && self.away.is_none()
+    }
+
     pub fn message(&self) -> String {
         let g = &self.game;
         if self.broken {
@@ -353,9 +378,24 @@ impl Recovered {
         if let Some(why) = &self.held {
             return format!("{g}: an interrupted restore is finished once the game is closed ({why}).");
         }
+        if let Some(p) = &self.away {
+            return format!(
+                "{g}: a restore was interrupted, and the save folder {} isn't there now. If it is on a drive, connect \
+                 it: Lodestar then puts your earlier saves back. If you deleted the folder, there is nothing to do: \
+                 the saves from before the restore are in the game's backups too, as \"Before a restore\".",
+                p.display()
+            );
+        }
         if !self.settled {
             return format!(
                 "{g}: a restore was interrupted and not every file could be put back yet; Lodestar tries again next time."
+            );
+        }
+        if let Some(p) = &self.lost {
+            return format!(
+                "{g}: a restore was interrupted, and its save folder was made again since, so the saves there were left \
+                 as they are. The earlier ones were in {}, and are in the game's backups too, as \"Before a restore\".",
+                p.display()
             );
         }
         let kept = |n: usize| format!(" The earlier version of {n} file(s) is kept beside it as \".before-restore\".");
@@ -380,6 +420,15 @@ impl Recovered {
         let mut s = format!(
             "{g}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they were."
         );
+        if self.made_again && self.behind_link == 0 {
+            s = format!(
+                "{g}: a restore was interrupted, and a save folder that had no saves before it was made again since: \
+                 the saves there were left as they are."
+            );
+            if self.put_back > 0 {
+                s.push_str(" The others were put back as they were.");
+            }
+        }
         if self.behind_link > 0 {
             s = format!(
                 "{g}: a restore was interrupted (Lodestar closed or the power went). Your saves were put back as they \
@@ -400,20 +449,89 @@ impl Recovered {
 /// is Err while anything may write its saves: then nothing is done yet. None: nothing to do.
 pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>) -> Option<Recovered> {
     let path = journal_path(journal_dir);
-    let bytes = std::fs::read(&path).ok()?;
+    let r = recover_one(journal_dir, &path, idle)?;
+    if r.away.is_some() {
+        // Under a name of its own: other restores go on meanwhile.
+        let free = |n: &u32| !waiting_path(journal_dir, *n).exists();
+        if let Some(n) = (1..100).find(free) {
+            let _ = std::fs::rename(&path, waiting_path(journal_dir, n));
+            archive::sync_dir(Some(journal_dir));
+        }
+    }
+    Some(r)
+}
+
+fn waiting_path(dir: &Path, n: u32) -> PathBuf {
+    dir.join(format!("restore-journal.waiting-{n}.json"))
+}
+
+/// An interrupted restore is still to be finished, one whose journal isn't in `but`.
+pub fn unfinished(journal_dir: &Path, but: &HashSet<PathBuf>) -> bool {
+    let waiting = (1..100).map(|n| waiting_path(journal_dir, n));
+    std::iter::once(journal_path(journal_dir)).chain(waiting).any(|p| !but.contains(&p) && p.exists())
+}
+
+/// [`recover`] and [`recover_waiting`], leaving the journals `but` as they are.
+pub fn recover_all(
+    journal_dir: &Path,
+    but: &HashSet<PathBuf>,
+    idle: &dyn Fn(&Watched) -> Result<(), String>,
+) -> Vec<Recovered> {
+    let now = if but.contains(&journal_path(journal_dir)) { None } else { recover(journal_dir, idle) };
+    now.into_iter().chain(recover_waiting(journal_dir, but, idle)).collect()
+}
+
+/// Finish the interrupted restores that waited for a save folder which is back now.
+fn recover_waiting(
+    journal_dir: &Path,
+    but: &HashSet<PathBuf>,
+    idle: &dyn Fn(&Watched) -> Result<(), String>,
+) -> Vec<Recovered> {
+    let there = (1..100).map(|n| waiting_path(journal_dir, n)).filter(|p| !but.contains(p) && p.exists());
+    there.filter_map(|p| recover_one(journal_dir, &p, idle)).filter(|r| r.away.is_none()).collect()
+}
+
+/// Of the save folders where files were being swapped: the first that isn't there, and the first staging
+/// folder that is gone with the originals in it, while other files are where those were.
+fn missing(j: &Journal) -> (Option<PathBuf>, Option<PathBuf>) {
+    let (mut away, mut lost) = (None, None);
+    for s in &j.stages {
+        let Some(root) = s.parent().filter(|_| j.state != State::Staging) else { continue };
+        if walk::kind_of(root) == FsKind::Missing {
+            away.get_or_insert(root.to_path_buf());
+        } else if j.state == State::Swapping && walk::kind_of(s) == FsKind::Missing {
+            // An original is where it was or in there. (An empty folder may be where a drive goes.)
+            let had: Vec<&Entry> =
+                j.entries.iter().filter(|e| e.had_original && e.aside.parent() == Some(s.as_path())).collect();
+            if had.is_empty() {
+                continue;
+            }
+            if had.iter().all(|e| walk::kind_of(&e.dest) == FsKind::Missing) {
+                away.get_or_insert(root.to_path_buf());
+            } else if had.iter().all(|e| sha_of(&e.dest) != e.old_sha) {
+                lost.get_or_insert(s.clone());
+            }
+        }
+    }
+    (away, lost)
+}
+
+fn recover_one(journal_dir: &Path, path: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>) -> Option<Recovered> {
+    let bytes = std::fs::read(path).ok()?;
     let set_aside = |why: &str| {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let to = journal_dir.join(format!("restore-journal.{why}-{now}.json"));
-        let moved = std::fs::rename(&path, &to).is_ok();
+        let moved = std::fs::rename(path, &to).is_ok();
         archive::sync_dir(Some(journal_dir));
         log::warn!("a restore journal was set aside ({why}): {}", to.display());
         moved
     };
     let Ok(j) = serde_json::from_slice::<Journal>(&bytes) else {
         let settled = set_aside("unreadable");
-        return Some(Recovered { game: "Save backups".into(), broken: true, settled, ..Default::default() });
+        let (game, journal) = ("Save backups".into(), path.to_path_buf());
+        return Some(Recovered { game, broken: true, settled, journal, ..Default::default() });
     };
-    let mut r = Recovered { game: j.game.clone(), ..Default::default() };
+    let mut r = Recovered { game: j.game.clone(), journal: path.to_path_buf(), ..Default::default() };
     if !j.machine.is_empty() && j.machine != machine_id() {
         r.other_computer = true;
         r.settled = set_aside("other-computer");
@@ -426,12 +544,14 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
         r.held = Some(why);
         return Some(r);
     }
+    r.was_done = j.state == State::Committed;
+    (r.away, r.lost) = missing(&j);
+    if r.away.is_some() {
+        return Some(r);
+    }
     let all_back = match j.state {
         State::Staging => true,
-        State::Committed => {
-            r.was_done = true;
-            true
-        }
+        State::Committed => true,
         State::Swapping => {
             // Look first, change nothing: is every file the restore swaps the old one, the restored
             // one, or gone? Then none of them was written since, and the whole set goes back as it
@@ -446,7 +566,8 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
                 sha.is_none() || (sha.as_deref() != Some(e.new_sha.as_str()) && sha != e.old_sha)
             });
             let mut ok = true;
-            if played {
+            // (Nor is a part put back beside a folder made again.)
+            if played || r.lost.is_some() {
                 // Nothing put back: the saves stay one set, as the game left them.
                 r.played_since = true;
                 for e in &j.entries {
@@ -465,6 +586,13 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
                 }
             } else {
                 for e in j.entries.iter().rev() {
+                    // A file the restore added is moved into the staging folder first. That one is gone, so its
+                    // save folder was removed since, and nothing of before the restore was in it.
+                    let staging = e.staged.parent().map(walk::kind_of);
+                    if !e.had_original && staging == Some(FsKind::Missing) {
+                        r.made_again |= walk::kind_of(&e.dest) != FsKind::Missing;
+                        continue;
+                    }
                     if place_of(&e.dest, &roots).1 == Place::Other && walk::kind_of(&e.dest) != FsKind::Missing {
                         r.behind_link += 1;
                     }
@@ -485,7 +613,7 @@ pub fn recover(journal_dir: &Path, idle: &dyn Fn(&Watched) -> Result<(), String>
     let (tidied, kept) = if all_back { tidy_after(&j) } else { (false, vec![]) };
     r.unknown.extend(kept);
     if tidied {
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(path);
         archive::sync_dir(Some(journal_dir));
         r.settled = true;
     }
@@ -926,16 +1054,16 @@ fn rename_noreplace(from: &Path, to: &Path) -> std::io::Result<()> {
 
 // ---- restoring -------------------------------------------------------------------------------
 
-/// `p` as a Windows game sees it: inside a Wine prefix (after `drive_c`), each existing part is
-/// found whatever its case, so a restore never adds `Save1.sav` beside the game's `save1.sav`.
-/// Two parts that differ only in case: Ambiguous.
-pub(super) fn resolve_ci(p: &Path) -> Result<PathBuf, Error> {
+/// `p` as a Windows game sees it: each existing part is found whatever its case, so a restore never
+/// adds `Save1.sav` beside the game's `save1.sav`. For another game (not `windows`) only inside a Wine
+/// prefix (after `drive_c`). Two parts that differ only in case: Ambiguous.
+pub(super) fn resolve_ci(p: &Path, windows: bool) -> Result<PathBuf, Error> {
     let mut out = PathBuf::new();
-    let mut in_prefix = false;
+    let mut ignores_case = windows;
     let mut exists = true;
     for c in p.components() {
         let name = c.as_os_str();
-        if !in_prefix || !exists || walk::kind_of(&out.join(name)) != FsKind::Missing {
+        if !ignores_case || !exists || walk::kind_of(&out.join(name)) != FsKind::Missing {
             out.push(name);
         } else {
             let want = name.to_string_lossy().to_lowercase();
@@ -954,10 +1082,38 @@ pub(super) fn resolve_ci(p: &Path) -> Result<PathBuf, Error> {
         }
         exists = exists && walk::kind_of(&out) != FsKind::Missing;
         if name == "drive_c" {
-            in_prefix = true;
+            ignores_case = true;
         }
     }
     Ok(out)
+}
+
+/// A restore of `backup` that is cut off with its files half swapped, for tests.
+#[cfg(test)]
+pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path) {
+    let req = Request {
+        backup,
+        game: peek(backup).unwrap().game,
+        split: Default::default(),
+        store_name: String::new(),
+        also: vec![],
+        place: &|i| Ok(Placed { roots: i.roots.clone(), left: vec![] }),
+        fits: &|_| true,
+        shared: &|_| false,
+        fits_file: &|_| false,
+        watch_dirs: vec![],
+        steam_appid: None,
+        windows: false,
+        folder,
+        journal_dir,
+        allowed: vec![allowed.to_path_buf()],
+        exact: vec![],
+        never: vec![],
+        idle: &|| Ok(()),
+        now: 2_000,
+    };
+    assert!(restore(&req, Faults { fail: None, crash: Some(Point::Commit) }).is_err());
+    assert!(unfinished(journal_dir, &HashSet::new()));
 }
 
 /// Restore `req.backup` (see the module notes). When it fails with the saves as they were, the
@@ -995,7 +1151,8 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
     if index.format > archive::FORMAT {
         return Err(Error::Newer);
     }
-    if index.game.key() != req.game.key() && !req.also.contains(&index.game.key()) {
+    let of = req.split.game(&index.game, &index.store_name).key();
+    if of != req.game.key() && !req.also.contains(&of) {
         return Err(Error::OtherGame(index.game.name.clone()));
     }
     let mut index = index;
@@ -1045,7 +1202,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             return Err(Error::NotAllowed(root));
         }
         shared.push(is_shared);
-        let root = resolve_ci(&root)?;
+        let root = resolve_ci(&root, req.windows)?;
         check_root(&root)?;
         roots.push(root);
     }
@@ -1061,7 +1218,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let rel = archive::plain_rel(&f.rel)
             .filter(|_| f.root < roots.len())
             .ok_or_else(|| Error::Unreadable(format!("{} isn't a plain path", f.rel)))?;
-        let dest = resolve_ci(&roots[f.root].join(rel))?;
+        let dest = resolve_ci(&roots[f.root].join(rel), req.windows)?;
         if never.iter().any(|n| dest.starts_with(n)) {
             return Err(Error::NotAllowed(dest));
         }
@@ -1111,6 +1268,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             console: index.console.clone(),
             cores: index.cores.clone(),
             store_name: req.store_name.clone(),
+            there: req.backup.starts_with(req.folder),
             ..Default::default()
         };
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
@@ -1121,7 +1279,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         // The same saves as an earlier "Before a restore" backup: that one is the undo.
         // Only one read back whole and checked now replaces the copy just made.
-        let earlier = super::store::list_game(req.folder, &req.game).into_iter().find(|b| {
+        let earlier = super::store::list_game(req.folder, &req.game, &req.split).into_iter().find(|b| {
             b.kind == Kind::BeforeRestore
                 && b.path != path
                 && archive::read_index(&b.path).is_ok_and(|i| i.same_saves(&made))
@@ -1164,7 +1322,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             let _ = std::fs::remove_file(&u);
         }
         let (undo, kept, emulated) = (None, vec![], vec![]);
-        return Ok(Restored { written: 0, same: true, undo, left_alone, kept, moved, left, emulated });
+        return Ok(Restored { written: 0, same: true, undo, left_alone, kept, moved, left, two: vec![], emulated });
     }
     // Room for the staged files on each drive.
     let mut need: std::collections::HashMap<usize, u64> = Default::default();
@@ -1378,7 +1536,17 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         let _ = std::fs::remove_file(journal_path(req.journal_dir));
         archive::sync_dir(Some(req.journal_dir));
     }
-    Ok(Restored { written: j.entries.len(), same: false, undo, left_alone, kept, moved, left, emulated: vec![] })
+    Ok(Restored {
+        written: j.entries.len(),
+        same: false,
+        undo,
+        left_alone,
+        kept,
+        moved,
+        left,
+        two: vec![],
+        emulated: vec![],
+    })
 }
 
 /// A swap that failed and was rolled back (`back`: everything as it was), saying when a file
