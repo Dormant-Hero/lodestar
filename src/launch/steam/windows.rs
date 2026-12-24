@@ -186,8 +186,9 @@ impl Rules {
             return vec![];
         }
         let mut out = vec![];
+        let players = self.shaders_for_long(at);
         for (id, w) in &mut self.windows {
-            let late = at.saturating_duration_since(w.opened) < LATE;
+            let late = at.saturating_duration_since(w.opened) < LATE && !(players && w.kind == Kind::Main);
             if w.raised.is_some() && (now.asks || now.hides(w.kind)) {
                 w.raised = None;
                 if now.asks {
@@ -209,10 +210,16 @@ impl Rules {
         out
     }
 
+    /// Steam opens its shader window as it begins: a main window opening now is the player's.
+    fn shaders_for_long(&self, at: Instant) -> bool {
+        self.now.main && self.main_since.is_some_and(|t| at.saturating_duration_since(t) > OPENS)
+    }
+
     /// Window `id` of Steam's is there: titled so and minimised or not. `new`: it opened just
     /// now (those there at the launch's start are left as they are).
     pub fn window(&mut self, id: u32, kind: Kind, minimised: bool, new: bool, at: Instant) -> Vec<Do> {
         let now = self.now;
+        let players = kind == Kind::Main && self.shaders_for_long(at);
         let opened = if new { at } else { at.checked_sub(LATE).unwrap_or(at) };
         let known = self.windows.contains_key(&id);
         let blank = Win { kind, opened, minimised, ours: None, again: false, asked: false, raised: None };
@@ -253,9 +260,6 @@ impl Rules {
             return out;
         }
         let fresh = !known || was.kind != kind;
-        // Steam opens its shader window as it begins: a later one is the player's.
-        let players =
-            kind == Kind::Main && now.main && self.main_since.is_some_and(|t| at.saturating_duration_since(t) > OPENS);
         if players {
             return vec![];
         }
@@ -438,6 +442,7 @@ mod tests {
         let mut t = Test::new();
         t.step(0, Some(SteamStep::Shaders(None)));
         assert_eq!(t.win(40_000, 1, "Steam", false), []);
+        assert_eq!(t.step(40_100, Some(SteamStep::Shaders(Some(50)))), [], "looked at again");
         // Brought up for Steam's question: not the player's.
         let mut t = Test::new();
         t.step(0, Some(SteamStep::Shaders(None)));

@@ -130,6 +130,12 @@ const tests = {
         const library = l.open("Steam");
         l.pass(300);
         assert(!library.minimized && l.workspace.activeWindow === library && !l.opened());
+        // Shown again meanwhile: still held.
+        const again = l.open("Steam");
+        l.raise(again);
+        assert(again.minimized && !l.opened());
+        l.pass(300);
+        assert(!again.minimized && !l.opened());
         // Behind what the player types in: it doesn't take the focus.
         const b = l.open("Steam", true);
         l.workspace.activeWindow = l.lodestar;
@@ -194,9 +200,11 @@ const tests = {
         // Opened long after Steam began with the shaders.
         const m = new Kwin();
         m.says("lmw");
-        m.pass(20000);
-        m.says("lmw");
-        assert(!m.open("Steam").minimized);
+        for (let i = 0; i < 4; i++) {
+            m.pass(9000);
+            m.says("lmw");
+        }
+        assert(!m.open("Steam").minimized && m.open("Launching...").minimized && !m.opened());
     },
     "a question shows everything until it is answered"() {
         const k = new Kwin();

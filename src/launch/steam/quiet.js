@@ -153,6 +153,7 @@ function watch(w, fresh) {
         } else if (kindOf(w) === "main" && has("w") && !has("m") && !has("u")) {
             hold(w, s, true);
         } else {
+            // Also the updater's window: nothing says that Steam raises that itself.
             gaveBack(w, s);
             opened(w);
         }

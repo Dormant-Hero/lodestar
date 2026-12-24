@@ -176,6 +176,12 @@ mod tests {
         list(&[before, sign_in, launching, other]);
         assert_eq!(requests(), [launching]);
         assert_eq!(q.hid(), [launching.to_string()]);
+        let short = window(STEAM, "Launching...");
+        list(&[before, sign_in, launching, other, short]);
+        assert_eq!(requests(), [short]);
+        list(&[before, sign_in, launching, other]);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(q.hid(), [launching.to_string()], "a closed one isn't brought back");
         state(launching, 3);
         std::thread::sleep(Duration::from_millis(200));
         assert!(!q.opened());
