@@ -2280,6 +2280,65 @@ fn a_set_of_saves_never_goes_over_the_other_while_its_own_folder_is_there() {
     }
 }
 
+/// A backup has saves of both of the list's places in the folder of a game in Lutris, and Lutris' folder has the game
+/// further in now, or has the same places from something else: each set goes to its own place, or nothing is written.
+#[test]
+fn two_sets_of_saves_stay_apart_in_a_folder_further_in() {
+    let mut wrong = vec![];
+    for long in ["Valley/Save", "data/Save"] {
+        // (The game in Lutris' folder then and now, the saves there now, and those right in Lutris' folder.)
+        for (was, new, is, there, outer) in [
+            ("Valley", "New/Lib", "Valley", 1, 1),
+            ("Valley", "Games/Lib", "Valley", 1, 1),
+            ("", "Games/Lib", "Valley", 1, 1),
+            ("", "New/Lib", "Valley", 1, 3),
+            ("Valley", "Games/Lib", "Valley/Valley", 0, 0),
+            ("Valley", "Games/Lib", "Valley/Valley", 1, 0),
+            ("Valley", "New/Lib", "Valley/Valley", 0, 0),
+            ("Valley", "New/Lib", "Valley/Valley", 1, 0),
+            ("Valley", "Games/Lib", "Valley/Valley", 0, 4),
+            ("Valley", "Games/Lib", "Valley", 0, 0),
+            ("Valley", "Games/Lib", "Valley", 1, 0),
+        ] {
+            let case = format!("{long}: Games/Lib/{was} -> {new}/{is}, {there} there, {outer} in Lutris' folder");
+            let mut w = world(&["<base>/Save", &format!("<base>/{long}")]);
+            let (old, p) = (w.home.join("Games/Lib"), w.home.join("wine"));
+            prefix(&p, "player");
+            let id = in_lutris(&mut w, &old, &old.join(was).join("x.exe"), &p);
+            put(&old.join(was).join("Save/slot.sav"), b"short");
+            put(&old.join(was).join(long).join("slot.sav"), b"long");
+            w.back_up(id, Kind::Manual);
+            let b = w.st.latest_backup(id).unwrap().path;
+            fs::remove_dir_all(&old).unwrap();
+            let (lutris, game) = (w.home.join(new), w.home.join(new).join(is));
+            for (dir, which) in [(&lutris, outer), (&game, there)] {
+                for (_, d) in ["Save", long].iter().enumerate().filter(|(i, _)| which >> i & 1 == 1) {
+                    put(&dir.join(d).join("slot.sav"), b"another");
+                }
+            }
+            if outer == 4 {
+                put(&old.join(was).join("Save/slot.sav"), b"left over");
+            }
+            let id = in_lutris(&mut w, &lutris, &game.join("x.exe"), &p);
+            let before = files(&w.home);
+            let said = w.restore(id, b);
+            let now = files(&w.home);
+            let set = |d: &str| now.get(&game.join(d).join("slot.sav")).map(Vec::as_slice);
+            let good = match &said {
+                Ok(_) => set("Save") == Some(b"short") && set(long) == Some(b"long"),
+                Err(why) => {
+                    let by_hand = why.contains("by hand") && why.contains("files/0") && why.contains("files/1");
+                    now == before && by_hand && outer + usize::from(was != is) > 0
+                }
+            };
+            if !good {
+                wrong.push(format!("{case}: {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A backup with several of the places that the list spells out in the game's folder shows which folder that was. So
 /// each goes to its own place at once, as long as only one folder here can be the game's.
 #[test]
