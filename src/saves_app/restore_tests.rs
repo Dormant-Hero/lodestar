@@ -2438,35 +2438,152 @@ fn saves_never_go_into_an_empty_folder_beside_the_games_own() {
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
-/// Wine's Documents was a link to the home folder's, and the list has a folder of the same name in the game's own: the
-/// saves don't go there, whether the game's prefix is there or not.
+/// Wine's Documents was a link to the home folder's. A Windows game's saves from there go to its prefix's Documents,
+/// whatever else the list has with that name, and wait for the prefix when it isn't there yet.
 #[test]
-fn saves_from_documents_dont_go_into_the_games_folder() {
-    for made in [false, true] {
+fn saves_from_documents_go_to_the_prefix() {
+    let docs = "<winDocuments>/Made-up/Valley/users";
+    let mut wrong = vec![];
+    // (The home folder's is in the list too, for Linux.)
+    for list in [&[docs, "<base>/users"][..], &[docs], &[docs, "<home>/Documents/Made-up/Valley/users"]] {
         for its in ["USERS", "users"] {
-            let mut w = world(&["<winDocuments>/Made-up/Valley/users", "<base>/users"]);
-            let (game, p) = (w.home.join("Games/Valley"), w.home.join("wine"));
+            for (app, now) in [
+                (true, "there"),
+                (true, "linked"),
+                (true, "not made"),
+                (true, "without a user"),
+                (false, "there"),
+                (false, "not made"),
+                (false, "without a user"),
+            ] {
+                let case = format!("{list:?}, {its}, in Lutris {app}, prefix {now}");
+                let mut w = world(list);
+                let (game, p, new) = (w.home.join("Games/Valley"), w.home.join("wine"), w.home.join("new"));
+                put(&game.join("x.exe"), b"the program");
+                let link = |home: &Path, p: &Path| {
+                    prefix(p, "player");
+                    let its = p.join("drive_c/users/player/Documents");
+                    fs::remove_dir(&its).unwrap();
+                    std::os::unix::fs::symlink(home.join("Documents"), its).unwrap();
+                };
+                fs::create_dir_all(w.home.join("Documents")).unwrap();
+                link(&w.home, &p);
+                let set = |w: &mut World, p: &Path| {
+                    if app { in_lutris(w, &game, &game.join("x.exe"), p) } else { w.game(p, Some(&game)) }
+                };
+                let id = set(&mut w, &p);
+                put(&w.home.join("Documents/mADE-UP/vALLEY").join(its).join("one.sav"), b"the save");
+                w.back_up(id, Kind::Manual);
+                let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                fs::remove_dir_all(&p).unwrap();
+                fs::remove_dir_all(w.home.join("Documents/mADE-UP")).unwrap();
+                match now {
+                    "there" => prefix(&new, "player"),
+                    "linked" => link(&w.home, &new),
+                    // (Another game's files are in it.)
+                    "without a user" => put(&new.join("drive_c/Games/Other/x.exe"), b"another program"),
+                    _ => {}
+                }
+                let id = set(&mut w, &new);
+                let before = files(&w.home);
+                let mut said = w.restore(id, b.clone());
+                if ["not made", "without a user"].contains(&now) {
+                    if files(&w.home) != before
+                        || !said.as_ref().is_err_and(|e| e.contains("tart the game once") || e.contains("tart it once"))
+                    {
+                        wrong.push(format!("{case}: {said:?}"));
+                        continue;
+                    }
+                    // (Nor is it asked whether they go to the home folder's.)
+                    w.st.look_for_offers(&[id]);
+                    settle(&mut w.st);
+                    if w.st.saves.offers.take().and_then(|o| o.found).is_some_and(|f| !f.is_empty()) {
+                        wrong.push(format!("{case}: asks about a folder"));
+                    }
+                    prefix(&new, "player");
+                    said = w.restore(id, b);
+                }
+                let all = files(&w.home);
+                let went: Vec<&PathBuf> = all.iter().filter(|(_, s)| *s == b"the save").map(|f| f.0).collect();
+                let to = if now == "linked" { &w.home } else { &new.join("drive_c/users/player") };
+                if said.is_err() || went.len() != 1 || !went[0].starts_with(to.join("Documents")) {
+                    wrong.push(format!("{case}: {said:?}, in {went:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// What isn't of the prefix's Documents: a Linux game's saves in the home folder's, a folder there that the player
+/// added, and a game that was installed in there.
+#[test]
+fn other_saves_in_documents_go_where_they_did() {
+    // A Linux game.
+    let mut w = world(&["<home>/Documents/Valley/save"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    fs::write(&list, fs::read_to_string(&list).unwrap().replace("\"windows\"", "\"linux\"")).unwrap();
+    let game = w.home.join("Games/Valley");
+    put(&game.join("valley"), b"the program");
+    let mut g = ScannedGame::new(Source::Desktop, "valley.desktop", "Made-up Valley");
+    g.install_dir = Some(game.clone());
+    g.platform = Some("linux".into());
+    crate::db::Db::open(&w.st.paths.db_file()).unwrap().merge_scan(&[g], &[Source::Desktop]).unwrap();
+    w.st.reload_library();
+    let id = w.st.library.games.iter().find(|g| g.name == "Made-up Valley").unwrap().id;
+    let save = w.home.join("Documents/Valley/save/one.sav");
+    put(&save, b"the save");
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    fs::remove_dir_all(w.home.join("Documents")).unwrap();
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(&save).unwrap(), b"the save");
+
+    // The player's own folder there, and no prefix yet.
+    let mut w = world(&["<winDocuments>/Elsewhere"]);
+    let (game, p) = (w.home.join("Games/Valley"), w.home.join("wine"));
+    let id = in_lutris(&mut w, &game, &game.join("x.exe"), &p);
+    let own = w.home.join("Documents/My Valley");
+    put(&own.join("one.sav"), b"the save");
+    w.st.add_own_save_folder(id, own.clone());
+    settle(&mut w.st);
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    fs::remove_file(own.join("one.sav")).unwrap();
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(own.join("one.sav")).unwrap(), b"the save");
+
+    // The game was in there.
+    for app in [true, false] {
+        for made in [true, false] {
+            let mut w = world(&["<base>/save"]);
+            let (old, new, p) = (w.home.join("Documents/Games/X"), w.home.join("Games/X"), w.home.join("wine"));
             prefix(&p, "player");
-            fs::remove_dir(p.join("drive_c/users/player/Documents")).unwrap();
-            fs::create_dir_all(w.home.join("Documents")).unwrap();
-            std::os::unix::fs::symlink(w.home.join("Documents"), p.join("drive_c/users/player/Documents")).unwrap();
-            let id = in_lutris(&mut w, &game, &game.join("x.exe"), &p);
-            w.st.library.update(id, |g| g.platform = Some("windows".into()));
-            let saves = w.home.join("Documents/mADE-UP/vALLEY").join(its);
-            put(&saves.join("one.sav"), b"the save");
+            let set = |w: &mut World, at: &Path| {
+                put(&at.join("x.exe"), b"the program");
+                if app { in_lutris(w, at, &at.join("x.exe"), &p) } else { w.game(&p, Some(at)) }
+            };
+            let id = set(&mut w, &old);
+            put(&old.join("save/one.sav"), b"the save");
             w.back_up(id, Kind::Manual);
             let b = w.st.latest_backup(id).unwrap().path;
+            fs::remove_dir_all(w.home.join("Documents")).unwrap();
             fs::remove_dir_all(&p).unwrap();
-            fs::remove_dir_all(w.home.join("Documents/mADE-UP")).unwrap();
             if made {
                 prefix(&p, "player");
             }
-            let said = w.restore(id, b);
-            let went: Vec<PathBuf> =
-                files(&w.home).into_iter().filter(|(_, s)| s == b"the save").map(|f| f.0).collect();
-            assert!(!went.iter().any(|f| f.starts_with(&game)), "prefix made {made}, {its}: {said:?}");
-            assert_eq!(went.len(), usize::from(said.is_ok()), "prefix made {made}, {its}: {said:?}");
-            assert!(!made || said.is_ok(), "{its}: {said:?}");
+            // (And another Windows user.)
+            if made {
+                fs::create_dir_all(p.join("drive_c/users/other/Documents")).unwrap();
+            }
+            let id = set(&mut w, &new);
+            let mut said = w.restore(id, b.clone());
+            if !made && said.is_err() {
+                prefix(&p, "player");
+                said = w.restore(id, b);
+            }
+            let save = fs::read(new.join("save/one.sav"));
+            assert!(save.is_ok_and(|s| s == b"the save"), "in Lutris {app}, prefix made {made}: {said:?}");
         }
     }
 }

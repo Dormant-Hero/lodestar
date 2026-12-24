@@ -300,8 +300,8 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     let located = find::locate(g, env, m);
     let app = find::sandbox::of(g, env, located.prefix.as_deref());
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
-    // (Lutris has it in a prefix that isn't made yet.)
-    let set_up = g.lutris_id.is_some() && matches!(find::prefix_now(g, env), PrefixNow::NotYet(_));
+    // (It is set to run in a prefix that isn't made yet.)
+    let set_up = g.launch_prefix.is_some() && matches!(find::prefix_now(g, env), PrefixNow::NotYet(_));
     let now = Now {
         app,
         flatpak: find::sandbox::kind_of(g),
@@ -366,6 +366,9 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                     // on another computer: the list says it is in that one.)
                     let home = named(r, "<home>").map(|(_, rel)| env.home.join(rel));
                     let home = home.filter(|at| now.by_the_list(at, &files, &places).is_empty());
+                    // (Nor for what goes to the prefix's Documents.)
+                    let of_prefix = |at: &PathBuf| now.in_its_documents(&now.in_home_documents(at)?, &files, &places);
+                    let home = home.filter(|at| of_prefix(at).is_none());
                     offers.extend(home.and_then(|to| Offer::of((g, env, m), prefix, r, &files, &to)));
                     return Err(why);
                 }
@@ -873,6 +876,10 @@ impl Now<'_> {
                 ))
             });
         }
+        let of_prefix = self.in_home_documents(&at).filter(|_| named(r, "<base>").is_none());
+        if let Some(to) = of_prefix.as_ref().and_then(|rel| self.in_its_documents(rel, files, places)) {
+            return to;
+        }
         if let Some(to) = self.in_linux_folders(r, files, places) {
             return to;
         }
@@ -906,25 +913,51 @@ impl Now<'_> {
         if let Some((_, account, rel)) = in_userdata(&at) {
             return self.in_steam(&account, &rel, files, places).ok_or_else(|| not_its(&at, false));
         }
-        // Wine made the prefix's Documents a link to the home folder's; now it is a real folder.
-        let docs = crate::emulation::detect::xdg_user_dir(&self.env.home, "xdg-documents");
-        let in_docs = docs.and_then(|d| Some(at.strip_prefix(d).ok()?.to_path_buf()));
-        if let (PrefixNow::At(p), Some(rel)) = (&self.prefix, &in_docs) {
-            let to = self.in_user(p, &find::user_dirs(p), None, &Path::new("Documents").join(rel))?;
-            if fits(places, &to, files) {
-                return Ok(to);
-            }
-        }
-        // The game's own folder, from before its name was kept for a game without an install folder. (Until a Windows
-        // game's prefix is there, what was in Documents may be of that.)
-        let of_prefix = self.windows && in_docs.is_some() && !matches!(self.prefix, PrefixNow::At(_));
-        let cands = if of_prefix { vec![] } else { self.by_the_list(&at, files, places) };
+        // The game's own folder, from before its name was kept for a game without an install folder. (Without a prefix,
+        // what was in Documents may be of the prefix then.)
+        let unsure = of_prefix.is_some() && self.prefix == PrefixNow::Unknown;
+        let cands = if unsure { vec![] } else { self.by_the_list(&at, files, places) };
         if !cands.is_empty() {
             return self.the_one(cands, &at);
         }
         // (A folder others share, or Lodestar's, never becomes the game's by adding it.)
         let never = places.shared_root(&at) || self.env.never.iter().any(|n| at.starts_with(n));
         Err(not_its(&at, never))
+    }
+
+    /// `at` is in the home folder's Documents, and may be of a Windows game's prefix: Wine makes the prefix's Documents
+    /// a link to them. Then: where it is in there. (Not a folder that the player added, or a prefix kept in there.)
+    fn in_home_documents(&self, at: &Path) -> Option<PathBuf> {
+        let docs = crate::emulation::detect::xdg_user_dir(&self.env.home, "xdg-documents")?;
+        let rel = at.strip_prefix(docs).ok()?;
+        (self.windows && !self.is_own(at) && at_drive(at).is_none()).then(|| rel.to_path_buf())
+    }
+
+    /// `rel` in the Documents of the game's prefix, when the game may save there: once the prefix is made.
+    fn in_its_documents(&self, rel: &Path, files: &[PathBuf], places: &Places) -> Option<Result<PathBuf, Error>> {
+        match &self.prefix {
+            PrefixNow::At(p) => {
+                let (users, rel) = (find::user_dirs(p), Path::new("Documents").join(rel));
+                let fit = |to: &Result<PathBuf, Error>| to.as_ref().is_ok_and(|to| fits(places, to, files));
+                let its = |u: &String| fit(&self.in_user(p, std::slice::from_ref(u), None, &rel));
+                let to = self.in_user(p, &users, None, &rel);
+                // (Without a user in it, it isn't made yet either.)
+                (fit(&to) || to.is_err() && (users.is_empty() || users.iter().any(its))).then_some(to)
+            }
+            PrefixNow::NotYet(p) => Some(Err(self.start_first(p))),
+            PrefixNow::Unknown => None,
+        }
+    }
+
+    /// The game's prefix `p` isn't made yet.
+    fn start_first(&self, p: &Path) -> Error {
+        Error::StartFirst(format!(
+            "{} runs in the Wine prefix {} now, which isn't there yet. Start the game once so it is made, close it, then \
+             restore again. If it no longer runs with Wine or Proton, put the files back by hand: the backup is a zip \
+             file.",
+            self.name,
+            p.display()
+        ))
     }
 
     /// A folder of a Linux game, when a launcher's Flatpak runs it now or did then: in that launcher's
@@ -1700,15 +1733,7 @@ impl Now<'_> {
         }
         let p = match &self.prefix {
             PrefixNow::At(p) => p,
-            PrefixNow::NotYet(p) => {
-                return Err(Error::StartFirst(format!(
-                    "{} runs in the Wine prefix {} now, which isn't there yet. Start the game once so it is made, close \
-                     it, then restore again. If it no longer runs with Wine or Proton, put the files back by hand: the \
-                     backup is a zip file.",
-                    self.name,
-                    p.display()
-                )));
-            }
+            PrefixNow::NotYet(p) => return Err(self.start_first(p)),
             PrefixNow::Unknown if fits(places, path, files) => return Ok(path.to_path_buf()),
             PrefixNow::Unknown => {
                 if let Some(to) = self.told(path, files, places) {
