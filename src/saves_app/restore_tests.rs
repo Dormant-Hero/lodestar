@@ -2415,6 +2415,11 @@ fn two_sets_of_saves_never_change_places() {
                         // (The same layout, whatever Lutris' folder is called: it is clear.)
                         Err(why) if now_there == before && why.contains("by hand") && !why.contains("save once") => {
                             refused += 1;
+                            // (What differs from the backup then isn't known.)
+                            let page = w.page(id);
+                            if !matches!(page, SaveStatus::Last { .. } | SaveStatus::InBackups { .. }) {
+                                wrong.push(format!("{case}: refused, and the page says {page:?}"));
+                            }
                             if game == now && exe != "Client/x.exe" && [0, 3].contains(&there) && added == 0 {
                                 wrong.push(format!("{case}: needn't be refused: {why}"));
                             }

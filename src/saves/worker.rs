@@ -282,6 +282,8 @@ pub struct View {
     pub registry: Option<find::InRegistry>,
     /// Whether the saves found differ from its newest backup's (None: no backup, or no saves).
     pub changed: Option<bool>,
+    /// … or that can't be told, as it isn't known where that backup's folders are now.
+    pub untold: bool,
     /// The backup that holds the saves as they are here, by when it was made: not always the newest
     /// (after an earlier one was put back).
     pub held: Option<i64>,
@@ -1121,29 +1123,37 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     let read = Hashes::default();
     let windows = g.ignores_case(l.prefix.is_some());
-    let holds = |b: &Backup| {
-        archive::read_index(&b.path)
-            .is_ok_and(|idx| !changed_since(&l.found, &where_now(idx, &l, g, env, m), &g.off, windows, &read))
+    // (None: it differs, or only its folders can't be told any more.)
+    let told = |b: &Backup| {
+        let Ok(idx) = archive::read_index(&b.path) else { return Some(false) };
+        let (idx, known) = where_now(idx, &l, g, env, m);
+        let same = !changed_since(&l.found, &idx, &g.off, windows, &read);
+        (known || same).then_some(same)
     };
+    let holds = |b: &Backup| told(b) == Some(true);
     // An earlier backup (or the saves from before a restore) put back: they are in that one.
     let (files, bytes) = (l.found.file_count(), folders.iter().map(|f| f.bytes).sum::<u64>());
     let earlier = |b: &&Backup| !b.newer && b.files == files && b.saves_bytes == bytes && holds(b);
-    let newest = newest.map(|n| (n, holds(n)));
+    let newest_told = newest.map(told);
+    let untold = newest_told == Some(None);
+    let newest = newest.map(|n| (n, newest_told == Some(Some(true))));
     let held = newest.filter(|_| files > 0 && !l.shipped).and_then(|(n, same)| {
         let other = || backups.iter().filter(|b| b.path != n.path).find(earlier);
         if same { Some(n) } else { other() }
     });
     let changed = newest.filter(|_| files > 0 && !l.shipped).map(|_| held.is_none());
+    let untold = untold && changed == Some(true);
+    let changed = changed.filter(|_| !untold);
     let held = held.map(|b| b.created);
     // (One made since of its settings alone says nothing of its saves.)
     let gone = crate::saves_app::latest_of(&backups).is_some_and(|n| {
         let same = newest.is_some_and(|(b, same)| same && b.path == n.path);
         !same
             && archive::read_index(&n.path).is_ok_and(|idx| {
-                let idx = where_now(idx, &l, g, env, m);
+                let (idx, known) = where_now(idx, &l, g, env, m);
                 let gone = |p: &PathBuf| super::walk::kind_of(p) == super::walk::Kind::Missing;
                 let left = |p: &PathBuf| g.off.iter().any(|o| p.starts_with(o));
-                idx.files.iter().filter_map(|f| file_now(&idx, f, windows)).any(|p| gone(&p) && !left(&p))
+                known && idx.files.iter().filter_map(|f| file_now(&idx, f, windows)).any(|p| gone(&p) && !left(&p))
             })
     });
     let left = g.off.iter().any(|p| super::walk::kind_of(p) != super::walk::Kind::Missing);
@@ -1154,6 +1164,7 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     View {
         seen,
         changed,
+        untold,
         held,
         gone,
         shipped: l.shipped,
@@ -1220,7 +1231,7 @@ fn with_offers(mut g: GameInfo, env: &Env, m: Option<&Manifest>, idx: &archive::
 fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path) -> usize {
     let Ok(idx) = archive::read_index(backup) else { return 0 };
     let l = find::locate(g, env, m);
-    let (idx, windows) = (where_now(idx, &l, g, env, m), g.ignores_case(l.prefix.is_some()));
+    let (idx, windows) = (where_now(idx, &l, g, env, m).0, g.ignores_case(l.prefix.is_some()));
     let Some(newest) = idx.files.iter().map(|f| f.mtime).max() else { return 0 };
     let its: HashSet<PathBuf> = idx.files.iter().filter_map(|f| file_now(&idx, f, windows)).collect();
     let time = |p: &Path| std::fs::symlink_metadata(p).map_or(0, |m| std::os::unix::fs::MetadataExt::mtime(&m));
@@ -1229,15 +1240,21 @@ fn newer_beside(g: &GameInfo, env: &Env, m: Option<&Manifest>, backup: &Path) ->
 }
 
 /// A backup's list with its folders where a restore would put them now (the game may run in another
-/// prefix since), when they aren't all where they were; as it is when that can't be told.
-fn where_now(idx: archive::Index, l: &find::Located, g: &GameInfo, env: &Env, m: Option<&Manifest>) -> archive::Index {
+/// prefix since), when they aren't all where they were; as it is, and false, when that can't be told.
+fn where_now(
+    idx: archive::Index,
+    l: &find::Located,
+    g: &GameInfo,
+    env: &Env,
+    m: Option<&Manifest>,
+) -> (archive::Index, bool) {
     // (A folder in the home folder may go to its launcher's Flatpak now, and the other way round.)
     let apps = env.home.join(".var/app");
     let flatpak = l.found.roots.keys().any(|r| r.starts_with(&apps));
     if !flatpak && idx.roots.iter().all(|r| l.found.roots.contains_key(Path::new(&r.path))) {
-        return idx;
+        return (idx, true);
     }
-    let super::aim::Aim { roots: Ok(roots), left, .. } = super::aim::aim(g, env, m, &idx) else { return idx };
+    let super::aim::Aim { roots: Ok(roots), left, .. } = super::aim::aim(g, env, m, &idx) else { return (idx, false) };
     let mut now = restore::without_link_twins(restore::without_left(archive::Index { roots, ..idx }, &left).0);
     let windows = g.ignores_case(l.prefix.is_some());
     for r in &mut now.roots {
@@ -1247,7 +1264,7 @@ fn where_now(idx: archive::Index, l: &find::Located, g: &GameInfo, env: &Env, m:
             r.path = p;
         }
     }
-    now
+    (now, true)
 }
 
 /// Where a restore would put a backup's file, its folders as [`where_now`] has them: for a

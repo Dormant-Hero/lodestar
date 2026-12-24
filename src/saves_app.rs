@@ -1609,6 +1609,7 @@ impl AppState {
             (true, Some(b)) if v.changed == Some(true) => {
                 SaveStatus::Changed { when: b.created, count: v.backups.len() }
             }
+            (true, Some(b)) if v.untold => SaveStatus::Last { when: b.created, count: v.backups.len() },
             (true, Some(b)) => SaveStatus::BackedUp { when: v.held.unwrap_or(b.created), count: v.backups.len() },
             (true, None) => match v.left_out(&self.config.save_backups.cloud_backed(), own) {
                 Some(c) => SaveStatus::Cloud(c),
