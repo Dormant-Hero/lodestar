@@ -119,6 +119,18 @@ struct Spare<'a> {
     to: PathBuf,
 }
 
+impl Spare<'_> {
+    /// How many folders above the saves have the names they had.
+    fn alike(&self) -> usize {
+        let names = self.was.components().rev().zip(self.base.components().rev());
+        let same = |(a, b): &(Component, Component)| {
+            matches!(a, Component::Normal(_))
+                && a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
+        };
+        names.take_while(same).count()
+    }
+}
+
 /// What Wine and its helpers make in a prefix's own folder, besides its `.reg` files.
 const WINES: &[&str] =
     &["drive_c", "dosdevices", "winetricks.log", "pfx", "pfx.lock", "version", "config_info", "tracked_files"];
@@ -811,21 +823,34 @@ impl Now<'_> {
         if bases.iter().any(|b| !b.starts_with(outer)) {
             return None;
         }
-        // Where the list has these files in each of them.
+        // Where the list has these files in each of them. (Whatever their capitals: also before the prefix is made.)
+        let its = places.patterns.iter().filter(|x| self.bases.contains(&x.base));
+        let patterns: Vec<walk::Pattern> = its.map(|x| walk::Pattern { ci: true, ..x.clone() }).collect();
+        let below = named(r, "<base>").map(|(_, rel)| rel);
         let depth = path.components().count();
         let mut all: Vec<Spare> = vec![];
         for base in bases {
+            let mut here: Vec<Spare> = vec![];
             for n in 0..depth {
                 let was: PathBuf = path.components().take(depth - n).collect();
                 let tail: PathBuf = path.components().skip(depth - n).collect();
                 let to = base.join(&tail);
-                let named = |f: &PathBuf| places.patterns.iter().any(|x| x.base == *base && x.takes(&to.join(f)));
+                let named = |f: &PathBuf| patterns.iter().any(|x| x.base == *base && x.takes(&to.join(f)));
                 // (Not where another folder of the backup was.)
                 let free = to == path || !self.then.contains(&to);
                 if free && files.iter().all(named) && !all.iter().any(|c| c.to == to) {
-                    all.push(Spare { base, was, tail, to });
+                    here.push(Spare { base, was, tail, to });
                 }
             }
+            // Several places in the same folder: by the names above the saves, else where the backup has them.
+            if here.len() > 1 && !here.iter().any(|c| c.to == path || self.is_own(&c.to)) {
+                let most = here.iter().map(Spare::alike).max();
+                here.retain(|c| Some(c.alike()) == most);
+                if let Some(rel) = below.as_ref().filter(|rel| here.iter().any(|c| c.tail == **rel)) {
+                    here.retain(|c| c.tail == *rel);
+                }
+            }
+            all.append(&mut here);
         }
         if self.bases.len() == 1 {
             if let Some(why) = all.first().filter(|_| all.len() == 1).and_then(|c| self.maybe_above(c, path)) {
@@ -915,14 +940,9 @@ impl Now<'_> {
                     wine || name.starts_with('.') || known.iter().any(|k| k.starts_with(&e))
                 })
         };
-        // How many folders above the saves have the names they had.
-        let alike = |c: &Spare| {
-            let names = c.was.components().rev().zip(c.base.components().rev());
-            names.take_while(|(a, b)| matches!(a, Component::Normal(_)) && a == b).count()
-        };
-        let most = all.iter().filter(|c| !bare(c)).map(alike).max().filter(|n| *n > 0);
+        let most = all.iter().filter(|c| !bare(c)).map(Spare::alike).max().filter(|n| *n > 0);
         if let Some(most) = most {
-            return only(all, |c| !bare(c) && alike(c) == most);
+            return only(all, |c| !bare(c) && c.alike() == most);
         }
         only(all, |c| {
             let name = c.base.file_name().map(|n| n.to_string_lossy().to_lowercase());

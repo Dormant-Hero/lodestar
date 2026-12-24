@@ -1805,6 +1805,46 @@ fn a_lutris_games_saves_go_to_its_own_folder_whatever_is_in_lutris_folder() {
     assert!(must.is_empty(), "{restored} right, {} refused, and these needn't be: {must:#?}", refused.len());
 }
 
+/// The list has more than one place in the game's folder, or one that a folder above the game is named like: the
+/// saves go to the one they were in, also when there are others there now or the prefix isn't made yet.
+#[test]
+fn a_lutris_games_saves_go_to_the_place_in_its_folder_they_were_in() {
+    let lists: [(&[&str], &str); 2] =
+        [(&["<base>/*.sav", "<base>/cloud/*.sav"], "cloud"), (&["<base>/games"], "gAMES")];
+    for (paths, folder) in lists {
+        for (program, name, others, made) in [
+            ("", "Lib", false, true),
+            ("bin", "Lib", false, true),
+            ("bin", "Valley", true, true),
+            ("", "Valley", false, false),
+            ("", "Lib", false, false),
+        ] {
+            let case = format!("{folder} {program} {name} {others} {made}");
+            let mut w = world(paths);
+            let at = |program| Layout { game: "", program, prefix: None };
+            let old = w.home.join("Games/Valley");
+            let (id, _) = laid_out(&mut w, at(""), &old);
+            put(&old.join(folder).join("slot.sav"), b"the save");
+            w.back_up(id, Kind::Manual);
+            let b = w.st.latest_backup(id).unwrap().path;
+            fs::remove_dir_all(w.home.join("Games")).unwrap();
+
+            let new = w.home.join("New").join(name);
+            let (id, _) = laid_out(&mut w, at(program), &new);
+            if others {
+                put(&new.join("other.sav"), b"another");
+            }
+            if !made {
+                fs::remove_dir_all(w.home.join("New/wine")).unwrap();
+            }
+            let mut wanted = files(&new);
+            wanted.insert(new.join(folder).join("slot.sav"), b"the save".to_vec());
+            w.restore(id, b).unwrap_or_else(|why| panic!("{case}: {why}"));
+            assert!(files(&new) == wanted, "{case}: {:?}", files(&new).keys());
+        }
+    }
+}
+
 /// The game's folder on the other computer had other capitals: a Windows game's saves go into the folder that
 /// is there, also outside a Wine prefix and one the player left out; a Linux game's folder is another one.
 #[test]
