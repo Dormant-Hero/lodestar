@@ -241,6 +241,13 @@ impl Tail {
         Tail { files }
     }
 
+    /// The log folders followed.
+    pub fn dirs(&self) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self.files.iter().filter_map(|f| f.path.parent().map(PathBuf::from)).collect();
+        out.dedup();
+        out
+    }
+
     /// What the lines written since the last look say about `appid`, in order (console_log's
     /// steps before the other logs' progress, which only counts within its step).
     pub fn read(&mut self, appid: u32) -> Vec<Said> {
@@ -477,6 +484,7 @@ mod tests {
         std::os::unix::fs::symlink(&root, &link).unwrap();
         let mut t = Tail::new(&[root.clone(), link, dir.path().join("none")], false);
         assert_eq!(t.files.len(), 2);
+        assert_eq!(t.dirs(), [std::fs::canonicalize(root.join("logs")).unwrap()]);
         assert!(t.read(APP).is_empty(), "what was there before the launch isn't read");
         let mut f = std::fs::OpenOptions::new().append(true).open(&console_log).unwrap();
         let half = "[2026-12-19 21:02:19] GameAction [AppID 2679460, ActionID 2] : LaunchApp changed task to Proc";

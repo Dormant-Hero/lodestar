@@ -212,6 +212,7 @@ impl Launcher {
         plan: &LaunchPlan,
         mode: track::Mode,
         tag: &str,
+        starts_steam: bool,
     ) {
         self.hygiene_ids.remove(&id);
         if !self.hygiene_cfg.active() {
@@ -219,7 +220,7 @@ impl Launcher {
         }
         // Steam games: Steam's own windows are minimised once the game runs; a Steam Lodestar
         // started may be closed after the game (launch/steam.rs).
-        if matches!(mode, track::Mode::Steam { .. }) {
+        if let track::Mode::Steam { appid } = mode {
             if !self.hygiene_cfg.hide_steam && !self.hygiene_cfg.closes_steam() {
                 return;
             }
@@ -231,7 +232,11 @@ impl Launcher {
                 prefix: None,
                 client: hygiene::Client::Steam,
                 heroic_was_running: false,
-                steam: Some(hygiene::SteamLaunch { opened: opened.get().clone() }),
+                steam: Some(hygiene::SteamLaunch {
+                    appid,
+                    logs: track::steam_log_tail(starts_steam),
+                    opened: opened.get().clone(),
+                }),
             };
             let _ = self.hygiene_tx().send(hygiene::Msg::Launch(info));
             self.hygiene_ids.insert(id);
@@ -344,7 +349,7 @@ impl Launcher {
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));
         self.modes.insert(id, mode);
-        self.register_hygiene(id, r, plan, mode, &tag);
+        self.register_hygiene(id, r, plan, mode, &tag, quiet.is_some());
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);
         self.adopted_at.remove(&id);

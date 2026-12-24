@@ -327,7 +327,7 @@ fn steam_hygiene(w: &Fake, c: HygieneConfig) -> Hygiene<Fake> {
 }
 
 fn hygiene_steam() -> crate::launch::hygiene::SteamLaunch {
-    crate::launch::hygiene::SteamLaunch { opened: Default::default() }
+    crate::launch::hygiene::SteamLaunch { appid: 570, logs: Default::default(), opened: Default::default() }
 }
 
 fn steam_launch(id: crate::model::GameId, tag: &str) -> LaunchInfo {

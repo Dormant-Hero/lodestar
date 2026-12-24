@@ -10,9 +10,11 @@
 //!   one Lodestar doesn't know) is left alone.
 //!
 //! What Steam does comes from its logs ([`super::logs`]); [`Harmless`] is what that means for its
-//! windows now.
+//! windows now. [`Rules`] applies it to the windows of an X11 display (`super::x11`).
 
 use crate::launch::SteamStep;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// A window of the Steam client, by its title.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +79,10 @@ pub struct Harmless {
     pub main: bool,
     /// The updater's window.
     pub update: bool,
-    /// Steam needs the player: nothing is hidden.
+    /// The game hasn't started: a main window opening may be one of these two a moment before
+    /// Steam's log says so.
+    pub wait: bool,
+    /// Steam needs the player: a window coming back up is meant to.
     pub asks: bool,
 }
 
@@ -92,6 +97,7 @@ impl Harmless {
             launching: true,
             main: matches!(step, Some(SteamStep::Shaders(_))),
             update: step == Some(SteamStep::Updating),
+            wait: !started,
             asks: false,
         }
     }
@@ -102,6 +108,191 @@ impl Harmless {
             Kind::Main => self.main || self.update,
             Kind::Other => false,
         }
+    }
+}
+
+/// How long after a window opened Steam's log may still say it is harmless.
+pub const LATE: Duration = Duration::from_millis(1000);
+/// Steam opens its main window for the shaders within this time of beginning with them; one that
+/// opens later is the player's.
+pub const OPENS: Duration = Duration::from_secs(10);
+/// How long Steam's log may take to say why a minimised main window came back up. Without a word
+/// from it, the player opened it.
+pub const WAIT: Duration = Duration::from_millis(250);
+/// Steam brings its own main window back up as it begins with the shaders: within this time of
+/// that, a minimised one coming up is minimised once more. Later, the player opened it.
+pub const STEAMS_OWN: Duration = Duration::from_secs(3);
+
+/// What to do about a window (its X11 id).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    Minimise(u32),
+    /// It turned out not to be harmless.
+    Restore(u32),
+    /// Minimised by these rules, it is back up by other means.
+    Back(u32),
+    /// The player opened Steam: nothing more is hidden for this launch.
+    Opened,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Win {
+    kind: Kind,
+    opened: Instant,
+    minimised: bool,
+    /// Minimised by these rules, and whether as the updater's window.
+    ours: Option<bool>,
+    /// Minimised once more already ([`STEAMS_OWN`]).
+    again: bool,
+    /// Minimised by these rules until Steam asked the player something.
+    asked: bool,
+    /// Came back up, and Steam's log hasn't said why ([`WAIT`]).
+    raised: Option<Instant>,
+}
+
+/// The rules for one launch's windows (see the module docs), fed with what happens to them.
+#[derive(Debug, Default)]
+pub struct Rules {
+    now: Harmless,
+    /// Since when the main window is harmless for the shaders.
+    main_since: Option<Instant>,
+    /// When the updater was done: a window of it still there then says something else.
+    update_over: Option<Instant>,
+    windows: HashMap<u32, Win>,
+    off: bool,
+}
+
+impl Rules {
+    /// What is harmless changed.
+    pub fn set(&mut self, now: Harmless, at: Instant) -> Vec<Do> {
+        let was = std::mem::replace(&mut self.now, now);
+        if now.main && !was.main {
+            self.main_since = Some(at);
+        }
+        if was.update && !now.update {
+            self.update_over = Some(at);
+        }
+        if self.off {
+            return vec![];
+        }
+        let mut out = vec![];
+        for (id, w) in &mut self.windows {
+            let late = at.saturating_duration_since(w.opened) < LATE;
+            if w.raised.is_some() && (now.asks || now.hides(w.kind)) {
+                w.raised = None;
+                if now.asks {
+                    out.extend(w.ours.take().map(|_| Do::Back(*id)));
+                } else {
+                    w.again = true;
+                    w.ours = Some(now.update);
+                    out.push(Do::Minimise(*id));
+                    continue;
+                }
+            }
+            let answered = w.asked && !now.asks;
+            w.asked &= now.asks;
+            if (late || answered) && !w.minimised && w.ours.is_none() && now.hides(w.kind) {
+                w.ours = Some(now.update);
+                out.push(Do::Minimise(*id));
+            }
+        }
+        out
+    }
+
+    /// Window `id` of Steam's is there: titled so and minimised or not. `new`: it opened just
+    /// now (those there at the launch's start are left as they are).
+    pub fn window(&mut self, id: u32, kind: Kind, minimised: bool, new: bool, at: Instant) -> Vec<Do> {
+        let now = self.now;
+        let opened = if new { at } else { at.checked_sub(LATE).unwrap_or(at) };
+        let known = self.windows.contains_key(&id);
+        let blank = Win { kind, opened, minimised, ours: None, again: false, asked: false, raised: None };
+        let w = self.windows.entry(id).or_insert(blank);
+        let was = std::mem::replace(w, Win { kind, minimised, ..*w });
+        let up = known && was.minimised && !minimised;
+        if minimised || kind == Kind::Other {
+            w.raised = None;
+        }
+        if self.off {
+            let back = up && w.ours.take().is_some();
+            return if back { vec![Do::Back(id)] } else { vec![] };
+        }
+        if w.ours.is_some() && kind == Kind::Other {
+            w.ours = None;
+            return vec![Do::Restore(id)];
+        }
+        if up {
+            // Back up: Steam's question, a window restored above, Steam itself, or the player.
+            let mut out: Vec<Do> = w.ours.map(|_| Do::Back(id)).into_iter().collect();
+            if now.asks || kind == Kind::Other {
+                w.asked = now.asks && !out.is_empty();
+                w.ours = None;
+                return out;
+            }
+            let steams = self.main_since.is_some_and(|t| at.saturating_duration_since(t) < STEAMS_OWN);
+            if kind == Kind::Main && now.main && steams && !w.again {
+                w.again = true;
+                return vec![Do::Minimise(id)];
+            }
+            if kind == Kind::Main && now.wait && !now.hides(kind) {
+                w.raised = Some(at);
+                return vec![];
+            }
+            w.ours = None;
+            self.off = true;
+            out.push(Do::Opened);
+            return out;
+        }
+        let fresh = !known || was.kind != kind;
+        // Steam opens its shader window as it begins: a later one is the player's.
+        let players =
+            kind == Kind::Main && now.main && self.main_since.is_some_and(|t| at.saturating_duration_since(t) > OPENS);
+        if players {
+            return vec![];
+        }
+        if fresh && !minimised && w.ours.is_none() && now.hides(kind) && at.saturating_duration_since(w.opened) < LATE {
+            w.ours = Some(now.update);
+            return vec![Do::Minimise(id)];
+        }
+        vec![]
+    }
+
+    /// Window `id` closed.
+    pub fn closed(&mut self, id: u32) {
+        self.windows.remove(&id);
+    }
+
+    /// When [`Rules::due`] has something to look at.
+    pub fn next(&self) -> Option<Instant> {
+        let raised = self.windows.values().filter_map(|w| w.raised).min().map(|t| t + WAIT);
+        self.update_over.map(|t| t + LATE).into_iter().chain(raised).min()
+    }
+
+    /// The updater is done and its window should be gone: one still there is brought back. One
+    /// that came back up without a word in Steam's log is the player's.
+    pub fn due(&mut self, at: Instant) -> Vec<Do> {
+        let mut out = vec![];
+        for (id, w) in &mut self.windows {
+            if w.raised.is_some_and(|t| at >= t + WAIT) {
+                w.raised = None;
+                out.extend(w.ours.take().map(|_| Do::Back(*id)));
+                if !std::mem::replace(&mut self.off, true) {
+                    out.push(Do::Opened);
+                }
+            }
+        }
+        if self.update_over.is_none_or(|t| at < t + LATE) {
+            return out;
+        }
+        self.update_over = None;
+        for (id, w) in &mut self.windows {
+            if w.ours == Some(true) && !self.now.hides(w.kind) && !self.off {
+                w.ours = None;
+                // Its coming back isn't the player's doing.
+                w.minimised = false;
+                out.push(Do::Restore(*id));
+            }
+        }
+        out
     }
 }
 
@@ -137,5 +328,135 @@ mod tests {
         assert_eq!(hides(Some(SteamStep::Updating), false), (true, true));
         assert_eq!(hides(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)), false), (false, false));
         assert_eq!(hides(Some(SteamStep::Failed(18)), false), (false, false));
+    }
+
+    struct Test {
+        r: Rules,
+        t: Instant,
+    }
+
+    impl Test {
+        fn new() -> Test {
+            Test { r: Rules::default(), t: Instant::now() }
+        }
+        fn at(&self, ms: u64) -> Instant {
+            self.t + Duration::from_millis(ms)
+        }
+        fn step(&mut self, ms: u64, step: Option<SteamStep>) -> Vec<Do> {
+            let at = self.at(ms);
+            self.r.set(Harmless::now(step, false), at)
+        }
+        fn updating(&mut self, ms: u64, updating: bool) -> Vec<Do> {
+            let at = self.at(ms);
+            self.r.set(Harmless::now(updating.then_some(SteamStep::Updating), false), at)
+        }
+        fn win(&mut self, ms: u64, id: u32, title: &str, minimised: bool) -> Vec<Do> {
+            let at = self.at(ms);
+            self.r.window(id, kind(title), minimised, true, at)
+        }
+    }
+
+    #[test]
+    fn harmless_windows_go_as_they_open_and_no_others() {
+        let mut t = Test::new();
+        t.step(0, None);
+        assert_eq!(t.win(10, 1, "Sign in to Steam", false), []);
+        assert_eq!(t.win(20, 2, "Steam", false), [], "no reason known");
+        t.step(5000, Some(SteamStep::Setup));
+        assert_eq!(t.win(5100, 3, "Launching...", false), [Do::Minimise(3)]);
+        assert_eq!(t.win(5110, 3, "Launching...", true), []);
+        t.step(6000, Some(SteamStep::Shaders(None)));
+        assert_eq!(t.win(6100, 4, "Steam", false), [Do::Minimise(4)]);
+        assert_eq!(t.win(6200, 5, "Metaphor - Agreement", false), []);
+        // Titled a moment after it opened; one that takes another title comes back.
+        assert_eq!(t.win(7000, 6, "", false), []);
+        assert_eq!(t.win(7050, 6, "Launching...", false), [Do::Minimise(6)]);
+        t.win(7100, 6, "Launching...", true);
+        assert_eq!(t.win(7200, 6, "Something went wrong", true), [Do::Restore(6)]);
+        assert_eq!(t.win(7250, 6, "Something went wrong", false), [], "not the player's doing");
+        assert_eq!(t.win(7300, 7, "Launching...", false), [Do::Minimise(7)], "still hiding");
+    }
+
+    #[test]
+    fn steams_log_may_come_a_moment_after_the_window() {
+        let mut t = Test::new();
+        t.updating(0, false);
+        assert_eq!(t.win(100, 1, "Steam", false), []);
+        assert_eq!(t.updating(150, true), [Do::Minimise(1)]);
+        t.win(160, 1, "Steam", true);
+        // The updater is done, and its window closes: nothing left.
+        assert_eq!(t.updating(9000, false), []);
+        t.r.closed(1);
+        assert_eq!(t.r.due(t.at(10_100)), []);
+        // A library opened long before the shaders is not Steam's shader window.
+        t.win(11_000, 2, "Steam", false);
+        assert_eq!(t.step(20_000, Some(SteamStep::Shaders(None))), []);
+    }
+
+    #[test]
+    fn an_updater_that_stays_after_an_error_comes_back() {
+        let mut t = Test::new();
+        t.updating(0, true);
+        assert_eq!(t.win(100, 1, "Steam", false), [Do::Minimise(1)]);
+        t.win(110, 1, "Steam", true);
+        t.updating(5000, false);
+        assert_eq!(t.r.due(t.at(5500)), []);
+        assert_eq!(t.r.due(t.at(6000)), [Do::Restore(1)]);
+        assert_eq!(t.win(6010, 1, "Steam", false), []);
+        assert!(t.r.next().is_none());
+    }
+
+    #[test]
+    fn a_window_the_player_opens_stays_open() {
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Shaders(None)));
+        t.win(100, 1, "Steam", false);
+        t.win(120, 1, "Steam", true);
+        // Steam itself brings it up as the shaders begin: once.
+        assert_eq!(t.win(1000, 1, "Steam", false), [Do::Minimise(1)]);
+        t.win(1010, 1, "Steam", true);
+        assert_eq!(t.win(1500, 1, "Steam", false), [Do::Back(1), Do::Opened]);
+        assert_eq!(t.win(2000, 2, "Launching...", false), [], "nothing more for this launch");
+        // A window that was there before Play, minimised meanwhile, opened again.
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Setup));
+        let at = t.at(0);
+        assert_eq!(t.r.window(9, Kind::Main, false, false, at), []);
+        t.win(500, 9, "Steam", true);
+        assert_eq!(t.win(9000, 9, "Steam", false), [], "Steam's log may say why");
+        assert_eq!(t.r.next(), Some(t.at(9250)));
+        assert_eq!(t.r.due(t.at(9250)), [Do::Opened]);
+        assert!(t.r.next().is_none());
+        // One it opens while Steam has been at the shaders for long.
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Shaders(None)));
+        assert_eq!(t.win(40_000, 1, "Steam", false), []);
+        // Brought up for Steam's question: not the player's.
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Shaders(None)));
+        t.win(100, 1, "Steam", false);
+        t.win(120, 1, "Steam", true);
+        let at = t.at(8000);
+        t.r.set(Harmless { asks: true, ..Default::default() }, at);
+        assert_eq!(t.win(8100, 1, "Steam", false), [Do::Back(1)]);
+        assert_eq!(t.win(8200, 2, "Launching...", false), []);
+        // Answered: Steam's shader window goes again.
+        assert_eq!(t.step(10_000, Some(SteamStep::Shaders(None))), [Do::Minimise(1)]);
+        assert_eq!(t.win(10_100, 3, "Launching...", false), [Do::Minimise(3)]);
+    }
+
+    /// A library open before Play that Steam raises for its shaders, just before its log says so.
+    #[test]
+    fn steam_may_raise_its_window_a_moment_before_its_log_says_why() {
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Cloud));
+        let at = t.at(0);
+        t.r.window(9, Kind::Main, false, false, at);
+        t.win(500, 9, "Steam", true);
+        assert_eq!(t.win(3000, 9, "Steam", false), []);
+        assert_eq!(t.step(3100, Some(SteamStep::Shaders(None))), [Do::Minimise(9)]);
+        t.win(3110, 9, "Steam", true);
+        assert_eq!(t.r.due(t.at(3300)), []);
+        assert_eq!(t.win(5000, 9, "Steam", false), [Do::Back(9), Do::Opened], "Steam does so once");
     }
 }
