@@ -2471,6 +2471,33 @@ fn saves_from_documents_dont_go_into_the_games_folder() {
     }
 }
 
+/// A game with thousands of saves, here and in the backup, is restored in a moment.
+#[test]
+fn thousands_of_saves_are_placed_quickly() {
+    let mut w = world(&["<base>/SAVE DIR/*.sav", "<base>/*.sav"]);
+    let (old, new) = (w.home.join("old"), w.home.join("new"));
+    prefix(&old, "player");
+    let was = old.join("drive_c/Games/Valley");
+    let id = in_lutris(&mut w, &was, &was.join("x.exe"), &old);
+    (0..4000).for_each(|i| put(&was.join(format!("save dir/{i}.sav")), b"the save"));
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    prefix(&new, "player");
+    let game = new.join("drive_c/Other/Game");
+    let id = in_lutris(&mut w, &game, &game.join("x.exe"), &new);
+    (0..4000).for_each(|i| put(&game.join(format!("SAVE DIR/n{i}.sav")), b"a new game"));
+    let idx = crate::saves::archive::read_index(&b).unwrap();
+    let g = w.st.game_info(w.st.library.get(id).unwrap());
+    let env = crate::saves::find::Env::detect(&w.home, vec![], vec![]);
+    let started = std::time::Instant::now();
+    let list: Data =
+        serde_json::from_slice(&fs::read(w.st.paths.cache_dir.join("save-backups/manifest.json")).unwrap()).unwrap();
+    let to = crate::saves::aim::aim(&g, &env, Some(&crate::saves::manifest::Manifest::new(list)), &idx).roots;
+    println!("placed in {:?}", started.elapsed());
+    assert!(to.is_ok_and(|r| Path::new(&r[0].path) == game.join("SAVE DIR")));
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+}
+
 /// A backup with several of the places that the list spells out in the game's folder shows which folder that was. So
 /// each goes to its own place at once, as long as only one folder here can be the game's.
 #[test]

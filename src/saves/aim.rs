@@ -1870,8 +1870,13 @@ impl Now<'_> {
         if cands.len() > 1 {
             // (A save is only of the innermost that holds it; right in the game's folder, only what the list's lines
             // for these files have there.)
-            let line = |x: &walk::Pattern, c: &PathBuf| x.base == *c && files.iter().any(|f| x.takes(&c.join(f)));
-            let its = |c: &PathBuf, f: &Path| places.patterns.iter().any(|x| line(x, c) && x.takes(f));
+            // (Told once for each: there may be thousands of saves here and in the backup.)
+            let lines = |c: &PathBuf| -> Vec<&walk::Pattern> {
+                let named = |x: &&walk::Pattern| x.base == *c && files.iter().any(|f| x.takes(&c.join(f)));
+                places.patterns.iter().filter(named).collect()
+            };
+            let lines: Vec<(&PathBuf, Vec<&walk::Pattern>)> = cands.iter().map(|c| (c, lines(c))).collect();
+            let its = |c: &PathBuf, f: &Path| lines.iter().any(|(o, l)| *o == c && l.iter().any(|x| x.takes(f)));
             let holds = |c: &PathBuf, f: &Path| f.starts_with(c) && (!self.bases.contains(c) || its(c, f));
             let inner =
                 |f: PathBuf| cands.iter().filter(|c| holds(c, &f)).max_by_key(|c| c.components().count()).cloned();
