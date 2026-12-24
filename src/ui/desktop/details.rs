@@ -17,7 +17,7 @@ use egui::{Align, Color32, FontId, Rect, RichText, Sense, Ui, UiBuilder, pos2, v
 
 mod achievements;
 mod arrange;
-mod saves;
+pub(crate) mod saves;
 mod sessions;
 pub(crate) use achievements::show_all_id;
 pub(crate) use arrange::{Arrange, Layout, save_layout};
@@ -1138,31 +1138,42 @@ fn deck_tint(r: DeckRating, pal: &Pal) -> Color32 {
     }
 }
 
-/// The game's save backups chip (`show_mark`): its label, what its newest backup is (on hover),
-/// and whether the saves are as in it (the floppy's tick).
+/// The game's save backups chip (`SavesConfig::marks_page`): its label, what its newest backup is (on
+/// hover), and whether the saves are as in it (the floppy's tick).
 struct SavesChip {
     label: &'static str,
     tip: String,
     ok: bool,
+    /// Clicked, it offers to back this game up now (false: a backup or a restore is running).
+    back_up: Option<(crate::model::GameId, bool)>,
 }
 
 fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
     use crate::saves_app::SaveStatus;
-    if !st.config.save_backups.show_mark {
+    if !st.config.save_backups.marks_page() {
         return None;
     }
     let tip = |when: i64| {
         format!("Newest backup: {}. Its Saves section has them all.", crate::saves::store::when_in_text(when))
     };
-    match st.save_status(id)? {
-        SaveStatus::Last { when, .. } => Some(SavesChip { label: "Has backups", tip: tip(when), ok: true }),
-        SaveStatus::BackedUp { when, .. } => Some(SavesChip { label: "Backed up", tip: tip(when), ok: true }),
-        SaveStatus::Changed { when, .. } => {
-            Some(SavesChip { label: "Saves changed since backup", tip: tip(when), ok: false })
+    let (label, tip, ok) = match st.save_status(id)? {
+        SaveStatus::Last { when, .. } => ("Has backups", tip(when), true),
+        SaveStatus::BackedUp { when, .. } => ("Backed up", tip(when), true),
+        SaveStatus::Changed { when, .. } => (
+            "Saves changed since backup",
+            format!("Newest backup: {}. Click to back up now.", crate::saves::store::when_in_text(when)),
+            false,
+        ),
+        SaveStatus::InBackups { when, settings: true } => ("Only settings in your backups", tip(when), false),
+        SaveStatus::InBackups { when, .. } => ("Saves in your backups", tip(when), true),
+        SaveStatus::FolderAway(line) => ("Backup folder isn't there", line, false),
+        SaveStatus::NotYet if st.needs_backup(id) => {
+            ("Not backed up yet", "This game has saves and no backup. Click to back up now.".into(), false)
         }
-        SaveStatus::InBackups { when } => Some(SavesChip { label: "Saves in your backups", tip: tip(when), ok: true }),
-        _ => None,
-    }
+        _ => return None,
+    };
+    let free = st.saves.progress.is_none() && st.saves.restoring.is_none();
+    Some(SavesChip { label, tip, ok, back_up: st.needs_backup(id).then_some((id, free)) })
 }
 
 /// The row of small feature chips under the Play row: controller support and the Steam Deck
@@ -1190,7 +1201,20 @@ fn feature_chips(
             } else {
                 (Icon::Save, super::emulation_ui::tone(super::emulation_ui::catalog::ChipTone::Warn, pal))
             };
-            chip(ui, ChipIcon::Icon(icon), s.label, tint).on_hover_text(&s.tip);
+            let r = chip(ui, ChipIcon::Icon(icon), s.label, tint);
+            if let Some((id, free)) = s.back_up {
+                let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+                egui::Popup::menu(&r).show(|ui| {
+                    if ui.add_enabled(free, egui::Button::new("Back up now")).clicked() {
+                        acts.push(Action::BackUpGame(id));
+                    }
+                });
+                if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r)) {
+                    r.on_hover_text(&s.tip);
+                }
+            } else {
+                r.on_hover_text(&s.tip);
+            }
         }
         if let Some(c) = ctl {
             let tint = if c == ControllerSupport::None { pal.dim } else { mix(pal.text, pal.dim, 0.25) };

@@ -7,6 +7,7 @@
 use super::super::aim::{at_drive, same_dir};
 use super::super::{archive::Kind, manifest::Manifest, store};
 use super::{Env, GameInfo, locate, places, prefix_of, prefix_users, shell_dir};
+use crate::saves_app::name_key;
 use std::path::{Path, PathBuf};
 
 /// Another copy of the game.
@@ -74,6 +75,15 @@ fn kind(g: &GameInfo, env: &Env, prefix: Option<&Path>, root: &Path) -> Option<W
     (root.starts_with(&env.home) && !linked).then_some(Whose::Linux)
 }
 
+/// The newest backup that is this game's own. While it isn't settled whose those under its Lutris
+/// number are ([`super::super::number`]): only of those made under its name.
+pub fn newest(g: &GameInfo, folder: &Path) -> Option<store::Backup> {
+    let name = g.number.as_ref().map(|n| name_key(&n.name));
+    let its = |b: &store::Backup| name.as_ref().is_none_or(|n| *n == name_key(b.launcher_name()));
+    let all = store::list_game(folder, &g.game, &g.split);
+    all.into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer && its(b))
+}
+
 /// The copy `c` saves in `root`, and its saves there are in a backup of its own or in its store's
 /// cloud.
 fn looks_after(c: &Copy, env: &Env, m: Option<&Manifest>, root: &Path) -> bool {
@@ -85,8 +95,6 @@ fn looks_after(c: &Copy, env: &Env, m: Option<&Manifest>, root: &Path) -> bool {
     if l.cloud.is_some() && l.found.roots.keys().any(|r| in_it(r)) {
         return true;
     }
-    let newest = env.backups.as_ref().and_then(|f| {
-        store::list_game(f, &c.info.game).into_iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer)
-    });
+    let newest = env.backups.as_ref().and_then(|f| newest(&c.info, f));
     c.on && newest.is_some_and(|b| b.roots.iter().any(|(r, _)| in_it(r))) && places(&c.info, env, m).hold(root)
 }

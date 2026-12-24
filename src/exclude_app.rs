@@ -43,6 +43,7 @@ impl AppState {
     /// Put freshly loaded games into the library; excluded ones go to `excl.games`.
     pub(crate) fn set_games(&mut self, games: Vec<Game>) {
         self.refresh_matcher();
+        self.note_renamed(&games);
         let (shown, out) = exclude::split(games, &self.excl.matcher);
         self.library.replace(shown);
         // The user's collections as stored (a delete / merge may have changed them).

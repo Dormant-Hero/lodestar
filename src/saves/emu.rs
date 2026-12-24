@@ -406,6 +406,7 @@ impl EmuGame {
             walk::walk(&Pattern { base: p.clone(), rest: vec![], ci: false }, &[], &mut there);
             let whole = walk::kind_of(p) == Kind::Dir;
             out.too_many |= there.too_many;
+            out.unread.append(&mut there.unread);
             for (root, files) in &there.roots {
                 for f in files.iter().filter(|f| !whole || saves.owns(p, &root.join(f))) {
                     one(root, f, out);

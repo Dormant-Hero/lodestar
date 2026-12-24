@@ -778,13 +778,12 @@ fn cold_start_environment_helper() {
 
 #[test]
 fn a_game_the_helper_starts_keeps_the_launchs_tag() {
-    use std::os::unix::fs::PermissionsExt as _;
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("env.txt");
     // Stands in for Wine: writes the environment the game would get, whole at once.
     let wine = dir.path().join("wine");
-    std::fs::write(&wine, format!("#!/bin/sh\nenv > \"$0.part\" && mv \"$0.part\" '{}'\n", out.display())).unwrap();
-    std::fs::set_permissions(&wine, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let script = format!("#!/bin/sh\nenv > \"$0.part\" && mv \"$0.part\" '{}'\n", out.display());
+    crate::test_support::write_exe(&wine, script);
     // The test binary's own library: no real Lodestar takes this stand-in for one of its games.
     let tag = format!("123-590-1700000000-{}", crate::launch::track::library_id());
     let run = std::process::Command::new(std::env::current_exe().unwrap())

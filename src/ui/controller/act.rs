@@ -398,18 +398,28 @@ impl ControllerUi {
             Act::SavesWhen(id, w) => self.pick_saves_when(st, id, w),
             Act::SavesKeepMenu(id) => self.open_saves_keep(st, id, now),
             Act::SavesKeep(id, k) => self.pick_saves_keep(st, id, k),
-            Act::BackUpSaves(id) => st.back_up_game_saves(id),
-            Act::SavesNumber(id, same) => {
-                st.answer_number(id, same);
+            Act::BackUpSaves(id) => {
+                st.back_up_game_saves(id);
+                // (From the game's Saves menu it stays: the backup is listed there.)
+                if matches!(self.menus.last().map(|m| &m.kind), Some(MenuKind::GameOptions(_))) {
+                    self.close_menus(st);
+                }
+            }
+            Act::SavesNumber(id, of, same) => {
+                st.answer_number(id, &of, same);
                 self.refresh_save_backups(st);
             }
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
             Act::BackUpAllSaves => st.back_up_all_saves(),
+            Act::ChooseBackupFolder => st.pick_backup_folder(),
+            Act::StartBackupsAgain => st.start_backups_again(),
             Act::BackUpCategorySaves => self.back_up_category_saves(st),
             Act::BackupsPageMenu => self.open_backups_page(st, now),
             Act::BackupsGame(key) => self.open_backups_game(st, key, now),
             Act::BackupContents(path) => self.open_backup_contents(st, path, now),
+            Act::GivePick(key) => self.open_give_pick(st, key, now),
+            Act::TakeBack(key) => self.take_back(st, &key),
             Act::RestorePickMenu => self.open_restore_pick(st, now),
             Act::RestoreTick(id) => self.restore_tick(st, id),
             Act::AskRestoreLatest => self.ask_restore_latest(st, now),

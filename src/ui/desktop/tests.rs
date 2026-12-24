@@ -2140,7 +2140,7 @@ fn saves_on_offline(st: &mut AppState, folder: std::path::PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("manifest.meta.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
     st.config.save_backups.enabled = true;
-    st.config.save_backups.folder = Some(folder);
+    st.config.save_backups.folder = Some(crate::test_support::made(folder));
 }
 
 /// Wait for the save-backups thread to finish what it was sent.
@@ -2263,6 +2263,11 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
 
     let shown = click_at(&mut ui, &mut st, restore);
     let yes = drawn_at(&shown, "Restore").expect("the question's Restore");
+    // (Not before Lodestar knows all it has to ask.)
+    click_at(&mut ui, &mut st, yes);
+    assert_eq!(st.saves.restoring, None);
+    saves_settle(&mut st);
+    frame_with(&mut ui, &mut st, vec![]);
     click_at(&mut ui, &mut st, yes);
     saves_settle(&mut st);
     assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"first", "restored once answered");
@@ -2275,6 +2280,127 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let restore = drawn_last_at(&shown, "Restore…").unwrap();
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
+}
+
+/// On the game's page, "Saves changed since backup" offers to back up now: two clicks. The switches under
+/// "Mark games that are backed up" show with it, and the one for the page takes the chip away.
+#[test]
+fn the_saves_chip_offers_to_back_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves.clone());
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        st.saves.page_view = None;
+        frame_with(ui, st, vec![]);
+        saves_settle(st);
+        for _ in 0..2 {
+            frame_with(ui, st, vec![]);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let not_yet = "Not backed up yet";
+    let count = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().filter(|(_, g)| g.text() == what).count()
+    };
+    let before = count(&look(&mut ui, &mut st), not_yet);
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    assert_eq!(count(&look(&mut ui, &mut st), not_yet), before + 1, "only when nothing backs it up by itself");
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let chip = "Saves changed since backup";
+    assert!(drawn_at(&look(&mut ui, &mut st), chip).is_none());
+    std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+    let shown = look(&mut ui, &mut st);
+    let at = drawn_at(&shown, chip).expect("the chip");
+    let buttons = count(&shown, "Back up now");
+    click_at(&mut ui, &mut st, at);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert_eq!(count(&shown, "Back up now"), buttons + 1, "offered");
+    let offer = drawn_last_at(&shown, "Back up now").unwrap();
+    click_at(&mut ui, &mut st, offer);
+    saves_settle(&mut st);
+    assert_eq!(st.backups_of(1).len().max(st.page_saves(1).unwrap().backups.len()), 2);
+    let shown = look(&mut ui, &mut st);
+    assert!(drawn_at(&shown, chip).is_none() && drawn_at(&shown, "Backed up").is_some());
+    st.config.save_backups.mark_page = false;
+    assert!(drawn_at(&look(&mut ui, &mut st), "Backed up").is_none());
+
+    ui.push(Action::Settings(settings::Tab::SaveBackups));
+    let settings = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+        }
+        let shown = frame_with(ui, st, vec![]);
+        let rows = ["Mark games that are backed up", "In the game list", "On the game's page"];
+        (
+            rows.map(|t| drawn_at(&shown, t).is_some()),
+            shown.iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>(),
+        )
+    };
+    let (rows, shown) = settings(&mut ui, &mut st);
+    assert_eq!(rows, [true; 3], "{shown:?}");
+    st.config.save_backups.show_mark = false;
+    assert_eq!(settings(&mut ui, &mut st).0, [true, false, false]);
+}
+
+/// The backup folder isn't there: said with its path on the game's page, the Save backups page and in Settings,
+/// each with the ways on; none of them says that the game is backed up, or not yet.
+#[test]
+fn a_backup_folder_that_is_away_is_said() {
+    use crate::saves::away::{AGAIN, ANOTHER};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    crate::test_support::write_file(&saves.join("slot.sav"), b"first");
+    let folder = dir.path().join("drive/backups");
+    saves_on_offline(&mut st, folder.clone());
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    std::fs::rename(dir.path().join("drive"), dir.path().join("away")).unwrap();
+    st.count_saves();
+    saves_settle(&mut st);
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let says = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], page: &str| {
+        let all: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+        let line = |t: &&str| t.starts_with("The backup folder isn't there: ") && t.contains("drive/backups");
+        assert!(all.iter().any(line), "{page}: {all:?}");
+        for t in [ANOTHER, AGAIN] {
+            assert!(all.contains(&t), "{page}: {t}: {all:?}");
+        }
+        let wrong = ["Backed up", "Not backed up yet", "No backups yet", "Saves changed since backup"];
+        assert!(!all.iter().any(|t| wrong.iter().any(|w| t.starts_with(w))), "{page}: {all:?}");
+    };
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    says(&frames(&mut ui, &mut st), "the game's page");
+    ui.push(Action::BackupsPage);
+    says(&frames(&mut ui, &mut st), "the Save backups page");
+    let mut ui = DesktopUi::new();
+    ui.push(Action::Settings(settings::Tab::SaveBackups));
+    let shown = frames(&mut ui, &mut st);
+    says(&shown, "Settings");
+    assert!(!folder.exists());
+    click_at(&mut ui, &mut st, drawn_last_at(&shown, AGAIN).unwrap());
+    saves_settle(&mut st);
+    assert!(folder.is_dir());
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, AGAIN).is_none() && drawn_at(&shown, "No backups yet").is_some());
 }
 
 /// The question before a restore is drawn over the list of backups however often it is opened,
@@ -2423,6 +2549,104 @@ fn a_double_click_on_the_backups_page_leaves_its_question_open() {
     assert!(drawn_at(&shown, "Restore saves?").is_some(), "still open");
 }
 
+/// "Restore latest" on the row of a game that isn't shown: it is shown then, with how it went.
+#[test]
+fn restore_latest_on_a_row_shows_how_it_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let games = [(1, "Made-up Quest"), (2, "Pretend Hills")];
+    st.library = Library::new(games.map(|(id, name)| fake_game(id, name, Source::Desktop)).to_vec());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    for (id, name) in games {
+        let saves = st.paths.home.join(".local/share").join(name);
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+        st.add_own_save_folder(id, saves.clone());
+        st.back_up_saves(&[id]);
+        saves_settle(&mut st);
+        std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+    }
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+        saves_settle(&mut st);
+    }
+    for (_, name) in games {
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let row = drawn_at(&shown, name).expect("its row").center().y;
+        let rows = shown.iter().filter(|(_, g)| g.text() == "Restore latest").map(|(r, _)| *r);
+        let far = |r: &egui::Rect| (r.center().y - row).abs();
+        let button = rows.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        click_at(&mut ui, &mut st, button);
+        saves_settle(&mut st);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let yes = drawn_last_at(&shown, "Restore").expect("the question's Restore");
+        click_at(&mut ui, &mut st, yes);
+        saves_settle(&mut st);
+        st.toasts.clear();
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let said = shown.iter().filter(|(_, g)| g.text().starts_with(&format!("Saves restored for {name}."))).count();
+        assert_eq!(said, 1, "{name}");
+    }
+}
+
+/// Backups of an instance that isn't in the library: "Restore to a game…", the game, the question that
+/// names both, and "Not this game's" for a wrong pick.
+#[test]
+fn backups_of_a_game_not_in_the_library_go_to_the_one_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let instance = |st: &AppState, id: i64, name: &str| {
+        let at = st.paths.home.join("instances").join(name);
+        std::fs::create_dir_all(at.join("minecraft")).unwrap();
+        std::fs::write(at.join("instance.cfg"), "[General]").unwrap();
+        let mut g = fake_game(id, name, Source::Minecraft);
+        g.install_dir = Some(at.clone());
+        (g, at.join("minecraft/saves/Castle/level.dat"))
+    };
+    let (old, was) = instance(&st, 1, "Old Pack");
+    std::fs::create_dir_all(was.parent().unwrap()).unwrap();
+    std::fs::write(&was, b"the castle").unwrap();
+    st.library = Library::new(vec![old]);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    std::fs::remove_dir_all(st.paths.home.join("instances/Old Pack")).unwrap();
+    let (new, level) = instance(&st, 2, "New Pack");
+    st.library = Library::new(vec![fake_game(3, "Another Game", Source::Desktop), new]);
+
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let row = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], start: &str| {
+        shown.iter().rev().find(|(_, g)| g.text().starts_with(start)).map(|(r, _)| *r)
+    };
+    let shown = look(&mut ui, &mut st);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Restore to a game…").expect("the button"));
+    let shown = look(&mut ui, &mut st);
+    let (mine, other) = (row(&shown, "New Pack  ·").unwrap(), row(&shown, "Another Game  ·").unwrap());
+    assert!(mine.top() < other.top(), "the launcher's own instances first");
+    click_at(&mut ui, &mut st, mine);
+    let shown = look(&mut ui, &mut st);
+    let asked = shown.iter().any(|(_, g)| g.text().starts_with("This backup is of Old Pack, not of New Pack."));
+    assert!(asked && !level.exists(), "asked first");
+    click_at(&mut ui, &mut st, drawn_last_at(&shown, "Restore").expect("the question's Restore"));
+    let shown = look(&mut ui, &mut st);
+    assert_eq!(std::fs::read(&level).unwrap(), b"the castle");
+    assert!(drawn_at(&shown, "The backups of Old Pack are listed here too.").is_some());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Not this game's").expect("the way back"));
+    let shown = look(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "Restore to a game…").is_some() || drawn_at(&shown, "Old Pack").is_some());
+    assert!(st.given_to(2).is_empty() && level.exists());
+}
+
 /// With its save folders left out, the question before a restore doesn't say there are no saves here.
 #[test]
 fn the_restore_question_knows_of_saves_in_left_out_folders() {
@@ -2458,6 +2682,34 @@ fn the_restore_question_knows_of_saves_in_left_out_folders() {
         ui.dlg.saves = None;
         st.close_saves_view();
     }
+}
+
+/// A game's Save backups dialog says which of its backups have only its settings.
+#[test]
+fn the_dialog_says_which_backups_are_settings_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let list = serde_json::json!({"games": [{"name": "Made-up Quest", "files": [{"path": "<xdgData>/madeup"}]}]});
+    std::fs::write(st.paths.cache_dir.join("save-backups/manifest.json"), list.to_string()).unwrap();
+    for name in ["UserSettings.ini", "slot.sav"] {
+        std::fs::write(saves.join(name), name).unwrap();
+        st.back_up_saves(&[1]);
+        saves_settle(&mut st);
+    }
+    let mut ui = DesktopUi::new();
+    ui.dlg.saves = super::saves_ui::SavesDlg::open(&mut st, 1);
+    let mut shown = vec![];
+    for _ in 0..4 {
+        saves_settle(&mut st);
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    let rows: Vec<&str> = shown.iter().map(|(_, g)| g.text()).filter(|t| t.contains("· Backed up by you")).collect();
+    let said: Vec<bool> = rows.iter().map(|t| t.ends_with(" · only its settings")).collect();
+    assert_eq!(said, [false, true], "the newest first: {rows:?}");
 }
 
 /// The top bar's texts in a 1400 px window after a few frames.

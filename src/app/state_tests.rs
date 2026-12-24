@@ -500,7 +500,7 @@ fn a_launch_that_never_started_is_no_play() {
     let id = id_of(&st, "Overwatch");
     st.saves.started = true;
     st.config.save_backups.enabled = true;
-    st.config.save_backups.folder = Some(dir.path().join("backups"));
+    st.config.save_backups.folder = Some(crate::test_support::made(dir.path().join("backups")));
     st.config.save_backups.set_when(crate::saves::rules::When::EveryPlays(3));
     st.launch(id);
     assert_eq!(st.library.get(id).unwrap().play_count, 1, "counted at launch");
