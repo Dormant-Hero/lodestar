@@ -196,6 +196,45 @@ fn several_fonts_slow_in_each_of_a_few_frames_go_until_the_rest_is_quick() {
 }
 
 #[test]
+fn a_frame_in_which_the_interface_size_changed_isnt_one_of_them() {
+    let mut s = Shown::new(&["own.ttf"], 1, 0);
+    let mut nr = 0;
+    let mut slow = |s: &mut Shown, zoom: usize| {
+        nr += 4;
+        s.ctx.set_zoom_factor(1.0 + zoom as f32 / 64.0);
+        s.own(&[0, 1, 2, 3].map(|i| text("own.ttf", nr + i, 32)))
+    };
+    for zoom in 0..40 {
+        assert_eq!(slow(&mut s, zoom), [true; 4]);
+    }
+    // With the first, which had none before it.
+    for _ in 2..FRAMES {
+        assert_eq!(slow(&mut s, 39), [true; 4]);
+    }
+    assert_eq!([slow(&mut s, 40), slow(&mut s, 41)], [[true; 4]; 2], "nor does it end them");
+    assert_eq!(slow(&mut s, 41), [true; 4]);
+    assert_eq!(slow(&mut s, 41), [false; 4]);
+}
+
+#[test]
+fn new_texts_quick_for_their_letters_count_for_less() {
+    // Whether a font is kept when there is another set of texts in each frame, each of so many
+    // letters and taking 90 ms on the other thread, and `here` on this one.
+    let kept = |texts: usize, letters: usize, here: u64| {
+        let mut s = Shown::new(&["own.ttf"], 1, 0);
+        s.fonts.guard = Guard::timed(here, |job| (if job.text.len() > 32 { 90 } else { 0 }, 1));
+        for frame in 0..20 {
+            let text = |i: usize| ("own.ttf", format!("{:0letters$}", frame * texts + i), 10.0, 500.0);
+            s.frame(&(0..texts).map(text).collect::<Vec<_>>());
+        }
+        s.slow().is_empty()
+    };
+    assert_eq!([kept(1, 5_000, 105), kept(1, 5_000, 120)], [true, false], "100 ms of 195 and 210 don't count");
+    assert!(!kept(1, 500, 90), "a tenth of the letters in the same time");
+    assert_eq!([kept(2, 5_000, 5), kept(2, 5_000, 15)], [true, false], "nor do more of 190 and 210");
+}
+
+#[test]
 fn a_text_that_only_changes_its_width_counts_for_less() {
     let mut s = Shown::new(&["own.ttf"], 1, 150);
     let texts = |width: usize| [("own.ttf", "a name".to_string(), 14.0, 100.0 + width as f32)];

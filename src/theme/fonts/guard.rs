@@ -22,9 +22,15 @@ const FRAME: Duration = Duration::from_millis(1_200);
 
 /// The time they may take in each of `FRAMES` frames in a row. A text laid out before that only
 /// has another width counts for a tenth: while the covers' size is dragged every name gets one in
-/// each frame, which for 800 names takes the slowest real font 48 ms.
+/// each frame, which for 800 names takes the slowest real font 48 ms. A frame in which the size of
+/// the interface changed isn't one of them: every text is new in it, and no theme changes that.
 const STEADY: Duration = Duration::from_millis(100);
 const FRAMES: u8 = 5;
+
+/// The time each letter of a new text may take on either thread without counting for `STEADY`, up to
+/// as much again in a frame. It takes that once, but while a window full of games is scrolled there
+/// are other texts in each frame. Real fonts take 0.5 to 6 microseconds, a slower computer more.
+const ONCE: Duration = Duration::from_micros(20);
 
 /// How much of the texture that egui keeps letters in one frame may fill. Those counted beforehand
 /// (`render/letters.rs`) fill less, but a font may draw others. egui empties a texture that is
@@ -80,8 +86,12 @@ struct Use {
     nr: u64,
     generation: u64,
     spent: Duration,
-    /// The part of `spent` that counts for `STEADY`.
+    /// The part of `spent` that counts for `STEADY`, and what new texts took that doesn't.
     steady: Duration,
+    once: Duration,
+    /// The pixels in a point, and whether they were others in the frame before.
+    pixels_per_point: f32,
+    zoomed: bool,
     /// Frames in a row until this one that each took more than `STEADY`.
     slow: u8,
     /// How full the texture was before the first text.
@@ -89,6 +99,13 @@ struct Use {
     /// Fonts given up on in frames in a row until this one, and whether one was in this.
     lost: u32,
     losing: bool,
+}
+
+/// What is new about a text since it was last laid out: all of it, so many letters, or its width.
+enum New {
+    Text(usize),
+    Width,
+    Nothing,
 }
 
 impl Default for Guard {
@@ -146,12 +163,17 @@ impl FontRegistry {
         let (family, own) = self.desk_font(theme, font);
         let text = job(family);
         let Some(own) = own else { return painter.layout_job(text) };
-        if let Some(rewrapped) = self.fits(ctx, own, &text) {
+        if let Some(new) = self.fits(ctx, own, &text) {
             let (before, started) = (fill(ctx), (self.guard.clock)(libc::CLOCK_THREAD_CPUTIME_ID));
             let galley = painter.layout_job(text);
             let took = (self.guard.clock)(libc::CLOCK_THREAD_CPUTIME_ID).saturating_sub(started);
             let letters = LETTER * letters(&galley) as u32;
-            self.spend(ctx, own, took + letters, if rewrapped { took / 10 } else { took } + letters);
+            let counts = match new {
+                New::Text(letters) => took - self.once(took, letters),
+                New::Width => took / 10,
+                New::Nothing => took,
+            };
+            self.spend(ctx, own, took + letters, counts + letters);
             self.guard.filled.set(self.guard.filled.get() + fill(ctx) - before);
             self.keep_small(ctx);
             return galley;
@@ -177,8 +199,8 @@ impl FontRegistry {
     }
 
     /// Whether `job` can be laid out in `own`, as it was before or is now on the other thread, and
-    /// then whether only its width is new.
-    fn fits(&self, ctx: &Context, own: &OwnFont, job: &LayoutJob) -> Option<bool> {
+    /// then what is new about it.
+    fn fits(&self, ctx: &Context, own: &OwnFont, job: &LayoutJob) -> Option<New> {
         let guard = &self.guard;
         let (now, width) = (guard.frame.get(), job.wrap.max_width);
         let limit = TEXT.min(self.left()?);
@@ -186,7 +208,8 @@ impl FontRegistry {
         (&job.text, &job.sections[0].format.font_id, ctx.pixels_per_point().to_bits()).hash(&mut h);
         let text = h.finish();
         if let Some(last) = guard.tried.borrow_mut().get_mut(&text) {
-            return Some(std::mem::replace(last, (width, now.nr)).0 != width);
+            let same = std::mem::replace(last, (width, now.nr)).0 == width;
+            return Some(if same { New::Nothing } else { New::Width });
         }
         let mut trial = guard.trial.borrow_mut();
         if trial.is_none() {
@@ -207,7 +230,16 @@ impl FontRegistry {
         };
         guard.tried.borrow_mut().insert(text, (width, now.nr));
         let took = took + LETTER * letters as u32;
-        self.spend(ctx, own, took, took).then_some(false)
+        let count = job.text.chars().count();
+        self.spend(ctx, own, took, took - self.once(took, count)).then_some(New::Text(count))
+    }
+
+    /// The part of what a new text of so many letters `took` that doesn't count for `STEADY`.
+    fn once(&self, took: Duration, letters: usize) -> Duration {
+        let now = self.guard.frame.get();
+        let once = took.min(ONCE * letters as u32).min(STEADY - now.once);
+        self.guard.frame.set(Use { once: now.once + once, ..now });
+        once
     }
 
     /// Add what a text in `own` took, and what of it counts for `STEADY`. Whether there is time
@@ -256,10 +288,12 @@ impl FontRegistry {
         } else if tried.len() > TRIED {
             tried.retain(|_, (_, frame)| *frame == last.nr);
         }
-        let mut now = Use { nr, generation, fill: fill(ctx), ..Use::default() };
+        let pixels_per_point = ctx.pixels_per_point();
+        let mut now = Use { nr, generation, pixels_per_point, fill: fill(ctx), ..Use::default() };
         if last.nr + 1 == nr {
             now.lost = if last.losing { last.lost } else { 0 };
-            now.slow = if last.steady > STEADY { last.slow + 1 } else { 0 };
+            now.zoomed = pixels_per_point != last.pixels_per_point;
+            now.slow = if last.steady > STEADY { last.slow + u8::from(!last.zoomed) } else { 0 };
         }
         self.guard.frame.set(now);
         // Not more than there is, once egui has emptied it.
