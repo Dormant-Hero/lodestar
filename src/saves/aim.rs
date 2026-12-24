@@ -947,8 +947,14 @@ impl Now<'_> {
     /// a link to them. Then: where it is in there. (Not a folder that the player added, or a prefix kept in there.)
     fn in_home_documents(&self, at: &Path) -> Option<PathBuf> {
         let docs = crate::emulation::detect::xdg_user_dir(&self.env.home, "xdg-documents")?;
-        let rel = at.strip_prefix(docs).ok()?;
-        (self.windows && !self.is_own(at) && at_drive(at).is_none()).then(|| rel.to_path_buf())
+        // (On another computer they may have another name: `Dokumente`. Hidden folders are the launchers'.)
+        let other = || {
+            let mut rel = at.strip_prefix(&self.env.home).ok()?.components();
+            let name = rel.next()?.as_os_str().to_string_lossy().into_owned();
+            (!name.starts_with('.')).then(|| rel.collect::<PathBuf>())
+        };
+        let rel = at.strip_prefix(docs).ok().map(Path::to_path_buf).or_else(other)?;
+        (self.windows && !rel.as_os_str().is_empty() && !self.is_own(at) && at_drive(at).is_none()).then_some(rel)
     }
 
     /// `rel` in the Documents of the game's prefix, when the game may save there: once the prefix is made.

@@ -2456,7 +2456,8 @@ fn saves_from_documents_go_to_the_prefix() {
     let mut wrong = vec![];
     // (The home folder's is in the list too, for Linux.)
     for list in [&[docs, "<base>/users"][..], &[docs], &[docs, "<home>/Documents/Made-up/Valley/users"]] {
-        for its in ["USERS", "users"] {
+        // (On the old computer the folder may have had another name.)
+        for (its, docs) in [("USERS", "Documents"), ("users", "Documents"), ("users", "Dokumente")] {
             for (app, now) in [
                 (true, "there"),
                 (true, "linked"),
@@ -2466,30 +2467,34 @@ fn saves_from_documents_go_to_the_prefix() {
                 (false, "not made"),
                 (false, "without a user"),
             ] {
-                let case = format!("{list:?}, {its}, in Lutris {app}, prefix {now}");
+                let case = format!("{list:?}, {docs}, {its}, in Lutris {app}, prefix {now}");
                 let mut w = world(list);
                 let (game, p, new) = (w.home.join("Games/Valley"), w.home.join("wine"), w.home.join("new"));
                 put(&game.join("x.exe"), b"the program");
-                let link = |home: &Path, p: &Path| {
+                let link = |to: PathBuf, p: &Path| {
                     prefix(p, "player");
                     let its = p.join("drive_c/users/player/Documents");
                     fs::remove_dir(&its).unwrap();
-                    std::os::unix::fs::symlink(home.join("Documents"), its).unwrap();
+                    std::os::unix::fs::symlink(to, its).unwrap();
                 };
                 fs::create_dir_all(w.home.join("Documents")).unwrap();
-                link(&w.home, &p);
+                fs::create_dir_all(w.home.join(docs)).unwrap();
+                let dirs = w.home.join(".config/user-dirs.dirs");
+                put(&dirs, format!("XDG_DOCUMENTS_DIR=\"$HOME/{docs}\"\n").as_bytes());
+                link(w.home.join(docs), &p);
                 let set = |w: &mut World, p: &Path| {
                     if app { in_lutris(w, &game, &game.join("x.exe"), p) } else { w.game(p, Some(&game)) }
                 };
                 let id = set(&mut w, &p);
-                put(&w.home.join("Documents/mADE-UP/vALLEY").join(its).join("one.sav"), b"the save");
+                put(&w.home.join(docs).join("mADE-UP/vALLEY").join(its).join("one.sav"), b"the save");
                 w.back_up(id, Kind::Manual);
                 let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
                 fs::remove_dir_all(&p).unwrap();
-                fs::remove_dir_all(w.home.join("Documents/mADE-UP")).unwrap();
+                fs::remove_dir_all(w.home.join(docs).join("mADE-UP")).unwrap();
+                fs::remove_file(&dirs).unwrap();
                 match now {
                     "there" => prefix(&new, "player"),
-                    "linked" => link(&w.home, &new),
+                    "linked" => link(w.home.join("Documents"), &new),
                     // (Another game's files are in it.)
                     "without a user" => put(&new.join("drive_c/Games/Other/x.exe"), b"another program"),
                     _ => {}
