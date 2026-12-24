@@ -138,6 +138,16 @@ fn a_font_given_up_on_leaves_the_next_frame_less_time() {
 }
 
 #[test]
+fn a_text_given_up_on_takes_its_time_from_the_frame() {
+    let mut s = Shown::new(&["a.ttf", "b.ttf"], 400_000, 0);
+    // Too many letters after three pieces: that counts as the 500 ms a text may take.
+    let more: Vec<_> = (0..50).map(|i| text("b.ttf", i, 1)).collect();
+    let own = s.own(&[vec![text("a.ttf", 0, 100)], more].concat());
+    assert_eq!(own.iter().filter(|own| **own).count(), 2, "41 ms each of the 100 left of 600");
+    assert_eq!(s.slow(), ["a.ttf", "b.ttf"]);
+}
+
+#[test]
 fn a_font_slow_in_each_of_a_few_frames_isnt_used_any_more() {
     let mut s = Shown::new(&["own.ttf"], 1, 0);
     let mut nr = 0;
@@ -263,6 +273,50 @@ fn a_text_is_tried_once_however_many_there_are() {
     };
     assert_eq!([0, 0, 0, 1, 1].map(&mut tried), [n, n, n, 2 * n, 2 * n]);
     assert_eq!(tried(0), 3 * n, "those no longer drawn are forgotten");
+}
+
+#[test]
+fn a_text_is_tried_again_in_other_fonts_and_at_another_interface_size() {
+    let mut s = Shown::new(&["own.ttf", "b.ttf"], 1, 0);
+    let tried = |s: &mut Shown| {
+        s.own(&[text("own.ttf", 0, 1)]);
+        s.tried.load(Ordering::SeqCst)
+    };
+    assert_eq!([tried(&mut s), tried(&mut s)], [1, 1]);
+    s.ctx.set_zoom_factor(1.5);
+    assert_eq!([tried(&mut s), tried(&mut s)], [2, 2]);
+    s.load(&["own.ttf"]);
+    assert_eq!([tried(&mut s), tried(&mut s)], [3, 3]);
+}
+
+#[test]
+fn a_text_is_tried_in_the_windows_fonts_and_at_its_size() {
+    let ctx = Context::default();
+    let (tell, told) = mpsc::channel();
+    let tell = std::sync::Mutex::new(tell);
+    let layout: Layout = Arc::new(move |fonts, job| {
+        let faces = fonts.definitions().font_data.contains_key("more");
+        let (size, side) = (fonts.layout_job(job).pixels_per_point, fonts.options().max_texture_side);
+        tell.lock().unwrap().send((faces, size, side)).unwrap();
+        1
+    });
+    let mut trial = Trial::start(layout, Arc::default()).unwrap();
+    let mut seen = |generation, zoom, side| {
+        ctx.set_zoom_factor(zoom);
+        let input = egui::RawInput { max_texture_side: Some(side), ..Default::default() };
+        ctx.run_ui(input, |_| {}).textures_delta.clear();
+        let job = LayoutJob::simple_singleline("a".into(), FontId::default(), egui::Color32::WHITE);
+        let clock: Clock = Arc::new(clock);
+        trial.lay_out(&ctx, generation, job, Duration::from_secs(20), &clock).unwrap();
+        told.recv().unwrap()
+    };
+    assert_eq!(seen(0, 1.0, 2_048), (false, 1.0, 2_048));
+    assert_eq!(seen(0, 1.5, 2_048), (false, 1.5, 2_048));
+    let mut fonts = egui::FontDefinitions::default();
+    let data = fonts.font_data["Ubuntu-Light"].clone();
+    fonts.font_data.insert("more".into(), data);
+    ctx.set_fonts(fonts);
+    assert_eq!(seen(1, 1.5, 16_384), (true, 1.5, 4_096), "in a texture of its own, no larger than this");
 }
 
 #[test]
