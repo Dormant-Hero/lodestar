@@ -817,7 +817,7 @@ impl Now<'_> {
         let (PrefixNow::At(p) | PrefixNow::NotYet(p)) = &self.prefix else { return None };
         let name = r.portable.split('/').next().unwrap_or_default();
         let known = matches!((name, &self.prefix), ("<base>", _) | ("<prefix>", PrefixNow::At(_)));
-        if !self.lutris || !known || files.is_empty() || r.added != Added::No || self.is_own(path) {
+        if !self.lutris || !known || files.is_empty() || r.added != Added::No || self.own.iter().any(|o| o == path) {
             return None;
         }
         // (Not one of Windows' own.)
@@ -875,6 +875,13 @@ impl Now<'_> {
             if let Some(to) = above.filter(|to| self.own.contains(to)) {
                 return Some(Ok(to));
             }
+        }
+        // It was in a folder of theirs, and stays, unless they added the very one it goes to and no folder of the
+        // game's here has it where it was.
+        if self.is_own(path) && (all.iter().any(|c| c.to == path) || !all.iter().any(|c| self.own.contains(&c.to))) {
+            return None;
+        }
+        if self.bases.len() == 1 {
             if let Some(why) = all.first().filter(|_| all.len() == 1).and_then(|c| self.maybe_above(c, path)) {
                 return Some(Err(why));
             }

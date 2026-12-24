@@ -1887,6 +1887,8 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
         odd(SAVE, "Save/slot.sav", "Save/slot.sav", "New/Lib", "Client/x.exe", &["data.pak"], false),
         odd(RIGHT_IN, "slot.sav", "slot.sav", "New/Lib", "Client/x.exe", &["data.pak"], false),
     ];
+    // Its old place is in the folder it saves in now.
+    rows.push(odd(RIGHT_IN, "Valley/slot.sav", "slot.sav", "Games/Valley", "Client/x.exe", &[], false));
     for lutris in ["Games/Valley", "New/Valley", "New/Lib"] {
         for there in [&[][..], &["readme.txt"], &["creation_sync_guard"], &["Extras/map.txt"]] {
             for (exe, save, right_in) in [
@@ -1914,8 +1916,9 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
             };
             // The old computer: the program in the folder that the list starts from.
             let old = w.home.join("Games/Valley");
+            let further = r.list.len() == 2 || r.list == RIGHT_IN;
             let of_list =
-                ["Valley/Save/", "Game/Valley/"].iter().find(|b| r.from.starts_with(**b) && r.list.len() == 2);
+                ["Valley/Save/", "Game/Valley/", "Valley/slot"].iter().find(|b| r.from.starts_with(**b) && further);
             let exe = of_list.map_or("x.exe".to_string(), |b| format!("{}/x.exe", b.split('/').next().unwrap()));
             let id = set(&mut w, &old, &exe);
             put(&old.join(r.from), b"the save");
@@ -1958,6 +1961,26 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
         }
     }
     assert!(wrong.is_empty(), "{} of {} wrong:\n{}", wrong.len(), rows.len() * 9, wrong.join("\n"));
+}
+
+/// The player added the folder above the game's after the backup, and the game is where it was: its saves are too.
+#[test]
+fn a_folder_added_above_a_lutris_game_doesnt_move_its_saves() {
+    let mut w = world(&["<base>/*.sav"]);
+    let lutris = w.home.join("Games/Valley");
+    let p = w.home.join("Games/wine");
+    prefix(&p, "player");
+    let id = in_lutris(&mut w, &lutris, &lutris.join("Valley/x.exe"), &p);
+    let save = lutris.join("Valley/slot.sav");
+    put(&save, b"the save");
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    w.st.add_own_save_folder(id, lutris.clone());
+    settle(&mut w.st);
+    fs::remove_file(&save).unwrap();
+    w.restore(id, b).unwrap();
+    assert_eq!(fs::read(&save).unwrap(), b"the save");
+    assert!(!lutris.join("slot.sav").exists());
 }
 
 /// The list has more than one place in the game's folder, or one that a folder above the game is named like: the
