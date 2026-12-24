@@ -97,7 +97,9 @@ fn text(font: &str, nr: usize, ms: usize) -> (&str, String, f32, f32) {
 fn a_font_whose_texts_take_too_long_in_one_frame_isnt_used_any_more() {
     let mut s = Shown::new(&["own.ttf"], 1, 0);
     let texts: Vec<_> = (0..60).map(|i| text("own.ttf", i, 32)).collect();
+    let generation = s.fonts.generation();
     let own = s.own(&texts);
+    assert!(s.fonts.generation() > generation, "what is laid out in it is laid out again");
     assert_eq!(own.iter().filter(|own| **own).count(), 37, "37 of 32 ms are 1.2 s");
     assert!(own.is_sorted_by(|a, b| a >= b), "those after them are in Lodestar's font");
     assert_eq!(s.slow(), ["own.ttf"]);
@@ -182,6 +184,15 @@ fn several_fonts_slow_in_each_of_a_few_frames_go_until_the_rest_is_quick() {
     for _ in 0..3 * FRAMES {
         assert_eq!(frame(&mut s, 10), "a.ttf", "the others take 60 ms");
     }
+    s.load(&["b.ttf"]);
+    s.load(&["a.ttf", "b.ttf", "c.ttf"]);
+    for _ in 0..FRAMES {
+        assert_eq!(frame(&mut s, 10), "");
+    }
+    for _ in 0..FRAMES {
+        assert_eq!(frame(&mut s, 28), "a.ttf", "`b` is slow from here on");
+    }
+    assert_eq!(frame(&mut s, 28), "a.ttf b.ttf");
 }
 
 #[test]
@@ -212,10 +223,10 @@ fn a_font_that_fills_over_half_the_texture_in_a_frame_leaves_it_empty() {
     }
     s.frame(&[]);
     assert!(full(&s) >= 0.65, "kept");
-    let mut s = Shown::new(&["own.ttf"], 1, 0);
-    let own = s.own(&texts(letters));
+    let mut s = Shown::new(&["own.ttf", "b.ttf"], 1, 0);
+    let own = s.own(&[texts(letters), vec![text("b.ttf", 0, 1)]].concat());
     assert!(own[0] && !own[letters - 1], "{own:?}");
-    assert_eq!(s.slow(), ["own.ttf"]);
+    assert_eq!((s.slow(), own[letters]), (vec!["own.ttf"], true), "not another font after it");
     s.frame(&[]);
     assert!(full(&s) < 0.1, "{}", full(&s));
 }
