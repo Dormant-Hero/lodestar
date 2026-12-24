@@ -628,7 +628,7 @@ impl Now<'_> {
         if to.as_ref().is_ok_and(exact) {
             return to;
         }
-        let (places_of_old, rivals) = self.rivals(&old, files, places);
+        let rivals = self.rivals(&old, files, places);
         let refuse = |other: &[PathBuf]| match &two {
             Some(two) => by_hand(&two.other),
             None => {
@@ -645,13 +645,10 @@ impl Now<'_> {
             return Err(refuse(&self.own.iter().filter(|o| unclear(o)).cloned().collect::<Vec<_>>()));
         }
         match to {
-            Ok(to) if rivals.is_empty() && same(&to, &old) => Ok(to),
-            Ok(to) if !rivals.is_empty() && rivals.iter().any(|o| same(o, &to)) => Ok(to),
+            _ if rivals.is_empty() => Ok(old),
+            Ok(to) if rivals.iter().any(|o| same(o, &to)) => Ok(to),
             // (What they added says that it isn't the old one, or not which.)
             Ok(to) if same(&to, &old) && !self.own.iter().any(|o| self.whole(o) || rivals.contains(o)) => Ok(to),
-            // (In two of the list's places, for two of the game's folders, it may be the game's other one.)
-            _ if rivals.is_empty() && two.is_none() && places_of_old < 2 => Ok(old),
-            Ok(to) if rivals.is_empty() => Err(refuse(&[to])),
             Ok(_) => Err(refuse(&rivals)),
             why => why,
         }
@@ -694,9 +691,8 @@ impl Now<'_> {
         there && !self.bases.iter().any(|b| b != d && b.starts_with(d) && !is_bin(b))
     }
 
-    /// The folders with saves that are what `old` is, in another of the game's own: the same place of the list's. And in
-    /// how many of the list's places `old` is itself.
-    fn rivals(&self, old: &Path, files: &[PathBuf], places: &Places) -> (usize, Vec<PathBuf>) {
+    /// The folders with saves that are what `old` is, in another of the game's own: the same place of the list's.
+    fn rivals(&self, old: &Path, files: &[PathBuf], places: &Places) -> Vec<PathBuf> {
         let lines: Vec<walk::Pattern> = places
             .patterns
             .iter()
@@ -733,7 +729,7 @@ impl Now<'_> {
                 }
             }
         }
-        (rels.len(), out)
+        out
     }
 
     /// What the game's folder in Lutris was, shown by the backup's other folders: `r` and they are in places that the

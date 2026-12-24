@@ -2588,6 +2588,28 @@ fn other_saves_in_documents_go_where_they_did() {
     }
 }
 
+/// The game is in another folder of Lutris' now, and its saves are still in the one before, which fits two of the
+/// list's places. While nothing else has saves, they go back to where they are.
+#[test]
+fn saves_go_back_to_the_folder_they_are_in() {
+    for list in [["<base>/Save/*.sav", "<base>/*.sav"], ["<base>/*.sav", "<base>/Save"]] {
+        let mut w = world(&list);
+        let (lib, p) = (w.home.join("Games/Lib"), w.home.join("wine"));
+        prefix(&p, "player");
+        let id = in_lutris(&mut w, &lib, &lib.join("Old/x.exe"), &p);
+        let save = lib.join("Old/Save/slot.sav");
+        put(&save, b"the save");
+        w.back_up(id, Kind::Manual);
+        let b = w.st.latest_backup(id).unwrap().path;
+        put(&save, b"played on");
+        fs::remove_file(lib.join("Old/x.exe")).unwrap();
+        let id = in_lutris(&mut w, &lib, &lib.join("Valley/x.exe"), &p);
+        let said = w.restore(id, b);
+        assert_eq!(fs::read(&save).unwrap(), b"the save", "{list:?}: {said:?}");
+        assert_eq!(files(&lib).values().filter(|s| *s == b"the save").count(), 1, "{list:?}: {said:?}");
+    }
+}
+
 /// A game with thousands of saves, here and in the backup, is restored in a moment.
 #[test]
 fn thousands_of_saves_are_placed_quickly() {
