@@ -140,6 +140,11 @@ fn takes(lines: &[walk::Pattern], base: &Path, f: &Path) -> bool {
     lines.iter().any(|x| x.base == base && x.takes(f))
 }
 
+/// The same place for a Windows game, which takes no notice of capitals.
+fn same_ci(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
 /// `rel` in `d`, with the capitals of the folders that are there already.
 fn find_dir(d: &Path, rel: &Path) -> PathBuf {
     rel.iter().fold(d.to_path_buf(), |at, name| folder_in(&at, name).unwrap_or_else(|| at.join(name)))
@@ -511,9 +516,8 @@ impl Now<'_> {
     fn place(&self, r: &RootRec, files: &[PathBuf], places: &Places) -> Result<PathBuf, Error> {
         let to = self.placed(r, files, places);
         let Some((other, sure)) = self.of_two_sets(r, files, places) else { return to };
-        let low = |p: &Path| p.to_string_lossy().to_lowercase();
         // (Both or neither: they would change places, or one would go over the other.)
-        to.ok().filter(|to| sure.is_some_and(|sure| low(&sure) == low(to))).ok_or_else(|| {
+        to.ok().filter(|to| sure.is_some_and(|sure| same_ci(&sure, to))).ok_or_else(|| {
             Error::Unplaced(format!(
                 "This backup has two sets of {}'s saves, from {} and from {}, and Lodestar can't tell which goes where \
                  here. You can put them back by hand: the backup is a zip file, and Open folder in the game's Save \
@@ -951,11 +955,11 @@ impl Now<'_> {
             for n in 0..depth {
                 let was: PathBuf = path.components().take(depth - n).collect();
                 let tail: PathBuf = path.components().skip(depth - n).collect();
-                let to = base.join(&tail);
+                let to = find_dir(base, &tail);
                 let takes = |x: &walk::Pattern, f: &PathBuf| x.base == *base && x.takes(&to.join(f));
                 let named = |f: &PathBuf| patterns.iter().any(|x| takes(x, f));
                 // (Not where another folder of the backup was.)
-                let free = to == path || !self.then.contains(&to);
+                let free = same_ci(&to, path) || !self.then.iter().any(|t| same_ci(t, &to));
                 if free && files.iter().all(named) {
                     let its = patterns.iter().enumerate().filter(|(_, x)| files.iter().any(|f| takes(x, f)));
                     let lines: Vec<usize> = its.map(|(i, _)| i).collect();
@@ -992,7 +996,7 @@ impl Now<'_> {
         }
         if self.bases.len() == 1 {
             // (The player added it: the folder above the program's.)
-            let above = all.first().and_then(|c| Some(c.base.parent()?.join(&c.tail)));
+            let above = all.first().and_then(|c| Some(find_dir(c.base.parent()?, &c.tail)));
             if let Some(to) = above.filter(|to| self.own.contains(to)) {
                 return Some(Ok(to));
             }
@@ -1005,7 +1009,7 @@ impl Now<'_> {
             if let Some(c) = only(&every, save) {
                 return Some(Ok(c.to.clone()));
             }
-            let here = every.iter().any(|c| c.to == path);
+            let here = every.iter().any(|c| same_ci(&c.to, path));
             let exact = every.iter().any(|c| self.own.contains(&c.to));
             let stays = if exact { here } else { self.added(path) || self.saves_in(path) };
             if stays && !every.iter().any(save) {
@@ -1082,7 +1086,8 @@ impl Now<'_> {
         // (`in_folder` takes all in a folder of theirs for theirs.)
         let whole = self.is_own(path) && !self.added(path);
         Some(if name == "<base>" && !whole {
-            self.in_folder(Some(c.base), path, &c.was, &c.tail, files, places)
+            let tail = c.to.strip_prefix(c.base).unwrap_or(&c.tail);
+            self.in_folder(Some(c.base), path, &c.was, tail, files, places)
         } else {
             Ok(c.to.clone())
         })
@@ -1110,8 +1115,8 @@ impl Now<'_> {
         let above = c.base.parent()?;
         let (_, rel) = at_drive(above)?;
         let shared = rel.components().count() == 2 && find::SHARED_DRIVE_FOLDERS.contains(&name(above)?.as_str());
-        let own = self.added(&c.to) || self.added(&above.join(&c.tail));
-        if shared || rel.components().count() < 2 || c.to == path || self.saves_in(&c.to) || own {
+        let own = self.added(&c.to) || self.added(&find_dir(above, &c.tail));
+        if shared || rel.components().count() < 2 || same_ci(&c.to, path) || self.saves_in(&c.to) || own {
             return None;
         }
         if name(&c.was).is_some_and(|n| n == its) || self.folder_names.iter().any(|n| n.to_lowercase() == its) {
@@ -1119,7 +1124,7 @@ impl Now<'_> {
         }
         let mut files = std::fs::read_dir(above).ok()?.flatten();
         let has = files.any(|e| e.file_type().is_ok_and(|t| t.is_file()));
-        has.then(|| self.one_of_these(path, &[above.join(&c.tail), c.to.clone()], false))
+        has.then(|| self.one_of_these(path, &[find_dir(above, &c.tail), c.to.clone()], false))
     }
 
     /// For a list that spells out several places in the game's folder (`Save` and `Valley/Save`) the path in the
@@ -1173,7 +1178,7 @@ impl Now<'_> {
             return Some(Ok(one.to.clone()));
         }
         // (In a prefix it is named from the prefix.)
-        let drive = || at_drive(path).and_then(|(_, rel)| all.iter().find(|c| c.to == prefix.join(&rel)));
+        let drive = || at_drive(path).and_then(|(_, rel)| all.iter().find(|c| same_ci(&c.to, &prefix.join(&rel))));
         let clear = rest.or_else(drive).is_some_and(|rest| {
             let long = |c: &Spare| c.tail.components().count();
             let first = |c: &Spare| c.tail.iter().next().and_then(|d| folder_in(c.base, d));
@@ -1203,8 +1208,8 @@ impl Now<'_> {
     fn saved(&self, all: &[Spare], lines: &[walk::Pattern]) -> Vec<usize> {
         // (A save is only of the innermost that holds it; right in the game's folder, only what the list has there.)
         let depth = |p: &Path| p.components().count();
-        let holds =
-            |c: &Spare, f: &Path| f.starts_with(&c.to) && (!c.tail.as_os_str().is_empty() || takes(lines, c.base, f));
+        let its = |c: &Spare, f: &Path| c.lines.iter().any(|i| lines[*i].takes(f));
+        let holds = |c: &Spare, f: &Path| f.starts_with(&c.to) && (!c.tail.as_os_str().is_empty() || its(c, f));
         let inner = |f: PathBuf| {
             let of = all.iter().enumerate().filter(|(_, c)| holds(c, &f));
             of.max_by_key(|(_, c)| depth(&c.to)).map(|(i, _)| i)
@@ -1586,12 +1591,12 @@ impl Now<'_> {
         };
         let mut cands: Vec<PathBuf> = vec![];
         if fits(&known, &to, files) {
-            cands.push(to.clone());
+            cands.push(find_dir(p, rel));
         }
         let depth = rel.components().count();
         for b in self.bases.iter().filter(|b| !p.starts_with(b)) {
             for n in 0..depth {
-                let at = rel.components().skip(depth - n).fold(b.clone(), |d, c| d.join(c));
+                let at = find_dir(b, &rel.components().skip(depth - n).collect::<PathBuf>());
                 let named = |f: &PathBuf| places.patterns.iter().any(|x| x.base == *b && x.takes(&at.join(f)));
                 if !files.is_empty() && files.iter().all(named) && !cands.contains(&at) {
                     cands.push(at);
@@ -1599,9 +1604,16 @@ impl Now<'_> {
             }
         }
         if cands.len() > 1 {
-            let has: Vec<PathBuf> = cands.iter().filter(|c| self.saves_in(c)).cloned().collect();
+            // (A save is only of the innermost that holds it; right in the game's folder, only what the list's lines
+            // for these files have there.)
+            let line = |x: &walk::Pattern, c: &PathBuf| x.base == *c && files.iter().any(|f| x.takes(&c.join(f)));
+            let its = |c: &PathBuf, f: &Path| places.patterns.iter().any(|x| line(x, c) && x.takes(f));
+            let holds = |c: &PathBuf, f: &Path| f.starts_with(c) && (!self.bases.contains(c) || its(c, f));
+            let inner =
+                |f: PathBuf| cands.iter().filter(|c| holds(c, &f)).max_by_key(|c| c.components().count()).cloned();
+            let has: std::collections::BTreeSet<PathBuf> = self.saves_now().filter_map(inner).collect();
             if has.len() == 1 {
-                cands = has;
+                cands = has.into_iter().collect();
             }
         }
         if let [one] = cands.as_slice() {

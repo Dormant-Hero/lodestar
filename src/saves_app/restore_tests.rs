@@ -2182,6 +2182,71 @@ fn a_whole_folder_with_two_spelled_out_places_never_misplaces_a_save() {
     assert!(wrong.is_empty(), "{} of {cases} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The game's folders have other capitals here than in the backup, and the list has the same file right in the game's
+/// folder too: after saving once, or adding the folder, the saves go to the folder that is there, and the page finds
+/// them.
+#[test]
+fn a_lutris_save_folder_with_other_capitals_is_the_same_one() {
+    let mut wrong = vec![];
+    for list in [
+        &["<base>/SAVE DIR/SCORES.DAT", "<base>/SCORES.DAT"][..],
+        &["<base>/DATA/SAVE DIR/SCORES.DAT", "<base>/SCORES.DAT"],
+        &["<base>/SAVE DIR", "<base>/DATA/SAVE DIR"],
+        &["<base>/SAVE DIR"],
+    ] {
+        for (new, now, exe, p) in [
+            ("New/Lib", "", "x.exe", "New/wine"),
+            ("New/Lib", "", "x.exe", "New/Lib"),
+            ("New/Lib", "drive_c/Other/Game", "x.exe", "New/Lib"),
+            ("New/Lib", "drive_c/Other/Game", "bin/x.exe", "New/Lib"),
+            ("New/Lib", "Game", "x.exe", "New/Lib/prefix"),
+        ] {
+            for was in ["", "drive_c/Games/Game"] {
+                for way in ["played", "added", "folder only"] {
+                    let case = format!("{list:?} {was} -> {new}/{now} with {exe}, prefix {p}, {way}");
+                    let mut w = world(list);
+                    let at = |rel: &str| list[0][7..].replace("/SCORES.DAT", "").replace("SAVE DIR", rel);
+                    let old = w.home.join("Games/Lib");
+                    let oldp = if was.is_empty() { w.home.join("Games/wine") } else { old.clone() };
+                    prefix(&oldp, "player");
+                    let id = in_lutris(&mut w, &old, &old.join(was).join("x.exe"), &oldp);
+                    put(&old.join(was).join(at("save dir")).join("scores.dat"), b"the save");
+                    w.back_up(id, Kind::Manual);
+                    let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                    fs::remove_dir_all(w.home.join("Games")).unwrap();
+                    let (lutris, p) = (w.home.join(new), w.home.join(p));
+                    prefix(&p, "player");
+                    let game = lutris.join(now);
+                    let id = in_lutris(&mut w, &lutris, &game.join(exe), &p);
+                    let dir = game.join(at("SAVE DIR"));
+                    fs::create_dir_all(&dir).unwrap();
+                    let _ = w.restore(id, b.clone()).map(|_| fs::remove_file(dir.join("scores.dat")));
+                    match way {
+                        "played" => put(&dir.join("SCORES.DAT"), b"a new game"),
+                        "added" => {
+                            w.st.add_own_save_folder(id, dir.clone());
+                            settle(&mut w.st);
+                        }
+                        _ => {}
+                    }
+                    let said = w.restore(id, b);
+                    let went: Vec<_> = files(&w.home).into_iter().filter(|(_, v)| v == b"the save").collect();
+                    let good = went.len() == 1 && went[0].0.parent() == Some(&dir);
+                    if way == "folder only" && said.is_err() && went.is_empty() {
+                        continue;
+                    }
+                    let seen = folders(&mut w, id);
+                    if said.is_err() || !good || !seen.iter().any(|d| dir.starts_with(d)) {
+                        let went: Vec<_> = went.iter().map(|(f, _)| f).collect();
+                        wrong.push(format!("{case}: went to {went:?}, seen {seen:?}: {said:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A backup with saves in both places that the list spells out in a Lutris game's folder, and the game is in another
 /// layout or folder now: each set goes to its own place, or nothing is written and the message says how to do it by
 /// hand. Whatever is there now, and whichever of the two folders the player added.
