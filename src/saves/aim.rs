@@ -921,10 +921,15 @@ impl Now<'_> {
         // It was in a folder of theirs, and stays, unless they added the very one it goes to and no folder of the
         // game's here has it where it was. (That the game's whole folder is theirs doesn't say where in it.)
         if self.is_own(path) {
+            // (The save folder itself: then it is that one, wherever it was.)
+            let save = |c: &Spare| self.own.contains(&c.to) && !self.whole(&c.to);
+            if let Some(c) = only(&every, save) {
+                return Some(Ok(c.to.clone()));
+            }
             let here = every.iter().any(|c| c.to == path);
             let exact = every.iter().any(|c| self.own.contains(&c.to));
             let stays = if exact { here } else { self.added(path) || self.saves_in(path) };
-            if stays {
+            if stays && !every.iter().any(save) {
                 return None;
             }
         }

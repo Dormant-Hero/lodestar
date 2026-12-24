@@ -2107,6 +2107,81 @@ fn a_whole_folder_with_a_listed_place_right_in_it_says_only_which_folder() {
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The player added the game's whole folder, or Lutris' for it, and the list spells out two places in it: the saves go
+/// to the right one or nowhere, and then saving once, or adding the save folder too, brings them there.
+#[test]
+fn a_whole_folder_with_two_spelled_out_places_never_misplaces_a_save() {
+    const OLD: [(&str, &str); 4] = [("", "Save"), ("", "Valley/Save"), ("Valley", "Save"), ("Valley", "Valley/Save")];
+    let (mut wrong, mut cases) = (vec![], 0);
+    for (game, save) in OLD {
+        for (new, now, exe, p) in [
+            ("New/Lib", "", "x.exe", "New/wine"),
+            ("New/Lib", "", "bin/x.exe", "New/Lib/prefix"),
+            ("New/Valley", "", "x.exe", "New/Valley"),
+            ("Games/Valley", "", "x.exe", "Games/wine"),
+            ("New/Lib", "Valley", "x.exe", "New/wine"),
+            ("New/Lib", "Valley", "bin/x.exe", "New/Lib"),
+            ("New/Lib", "Game", "x.exe", "New/Lib/prefix"),
+            ("Games/Valley", "Valley", "x.exe", "Games/wine"),
+            ("New/Lib", "Valley", "Client/x.exe", "New/wine"),
+        ] {
+            for (added, ships, way) in [("game", false, "played"), ("game", true, "added"), ("lutris", true, "played")]
+                .into_iter()
+                .chain([("game", true, "played"), ("lutris", false, "added"), ("game", false, "added")])
+            {
+                // (A game with such a folder of its own, and the old one was in one of that name: it may be either.)
+                if ships && (game, save, now) == ("Valley", "Save", "") {
+                    continue;
+                }
+                cases += 1;
+                let case =
+                    format!("{game}/{save} -> {new}/{now} with {exe}, prefix {p}, {added} added, {ships}, {way}");
+                let mut w = world(&["<base>/Save", "<base>/Valley/Save"]);
+                let (old, oldp) = (w.home.join("Games/Valley"), w.home.join("Games/wine"));
+                prefix(&oldp, "player");
+                let id = in_lutris(&mut w, &old, &old.join(game).join("x.exe"), &oldp);
+                put(&old.join(game).join(save).join("slot.sav"), b"the save");
+                w.back_up(id, Kind::Manual);
+                let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+                fs::remove_dir_all(w.home.join("Games")).unwrap();
+                let (lutris, p) = (w.home.join(new), w.home.join(p));
+                prefix(&p, "player");
+                let at = lutris.join(now);
+                let id = in_lutris(&mut w, &lutris, &at.join(exe), &p);
+                fs::create_dir_all(&at).unwrap();
+                // (The game comes with the longer one's first folder, or not yet.)
+                if ships {
+                    put(&at.join("Valley/a.pak"), b"the game's");
+                }
+                w.st.add_own_save_folder(id, if added == "game" { at.clone() } else { lutris.clone() });
+                settle(&mut w.st);
+                let to = at.join(save).join("slot.sav");
+                let went = |w: &World| -> Vec<PathBuf> {
+                    files(&w.home).into_iter().filter(|(_, v)| v == b"the save").map(|(f, _)| f).collect()
+                };
+                if w.restore(id, b.clone()).is_err() {
+                    if !went(&w).is_empty() {
+                        wrong.push(format!("{case}: refused, and put in {:?}", went(&w)));
+                    }
+                    put(&to, b"a new game");
+                    if way == "added" {
+                        w.st.add_own_save_folder(id, to.parent().unwrap().into());
+                        settle(&mut w.st);
+                    }
+                    if let Err(why) = w.restore(id, b) {
+                        wrong.push(format!("{case}: again {why}"));
+                        continue;
+                    }
+                }
+                if went(&w) != [to] {
+                    wrong.push(format!("{case}: went to {:?}", went(&w)));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {cases} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A game with saves in both of the list's places, one below a folder with the name of the game's: each goes back to
 /// its own, on this computer and in a folder with another name, also when only one of them has saves now.
 #[test]
