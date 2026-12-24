@@ -280,6 +280,8 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
     let located = find::locate(g, env, m);
     let app = find::sandbox::of(g, env, located.prefix.as_deref());
     let names: Vec<&str> = g.names.iter().map(String::as_str).collect();
+    // (Lutris has it in a prefix that isn't made yet.)
+    let set_up = g.lutris_id.is_some() && matches!(find::prefix_now(g, env), PrefixNow::NotYet(_));
     let now = Now {
         app,
         flatpak: find::sandbox::kind_of(g),
@@ -290,7 +292,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
         bases: find::game_folders(&located, env),
         install: g.install_dir.clone(),
         lutris: g.lutris_id.is_some(),
-        windows: g.ignores_case(located.prefix.is_some()),
+        windows: g.ignores_case(located.prefix.is_some() || set_up),
         folder_names: m
             .and_then(|m| m.find(g.steam_appid, g.gog_id, &names))
             .map_or(vec![], |e| e.install_dirs.clone()),
@@ -561,22 +563,49 @@ impl Now<'_> {
             ))
         };
         let to = match (to, &two) {
-            (to, None) => to?,
-            (Ok(to), Some(Shown { sure: Some(sure), .. })) if same_ci(sure, &to) => to,
+            (to, None) => to,
+            (Ok(to), Some(Shown { sure: Some(sure), .. })) if same_ci(sure, &to) => Ok(to),
             // (Not against a folder that the player added.)
-            (Ok(to), Some(Shown { sure: Some(sure), .. })) if !self.is_own(&to) => sure.clone(),
-            (Err(_), Some(Shown { sure: Some(sure), .. })) => sure.clone(),
-            (Ok(to), Some(Shown { sure: None, maybe: Some(maybe), .. })) if same_ci(maybe, &to) => to,
+            (Ok(to), Some(Shown { sure: Some(sure), .. })) if !self.is_own(&to) => Ok(sure.clone()),
+            (Err(_), Some(Shown { sure: Some(sure), .. })) => Ok(sure.clone()),
+            (Ok(to), Some(Shown { sure: None, maybe: Some(maybe), .. })) if same_ci(maybe, &to) => Ok(to),
             (_, Some(two)) => return Err(by_hand(&two.other)),
         };
-        // (Its own folder is still there, whatever the rules said: another one's saves may be the game's other ones.)
-        let same = |old: &Path| same_dir(old, &to) || self.windows && same_ci(old, &to);
-        match self.still_there(r, files) {
-            Some(old) if !same(&old) && !(self.own.contains(&to) && !self.whole(&to)) => Err(match &two {
-                Some(two) => by_hand(&two.other),
-                None => self.one_of_these(Path::new(&r.path), &[old, to], false),
-            }),
-            _ => Ok(to),
+        // Its own folder is still there, and has saves: it goes there, unless the player added the very one it saves in
+        // now. Or the game has another folder with the same place in it, which has saves too: then the rules say which
+        // of the two, and nothing else.
+        let Some(old) = self.still_there(r, files) else { return to };
+        let same = |a: &Path, b: &Path| same_dir(a, b) || self.windows && same_ci(a, b);
+        let exact = |d: &PathBuf| self.own.contains(d) && (!self.whole(d) || self.has_program(d));
+        if to.as_ref().is_ok_and(exact) {
+            return to;
+        }
+        let (places_of_old, rivals) = self.rivals(&old, files, places);
+        let refuse = |other: &[PathBuf]| match &two {
+            Some(two) => by_hand(&two.other),
+            None => {
+                let folders: Vec<PathBuf> = [old.clone()].into_iter().chain(other.iter().cloned()).collect();
+                // (Adding it wouldn't help: it was, or it holds the game's program further in.)
+                let no_help = |d: &PathBuf| self.own.contains(d) || self.whole(d) && !self.has_program(d);
+                self.one_of_these_or_by_hand(Path::new(&r.path), &folders, other.iter().any(no_help))
+            }
+        };
+        // (The saves were right in the game's folder, and they added one that its program is further in: it may be that
+        // one, or only the game's whole folder.)
+        let unclear = |o: &PathBuf| self.whole(o) && !self.has_program(o) && !same(o, &old);
+        if self.bases.contains(&old) && self.own.iter().any(unclear) {
+            return Err(refuse(&self.own.iter().filter(|o| unclear(o)).cloned().collect::<Vec<_>>()));
+        }
+        match to {
+            Ok(to) if rivals.is_empty() && same(&to, &old) => Ok(to),
+            Ok(to) if !rivals.is_empty() && rivals.iter().any(|o| same(o, &to)) => Ok(to),
+            // (What they added says that it isn't the old one, or not which.)
+            Ok(to) if same(&to, &old) && !self.own.iter().any(|o| self.whole(o) || rivals.contains(o)) => Ok(to),
+            // (In two of the list's places, for two of the game's folders, it may be the game's other one.)
+            _ if rivals.is_empty() && two.is_none() && places_of_old < 2 => Ok(old),
+            Ok(to) if rivals.is_empty() => Err(refuse(&[to])),
+            Ok(_) => Err(refuse(&rivals)),
+            why => why,
         }
     }
 
@@ -584,12 +613,76 @@ impl Now<'_> {
     /// game. (Not one of Windows' own: those are the Wine prefix's, which may be another one now.)
     fn still_there(&self, r: &RootRec, files: &[PathBuf]) -> Option<PathBuf> {
         let path = super::restore::resolve_ci(Path::new(&r.path), self.windows).ok()?;
-        if in_windows(&path) || !self.bases.iter().any(|b| path.starts_with(b)) {
+        // (Or in the one the player added that holds them.)
+        let mut of_game = self.bases.iter().chain(self.own.iter().filter(|o| self.whole(o)));
+        if in_windows(&path) || !of_game.any(|b| path.starts_with(b)) {
             return None;
         }
-        let there = |f: &PathBuf| super::restore::resolve_ci(&path.join(f), self.windows).is_ok_and(|f| f.is_file());
-        let has = files.iter().any(there) || !self.bases.contains(&path) && self.saves_in(&path);
+        // (Each folder is read once: there may be thousands of saves.)
+        let mut dirs: std::collections::HashMap<PathBuf, std::collections::HashSet<String>> = Default::default();
+        let low = |n: &std::ffi::OsStr| {
+            let n = n.to_string_lossy();
+            if self.windows { n.to_lowercase() } else { n.into_owned() }
+        };
+        let read = |dir: &Path| -> std::collections::HashSet<String> {
+            let at = super::restore::resolve_ci(&path.join(dir), self.windows).ok();
+            let all = at.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten();
+            all.filter(|e| e.path().is_file()).map(|e| low(&e.file_name())).collect()
+        };
+        let mut there = |f: &PathBuf| {
+            let (Some(dir), Some(name)) = (f.parent(), f.file_name()) else { return false };
+            dirs.entry(dir.to_path_buf()).or_insert_with(|| read(dir)).contains(&low(name))
+        };
+        let has = !self.bases.contains(&path) && self.saves_in(&path) || files.iter().any(&mut there);
         has.then_some(path)
+    }
+
+    /// The game's program is right in its folder `d`, or in a folder for programs there (`bin`).
+    fn has_program(&self, d: &Path) -> bool {
+        let there = self.bases.iter().any(|b| b == d || b.parent() == Some(d) && is_bin(b));
+        there && !self.bases.iter().any(|b| b != d && b.starts_with(d) && !is_bin(b))
+    }
+
+    /// The folders with saves that are what `old` is, in another of the game's own: the same place of the list's. And in
+    /// how many of the list's places `old` is itself.
+    fn rivals(&self, old: &Path, files: &[PathBuf], places: &Places) -> (usize, Vec<PathBuf>) {
+        let lines: Vec<walk::Pattern> = places
+            .patterns
+            .iter()
+            .filter(|x| self.bases.contains(&x.base))
+            .map(|x| walk::Pattern { ci: x.ci || self.windows, ..x.clone() })
+            .collect();
+        let listed = |b: &PathBuf, at: &Path| {
+            let its: Vec<&walk::Pattern> = lines.iter().filter(|x| x.base == *b).collect();
+            !files.is_empty() && files.iter().all(|f| its.iter().any(|x| x.takes(&at.join(f))))
+        };
+        let in_base = |b: &PathBuf| old.strip_prefix(b).ok().filter(|_| listed(b, old)).map(Path::to_path_buf);
+        let mut rels: Vec<PathBuf> = self.bases.iter().filter_map(in_base).collect();
+        if rels.is_empty() {
+            // (A folder of the game's that it no longer has.)
+            let n = old.components().count();
+            let tails = (0..n).map(|i| old.components().skip(n - i).collect::<PathBuf>());
+            rels = tails.filter(|rel| self.bases.iter().any(|b| listed(b, &find_dir(b, rel)))).collect();
+        }
+        rels.sort();
+        rels.dedup();
+        let low = |p: &Path| if self.windows { PathBuf::from(p.to_string_lossy().to_lowercase()) } else { p.into() };
+        let saves: Vec<(PathBuf, PathBuf)> = self.saves_now().map(|f| (low(&f), f)).collect();
+        let mut out: Vec<PathBuf> = vec![];
+        for b in &self.bases {
+            for rel in &rels {
+                let at = find_dir(b, rel);
+                // (Right in the game's folder, only what the list's lines for these files have there.)
+                let takes = |x: &&walk::Pattern| x.base == *b && files.iter().any(|f| x.takes(&at.join(f)));
+                let its: Vec<&walk::Pattern> = lines.iter().filter(takes).collect();
+                let of = |f: &Path| !rel.as_os_str().is_empty() || its.iter().any(|x| x.takes(f));
+                let has = || saves.iter().any(|(l, f)| l.starts_with(low(&at)) && of(f));
+                if low(&at) != low(old) && !out.contains(&at) && !its.is_empty() && has() {
+                    out.push(at);
+                }
+            }
+        }
+        (rels.len(), out)
     }
 
     /// What the game's folder in Lutris was, shown by the backup's other folders: `r` and they are in places that the
@@ -1199,6 +1292,21 @@ impl Now<'_> {
         Error::Unplaced(format!(
             "These saves were in {}, and Lodestar can't tell where {} saves now: {}. {first} the folder it saves in to \
              its Save backups (Advanced → Add folder…){then}.",
+            path.display(),
+            self.name,
+            folders.join(" or ")
+        ))
+    }
+
+    /// The same, when adding a folder doesn't help (`by_hand`).
+    fn one_of_these_or_by_hand(&self, path: &Path, folders: &[PathBuf], by_hand: bool) -> Error {
+        if !by_hand {
+            return self.one_of_these(path, folders, false);
+        }
+        let folders: Vec<String> = folders.iter().map(|d| d.display().to_string()).collect();
+        Error::Unplaced(format!(
+            "These saves were in {}, and Lodestar can't tell where {} saves now: {}. You can put them back by hand: in \
+             desktop mode, Open folder in the game's Save backups shows the backup, a zip file.",
             path.display(),
             self.name,
             folders.join(" or ")

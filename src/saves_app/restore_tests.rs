@@ -2275,6 +2275,7 @@ fn a_set_of_saves_never_goes_over_the_other_while_its_own_folder_is_there() {
                 let now = |d: &str| fs::read(game.join(d).join("slot.sav")).unwrap();
                 assert_eq!(now(other), b"the other", "{case}: {said:?}");
                 assert_eq!(now(its), if said.is_ok() { &b"its own"[..] } else { b"played on" }, "{case}: {said:?}");
+                assert!(!windows || said.is_ok(), "{case}: {said:?}");
             }
         }
     }
@@ -2333,6 +2334,63 @@ fn two_sets_of_saves_stay_apart_in_a_folder_further_in() {
             };
             if !good {
                 wrong.push(format!("{case}: {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The backup's own folder is still in Lutris' folder and has saves, and the game is in another one there now. The
+/// saves go back to it while the game has none elsewhere, and else where the player says. What a refusal asks for
+/// helps.
+#[test]
+fn a_left_over_save_folder_is_told_from_the_games_own() {
+    let mut wrong = vec![];
+    for (list, place) in [("<base>/Save", "Save"), ("<base>/*.sav", ""), ("<base>/*/Save", "Any/Save")] {
+        for exe in ["x.exe", "bin/x.exe", "Client/x.exe"] {
+            for there in [false, true] {
+                for added in ["", "Games/Lib", "Games/Lib/Valley", "the save folder"] {
+                    let case = format!("{list}, {exe}, saves in the new one {there}, added {added:?}");
+                    let mut w = world(&[list]);
+                    let (lib, p) = (w.home.join("Games/Lib"), w.home.join("wine"));
+                    prefix(&p, "player");
+                    let id = in_lutris(&mut w, &lib, &lib.join("x.exe"), &p);
+                    let old = lib.join(place).join("slot.sav");
+                    put(&old, b"the save");
+                    w.back_up(id, Kind::Manual);
+                    let b = w.st.latest_backup(id).unwrap().path;
+                    put(&old, b"left over");
+                    fs::remove_file(lib.join("x.exe")).unwrap();
+                    let id = in_lutris(&mut w, &lib, &lib.join("Valley").join(exe), &p);
+                    let new = lib.join("Valley").join(place);
+                    if there {
+                        put(&new.join("slot.sav"), b"a new game");
+                    }
+                    let own = if added == "the save folder" { new.clone() } else { w.home.join(added) };
+                    if !added.is_empty() {
+                        fs::create_dir_all(&own).unwrap();
+                        w.st.add_own_save_folder(id, own.clone());
+                        settle(&mut w.st);
+                    }
+                    let before = files(&w.home);
+                    let said = w.restore(id, b);
+                    let now = files(&w.home);
+                    let at = |f: &PathBuf| now.get(f).is_some_and(|s| s == b"the save");
+                    let good = match &said {
+                        Err(why) => {
+                            let add = why.contains("the folder it saves in to its Save backups");
+                            // (Its program is right in it, so the folder they added is the one.)
+                            let clear = own == new && (!place.is_empty() || exe != "Client/x.exe");
+                            now == before && !clear && !(own == new && add) && (there || own == new)
+                        }
+                        Ok(_) if own == new => at(&new.join("slot.sav")),
+                        Ok(_) if there => at(&new.join("slot.sav")) || added.is_empty() && at(&old),
+                        Ok(_) => at(&old),
+                    };
+                    if !good {
+                        wrong.push(format!("{case}: {said:?}"));
+                    }
+                }
             }
         }
     }
