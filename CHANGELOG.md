@@ -98,7 +98,8 @@
   data folder of their own, and Lodestar looked only in your home folder. A backup also goes from a Flatpak launcher to
   a normal one and back: Restore puts the saves where the launcher you have now looks for them. If the game has saves
   in the other place too, the question before the restore names both folders. Saves that Steam itself keeps for Steam
-  Cloud go to the Steam that runs the game now, to the same account or the only one there.
+  Cloud go to the Steam that runs the game now, to the same account or the only one there. With both Steams on the
+  computer, Lodestar backs up what the one that has the game keeps for it.
 - **Most save folders you added yourself come back on a new computer too.** Restoring their backup there was refused
   until you added the same folder again. Now the question before the restore names the folder and where it goes, and
   Restore puts the saves back and adds the folder to the game's save folders. This works for folders in the game's Wine

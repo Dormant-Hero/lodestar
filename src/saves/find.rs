@@ -995,10 +995,21 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     out
 }
 
+/// With two Steams here, the one that has `g` and its accounts ([`sandbox::steam_of_two`]): the game sees nothing
+/// of what the other one keeps for it.
+fn its_steam(g: &GameInfo, env: &Env) -> Option<(PathBuf, Vec<String>)> {
+    let root = sandbox::steam_of_two(g, env)?;
+    let users = steam_user_ids(&root);
+    Some((root, users))
+}
+
 /// A Steam game's Steam Cloud folders here (`userdata/<user>/<app id>/remote`, each Steam user).
 pub(super) fn steam_cloud_dirs(g: &GameInfo, env: &Env) -> Vec<PathBuf> {
     let Some(id) = g.steam_appid else { return vec![] };
     let mut v = vec![];
+    if let Some((root, users)) = its_steam(g, env) {
+        return users.iter().map(|u| root.join("userdata").join(u).join(id.to_string()).join("remote")).collect();
+    }
     for root in env.steam_roots.iter().chain(&g.steam_roots) {
         for u in env.steam_users.iter().chain(&g.steam_users) {
             v.push(root.join("userdata").join(u).join(id.to_string()).join("remote"));
@@ -1983,6 +1994,7 @@ fn patterns(
         None => vec![(players.clone(), rest.to_string())],
     };
     let steam_users: Vec<&String> = env.steam_users.iter().chain(&g.steam_users).collect();
+    let its_steam = its_steam(g, env);
     let game_dir = entry
         .install_dirs
         .first()
@@ -2023,7 +2035,15 @@ fn patterns(
         broad.push(p.join("drive_c"));
     }
     for f in &entry.files {
-        let path = f.path.replace('\\', "/");
+        let mut path = f.path.replace('\\', "/");
+        // Steam's own folder for its accounts, written out: in each Steam that is here.
+        let written = ["<xdgData>/Steam/", "<home>/.local/share/Steam/", "<home>/.steam/steam/", "<home>/.steam/root/"];
+        if let Some(own) = written.iter().find_map(|w| path.strip_prefix(w)).filter(|p| p.starts_with("userdata/"))
+            && !env.steam_roots.is_empty()
+            && allowed_for(f, "linux", g.stores)
+        {
+            path = format!("<root>/{own}");
+        }
         let (head, rest) = match path.split_once('/') {
             Some((h, r)) => (h.to_string(), r.to_string()),
             None => (path.clone(), String::new()),
@@ -2074,6 +2094,14 @@ fn patterns(
                 &env.user,
                 &mut broad,
             ),
+            "<root>" if steam_path && rest.starts_with("userdata/") && its_steam.is_some() => {
+                let (root, users) = its_steam.clone().unwrap_or_default();
+                let filled = users.iter().map(|id| rest.replacen("<storeUserId>", id, 1));
+                let all: Vec<String> = if users.is_empty() { vec![rest.clone()] } else { filled.collect() };
+                for rest in all {
+                    add(vec![root.clone()], &rest, false, &env.user, &mut broad);
+                }
+            }
             // Steam's user ids filled in, so a match is the game's own folder, not all of `userdata`.
             "<root>" if steam_path && rest.contains("<storeUserId>") && !steam_users.is_empty() => {
                 // Only the first is Steam's (`…/remote/<storeUserId>/Saves`: a later one is
