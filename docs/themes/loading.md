@@ -183,7 +183,10 @@ left out. Players see no message.
 A theme's own font can be too slow to draw: its rules can take seconds over one text, or turn one letter into
 thousands. One that costs a desktop part too much time in one frame, or some in every frame, isn't used in desktop
 parts any more until the theme's fonts are loaded again: Lodestar's own font is drawn in its place. The Check page
-names the font. Ordinary fonts, large Chinese and Japanese ones included, are far below what is too much.
+names the font. Ordinary fonts, large Chinese and Japanese ones included, stay below what is too much, also while
+the games are scrolled or the size of the interface changes. The exception is Nastaliq, the style Urdu is written in.
+Its fonts take several times as long as others, and one may be left out when a 4K window full of small tiles with
+many texts is scrolled, or on a slow computer one with tiles of the usual size.
 
 A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over
 ([boxes.md](boxes.md)); pictures still short of room after that stay where they are.
