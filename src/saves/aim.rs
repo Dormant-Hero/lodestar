@@ -145,6 +145,13 @@ struct Shown {
     maybe: Option<PathBuf>,
 }
 
+/// A folder that may be in the Documents of a game's prefix ([`Now::in_home_documents`]).
+struct OfDocuments {
+    rel: PathBuf,
+    /// It was in what this computer has as the home folder's Documents.
+    sure: bool,
+}
+
 /// It has the name of a folder for programs (`bin`).
 fn is_bin(d: &Path) -> bool {
     let name = d.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
@@ -367,7 +374,7 @@ pub fn aim(g: &GameInfo, env: &Env, m: Option<&Manifest>, index: &Index) -> Aim 
                     let home = named(r, "<home>").map(|(_, rel)| env.home.join(rel));
                     let home = home.filter(|at| now.by_the_list(at, &files, &places).is_empty());
                     // (Nor for what goes to the prefix's Documents.)
-                    let of_prefix = |at: &PathBuf| now.in_its_documents(&now.in_home_documents(at)?, &files, &places);
+                    let of_prefix = |at: &PathBuf| now.in_its_documents(&now.in_home_documents(r, at)?, &files, &places);
                     let home = home.filter(|at| of_prefix(at).is_none());
                     offers.extend(home.and_then(|to| Offer::of((g, env, m), prefix, r, &files, &to)));
                     return Err(why);
@@ -894,7 +901,7 @@ impl Now<'_> {
                 ))
             });
         }
-        let of_prefix = self.in_home_documents(&at).filter(|_| named(r, "<base>").is_none());
+        let of_prefix = self.in_home_documents(r, &at).filter(|_| named(r, "<base>").is_none());
         if let Some(to) = of_prefix.as_ref().and_then(|rel| self.in_its_documents(rel, files, places)) {
             return to;
         }
@@ -943,26 +950,33 @@ impl Now<'_> {
         Err(not_its(&at, never))
     }
 
-    /// `at` is in the home folder's Documents, and may be of a Windows game's prefix: Wine makes the prefix's Documents
-    /// a link to them. Then: where it is in there. (Not a folder that the player added, or a prefix kept in there.)
-    fn in_home_documents(&self, at: &Path) -> Option<PathBuf> {
+    /// `at`, where `r` was, is in the home folder's Documents, and may be of a Windows game's prefix: Wine makes the
+    /// prefix's Documents a link to them. Then: where it is in there. (Not one of the player's own here, or a prefix kept
+    /// in there. One that they added on another computer may be of the prefix, but it takes the list to say so.)
+    fn in_home_documents(&self, r: &RootRec, at: &Path) -> Option<OfDocuments> {
         let docs = crate::emulation::detect::xdg_user_dir(&self.env.home, "xdg-documents")?;
         // (On another computer they may have another name: `Dokumente`. Hidden folders are the launchers'.)
         let other = || {
             let mut rel = at.strip_prefix(&self.env.home).ok()?.components();
             let name = rel.next()?.as_os_str().to_string_lossy().into_owned();
-            (!name.starts_with('.')).then(|| rel.collect::<PathBuf>())
+            (!name.starts_with('.')).then(|| OfDocuments { rel: rel.collect(), sure: false })
         };
-        let rel = at.strip_prefix(docs).ok().map(Path::to_path_buf).or_else(other)?;
-        (self.windows && !rel.as_os_str().is_empty() && !self.is_own(at) && at_drive(at).is_none()).then_some(rel)
+        let same =
+            at.strip_prefix(docs).ok().map(|rel| OfDocuments { rel: rel.to_path_buf(), sure: r.added == Added::No });
+        let of = same.or_else(|| other().filter(|_| r.added == Added::No)).filter(|d| !d.rel.as_os_str().is_empty())?;
+        (self.windows && !self.is_own(at) && at_drive(at).is_none()).then_some(of)
     }
 
-    /// `rel` in the Documents of the game's prefix, when the game may save there: once the prefix is made.
-    fn in_its_documents(&self, rel: &Path, files: &[PathBuf], places: &Places) -> Option<Result<PathBuf, Error>> {
+    /// `of` in the Documents of the game's prefix, when the game may save there: once the prefix is made. (When it isn't
+    /// sure that it was in Documents, only where the list has these files.)
+    fn in_its_documents(&self, of: &OfDocuments, files: &[PathBuf], places: &Places) -> Option<Result<PathBuf, Error>> {
         match &self.prefix {
             PrefixNow::At(p) => {
-                let (users, rel) = (find::user_dirs(p), Path::new("Documents").join(rel));
-                let fit = |to: &Result<PathBuf, Error>| to.as_ref().is_ok_and(|to| fits(places, to, files));
+                let (users, rel) = (find::user_dirs(p), Path::new("Documents").join(&of.rel));
+                let has = |f: PathBuf| places.patterns.iter().any(|x| x.takes(&f));
+                let listed = |to: &Path| !files.is_empty() && files.iter().all(|f| has(to.join(f)));
+                let ok = |to: &PathBuf| if of.sure { fits(places, to, files) } else { listed(to) };
+                let fit = |to: &Result<PathBuf, Error>| to.as_ref().is_ok_and(ok);
                 let its = |u: &String| fit(&self.in_user(p, std::slice::from_ref(u), None, &rel));
                 let to = self.in_user(p, &users, None, &rel);
                 // (Without a user in it, it isn't made yet either.)

@@ -458,3 +458,71 @@ fn a_crafted_backup_is_refused() {
     }
     assert!(named.is_empty(), "asked about: {named:#?}");
 }
+
+/// A folder right in the home folder that the player added for a Windows game, whatever its name: it goes back there
+/// with a yes, and never into the prefix's Documents, where the game wouldn't look.
+#[test]
+fn an_added_folder_in_the_home_folder_never_goes_to_the_prefix() {
+    for folder in ["Saves/Hills", "Documents/Hills saves", "Dokumente/Hills saves"] {
+        for made in [true, false] {
+            let case = format!("{folder}, prefix made {made}");
+            let mut w = world(&["<winDocuments>/Valley"]);
+            let (old, new, own) = (w.home.join("Games/old"), w.home.join("Games/new"), w.home.join(folder));
+            prefix(&old, "player");
+            let [_, id] = two_games(&mut w, &old);
+            put(&own.join("slot.sav"), b"first");
+            w.st.add_own_save_folder(id, own.clone());
+            settle(&mut w.st);
+            w.back_up(id, Kind::Manual);
+            let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+            w.st.config.save_backups.own.clear();
+            fs::remove_dir_all(&old).unwrap();
+            fs::remove_dir_all(own.parent().unwrap()).unwrap();
+            if made {
+                prefix(&new, "player");
+            }
+            let [_, id] = two_games(&mut w, &new);
+            let why = w.restore(id, b.clone()).unwrap_err();
+            // (What was in Documents may be the prefix's: that shows once it is made.)
+            if !made && folder.starts_with("Documents") {
+                assert!(why.contains("Start the game once"), "{case}: {why}");
+                assert_eq!(asked(&mut w, id, &b), None, "{case}");
+                prefix(&new, "player");
+            } else {
+                assert!(why.contains("Add folder…"), "{case}: {why}");
+            }
+            let says = asked(&mut w, id, &b).unwrap_or_else(|| panic!("{case}: not named in the question"));
+            assert!(says.contains(&format!("~/{folder}")) && !says.contains("drive_c"), "{case}: {says}");
+            w.restore(id, b).unwrap_or_else(|why| panic!("{case}: {why}"));
+            settle(&mut w.st);
+            assert_eq!(fs::read(own.join("slot.sav")).unwrap(), b"first", "{case}");
+            assert_eq!(w.st.own_save_folders(id), std::slice::from_ref(&own), "{case}");
+        }
+    }
+}
+
+/// A folder in the home folder's Documents that the player added, where the list has the game's saves in the prefix's
+/// Documents (a link to them on the old computer): it goes to the new prefix's own.
+#[test]
+fn an_added_folder_that_the_list_has_in_documents_goes_to_the_prefixs() {
+    let mut w = world(&["<winDocuments>/Valley"]);
+    let (old, new) = (w.home.join("Games/old"), w.home.join("Games/new"));
+    prefix(&old, "player");
+    let [id, _] = two_games(&mut w, &old);
+    let own = w.home.join("Documents/Valley");
+    put(&own.join("slot.sav"), b"first");
+    w.st.add_own_save_folder(id, own.clone());
+    settle(&mut w.st);
+    w.back_up(id, Kind::Manual);
+    let b = w.st.latest_backup(id).unwrap().path;
+    assert_eq!(archive::read_index(&b).unwrap().roots[0].added, archive::Added::Folder);
+    w.st.config.save_backups.own.clear();
+    fs::remove_dir_all(&old).unwrap();
+    fs::remove_dir_all(&own).unwrap();
+    prefix(&new, "player");
+    let [id, _] = two_games(&mut w, &new);
+    w.restore(id, b).unwrap();
+    let to = new.join("drive_c/users/player/Documents/Valley/slot.sav");
+    assert_eq!(fs::read(to).unwrap(), b"first");
+    assert!(!own.exists());
+}
