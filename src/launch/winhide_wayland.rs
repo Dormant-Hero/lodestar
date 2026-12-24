@@ -199,7 +199,7 @@ fn dbus_call(dest: &str, path: &str, iface: &str, method: &str, args: &[(&str, &
     let out = if has("busctl") {
         let sig: String = args.iter().map(|(t, _)| *t).collect();
         let mut c = Command::new("busctl");
-        c.args(["--user", "call", dest, path, iface, method]);
+        c.args(["--user", "--timeout=5", "call", dest, path, iface, method]);
         if !sig.is_empty() {
             c.arg(sig);
             c.args(args.iter().map(|(_, v)| *v));
@@ -207,7 +207,7 @@ fn dbus_call(dest: &str, path: &str, iface: &str, method: &str, args: &[(&str, &
         quiet(&mut c)?
     } else if has("gdbus") {
         let mut c = Command::new("gdbus");
-        c.args(["call", "--session", "--dest", dest, "--object-path", path, "--method"]);
+        c.args(["call", "--session", "--timeout", "5", "--dest", dest, "--object-path", path, "--method"]);
         c.arg(format!("{iface}.{method}"));
         for (t, v) in args {
             // gdbus takes GVariant text: strings quoted, numbers bare.
