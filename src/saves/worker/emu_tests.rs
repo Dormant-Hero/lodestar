@@ -263,6 +263,7 @@ fn everything_waits_while_the_emulator_is_open() {
     let exe = h.home.join("bin/retroarch");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
     let mut open = std::process::Command::new(&exe).arg("60").spawn().unwrap();
     let refused = restore_now(&h, b.clone());
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
@@ -292,6 +293,7 @@ fn everything_waits_while_a_wrapped_retroarch_is_open() {
     let exe = h.home.join("store/retroarch");
     fs::create_dir_all(exe.parent().unwrap()).unwrap();
     fs::copy("/bin/sleep", &exe).unwrap();
+    crate::test_support::chmod_exe(&exe);
     let mut open = std::process::Command::new(&exe).arg("60").env("HOME", &h.home).spawn().unwrap();
     let refused = restore_now(&h, b);
     let timed = job(&h, Job::Backup { games: vec![h.info()], kind: Kind::Timed, by_hand: false });
