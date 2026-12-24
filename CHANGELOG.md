@@ -95,7 +95,8 @@
 - Restoring saves from a game's own folder to a game that a Lutris installer set up puts them beside the game, not in
   the Wine prefix's top folder.
 - **Saves of Linux games started by a Flatpak Steam, Heroic or Lutris are found.** Those launchers give their games a
-  data folder of their own, and Lodestar looked only in your home folder. A backup also goes from a Flatpak launcher to
+  data folder of their own, and Lodestar looked only in your home folder. (Also those a game keeps in a folder of its
+  own in `~/.local`.) A backup also goes from a Flatpak launcher to
   a normal one and back: Restore puts the saves where the launcher you have now looks for them. If the game has saves
   in the other place too, the question before the restore names both folders. Saves that Steam itself keeps for Steam
   Cloud go to the Steam that runs the game now, to the same account or the only one there. With both Steams on the

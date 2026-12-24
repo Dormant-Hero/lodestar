@@ -89,12 +89,20 @@ const LAUNCHERS_OWN: &[&str] = &[
     "steam",
 ];
 
-/// The name `rel` begins with may be a game's own folder or file there.
+/// The name `rel` begins with may be a game's own folder or file there. (`~/.local/<game>` too: only the
+/// folders every program has there aren't.)
 fn a_games(rel: &Path) -> bool {
-    let first = match rel.components().next() {
-        Some(Component::Normal(n)) => n.to_string_lossy().to_lowercase(),
-        _ => return false,
+    let name = |i: usize| match rel.components().nth(i) {
+        Some(Component::Normal(n)) => Some(n.to_string_lossy().to_lowercase()),
+        _ => None,
     };
+    let Some(mut first) = name(0) else { return false };
+    if first == ".local" {
+        match name(1).filter(|n| !["bin", "lib", "share", "state"].contains(&n.as_str())) {
+            Some(n) => first = n,
+            None => return false,
+        }
+    }
     !has_glob(&first) && !first.contains('<') && !LAUNCHERS_OWN.contains(&first.as_str())
 }
 

@@ -467,3 +467,29 @@ fn with_both_steams_here_saves_go_to_the_one_that_has_the_game() {
         }
     }
 }
+
+/// A game that keeps its saves in a folder of its own in `~/.local`: there in the launcher's Flatpak too. What
+/// every program has in `~/.local` is never taken for one.
+#[test]
+fn a_games_own_folder_in_dot_local_is_in_the_flatpak_too() {
+    let m = list(&["<home>/.local/Valley/User"]);
+    for launcher in [0, 1] {
+        for from in [false, true] {
+            let v = |flatpak: bool| if flatpak { V[launcher].to_string() + "/" } else { String::new() };
+            let then = pc(from);
+            put(&then.home.join(v(from)).join(".local/Valley/User/slot.sav"), "x");
+            assert_eq!(then.found(launcher, &m), [format!("{}.local/Valley/User", v(from))]);
+            let i = then.backup(launcher, &m);
+            for to in [false, true] {
+                let to_there = pc(to).aimed(launcher, &m, &i).unwrap();
+                assert_eq!(to_there, [format!("{}.local/Valley/User", v(to))], "{launcher} {from} {to}");
+            }
+        }
+    }
+    let p = pc(true);
+    for d in ["share", "state", "bin", "lib"] {
+        put(&p.home.join(V[0]).join(".local").join(d).join("slot.sav"), "x");
+        let found = p.found(0, &list(&[&format!("<home>/.local/{d}")]));
+        assert!(found.iter().all(|f| !f.starts_with(".var")), "{d}: {found:?}");
+    }
+}
