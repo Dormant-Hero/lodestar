@@ -1692,54 +1692,87 @@ fn in_lutris(w: &mut World, directory: &Path, exe: &Path, p: &Path) -> GameId {
     id_of(w, "1")
 }
 
-/// An installer of Lutris' makes the prefix the game's folder, or one that holds the prefix, and the game is
-/// further in: its saves are beside its program, wherever they were on the other computer.
-#[test]
-fn a_lutris_folder_that_holds_the_prefix_is_not_the_games_own() {
-    let home = |w: &World| w.home.join("Games");
-    // (Lutris' folder, the game's own, the prefix)
-    let kinds = [
-        ("outside", "outside", "wine"),
-        ("installer", "installer/drive_c/GOG Games/Valley", "installer"),
-        ("around", "around/Valley", "around/prefix"),
-        ("itself", "itself", "itself/prefix"),
-    ];
-    for from in kinds {
-        for to in kinds.into_iter().filter(|to| *to != from) {
-            let mut w = world(&["<base>/Save", "<base>/*.sv"]);
-            let at = |w: &World, k: (&str, &str, &str)| {
-                let g = home(w);
-                prefix(&g.join(k.2), "player");
-                (g.join(k.0), g.join(k.1), g.join(k.2))
-            };
-            let (directory, game, p) = at(&w, from);
-            put(&game.join("Save/slot.sav"), b"the save");
-            // (Not the game's: beside the folder it is in.)
-            if directory != game {
-                put(&directory.join("other.sv"), b"not a save");
-            }
-            let id = in_lutris(&mut w, &directory, &game.join("valley.exe"), &p);
-            assert_eq!(folders(&mut w, id), [game.join("Save")], "{from:?}");
-            w.back_up(id, Kind::Manual);
-            fs::remove_dir_all(home(&w)).unwrap();
+/// (Lutris' folder for the game, the game's own, the program's, the prefix)
+type Layout = [&'static str; 4];
+const LAYOUTS: [Layout; 7] = [
+    ["out/Valley", "out/Valley", "out/Valley", "wine"],
+    // An installer's: the prefix is the folder, and the game in it.
+    ["ins", "ins/drive_c/GOG Games/Valley", "ins/drive_c/GOG Games/Valley", "ins"],
+    // The prefix is beside the game, or the game in the prefix's folder.
+    ["around", "around/Valley", "around/Valley", "around/prefix"],
+    ["both", "both/Valley", "both/Valley", "both"],
+    // The prefix is in the game's own folder, or is that folder; the program right in it or further in.
+    ["itself/Valley", "itself/Valley", "itself/Valley", "itself/Valley/prefix"],
+    ["in/Valley", "in/Valley", "in/Valley/Client", "in/Valley/prefix"],
+    ["is/Valley", "is/Valley", "is/Valley/Client", "is/Valley"],
+];
 
-            let (directory, game, p) = at(&w, to);
-            let id = in_lutris(&mut w, &directory, &game.join("valley.exe"), &p);
-            let before = files(&home(&w));
-            let b = w.st.latest_backup(id).unwrap().path;
-            let said = w.restore(id, b);
-            let mut now = files(&home(&w));
-            // (A game's folder with its own prefix in it isn't looked in for a folder that was in a prefix.)
-            if (from.0, to.0) == ("installer", "itself") {
-                assert!(said.unwrap_err().contains("can't tell where that folder is now"));
-                assert_eq!(now, before);
-                continue;
-            }
-            said.unwrap_or_else(|why| panic!("{from:?} {to:?}: {why}"));
-            assert_eq!(now.remove(&game.join("Save/slot.sav")).as_deref(), Some(&b"the save"[..]), "{from:?} {to:?}");
-            assert_eq!(now, before, "and nothing else: {from:?} {to:?}");
+/// The game in Lutris with that layout below `Games`: (the game, its save, its folder there).
+fn laid_out(w: &mut World, l: Layout) -> (GameId, PathBuf) {
+    let [directory, game, program, p] = l.map(|d| w.home.join("Games").join(d));
+    prefix(&p, "player");
+    (in_lutris(w, &directory, &program.join("valley.exe"), &p), game.join("Save/slot.sav"))
+}
+
+/// A list that names the game's own folder, or doesn't.
+fn listing(named: bool) -> World {
+    let w = world(&["<base>/Save"]);
+    let list = w.st.paths.cache_dir.join("save-backups/manifest.json");
+    let mut data: Data = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    data.games[0].install_dirs = if named { vec!["Valley".into()] } else { vec![] };
+    put(&list, &serde_json::to_vec(&data).unwrap());
+    w
+}
+
+/// Wherever Lutris' folder for a game, its program and its prefix are, its saves are found in its own folder and
+/// go back there, also from another layout on another computer. When either of two folders may be its own and
+/// nothing says which, the restore is refused, never put in one of them.
+#[test]
+fn a_lutris_games_saves_go_to_its_own_folder_whatever_is_in_lutris_folder() {
+    let mut restored = 0;
+    for (named, from, to) in [true, false]
+        .into_iter()
+        .flat_map(|n| LAYOUTS.into_iter().flat_map(move |from| LAYOUTS.into_iter().map(move |to| (n, from, to))))
+    {
+        let case = format!("{named} {from:?} {to:?}");
+        let mut w = listing(named);
+        let (id, save) = laid_out(&mut w, from);
+        put(&save, b"the save");
+        assert_eq!(folders(&mut w, id), [save.parent().unwrap()], "{case}");
+        w.back_up(id, Kind::Manual);
+        let b = w.st.latest_backup(id).unwrap().path;
+        if from == to {
+            fs::remove_dir_all(save.parent().unwrap()).unwrap();
+            w.restore(id, b.clone()).unwrap_or_else(|why| panic!("here: {case}: {why}"));
+            assert_eq!(fs::read(&save).unwrap(), b"the save", "here: {case}");
         }
+        let games = w.home.join("Games");
+        fs::rename(&games, w.home.join("elsewhere")).unwrap();
+        fs::remove_dir_all(w.home.join("elsewhere")).unwrap();
+        // (Another computer: the same layout is in another place too.)
+        let to = if from == to { to.map(|d| Box::leak(format!("new/{d}").into_boxed_str()) as &str) } else { to };
+
+        let (id, save) = laid_out(&mut w, to);
+        let before = files(&games);
+        let said = w.restore(id, b.clone());
+        let mut now = files(&games);
+        if let Err(why) = said {
+            let unsure = why.contains("can't tell whether") || why.contains("can't tell where that folder is now");
+            assert!(unsure && now == before, "{case}: {why}");
+            // Played here once: it goes there.
+            if why.contains("can't tell whether") {
+                put(&save, b"a new game");
+                w.restore(id, b).unwrap_or_else(|why| panic!("{case}: {why}"));
+                assert_eq!(fs::read(&save).unwrap(), b"the save", "{case}");
+            }
+            continue;
+        }
+        restored += 1;
+        assert_eq!(now.remove(&save).as_deref(), Some(&b"the save"[..]), "{case}: {now:?}");
+        assert_eq!(now, before, "and nothing else: {case}");
     }
+    println!("restored: {restored} of 98");
+    assert!(restored >= 60, "{restored}");
 }
 
 /// The game's folder on the other computer had other capitals: a Windows game's saves go into the folder that

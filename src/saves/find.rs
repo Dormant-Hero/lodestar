@@ -57,6 +57,9 @@ pub struct GameInfo {
     /// The game's folders besides [`GameInfo::install_dir`], for the list's `<base>` paths (a
     /// Lutris game's working folder and the folder of its .exe).
     pub bases: Vec<PathBuf>,
+    /// The folder of its program, further in than [`GameInfo::install_dir`], which holds the game's prefix
+    /// too: either may be the game's own folder.
+    pub further: Option<PathBuf>,
     /// How many games of its launcher use its prefix (0: not known).
     pub prefix_games: usize,
     /// The library's games ([`others`]). None: not given, and then no folder is taken for its saves by
@@ -230,14 +233,15 @@ pub fn resolved<'a>(g: &'a GameInfo, env: &Env) -> std::borrow::Cow<'a, GameInfo
     let (steam, folders): (Vec<PathBuf>, Vec<PathBuf>) = l.folders.into_iter().partition(|d| is_steam_root(d));
     // … nor a folder holding it (the prefix Steam is in, Lutris's game folder for such a game).
     let steamy = |d: &Path| is_steam_root(d) || steam.iter().any(|r| r.starts_with(d));
-    // … nor the prefix or a folder holding it (an installer's game folder), unless its .exe is in there.
-    let around = |d: &Path| {
-        let prefix = out.launch_prefix.iter().chain(&lutris_prefix).any(|p| super::lutris::holds(d, p));
-        prefix && !folders.iter().any(|f| f == d)
-    };
-    if out.install_dir.as_deref().is_some_and(|d| steamy(d) || around(d)) {
+    // … nor the prefix or a folder holding it, with the game's program on that prefix's drive.
+    let holds = |d: &Path| lutris_prefix.as_deref().is_some_and(|p| super::lutris::holds(d, p));
+    if out.install_dir.as_deref().is_some_and(|d| steamy(d) || l.around && holds(d)) {
         out.install_dir = None;
     }
+    out.further = match (&out.install_dir, l.program) {
+        (Some(d), Some(p)) if holds(d) && p != *d && p.starts_with(d) && folders.contains(&p) => Some(p),
+        _ => None,
+    };
     let folders: Vec<PathBuf> = folders.into_iter().filter(|d| !steamy(d)).collect();
     out.bases = folders.into_iter().filter(|d| Some(d) != g.install_dir.as_ref()).collect();
     out.prefix_games = if elsewhere { 2 } else { l.prefix_games.max(1) };
@@ -431,6 +435,7 @@ impl GameInfo {
                 && matches!(&g.launch, Some(crate::model::LaunchSpec::Command { program, args, .. })
                     if program == "flatpak" && args.iter().any(|a| a == crate::scan::lutris::FLATPAK_ID)),
             bases: vec![],
+            further: None,
             steam_roots: vec![],
             steam_users: vec![],
             prefix_games: 0,
