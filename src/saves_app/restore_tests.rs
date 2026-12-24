@@ -1737,8 +1737,8 @@ fn listing(named: bool) -> World {
 }
 
 /// Wherever Lutris' folder for a game, its program and its prefix are, its saves are found in its own folder and
-/// go back there on the same computer. On another one, with each other layout: there too, or the restore is
-/// refused because more than one folder could be meant. Never into another one.
+/// go back there on the same computer, and on another one, with each other layout; or the restore is refused
+/// because more than one folder could be meant. Never into another one.
 #[test]
 fn a_lutris_games_saves_go_to_its_own_folder_whatever_is_in_lutris_folder() {
     let (mut restored, mut refused, mut wrong) = (0, vec![], vec![]);
@@ -1754,7 +1754,12 @@ fn a_lutris_games_saves_go_to_its_own_folder_whatever_is_in_lutris_folder() {
             w.back_up(id, Kind::Manual);
             let b = w.st.latest_backup(id).unwrap().path;
             fs::remove_dir_all(save.parent().unwrap()).unwrap();
-            w.restore(id, b.clone()).unwrap_or_else(|why| panic!("here: {named} {from:?}: {why}"));
+            if let Err(why) = w.restore(id, b.clone()) {
+                // (The program further in, and nothing there says whose folder the saves are in.)
+                assert!(from.program == "Client" && why.contains("save once"), "here: {named} {from:?}: {why}");
+                put(&save, b"a new game");
+                w.restore(id, b.clone()).unwrap_or_else(|why| panic!("here: {named} {from:?}: {why}"));
+            }
             assert_eq!(fs::read(&save).unwrap(), b"the save", "here: {named} {from:?}");
             fs::remove_dir_all(w.home.join("Games")).unwrap();
 
@@ -1806,10 +1811,12 @@ fn a_lutris_games_saves_go_to_its_own_folder_whatever_is_in_lutris_folder() {
         wrong.join("\n")
     );
     // Known for sure: the same layout and names, and where only one folder can be the game's.
-    let clear = |to: &Layout| {
-        to.game.is_empty() && to.program != "Client" || to.game.starts_with("drive_c") && to.program != "Client"
+    // (Never with the program further in: then nothing says whose folder the saves are in.)
+    let clear = |from: &Layout, to: &Layout| {
+        let one = to.game.is_empty() || to.game.starts_with("drive_c");
+        to.program != "Client" && (one || from == to && to.game != "Program")
     };
-    let must: Vec<_> = refused.iter().filter(|(from, to, _)| from == to && to.game != "Program" || clear(to)).collect();
+    let must: Vec<_> = refused.iter().filter(|(from, to, _)| clear(from, to)).collect();
     assert!(must.is_empty(), "{restored} right, {} refused, and these needn't be: {must:#?}", refused.len());
 }
 
@@ -1836,6 +1843,7 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
     const SAVE: &[&str] = &["<base>/Save"];
     const RIGHT_IN: &[&str] = &["<base>/*.sav"];
     const TWO: &[&str] = &["<base>/*.sav", "<base>/Save/*.sav"];
+    const PAIR: &[&str] = &["<base>/Save", "<base>/Valley/Save"];
     const UNREAL: &[&str] = &["<base>/ValleyGame/Saved/SaveGames"];
     let odd = |list, from, to, lutris, exe, there, clear| Odd { list, from, to, lutris, exe, there, clear };
     let mut rows = vec![
@@ -1882,15 +1890,25 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
             false,
         ),
         // The game's own files in Lutris' folder, its program in a folder there.
-        odd(SAVE, "Save/slot.sav", "Save/slot.sav", "New/Valley", "Client/x.exe", &["engine.dll"], true),
-        odd(SAVE, "Save/slot.sav", "Save/slot.sav", "Games/Valley", "Client/x.exe", &["engine.dll"], true),
+        odd(SAVE, "Save/slot.sav", "Save/slot.sav", "New/Valley", "Client/x.exe", &["engine.dll"], false),
+        odd(SAVE, "Save/slot.sav", "Save/slot.sav", "Games/Valley", "Client/x.exe", &["engine.dll"], false),
         odd(SAVE, "Save/slot.sav", "Save/slot.sav", "New/Lib", "Client/x.exe", &["data.pak"], false),
         odd(RIGHT_IN, "slot.sav", "slot.sav", "New/Lib", "Client/x.exe", &["data.pak"], false),
     ];
+    // Two that the list spells out, in folders inside each other: the same layout in another folder of Lutris', and
+    // others.
+    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/x.exe", &[], true));
+    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Game/Save/slot.sav", "New/Valley", "Game/x.exe", &[], false));
+    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/Client/x.exe", &[], false));
+    rows.push(odd(PAIR, "Valley/Save/slot.sav", "Valley/Save/slot.sav", "New/Lib", "Valley/bin/x.exe", &[], true));
+    // The program in a folder for programs.
+    rows.push(odd(SAVE, "Save/slot.sav", "Save/slot.sav", "New/Valley", "bin/x.exe", &["setup.exe"], true));
     // Its old place is in the folder it saves in now.
     rows.push(odd(RIGHT_IN, "Valley/slot.sav", "slot.sav", "Games/Valley", "Client/x.exe", &[], false));
     for lutris in ["Games/Valley", "New/Valley", "New/Lib"] {
-        for there in [&[][..], &["readme.txt"], &["creation_sync_guard"], &["Extras/map.txt"]] {
+        for there in
+            [&[][..], &["readme.txt"], &["creation_sync_guard"], &["Extras/map.txt"], &["setup.exe", "d3d9.dll"]]
+        {
             for (exe, save, right_in) in [
                 ("Valley/x.exe", "Valley/Save/slot.sav", "Valley/slot.sav"),
                 ("Game/x.exe", "Game/Save/slot.sav", "Game/slot.sav"),
@@ -1921,6 +1939,8 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
                 ["Valley/Save/", "Game/Valley/", "Valley/slot"].iter().find(|b| r.from.starts_with(**b) && further);
             let exe = of_list.map_or("x.exe".to_string(), |b| format!("{}/x.exe", b.split('/').next().unwrap()));
             let id = set(&mut w, &old, &exe);
+            // (With the prefix in Lutris' folder itself, the backup names the place from the prefix.)
+            let clear = r.clear && !(r.list == PAIR && p == Some(""));
             put(&old.join(r.from), b"the save");
             w.back_up(id, Kind::Manual);
             let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
@@ -1949,7 +1969,7 @@ fn a_refused_lutris_restore_works_after_playing_once_or_adding_the_folder() {
                 let now = files(&new);
                 match said {
                     Ok(_) if now == wanted => {}
-                    Err(_) if way == "at once" && !r.clear && now == before => {}
+                    Err(_) if way == "at once" && !clear && now == before => {}
                     Err(why) => wrong.push(format!("{way}, {case}: {why}")),
                     Ok(_) => {
                         let new: Vec<_> =
@@ -1981,6 +2001,53 @@ fn a_folder_added_above_a_lutris_game_doesnt_move_its_saves() {
     w.restore(id, b).unwrap();
     assert_eq!(fs::read(&save).unwrap(), b"the save");
     assert!(!lutris.join("slot.sav").exists());
+}
+
+/// The player added the whole folder of a game that moved one folder up, or down: that doesn't say where in it the
+/// saves go, so never to the old place in it. The folder that the message names does.
+#[test]
+fn a_lutris_games_whole_folder_added_doesnt_bring_back_the_old_place() {
+    let mut wrong = vec![];
+    for (old_exe, from, exe, to) in [
+        ("Valley/x.exe", "Valley/Save/slot.sav", "Client/x.exe", "Save/slot.sav"),
+        ("Valley/Client/x.exe", "Valley/Save/slot.sav", "Client/x.exe", "Save/slot.sav"),
+        ("Valley/x.exe", "Valley/Save/slot.sav", "x.exe", "Save/slot.sav"),
+        ("Valley/x.exe", "Valley/Save/slot.sav", "bin/x.exe", "Save/slot.sav"),
+        ("x.exe", "Save/slot.sav", "Valley/x.exe", "Valley/Save/slot.sav"),
+        ("x.exe", "Save/slot.sav", "bin/x.exe", "Save/slot.sav"),
+    ] {
+        for p in ["Games/wine", "Games/Valley", "Games/Valley/prefix"] {
+            let case = format!("{from} -> {to} with {exe}, prefix {p}");
+            let mut w = world(&["<base>/Save"]);
+            let lutris = w.home.join("Games/Valley");
+            let p = w.home.join(p);
+            prefix(&p, "player");
+            let id = in_lutris(&mut w, &lutris, &lutris.join(old_exe), &p);
+            put(&lutris.join(from), b"the save");
+            w.back_up(id, Kind::Manual);
+            let b = w.st.latest_backup(id).unwrap_or_else(|| panic!("{case}: no backup")).path;
+            fs::remove_dir_all(w.home.join("Games")).unwrap();
+            prefix(&p, "player");
+            let id = in_lutris(&mut w, &lutris, &lutris.join(exe), &p);
+            w.st.add_own_save_folder(id, lutris.clone());
+            settle(&mut w.st);
+            let to = lutris.join(to);
+            if w.restore(id, b.clone()).is_err() {
+                fs::create_dir_all(to.parent().unwrap()).unwrap();
+                w.st.add_own_save_folder(id, to.parent().unwrap().into());
+                settle(&mut w.st);
+                if let Err(why) = w.restore(id, b) {
+                    wrong.push(format!("{case}: {why}"));
+                    continue;
+                }
+            }
+            let went: Vec<_> = files(&lutris).into_iter().filter(|(_, v)| v == b"the save").map(|(f, _)| f).collect();
+            if went != [to] {
+                wrong.push(format!("{case}: went to {went:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// The list has more than one place in the game's folder, or one that a folder above the game is named like: the
