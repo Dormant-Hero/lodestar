@@ -82,6 +82,7 @@
 - Restoring a Minecraft backup puts the worlds in the folder the instance uses now, also when that has another name than
   the one they were backed up from.
 - In controller mode, the question before a restore is no longer cut off when it has a lot to say.
+- Lodestar no longer freezes, which happened rarely, when a dialog opens just as something ends in the background.
 - **Shorter messages after "Restore latest".** The message says in one line how many games were restored and how many
   you need to start once first. The Save backups page lists the games to start in one line, with the folders when you
   point at it, and each restored game in a short line; point at one to see where its saves were and are now. Restore
