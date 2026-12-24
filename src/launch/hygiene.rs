@@ -488,6 +488,8 @@ struct Launch {
     steam_shown: bool,
     /// Steam: its windows that were open before the launch.
     steam_before: HashSet<u32>,
+    /// Steam: its windows seen up and left alone; the player may have opened them.
+    steam_left: HashSet<u32>,
     steam_asked: HashMap<u32, Asked>,
     steam_watch: Option<Box<dyn SteamWatch>>,
 }
@@ -502,6 +504,7 @@ impl Launch {
             steam_step: None,
             steam_shown: false,
             steam_before: HashSet::new(),
+            steam_left: HashSet::new(),
             steam_asked: HashMap::new(),
             steam_watch: None,
             info,
@@ -669,11 +672,11 @@ impl<S: Sys> Hygiene<S> {
                 if same {
                     return;
                 }
-                let asks = |s: Option<SteamStep>| s.is_some_and(|s| s.needs_player());
-                if asks(before) && !asks(step) {
+                if matches!(before, Some(SteamStep::Asks(_))) && !step.is_some_and(|s| s.needs_player()) {
                     // Opened for Steam's question, now answered: treated as if open before.
                     let main = self.sys.steam_windows().into_iter().filter(|w| w.kind == SteamKind::Main);
-                    l.steam_before.extend(main.map(|w| w.id));
+                    let new: Vec<u32> = main.map(|w| w.id).filter(|w| !l.steam_left.contains(w)).collect();
+                    l.steam_before.extend(new);
                 }
                 if before == Some(SteamStep::Updating) {
                     self.jobs.push((now + UPDATER_GONE, Job::UpdaterGone(id)));
@@ -867,7 +870,10 @@ impl<S: Sys> Hygiene<S> {
                 // A working watch has seen it open: it is hidden already, or to be left up.
                 harmless.hides(w.kind) && !works
             };
-            if may && a.times < 2 {
+            if !may {
+                l.steam_left.insert(w.id);
+            } else if a.times < 2 {
+                l.steam_left.remove(&w.id);
                 a.times += 1;
                 a.updater = harmless.update;
                 ask.push(w.id);
@@ -1922,6 +1928,50 @@ mod tests {
         h.handle(Msg::SteamStep(5, Some(SteamStep::Cloud)), t0);
         h.run_due(t0);
         assert_eq!(asked(&w), [[1]]);
+    }
+
+    /// Not one that was up before the question, nor when the launch failed and the player goes
+    /// on in Steam: those are the player's.
+    #[test]
+    fn a_window_the_player_opened_stays_after_steams_question() {
+        let t0 = Instant::now();
+        for (seen, step) in [(true, SteamStep::Asks(SteamAsk::Licence)), (false, SteamStep::Failed(18))] {
+            let w = steam_world();
+            w.0.lock().unwrap().watch_works = true;
+            let mut h = hygiene(&w);
+            h.handle(Msg::Launch(info(5, Client::Steam, "t5", None, false)), t0);
+            if seen {
+                steam_win(&w, 1, SteamKind::Main);
+            }
+            h.handle(Msg::SteamStep(5, Some(SteamStep::Setup)), t0);
+            h.run_due(t0);
+            h.handle(Msg::SteamStep(5, Some(step)), t0);
+            h.run_due(t0);
+            if !seen {
+                steam_win(&w, 1, SteamKind::Main);
+            }
+            h.handle(Msg::SteamStep(5, Some(SteamStep::Cloud)), t0);
+            h.run_due(t0 + Duration::from_secs(9));
+            assert!(asked(&w).is_empty(), "{step:?}");
+        }
+    }
+
+    /// A window minimised here that is up again: the watch says whose doing it was.
+    #[test]
+    fn a_working_watch_tells_steams_doing_from_the_players() {
+        let w = steam_world();
+        w.0.lock().unwrap().watch_works = true;
+        steam_win(&w, 1, SteamKind::Main);
+        let mut h = hygiene(&w);
+        let t0 = Instant::now();
+        h.handle(Msg::Launch(info(5, Client::Steam, "t5", None, false)), t0);
+        h.handle(Msg::SteamStep(5, Some(SteamStep::Setup)), t0);
+        h.run_due(t0);
+        put(&w, 1, true);
+        h.run_due(t0 + Duration::from_secs(1));
+        put(&w, 1, false);
+        h.run_due(t0 + Duration::from_secs(9));
+        assert!(!w.0.lock().unwrap().opened.as_ref().unwrap().load(Ordering::Relaxed));
     }
 
     /// The watch gets the windows as they open; the times here leave those to it.
