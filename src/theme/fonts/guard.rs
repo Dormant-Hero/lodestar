@@ -23,7 +23,8 @@ const FRAME: Duration = Duration::from_millis(1_200);
 /// The time they may take in each of `FRAMES` frames in a row. A text laid out before that only
 /// has another width counts for a tenth: while the covers' size is dragged every name gets one in
 /// each frame, which for 800 names takes the slowest real font 48 ms. A frame in which the size of
-/// the interface changed isn't one of them: every text is new in it, and no theme changes that.
+/// the interface or the theme's fonts changed isn't one of them: every text is laid out again in
+/// it. No theme changes the size, and each of its font files arrives once, which is two frames.
 const STEADY: Duration = Duration::from_millis(100);
 const FRAMES: u8 = 5;
 
@@ -89,9 +90,10 @@ struct Use {
     /// The part of `spent` that counts for `STEADY`, and what new texts took that doesn't.
     steady: Duration,
     once: Duration,
-    /// The pixels in a point, and whether they were others in the frame before.
     pixels_per_point: f32,
-    zoomed: bool,
+    /// Whether all texts are laid out again in this frame, as the size of the interface or the
+    /// fonts changed.
+    all_again: bool,
     /// Frames in a row until this one that each took more than `STEADY`.
     slow: u8,
     /// How full the texture was before the first text.
@@ -292,8 +294,11 @@ impl FontRegistry {
         let mut now = Use { nr, generation, pixels_per_point, fill: fill(ctx), ..Use::default() };
         if last.nr + 1 == nr {
             now.lost = if last.losing { last.lost } else { 0 };
-            now.zoomed = pixels_per_point != last.pixels_per_point;
-            now.slow = if last.steady > STEADY { last.slow + u8::from(!last.zoomed) } else { 0 };
+            // egui has fonts that arrive a frame before `generation` goes up. It goes up after
+            // giving up on a font too, but that counts, as a theme can have many slow ones.
+            let arrived = self.pending.is_some() || generation != last.generation && !last.losing;
+            now.all_again = arrived || pixels_per_point != last.pixels_per_point;
+            now.slow = if last.steady > STEADY { last.slow + u8::from(!last.all_again) } else { 0 };
         }
         self.guard.frame.set(now);
         // Not more than there is, once egui has emptied it.

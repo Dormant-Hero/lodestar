@@ -1,4 +1,5 @@
 use super::*;
+use crate::theme::fonts::{Loaded, Msg};
 use crate::theme::paths::ThemeFolder;
 use egui::{FontId, TextFormat};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -224,6 +225,37 @@ fn a_frame_in_which_the_interface_size_changed_isnt_one_of_them() {
     assert_eq!([slow(&mut s, 40), slow(&mut s, 41)], [[true; 4]; 2], "nor does it end them");
     assert_eq!(slow(&mut s, 41), [true; 4]);
     assert_eq!(slow(&mut s, 41), [false; 4]);
+}
+
+#[test]
+fn a_frame_in_which_a_font_file_arrives_isnt_one_of_them_nor_is_the_next() {
+    // A file arrives in every so many frames, and the font is slow in all of them.
+    for (every, kept) in [(1, true), (2, true), (3, false)] {
+        let mut s = Shown::new(&["own.ttf"], 1, 0);
+        let mut nr = 0;
+        let mut slow = |s: &mut Shown, arrives: bool| {
+            if arrives {
+                let file = Loaded { key: format!("file:{nr}.ttf"), data: None, own: None };
+                s.fonts.tx.send(Msg::Font(file)).unwrap();
+            }
+            s.fonts.ensure(&s.ctx, &[&s.theme]);
+            nr += 4;
+            s.own(&[0, 1, 2, 3].map(|i| text("own.ttf", nr + i, 32))) == [true; 4]
+        };
+        let own: Vec<bool> = (0..40).map(|frame| slow(&mut s, frame % every == 0)).collect();
+        assert_eq!(own.iter().all(|own| *own), kept, "a file every {every} frames");
+        if !kept {
+            continue;
+        }
+        slow(&mut s, true);
+        slow(&mut s, false);
+        // With the first, which had none before it.
+        for _ in 1..FRAMES {
+            assert!(slow(&mut s, false), "a file every {every} frames");
+        }
+        assert!(!slow(&mut s, false), "still slow after the last file");
+        assert_eq!(s.slow(), ["own.ttf"]);
+    }
 }
 
 #[test]
