@@ -1,6 +1,6 @@
 //! Steam's harmless windows minimised as they open on an X11 display ([`super::windows::Rules`]),
-//! of any window manager, and XWayland under
-//! any compositor. Woken by the X server's notices (the window manager's list of windows,
+//! wherever KWin's script (`super::quiet`) can't do it: other window managers, and XWayland under
+//! other compositors. Woken by the X server's notices (the window manager's list of windows,
 //! their titles and states), never by a timer.
 //!
 //! The window manager has already taken a window in when it says so, and minimises it only when

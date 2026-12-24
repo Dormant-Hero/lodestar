@@ -68,6 +68,14 @@
 ### Starting Steam games
 - **When Steam updates itself before a game starts, Lodestar says so**: "Steam is updating itself…", in desktop and
   controller mode. Before, it only said that the game was starting.
+- **Steam's small windows no longer show when you press Play**: its "Launching…" window, its update and the window it
+  opens for the game's shaders stay out of sight from the moment they open, in desktop and controller mode. On KDE Plasma
+  6 they never appear; on other desktops they can show for a moment, and Sway and Hyprland may keep them on the screen. A
+  sign-in, a question, an error or any other window of Steam's shows as always.
+- **You can always get into Steam.** Show Steam's window works during its update too, and leaves Steam alone for the rest
+  of that launch. A Steam window you open yourself, from the tray, the app menu or the taskbar, also stays open.
+- When you cancel a launch, a game doesn't start or you close Lodestar meanwhile, Steam's windows are no longer left
+  minimised. With "Minimise Steam while playing" off, nothing is hidden.
 
 ### Settings
 - **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under

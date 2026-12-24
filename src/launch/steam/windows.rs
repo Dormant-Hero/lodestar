@@ -10,7 +10,8 @@
 //!   one Lodestar doesn't know) is left alone.
 //!
 //! What Steam does comes from its logs ([`super::logs`]); [`Harmless`] is what that means for its
-//! windows now. [`Rules`] applies it to the windows of an X11 display (`super::x11`).
+//! windows now. [`Rules`] applies it to the windows of an X11 display (`super::x11`); KWin's
+//! script (`super::quiet`, `quiet.js`) follows the same rules.
 
 use crate::launch::SteamStep;
 use std::collections::HashMap;
@@ -108,6 +109,15 @@ impl Harmless {
             Kind::Main => self.main || self.update,
             Kind::Other => false,
         }
+    }
+
+    /// For KWin's script: a letter for each that is on.
+    pub fn letters(&self) -> String {
+        [(self.launching, 'l'), (self.main, 'm'), (self.update, 'u'), (self.wait, 'w'), (self.asks, 'a')]
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, c)| *c)
+            .collect()
     }
 }
 
@@ -316,18 +326,15 @@ mod tests {
 
     #[test]
     fn what_steam_does_says_which_windows_are_harmless() {
-        let hides = |step, started| {
-            let h = Harmless::now(step, started);
-            assert!(!h.hides(Kind::Other));
-            (h.hides(Kind::Launching), h.hides(Kind::Main))
-        };
-        assert_eq!(hides(None, false), (true, false), "Steam starts, or wants a sign-in: only Launching");
-        assert_eq!(hides(Some(SteamStep::Setup), false), (true, false));
-        assert_eq!(hides(Some(SteamStep::Shaders(Some(3))), false), (true, true));
-        assert_eq!(hides(Some(SteamStep::Shaders(None)), true), (true, false), "the game runs");
-        assert_eq!(hides(Some(SteamStep::Updating), false), (true, true));
-        assert_eq!(hides(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)), false), (false, false));
-        assert_eq!(hides(Some(SteamStep::Failed(18)), false), (false, false));
+        let letters = |step, started| Harmless::now(step, started).letters();
+        assert_eq!(letters(None, false), "lw", "Steam starts, or wants a sign-in: only Launching");
+        assert_eq!(letters(Some(SteamStep::Setup), false), "lw");
+        assert_eq!(letters(Some(SteamStep::Shaders(Some(3))), false), "lmw");
+        assert_eq!(letters(Some(SteamStep::Shaders(None)), true), "l", "the game runs");
+        assert_eq!(letters(Some(SteamStep::Updating), false), "luw");
+        assert_eq!(letters(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)), false), "a", "nothing hidden");
+        assert_eq!(letters(Some(SteamStep::Failed(18)), false), "a");
+        assert!(!Harmless::now(Some(SteamStep::Shaders(None)), false).hides(Kind::Other));
     }
 
     struct Test {

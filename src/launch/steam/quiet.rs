@@ -3,32 +3,47 @@
 //!
 //! * A thread follows Steam's logs from the launch on (inotify: read as Steam writes them) and
 //!   says which windows are harmless now ([`Harmless`]).
-//! * The X display's own list of windows is followed (`super::x11`).
+//! * On KDE Plasma 6 (Wayland and X11) a script stays loaded in KWin for the launch (`quiet.js`)
+//!   and minimises them as KWin adds them, before their first picture. It asks what is harmless
+//!   over D-Bus (`Next`, answered when that changes) and says which windows it minimised (`Hid`)
+//!   and that the player opened Steam (`Opened`). It is loaded and unloaded as Lodestar's other
+//!   scripts are (`winhide_wayland::load_kwin_script`), also after a crash.
+//! * Elsewhere, or when KWin refuses the script, the X display's own list of windows is followed
+//!   (`super::x11`).
 //!
 //! Launcher hygiene starts and stops it, brings back what it hid when the launch ends before the
-//! game ran, and minimises on its own times too, for when that doesn't work.
+//! game ran, and minimises on its own times too, for when neither works.
 
 use super::logs::{self, Tail};
-use super::windows::Harmless;
+use super::windows::{self, Harmless};
 use crate::launch::SteamStep;
-use parking_lot::Mutex;
+use crate::launch::winhide_wayland::{self as kwin, Compositor};
+use parking_lot::{Condvar, Mutex};
 use std::io::Write as _;
 use std::os::fd::{AsRawFd as _, RawFd};
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Poll, Waker};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub const PATH: &str = "/io/github/Dormant_Hero/Lodestar/Steam";
+pub const IFACE: &str = "io.github.Dormant_Hero.Lodestar.Steam";
+
+/// `Next` is answered at least this often, so the script knows Lodestar is there …
+const ALIVE_EVERY: Duration = Duration::from_secs(10);
+/// … and without an answer for this long it stops and brings back what it minimised. D-Bus
+/// itself gives up on an answer after 25 seconds.
+const DEAD_AFTER_MS: u64 = 15_000;
 /// Steam's main window may open for the shaders when Steam is already past them (few to do).
 const SHADERS_LINGER: Duration = Duration::from_secs(2);
 
-/// The logs are looked at this often at least.
-const LOOK_AGAIN: Duration = Duration::from_secs(10);
-
-/// What the threads share.
+/// What the threads and the script share.
 pub struct Shared {
     state: Mutex<State>,
+    /// The script waits here for its loading thread's stop.
+    changed: Condvar,
     /// Wakes the thread that reads the logs, and the one that follows the X display.
     logs: UnixStream,
     windows: UnixStream,
@@ -39,11 +54,14 @@ pub struct Shared {
 #[derive(Default)]
 struct State {
     now: Harmless,
+    number: u64,
     started: bool,
     stop: bool,
     works: bool,
-    /// The windows minimised and not back up: their X11 ids.
+    /// The windows minimised and not back up: KWin's own ids, or X11's.
     hid: Vec<String>,
+    in_kwin: bool,
+    waiting: Vec<Waker>,
 }
 
 impl Shared {
@@ -78,7 +96,14 @@ impl Shared {
 
     /// Something changed: everyone waiting looks again.
     fn change(&self, f: impl FnOnce(&mut State)) {
-        f(&mut self.state.lock());
+        let waiting = {
+            let mut s = self.state.lock();
+            f(&mut s);
+            s.number += 1;
+            std::mem::take(&mut s.waiting)
+        };
+        self.changed.notify_all();
+        waiting.into_iter().for_each(Waker::wake);
         let _ = (&self.windows).write(&[1]);
     }
 }
@@ -90,7 +115,62 @@ pub(super) fn drain(fd: RawFd) {
     while unsafe { libc::read(fd, buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
 }
 
-/// One launch's watch over Steam's windows; dropping it stops it.
+struct Answers(Arc<Shared>);
+
+#[zbus::interface(name = "io.github.Dormant_Hero.Lodestar.Steam")]
+impl Answers {
+    /// "<number> <letters>" once its number isn't `seen` any more.
+    async fn next(&self, seen: &str) -> String {
+        std::future::poll_fn(|cx| {
+            let mut s = self.0.state.lock();
+            if s.number.to_string() == seen && !s.stop {
+                s.waiting.push(cx.waker().clone());
+                return Poll::Pending;
+            }
+            // "x": the script hides nothing more and doesn't ask again.
+            Poll::Ready(format!("{} {}", s.number, if s.stop { "x".into() } else { s.now.letters() }))
+        })
+        .await
+    }
+
+    /// The script minimised `window` (its `internalId`).
+    fn hid(&self, window: &str) {
+        self.0.hid(window);
+    }
+
+    /// `window` is back up.
+    fn back(&self, window: &str) {
+        self.0.back(window);
+    }
+
+    /// The player opened Steam (its window `_window`): the script hides nothing more.
+    fn opened(&self, _window: &str) {
+        self.0.opened();
+    }
+}
+
+/// The script, asking on the bus name `feed`.
+fn script(feed: &str) -> String {
+    let list = |l: &[&str]| serde_json::to_string(l).unwrap_or_else(|_| "[]".into());
+    let str = crate::screens::kwin::js_str;
+    format!(
+        "const launchingTitles = {};\nconst mainTitles = {};\nconst feed = {};\nconst feedPath = {};\n\
+         const feedIface = {};\nconst waitFor = {};\nconst lateFor = {};\nconst opensFor = {};\nconst steamsOwn = {};\n\
+         const deadAfter = {DEAD_AFTER_MS};\n{}",
+        list(windows::LAUNCHING),
+        list(windows::MAIN),
+        str(feed),
+        str(PATH),
+        str(IFACE),
+        windows::WAIT.as_millis(),
+        windows::LATE.as_millis(),
+        windows::OPENS.as_millis(),
+        windows::STEAMS_OWN.as_millis(),
+        include_str!("quiet.js"),
+    )
+}
+
+/// One launch's watch over Steam's windows; dropping it stops it (KWin's script is unloaded).
 pub struct Quiet {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -106,6 +186,9 @@ impl Quiet {
             return None;
         }
         Quiet::start_with(appid, tail, opened, |shared, wake| {
+            if kwin::detect() == Compositor::Kwin && in_kwin(shared) {
+                return;
+            }
             // x11rb can panic on a malformed $DISPLAY.
             let watched =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::x11::watch(None, shared, wake)));
@@ -130,8 +213,9 @@ impl Quiet {
         for s in [&logs, &logs_wake, &wins, &wins_wake] {
             s.set_nonblocking(true)?;
         }
-        let state = State { now: Harmless::now(None, false), ..Default::default() };
-        let shared = Arc::new(Shared { state: Mutex::new(state), logs, windows: wins, opened });
+        let state = State { now: Harmless::now(None, false), number: 1, ..Default::default() };
+        let shared =
+            Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new(), logs, windows: wins, opened });
         let mut q = Quiet { shared: shared.clone(), threads: vec![] };
         let s = shared.clone();
         let t = std::thread::Builder::new().name("steam-logs".into());
@@ -166,10 +250,14 @@ impl Quiet {
             return;
         }
         log::info!("{} window(s) of Steam's back up", s.hid.len());
-        let ids: Vec<u32> = s.hid.iter().filter_map(|w| w.parse().ok()).collect();
-        let r = std::panic::catch_unwind(|| crate::launch::winhide::restore(None, &ids));
-        if let Ok(Err(e)) = r {
-            log::info!("bringing Steam's windows back: {e:#}");
+        if s.in_kwin {
+            kwin::restore(&s.hid, &[]);
+        } else {
+            let ids: Vec<u32> = s.hid.iter().filter_map(|w| w.parse().ok()).collect();
+            let r = std::panic::catch_unwind(|| crate::launch::winhide::restore(None, &ids));
+            if let Ok(Err(e)) = r {
+                log::info!("bringing Steam's windows back: {e:#}");
+            }
         }
     }
 
@@ -194,11 +282,47 @@ impl Drop for Quiet {
     }
 }
 
+/// Serve the script's questions, load it and keep it until the stop. False when KWin refused it.
+fn in_kwin(shared: &Arc<Shared>) -> bool {
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("{IFACE}.p{}.n{n}", std::process::id());
+    let serve = || serve_on(zbus::blocking::connection::Builder::session()?, shared.clone(), &name);
+    let _conn = match serve() {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("no answers for KWin's script about Steam's windows on D-Bus ({e})");
+            return false;
+        }
+    };
+    let Some(loaded) = kwin::load_kwin_script("steam", &script(&name)) else {
+        log::info!("KWin refused the script for Steam's windows");
+        return false;
+    };
+    let mut s = shared.state.lock();
+    (s.works, s.in_kwin) = (true, true);
+    while !s.stop {
+        shared.changed.wait(&mut s);
+    }
+    drop(s);
+    kwin::unload_kwin_script(&loaded);
+    true
+}
+
+fn serve_on(
+    builder: zbus::blocking::connection::Builder<'static>,
+    shared: Arc<Shared>,
+    name: &str,
+) -> zbus::Result<zbus::blocking::Connection> {
+    builder.name(name.to_string())?.serve_at(PATH, Answers(shared))?.build()
+}
+
 /// Read Steam's logs as it writes them, and say what is harmless whenever that changes.
 fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
     let notify = LogNotices::new(&tail);
     let mut said = logs::Launch::default();
     let mut shaders_at: Option<Instant> = None;
+    let mut told = Instant::now();
     loop {
         for s in tail.read(appid) {
             said.take(s);
@@ -216,12 +340,13 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
         } else if !started && !now.asks && shaders_at.is_some_and(|t| t.elapsed() < SHADERS_LINGER) {
             now.main = true;
         }
-        if now != was {
+        if now != was || told.elapsed() >= ALIVE_EVERY {
             shared.change(|s| s.now = now);
+            told = Instant::now();
         }
         let linger = shaders_at.filter(|_| now.main && !matches!(said.step, Some(SteamStep::Shaders(_))));
-        let next = linger.map(|t| (t + SHADERS_LINGER).saturating_duration_since(Instant::now()));
-        notify.wait(wake, next.unwrap_or(LOOK_AGAIN));
+        let next = linger.map_or(told + ALIVE_EVERY, |t| (t + SHADERS_LINGER).min(told + ALIVE_EVERY));
+        notify.wait(wake, next.saturating_duration_since(Instant::now()));
     }
 }
 
@@ -310,5 +435,73 @@ mod tests {
         wait_for("the game", || shared.harmless() == Some(Harmless::now(None, true)));
         drop(q);
         assert!(shared.harmless().is_none(), "stopped");
+    }
+
+    #[test]
+    fn the_script_is_told_over_d_bus() {
+        let Some(bus) = crate::test_support::PrivateBus::start() else {
+            eprintln!("dbus-daemon not available; skipping");
+            return;
+        };
+        let q = Quiet::start_with(570, Tail::default(), Default::default(), |_, _| {}).unwrap();
+        let on = || zbus::blocking::connection::Builder::address(bus.address.as_str()).unwrap();
+        let _conn = serve_on(on(), q.shared.clone(), "test.Steam").unwrap();
+        let conn = on().build().unwrap();
+        let proxy = zbus::blocking::Proxy::new(&conn, "test.Steam", PATH, IFACE).unwrap();
+        let next = |seen: &str| -> String { proxy.call("Next", &(seen,)).unwrap() };
+        let first = next("");
+        let (n, letters) = first.split_once(' ').unwrap();
+        assert_eq!(letters, "lw");
+        // Asked again with the number it has: answered when something changes, not before.
+        let (shared, seen) = (q.shared.clone(), n.to_string());
+        let asked = std::thread::spawn({
+            let conn = conn.clone();
+            move || -> String {
+                let p = zbus::blocking::Proxy::new(&conn, "test.Steam", PATH, IFACE).unwrap();
+                p.call("Next", &(seen.as_str(),)).unwrap()
+            }
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!asked.is_finished());
+        // Other calls are answered meanwhile.
+        let _: () = proxy.call("Hid", &("{a}",)).unwrap();
+        let _: () = proxy.call("Hid", &("{a}",)).unwrap();
+        let _: () = proxy.call("Hid", &("{b}",)).unwrap();
+        let _: () = proxy.call("Back", &("{b}",)).unwrap();
+        assert_eq!(q.hid(), ["{a}"]);
+        assert!(!q.opened());
+        let _: () = proxy.call("Opened", &("{a}",)).unwrap();
+        assert!(q.opened());
+        shared.change(|s| s.now = Harmless { launching: true, main: true, ..Default::default() });
+        assert!(asked.join().unwrap().ends_with(" lm"));
+        shared.change(|s| s.stop = true);
+        assert!(next("").ends_with(" x"), "the script's end");
+    }
+
+    /// `quiet.js` itself, in a made-up KWin (`quiet_test.js`).
+    #[test]
+    fn the_script_follows_the_rules() {
+        use std::process::{Command, Stdio};
+        let mut node = Command::new("node");
+        let node = node.arg("-").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let Ok(mut node) = node.spawn() else {
+            eprintln!("node not available; skipping");
+            return;
+        };
+        let text = serde_json::to_string(&script("a.b")).unwrap();
+        let test = format!("const script = {text};\n{}", include_str!("quiet_test.js"));
+        node.stdin.take().unwrap().write_all(test.as_bytes()).unwrap();
+        let out = node.wait_with_output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("all fine"));
+    }
+
+    #[test]
+    fn the_script_carries_its_values() {
+        let s = script("a.b");
+        assert!(s.contains("const feed = \"a.b\";") && s.contains("\"Launching...\"") && s.contains("[\"Steam\","));
+        assert!(s.contains("const waitFor = 250;") && s.contains("const deadAfter = 15000;"));
+        assert_eq!(s.matches('{').count(), s.matches('}').count());
+        assert!(ALIVE_EVERY.as_millis() < DEAD_AFTER_MS.into());
     }
 }

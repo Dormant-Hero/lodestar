@@ -1,0 +1,244 @@
+// quiet.js in a made-up KWin (run by quiet.rs's tests with node, `script` before it): its clock,
+// timers and windows are the test's, and D-Bus calls are noted.
+"use strict";
+const assert = require("assert");
+
+function signal() {
+    const all = [];
+    return { connect: (f) => all.push(f), emit: (...a) => all.slice().forEach((f) => f(...a)) };
+}
+
+class Kwin {
+    constructor(...open) {
+        const me = this;
+        this.now = 1e6;
+        this.timers = new Set();
+        this.told = [];
+        this.next = null;
+        this.asked = 0;
+        this.workspace = {
+            activeWindow: null,
+            windowAdded: signal(),
+            windowRemoved: signal(),
+            windowList: () => open,
+            raiseWindow: (w) => (me.workspace.activeWindow = w),
+        };
+        class QTimer {
+            constructor() {
+                this.timeout = signal();
+            }
+            start() {
+                this.due = me.now + this.interval;
+                me.timers.add(this);
+            }
+        }
+        const callDBus = (_feed, _path, _iface, method, value, answer) => {
+            if (method === "Next") {
+                me.next = answer;
+                me.asked++;
+            } else {
+                me.told.push(method + " " + value);
+            }
+        };
+        const clock = { now: () => me.now };
+        this.lodestar = this.window("Lodestar", "lodestar");
+        this.workspace.activeWindow = this.lodestar;
+        new Function("workspace", "callDBus", "QTimer", "Date", script)(this.workspace, callDBus, QTimer, clock);
+    }
+    window(caption, cls = "steamwebhelper") {
+        const w = { caption, resourceClass: cls, internalId: caption, normalWindow: true, transient: false };
+        w.captionChanged = signal();
+        w.minimizedChanged = signal();
+        let down = false;
+        Object.defineProperty(w, "minimized", {
+            get: () => down,
+            set: (on) => {
+                if (on !== down) {
+                    down = on;
+                    // KWin moves on to another window.
+                    if (on && this.workspace.activeWindow === w) {
+                        this.workspace.activeWindow = this.lodestar;
+                    }
+                    w.minimizedChanged.emit();
+                }
+            },
+        });
+        return w;
+    }
+    // A window opens, in front unless `behind`.
+    open(caption, behind) {
+        const w = this.window(caption);
+        if (!behind) {
+            this.workspace.activeWindow = w;
+        }
+        this.workspace.windowAdded.emit(w);
+        return w;
+    }
+    title(w, caption) {
+        w.caption = caption;
+        w.captionChanged.emit();
+    }
+    // Brought up by a click or by Steam.
+    raise(w) {
+        w.minimized = false;
+        this.workspace.activeWindow = w.minimized ? this.lodestar : w;
+    }
+    says(letters) {
+        const answer = this.next;
+        this.next = null;
+        answer("7 " + letters);
+    }
+    pass(ms) {
+        for (const end = this.now + ms; this.now < end; ) {
+            this.now += 10;
+            for (const t of [...this.timers].filter((t) => t.due <= this.now)) {
+                t.due = this.now + t.interval;
+                if (t.singleShot) {
+                    this.timers.delete(t);
+                }
+                t.timeout.emit();
+            }
+        }
+    }
+    opened() {
+        return this.told.some((t) => t.startsWith("Opened"));
+    }
+}
+
+const tests = {
+    "only harmless windows go, as they open"() {
+        const k = new Kwin();
+        assert(k.open("Launching... <2>\u200e").minimized && !k.open("Sign in to Steam").minimized);
+        assert(!k.open("Metaphor - Agreement").minimized && !k.open("Steam - Error").minimized);
+        const game = k.window("Launching...", "game");
+        k.workspace.windowAdded.emit(game);
+        assert(!game.minimized);
+        k.says("lmw");
+        assert(k.open("Steam").minimized);
+        k.pass(3000);
+        assert(!k.opened());
+    },
+    "a main window is held until the log had time to say why"() {
+        const k = new Kwin();
+        const update = k.open("Steam");
+        assert(update.minimized);
+        k.pass(100);
+        k.says("luw");
+        k.pass(5000);
+        assert(update.minimized);
+        const l = new Kwin();
+        const library = l.open("Steam");
+        l.pass(300);
+        assert(!library.minimized && l.workspace.activeWindow === library && !l.opened());
+        // Behind what the player types in: it doesn't take the focus.
+        const b = l.open("Steam", true);
+        l.workspace.activeWindow = l.lodestar;
+        l.pass(300);
+        assert(!b.minimized && l.workspace.activeWindow === l.lodestar);
+    },
+    "the updater's window comes back when it stays"() {
+        const k = new Kwin();
+        k.says("luw");
+        const w = k.open("Steam");
+        k.says("lw");
+        k.pass(900);
+        assert(w.minimized);
+        k.pass(200);
+        assert(!w.minimized && k.workspace.activeWindow === w && !k.opened());
+    },
+    "a window that becomes something else comes back"() {
+        const k = new Kwin();
+        const w = k.open("Launching...");
+        k.title(w, "Something went wrong");
+        assert(!w.minimized && !k.opened() && k.told.includes("Back Launching..."));
+        const late = k.open("");
+        k.title(late, "Launching...");
+        assert(late.minimized);
+    },
+    "Steam raises its own window for the shaders, once"() {
+        for (const logFirst of [true, false]) {
+            const k = new Kwin();
+            const w = k.window("Steam");
+            k.workspace.windowAdded.emit(w);
+            k.pass(300);
+            w.minimized = true;
+            k.pass(5000);
+            if (logFirst) {
+                k.says("lmw");
+                k.raise(w);
+            } else {
+                k.raise(w);
+                assert(w.minimized);
+                k.pass(100);
+                k.says("lmw");
+            }
+            k.pass(1000);
+            assert(w.minimized && !k.opened(), "log first: " + logFirst);
+            k.raise(w);
+            assert(!w.minimized && k.opened());
+        }
+    },
+    "a window the player opens stays, and nothing more is hidden"() {
+        const k = new Kwin();
+        const w = k.open("Launching...");
+        k.raise(w);
+        assert(!w.minimized && k.opened() && !k.open("Launching...").minimized);
+        // A library from before Play, that Lodestar minimised.
+        const l = new Kwin();
+        const main = l.open("Steam");
+        l.pass(300);
+        main.minimized = true;
+        l.raise(main);
+        l.pass(300);
+        assert(!main.minimized && l.workspace.activeWindow === main && l.opened());
+        // Opened long after Steam began with the shaders.
+        const m = new Kwin();
+        m.says("lmw");
+        m.pass(20000);
+        m.says("lmw");
+        assert(!m.open("Steam").minimized);
+    },
+    "a question shows everything until it is answered"() {
+        const k = new Kwin();
+        const w = k.open("Launching...");
+        k.says("a");
+        k.raise(w);
+        assert(!w.minimized && !k.opened() && !k.open("Launching...").minimized);
+        k.says("lw");
+        assert(w.minimized);
+    },
+    "without Lodestar everything comes back"() {
+        const k = new Kwin();
+        const w = k.open("Launching...");
+        k.pass(14000);
+        assert(w.minimized);
+        k.pass(4000);
+        assert(!w.minimized && k.workspace.activeWindow === k.lodestar && !k.open("Launching...").minimized);
+    },
+    "at the end it hides nothing more and asks no more"() {
+        const k = new Kwin();
+        const w = k.open("Launching...");
+        const asked = k.asked;
+        k.says("x");
+        k.pass(20000);
+        assert(w.minimized && k.asked === asked && !k.open("Launching...").minimized);
+        const gone = new Kwin();
+        gone.workspace.windowRemoved.emit(gone.open("Launching..."));
+        assert.deepStrictEqual(gone.told, ["Hid Launching...", "Back Launching..."]);
+    },
+    "of the windows open before, only Launching goes"() {
+        const maker = new Kwin();
+        const [a, b] = [maker.window("Steam"), maker.window("Launching...")];
+        new Kwin(a, b);
+        assert(!a.minimized && b.minimized);
+    },
+};
+for (const [name, test] of Object.entries(tests)) {
+    try {
+        test();
+    } catch (e) {
+        console.error(name + ": " + e.stack);
+        process.exit(1);
+    }
+}
+console.log("all fine");
