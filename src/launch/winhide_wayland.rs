@@ -229,9 +229,19 @@ pub fn kwin_script(pids: &[u32]) -> String {
     )
 }
 
+/// How long one of the D-Bus tools may take. Their own limit is for KWin's answer; on a session
+/// bus that takes the connection and never says a word they would wait for ever.
+const TOOL_WITHIN: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// What `tool` printed, when it did its job in time (else it is ended).
+fn answer(tool: Command, limit: std::time::Duration) -> Option<String> {
+    let (status, out) = crate::limited::run(tool, &[], 64 * 1024, limit).ok()??;
+    status.success().then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
 /// One D-Bus method call on the session bus; returns its stdout. `args` are (D-Bus type, value).
 fn dbus_call(dest: &str, path: &str, iface: &str, method: &str, args: &[(&str, &str)]) -> Option<String> {
-    let out = if has("busctl") {
+    let tool = if has("busctl") {
         let sig: String = args.iter().map(|(t, _)| *t).collect();
         let mut c = Command::new("busctl");
         c.args(["--user", "--timeout=5", "call", dest, path, iface, method]);
@@ -239,7 +249,7 @@ fn dbus_call(dest: &str, path: &str, iface: &str, method: &str, args: &[(&str, &
             c.arg(sig);
             c.args(args.iter().map(|(_, v)| *v));
         }
-        quiet(&mut c)?
+        c
     } else if has("gdbus") {
         let mut c = Command::new("gdbus");
         c.args(["call", "--session", "--timeout", "5", "--dest", dest, "--object-path", path, "--method"]);
@@ -252,15 +262,15 @@ fn dbus_call(dest: &str, path: &str, iface: &str, method: &str, args: &[(&str, &
                 c.arg(*v);
             }
         }
-        quiet(&mut c)?
+        c
     } else {
         let q = ["qdbus6", "qdbus"].into_iter().find(|q| has(q))?;
         let mut c = Command::new(q);
         c.args([dest, path, &format!("{iface}.{method}")]);
         c.args(args.iter().map(|(_, v)| *v));
-        quiet(&mut c)?
+        c
     };
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    answer(tool, TOOL_WITHIN)
 }
 
 /// The script id in `loadScript`'s reply: busctl `i 3`, gdbus `(3,)`, qdbus `3`.
@@ -426,6 +436,19 @@ mod tests {
         assert_eq!(parse_id("12\n"), Some(12));
         assert_eq!(parse_id("i -1"), Some(-1));
         assert_eq!(parse_id(""), None);
+    }
+
+    #[test]
+    fn a_d_bus_tool_that_hangs_is_given_up() {
+        let sh = |s: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", s]);
+            c
+        };
+        let (short, long) = (std::time::Duration::from_millis(200), std::time::Duration::from_secs(20));
+        assert_eq!(crate::test_support::within(10, move || answer(sh("exec sleep 60"), short)), None);
+        assert_eq!(answer(sh("echo i 3"), long).as_deref(), Some("i 3\n"));
+        assert_eq!(answer(sh("echo i 3; exit 1"), long), None);
     }
 
     #[test]

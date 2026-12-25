@@ -26,7 +26,6 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Poll, Waker};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 pub const PATH: &str = "/io/github/Dormant_Hero/Lodestar/Steam";
@@ -40,6 +39,10 @@ const DEAD_AFTER_MS: u64 = 15_000;
 
 /// How long the script may take to say it is done at the end.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
+/// How long the session bus may take to let Lodestar on, and the thread that follows the windows
+/// to end: a bus can take the connection and never answer.
+const BUS_WITHIN: Duration = Duration::from_secs(3);
+const END_WITHIN: Duration = Duration::from_secs(2);
 
 /// What comes back up, behind the window in front, as the watch stops.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,6 +76,8 @@ struct State {
     back: Back,
     /// The script did what it was told at the stop.
     done: bool,
+    /// The windows aren't followed any more, nor minimised.
+    ended: bool,
     works: bool,
     /// The windows minimised and not back up: KWin's own ids, or X11's.
     hid: Vec<String>,
@@ -199,7 +204,6 @@ fn script(name: &str, feed: &str) -> String {
 /// One launch's watch over Steam's windows; dropping it stops it (KWin's script is unloaded).
 pub struct Quiet {
     shared: Arc<Shared>,
-    threads: Vec<JoinHandle<()>>,
 }
 
 impl Quiet {
@@ -242,12 +246,16 @@ impl Quiet {
         let state = State { now: Harmless::now(None, false), number: 1, ..Default::default() };
         let shared =
             Arc::new(Shared { state: Mutex::new(state), changed: Condvar::new(), logs, windows: wins, opened });
-        let mut q = Quiet { shared: shared.clone(), threads: vec![] };
+        // Dropped, so ended, when a thread can't be started.
+        let q = Quiet { shared: shared.clone() };
         let s = shared.clone();
         let t = std::thread::Builder::new().name("steam-logs".into());
-        q.threads.push(t.spawn(move || follow(&s, appid, tail, logs_wake.as_raw_fd()))?);
+        t.spawn(move || follow(&s, appid, tail, logs_wake.as_raw_fd()))?;
         let t = std::thread::Builder::new().name("steam-windows".into());
-        q.threads.push(t.spawn(move || hide(&shared, wins_wake.as_raw_fd()))?);
+        t.spawn(move || {
+            hide(&shared, wins_wake.as_raw_fd());
+            shared.change(|s| s.ended = true);
+        })?;
         Ok(q)
     }
 
@@ -270,7 +278,7 @@ impl Quiet {
 
     /// Stop, with `back` up again when it returns. False: not the main window from before
     /// ([`Back::All`]); that is left to the caller.
-    pub fn stop(mut self, back: Back) -> bool {
+    pub fn stop(self, back: Back) -> bool {
         let hid = {
             let mut s = self.shared.state.lock();
             s.back = back;
@@ -280,7 +288,10 @@ impl Quiet {
         if back != Back::Nothing && hid > 0 {
             log::info!("{hid} window(s) of Steam's back up");
         }
-        let s = self.shared.state.lock();
+        let mut s = self.shared.state.lock();
+        // Nothing may be minimised after this, but it isn't worth waiting for ever.
+        let until = Instant::now() + END_WITHIN;
+        while !s.ended && !self.shared.changed.wait_until(&mut s, until).timed_out() {}
         if s.in_kwin || back == Back::Nothing || s.hid.is_empty() {
             return s.in_kwin && s.done;
         }
@@ -292,12 +303,9 @@ impl Quiet {
         false
     }
 
-    fn end(&mut self) {
+    fn end(&self) {
         self.shared.change(|s| s.stop = true);
         let _ = (&self.shared.logs).write(&[1]);
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
     }
 
     /// The windows minimised and not back up since.
@@ -318,13 +326,8 @@ fn in_kwin(shared: &Arc<Shared>) -> bool {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("{IFACE}.p{}.n{n}", std::process::id());
-    let serve = || serve_on(zbus::blocking::connection::Builder::session()?, shared.clone(), &name);
-    let _conn = match serve() {
-        Ok(c) => c,
-        Err(e) => {
-            log::warn!("no answers for KWin's script about Steam's windows on D-Bus ({e})");
-            return false;
-        }
+    let Some(_conn) = serve_within(BUS_WITHIN, zbus::blocking::connection::Builder::session, shared, &name) else {
+        return false;
     };
     let Some(loaded) = kwin::load_kwin_script("steam", |own| script(own, &name)) else {
         log::info!("KWin refused the script for Steam's windows");
@@ -344,8 +347,32 @@ fn in_kwin(shared: &Arc<Shared>) -> bool {
         log::info!("KWin's script for Steam's windows didn't answer: bringing them back another way");
         kwin::restore(&left, &[]);
     }
+    // The script unloads itself too: nobody waits for this.
+    shared.change(|s| s.ended = true);
     kwin::unload_kwin_script(&loaded);
     true
+}
+
+/// Answer the script's questions on `bus`, if that lets Lodestar on in time.
+fn serve_within(
+    limit: Duration,
+    bus: impl FnOnce() -> zbus::Result<zbus::blocking::connection::Builder<'static>> + Send + 'static,
+    shared: &Arc<Shared>,
+    name: &str,
+) -> Option<zbus::blocking::Connection> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (shared, name) = (shared.clone(), name.to_string());
+    let serve = move || {
+        // Too late: the connection is closed again.
+        let _ = tx.send(bus().and_then(|b| serve_on(b, shared, &name)));
+    };
+    std::thread::Builder::new().name("steam-windows-bus".into()).spawn(serve).ok()?;
+    match rx.recv_timeout(limit) {
+        Ok(Ok(c)) => return Some(c),
+        Ok(Err(e)) => log::warn!("no answers for KWin's script about Steam's windows on D-Bus ({e})"),
+        Err(_) => log::warn!("the session bus doesn't answer: no script about Steam's windows for KWin"),
+    }
+    None
 }
 
 fn serve_on(
@@ -523,6 +550,30 @@ mod tests {
         }
         let _: () = proxy.call("Done", &()).unwrap();
         assert!(shared.state.lock().done);
+    }
+
+    /// A session bus that takes the connection and never says a word: given up on, and a thread
+    /// that is stuck doesn't hold up the end of the watch.
+    #[test]
+    fn a_silent_session_bus_holds_nothing_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("bus");
+        let _silent = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let addr = format!("unix:path={}", sock.display());
+        let q = Quiet::start_with(570, Tail::default(), Default::default(), |_, _| {}).unwrap();
+        let shared = q.shared.clone();
+        let served = crate::test_support::within(10, move || {
+            let bus = move || zbus::blocking::connection::Builder::address(addr.as_str());
+            serve_within(Duration::from_millis(200), bus, &shared, "test.Steam").is_some()
+        });
+        assert!(!served);
+        let (free, stuck) = std::sync::mpsc::channel::<()>();
+        let hide = move |_: &Arc<Shared>, _| {
+            let _ = stuck.recv();
+        };
+        let q = Quiet::start_with(570, Tail::default(), Default::default(), hide).unwrap();
+        assert!(!crate::test_support::within(10, move || q.stop(Back::All)));
+        drop(free);
     }
 
     /// `quiet.js` itself, in a made-up KWin (`quiet_test.js`).
