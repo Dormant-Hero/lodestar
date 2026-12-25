@@ -2677,6 +2677,31 @@ fn tick_all_ticks_the_shown_games_that_can_be_restored() {
     assert!(drawn_at(&shown, "Untick all").is_none() && drawn_at(&shown, "Tick all").is_some());
 }
 
+/// The question about hundreds of games still fits the window: it names the first ones, and its buttons
+/// are there however much there is to say.
+#[test]
+fn the_question_about_many_games_fits_the_window() {
+    let (_dir, mut st, mut ui) = page_of_backups(300);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let shown = click_at(&mut ui, &mut st, drawn_at(&shown, "Tick all").unwrap());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Restore latest for these (300)").unwrap());
+    for many_folders in [false, true] {
+        if many_folders {
+            st.pretend_offers(std::path::Path::new("/made-up/Odd Place"));
+        }
+        for _ in 0..3 {
+            frame_with(&mut ui, &mut st, vec![]);
+        }
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        assert!(drawn_at(&shown, "Restore the latest saves of 300 games?").is_some());
+        assert!(shown.iter().any(|(_, g)| g.text().contains(" and 288 more: each game's newest backup goes back")));
+        for button in ["Restore", "Cancel"] {
+            let at = drawn_last_at(&shown, button).expect(button);
+            assert!(at.top() > 0.0 && at.bottom() < 900.0, "{button}: {at:?}");
+        }
+    }
+}
+
 /// The rows of the Save backups page are apart, whether a game can be ticked or not.
 #[test]
 fn the_rows_of_the_backups_page_do_not_overlap() {

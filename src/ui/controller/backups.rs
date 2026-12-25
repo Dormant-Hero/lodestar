@@ -411,14 +411,10 @@ impl ControllerUi {
 
 /// What the question before "Restore latest for these" says.
 fn restore_latest_text(st: &AppState, names: &[String], ids: &[GameId]) -> String {
-    // (All of them were ticked in the menu under it.)
-    let shown = &names[..names.len().min(12)];
-    let more =
-        if names.len() > shown.len() { format!(" and {} more", names.len() - shown.len()) } else { String::new() };
     let head = format!(
         "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
          running, nothing is restored.",
-        shown.join(", ") + &more
+        crate::saves_app::ticked_names(names)
     );
     let LatestNotes { notes, cloud } = st.latest_notes_now(ids);
     std::iter::once(head).chain(notes).chain(cloud).collect::<Vec<_>>().join("\n\n")

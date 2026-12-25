@@ -1072,20 +1072,24 @@ fn ask(
                 format!(
                     "{}: each game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
                      running, nothing is restored.",
-                    names.join(", ")
+                    crate::saves_app::ticked_names(names)
                 ),
             ),
         };
         title(ui, &head, sub.as_deref(), pal, fam);
-        ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
-        for note in notes {
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
-        }
-        if let Some(note) = cloud {
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());
-        }
+        // Many games can have a lot to say: it scrolls, so the buttons stay in the window.
+        let room = (ctx.content_rect().height() - 220.0).max(120.0);
+        egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+            for note in notes {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
+            }
+            if let Some(note) = cloud {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());
+            }
+        });
         let buttons = Buttons::primary("Restore", blocked.is_none())
             .danger()
             .disabled_hint(blocked.unwrap_or_default())

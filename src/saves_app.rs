@@ -2443,6 +2443,14 @@ pub(crate) fn names(v: &[&str]) -> String {
     }
 }
 
+/// The games the question before "Restore latest for these" names: the first ones and how many more
+/// (all of them are ticked in the list it is over).
+pub(crate) fn ticked_names(v: &[String]) -> String {
+    const SHOWN: usize = 12;
+    let shown = v[..v.len().min(SHOWN)].join(", ");
+    if v.len() > SHOWN { format!("{shown} and {} more", v.len() - SHOWN) } else { shown }
+}
+
 /// "Restore latest for these" in one short line: how many games were restored, already had those saves
 /// or weren't restored. The Save backups page has the rest ([`Batch::start_first`], [`Went::line`]).
 fn batch_summary(done: &[(GameId, String, Went)]) -> String {
