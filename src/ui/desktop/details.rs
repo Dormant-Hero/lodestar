@@ -1144,6 +1144,8 @@ struct SavesChip {
     label: &'static str,
     tip: String,
     ok: bool,
+    /// A folder the player added may be the wrong one: no tick, and no alarm either.
+    plain: bool,
     /// Clicked, it offers to back this game up now (false: a backup or a restore is running).
     back_up: Option<(crate::model::GameId, bool)>,
 }
@@ -1173,7 +1175,8 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
         _ => return None,
     };
     let free = st.saves.progress.is_none() && st.saves.restoring.is_none();
-    Some(SavesChip { label, tip, ok, back_up: st.needs_backup(id).then_some((id, free)) })
+    let plain = ok && st.folder_doubt(id).is_some();
+    Some(SavesChip { label, tip, ok, plain, back_up: st.needs_backup(id).then_some((id, free)) })
 }
 
 /// The row of small feature chips under the Play row: controller support and the Steam Deck
@@ -1196,7 +1199,9 @@ fn feature_chips(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         if let Some(s) = saved {
-            let (icon, tint) = if s.ok {
+            let (icon, tint) = if s.plain {
+                (Icon::Save, pal.dim)
+            } else if s.ok {
                 (Icon::SavedCheck, mix(pal.text, pal.dim, 0.25))
             } else {
                 (Icon::Save, super::emulation_ui::tone(super::emulation_ui::catalog::ChipTone::Warn, pal))

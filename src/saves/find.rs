@@ -9,6 +9,7 @@
 //! inside the backup folder or Lodestar's own folders.
 
 pub mod copies;
+pub mod doubt;
 pub mod moved;
 pub mod numbered;
 pub mod others;
@@ -81,6 +82,8 @@ pub struct GameInfo {
     pub on_change: bool,
     /// No folder is guessed to be its saves ([`super::online::never_alone`]).
     pub never_alone: bool,
+    /// Whether the player's own folders look right is told too, by these.
+    pub check: Option<doubt::Check>,
 }
 
 /// Whether what runs a game keeps its saves in its store's cloud: only then is it left out of
@@ -441,6 +444,7 @@ impl GameInfo {
             emu: super::emu::EmuGame::of(g),
             online: super::online::left_out(g, c),
             never_alone: super::online::never_alone(g),
+            check: None,
         }
     }
 }
@@ -658,6 +662,9 @@ pub struct Located {
     /// list names only the folder: its saves are somewhere the list doesn't know (or there are none
     /// yet). Never with a folder of the player's.
     pub only_settings: bool,
+    /// Nothing but the player's own folders has saves of it: no file found another way may be one, and
+    /// none is in a folder the list has as a save folder.
+    pub own_alone: bool,
     /// Its progress is in the Windows registry, by the list's word: never backed up.
     pub registry: Option<InRegistry>,
     /// An emulated game: where its emulator may keep its saves, or why that can't be told.
@@ -907,7 +914,8 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     }
     // Only empty placeholders, with or without settings: the files a game comes with (Rayman 2
     // ships `Data/SaveGame/dummy.txt` and its `ubi.ini`), not saves.
-    if g.own.is_empty() && out.found.file_count() > 0 {
+    out.own_alone = true;
+    if out.found.file_count() > 0 {
         let setting = |r: &Path, f: &Path| settings.get(&r.join(f)).is_some_and(|(_, s)| *s);
         let entry = manifest.and_then(|m| m.find(g.steam_appid, g.gog_id, &names));
         let by_name = |f: &Path| {
@@ -915,7 +923,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
             g.emu.is_none() && super::names::surely_no_save(&n) && !entry.is_some_and(|e| e.names_save(&n))
         };
         // (`saves`: those that may be.)
-        let (mut empty, mut other, mut saves) = (0, 0, 0);
+        let (mut empty, mut other, mut saves, mut its) = (0, 0, 0, 0);
         for (r, fs) in &out.found.roots {
             for f in fs {
                 match std::fs::symlink_metadata(r.join(f)).map(|m| m.len()) {
@@ -924,12 +932,14 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
                     _ => {
                         other += 1;
                         saves += usize::from(!by_name(f));
+                        its += usize::from(g.own.iter().any(|p| r.join(f).starts_with(p)));
                     }
                 }
             }
         }
-        out.shipped = empty > 0 && other == 0;
-        out.only_settings = !out.shipped && saves == 0;
+        out.own_alone = saves == 0 && its == 0;
+        out.shipped = g.own.is_empty() && empty > 0 && other == 0;
+        out.only_settings = g.own.is_empty() && !out.shipped && saves == 0;
     }
     // 5. The player's own folders and files (never left out).
     // They are walked on their own, so the list's folders never leave them out by filling the
@@ -947,6 +957,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     for m in &out.moved {
         walk::walk(&Pattern { base: m.now.clone(), rest: vec![], ci: false }, &own_broad, &mut now);
     }
+    out.own_alone &= now.roots.is_empty();
     for f in [own, now] {
         out.found.too_many |= f.too_many;
         out.found.skipped.extend(f.skipped);

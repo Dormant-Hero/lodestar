@@ -244,6 +244,9 @@ pub struct SavesConfig {
     /// game key as `own`.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub off: std::collections::BTreeMap<String, Vec<PathBuf>>,
+    /// The folders in `own` the player said are right: no line says they may not be ([`find::doubt`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fine: Vec<PathBuf>,
     /// Games whose Lutris number was another game's, by that number's key ([`number`]).
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub numbers: std::collections::BTreeMap<String, Vec<number::Holder>>,
@@ -322,6 +325,7 @@ impl Default for SavesConfig {
             total_limit_mb: Some(20 * 1024),
             games: Default::default(),
             own: Default::default(),
+            fine: vec![],
             off: Default::default(),
             numbers: Default::default(),
             names: Default::default(),
@@ -465,6 +469,12 @@ impl SavesConfig {
         } else {
             self.names.insert(key, g.name.clone());
         }
+    }
+
+    /// A folder no game has any more is doubted again if it is added again ([`fine`](Self::fine)).
+    pub fn forget_fine(&mut self) {
+        let own = &self.own;
+        self.fine.retain(|p| own.values().any(|v| v.contains(p)));
     }
 
     /// What is kept for a game that shared a number, for [`number::settle`].

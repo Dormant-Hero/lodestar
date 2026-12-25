@@ -11,6 +11,7 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
+pub mod doubt;
 mod given;
 pub use given::{NOT_ITS, NOT_ITS_MORE, given_line};
 mod learn;
@@ -107,6 +108,8 @@ pub struct SavesState {
     page_looked: Option<std::time::Instant>,
     /// The folder picker for the backup folder is open.
     picking: Option<crossbeam_channel::Receiver<Option<PathBuf>>>,
+    /// How many plays of its game the open page was looked up with.
+    page_plays: usize,
     /// When it was last looked whether a backup folder that is away is back.
     away_looked: Option<std::time::Instant>,
     /// It was said after a game that the folder is away (once, until it is back).
@@ -927,6 +930,7 @@ impl AppState {
 
     fn game_info_in(&self, owned: &std::collections::HashSet<String>, g: &Game) -> GameInfo {
         let mut info = self.game_info(g);
+        info.check = self.folder_check(g);
         info.adopted = self.adopted_in(owned, g).iter().filter_map(|bs| bs.first()).map(|b| b.game.clone()).collect();
         info
     }
@@ -1150,6 +1154,7 @@ impl AppState {
                 self.config.save_backups.own.remove(&key);
             }
         }
+        self.config.save_backups.forget_fine();
         self.config.save_backups.name_folders(g);
         self.save_config();
         self.look_at_saves(id);
@@ -1547,6 +1552,11 @@ impl AppState {
             && self.saves.page_emulators == emulators
             && self.saves.page_start.as_ref().is_none_or(as_then)
         {
+            // (Played since: that may say more of a folder the player added.)
+            let plays = self.history.of_game(id).len();
+            if std::mem::replace(&mut self.saves.page_plays, plays) != plays {
+                self.look_again(id);
+            }
             self.watch_page(id);
             return;
         }
@@ -1554,6 +1564,7 @@ impl AppState {
         let game = self.game_info_adopting(g);
         self.saves.page_emulators = emulators;
         self.saves.page_start = Some(start);
+        self.saves.page_plays = self.history.of_game(id).len();
         self.saves.page_view = Some((id, None));
         self.saves.looks += 1;
         self.saves_send(Job::Look { game });
@@ -2581,6 +2592,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
 
 #[cfg(test)]
 mod added_tests;
+#[cfg(test)]
+mod doubt_tests;
 #[cfg(test)]
 mod given_tests;
 #[cfg(test)]

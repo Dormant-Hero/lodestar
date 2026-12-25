@@ -1,0 +1,467 @@
+//! Whether a save folder the player added looks like the wrong one: it holds only settings or logs, it is
+//! the game's install folder, or nothing in it changed though the game was played. By names, sizes and
+//! times only: no save is opened. A folder that may be right is never doubted, so whatever isn't surely
+//! wrong is let be, and a doubt only shows a line on the game's page: nothing is refused or left out.
+
+use super::{GameInfo, Located};
+use crate::saves::archive::{self, Index};
+use crate::saves::manifest::Entry;
+use crate::saves::names;
+use crate::saves::store::Backup;
+use std::collections::BTreeSet;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// A play this long (seconds) is one the game is likely to have saved in.
+const REAL_PLAY: i64 = 30 * 60;
+/// So many of them with only settings or logs in the folder.
+const PLAYS_WITHOUT_SAVES: usize = 2;
+/// So many of them with nothing changed in it.
+const PLAYS_WITHOUT_CHANGE: usize = 3;
+/// More than these are said without their number.
+const COUNTED: usize = 99;
+
+/// What the player's folders are judged by besides what is in them. Only given to look at one game, while
+/// none runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Check {
+    /// When the game was played on this computer: start and length (seconds), oldest first.
+    pub plays: Vec<(i64, i64)>,
+    /// The folders the player said are right.
+    pub fine: Vec<PathBuf>,
+}
+
+/// A folder of the player's that may be the wrong one, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Doubt {
+    pub folder: PathBuf,
+    pub why: Why,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Why {
+    /// It has only settings or logs.
+    Settings,
+    /// It is the game's install folder.
+    Install,
+    /// Nothing in it changed the last times the game was played: how many.
+    Unchanged(usize),
+}
+
+impl Doubt {
+    /// The line that says so.
+    pub fn line(&self, home: &Path) -> String {
+        let why = match self.why {
+            Why::Settings => "it has only settings or logs.".to_string(),
+            Why::Install => "it is the folder the game is installed in.".to_string(),
+            Why::Unchanged(n) if n > COUNTED => "nothing in it changed since you added it.".to_string(),
+            Why::Unchanged(n) => format!("nothing in it changed the last {n} times you played."),
+        };
+        format!("The folder {} may not be where this game saves: {why}", crate::saves::short_path(&self.folder, home))
+    }
+}
+
+/// A file in the folder.
+struct Seen {
+    name: String,
+    len: u64,
+    /// When what is in it changed.
+    written: i64,
+    /// The same, or when the disk last had it changed, copied here or restored.
+    touched: i64,
+}
+
+/// The first of the player's folders for `g` that looks wrong. None as soon as the game may have its saves
+/// somewhere: in a folder Lodestar found, or in another one of the player's.
+pub fn doubt(g: &GameInfo, entry: Option<&Entry>, l: &Located, backups: &[Backup]) -> Option<Doubt> {
+    let check = g.check.as_ref()?;
+    // (An emulated game's save may be the game itself, and an online game's saves are elsewhere.)
+    let whole = !l.found.too_many && l.found.unread.is_empty();
+    if g.emu.is_some() || g.online || !l.own_alone || !whole {
+        return None;
+    }
+    let mut first = None;
+    let mut read: Option<Vec<Index>> = None;
+    for p in &g.own {
+        let files = files_in(p, l);
+        if files.is_empty() {
+            continue;
+        }
+        // (A file the player picked is what they meant.)
+        if check.fine.contains(p) || !p.is_dir() {
+            return None;
+        }
+        let read = read.get_or_insert_with(|| {
+            backups
+                .iter()
+                .filter(|b| !b.newer && !b.partial)
+                .filter_map(|b| archive::read_index(&b.path).ok())
+                .collect()
+        });
+        let why = judge(p, &files, &check.plays, entry, l, read)?;
+        first = first.or(Some(Doubt { folder: p.clone(), why }));
+    }
+    first
+}
+
+fn files_in(p: &Path, l: &Located) -> Vec<PathBuf> {
+    let all = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
+    all.filter(|f| f.starts_with(p)).collect()
+}
+
+/// Why `p` looks wrong; None when it may be right.
+fn judge(
+    p: &Path,
+    files: &[PathBuf],
+    plays: &[(i64, i64)],
+    entry: Option<&Entry>,
+    l: &Located,
+    backups: &[Index],
+) -> Option<Why> {
+    // Settings or a log beyond a reasonable doubt, unless the list has it as a save.
+    let mere = |name: &str| names::surely_no_save(name) && !entry.is_some_and(|e| e.names_save(name));
+    // What each backup has of the folder, its settings aside; the first one shows since when it is here.
+    let held = |b: &Index| -> Option<BTreeSet<(PathBuf, String)>> {
+        let path = |f: &archive::FileRec| Some(Path::new(&b.roots.get(f.root)?.path).join(&f.rel));
+        let its: Vec<_> =
+            b.files.iter().filter_map(|f| Some((path(f)?, f))).filter(|(at, _)| at.starts_with(p)).collect();
+        let name = |at: &Path| at.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let saves =
+            |(at, f): (PathBuf, &archive::FileRec)| (f.size > 0 && !mere(&name(&at))).then(|| (at, f.sha256.clone()));
+        (!its.is_empty()).then(|| its.into_iter().filter_map(saves).collect())
+    };
+    let held: Vec<(i64, BTreeSet<_>)> = backups.iter().filter_map(|b| Some((b.created, held(b)?))).collect();
+    // Its saves went in or changed at some time.
+    if held.iter().any(|(_, h)| *h != held[0].1) {
+        return None;
+    }
+    let long: Vec<i64> = plays.iter().filter(|(_, secs)| *secs >= REAL_PLAY).map(|(at, _)| *at).collect();
+    let (first_play, _) = plays.first().filter(|_| !long.is_empty())?;
+    let seen: Vec<Seen> = files.iter().map(|f| see(f)).collect::<Option<_>>()?;
+    let solid: Vec<&Seen> = seen.iter().filter(|f| f.len > 0 && !mere(&f.name)).collect();
+    // A file named as the list says its saves are.
+    if solid.iter().any(|f| entry.is_some_and(|e| e.names_save(&f.name))) {
+        return None;
+    }
+    // Something was written since the game is played here: maybe by the game.
+    if solid.iter().any(|f| f.written >= *first_play) {
+        return None;
+    }
+    let install = l.install.as_deref().is_some_and(|i| same(i, p));
+    if install && solid.iter().any(|f| like_a_save(&f.name)) {
+        return None;
+    }
+    // (A whole game may be too large to have been backed up.)
+    let elsewhere = entry.is_some_and(saves_elsewhere);
+    if install && elsewhere && !solid.is_empty() {
+        return Some(Why::Install);
+    }
+    // The long plays since it is surely here.
+    let since = held.iter().map(|(at, _)| *at).min()?;
+    let real: Vec<i64> = long.into_iter().filter(|at| *at > since).collect();
+    if solid.is_empty() {
+        let none_held = held.iter().all(|(_, h)| h.is_empty());
+        let some = seen.iter().any(|f| f.len > 0);
+        let wrong = some && none_held && real.len() >= PLAYS_WITHOUT_SAVES;
+        return (wrong && !kept_writing(files, &seen, real[0], backups)).then_some(Why::Settings);
+    }
+    let first = *real.first().filter(|_| real.len() >= PLAYS_WITHOUT_CHANGE)?;
+    if seen.iter().any(|f| f.touched >= first) || dirs_touched(p, files) >= first {
+        return None;
+    }
+    let played = plays.iter().filter(|(at, _)| *at >= first).count();
+    Some(if install { Why::Install } else { Why::Unchanged(played) })
+}
+
+/// A settings file the game changes in every play may be where it saves after all: its backups since differ
+/// each time, or it was written since the newest of them.
+fn kept_writing(files: &[PathBuf], seen: &[Seen], first_play: i64, backups: &[Index]) -> bool {
+    let newest = backups.iter().map(|b| b.created).max().unwrap_or_default();
+    files.iter().zip(seen).filter(|(_, s)| s.len > 0 && !names::is_log(&s.name)).any(|(p, s)| {
+        let of = |b: &Index| {
+            let its =
+                |f: &&archive::FileRec| b.roots.get(f.root).is_some_and(|r| Path::new(&r.path).join(&f.rel) == **p);
+            b.files.iter().find(its).map(|f| f.sha256.clone())
+        };
+        let differ: BTreeSet<String> = backups.iter().filter_map(of).collect();
+        s.written >= first_play && (s.written > newest || differ.len() > PLAYS_WITHOUT_SAVES)
+    })
+}
+
+fn see(f: &Path) -> Option<Seen> {
+    let m = std::fs::symlink_metadata(f).ok()?;
+    let name = f.file_name()?.to_string_lossy().into_owned();
+    Some(Seen { name, len: m.len(), written: m.mtime(), touched: m.mtime().max(m.ctime()) })
+}
+
+/// When something was last added to or removed from `p` or a folder in it that has files.
+fn dirs_touched(p: &Path, files: &[PathBuf]) -> i64 {
+    let dirs: BTreeSet<&Path> =
+        files.iter().flat_map(|f| f.ancestors().skip(1).take_while(|d| d.starts_with(p))).collect();
+    // (One that can't be looked at may have changed.)
+    let at = |d: &&Path| std::fs::metadata(d).map_or(i64::MAX, |m| m.mtime().max(m.ctime()));
+    dirs.iter().map(at).max().unwrap_or(i64::MAX)
+}
+
+fn same(a: &Path, b: &Path) -> bool {
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    a == b || real(a) == real(b)
+}
+
+/// The list has save places for the game, and none may be in its install folder. (`<root>`, a store's
+/// folder, is the only one it has for many: it says nothing of a copy from elsewhere.)
+fn saves_elsewhere(e: &Entry) -> bool {
+    let inside = |p: &str| p.contains("<base>") || p.contains("<game>") || p.to_lowercase().contains("/common/");
+    let mut saves = e.files.iter().filter(|f| f.is_save()).map(|f| f.path.as_str()).peekable();
+    saves.peek().is_some() && !saves.clone().any(inside) && saves.any(|p| !p.starts_with("<root>"))
+}
+
+/// Its name may be a save's (not a program's, a picture's or a sound's that is about saving).
+fn like_a_save(name: &str) -> bool {
+    const NOT: &[&str] = &[
+        "exe", "dll", "so", "dylib", "py", "pyc", "lua", "js", "css", "html", "class", "png", "jpg", "jpeg", "bmp",
+        "gif", "ico", "svg", "dds", "tga", "ogg", "wav", "mp3", "ttf", "otf", "lnk", "pak",
+    ];
+    let (stem, end) = names::split(name);
+    end.starts_with("sav") || names::save_stem(&stem) && !NOT.contains(&end.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::saves::archive::{Kind, Plan, RootIn};
+    use crate::saves::find::{Env, locate};
+    use crate::saves::manifest::{Data, FileEntry, Manifest};
+    use crate::saves::store;
+    use crate::test_support::write_file;
+
+    const HOUR: i64 = 3600;
+
+    struct Home {
+        _t: tempfile::TempDir,
+        env: Env,
+        g: GameInfo,
+        list: Vec<Entry>,
+        now: i64,
+    }
+
+    /// "Made-up Quest", installed, with `own` (in the home folder) added to its save folders.
+    fn home(own: &str) -> Home {
+        let t = tempfile::tempdir().unwrap();
+        let h = std::fs::canonicalize(t.path()).unwrap();
+        let env = Env { home: h.clone(), xdg_data: h.join(".local/share"), ..Default::default() };
+        let g = GameInfo {
+            names: vec!["Made-up Quest".into()],
+            game: archive::GameRef { source: "desktop".into(), source_id: "1".into(), name: "Made-up Quest".into() },
+            install_dir: Some(h.join("Games/Quest")),
+            own: vec![h.join(own)],
+            check: Some(Check::default()),
+            ..Default::default()
+        };
+        let now = crate::model::now_unix();
+        Home { _t: t, env, g, list: vec![], now }
+    }
+
+    impl Home {
+        /// Written `hours` after now (before: negative).
+        fn put(&mut self, path: &str, hours: i64) -> &mut Self {
+            let p = self.env.home.join(path);
+            write_file(&p, path);
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs((self.now + hours * HOUR) as u64);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(at).unwrap();
+            self
+        }
+
+        /// The list has the game, saving in these.
+        fn listed(&mut self, paths: &[&str]) -> &mut Self {
+            let file = |p: &&str| FileEntry { path: p.to_string(), tags: vec!["save".into()], when: vec![] };
+            let files = paths.iter().map(file).collect();
+            self.list = vec![Entry { name: "Made-up Quest".into(), files, ..Default::default() }];
+            self
+        }
+
+        /// Played at these hours from now, an hour each.
+        fn played(&mut self, hours: &[i64]) -> &mut Self {
+            self.g.check.as_mut().unwrap().plays = hours.iter().map(|h| (self.now + h * HOUR, HOUR)).collect();
+            self
+        }
+
+        fn list(&self) -> Option<Manifest> {
+            (!self.list.is_empty()).then(|| Manifest::new(Data { games: self.list.clone(), ..Default::default() }))
+        }
+
+        /// Backed up at that hour.
+        fn back_up(&mut self, hours: i64) -> &mut Self {
+            let l = locate(&self.g, &self.env, self.list().as_ref());
+            let root = |(p, fs): (&PathBuf, &BTreeSet<PathBuf>)| RootIn {
+                path: p.clone(),
+                portable: String::new(),
+                files: fs.iter().cloned().collect(),
+            };
+            let created = self.now + hours * HOUR;
+            let roots = l.found.roots.iter().map(root).collect();
+            let plan = Plan { game: self.g.game.clone(), kind: Kind::Manual, created, roots, skipped: vec![] };
+            let dir = store::game_dir(&self.env.home.join("Backups"), &self.g.game);
+            std::fs::create_dir_all(&dir).unwrap();
+            archive::write(&store::new_path(&dir, created), &plan).unwrap();
+            self
+        }
+
+        fn why(&self) -> Option<Why> {
+            let list = self.list();
+            let l = locate(&self.g, &self.env, list.as_ref());
+            let backups = store::list_game(&self.env.home.join("Backups"), &self.g.game, &self.g.split);
+            let d = doubt(&self.g, self.list.first(), &l, &backups);
+            assert!(d.as_ref().is_none_or(|d| self.g.own.contains(&d.folder)));
+            d.map(|d| d.why)
+        }
+    }
+
+    #[test]
+    fn a_folder_with_only_settings_or_logs_is_doubted_after_two_long_plays() {
+        let mut h = home("Odd");
+        h.put("Odd/GameUserSettings.ini", -50).put("Odd/Player.log", -1).back_up(-2);
+        assert_eq!(h.why(), None, "not played yet");
+        assert_eq!(h.played(&[1]).why(), None, "it may not have saved yet");
+        assert_eq!(h.played(&[1, 3]).why(), Some(Why::Settings));
+        h.g.check.as_mut().unwrap().plays[1].1 = 60;
+        assert_eq!(h.why(), None, "a short play says nothing");
+        assert_eq!(h.played(&[-9, -7, 1]).why(), None, "nor do those from before the folder was here");
+        h.played(&[1, 3]).put("Odd/progress.ini", -40);
+        assert_eq!(h.why(), None, "an .ini that may be the save");
+    }
+
+    /// Its name says settings, but the game writes in it each time it is played: maybe its save.
+    #[test]
+    fn a_settings_file_changed_in_every_play_may_be_the_save() {
+        let mut h = home("Odd");
+        h.put("Odd/config.cfg", -50).back_up(-2).played(&[1, 3]).put("Odd/config.cfg", 2);
+        assert_eq!(h.why(), None, "written since the newest backup");
+        // Each backup has what the play before it wrote.
+        let write = |h: &mut Home, what: &str, at: i64| {
+            h.put("Odd/config.cfg", at);
+            let p = h.env.home.join("Odd/config.cfg");
+            let when = std::fs::metadata(&p).unwrap().modified().unwrap();
+            std::fs::write(&p, what).unwrap();
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(when).unwrap();
+            h.back_up(at);
+        };
+        write(&mut h, "one", 2);
+        assert_eq!(h.why(), Some(Why::Settings), "a setting changed once");
+        write(&mut h, "two", 4);
+        assert_eq!(h.why(), None);
+    }
+
+    #[test]
+    fn a_settings_name_the_list_has_as_the_save_is_right() {
+        let mut h = home("Odd");
+        h.put("Odd/config.ini", -50).back_up(-2).played(&[1, 3, 5]);
+        assert_eq!(h.why(), Some(Why::Settings));
+        assert_eq!(h.listed(&["<winAppData>/Quest/config.ini"]).why(), None);
+        assert_eq!(h.listed(&["<winAppData>/Quest"]).why(), Some(Why::Settings));
+        assert_eq!(h.listed(&["<home>/Odd"]).why(), None, "the list's own save folder");
+    }
+
+    #[test]
+    fn a_backup_with_more_than_settings_in_it_says_the_folder_is_right() {
+        let mut h = home("Odd");
+        h.put("Odd/settings.ini", -50).put("Odd/world.bin", -50).back_up(-5).played(&[1, 3]);
+        std::fs::remove_file(h.env.home.join("Odd/world.bin")).unwrap();
+        assert_eq!(h.why(), None);
+    }
+
+    #[test]
+    fn the_install_folder_is_doubted_when_the_game_saves_elsewhere() {
+        let mut h = home("Games/Quest");
+        h.put("Games/Quest/quest.exe", -90).put("Games/Quest/data/level1.pak", -90);
+        assert_eq!(h.listed(&["<winAppData>/Quest"]).why(), None, "not played yet");
+        assert_eq!(h.played(&[-5]).why(), Some(Why::Install), "also when it is too large for a backup");
+        assert_eq!(h.listed(&["<winAppData>/Quest", "<base>/saves"]).why(), None);
+        assert_eq!(h.listed(&["<winAppData>/Quest"]).put("Games/Quest/data/SaveFile.quest", -80).why(), None);
+    }
+
+    #[test]
+    fn an_install_folder_the_game_writes_in_is_right() {
+        let mut h = home("Games/Quest");
+        h.put("Games/Quest/quest.exe", -90).listed(&["<winAppData>/Quest"]).played(&[-5]);
+        assert_eq!(h.why(), Some(Why::Install));
+        assert_eq!(h.put("Games/Quest/progress.bin", -4).why(), None);
+    }
+
+    #[test]
+    fn a_save_folder_inside_the_install_folder_is_not_the_install_folder() {
+        let mut h = home("Games/Quest/profiles");
+        h.put("Games/Quest/quest.exe", -90).put("Games/Quest/profiles/a.bin", -90).listed(&["<winAppData>/Quest"]);
+        assert_eq!(h.played(&[-5]).back_up(-6).why(), None);
+    }
+
+    #[test]
+    fn the_install_folder_of_a_game_the_list_does_not_know_needs_three_plays_without_a_change() {
+        let mut h = home("Games/Quest");
+        h.put("Games/Quest/quest.exe", -90).back_up(-2);
+        assert_eq!(h.played(&[1, 3]).why(), None);
+        assert_eq!(h.played(&[1, 3, 5]).why(), Some(Why::Install));
+    }
+
+    #[test]
+    fn a_folder_nothing_changed_in_is_doubted_after_three_long_plays() {
+        let mut h = home("Odd");
+        h.put("Odd/a.bin", -50).put("Odd/deep/b.bin", -50).back_up(-2);
+        assert_eq!(h.played(&[1, 3]).why(), None);
+        assert_eq!(h.played(&[1, 3, 5]).why(), Some(Why::Unchanged(3)));
+        assert_eq!(h.played(&[-1, 1, 3]).why(), None, "the folder's files came since the first of them");
+        assert_eq!(h.played(&[1, 3, 5]).put("Odd/deep/b.bin", 4).why(), None);
+        h.put("Odd/deep/b.bin", -50);
+        assert_eq!(h.played(&[-60, 1, 3, 5]).why(), None, "written in an earlier play");
+    }
+
+    #[test]
+    fn two_backups_that_differ_say_the_folder_is_right() {
+        let mut h = home("Odd");
+        h.put("Odd/a.bin", -50).back_up(-9).put("Odd/b.bin", -8).back_up(-7).played(&[1, 3, 5]);
+        assert_eq!(h.why(), None);
+    }
+
+    #[test]
+    fn saves_found_elsewhere_and_the_players_word_end_the_doubt() {
+        let mut h = home("Odd");
+        h.put("Odd/a.bin", -50).back_up(-2).played(&[1, 3, 5]);
+        assert_eq!(h.why(), Some(Why::Unchanged(3)));
+        h.put(".local/share/Quest/slot.sav", -50).listed(&["<xdgData>/Quest"]);
+        assert_eq!(h.why(), None, "Lodestar found its saves");
+        h.list.clear();
+        let odd = h.g.own[0].clone();
+        // Another folder of the player's that may be right.
+        let other = h.env.home.join("Other");
+        h.put("Other/c.bin", 2).g.own.insert(0, other);
+        assert_eq!(h.why(), None);
+        h.g.own.remove(0);
+        h.g.check.as_mut().unwrap().fine = vec![odd];
+        assert_eq!(h.why(), None, "It's right");
+        h.g.check.as_mut().unwrap().fine.clear();
+        assert!(h.why().is_some());
+        for f in [|g: &mut GameInfo| g.online = true, |g: &mut GameInfo| g.check = None] {
+            let mut g = h.g.clone();
+            f(&mut h.g);
+            assert_eq!(h.why(), None);
+            std::mem::swap(&mut g, &mut h.g);
+        }
+    }
+
+    #[test]
+    fn a_file_the_player_picked_is_never_doubted() {
+        let mut h = home("Odd/settings.ini");
+        h.put("Odd/settings.ini", -50).back_up(-2).played(&[1, 3, 5]);
+        assert_eq!(h.why(), None);
+    }
+
+    #[test]
+    fn the_lines_say_which_folder_and_why() {
+        let d = |why| Doubt { folder: "/home/me/Games/Odd".into(), why }.line(Path::new("/home/me"));
+        let start = "The folder ~/Games/Odd may not be where this game saves: ";
+        assert_eq!(d(Why::Settings), format!("{start}it has only settings or logs."));
+        assert_eq!(d(Why::Install), format!("{start}it is the folder the game is installed in."));
+        assert_eq!(d(Why::Unchanged(3)), format!("{start}nothing in it changed the last 3 times you played."));
+        assert_eq!(d(Why::Unchanged(100)), format!("{start}nothing in it changed since you added it."));
+    }
+}
