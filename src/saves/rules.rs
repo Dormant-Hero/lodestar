@@ -8,6 +8,9 @@ pub enum When {
     /// Each time a game closes.
     #[default]
     AfterPlay,
+    /// … and when its saves changed some other way, while Lodestar is open: played outside it, files
+    /// copied in (`saves_app::schedule` looks every few minutes).
+    OnChange,
     /// When a game closes, once it was played so many times since its last backup.
     EveryPlays(u32),
     /// Once a day / a week while Lodestar is open, the games whose saves changed.
@@ -19,8 +22,9 @@ pub enum When {
 
 impl When {
     /// What the lists offer.
-    pub const CHOICES: [When; 7] = [
+    pub const CHOICES: [When; 8] = [
         When::AfterPlay,
+        When::OnChange,
         When::EveryPlays(3),
         When::EveryPlays(5),
         When::EveryPlays(10),
@@ -33,6 +37,7 @@ impl When {
     pub fn code(self) -> String {
         match self {
             When::AfterPlay => "play".into(),
+            When::OnChange => "change".into(),
             When::EveryPlays(n) => format!("plays:{n}"),
             When::Daily => "day".into(),
             When::Weekly => "week".into(),
@@ -44,6 +49,7 @@ impl When {
     pub fn parse(s: &str) -> Option<When> {
         match s {
             "play" => Some(When::AfterPlay),
+            "change" => Some(When::OnChange),
             "day" => Some(When::Daily),
             "week" => Some(When::Weekly),
             "hand" => Some(When::ByHand),
@@ -54,6 +60,7 @@ impl When {
     pub fn label(self) -> String {
         match self {
             When::AfterPlay => "After every play".into(),
+            When::OnChange => "When its saves change".into(),
             When::EveryPlays(n) => format!("After every {n} plays"),
             When::Daily => "Every day".into(),
             When::Weekly => "Every week".into(),
@@ -71,6 +78,10 @@ impl When {
         };
         match self {
             When::AfterPlay => "A game's saves are backed up when it closes.".into(),
+            When::OnChange => "A game's saves are backed up when it closes, and also when they change another way: \
+                               played outside Lodestar, or files copied in. Lodestar looks every few minutes, while \
+                               it is open and no game runs, and makes at most one such backup of a game in 6 hours."
+                .into(),
             When::EveryPlays(n) => {
                 format!(
                     "A game's saves are backed up when it closes, once you've played it {n} times since the last backup."
@@ -82,18 +93,20 @@ impl When {
         }
     }
 
-    /// Days between timed backups.
+    /// Days between timed backups ([`When::OnChange`]: between the times each game is looked at in full,
+    /// also for saves in a new place).
     pub fn every(self) -> Option<i64> {
         match self {
-            When::Daily => Some(1),
+            When::Daily | When::OnChange => Some(1),
             When::Weekly => Some(7),
             _ => None,
         }
     }
 }
 
-/// How long a game's backups are kept. Whatever it says, its newest backup and those made before
-/// a restore stay, and the space limits may take older ones sooner.
+/// How long a game's backups are kept. Whatever it says, some always stay (its newest, the newest
+/// from each place it kept saves in …: `store::enforce`), and the space limits may take older ones
+/// sooner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Keep {
     /// The last so many (0: all of them).
@@ -180,7 +193,10 @@ impl Keep {
                               for a month, and one a month after that."
                 .to_string(),
         };
-        format!("{what} The newest backup, and those made before a restore, always stay.")
+        format!(
+            "{what} The newest backup from each place it has saved in, one that held far more than the later \
+             ones, and those made before a restore always stay."
+        )
     }
 
     /// The same, said of one game on its own page.

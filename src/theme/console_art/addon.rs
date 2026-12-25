@@ -9,12 +9,14 @@
 //! - mark: none, so themes write the add-on's name instead.
 //!
 //! The icon is drawn once into a PNG (`ui::addon_icons`, which never reads files an SVG icon
-//! names), and the card written next to it, in this version's art folder under `addon/`.
+//! names), and the card written next to it, in this version's art folder under `addon/`. That
+//! happens off the UI thread; until then the pictures are those of an add-on without an icon.
 
 use super::{ADDON_KEY, ArtKind, extracted, has, path, svg};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Pixel size of an icon drawn for the art.
 const ICON_PX: u32 = 512;
@@ -49,19 +51,46 @@ fn made(addon: &str) -> Made {
     if let Some(m) = MADE.lock().as_ref().and_then(|m| m.get(addon)).filter(|m| m.icon == icon && m.name == name) {
         return m.clone();
     }
-    let m = make(addon, icon, name);
+    let m = make(addon, icon.clone(), name, None);
     MADE.lock().get_or_insert_with(HashMap::new).insert(addon.to_string(), m.clone());
+    if let Some(icon) = icon {
+        let addon = addon.to_string();
+        crate::ui::addon_icons::in_background(move || {
+            let Some(png) = icon_png(&icon) else { return };
+            let m = make(&addon, Some(icon), name, Some(&png));
+            // Not when its icon or name changed meanwhile: those pictures are on their way.
+            let mut all = MADE.lock();
+            if let Some(old) = all.as_mut().and_then(|a| a.get_mut(&addon))
+                && old.icon == m.icon
+                && old.name == m.name
+            {
+                *old = m;
+            }
+            drop(all);
+            if let Some(ctx) = SCREEN.get() {
+                ctx.request_repaint();
+            }
+        });
+    }
     m
 }
 
-fn make(addon: &str, icon: Option<PathBuf>, name: &str) -> Made {
-    let none = Made { icon: icon.clone(), name: name.to_string(), png: None, card: None };
+/// What to draw again once an add-on's pictures are made.
+static SCREEN: OnceLock<egui::Context> = OnceLock::new();
+
+/// Tell this module the app's window (once, at start).
+pub fn draws_on(ctx: &egui::Context) {
+    let _ = SCREEN.set(ctx.clone());
+}
+
+/// The add-on's pictures, with its icon when that is drawn (`png`).
+fn make(addon: &str, icon: Option<PathBuf>, name: &str, png: Option<&[u8]>) -> Made {
+    let none = Made { icon, name: name.to_string(), png: None, card: None };
     let Some(dir) = extracted().map(|d| d.join("addon")) else { return none };
     if !has(ADDON_KEY, ArtKind::Card) || std::fs::create_dir_all(&dir).is_err() {
         return none;
     }
-    let png_bytes = icon.as_deref().and_then(icon_png);
-    let png = png_bytes.as_ref().and_then(|b| write(&dir.join(format!("{addon}-{:016x}.png", crate::db::fnv1a(b))), b));
+    let png = png.and_then(|b| write(&dir.join(format!("{addon}-{:016x}.png", crate::db::fnv1a(b))), b));
     let picture = match &png {
         Some(p) => Picture::Icon(p.file_name().unwrap_or_default().to_string_lossy().into_owned()),
         None => Picture::Drawing,
@@ -85,7 +114,7 @@ fn write(p: &Path, bytes: &[u8]) -> Option<PathBuf> {
     Some(p.to_path_buf())
 }
 
-/// The icon drawn as a square PNG.
+/// The icon drawn as a square PNG. Slow for some: not on the UI thread.
 fn icon_png(icon: &Path) -> Option<Vec<u8>> {
     let img = crate::ui::addon_icons::rasterize(icon, ICON_PX)?;
     let raw: Vec<u8> = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
@@ -363,7 +392,7 @@ mod tests {
         for name in ["தமிழ் கடை", "Store \u{13000}", "   "] {
             assert_eq!(card_svg(&g, &Picture::Drawing, name), None, "{name}");
         }
-        assert_eq!(make("art-test-tamil", None, "தமிழ்").card, None);
+        assert_eq!(make("art-test-tamil", None, "தமிழ்", None).card, None);
     }
 
     /// Greek and Cyrillic come from the built-in symbols font, Japanese from the computer's CJK
@@ -403,12 +432,51 @@ mod tests {
         assert!(!card.contains("<ellipse"), "no floor shadow under a flat icon");
     }
 
+    /// Asking for an add-on's pictures never waits for its icon: they are the add-on drawing's
+    /// until it is drawn, and stay so for a hostile one.
+    #[test]
+    fn an_addons_pictures_get_its_icon_once_it_is_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let endless = crate::ui::addon_icons::tests::hostile()[2].1.clone();
+        let good =
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 9 9\"><rect width=\"9\" height=\"9\"/></svg>";
+        for (id, icon) in [("art-late-bad", endless.as_str()), ("art-late-good", good)] {
+            let folder = dir.path().join(id);
+            std::fs::create_dir(&folder).unwrap();
+            let manifest = format!(
+                "contract = 2\nid = \"{id}\"\nname = \"Late\"\nversion = \"1.0.0\"\nexec = \"main.sh\"\n\
+                 capabilities = [\"library\"]\nicon = \"icon.svg\"\n"
+            );
+            std::fs::write(folder.join("addon.toml"), manifest).unwrap();
+            std::fs::write(folder.join("icon.svg"), icon).unwrap();
+            std::fs::write(folder.join("main.sh"), "#!/bin/sh\n").unwrap();
+        }
+        crate::addons::AddonManager::new(dir.path().to_path_buf()).refresh();
+        let device = |id| addon_path(id, ArtKind::Device).unwrap();
+        let start = std::time::Instant::now();
+        let generic = path(ADDON_KEY, ArtKind::Device).unwrap();
+        assert!(crate::addons::registry::icon_of_group("art-late-bad").is_some());
+        assert_eq!(device("art-late-bad"), generic);
+        let card = addon_path("art-late-bad", ArtKind::Card).unwrap();
+        assert!(start.elapsed().as_secs() < 2, "nothing waited for");
+        while device("art-late-good") == generic {
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let text = std::fs::read_to_string(addon_path("art-late-good", ArtKind::Card).unwrap()).unwrap();
+        assert!(text.contains("href=\"art-late-good-"), "the card has the icon too");
+        // Past the 3 s the hostile one's process gets.
+        std::thread::sleep(std::time::Duration::from_secs(5).saturating_sub(start.elapsed()));
+        assert_eq!((device("art-late-bad"), addon_path("art-late-bad", ArtKind::Card)), (generic, Some(card)));
+    }
+
     #[test]
     fn an_icon_becomes_a_png_and_a_card_beside_it() {
         let dir = tempfile::tempdir().unwrap();
         let icon = dir.path().join("icon.svg");
         std::fs::write(&icon, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\" fill=\"#0a0\"/></svg>").unwrap();
-        let m = make("art-test-icon", Some(icon.clone()), "Green");
+        let png = icon_png(&icon).unwrap();
+        let m = make("art-test-icon", Some(icon.clone()), "Green", Some(&png));
         let (png, card) = (m.png.unwrap(), m.card.unwrap());
         assert_eq!(png.parent(), card.parent());
         let img = image::open(&png).unwrap();
@@ -420,7 +488,7 @@ mod tests {
         assert_eq!((mid.red(), mid.green(), mid.blue()), (0, 170, 0), "the icon's green");
 
         // No icon (or one that can't be drawn): the add-on drawing, and no PNG.
-        let m = make("art-test-none", Some(dir.path().join("missing.svg")), "Plain");
+        let m = make("art-test-none", Some(dir.path().join("missing.svg")), "Plain", None);
         assert!(m.png.is_none());
         assert!(std::fs::read_to_string(m.card.unwrap()).unwrap().contains("<ellipse"));
         // A name the add-on has nowhere (it is gone): no wordmark, so themes write the name.

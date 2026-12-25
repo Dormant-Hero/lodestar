@@ -18,11 +18,19 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+pub mod aim;
 pub mod archive;
+pub mod away;
+pub mod changes;
 pub mod contents;
+pub mod emu;
 pub mod find;
+pub mod learn;
 pub mod lutris;
 pub mod manifest;
+pub mod names;
+pub mod number;
+pub mod online;
 pub mod report;
 pub mod restore;
 pub mod rules;
@@ -156,9 +164,37 @@ pub const UNKNOWN_GAME: &str = "Lodestar doesn't know where this game keeps its 
 /// Said after [`UNKNOWN_GAME`] for a game whose Wine prefix other games use too.
 pub const SHARED_PREFIX_NOTE: &str =
     "Its Wine prefix may hold other games too, so Lodestar doesn't guess which folders there are this game's.";
+/// A Minecraft instance without worlds.
+pub const NO_WORLDS: &str = "This Minecraft instance has no worlds yet.";
+/// [`UNKNOWN_GAME`] for one Lodestar has never seen played: it may just have no saves yet.
+pub const NOT_PLAYED: &str = "Lodestar hasn't seen this game played yet.";
+pub const NOT_PLAYED_ADD: &str = "If you already have saves, add its save folder.";
+pub const REGISTRY_GAME: &str =
+    "This game keeps its progress in the Windows registry, not in files. Lodestar can't back that up yet.";
+/// Said by the folders found of such a game.
+pub const REGISTRY_TOO: &str = "Part of its progress is in the Windows registry and isn't in its backups.";
+/// … and of an emulated game.
+pub const NO_STATES: &str = "Save states aren't backed up, only the saves made in the game itself.";
+/// The tag at Save backups' headings, and what it means.
+pub const EXPERIMENTAL: &str = "Experimental";
+pub const EXPERIMENTAL_NOTE: &str = "Save backups are new, and Lodestar may miss some games' saves. Keep a copy of your \
+                                     own of any save you can't lose.";
 pub const LOCKED_NOTE: &str = "Another Lodestar is busy with save backups. Try again in a moment.";
-pub const RESTORE_NOTE: &str = "Your current saves are backed up first: restoring that backup puts them back. Files \
-                                 this backup adds stay.";
+pub const RESTORE_NOTE: &str = "The save files it replaces are backed up first: restoring that backup puts them back. \
+                                 Files it adds stay, and so do save files here that it doesn't have.";
+
+/// Everything found of a game is what the save-location list calls settings.
+pub const ONLY_SETTINGS: &str = "Only this game's settings were found, not its saves.";
+/// … and of a backup.
+pub const SETTINGS_BACKUP: &str = "This backup has only the game's settings, not its saves.";
+/// … and what about its saves (`registry`: its progress is in the Windows registry).
+pub fn only_settings_more(registry: bool) -> &'static str {
+    if registry {
+        "Its progress is in the Windows registry, which Lodestar can't back up yet."
+    } else {
+        "If you have saved in it, add its save folder."
+    }
+}
 
 /// Settings → Save backups (`[save_backups]` in config.toml).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +211,11 @@ pub struct SavesConfig {
     /// Mark the games whose saves are backed up (a floppy disk with a tick in the list, on the
     /// game page).
     pub show_mark: bool,
+    /// … in the game list, and on the game's page (none there without `show_mark`).
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub mark_list: bool,
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub mark_page: bool,
     /// The cloud sources ([`CloudSource::key`]) whose games are backed up with the others and
     /// after playing too. Not named: those games are backed up only one by one, by hand.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -203,6 +244,30 @@ pub struct SavesConfig {
     /// game key as `own`.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub off: std::collections::BTreeMap<String, Vec<PathBuf>>,
+    /// Games whose Lutris number was another game's, by that number's key ([`number`]).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub numbers: std::collections::BTreeMap<String, Vec<number::Holder>>,
+    /// The name Lutris gave the game `own` and `off` were set for, by their key: a number may
+    /// become another game's, and a game added again has another number.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub names: std::collections::BTreeMap<String, String>,
+    /// Backups of a game that isn't in the library which the player restored to one that is, by the key
+    /// they are kept under.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub given: std::collections::BTreeMap<String, Given>,
+}
+
+/// The game backups were given to.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Given {
+    /// Its key, and the name its launcher had for it: a Lutris number can be another game's later.
+    pub to: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The save folders it got with them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<PathBuf>,
 }
 
 /// One game's own choices (empty: the same as all games).
@@ -247,6 +312,8 @@ impl Default for SavesConfig {
             after_play: true,
             when: String::new(),
             show_mark: true,
+            mark_list: true,
+            mark_page: true,
             cloud_sources: vec![],
             folder: None,
             keep: 5,
@@ -256,6 +323,9 @@ impl Default for SavesConfig {
             games: Default::default(),
             own: Default::default(),
             off: Default::default(),
+            numbers: Default::default(),
+            names: Default::default(),
+            given: Default::default(),
         }
     }
 }
@@ -276,6 +346,16 @@ impl SavesConfig {
         }
     }
 
+    /// The game list marks the games that are backed up.
+    pub fn marks_list(&self) -> bool {
+        self.enabled && self.show_mark && self.mark_list
+    }
+
+    /// A game's page has the mark, and says when its saves changed since.
+    pub fn marks_page(&self) -> bool {
+        self.enabled && self.show_mark && self.mark_page
+    }
+
     /// When games' saves are backed up on their own.
     pub fn when(&self) -> rules::When {
         if self.after_play { rules::When::parse(&self.when).unwrap_or_default() } else { rules::When::ByHand }
@@ -287,7 +367,7 @@ impl SavesConfig {
         self.when = if usual { String::new() } else { w.code() };
     }
 
-    /// Some games are backed up once a day or a week.
+    /// Some games are backed up once a day or a week, or when their saves change.
     pub fn timed(&self) -> bool {
         self.when().every().is_some() || self.games.values().any(|g| g.when().is_some_and(|w| w.every().is_some()))
     }
@@ -323,8 +403,153 @@ impl SavesConfig {
     }
 
     /// A game's key in `own` and `off` (`<source>-<source id>`).
-    pub fn key(g: &crate::model::Game) -> String {
+    pub fn key(&self, g: &crate::model::Game) -> String {
+        format!("{}-{}", g.source.key(), self.id_of(g))
+    }
+
+    /// The id its backups and choices are kept under.
+    pub fn id_of<'a>(&'a self, g: &'a crate::model::Game) -> &'a str {
+        self.holder(g).map_or(&g.source_id, |h| &h.id)
+    }
+
+    /// What is settled about the game's Lutris number, when it was another game's.
+    pub fn holder(&self, g: &crate::model::Game) -> Option<&number::Holder> {
+        if self.numbers.is_empty() || !number::reuses(g.source) {
+            return None;
+        }
+        let name = crate::saves_app::name_key(&g.name);
+        let all = self.numbers.get(&Self::number_key(g))?;
+        let own = all.iter().rfind(|h| crate::saves_app::name_key(&h.name) == name)?;
+        // (Renamed, and back: what it had last counts, when the player said that is its own.)
+        let linked = number::linked(all, &own.id);
+        all.iter().rfind(|h| linked.contains(&h.id))
+    }
+
+    /// Of what is one game's ([`linked`](Self::linked)), the key it had last.
+    pub fn last_linked(&self, key: &str) -> String {
+        let mut v = self.linked(key);
+        let at = |k: &String| {
+            let mut ids = self.numbers.iter().flat_map(|(n, v)| v.iter().map(move |h| (n, &h.id)));
+            ids.position(|(n, id)| n.split_once('-').is_some_and(|(s, _)| k.split_once('-') == Some((s, id))))
+        };
+        v.sort_by_key(at);
+        v.pop().unwrap_or_default()
+    }
+
+    /// The key by the game's id as its launcher has it (which may be another game's, [`number`]).
+    pub fn number_key(g: &crate::model::Game) -> String {
         format!("{}-{}", g.source.key(), g.source_id)
+    }
+
+    /// The names a game's backups are found by. Not the one the player gave it when its number was
+    /// another game's: that name may be the other's.
+    pub fn names_of<'a>(&self, g: &'a crate::model::Game) -> [&'a str; 2] {
+        let own = self.holder(g).is_none_or(|h| h.asks.iter().all(|a| a.same));
+        [if own { g.display_name() } else { &g.name }, &g.name]
+    }
+
+    /// Which backups under a Lutris number are of a game that has an id of its own.
+    pub fn split(&self) -> store::Split {
+        let mut split = store::Split::default();
+        for (key, h) in self.numbers.iter().flat_map(|(k, v)| v.iter().map(move |h| (k, h))) {
+            split.add(key, h.names.iter().chain([&h.name]).map(String::as_str), &h.id);
+        }
+        split
+    }
+
+    /// Keep the name the game's added and left-out folders are for ([`names`](Self::names)).
+    pub fn name_folders(&mut self, g: &crate::model::Game) {
+        let key = self.key(g);
+        if !number::reuses(g.source) || !(self.own.contains_key(&key) || self.off.contains_key(&key)) {
+            self.names.remove(&key);
+        } else {
+            self.names.insert(key, g.name.clone());
+        }
+    }
+
+    /// What is kept for a game that shared a number, for [`number::settle`].
+    fn other(&self, source: crate::model::Source, h: &number::Holder) -> number::Other {
+        let key = format!("{}-{}", source.key(), h.id);
+        let [own, off] = [&self.own, &self.off].map(|all| all.get(&key).cloned().unwrap_or_default());
+        number::Other { holder: h.clone(), own, off, chosen: self.games.contains_key(&key) }
+    }
+
+    /// The keys of what is one game's as the player said: `key` first, then the others.
+    pub fn linked(&self, key: &str) -> Vec<String> {
+        let mut v = vec![key.to_string()];
+        // (`lutris-12-3fa9c1` and `lutris-12` are under `lutris-12`.)
+        let Some((source, id)) = key.split_once('-').filter(|_| !self.numbers.is_empty()) else { return v };
+        let number = format!("{source}-{}", id.split('-').next().unwrap_or(id));
+        let Some(all) = self.numbers.get(&number) else { return v };
+        let own = v.remove(0).split_off(source.len() + 1);
+        number::linked(all, &own).into_iter().map(|id| format!("{source}-{id}")).collect()
+    }
+
+    /// The names of what is one game as the player said, `name`'s among them (`name_key`s).
+    pub fn one_by_name(&self, name: &str) -> Vec<String> {
+        let name_key = crate::saves_app::name_key;
+        let name = name_key(name);
+        let mut v = vec![name.clone()];
+        for all in self.numbers.values() {
+            let names = |h: &number::Holder| -> Vec<String> {
+                let was = h.asks.iter().filter(|a| a.same).map(|a| &a.was);
+                h.names.iter().chain([&h.name]).chain(was).map(|n| name_key(n)).filter(|n| !n.is_empty()).collect()
+            };
+            for h in all.iter().filter(|h| names(h).contains(&name)) {
+                let one = number::linked(all, &h.id);
+                v.extend(all.iter().filter(|o| one.contains(&o.id)).flat_map(names));
+            }
+        }
+        v
+    }
+
+    /// The added and left-out folders under `from` are from now on those under `to`, for the game `name`.
+    pub fn move_folders(&mut self, from: &str, to: &str, name: &str) {
+        for all in [&mut self.own, &mut self.off] {
+            for p in all.remove(from).unwrap_or_default() {
+                let its = all.entry(to.to_string()).or_default();
+                if !its.contains(&p) {
+                    its.push(p);
+                }
+            }
+        }
+        self.names.remove(from);
+        self.names.insert(to.to_string(), name.to_string());
+    }
+
+    /// Backups given to the game under `key`.
+    pub fn given_to(&self, key: &str) -> Option<&Given> {
+        self.given.values().find(|g| g.to == key)
+    }
+
+    /// What still has to be settled about it: nothing for a game that is in the list.
+    pub fn unsettled(&self, g: &crate::model::Game) -> Option<number::Unsettled> {
+        if !number::reuses(g.source) || self.holder(g).is_some() {
+            return None;
+        }
+        let key = self.key(g);
+        let folders = self.own.contains_key(&key) || self.off.contains_key(&key);
+        let of = self.names.get(&key).filter(|_| folders).or_else(|| self.games.get(&key).map(|r| &r.name));
+        let of = of.or_else(|| self.given_to(&key).map(|g| &g.name));
+        let name_key = crate::saves_app::name_key;
+        let unnamed = folders && !self.names.contains_key(&key);
+        let before = match self.own.is_empty() && self.off.is_empty() {
+            true => Default::default(),
+            false => {
+                let id = number::id_for(&g.source_id, &g.name);
+                let key = format!("{}-{id}", g.source.key());
+                [&self.own, &self.off].map(|all| all.get(&key).cloned().unwrap_or_default()).into()
+            }
+        };
+        let of = of.filter(|n| !n.is_empty() && name_key(n) != name_key(&g.name)).cloned();
+        Some(number::Unsettled {
+            name: g.name.clone(),
+            its_folders: folders && of.is_none() && self.names.contains_key(&key),
+            unnamed,
+            before,
+            folders_of: of,
+            others: self.numbers.get(&key).into_iter().flatten().map(|h| self.other(g.source, h)).collect(),
+        })
     }
 
     /// The folder backups go to.
@@ -415,6 +640,12 @@ mod tests {
             let read: SavesConfig = toml::from_str(&toml::to_string(&c).unwrap()).unwrap();
             assert_eq!((read.when(), &read), (w, &c));
         }
+        // "When its saves change" is after playing for a Lodestar that doesn't know it, before and after
+        // there was a choice of when: for all games, and for one with a choice of its own.
+        c.set_when(When::OnChange);
+        let text = toml::to_string(&c).unwrap();
+        assert!(text.contains("after_play = true") && text.contains("when = \"change\""), "{text}");
+        assert!(c.timed());
         c.set_when(When::Daily);
         assert!(c.timed());
         // Turned off there: off here too.
@@ -422,6 +653,22 @@ mod tests {
         assert_eq!(c.when(), When::ByHand);
         c = toml::from_str("after_play = true\nwhen = \"before-play\"").unwrap();
         assert_eq!(c.when(), When::AfterPlay);
+    }
+
+    /// Both places have the mark until one is switched off, and neither does without the main switch.
+    #[test]
+    fn where_the_mark_shows() {
+        let of = |t: &str| {
+            let c: SavesConfig = toml::from_str(t).unwrap();
+            assert_eq!(toml::from_str::<SavesConfig>(&toml::to_string(&c).unwrap()).unwrap(), c);
+            (c.marks_list(), c.marks_page())
+        };
+        assert_eq!(of("enabled = true"), (true, true));
+        assert_eq!(of("enabled = true\nmark_list = false"), (false, true));
+        assert_eq!(of("enabled = true\nmark_page = false"), (true, false));
+        assert_eq!(of("enabled = true\nshow_mark = false\nmark_list = true"), (false, false));
+        assert_eq!(of(""), (false, false));
+        assert!(!toml::to_string(&SavesConfig::default()).unwrap().contains("mark_"), "written once switched off");
     }
 
     /// A game's own choices stand over the ones for all games; without any it isn't written.

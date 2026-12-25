@@ -27,6 +27,11 @@ pub enum Act {
     /// Settings → Visuals: download the store clips now (`AppState::download_store_clips_now`).
     DownloadStoreClips,
     Rescan,
+    /// Settings → Visuals: the gamer card's look and its icons (card_choice.rs).
+    CardLooksMenu,
+    SetCardLook(&'static str),
+    CardIconsMenu,
+    SetCardIcons(String),
     ThemeMenu,
     SetTheme(String),
     VariantMenu,
@@ -66,6 +71,8 @@ pub enum Act {
     CycleAutostart,
     /// Replace someone else's `lodestar.desktop` with Lodestar's login entry.
     ReplaceAutostart,
+    /// Settings → General: Lodestar's entry in the app menu (AppImage only).
+    AppMenu(crate::app_menu_app::Do),
     Quit,
     Play(GameId),
     /// Emulated games: Play with the emulator in a window.
@@ -162,8 +169,12 @@ pub enum Act {
     Read,
     /// Copy this text to the clipboard (an install command).
     CopyText(String),
-    /// In-game menu (ingame.rs).
+    /// In-game menu (ingame.rs). Resume also continues a paused game.
     Resume,
+    /// Pause game (offered once turned on in Settings).
+    PauseGame(GameId),
+    /// Continue another paused game (one that isn't the menu's game), staying in the menu.
+    ResumeOther(GameId),
     Screenshot,
     /// ← / → change it, A mutes / unmutes.
     Volume,
@@ -205,12 +216,17 @@ pub enum Act {
     SavesKeep(Option<GameId>, Option<crate::saves::rules::Keep>),
     /// Back up this game's saves now.
     BackUpSaves(GameId),
+    /// Whether the backups under the game's Lutris number, once another game's, are its own.
+    SavesNumber(GameId, String, bool),
     /// A on one of its backups: ask first (a centred confirm).
     AskRestoreSaves(GameId, std::path::PathBuf),
     /// The confirm's Restore.
     RestoreSaves(GameId, std::path::PathBuf),
     /// Settings → General: back up every game's saves now.
     BackUpAllSaves,
+    /// The backup folder isn't there: choose another, or make it again.
+    ChooseBackupFolder,
+    StartBackupsAgain,
     /// Menu → Library: back up the saves of the category the player is in.
     BackUpCategorySaves,
     /// Menu → Library → Save backups: the page of every game's backups (backups.rs).
@@ -221,6 +237,9 @@ pub enum Act {
     BackupContents(std::path::PathBuf),
     /// "Restore latest for several games": tick games, then the question.
     RestorePickMenu,
+    /// Pick the game to restore these backups to (their key), or take that back.
+    GivePick(String),
+    TakeBack(String),
     RestoreTick(GameId),
     AskRestoreLatest,
     /// The question's Restore.
@@ -242,6 +261,8 @@ pub enum Setting {
     ShowPower(Power),
     AllowQuit,
     GuideLodestar,
+    /// Pause game in the in-game menu (off unless turned on).
+    PauseGame,
     GuideDesktop,
     HideCursor,
     ForegroundOnly,
@@ -283,8 +304,6 @@ pub enum Setting {
     GamerCard,
     /// The gamer card's level chip next to the clock.
     GamerCardChip,
-    /// The gamer card's icon set (the next one).
-    GamerCardIcons,
     /// Settings → Input and the "Pick a random game?" box: the Random button asks first.
     RandomAsks,
     /// Settings → General, KDE Plasma: the screen controller mode opens on (the next one).
@@ -302,6 +321,7 @@ pub enum Setting {
     SaveBackups,
     /// Mark the games that are backed up.
     SavesMark,
+    SavesMarkPage,
     /// Back up this cloud source's games with the others too, or not.
     SavesCloud(crate::saves::CloudSource),
 }
@@ -351,6 +371,8 @@ pub enum MenuKind {
     /// Menu → Power.
     Power,
     Themes,
+    CardLooks,
+    CardIcons,
     Variants,
     Schemes,
     ThemeOptions,
@@ -401,6 +423,7 @@ pub enum MenuKind {
     BackupContents(std::path::PathBuf),
     /// "Restore latest for several games" and its question.
     RestorePick,
+    GivePick,
     RestoreLatestAsk,
     /// A game's OptiScaler (optiscaler.rs).
     OptiScaler(GameId),
@@ -421,7 +444,7 @@ pub struct Menu {
     pub opened: f64,
     /// A centred panel (confirmations, in-game menu) instead of one sliding in from the right.
     pub centred: bool,
-    /// As wide as a menu with tabs: rows with long values (a game's save backups).
+    /// As wide as a menu with tabs: rows with long values (a game's save backups), a long question.
     pub wide: bool,
     /// Tabs under the title (LB / RB or a click switch them; the owner swaps the items).
     pub tabs: Vec<String>,
@@ -431,6 +454,10 @@ pub struct Menu {
     pub hints: Option<Vec<crate::theme::render::draw::Hint>>,
     /// The row under the pointer last frame: the help panel is sized for the help it shows.
     hovered: Option<usize>,
+    /// Where the pointer was last frame (None: not drawn yet).
+    pointer_at: Option<Option<Pos2>>,
+    /// Room kept under the list for something its owner draws there (`MenuOut::reserved`).
+    pub reserve: f32,
     scroll: f32,
     scroll_init: bool,
 }
@@ -438,11 +465,15 @@ pub struct Menu {
 #[derive(Default)]
 pub struct MenuOut {
     pub clicked: Option<usize>,
+    /// The row the pointer has just moved on; not one that only lies under a resting pointer.
+    pub pointed: Option<usize>,
     pub animating: bool,
     /// Click outside the panel.
     pub dismissed: bool,
     /// A tab was clicked.
     pub tab: Option<usize>,
+    /// Where the room asked for with `Menu::reserve` is.
+    pub reserved: Option<Rect>,
 }
 
 impl Menu {
@@ -462,6 +493,8 @@ impl Menu {
             tab: 0,
             hints: None,
             hovered: None,
+            pointer_at: None,
+            reserve: 0.0,
             scroll: 0.0,
             scroll_init: false,
         }
@@ -521,8 +554,11 @@ impl Menu {
         if let Some(a) = act {
             self.select_act(&a);
         }
-        if self.items.get(self.sel).is_some_and(|i| i.act.is_none()) {
-            self.move_sel(1);
+        // (The next one that can be picked; at the end of a list that got shorter, the last.)
+        for d in [1, -1] {
+            if self.items.get(self.sel).is_some_and(|i| i.act.is_none()) {
+                self.move_sel(d);
+            }
         }
     }
 
@@ -548,10 +584,21 @@ impl Menu {
         self.items.get(self.sel).and_then(|i| i.act.as_ref())
     }
 
+    /// The screen left of the panel (one sliding in from the right).
+    pub fn room_beside(&self, screen: Rect, look: &Look) -> Rect {
+        Rect::from_min_max(screen.min, pos2(screen.right() - self.panel_width(screen, look), screen.bottom()))
+    }
+
+    /// The panel's width inside its margins.
+    pub fn inner_width(&self, screen: Rect, look: &Look) -> f32 {
+        self.panel_width(screen, look) - 2.0 * look.h(0.04)
+    }
+
     /// Panel width for a screen.
     fn panel_width(&self, screen: Rect, look: &Look) -> f32 {
         let frac = if self.centred {
-            0.42
+            // (A question with a lot to say.)
+            if self.wide { 0.62 } else { 0.42 }
         } else if self.tabs.is_empty() && !self.wide {
             0.36
         } else {
@@ -595,8 +642,13 @@ impl Menu {
         let list_top = self.draw_header(&p, look, inner, &m, pointer, &mut out);
         let list = Rect::from_min_max(
             pos2(inner.left() - pad * 0.4, list_top),
-            pos2(inner.right() + pad * 0.4, inner.bottom() - m.footer_h - m.help_h),
+            pos2(inner.right() + pad * 0.4, inner.bottom() - m.footer_h - m.help_h - self.reserve),
         );
+        if self.reserve > 0.0 {
+            let bottom = inner.bottom() - m.footer_h;
+            out.reserved =
+                Some(Rect::from_min_max(pos2(inner.left(), bottom - self.reserve), pos2(inner.right(), bottom)));
+        }
         self.draw_footer(&p, look, inner, m.footer_h);
         self.scroll_to_selection(&m, list.height(), dt, &mut out);
         let hovered = self.draw_rows(&p, look, list, &m, pointer, &mut out);
@@ -620,6 +672,9 @@ impl Menu {
                 p.galley(pos2(r.left() + look.h(0.02), r.top() + look.h(0.0175)), g.clone(), look.text);
             }
         }
+        let at = pointer.map(|(pos, _)| pos);
+        out.pointed = hovered.filter(|_| self.pointer_at.is_some_and(|before| before != at));
+        self.pointer_at = Some(at);
         if hovered != self.hovered {
             // The next frame sizes the help panel for the row now under the pointer.
             self.hovered = hovered;
@@ -670,7 +725,9 @@ impl Menu {
             if it.info {
                 // Word boundaries first; a word too long for a row (a path) still breaks.
                 let text = it.value.clone().unwrap_or_default();
-                let g = wrapped(painter, text, look.font(0.021), look.text, list_w - look.h(0.04), 8);
+                // (A question says all it has to: its last lines may be what matters.)
+                let rows = if self.centred { usize::MAX } else { 8 };
+                let g = wrapped(painter, text, look.font(0.021), look.text, list_w - look.h(0.04), rows);
                 let heading_h = look.h(0.021) * 1.3;
                 let h =
                     if it.value.is_none() { heading_h + look.h(0.03) } else { g.size().y + heading_h + look.h(0.035) };
@@ -823,7 +880,9 @@ impl Menu {
         let sel_top: f32 = m.heights.iter().take(self.sel).map(|h| h + m.gap).sum();
         let sel_h = m.heights.get(self.sel).copied().unwrap_or(m.row_h);
         let last_act = self.items.iter().rposition(|i| i.act.is_some());
-        let target = if m.total <= avail {
+        let first_act = self.items.iter().position(|i| i.act.is_some());
+        let target = if m.total <= avail || self.centred && first_act == Some(self.sel) && last_act != first_act {
+            // (Up to the first answer of a question too long for the screen: to where its text starts.)
             0.0
         } else if last_act == Some(self.sel) {
             // Information blocks after the last selectable row can't be selected: on that row
@@ -1035,6 +1094,39 @@ mod tests {
         assert_eq!(m.sel, 1);
         m.replace_items(vec![Item::action("x", Act::Rescan), Item::action("y", Act::Quit)]);
         assert_eq!(m.selected_act(), Some(&Act::Quit));
+    }
+
+    /// A question is never cut off, however much it says: what doesn't fit the screen is scrolled to.
+    #[test]
+    fn a_long_question_is_shown_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = crate::app::AppState::for_test(dir.path());
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
+        let look = Look::new(&st, screen);
+        let ctx = st.ctx().clone();
+        for (sentences, fits) in [(12, true), (60, false)] {
+            let text = "One more thing to know before it is restored. ".repeat(sentences);
+            let answers = [Item::action("Restore", Act::Rescan), Item::action("Cancel", Act::CloseMenu)];
+            let items = [Item::info("Restore", text)].into_iter().chain(answers).collect();
+            let mut m = Menu::new(MenuKind::RestoreLatestAsk, "Restore?", items, 0.0).centred().wide();
+            m.select_act(&Act::CloseMenu);
+            let mut scrolled = vec![];
+            for up in [0, -1] {
+                m.move_sel(up);
+                for frame in 0..60 {
+                    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                    let mut full = ctx.run_ui(input, |ui| {
+                        let w = m.panel_width(screen, &look);
+                        let all = m.measure(ui.painter(), &look, w, look.h(0.04));
+                        assert!(!all.info_galleys[0].as_ref().unwrap().elided, "{sentences}");
+                        m.draw(ui.painter(), screen, &look, 1.0 + frame as f64 / 60.0, 1.0 / 60.0, None);
+                    });
+                    full.textures_delta.clear();
+                }
+                scrolled.push(m.scroll > 0.0);
+            }
+            assert_eq!(scrolled, [!fits, false], "{sentences}: Restore leads to its start");
+        }
     }
 
     #[test]

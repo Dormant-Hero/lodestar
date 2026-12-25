@@ -12,11 +12,28 @@ use std::path::PathBuf;
 /// "" without any). From what the backup thread last counted, so opening the menu never reads the
 /// backup folder (it may be on a slow or sleeping drive).
 pub(super) fn menu_value(st: &AppState, g: &Game) -> String {
-    let key = format!("{}-{}", g.source.key(), g.source_id);
+    let key = st.config.save_backups.key(g);
     match st.saves.totals.as_ref().and_then(|t| t.per_game.get(&key)) {
         Some(&(n, newest)) if n > 0 => format!("{n} · {}", store::day_label(newest)),
         _ => String::new(),
     }
+}
+
+/// The ways on when the backup folder isn't there.
+fn folder_away_items() -> [Item; 2] {
+    use crate::saves::away::{AGAIN, AGAIN_HELP, ANOTHER, ANOTHER_HELP};
+    [
+        Item::action(ANOTHER, Act::ChooseBackupFolder).with_help(ANOTHER_HELP),
+        Item::action(AGAIN, Act::StartBackupsAgain).with_help(AGAIN_HELP),
+    ]
+}
+
+/// The same, with the line that says it isn't there.
+pub(super) fn folder_away(st: &AppState) -> Option<Vec<Item>> {
+    let line = st.backup_folder_away(None)?;
+    let mut v = vec![Item::info("Backup folder", format!("{line}. {}", crate::saves::away::CONNECT))];
+    v.extend(folder_away_items());
+    Some(v)
 }
 
 impl ControllerUi {
@@ -40,13 +57,17 @@ impl ControllerUi {
         let status = st.save_status(id);
         if let Some(status) = &status {
             v.push(Item::info("Saves", status.line(crate::model::now_unix())));
-            if matches!(status, crate::saves_app::SaveStatus::Emulated) {
+            if matches!(status, crate::saves_app::SaveStatus::NoRom | crate::saves_app::SaveStatus::Registry) {
                 return v;
+            }
+            // (That line says it.)
+            if matches!(status, crate::saves_app::SaveStatus::FolderAway(_)) {
+                v.extend(folder_away_items());
             }
             if let (crate::saves_app::SaveStatus::InBackups { .. }, Some(b)) = (status, st.latest_backup(id)) {
                 v.push(
                     Item::value(
-                        "Restore saves",
+                        format!("Restore {}", b.what()),
                         format!("from {}", store::day_label(b.created)),
                         Act::AskRestoreSaves(id, b.path),
                     )
@@ -54,6 +75,21 @@ impl ControllerUi {
                 );
             }
         }
+        // Its Lutris number was another game's: whether what is under it is its own (asked first,
+        // and the answer can be changed).
+        for ask in st.number_asks(id) {
+            use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME};
+            v.push(Item::info(
+                if ask.answered { "Backups of another game" } else { "Are these its backups?" },
+                ask.text(),
+            ));
+            for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
+                if !(ask.answered && ask.same == same) {
+                    v.push(Item::action(label, Act::SavesNumber(id, ask.of.clone(), same)));
+                }
+            }
+        }
+        given_items(st, id, &mut v);
         let blocked = st.restore_waits(id);
         if blocked {
             let name = crate::ui::launching::running(st).map(|r| crate::ui::game_name(st, r));
@@ -83,12 +119,18 @@ impl ControllerUi {
             v.push(Item::info("Backups", crate::saves::LOCKED_NOTE));
             return v;
         }
-        if !view.known && view.folders.is_empty() {
-            let how = "In desktop mode: right-click the game → Save backups… → Add folder…";
+        if let Some(note) = crate::saves_app::unread_note(&view.unread, &st.paths.home) {
+            v.push(Item::info("Not complete", note));
+        }
+        if !view.known && view.folders.is_empty() && !view.left_out {
+            let how = ADD_FOLDER;
             // Why it isn't known is in the status line above, unless that has something else to say
             // (its backups).
-            v.push(if matches!(status, Some(crate::saves_app::SaveStatus::Unknown { .. })) {
+            use crate::saves_app::SaveStatus::{NotPlayed, Unknown, Unplaced};
+            v.push(if matches!(status, Some(Unknown { .. } | NotPlayed | Unplaced(_))) {
                 Item::info("Add its save folder", how)
+            } else if let Some(u) = &view.unplaced {
+                Item::info("Where are its saves?", format!("{} {how}", u.line()))
             } else {
                 let shared =
                     if view.prefix_shared { format!(" {}", crate::saves::SHARED_PREFIX_NOTE) } else { String::new() };
@@ -96,7 +138,13 @@ impl ControllerUi {
             });
             v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
         }
-        if view.backups.is_empty() {
+        if matches!(status, Some(crate::saves_app::SaveStatus::OnlySettings { registry: false })) {
+            v.push(Item::info("Add its save folder", ADD_FOLDER));
+            v.push(Item::action("Switch to desktop mode", Act::SwitchDesktop));
+        }
+        if matches!(status, Some(crate::saves_app::SaveStatus::FolderAway(_))) {
+            // Nothing is known of its backups.
+        } else if view.backups.is_empty() {
             v.push(Item::info("Backups", "None yet."));
         } else {
             v.push(Item::heading("Backups"));
@@ -107,7 +155,8 @@ impl ControllerUi {
                     v.push(Item { act: None, ..Item::value(label, "Made by a newer Lodestar", Act::Read) });
                     continue;
                 }
-                let value = format!("{} · {}", size_label(b.size), b.kind.label());
+                let what = b.lacks();
+                let value = format!("{} · {}{what}", size_label(b.size), b.kind.label());
                 // What it holds, and Restore this backup (asked first).
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }
@@ -136,6 +185,17 @@ impl ControllerUi {
                 })
                 .collect();
             v.push(Item::info("Where its saves are", lines.join("\n")));
+            if view.registry.is_some()
+                && !matches!(status, Some(crate::saves_app::SaveStatus::OnlySettings { registry: true }))
+            {
+                v.push(Item::info("Windows registry", crate::saves::REGISTRY_TOO));
+            }
+        }
+        if st.library.get(id).is_some_and(|g| g.emu.is_some()) {
+            v.push(Item::info("Save states", crate::saves::NO_STATES));
+        }
+        if !view.emulated.is_empty() {
+            v.push(Item::info("Its save file", view.emulated.join(" ")));
         }
         v
     }
@@ -154,10 +214,9 @@ impl ControllerUi {
         let Some(b) = view.and_then(|v| v.backups.iter().find(|b| b.path == path)).or(listed).cloned() else {
             return;
         };
-        let mut text = RESTORE_NOTE.to_string();
-        if let Some(note) = st.restore_cloud_note(&[id]) {
-            text = format!("{text}\n\n{note}");
-        }
+        st.saves.newer = None;
+        st.count_newer(id, &b.path);
+        let text = restore_text(st, id, &b.path);
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),
             format!("Restore the backup from {}?", store::when_in_text(b.created)),
@@ -169,7 +228,8 @@ impl ControllerUi {
             now,
         )
         .with_subtitle(crate::ui::game_name(st, id))
-        .centred();
+        .centred()
+        .wide();
         // A stray double press must not replace the saves.
         m.select_act(&Act::CloseMenu);
         self.menus.push(m);
@@ -177,18 +237,62 @@ impl ControllerUi {
 
     /// The confirm's Restore: back to the Save backups menu, which shows how it goes.
     pub(super) fn restore_saves(&mut self, st: &mut AppState, id: GameId, path: PathBuf) {
+        // (What it asks about isn't on screen yet.)
+        if st.restore_looks() {
+            st.notify(AppState::LOOKING);
+            return;
+        }
+        if !self.asked_as_shown(st, &MenuKind::RestoreSaves(id)) {
+            return;
+        }
         if self.menus.last().is_some_and(|m| m.kind == MenuKind::RestoreSaves(id)) {
             self.menus.pop();
         }
-        st.restore_saves(id, path);
+        // (Backups restored to another game: that game's own from now on, so back to the page.)
+        while self.menus.last().is_some_and(|m| m.kind == MenuKind::GivePick) {
+            self.menus.pop();
+            if self.menus.last().is_some_and(|m| matches!(m.kind, MenuKind::BackupsGame(_))) {
+                self.menus.pop();
+            }
+        }
+        st.restore_to(id, path);
         self.refresh_save_backups(st);
     }
 
-    fn refresh_save_backups(&mut self, st: &AppState) {
+    /// The question `kind` on screen said all there is to say. Else it does from now on, and Restore has to
+    /// be chosen again: only what it said is agreed to.
+    pub(super) fn asked_as_shown(&mut self, st: &mut AppState, kind: &MenuKind) -> bool {
+        let text = |ui: &Self| {
+            let m = ui.menus.last().filter(|m| m.kind == *kind)?;
+            m.items.first()?.value.clone()
+        };
+        let shown = text(self);
+        self.refresh_save_backups(st);
+        let same = text(self) == shown;
+        if !same {
+            st.notify(AppState::SAYS_MORE);
+        }
+        same
+    }
+
+    pub(super) fn refresh_save_backups(&mut self, st: &AppState) {
         self.refresh_backups_page(st);
         for m in &mut self.menus {
-            if let MenuKind::SaveBackups(id) = m.kind {
-                m.replace_items(Self::save_backup_items(st, id));
+            match m.kind {
+                MenuKind::SaveBackups(id) => m.replace_items(Self::save_backup_items(st, id)),
+                // The saves that will stay are counted while it asks.
+                MenuKind::RestoreSaves(id) => {
+                    let mut items = m.items.clone();
+                    let asked = items.iter().find_map(|i| match &i.act {
+                        Some(Act::RestoreSaves(_, path)) => Some(path.clone()),
+                        _ => None,
+                    });
+                    if let (Some(path), Some(first)) = (asked, items.first_mut()) {
+                        *first = Item::info("Restore", restore_text(st, id, &path));
+                        m.replace_items(items);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -199,7 +303,11 @@ impl ControllerUi {
         v.push(Item::heading("Save backups"));
         v.push(
             Item::value("Back up game saves", settings::on(c.enabled), Act::Setting(menu::Setting::SaveBackups))
-                .with_help("Lodestar keeps copies of your games' saves, so you can go back to an earlier one."),
+                .with_help(format!(
+                    "Lodestar keeps copies of your games' saves, so you can go back to an earlier one. {}: {}",
+                    crate::saves::EXPERIMENTAL,
+                    crate::saves::EXPERIMENTAL_NOTE
+                )),
         );
         if !c.enabled {
             return;
@@ -214,13 +322,25 @@ impl ControllerUi {
                 settings::on(c.show_mark),
                 Act::Setting(menu::Setting::SavesMark),
             )
-            .with_help("A floppy disk with a tick on the game page."),
+            .with_help("A floppy disk with a tick on games whose saves are backed up."),
         );
+        // (No list has the mark in controller mode: that switch is in desktop mode.)
+        if c.show_mark {
+            v.push(
+                Item::value(
+                    "On the game's page",
+                    settings::on(c.mark_page),
+                    Act::Setting(menu::Setting::SavesMarkPage),
+                )
+                .with_help("The page also says when the saves changed since the last backup."),
+            );
+        }
         let progress = st.saves.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
+        let away = folder_away(st);
         let mut text = String::new();
-        if let Some(t) = &st.saves.totals {
+        if let Some(t) = st.saves.totals.as_ref().filter(|_| away.is_none()) {
             text = format!("Backups use {}", size_label(t.bytes));
             if let Some(mb) = c.total_limit_mb {
                 text.push_str(&format!(" (of {})", crate::saves::mb_label(mb)));
@@ -235,6 +355,7 @@ impl ControllerUi {
             "The backup folder, the space for backups and a game's own save folders are in desktop mode: Settings → Save \
              backups.",
         );
+        v.extend(away.into_iter().flatten());
         v.push(Item::info("Backups", text));
         // Every game's backups: the newest ten here, all on the Save backups page.
         let games = st.backed_up_games();
@@ -243,7 +364,8 @@ impl ControllerUi {
             for g in games.iter().take(10) {
                 let n =
                     if g.backups.len() == 1 { "1 backup".to_string() } else { format!("{} backups", g.backups.len()) };
-                let value = format!("{} · {n} · {}", store::day_label(g.newest), size_label(g.bytes));
+                let what = if g.only_settings() { " · only its settings" } else { "" };
+                let value = format!("{} · {n} · {}{what}", store::day_label(g.newest), size_label(g.bytes));
                 v.push(Item::value(&g.name, value, Act::BackupsGame(g.key.clone())));
             }
             if games.len() > 10 {
@@ -353,6 +475,7 @@ impl ControllerUi {
             matches!(
                 k,
                 MenuKind::SaveBackups(_)
+                    | MenuKind::RestoreSaves(_)
                     | MenuKind::Settings
                     | MenuKind::GameOptions(_)
                     | MenuKind::Library
@@ -360,6 +483,7 @@ impl ControllerUi {
                     | MenuKind::BackupsGame(_)
                     | MenuKind::BackupContents(_)
                     | MenuKind::RestorePick
+                    | MenuKind::GivePick
             )
         };
         if !self.menus.iter().any(|m| shows(&m.kind)) {
@@ -368,7 +492,13 @@ impl ControllerUi {
         let s = &st.saves;
         let view = s.view.as_ref().map(|(id, v)| {
             let v = v.as_ref().map(|v| {
-                (v.backups.len(), v.backups.first().map(|b| (b.created, b.path.clone())), v.folders.len(), v.known)
+                (
+                    v.backups.len(),
+                    v.backups.first().map(|b| (b.created, b.path.clone())),
+                    v.folders.len(),
+                    v.known,
+                    v.away,
+                )
             });
             (*id, v)
         });
@@ -378,14 +508,14 @@ impl ControllerUi {
             view,
             s.restoring,
             &s.restored,
-            s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games, t.all.len())),
+            s.totals.as_ref().map(|t| (t.bytes, t.backups, t.games, t.all.len(), t.away.is_some())),
             (
                 // The page names games: a renamed or removed one shows at once.
                 (hash_of((&s.batch, &s.last_all, &s.left_out)), st.library.generation),
                 s.contents.len(),
                 s.contents.values().filter(|r| !matches!(r, Err(w) if w.is_empty())).count(),
             ),
-            &s.notice,
+            (&s.notice, &s.newer, st.offers_found()),
             (st.config.save_backups.enabled, &st.config.save_backups.cloud_sources),
             &s.cloud_counts,
             st.launcher.active_games(),
@@ -406,6 +536,25 @@ impl ControllerUi {
         }
         self.refresh_quick(st);
     }
+}
+
+const ADD_FOLDER: &str = "In desktop mode: right-click the game → Save backups… → Add folder…";
+
+/// What the question before a restore says.
+fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
+    let notes = [
+        st.settings_backup(backup).then(|| crate::saves::SETTINGS_BACKUP.to_string()),
+        st.fuller_backup_note(id, backup),
+        st.given_note(id, backup),
+        st.offers_note(id, backup),
+        Some(RESTORE_NOTE.to_string()),
+        st.accounts_note(id, backup),
+        st.left_note(id, backup),
+        st.emulated_note(id, backup),
+        st.newer_note(id, backup),
+        st.restore_cloud_note(&[id]),
+    ];
+    notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
 /// The game's own choices.
@@ -443,4 +592,12 @@ fn choice_menu<T: Copy + PartialEq>(
     let mut m = Menu::new(kind, title, items, now).wide();
     m.select_act(&row(cur).1);
     m
+}
+
+/// The backups of another game the player restored to this one, with the way to take that back.
+pub(super) fn given_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
+    for (key, from) in st.given_to(id) {
+        v.push(Item::info("Backups of another game", crate::saves_app::given_line(&from)));
+        v.push(Item::action(crate::saves_app::NOT_ITS, Act::TakeBack(key)).with_help(crate::saves_app::NOT_ITS_MORE));
+    }
 }

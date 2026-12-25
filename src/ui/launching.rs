@@ -2,11 +2,13 @@
 //! * the status of a launch still on its way ("Starting Diablo IV via Battle.net… sign in there
 //!   if asked"), shown in the desktop status bar / details panel and controller mode's overlay;
 //! * the "another game is running" prompt (`one_game_at_a_time = Ask`);
-//! * the "quit while a game runs?" prompt (`when_closing = Ask`).
+//! * the "quit while a game runs?" prompt (`when_closing = Ask`);
+//! * Pause game (Settings: off unless turned on): whether it's offered, paused or not.
 //!
 //! Screenshot runs can fake these for the selected game (`LODESTAR_DESKTOP_OPEN=starting`
-//! / `switch` / `close`, controller mode: `LODESTAR_CONTROLLER_OPEN=…` likewise); the fake never
-//! starts or stops anything and only exists in runs that can't launch (`AppState::no_launch`).
+//! / `switch` / `close` / `playing` / `paused`, controller mode: `LODESTAR_CONTROLLER_OPEN=…`
+//! likewise); the fake never starts or stops anything and only exists in runs that can't launch
+//! (`AppState::no_launch`).
 
 use crate::app::AppState;
 use crate::model::GameId;
@@ -18,6 +20,8 @@ pub(crate) struct SwitchAsk {
     pub running: String,
     /// The game the user wants to start.
     pub next: String,
+    /// The game that runs now is paused (Pause game).
+    pub paused: bool,
 }
 
 /// The pending "another game is running" prompt, if any (`AppState::switch_prompt`).
@@ -32,9 +36,13 @@ pub(crate) fn switch_ask(st: &AppState) -> Option<SwitchAsk> {
             .find(|g| g.id != f.id && g.installed)
             .map(|g| g.display_name().to_string())
             .unwrap_or_else(|| "Another game".into());
-        return Some(SwitchAsk { running, next: name(st, f.id) });
+        return Some(SwitchAsk { running, next: name(st, f.id), paused: false });
     }
-    st.switch_prompt.map(|(running, next)| SwitchAsk { running: name(st, running), next: name(st, next) })
+    st.switch_prompt.map(|(running, next)| SwitchAsk {
+        running: name(st, running),
+        next: name(st, next),
+        paused: is_paused(st, running),
+    })
 }
 
 /// A yes / (other) / cancel question both UIs show over everything: the "another game is
@@ -68,16 +76,26 @@ pub(crate) enum PromptAnswer {
 /// The prompt to show, if any (the close one first: it answers the latest request).
 pub(crate) fn prompt(st: &AppState) -> Option<Prompt> {
     let fake_close = fake(st).filter(|f| f.kind == FakeKind::Close).map(|f| name(st, f.id));
+    let real = fake_close.is_none();
     if let Some(game) = fake_close.or_else(|| st.close_prompt_game()) {
         let tray = st.tray_shown();
+        let place = if tray { "in the system tray" } else { "minimised" };
+        // A paused game continues when Lodestar quits: said, so "paused" isn't taken for "running".
+        let paused = real && st.close_guard_game().is_some_and(|g| is_paused(st, g));
         return Some(Prompt {
             kind: PromptKind::Close,
             title: "Quit Lodestar?".into(),
-            body: format!(
-                "{game} is still running. Keep Lodestar running {} to record the session, \
-                 or quit now: the game keeps running and Lodestar picks it up again when it starts.",
-                if tray { "in the system tray" } else { "minimised" }
-            ),
+            body: if paused {
+                format!(
+                    "{game} is paused. Keep Lodestar running {place} to keep it paused and record the session, \
+                     or quit now: the game continues where it stopped, and Lodestar picks it up again when it starts."
+                )
+            } else {
+                format!(
+                    "{game} is still running. Keep Lodestar running {place} to record the session, \
+                     or quit now: the game keeps running and Lodestar picks it up again when it starts."
+                )
+            },
             hint: "Choose what closing does in Settings → General.".into(),
             primary: if tray { "Hide to the tray" } else { "Minimise" },
             alt: Some("Quit"),
@@ -87,7 +105,12 @@ pub(crate) fn prompt(st: &AppState) -> Option<Prompt> {
     switch_ask(st).map(|ask| Prompt {
         kind: PromptKind::Switch,
         title: format!("Close {}?", ask.running),
-        body: format!("{} is still running. Close it and start {}?", ask.running, ask.next),
+        body: format!(
+            "{} is {}. Close it and start {}?",
+            ask.running,
+            if ask.paused { "paused" } else { "still running" },
+            ask.next
+        ),
         hint: "Save your game first: Lodestar asks it to quit and closes it if it doesn't. \
                Choose what happens here in Settings → General → Launchers."
             .into(),
@@ -134,9 +157,7 @@ pub(crate) fn answer_switch(st: &mut AppState, close_and_start: bool) {
 /// The game the UIs show as launching / running: one waiting for another game to close first,
 /// else the most recent one launched.
 pub(crate) fn running(st: &AppState) -> Option<GameId> {
-    st.switch_pending()
-        .or_else(|| st.running_game())
-        .or_else(|| fake(st).filter(|f| matches!(f.kind, FakeKind::Starting | FakeKind::Running)).map(|f| f.id))
+    st.switch_pending().or_else(|| st.running_game()).or_else(|| fake(st).filter(|f| f.kind.runs()).map(|f| f.id))
 }
 
 /// The Steam app id game `id` runs under, for finding its processes (Steam's reaper names it):
@@ -166,7 +187,7 @@ pub(crate) fn processes_known(st: &AppState, id: GameId) -> bool {
 pub(crate) fn is_active(st: &AppState, id: GameId) -> bool {
     st.launcher.active_games().contains(&id)
         || st.switch_pending() == Some(id)
-        || fake(st).is_some_and(|f| matches!(f.kind, FakeKind::Starting | FakeKind::Running) && f.id == id)
+        || fake(st).is_some_and(|f| f.kind.runs() && f.id == id)
 }
 
 /// `id` is on its way but not seen running yet (a store client may sit on a login, update or
@@ -251,6 +272,54 @@ pub(crate) fn stop(st: &mut AppState, id: GameId) {
     }
 }
 
+/// Pause game is offered for `id`: turned on in Settings, and the game is seen running (not
+/// still starting, and not closing since the player stopped it).
+pub(crate) fn pause_offered(st: &AppState, id: GameId) -> bool {
+    st.config.controller.pause_game
+        && (st.launcher.is_started(id) || fake(st).is_some_and(|f| f.id == id && f.kind.playing()))
+        && !starting(st, id)
+        && !st.launcher.stop_asked(id)
+}
+
+/// The game the library marks as running: the launcher's latest, or in a screenshot run the
+/// faked running or paused one.
+pub(crate) fn running_game(st: &AppState) -> Option<GameId> {
+    st.running_game().or_else(|| fake(st).filter(|f| f.kind.playing()).map(|f| f.id))
+}
+
+/// `id` is paused (Pause game).
+pub(crate) fn is_paused(st: &AppState, id: GameId) -> bool {
+    match fake(st) {
+        Some(f) if f.id == id => f.kind == FakeKind::Paused,
+        _ => st.launcher.is_paused(id),
+    }
+}
+
+/// Paused games other than `id` (with "Allow several", or a game picked up while another was
+/// paused): the UIs offer to resume each, as the menu and the status bar act on `id`.
+pub(crate) fn paused_others(st: &AppState, id: GameId) -> Vec<GameId> {
+    st.launcher.active_games().iter().copied().filter(|&g| g != id && st.launcher.is_paused(g)).collect()
+}
+
+/// How long `id` has been paused this session in all: its session time leaves that out.
+pub(crate) fn paused_for(st: &AppState, id: GameId) -> std::time::Duration {
+    st.launcher.paused_for(id)
+}
+
+/// Pause (`pause`) or continue `id`. A screenshot run only switches its fake.
+pub(crate) fn set_paused(st: &mut AppState, id: GameId, pause: bool) -> Result<(), crate::launch::pause::PauseError> {
+    if fake(st).is_some_and(|f| f.id == id && f.kind.playing()) {
+        set_fake(Some(Fake { id, kind: if pause { FakeKind::Paused } else { FakeKind::Running }, step: None }));
+        return Ok(());
+    }
+    if st.no_launch {
+        // Screenshot runs never signal anything (a game they picked up may be a real one).
+        log::warn!("screenshot run: not pausing game {id}");
+        return Ok(());
+    }
+    if pause { st.launcher.pause_game(id) } else { st.launcher.resume_game(id) }
+}
+
 fn name(st: &AppState, id: GameId) -> String {
     st.library.get(id).map(|g| g.display_name().to_string()).unwrap_or_else(|| "the game".into())
 }
@@ -266,6 +335,20 @@ pub(crate) enum FakeKind {
     /// The game runs (`resume-missed` / `resume-gone`: the in-game menu's message that Resume
     /// found none of its windows, or none of its processes either).
     Running,
+    /// `id` runs and is paused (`paused`).
+    Paused,
+}
+
+impl FakeKind {
+    /// The game counts as launching or running.
+    fn runs(self) -> bool {
+        matches!(self, FakeKind::Starting | FakeKind::Running | FakeKind::Paused)
+    }
+
+    /// The game counts as seen running.
+    fn playing(self) -> bool {
+        matches!(self, FakeKind::Running | FakeKind::Paused)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -298,9 +381,10 @@ fn set_fake(f: Option<Fake>) {
 /// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
 /// `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
 /// `starting-launching`: Steam getting the game ready, downloading for it, processing its
-/// shaders with Steam's progress, asking the player, starting it; `running`, `resume-missed` /
-/// `resume-gone`: the game runs, and the controller UI shows Resume's message). Returns false
-/// for another `what` or a run that could launch.
+/// shaders with Steam's progress, asking the player, starting it; `running` (or `playing`) /
+/// `paused`: the game runs, paused for `paused`; `resume-missed` / `resume-gone`: the game runs,
+/// and the controller UI shows Resume's message). Returns false for another `what` or a run that
+/// could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     use crate::launch::SteamStep;
     let (kind, step) = match what {
@@ -312,7 +396,8 @@ pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
         "starting-launching" => (FakeKind::Starting, Some(SteamStep::Launching)),
         "switch" => (FakeKind::Switch, None),
         "close" => (FakeKind::Close, None),
-        "running" | "resume-missed" | "resume-gone" => (FakeKind::Running, None),
+        "running" | "playing" | "resume-missed" | "resume-gone" => (FakeKind::Running, None),
+        "paused" => (FakeKind::Paused, None),
         _ => return false,
     };
     if !st.no_launch {

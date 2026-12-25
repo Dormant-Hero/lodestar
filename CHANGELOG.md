@@ -1,5 +1,143 @@
 # Lodestar changelog
 
+## 0.18.24 — 25 December 2026
+
+### Save backups
+- **Save backups are now marked Experimental.** Lodestar may still miss some games' saves, so keep a copy of your own of
+  any save you can't lose. Your backups and settings stay as they are.
+
+**New computer, new folders**
+- **Restore finds where a game saves now**, not only where it saved when you made the backup: after a move to another
+  Wine prefix or folder, on a new computer, and between a normal Steam, Heroic or Lutris and its Flatpak.
+- **If more than one folder could be the right one, Lodestar says so and changes nothing.** The message says what to do.
+- **Most save folders you added yourself come back on a new computer too.** The question before the restore names the
+  folder and where it goes. For the few that don't, Restore asks you to add the folder first.
+- **Restore to a game…** puts a backup into another game in your library, such as a Minecraft instance that has a new
+  name. A wrong pick can be taken back.
+
+**More saves found**
+- **Linux games** started by a Flatpak Steam, Heroic or Lutris.
+- **Windows games** in Lutris and in Wine prefixes that several games share.
+- **RetroArch games**, each with its own save files. BIOS files, keys and save states are never backed up, and ROMs only
+  when the save itself holds the game. For other emulators, and a few RetroArch cores, you can add the folder yourself.
+
+**When backups are made**
+- **"When its saves change"** is a new choice under When to back up. It also covers games you play outside Lodestar. It
+  works while Lodestar is open and no game runs, at most once in 6 hours for each game.
+- **Online games** such as Rocket League, Fall Guys and Brawlhalla are no longer backed up by themselves, as their
+  progress is on their servers. You can still back one up yourself.
+- **"Saves changed since backup" on a game's page can be clicked** to back them up. In controller mode it is in the
+  game's Options.
+- **You choose where games are marked as backed up**: in the game list, on the game's page, or both.
+
+**Lodestar tells you more**
+- When it found only a game's settings and not its saves. Such a game was shown as backed up before.
+- When a game keeps its progress in the Windows registry, which can't be backed up yet.
+- When it can't read one of a game's save folders, and which one.
+- When the backup folder isn't there, for example because its drive isn't connected. Nothing is backed up elsewhere
+  meanwhile, and your backups are back as soon as the drive is.
+- Exactly what a restore will do, before you say yes. After "Restore latest", which games you need to start once first.
+
+**Fixed**
+- The restore question could open behind the list of backups, so that Restore… seemed to do nothing.
+- A restore that was interrupted now waits for its drive, and is undone once the drive is there.
+- A folder you left out is never written to by a restore.
+- The limits on backups always keep the newest one that has a game's saves.
+- Two games with long names that begin alike no longer share one backup folder, and games with very long Japanese or
+  Chinese names can be backed up.
+- Two copies of one game no longer back up each other's saves, and a game that got a removed game's Lutris number no
+  longer gets its backups.
+- Backups from 0.18.19 and 0.18.20 of Proton games with several save folders can be restored.
+- If your backup folder has saves inside it, those games are backed up again.
+
+### Top bar
+- **Arrange the top bar the way you like** in Settings → Appearance → Top bar: drag a control to the left, middle or
+  right of the bar, or take it off. It works with the keyboard and a controller too, and a small preview shows the
+  result. Reset brings back the standard layout; until you change something, the bar stays as it is.
+- What you take off stays in reach: under the More button (•••) on the bar, or with a right-click on the bar if you
+  switch the More button off. A filter you took off that is still on shows by the search, so you can see it and clear it.
+
+### Settings
+- **The General, Controller, Display, Metadata and Appearance pages are easier to read**: settings are grouped under
+  headings you can fold, with a short explanation under a setting's name and its switch or choice at the right.
+
+### App icon
+- **On KDE Plasma 6.3 or later with Wayland, Lodestar's window shows the icon you chose** instead of a yellow W, also
+  when Lodestar isn't in your app menu. A new choice shows at once. If Lodestar is in the menu, its taskbar button keeps
+  the icon it has there. Settings and other windows that open beside the main one still need the menu entry
+  (Settings → General → Add Lodestar to the app menu).
+
+### Gamer card
+- With the gamer card open, a click anywhere in the sidebar takes you back to your games: those you clicked, if you
+  clicked a store, platform or collection. With the keyboard, Enter in the sidebar does the same.
+
+### Fixes
+- Esc with a menu open closes only the menu, not also the page behind it.
+- Lodestar no longer freezes, which happened rarely, when a dialog opens just as something ends in the background.
+
+## 0.18.23 — 22 December 2026
+
+### A new icon
+- **Lodestar has a new icon, Aurora**: a controller and a guiding star under northern lights. It replaces the old
+  star, which is no longer offered. If you hadn't chosen an icon you get the new one too, in the app menu as well
+  when Lodestar was installed with install.sh; an icon or picture you chose stays. To change it: Settings →
+  Appearance → App icon (in controller mode, Settings → Visuals → App icon).
+
+### App menu
+- **Lodestar's AppImage can add itself to your app menu**: Settings → General → **Add Lodestar to the app menu**. It
+  shows up there with the icon you chose, and on KDE Plasma the window has that icon too, instead of a yellow W. The
+  same place removes it again. New players are offered it on the welcome page.
+- Nothing is added unless you ask, and if Lodestar is in your menu already, through Gear Lever or AppImageLauncher for
+  example, that entry stays as it is. Updates keep working, and if you move the AppImage, open it once from its new
+  place and the menu follows.
+
+### Save backups
+- **Restoring saves follows the game to where it saves now.** After you moved a game to another Wine prefix, renamed
+  the prefix, or installed the game again in another folder, Restore refused or left the game without its saves. The
+  backup's files now go to the game's current save folder, the message says where they went, and the old folder is
+  left alone. Backups you already have work too. If Lodestar can't tell for certain where a game saves now, it
+  changes nothing and says what to do.
+- **Before restoring, Lodestar says when an earlier backup holds more than the one you picked**, for example when the
+  newest one was made just after starting the game in a new, empty prefix.
+- **The limits on save backups take care of your real saves.** When a game saves in another folder than before, the
+  newest backup from the earlier folder stays, however many are made after it. So does one that held over four times
+  as much as the later ones, for example when a prefix was made again at the same place. You can still delete them
+  from the backup folder yourself.
+
+### Gamer card
+- See the card's looks and icons before choosing them. **Look and icons** on the card's page shows a small picture of
+  every look, with the artwork your own game or picture would give it, and every icon set with its level badge. Point
+  at a set to see its pictures from Rookie to Grandmaster. The icon sets are shown the same way in Settings →
+  Achievements.
+- Icon sets of your own are shown too, with how many pictures they have. Where one is missing, the star that takes
+  its place is faded.
+- Controller mode can now change the card's look as well as its icons (Settings → Visuals). Your card is shown large
+  with the choice you are on, and stays as it was until you press A.
+- Controller mode opens the card straight from the menu (menu button → **Gamer card**); it was under Library before.
+- Your level can be shown in the desktop top bar, after the view buttons, when the window is wide enough. Click it to
+  open the card. It is off until you turn it on in Settings → Achievements, or with **Gamer card level** in Customise
+  top bar….
+
+### Pause game
+- **Pause a game from Lodestar's menu** (off until you turn it on: Settings → Input in controller mode, Settings →
+  Controller on the desktop). **Pause game** in the in-game menu freezes the game until you pick **Resume game**.
+  On the desktop, the status bar and the game's page get a Pause button too, and its cover says Paused.
+- Lodestar doesn't count the paused time as play. Steam and other stores keep their own count.
+- Best for single-player games: online games can lose their connection, anti-cheat may flag it, and sound can
+  stutter or cut out when the game continues.
+- A paused game continues when you pick Resume game, stop it or quit Lodestar, even if Lodestar closes
+  unexpectedly.
+
+### Fixes
+- **KDE Plasma: a new app icon no longer needs Plasma's panel to be restarted.** When you choose another icon for
+  Lodestar, Plasma is now told to look at its icons again. A taskbar button that is already showing may keep the old
+  icon until you restart Lodestar; Settings says so after a change.
+- **A broken or harmful SVG picture can no longer crash or freeze Lodestar.** An SVG used as a cover, logo, theme
+  picture or the icon of a game or an add-on that would take all the memory or never finish now simply doesn't
+  show, like any other broken picture, and one you pick or download as artwork is refused with a message.
+- RetroAchievements counts in the library and on the gamer card no longer go missing now and then after a start, until
+  Lodestar had asked for them again.
+
 ## 0.18.22 — 21 December 2026
 
 ### Save backups

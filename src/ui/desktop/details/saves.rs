@@ -5,7 +5,7 @@
 //! same list as the Save backups page's (`backups::backup_list`).
 
 use super::super::backups::{BackupClick, Read, backup_list};
-use super::super::emulation_ui::{ChipTone, tone};
+use super::super::emulation_ui::{ChipTone, experimental_tag, tone};
 use super::super::settings::Tab;
 use super::super::settings::saves::pick_combo;
 use super::super::{Action, Pal};
@@ -14,7 +14,7 @@ use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::rules::{Keep, When};
 use crate::saves::store::Backup;
-use crate::saves_app::{SaveStatus, latest_of};
+use crate::saves_app::{NUMBER_OTHER, NUMBER_SAME, SaveStatus, latest_of};
 use crate::ui::widgets::{Icon, paint_icon};
 use egui::{RichText, Sense, Ui, vec2};
 use std::collections::HashSet;
@@ -24,6 +24,8 @@ use std::path::PathBuf;
 pub(crate) struct Saves {
     id: GameId,
     status: SaveStatus,
+    /// The question about its Lutris number, until it is answered.
+    number: Option<crate::saves_app::NumberAsk>,
     now: i64,
     /// Newest first (its own, and those from when it had another id).
     backups: Vec<Backup>,
@@ -36,6 +38,8 @@ pub(crate) struct Saves {
     blocked: bool,
     restoring: bool,
     restored: Option<Result<String, String>>,
+    /// Its folders that can't be read ([`crate::saves_app::unread_note`]).
+    unread: Option<String>,
     /// The game's own choices, and what all games have.
     own: (Option<When>, Option<Keep>),
     all: (When, Keep),
@@ -85,6 +89,7 @@ impl Saves {
         Some(Saves {
             id,
             status,
+            number: st.number_ask(id).filter(|a| !a.answered),
             now: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64),
             backups,
             read,
@@ -93,10 +98,19 @@ impl Saves {
             blocked: st.restore_waits(id),
             restoring: st.saves.restoring == Some(id),
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
+            unread: (st.page_saves(id)).and_then(|v| crate::saves_app::unread_note(&v.unread, &st.paths.home)),
             own: (own.when(), own.keep()),
             all: (c.when(), c.keep_rule()),
         })
     }
+}
+
+/// The ways on when the backup folder isn't there: which was clicked.
+pub(crate) fn folder_away_buttons(ui: &mut Ui) -> Option<Action> {
+    use crate::saves::away::{AGAIN, AGAIN_HELP, ANOTHER, ANOTHER_HELP};
+    let another = ui.button(ANOTHER).on_hover_text(ANOTHER_HELP).clicked();
+    let again = ui.button(AGAIN).on_hover_text(AGAIN_HELP).clicked();
+    another.then_some(Action::ChooseBackupFolder).or(again.then_some(Action::StartBackupsAgain))
 }
 
 /// Draw the section (spacing above it first). Returns what was clicked.
@@ -104,12 +118,18 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let mut acts = vec![];
     let id = s.id;
     ui.add_space(space_above);
-    ui.label(RichText::new("Saves").family(look.bold.clone()).size(look.heading_pt).strong().color(pal.text));
+    let title = RichText::new("Saves").family(look.bold.clone()).size(look.heading_pt).strong().color(pal.text);
+    let title = ui.label(title);
+    experimental_tag(ui, title.rect, pal);
     ui.add_space(6.0);
     // The status, with its mark.
     let (icon, colour) = match &s.status {
+        _ if s.unread.is_some() => (Icon::Save, tone(ChipTone::Warn, pal)),
         SaveStatus::BackedUp { .. } => (Icon::SavedCheck, tone(ChipTone::Good, pal)),
-        SaveStatus::Changed { .. } | SaveStatus::NotYet => (Icon::Save, tone(ChipTone::Warn, pal)),
+        SaveStatus::Changed { .. } | SaveStatus::NotYet | SaveStatus::FolderAway(_) => {
+            (Icon::Save, tone(ChipTone::Warn, pal))
+        }
+        SaveStatus::InBackups { settings: true, .. } => (Icon::Save, tone(ChipTone::Warn, pal)),
         SaveStatus::InBackups { .. } => (Icon::SavedCheck, pal.accent),
         _ => (Icon::Save, pal.dim),
     };
@@ -119,6 +139,22 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         let text = RichText::new(s.status.line(s.now)).size(look.text_pt).color(pal.text);
         ui.add(egui::Label::new(text).wrap());
     });
+    if let Some(note) = &s.unread {
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new(note).size(look.text_pt - 1.0).color(tone(ChipTone::Warn, pal))).wrap());
+    }
+    if let Some(q) = &s.number {
+        ui.add_space(6.0);
+        ui.add(egui::Label::new(RichText::new(q.text()).size(look.text_pt).color(pal.text)).wrap());
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            for (label, same) in [(NUMBER_SAME, true), (NUMBER_OTHER, false)] {
+                if ui.button(label).clicked() {
+                    acts.push(Action::SavesNumber(id, q.of.clone(), same));
+                }
+            }
+        });
+    }
     ui.add_space(6.0);
     let latest = latest_of(&s.backups);
     let all = ui.data(|d| d.get_temp::<bool>(all_id(id))).unwrap_or(false);
@@ -126,23 +162,27 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.y = 8.0;
         match &s.status {
-            SaveStatus::Emulated | SaveStatus::Streamed => {}
+            SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Registry => {}
+            SaveStatus::FolderAway(_) => {
+                acts.extend(folder_away_buttons(ui));
+            }
             SaveStatus::Off => {
                 if ui.button("Settings…").on_hover_text("Settings → Save backups").clicked() {
                     acts.push(Action::Settings(Tab::SaveBackups));
                 }
             }
-            SaveStatus::Unknown { .. } => {
+            SaveStatus::Unknown { .. } | SaveStatus::NotPlayed | SaveStatus::Unplaced(_) => {
                 if ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked() {
                     acts.push(Action::SaveBackups(id));
                 }
             }
-            SaveStatus::InBackups { .. } => {
-                let b =
-                    egui::Button::new(RichText::new("Restore saves").color(pal.accent_text).strong()).fill(pal.accent);
+            SaveStatus::InBackups { settings, .. } => {
+                let what = if *settings { "settings" } else { "saves" };
+                let b = egui::Button::new(RichText::new(format!("Restore {what}")).color(pal.accent_text).strong())
+                    .fill(pal.accent);
                 if ui
                     .add_enabled(can_restore, b)
-                    .on_hover_text("Put the saves from its newest backup back (asks first)")
+                    .on_hover_text(format!("Put the {what} from its newest backup back (asks first)"))
                     .on_disabled_hover_text(wait_text(s))
                     .clicked()
                 {
@@ -150,10 +190,16 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 }
             }
             _ => {
-                if ui
-                    .add_enabled(!s.busy, egui::Button::new("Back up now"))
-                    .on_hover_text("Back up this game's saves now")
-                    .clicked()
+                if s.status == (SaveStatus::OnlySettings { registry: false })
+                    && ui.button("Add folder…").on_hover_text("Choose the folder this game saves in").clicked()
+                {
+                    acts.push(Action::SaveBackups(id));
+                }
+                if !matches!(s.status, SaveStatus::LeftOut { .. })
+                    && ui
+                        .add_enabled(!s.busy, egui::Button::new("Back up now"))
+                        .on_hover_text("Back up this game's saves now")
+                        .clicked()
                 {
                     acts.push(Action::BackUpGame(id));
                 }
@@ -174,7 +220,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 ui.data_mut(|d| d.insert_temp(all_id(id), !all));
             }
         }
-        if !matches!(s.status, SaveStatus::Emulated | SaveStatus::Streamed | SaveStatus::Off)
+        if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off)
             && ui
                 .add(
                     egui::Label::new(RichText::new("Save folders…").size(look.text_pt - 1.0).color(pal.accent))
@@ -200,7 +246,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         };
         ui.add(egui::Label::new(RichText::new(text).size(look.text_pt - 1.0).color(colour)).wrap());
     }
-    if !matches!(s.status, SaveStatus::Emulated | SaveStatus::Streamed | SaveStatus::Off) {
+    if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off) {
         this_game(ui, s, pal, look, &mut acts);
     }
     if all && !s.backups.is_empty() {

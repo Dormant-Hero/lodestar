@@ -5,12 +5,9 @@ use super::*;
 use crate::app_icon_app::{CUSTOM, Choice, MenuIcon, TEST_HOME_NOTE, shown_where};
 use crate::icon::custom;
 use crate::ui::desktop::add::{Pick, PickKind, background};
+use crate::ui::desktop::tiles::{THUMB, tile};
 use crossbeam_channel::{Receiver, TryRecvError};
-use egui::{Color32, Sense, TextureHandle};
-
-/// Thumbnail size (points) and tile size.
-const THUMB: f32 = 48.0;
-const TILE: egui::Vec2 = egui::vec2(96.0, 84.0);
+use egui::TextureHandle;
 
 /// The App icon block's state, while Settings is open.
 #[derive(Default)]
@@ -34,13 +31,10 @@ enum Clicked {
 }
 
 pub(super) fn block(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, pal: &Pal) {
-    ui.add_space(8.0);
-    heading(ui, "App icon", pal);
     if !page.looked {
         page.looked = true;
         st.check_menu_icon(false);
     }
-    poll(ui.ctx(), st, page);
     let chosen = st.app_icon_choice();
     let choices = st.app_icon_choices();
     let busy = page.pick.is_some() || page.reading.is_some();
@@ -86,7 +80,7 @@ pub(super) fn block(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, pal: &P
 }
 
 /// A picked picture is read off the UI thread; then it is the icon.
-fn poll(ctx: &egui::Context, st: &mut AppState, page: &mut IconPage) {
+pub(super) fn poll(ctx: &egui::Context, st: &mut AppState, page: &mut IconPage) {
     if let Some(paths) = page.pick.as_ref().and_then(|p| p.poll()) {
         page.pick = None;
         if let Some(path) = paths.into_iter().next() {
@@ -125,54 +119,16 @@ fn thumb(
     made.entry(c.id.clone()).or_insert_with(make).clone()
 }
 
-/// One tile: the icon (or a plus for "Your own image…") over its name; the chosen one framed
-/// in the accent colour.
-fn tile(ui: &mut Ui, pal: &Pal, tex: Option<&TextureHandle>, name: &str, chosen: bool) -> egui::Response {
-    let (rect, r) = ui.allocate_exact_size(TILE, Sense::click());
-    let p = ui.painter();
-    let fill = if chosen {
-        pal.sel_bg
-    } else if r.hovered() {
-        pal.hover
-    } else {
-        Color32::TRANSPARENT
-    };
-    let stroke = if chosen { egui::Stroke::new(2.0, pal.accent) } else { egui::Stroke::new(1.0, pal.border) };
-    p.rect(rect.shrink(1.0), 8.0, fill, stroke, egui::StrokeKind::Inside);
-    let img = egui::Rect::from_center_size(
-        egui::pos2(rect.center().x, rect.top() + 8.0 + THUMB / 2.0),
-        egui::vec2(THUMB, THUMB),
-    );
-    match tex {
-        Some(t) => {
-            p.image(t.id(), img, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
-        }
-        None => {
-            p.rect_stroke(img.shrink(4.0), 10.0, egui::Stroke::new(1.5, pal.dim), egui::StrokeKind::Inside);
-            p.text(img.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(26.0), pal.dim);
-        }
-    }
-    let color = if chosen { pal.text } else { pal.dim };
-    p.text(
-        egui::pos2(rect.center().x, rect.bottom() - 6.0),
-        egui::Align2::CENTER_BOTTOM,
-        name,
-        egui::FontId::proportional(12.0),
-        color,
-    );
-    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, chosen, name));
-    r.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 /// What became of the app menu's icon, with a way on when Lodestar can't change it.
 fn menu_line(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, chosen: &Choice, pal: &Pal) {
     let name_of = |id: &str| st.app_icon_choices().into_iter().find(|c| c.id == id).map(|c| c.name);
     let menu = st.menu_icon();
     let (text, action) = match &menu {
-        MenuIcon::Checking => ("Looking at the app menu's icon…".to_string(), None),
-        MenuIcon::Shows(id) if *id == chosen.id => {
-            ("Your app menu shows it too. The taskbar may show it only once Lodestar starts again.".to_string(), None)
+        _ if st.missing_from_app_menu() => {
+            ("Lodestar isn't in your app menu. You can add it in Settings → General.".to_string(), None)
         }
+        MenuIcon::Checking => ("Looking at the app menu's icon…".to_string(), None),
+        MenuIcon::Shows(id) if *id == chosen.id => ("Your app menu shows it too.".to_string(), None),
         MenuIcon::Shows(id) => (
             format!("Your app menu still shows “{}”.", name_of(id).unwrap_or_else(|| id.clone())),
             Some("Use it there too"),
@@ -192,6 +148,9 @@ fn menu_line(ui: &mut Ui, st: &mut AppState, page: &mut IconPage, chosen: &Choic
         MenuIcon::Failed(why) => (format!("Lodestar couldn't change the app menu's icon: {why}"), Some("Try again")),
     };
     hint_text(ui, &text, pal);
+    if let Some(note) = st.taskbar_note() {
+        hint_text(ui, note, pal);
+    }
     if let Some(label) = action
         && ui.button(label).clicked()
     {

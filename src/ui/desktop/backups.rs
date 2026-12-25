@@ -6,8 +6,8 @@
 //! did, and the games it leaves out with why. Shown in place of the games, like Statistics; Esc
 //! or "Back to games" closes it.
 
-use super::dialogs::{Buttons, footer, modal, title};
-use super::emulation_ui::{ChipTone, card, empty_row, group_title, row_separator, tone};
+use super::dialogs::{Buttons, footer, modal_esc_only, title};
+use super::emulation_ui::{ChipTone, card, empty_row, experimental_tag, group_title, row_separator, tone};
 use super::settings::Tab;
 use super::{Action, DesktopUi, Pal};
 use crate::app::AppState;
@@ -35,6 +35,8 @@ pub(crate) struct BackupsPage {
     closed: HashSet<PathBuf>,
     /// The question open: nothing is restored until it is answered.
     ask: Option<Ask>,
+    /// The game is picked these backups are restored to: their key, what is searched for.
+    give: Option<(String, String)>,
     /// Testing hook (`LODESTAR_DESKTOP_OPEN=save-backups-page[-<what>]`): pick the first game,
     /// tick the first games, or ask.
     debug: Option<String>,
@@ -43,7 +45,7 @@ pub(crate) struct BackupsPage {
 impl BackupsPage {
     /// Esc: closes the question if one is open (true), else the page closes.
     pub(crate) fn close_question(&mut self) -> bool {
-        self.ask.take().is_some()
+        self.ask.take().is_some() || self.give.take().is_some()
     }
 
     pub(crate) fn debug(rest: &str) -> BackupsPage {
@@ -55,7 +57,7 @@ impl BackupsPage {
 #[derive(Clone)]
 enum Ask {
     /// One backup of one game.
-    One { id: GameId, name: String, backup: Backup },
+    One { id: GameId, name: String, backup: Box<Backup> },
     /// Each of these games' newest backup.
     Many { ids: Vec<GameId>, names: Vec<String> },
 }
@@ -66,6 +68,8 @@ enum Click {
     BackUpAll,
     OpenFolder,
     Settings,
+    /// One of the ways on when the backup folder isn't there.
+    Away(Action),
     Select(String),
     Tick(String, bool),
     TickNone,
@@ -73,6 +77,12 @@ enum Click {
     Restore(Ask),
     /// Show or hide what a backup holds.
     Contents(PathBuf, bool),
+    /// Pick the game these backups are restored to (their key).
+    Give(String),
+    /// They aren't of the game they were given to.
+    TakeBack(String),
+    /// Whether these backups are the game's that has their Lutris number now: it, their id, yes or no.
+    Number(GameId, String, bool),
     /// A left-out game: its Save backups dialog (where its folder can be added).
     Game(GameId),
 }
@@ -103,7 +113,17 @@ impl DesktopUi {
                 ui.add_space(10.0);
                 last_all(ui, st, &pal, &mut click);
                 batch_result(ui, st, &pal);
-                if entries.is_empty() {
+                if let Some(line) = st.backup_folder_away(None) {
+                    card(ui, &pal, |ui| {
+                        empty_row(ui, &format!("{line}. {}", crate::saves::away::CONNECT), false, &pal);
+                        ui.horizontal(|ui| {
+                            ui.add_space(14.0);
+                            let clicked = super::details::saves::folder_away_buttons(ui);
+                            click = clicked.map(Click::Away).or(click.take());
+                        });
+                        ui.add_space(8.0);
+                    });
+                } else if entries.is_empty() {
                     card(ui, &pal, |ui| {
                         empty_row(ui, "No backups yet. \"Back up all saves now\" makes the first ones.", false, &pal)
                     });
@@ -140,18 +160,49 @@ impl DesktopUi {
                 left_out(ui, st, &pal, &mut click);
             });
         });
+        // The game to restore to, over the page.
+        if let Some((key, mut search)) = page.give.clone() {
+            match pick_game(ui.ctx(), st, &key, &mut search, &pal, &bold) {
+                Some(Picked::Game(ask)) => {
+                    page.give = None;
+                    page.ask = Some(ask);
+                }
+                Some(Picked::None) => page.give = None,
+                None => page.give = Some((key, search)),
+            }
+        }
         // The question, over the page.
         if let Some(a) = page.ask.clone() {
             let blocked = match &a {
-                Ask::One { id, .. } => st.restore_waits(*id),
-                Ask::Many { .. } => false,
+                Ask::One { id, .. } => st.restore_waits(*id).then_some("Close the game first"),
+                Ask::Many { .. } => None,
             };
-            let ids = match &a {
-                Ask::One { id, .. } => vec![*id],
-                Ask::Many { ids, .. } => ids.clone(),
+            let (notes, cloud) = match &a {
+                Ask::One { id, backup, .. } => {
+                    st.count_newer(*id, &backup.path);
+                    let notes = [
+                        st.given_note(*id, &backup.path),
+                        st.accounts_note(*id, &backup.path),
+                        st.offers_note(*id, &backup.path),
+                        st.left_note(*id, &backup.path),
+                        st.emulated_note(*id, &backup.path),
+                        st.newer_note(*id, &backup.path),
+                        st.fuller_backup_note(*id, &backup.path),
+                    ];
+                    (notes.into_iter().flatten().collect::<Vec<_>>(), st.restore_cloud_note(&[*id]))
+                }
+                Ask::Many { ids, .. } => {
+                    let all = st.latest_notes(ids);
+                    (all.notes.clone(), all.cloud.clone())
+                }
             };
-            let cloud = st.restore_cloud_note(&ids);
-            match ask(ui.ctx(), &a, cloud.as_deref(), blocked, &pal, &bold) {
+            let blocked = blocked.or(st.restore_looks().then_some(super::saves_ui::LOOKING));
+            let answer = ask(ui.ctx(), &a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
+            if answer == Some(false) {
+                st.saves.newer = None;
+                st.forget_offers();
+            }
+            match answer {
                 Some(true) => {
                     page.ask = None;
                     click = Some(Click::Restore(a));
@@ -171,6 +222,7 @@ impl DesktopUi {
             Click::Close => self.backups = None,
             Click::BackUpAll => st.back_up_all_saves(),
             Click::OpenFolder => st.open_saves_folder(None),
+            Click::Away(a) => self.push(a),
             Click::Settings => {
                 self.backups = None;
                 self.push(Action::Settings(Tab::SaveBackups));
@@ -185,7 +237,26 @@ impl DesktopUi {
             }
             Click::TickNone => page.checked.clear(),
             Click::Ask(a) => page.ask = Some(a),
-            Click::Restore(Ask::One { id, backup, .. }) => st.restore_saves(id, backup.path),
+            Click::Restore(Ask::One { id, backup, .. }) => {
+                // The game is shown: how its restore goes is said there, and stays.
+                st.restore_to(id, backup.path.clone());
+                // (A backup of a game not in the library is this one's now.)
+                let its = st.backed_up_games().into_iter().find(|e| e.id == Some(id));
+                page.sel = its.map(|e| e.key).or(page.sel.take());
+            }
+            Click::Give(key) => page.give = Some((key, String::new())),
+            Click::TakeBack(key) => st.take_back(&key),
+            Click::Number(id, of, same) => {
+                // The game they turn out to be of stays shown.
+                let shown = |page: &BackupsPage, st: &AppState| {
+                    let e = st.backed_up_games().into_iter().find(|e| Some(&e.key) == page.sel.as_ref());
+                    e.and_then(|e| Some(e.backups.first()?.path.clone()))
+                };
+                let first = shown(page, st);
+                st.answer_number(id, &of, same);
+                let its = |e: &BackedUp| e.backups.iter().any(|b| Some(&b.path) == first.as_ref());
+                page.sel = st.backed_up_games().into_iter().find(its).map(|e| e.key).or(page.sel.take());
+            }
             Click::Restore(Ask::Many { ids, .. }) => {
                 page.checked.clear();
                 st.restore_latest(&ids);
@@ -240,7 +311,7 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], st: &AppState) {
         && let Some(e) = entries.iter().find(|e| Some(&e.key) == page.sel.as_ref()).or(entries.first())
         && let (Some(id), Some(b)) = (e.id, e.latest())
     {
-        page.ask = Some(Ask::One { id, name: e.name.clone(), backup: b.clone() });
+        page.ask = Some(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) });
     }
     if has("many") {
         let picked: Vec<&BackedUp> = entries.iter().filter(|e| page.checked.contains(&e.key)).collect();
@@ -262,7 +333,9 @@ fn header(
     click: &mut Option<Click>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Save backups").family(bold.clone()).size(24.0).strong().color(pal.text));
+        let title = ui.label(RichText::new("Save backups").family(bold.clone()).size(24.0).strong().color(pal.text));
+        let tag = experimental_tag(ui, title.rect, pal);
+        ui.advance_cursor_after_rect(tag);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.add(egui::Button::new(RichText::new("Back to games").size(13.5))).on_hover_text("Esc").clicked() {
                 *click = Some(Click::Close);
@@ -290,6 +363,7 @@ fn header(
     ui.add_space(4.0);
     let line = match st.saves.totals.as_ref() {
         None => "Reading the backup folder…".to_string(),
+        Some(t) if t.away.is_some() => "Your backups can't be read now".to_string(),
         Some(t) => format!(
             "{} of {} · {} · {}",
             backups_word(t.backups),
@@ -340,6 +414,9 @@ fn last_all(ui: &mut Ui, st: &AppState, pal: &Pal, click: &mut Option<Click>) {
                 let text: Vec<String> = l.failed.iter().map(|(_, n, why)| format!("{n} ({why})")).collect();
                 line(ui, format!("Couldn't be backed up ({}):", l.failed.len()), pal.danger, text.join("; "));
             }
+            for (_, name, note) in &l.unread {
+                line(ui, format!("{name}:"), tone(ChipTone::Warn, pal), note.clone());
+            }
             if !l.left.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -365,14 +442,20 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
-            for (_, name, w) in &b.done {
+            for (w, text, more) in b.others() {
                 let colour = match w {
                     Went::Restored { .. } => tone(ChipTone::Good, pal),
-                    Went::Same => pal.dim,
-                    Went::Not(_) => pal.danger,
+                    Went::Same { .. } => pal.dim,
+                    Went::Not(_) | Went::StartFirst(_) => pal.danger,
                 };
-                let text = w.line(name);
-                ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+                let r = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+                if let Some(more) = more {
+                    r.on_hover_text(more);
+                }
+            }
+            if let Some((line, why)) = b.start_first() {
+                let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
+                ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
             }
             for (i, (_, name, _)) in b.queue.iter().enumerate() {
                 ui.horizontal(|ui| {
@@ -470,9 +553,19 @@ fn list(
     }
     if !gone.is_empty() {
         ui.add_space(14.0);
-        group_title(ui, "BACKUPS FOR GAMES NOT IN YOUR LIBRARY", pal);
+        // Those a game is still asked about may be of one that is in the library.
+        let (asked, title) = match gone.iter().filter(|e| st.asked_about(&e.key).is_some()).count() {
+            0 => (false, "BACKUPS FOR GAMES NOT IN YOUR LIBRARY"),
+            n if n == gone.len() => (true, "WHOSE BACKUPS ARE THESE?"),
+            _ => (true, "OTHER BACKUPS"),
+        };
+        group_title(ui, title, pal);
         ui.add_space(2.0);
-        let text = "Kept for you. Add the game to your library again and its backups are found by its name.";
+        let text = if asked {
+            "Kept for you. Pick one to see what Lodestar needs to know about it."
+        } else {
+            "Kept for you. Add the game to your library again and its backups are found by its name."
+        };
         ui.add(egui::Label::new(RichText::new(text).size(12.5).color(pal.dim)).wrap());
         ui.add_space(4.0);
         rows(ui, st, &gone, click);
@@ -525,6 +618,7 @@ fn game_row(
     let ng = truncated(p, &e.name, egui::FontId::proportional(14.0), fg, text_w);
     p.galley(pos2(x, rect.top() + 9.0), ng, fg);
     let sub = format!("{} · {} · {}", when_label(e.newest), backups_word(e.backups.len()), size_label(e.bytes));
+    let sub = if e.only_settings() { format!("Only its settings, not its saves · {sub}") } else { sub };
     let sg = truncated(p, &sub, egui::FontId::proportional(12.0), pal.dim, text_w);
     p.galley(pos2(x, rect.top() + 31.0), sg, pal.dim);
     // Restore latest.
@@ -539,7 +633,7 @@ fn game_row(
             .on_hover_text(format!("Restore the backup from {}", when_in_text(b.created)))
             .on_disabled_hover_text("Saves are never restored while a game runs, or during another restore");
         if r.clicked() {
-            *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: b.clone() }));
+            *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
         }
     }
     if resp.clicked() {
@@ -566,11 +660,13 @@ fn game_panel(
     match (e.id, e.latest()) {
         (Some(id), Some(b)) => {
             ui.horizontal(|ui| {
-                let btn = egui::Button::new(RichText::new("Restore saves").size(14.0).color(pal.accent_text).strong())
-                    .fill(pal.accent)
-                    .min_size(vec2(130.0, 32.0));
+                let btn = egui::Button::new(
+                    RichText::new(format!("Restore {}", b.what())).size(14.0).color(pal.accent_text).strong(),
+                )
+                .fill(pal.accent)
+                .min_size(vec2(130.0, 32.0));
                 if ui.add_enabled(!blocked && !busy, btn).clicked() {
-                    *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: b.clone() }));
+                    *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
                 }
                 ui.label(RichText::new(format!("from {}", when_in_text(b.created))).size(13.0).color(pal.dim));
             });
@@ -582,14 +678,35 @@ fn game_panel(
                 );
             }
         }
+        (None, _) if let Some(ask) = st.asked_about(&e.key) => {
+            ui.add(egui::Label::new(RichText::new(ask.text()).size(13.0).color(pal.text)).wrap());
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for (label, same) in ask.answers() {
+                    if ui.add_enabled(!busy, egui::Button::new(label).min_size(vec2(0.0, 30.0))).clicked() {
+                        *click = Some(Click::Number(ask.id, ask.of.clone(), same));
+                    }
+                }
+            });
+        }
         (None, _) => {
-            ui.label(
-                RichText::new("This game isn't in your library any more, so its backups can't be restored from here.")
-                    .size(12.5)
-                    .color(pal.dim),
-            );
+            let can = !st.give_targets(&e.key).is_empty();
+            let more = if can { " If you have it under another name, restore its saves to that game." } else { "" };
+            let text = RichText::new(format!("This game isn't in your library.{more}")).size(12.5).color(pal.dim);
+            ui.add(egui::Label::new(text).wrap());
+            if can {
+                ui.add_space(4.0);
+                if ui.add_enabled(!busy, egui::Button::new("Restore to a game…").min_size(vec2(130.0, 30.0))).clicked()
+                {
+                    *click = Some(Click::Give(e.key.clone()));
+                }
+            }
         }
         _ => {}
+    }
+    if e.only_settings() {
+        let text = format!("{} Its backups don't have them either.", crate::saves::ONLY_SETTINGS);
+        ui.add(egui::Label::new(RichText::new(text).size(12.5).color(tone(ChipTone::Warn, pal))).wrap());
     }
     // How the last restore of this game went.
     if let Some(id) = e.id {
@@ -605,6 +722,16 @@ fn game_panel(
             };
             ui.add(egui::Label::new(RichText::new(text).size(12.5).color(colour)).wrap());
         }
+    }
+    // Backups of another game the player restored to this one.
+    for (key, from) in e.id.map(|id| st.given_to(id)).unwrap_or_default() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(crate::saves_app::given_line(&from)).size(12.5).color(pal.dim));
+            let undo = ui.add_enabled(!busy, egui::Button::new(RichText::new(crate::saves_app::NOT_ITS).size(12.5)));
+            if undo.on_hover_text(crate::saves_app::NOT_ITS_MORE).clicked() {
+                *click = Some(Click::TakeBack(key));
+            }
+        });
     }
     group_title(ui, "BACKUPS", pal);
     ui.add_space(4.0);
@@ -631,7 +758,7 @@ pub(super) enum BackupClick {
     /// Show (true) or hide what it holds.
     Contents(PathBuf, bool),
     /// Restore… (asked about first, by the caller).
-    Restore(Backup),
+    Restore(Box<Backup>),
 }
 
 /// A game's backups, newest first, one card each: when, how it was made, its files and size,
@@ -680,7 +807,8 @@ fn backup_row(ui: &mut Ui, b: &Backup, shown: bool, restore: bool, blocked: bool
                 let sub = if b.newer {
                     format!("{} · made by a newer Lodestar: update Lodestar to restore it", size_label(b.size))
                 } else {
-                    format!("{} · {} · {}", b.kind.label(), files_label(b.files), size_label(b.size))
+                    let what = b.lacks();
+                    format!("{} · {} · {}{what}", b.kind.label(), files_label(b.files), size_label(b.size))
                 };
                 ui.label(RichText::new(sub).size(12.0).color(pal.dim));
             });
@@ -694,7 +822,7 @@ fn backup_row(ui: &mut Ui, b: &Backup, shown: bool, restore: bool, blocked: bool
                         )
                         .clicked()
                 {
-                    click = Some(BackupClick::Restore(b.clone()));
+                    click = Some(BackupClick::Restore(Box::new(b.clone())));
                 }
                 let label = if shown { "Hide what it holds" } else { "What it holds" };
                 if ui.button(label).clicked() {
@@ -825,30 +953,96 @@ fn note(k: LeftOut) -> String {
         LeftOut::Cloud(s) => {
             format!("Tick {} under Settings → Save backups → Advanced to back them up here too.", s.name())
         }
+        LeftOut::Online => "Their progress is kept on their servers. Click a game to back it up yourself.".into(),
         LeftOut::Unknown => "Click a game to add its save folder.".into(),
         LeftOut::SharedPrefix => "Lodestar doesn't guess there: click a game to add its save folder.".into(),
+        LeftOut::Registry => "Lodestar can't back that up yet.".into(),
+        LeftOut::Emulated => "Click a game to see why, or to add its save folder.".into(),
+        LeftOut::NoWorlds => "They are backed up once they have a world.".into(),
         LeftOut::NoSaves => "Not installed, or not played here yet.".into(),
     }
+}
+
+/// What was clicked in [`pick_game`]: a game, with the question to ask next, or Cancel.
+enum Picked {
+    Game(Ask),
+    None,
+}
+
+/// Which game of the library the backups under `key` are restored to: nothing is restored yet.
+fn pick_game(
+    ctx: &egui::Context,
+    st: &AppState,
+    key: &str,
+    search: &mut String,
+    pal: &Pal,
+    fam: &egui::FontFamily,
+) -> Option<Picked> {
+    let entry = st.backed_up_games().into_iter().find(|e| e.key == key);
+    let Some((e, latest)) = entry.as_ref().and_then(|e| Some((e, e.latest()?))) else { return Some(Picked::None) };
+    let mut picked = None;
+    let (_, close) = modal_esc_only(ctx, "ls_backups_give", pal, 460.0, |ui| {
+        title(ui, "Restore to which game?", Some(&e.name), pal, fam);
+        let text =
+            "Pick the game in your library these saves are for. You are asked once more before anything changes.";
+        ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        ui.add_space(8.0);
+        ui.add(egui::TextEdit::singleline(search).hint_text("Search games").desired_width(f32::INFINITY));
+        ui.add_space(6.0);
+        let wanted = search.trim().to_lowercase();
+        let games = st.give_targets(key).into_iter().filter_map(|id| st.library.get(id));
+        let games: Vec<_> = games.filter(|g| g.display_name().to_lowercase().contains(&wanted)).collect();
+        if games.is_empty() {
+            ui.label(RichText::new("No game with that name.").color(pal.dim));
+        }
+        let height = ui.spacing().interact_size.y + 4.0;
+        egui::ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show_rows(
+            ui,
+            height,
+            games.len(),
+            |ui, rows| {
+                for g in &games[rows] {
+                    let label = format!("{}  ·  {}", g.display_name(), g.source_name());
+                    let size = vec2(ui.available_width(), height);
+                    let left = egui::Layout::left_to_right(egui::Align::Center).with_main_justify(true);
+                    let row = egui::Button::selectable(false, label).truncate();
+                    let row =
+                        ui.allocate_ui_with_layout(size, left.with_main_align(egui::Align::Min), |ui| ui.add(row));
+                    if row.inner.clicked() {
+                        let backup = Box::new(latest.clone());
+                        let name = g.display_name().to_string();
+                        picked = Some(Picked::Game(Ask::One { id: g.id, name, backup }));
+                    }
+                }
+            },
+        );
+        if footer(ui, pal, Buttons::primary("Cancel", true), |_| {}).primary {
+            picked = Some(Picked::None);
+        }
+    });
+    picked.or(close.then_some(Picked::None))
 }
 
 /// The question before a restore: Some(true) for Restore, Some(false) for Cancel.
 fn ask(
     ctx: &egui::Context,
     a: &Ask,
-    cloud: Option<&str>,
-    blocked: bool,
+    (cloud, notes): (Option<&str>, &[String]),
+    blocked: Option<&str>,
     pal: &Pal,
     fam: &egui::FontFamily,
 ) -> Option<bool> {
     let mut answer = None;
-    let (_, close) = modal(ctx, "ls_backups_ask", pal, 460.0, |ui| {
+    let (_, close) = modal_esc_only(ctx, "ls_backups_ask", pal, 460.0, |ui| {
         let (head, sub, text) = match a {
             Ask::One { name, backup, .. } => (
-                "Restore saves?".to_string(),
+                format!("Restore {}?", backup.what()),
                 Some(name.clone()),
                 format!(
-                    "Restore {name}'s saves from the backup of {}? {}",
+                    "Restore {name}'s {} from the backup of {}? {}{}",
+                    backup.what(),
                     when_in_text(backup.created),
+                    if backup.settings { format!("{} ", crate::saves::SETTINGS_BACKUP) } else { String::new() },
                     crate::saves::RESTORE_NOTE
                 ),
             ),
@@ -856,7 +1050,7 @@ fn ask(
                 format!("Restore the latest saves of {}?", games_word(names.len())),
                 None,
                 format!(
-                    "{}: each game's newest backup goes back, and the saves it has now are backed up first. While a game is \
+                    "{}: each game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
                      running, nothing is restored.",
                     names.join(", ")
                 ),
@@ -864,12 +1058,18 @@ fn ask(
         };
         title(ui, &head, sub.as_deref(), pal, fam);
         ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        for note in notes {
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
+        }
         if let Some(note) = cloud {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());
         }
-        let buttons =
-            Buttons::primary("Restore", !blocked).danger().disabled_hint("Close the game first").cancel("Cancel");
+        let buttons = Buttons::primary("Restore", blocked.is_none())
+            .danger()
+            .disabled_hint(blocked.unwrap_or_default())
+            .cancel("Cancel");
         let f = footer(ui, pal, buttons, |_| {});
         if f.primary {
             answer = Some(true);

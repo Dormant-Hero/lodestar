@@ -47,7 +47,8 @@ Playnite-style desktop mode and a fullscreen controller mode for the couch.
 **The easy way:** download `Lodestar-<version>-x86_64.AppImage` from
 [Releases](https://github.com/Dormant-Hero/lodestar/releases), make it executable (right-click → Properties →
 Allow executing, or `chmod +x`) and open it. It runs on any distro with glibc 2.39 or newer (Fedora 40+,
-Ubuntu 24.04+, Arch, …). [Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) adds it to your app menu.
+Ubuntu 24.04+, Arch, …). Settings → General → Add Lodestar to the app menu puts it there;
+[Gear Lever](https://flathub.org/apps/it.mijorus.gearlever) can do that too.
 
 **Updates:** the AppImage keeps itself up to date. Once a day Lodestar asks GitHub whether a newer release is out
 (nothing else is sent) and offers to install it: it shows what's new, downloads the new AppImage, checks it against
@@ -242,6 +243,9 @@ Lodestar doesn't accept pull requests; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Thanks to **Laguna** for testing Lodestar from its earliest builds, finding many of its bugs and suggesting a lot of
 what it does today.
+
+Thanks to **[Omar-Allaithy](https://github.com/Omar-Allaithy)** for putting save backups through their paces, finding
+many of their bugs and suggesting a lot of how they work today.
 
 ## How it was made
 

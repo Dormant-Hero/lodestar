@@ -1,4 +1,4 @@
-//! Controller-mode gamer card (Start → Library → Gamer card, or the home screen's level chip):
+//! Controller-mode gamer card (Start → Gamer card, or the home screen's level chip):
 //! the card on the left, the games by tier on the right, the rarest awards under the card.
 //! ↑ / ↓ go through the games, LT / RT a page, X saves the card as a picture, B goes back.
 

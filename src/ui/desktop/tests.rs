@@ -1875,8 +1875,12 @@ fn the_scale_slider_follows_the_zoom_keys() {
                 },
             ]
         };
-        // The slider's value, drawn after its label.
-        let value = |shown: &[String]| shown.iter().position(|t| t == "UI scale").map(|i| shown[i + 1].clone());
+        // The slider's value: a row draws its controls before its title, and a slider below the
+        // visible part draws no value yet.
+        let value = |shown: &[String]| {
+            let at = shown.iter().position(|t| t == "UI scale")?;
+            shown[..at].iter().rev().find(|t| t.contains('.') && t.parse::<f32>().is_ok()).cloned()
+        };
         let mut shown = vec![];
         for _ in 0..40 {
             shown = frame(&mut ui, &mut st, scroll());
@@ -2136,7 +2140,7 @@ fn saves_on_offline(st: &mut AppState, folder: std::path::PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("manifest.meta.json"), serde_json::to_vec(&meta).unwrap()).unwrap();
     st.config.save_backups.enabled = true;
-    st.config.save_backups.folder = Some(folder);
+    st.config.save_backups.folder = Some(crate::test_support::made(folder));
 }
 
 /// Wait for the save-backups thread to finish what it was sent.
@@ -2165,7 +2169,16 @@ fn save_backups_appear_only_when_switched_on() {
         let mut acts = vec![];
         let mut out = ctx.run_ui(Default::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                menus::game_menu(ui, &g, false, Some(&caps), (&st.library, None), &DesktopUi::new().pal, &mut acts);
+                menus::game_menu(
+                    ui,
+                    &g,
+                    false,
+                    false,
+                    Some(&caps),
+                    (&st.library, None),
+                    &DesktopUi::new().pal,
+                    &mut acts,
+                );
                 explorer::games_menu_items(ui, 2, saves_on);
             });
         });
@@ -2195,6 +2208,9 @@ fn the_save_backups_page_is_one_switch_until_on() {
     }
     let shown = frame_with(&mut ui, &mut st, vec![]);
     assert!(drawn_at(&shown, "Back up game saves").is_some());
+    let (title, tag) = (drawn_at(&shown, "Save backups").unwrap(), drawn_at(&shown, "Experimental"));
+    assert!(tag.is_some(), "said before it is switched on: {title:?}");
+    assert!(drawn_at(&shown, crate::saves::EXPERIMENTAL_NOTE).is_some());
     assert!(drawn_at(&shown, "Back up all saves now").is_none());
     assert!(drawn_at(&shown, "Backup folder").is_none());
     assert!(!st.saves.busy, "nothing is asked of the save-backups thread while off");
@@ -2247,6 +2263,11 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
 
     let shown = click_at(&mut ui, &mut st, restore);
     let yes = drawn_at(&shown, "Restore").expect("the question's Restore");
+    // (Not before Lodestar knows all it has to ask.)
+    click_at(&mut ui, &mut st, yes);
+    assert_eq!(st.saves.restoring, None);
+    saves_settle(&mut st);
+    frame_with(&mut ui, &mut st, vec![]);
     click_at(&mut ui, &mut st, yes);
     saves_settle(&mut st);
     assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"first", "restored once answered");
@@ -2259,6 +2280,478 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let restore = drawn_last_at(&shown, "Restore…").unwrap();
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
+}
+
+/// On the game's page, "Saves changed since backup" offers to back up now: two clicks. The switches under
+/// "Mark games that are backed up" show with it, and the one for the page takes the chip away.
+#[test]
+fn the_saves_chip_offers_to_back_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves.clone());
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        st.saves.page_view = None;
+        frame_with(ui, st, vec![]);
+        saves_settle(st);
+        for _ in 0..2 {
+            frame_with(ui, st, vec![]);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let not_yet = "Not backed up yet";
+    let count = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().filter(|(_, g)| g.text() == what).count()
+    };
+    let before = count(&look(&mut ui, &mut st), not_yet);
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    assert_eq!(count(&look(&mut ui, &mut st), not_yet), before + 1, "only when nothing backs it up by itself");
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let chip = "Saves changed since backup";
+    assert!(drawn_at(&look(&mut ui, &mut st), chip).is_none());
+    std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+    let shown = look(&mut ui, &mut st);
+    let at = drawn_at(&shown, chip).expect("the chip");
+    let buttons = count(&shown, "Back up now");
+    click_at(&mut ui, &mut st, at);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert_eq!(count(&shown, "Back up now"), buttons + 1, "offered");
+    let offer = drawn_last_at(&shown, "Back up now").unwrap();
+    click_at(&mut ui, &mut st, offer);
+    saves_settle(&mut st);
+    assert_eq!(st.backups_of(1).len().max(st.page_saves(1).unwrap().backups.len()), 2);
+    let shown = look(&mut ui, &mut st);
+    assert!(drawn_at(&shown, chip).is_none() && drawn_at(&shown, "Backed up").is_some());
+    st.config.save_backups.mark_page = false;
+    assert!(drawn_at(&look(&mut ui, &mut st), "Backed up").is_none());
+
+    ui.push(Action::Settings(settings::Tab::SaveBackups));
+    let settings = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+        }
+        let shown = frame_with(ui, st, vec![]);
+        let rows = ["Mark games that are backed up", "In the game list", "On the game's page"];
+        (
+            rows.map(|t| drawn_at(&shown, t).is_some()),
+            shown.iter().map(|(_, g)| g.text().to_string()).collect::<Vec<_>>(),
+        )
+    };
+    let (rows, shown) = settings(&mut ui, &mut st);
+    assert_eq!(rows, [true; 3], "{shown:?}");
+    st.config.save_backups.show_mark = false;
+    assert_eq!(settings(&mut ui, &mut st).0, [true, false, false]);
+}
+
+/// The backup folder isn't there: said with its path on the game's page, the Save backups page and in Settings,
+/// each with the ways on; none of them says that the game is backed up, or not yet.
+#[test]
+fn a_backup_folder_that_is_away_is_said() {
+    use crate::saves::away::{AGAIN, ANOTHER};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    crate::test_support::write_file(&saves.join("slot.sav"), b"first");
+    let folder = dir.path().join("drive/backups");
+    saves_on_offline(&mut st, folder.clone());
+    st.config.save_backups.set_when(crate::saves::rules::When::ByHand);
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    std::fs::rename(dir.path().join("drive"), dir.path().join("away")).unwrap();
+    st.count_saves();
+    saves_settle(&mut st);
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let says = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], page: &str| {
+        let all: Vec<&str> = shown.iter().map(|(_, g)| g.text()).collect();
+        let line = |t: &&str| t.starts_with("The backup folder isn't there: ") && t.contains("drive/backups");
+        assert!(all.iter().any(line), "{page}: {all:?}");
+        for t in [ANOTHER, AGAIN] {
+            assert!(all.contains(&t), "{page}: {t}: {all:?}");
+        }
+        let wrong = ["Backed up", "Not backed up yet", "No backups yet", "Saves changed since backup"];
+        assert!(!all.iter().any(|t| wrong.iter().any(|w| t.starts_with(w))), "{page}: {all:?}");
+    };
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    says(&frames(&mut ui, &mut st), "the game's page");
+    ui.push(Action::BackupsPage);
+    says(&frames(&mut ui, &mut st), "the Save backups page");
+    let mut ui = DesktopUi::new();
+    ui.push(Action::Settings(settings::Tab::SaveBackups));
+    let shown = frames(&mut ui, &mut st);
+    says(&shown, "Settings");
+    assert!(!folder.exists());
+    click_at(&mut ui, &mut st, drawn_last_at(&shown, AGAIN).unwrap());
+    saves_settle(&mut st);
+    assert!(folder.is_dir());
+    let shown = frames(&mut ui, &mut st);
+    assert!(drawn_at(&shown, AGAIN).is_none() && drawn_at(&shown, "No backups yet").is_some());
+}
+
+/// The question before a restore is drawn over the list of backups however often it is opened,
+/// from the game's page or the list, with the backups listed before the window shows or after; and
+/// the second click of a double-click doesn't answer it.
+#[test]
+fn the_restore_question_is_always_on_top() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    st.count_saves();
+    saves_settle(&mut st);
+    let backup = st.latest_backup(1).unwrap().path;
+    let mut ui = DesktopUi::new();
+    let on_top = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], when: &str| {
+        let last = |t: &str| shown.iter().rposition(|(_, g)| g.text() == t);
+        let list = last("Close").expect("the list of backups");
+        assert!(last("Restore saves?").is_some_and(|q| q > list), "{when}: the question is on top");
+    };
+    for round in 0..12 {
+        let early = round % 4 != 3;
+        ui.push(if round % 2 == 0 { Action::RestoreSaves(1) } else { Action::RestoreBackup(1, backup.clone()) });
+        frame_with(&mut ui, &mut st, vec![]);
+        for _ in 0..if early { 0 } else { 3 } {
+            frame_with(&mut ui, &mut st, vec![]);
+        }
+        saves_settle(&mut st);
+        for _ in 0..3 {
+            frame_with(&mut ui, &mut st, vec![]);
+        }
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        on_top(&shown, &format!("round {round}, page"));
+        let shown = click_at(&mut ui, &mut st, drawn_last_at(&shown, "Cancel").unwrap());
+        assert!(drawn_at(&shown, "Restore saves?").is_none(), "round {round}: cancelled");
+        let restore = drawn_last_at(&shown, "Restore…").unwrap();
+        click_at(&mut ui, &mut st, restore);
+        let shown = click_at(&mut ui, &mut st, restore);
+        on_top(&shown, &format!("round {round}, a row, clicked twice"));
+        let shown = click_at(&mut ui, &mut st, drawn_last_at(&shown, "Cancel").unwrap());
+        let shown = click_at(&mut ui, &mut st, drawn_last_at(&shown, "Close").unwrap());
+        assert!(drawn_at(&shown, "Restore saves?").is_none() && ui.dlg.saves.is_none(), "round {round}: closed");
+    }
+    assert_eq!(st.saves.restoring, None);
+}
+
+/// Restore… on a game with no backup to restore asks nothing, also not later, once one is made.
+#[test]
+fn a_restore_with_no_backup_never_asks_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    saves_settle(&mut st);
+    let mut ui = DesktopUi::new();
+    let frames = |st: &mut AppState, ui: &mut DesktopUi| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    ui.push(Action::RestoreSaves(1));
+    let shown = frames(&mut st, &mut ui);
+    assert!(drawn_at(&shown, "Restore saves?").is_none());
+    let back_up = drawn_last_at(&shown, "Back up saves now").unwrap();
+    click_at(&mut ui, &mut st, back_up);
+    let shown = frames(&mut st, &mut ui);
+    assert!(drawn_last_at(&shown, "Restore…").is_some(), "the backup is listed");
+    assert!(drawn_at(&shown, "Restore saves?").is_none(), "and nothing is asked");
+}
+
+/// An answer to a look from before the window opened may lack the backup asked about (a game
+/// added again): the question waits for the answers still to come.
+#[test]
+fn a_restore_waits_for_the_look_that_lists_its_backup() {
+    use crate::saves::worker::View;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    st.count_saves();
+    saves_settle(&mut st);
+    let backup = st.latest_backup(1).unwrap();
+    let mut ui = DesktopUi::new();
+    ui.push(Action::RestoreBackup(1, backup.path.clone()));
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    let full = st.saves.view.clone();
+    ui.dlg.saves = None;
+    // Again, with an older look's answer first.
+    ui.push(Action::RestoreBackup(1, backup.path));
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    (st.saves.looks, st.saves.view) = (1, Some((1, Some(View::default()))));
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Restore saves?").is_none());
+    (st.saves.looks, st.saves.view) = (0, full);
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Restore saves?").is_some());
+}
+
+/// The Save backups page's question isn't answered by the second click of a double-click either.
+#[test]
+fn a_double_click_on_the_backups_page_leaves_its_question_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+        saves_settle(&mut st);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let restore = drawn_last_at(&shown, "Restore saves").expect("the game's newest backup");
+    let shown = click_at(&mut ui, &mut st, restore);
+    assert!(drawn_at(&shown, "Restore saves?").is_some());
+    let shown = click_at(&mut ui, &mut st, restore);
+    assert!(drawn_at(&shown, "Restore saves?").is_some(), "still open");
+}
+
+/// "Restore latest" on the row of a game that isn't shown: it is shown then, with how it went.
+#[test]
+fn restore_latest_on_a_row_shows_how_it_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let games = [(1, "Made-up Quest"), (2, "Pretend Hills")];
+    st.library = Library::new(games.map(|(id, name)| fake_game(id, name, Source::Desktop)).to_vec());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    for (id, name) in games {
+        let saves = st.paths.home.join(".local/share").join(name);
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+        st.add_own_save_folder(id, saves.clone());
+        st.back_up_saves(&[id]);
+        saves_settle(&mut st);
+        std::fs::write(saves.join("slot.sav"), b"second").unwrap();
+    }
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+        saves_settle(&mut st);
+    }
+    for (_, name) in games {
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let row = drawn_at(&shown, name).expect("its row").center().y;
+        let rows = shown.iter().filter(|(_, g)| g.text() == "Restore latest").map(|(r, _)| *r);
+        let far = |r: &egui::Rect| (r.center().y - row).abs();
+        let button = rows.min_by(|a, b| far(a).total_cmp(&far(b))).unwrap();
+        click_at(&mut ui, &mut st, button);
+        saves_settle(&mut st);
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let yes = drawn_last_at(&shown, "Restore").expect("the question's Restore");
+        click_at(&mut ui, &mut st, yes);
+        saves_settle(&mut st);
+        st.toasts.clear();
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let said = shown.iter().filter(|(_, g)| g.text().starts_with(&format!("Saves restored for {name}."))).count();
+        assert_eq!(said, 1, "{name}");
+    }
+}
+
+/// Backups of an instance that isn't in the library: "Restore to a game…", the game, the question that
+/// names both, and "Not this game's" for a wrong pick.
+#[test]
+fn backups_of_a_game_not_in_the_library_go_to_the_one_picked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let instance = |st: &AppState, id: i64, name: &str| {
+        let at = st.paths.home.join("instances").join(name);
+        std::fs::create_dir_all(at.join("minecraft")).unwrap();
+        std::fs::write(at.join("instance.cfg"), "[General]").unwrap();
+        let mut g = fake_game(id, name, Source::Minecraft);
+        g.install_dir = Some(at.clone());
+        (g, at.join("minecraft/saves/Castle/level.dat"))
+    };
+    let (old, was) = instance(&st, 1, "Old Pack");
+    std::fs::create_dir_all(was.parent().unwrap()).unwrap();
+    std::fs::write(&was, b"the castle").unwrap();
+    st.library = Library::new(vec![old]);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    std::fs::remove_dir_all(st.paths.home.join("instances/Old Pack")).unwrap();
+    let (new, level) = instance(&st, 2, "New Pack");
+    st.library = Library::new(vec![fake_game(3, "Another Game", Source::Desktop), new]);
+
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..3 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let row = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], start: &str| {
+        shown.iter().rev().find(|(_, g)| g.text().starts_with(start)).map(|(r, _)| *r)
+    };
+    let shown = look(&mut ui, &mut st);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Restore to a game…").expect("the button"));
+    let shown = look(&mut ui, &mut st);
+    let (mine, other) = (row(&shown, "New Pack  ·").unwrap(), row(&shown, "Another Game  ·").unwrap());
+    assert!(mine.top() < other.top(), "the launcher's own instances first");
+    click_at(&mut ui, &mut st, mine);
+    let shown = look(&mut ui, &mut st);
+    let asked = shown.iter().any(|(_, g)| g.text().starts_with("This backup is of Old Pack, not of New Pack."));
+    assert!(asked && !level.exists(), "asked first");
+    click_at(&mut ui, &mut st, drawn_last_at(&shown, "Restore").expect("the question's Restore"));
+    let shown = look(&mut ui, &mut st);
+    assert_eq!(std::fs::read(&level).unwrap(), b"the castle");
+    assert!(drawn_at(&shown, "The backups of Old Pack are listed here too.").is_some());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Not this game's").expect("the way back"));
+    let shown = look(&mut ui, &mut st);
+    assert!(drawn_at(&shown, "Restore to a game…").is_some() || drawn_at(&shown, "Old Pack").is_some());
+    assert!(st.given_to(2).is_empty() && level.exists());
+}
+
+/// A game of this name is in the library, but another has the Lutris number its backups were made under (a
+/// second computer): the page asks whose they are, and doesn't say the game isn't there.
+#[test]
+fn backups_under_another_games_number_are_asked_about_on_the_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let game = |id: i64, name: &str, number: &str| {
+        let mut g = fake_game(id, name, Source::Lutris);
+        g.source_id = number.into();
+        g
+    };
+    let saves = st.paths.home.join(".local/share/quest");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    st.library = Library::new(vec![game(1, "Made-up Quest", "12")]);
+    st.add_own_save_folder(1, saves);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    st.library = Library::new(vec![game(2, "Another Quest", "12"), game(3, "Made-up Quest", "30")]);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    let look = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let says = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().any(|(_, g)| g.text().to_lowercase().contains(&what.to_lowercase()))
+    };
+    let shown = look(&mut ui, &mut st);
+    assert!(says(&shown, "made under the number Another Quest has in Lutris now"));
+    assert!(!says(&shown, "in your library"), "both games are");
+    assert!(drawn_at(&shown, "They're Another Quest's").is_some());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Another game").expect("the other answer"));
+    let shown = look(&mut ui, &mut st);
+    assert_eq!(st.backed_up_games().iter().map(|e| e.id).collect::<Vec<_>>(), [Some(3)]);
+    assert!(drawn_at(&shown, "Restore latest").is_some() && !says(&shown, "in Lutris now"));
+}
+
+/// With its save folders left out, the question before a restore doesn't say there are no saves here.
+#[test]
+fn the_restore_question_knows_of_saves_in_left_out_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    std::fs::write(saves.join("slot.sav"), b"first").unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    // (Found by the list: a folder the player added is never left out.)
+    let list = serde_json::json!({"games": [{"name": "Made-up Quest", "files": [{"path": "<xdgData>/madeup"}]}]});
+    let at = st.paths.cache_dir.join("save-backups/manifest.json");
+    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+    std::fs::write(at, list.to_string()).unwrap();
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    st.leave_out_save_folder(1, saves.clone());
+    let mut ui = DesktopUi::new();
+    for there in [true, false] {
+        if !there {
+            std::fs::remove_dir_all(&saves).unwrap();
+        }
+        ui.push(Action::RestoreSaves(1));
+        for _ in 0..4 {
+            frame_with(&mut ui, &mut st, vec![]);
+            saves_settle(&mut st);
+        }
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let text = shown.iter().map(|(_, g)| g.text()).find(|t| t.starts_with("Restore the backup from")).unwrap();
+        assert_eq!(text.contains("There are no saves of it"), !there, "{text}");
+        click_at(&mut ui, &mut st, drawn_last_at(&shown, "Cancel").unwrap());
+        ui.dlg.saves = None;
+        st.close_saves_view();
+    }
+}
+
+/// A game's Save backups dialog says which of its backups have only its settings.
+#[test]
+fn the_dialog_says_which_backups_are_settings_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let saves = st.paths.home.join(".local/share/madeup");
+    std::fs::create_dir_all(&saves).unwrap();
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let list = serde_json::json!({"games": [{"name": "Made-up Quest", "files": [{"path": "<xdgData>/madeup"}]}]});
+    std::fs::write(st.paths.cache_dir.join("save-backups/manifest.json"), list.to_string()).unwrap();
+    for name in ["UserSettings.ini", "slot.sav"] {
+        std::fs::write(saves.join(name), name).unwrap();
+        st.back_up_saves(&[1]);
+        saves_settle(&mut st);
+    }
+    let mut ui = DesktopUi::new();
+    ui.dlg.saves = super::saves_ui::SavesDlg::open(&mut st, 1);
+    let mut shown = vec![];
+    for _ in 0..4 {
+        saves_settle(&mut st);
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    let rows: Vec<&str> = shown.iter().map(|(_, g)| g.text()).filter(|t| t.contains("· Backed up by you")).collect();
+    let said: Vec<bool> = rows.iter().map(|t| t.ends_with(" · only its settings")).collect();
+    assert_eq!(said, [false, true], "the newest first: {rows:?}");
 }
 
 /// The top bar's texts in a 1400 px window after a few frames.
@@ -2297,6 +2790,101 @@ fn a_control_taken_off_the_top_bar_is_not_drawn() {
     assert!(searching.iter().any(|s| s == "al"), "{searching:?}");
 }
 
+/// The library with a gamer card on, its level in the top bar when `chip`.
+fn card_lib(chip: bool) -> AppState {
+    let mut st = sort_lib();
+    st.config.gamer_card.show = true;
+    st.config.gamer_card.bar_chip = chip;
+    let records = crate::ui::gamer_card::fake_records(&st.library.games);
+    st.achievements.set_fake_card(records, 1);
+    st
+}
+
+/// The top bar's texts in a window `width` wide, and where the gamer card's level is.
+fn bar_at(st: &mut AppState, width: f32) -> (Vec<String>, Option<egui::Pos2>) {
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    let mut shown = vec![];
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+        out.textures_delta.clear();
+        shown = texts(&out.shapes);
+    }
+    let bar = shown.into_iter().filter(|(r, _)| r.center().y < 40.0).map(|(_, g)| g.text().to_owned()).collect();
+    (bar, ui.targets.centre(targets::Target::Feature("gamer_card")))
+}
+
+/// The gamer card's level is off until asked for, is never what pushes another control off the
+/// bar, gets shorter before it goes, and stays put when the view changes.
+#[test]
+fn the_level_in_the_top_bar_gives_way_first_and_stays_put() {
+    use crate::config::DesktopView;
+    let (mut off, mut on) = (card_lib(false), card_lib(true));
+    let level = crate::ui::gamer_card::card(&on).unwrap().level.level;
+    let (full, short) = (format!("Level {level}"), level.to_string());
+    let mut seen = vec![];
+    for width in (620..=2060).step_by(40) {
+        let mut places = vec![];
+        for view in [DesktopView::Details, DesktopView::Grid, DesktopView::List] {
+            (off.config.desktop.view, on.config.desktop.view) = (view, view);
+            let (without, none) = bar_at(&mut off, width as f32);
+            let (with, at) = bar_at(&mut on, width as f32);
+            assert_eq!(none, None, "off by default");
+            for t in &without {
+                assert!(with.contains(t), "{t} stays on a {width} px bar in {view:?}: {with:?}");
+            }
+            let form = if with.contains(&full) { 2 } else { usize::from(with.contains(&short)) };
+            assert_eq!(form > 0, at.is_some(), "{width} px, {view:?}: {with:?}");
+            places.push((form, at));
+        }
+        assert!(places.iter().all(|p| *p == places[0]), "the same in every view at {width} px: {places:?}");
+        seen.push(places[0].0);
+    }
+    assert!(seen.contains(&0) && seen.last() == Some(&2), "{seen:?}");
+}
+
+/// Widening the window never takes the level away again; it is the number alone before it goes.
+#[test]
+fn the_level_in_the_top_bar_stays_as_the_window_grows() {
+    let mut st = card_lib(true);
+    let level = crate::ui::gamer_card::card(&st).unwrap().level.level.to_string();
+    let seen: Vec<(i32, bool, bool)> = (900..=2060)
+        .step_by(10)
+        .map(|w| {
+            let (bar, at) = bar_at(&mut st, w as f32);
+            (w, at.is_some(), bar.contains(&level))
+        })
+        .collect();
+    let first = seen.iter().position(|s| s.1).expect("shown in a wide window");
+    assert!(first > 0 && seen[first].2, "the number alone first: {:?}", seen[first]);
+    assert!(seen[first..].iter().all(|s| s.1), "gone again: {:?}", seen[first..].iter().find(|s| !s.1));
+}
+
+/// Showing the level never starts the card: before it was opened the bar only names it, and a
+/// click opens it. Switched off, the card takes the level with it.
+#[test]
+fn the_top_bar_never_starts_the_gamer_card() {
+    let mut st = sort_lib();
+    st.config.gamer_card.show = true;
+    st.config.gamer_card.bar_chip = true;
+    let (bar, at) = bar_at(&mut st, 1600.0);
+    assert!(bar.iter().any(|t| t == "Gamer card"), "{bar:?}");
+    assert!(!st.achievements.card_started() && !st.config.gamer_card.started);
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    top_bar_texts(&mut ui, &mut st);
+    let at = ui.targets.centre(targets::Target::Feature("gamer_card")).or(at).unwrap();
+    click_at(&mut ui, &mut st, egui::Rect::from_center_size(at, egui::Vec2::ZERO));
+    assert!(ui.card.is_some() && st.config.gamer_card.started, "the click opens it");
+    st.config.gamer_card.show = false;
+    assert_eq!(bar_at(&mut st, 1600.0).1, None);
+}
+
 /// A right-click on the top bar, on an empty part or on a control, offers "Customise top
 /// bar…", which opens Settings → Appearance at the Top bar block.
 #[test]
@@ -2322,6 +2910,257 @@ fn a_right_click_on_the_top_bar_opens_its_settings() {
         let d = ui.dlg.settings.as_ref().expect("Settings opened");
         assert_eq!(d.tab, settings::Tab::Appearance);
     }
+}
+
+/// "Playing on launch: Settings → General…" opens While playing even when it was folded,
+/// for this visit only.
+#[test]
+fn the_playing_on_launch_link_opens_its_section() {
+    let mut st = sort_lib();
+    st.config.desktop.own_windows = false;
+    st.config.desktop.set_section_open("general.playing", true, false);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::SettingsAt(settings::Tab::General, "general.playing"));
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Set completion status to Playing when launching").is_some());
+    assert_eq!(st.config.desktop.settings_open.get("general.playing"), Some(&false), "still folded next time");
+}
+
+/// A top bar arranged in three parts: `left` after ☰, `middle` centred, `right` at the edge.
+fn arranged(
+    st: &mut AppState,
+    left: &[crate::config::TopBarItem],
+    middle: &[crate::config::TopBarItem],
+    right: &[crate::config::TopBarItem],
+) {
+    let lanes = crate::config::Lanes { left: left.to_vec(), middle: middle.to_vec(), right: right.to_vec() };
+    st.config.desktop.topbar.set_lanes(&lanes);
+}
+
+/// The top bar in a window `width` wide after a few frames: its texts and the drawing's targets.
+fn bar_ui(st: &mut AppState, width: f32) -> (Vec<String>, DesktopUi) {
+    let ctx = st.ctx().clone();
+    let mut ui = DesktopUi::new();
+    ui.targets.on = true;
+    let mut shown = vec![];
+    for _ in 0..4 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |eui| ui.show(eui, st));
+        out.textures_delta.clear();
+        shown = texts(&out.shapes);
+    }
+    let bar = shown.into_iter().filter(|(r, _)| r.center().y < 40.0).map(|(_, g)| g.text().to_owned()).collect();
+    (bar, ui)
+}
+
+/// An arranged bar draws each part where it belongs: the middle search exactly in the window's
+/// centre, the left part after ☰ and the right part at the edge, in the order given.
+#[test]
+fn an_arranged_bar_keeps_its_parts() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Views], &[I::Search], &[I::Sort, I::Reverse, I::Details]);
+    let (bar, ui) = bar_ui(&mut st, 1480.0);
+    let at = |name| ui.targets.centre(F(name)).unwrap_or_else(|| panic!("{name} on the bar: {bar:?}"));
+    assert!((at("search").x - 740.0).abs() < 1.0, "centred: {:?}", at("search"));
+    assert!(at("views").x < at("search").x && at("search").x < at("sort").x);
+    assert!(at("sort").x < at("reverse").x && at("reverse").x < at("panel_toggle").x);
+    for gone in ["group", "show", "random", "explorer_toggle"] {
+        assert_eq!(ui.targets.centre(F(gone)), None, "{gone} is off the bar");
+    }
+    assert!(at("more").x > at("search").x && at("more").x < at("sort").x, "More holds them, before Sort");
+    assert!(!bar.iter().any(|t| t.starts_with("Group:") || t.starts_with("Show:")), "{bar:?}");
+}
+
+/// The top bar's controls as the last frame drew them, by name (the view buttons as one).
+fn bar_rects(ui: &DesktopUi) -> Vec<(&'static str, egui::Rect)> {
+    ui.targets
+        .last
+        .iter()
+        .filter_map(|(t, r)| match t {
+            targets::Target::Feature(n) if r.center().y < 40.0 => Some((*n, *r)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// On a bar too narrow for everything, the middle search narrows, then joins the right part,
+/// then the extras go into More, so that no two controls are drawn over each other, at any
+/// width, narrowing or widening, wherever the search, the level and the chips are, on today's
+/// bar too; a bar that stays the same width stays as it is; and a wider window brings it all
+/// back.
+#[test]
+fn an_arranged_bar_gives_way_without_overlapping() {
+    use crate::config::{GroupBy, QuickPreset, TopBarItem as I};
+    use targets::Target::Feature as F;
+    let all_right = [I::Show, I::Random, I::Group, I::Sort, I::Reverse, I::Sidebar, I::Details];
+    type Layout<'a> = (&'a str, &'a [I], &'a [I], &'a [I]);
+    let layouts: [Layout; 7] = [
+        ("full", &[I::Name, I::Views, I::CoverSize], &[I::Search], &all_right),
+        ("search left", &[I::Views, I::Search], &[], &[I::Show, I::Group, I::Sort, I::Details]),
+        ("search in the right part", &[I::Views], &[], &[I::Sort, I::Search, I::Details]),
+        ("level right", &[I::Views], &[I::Search], &[I::Card, I::Sort, I::Reverse, I::Details]),
+        ("level in the middle", &[I::Views, I::CoverSize], &[I::Card, I::Search], &[I::Sort, I::Details]),
+        ("chips", &[I::Views], &[I::Search], &[I::Random, I::Reverse, I::Details]),
+        ("today's with chips", &[], &[], &[]),
+    ];
+    for (what, left, middle, right) in layouts {
+        let mut st = card_lib(true);
+        if what.contains("chips") {
+            st.config.desktop.topbar.set(I::Show, false);
+            st.config.desktop.topbar.set(I::Group, false);
+            st.config.desktop.preset = QuickPreset::Installed;
+            st.config.desktop.group_by = GroupBy::Source;
+        }
+        if what != "today's with chips" {
+            arranged(&mut st, left, middle, right);
+        }
+        let narrowing = (640..=1600).rev().step_by(40);
+        for width in narrowing.chain((640..=1600).step_by(40)) {
+            let w = width as f32;
+            let (_, ui) = bar_ui(&mut st, w);
+            let rects = bar_rects(&ui);
+            for (n, (a, ra)) in rects.iter().enumerate() {
+                assert!(ra.left() >= -0.5 && ra.right() <= w + 0.5, "{what}: {a} off the bar at {width} px: {rects:?}");
+                for (b, rb) in &rects[n + 1..] {
+                    assert!(
+                        !ra.shrink(0.5).intersects(rb.shrink(0.5)),
+                        "{what}: {a} and {b} drawn over each other at {width} px: {rects:?}"
+                    );
+                }
+            }
+            if !what.starts_with("today") {
+                assert!(ui.targets.centre(F("search")).is_some(), "{what}: the search stays at {width} px");
+            }
+            // Drawn again at the same width: nothing moves.
+            let (_, again) = bar_ui(&mut st, w);
+            assert_eq!(bar_rects(&again), rects, "{what}: the bar changed by itself at {width} px");
+        }
+    }
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Name, I::Views, I::CoverSize], &[I::Search], &all_right);
+    for width in [640.0, 1000.0, 1900.0] {
+        bar_ui(&mut st, width);
+    }
+    let (_, ui) = bar_ui(&mut st, 1900.0);
+    assert!((ui.targets.centre(F("search")).unwrap().x - 950.0).abs() < 1.0, "back in the middle");
+    assert!(ui.targets.centre(F("group")).is_some(), "back on the bar");
+}
+
+/// A search outside the middle takes what the rest of the bar leaves it, up to its widest, and
+/// on a short bar is a button.
+#[test]
+fn a_search_beside_other_controls_takes_the_room_they_leave() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    arranged(&mut st, &[I::Views, I::Search], &[], &[I::Sort, I::Details]);
+    let (_, ui) = bar_ui(&mut st, 1480.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    assert!((search.width() - 292.0).abs() < 1.0, "its widest, 280 px and its frame: {search:?}");
+    let (_, ui) = bar_ui(&mut st, 640.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    let more = ui.targets.last.iter().find(|(t, _)| *t == F("more")).unwrap().1;
+    assert!(search.width() > 100.0 && search.width() < 280.0, "narrower: {search:?}");
+    assert!(search.right() + 6.0 <= more.left() + 0.5, "clear of the right part: {search:?} {more:?}");
+    let (_, ui) = bar_ui(&mut st, 420.0);
+    let search = ui.targets.last.iter().find(|(t, _)| *t == F("search")).unwrap().1;
+    assert!(search.width() < 100.0, "a button on a short bar: {search:?}");
+}
+
+/// A filter or grouping that is on while its control is off the bar shows as a chip by the
+/// search; its ✕ switches it off. Sort never has one.
+#[test]
+fn a_filter_off_the_bar_shows_as_a_chip_by_the_search() {
+    use crate::config::{GroupBy, QuickPreset, TopBarItem as I};
+    use targets::Target::Feature as F;
+    for customised in [false, true] {
+        let mut st = sort_lib();
+        for item in [I::Show, I::Group, I::Sort] {
+            st.config.desktop.topbar.set(item, false);
+        }
+        if customised {
+            arranged(&mut st, &[I::Views], &[I::Search], &[I::Reverse, I::Details]);
+        }
+        let (bar, _) = bar_ui(&mut st, 1480.0);
+        assert!(!bar.iter().any(|t| t == "Installed" || t.starts_with("Grouped by")), "nothing on, no chip: {bar:?}");
+        st.config.desktop.preset = QuickPreset::Installed;
+        st.config.desktop.group_by = GroupBy::Source;
+        let mut ui = DesktopUi::new();
+        ui.targets.on = true;
+        let bar = top_bar_texts(&mut ui, &mut st);
+        assert!(bar.iter().any(|t| t == "Installed"), "{bar:?}");
+        assert!(bar.iter().any(|t| t == "Grouped by Source"), "{bar:?}");
+        let search = ui.targets.centre(F("search")).unwrap();
+        let chip = ui.targets.centre(F("chip:show")).unwrap();
+        if customised {
+            assert!((search.x - 700.0).abs() < 1.0, "the chips leave the search in the centre: {search:?}");
+        }
+        assert!(chip.x > search.x && chip.x - search.x < 300.0, "by the search: {search:?} {chip:?}");
+        // Its ✕, at its right end.
+        let x = ui.targets.centre(F("chip:show")).unwrap();
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        let label = drawn_at(&shown, "Installed").unwrap();
+        let close = egui::Rect::from_center_size(egui::pos2(label.right() + 16.0, x.y), egui::Vec2::ZERO);
+        click_at(&mut ui, &mut st, close);
+        assert_eq!(st.config.desktop.preset, QuickPreset::All, "✕ switches it off (customised: {customised})");
+        assert_eq!(st.config.desktop.group_by, GroupBy::Source, "the other stays");
+    }
+}
+
+/// With the More button switched off, the controls taken off the bar are still in the bar's
+/// right-click menu and in ☰ → Top bar, with "Show the More button again".
+#[test]
+fn controls_off_the_bar_stay_in_reach_without_the_more_button() {
+    use crate::config::TopBarItem as I;
+    use targets::Target::Feature as F;
+    let mut st = sort_lib();
+    st.config.desktop.topbar.set(I::Sort, false);
+    st.config.desktop.topbar.more = false;
+    let (_, mut ui) = bar_ui(&mut st, 1480.0);
+    assert_eq!(ui.targets.centre(F("more")), None, "switched off");
+    let at = egui::pos2(420.0, 18.0);
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+    frame_with(&mut ui, &mut st, vec![press(true)]);
+    frame_with(&mut ui, &mut st, vec![press(false)]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(drawn_at(&shown, "Sort: Name").is_some(), "{:?}", shown.iter().map(|(_, g)| g.text()).collect::<Vec<_>>());
+    let again = drawn_at(&shown, "Show the More button again").expect("offered");
+    click_at(&mut ui, &mut st, again);
+    assert!(st.config.desktop.topbar.more);
+    let (_, ui) = bar_ui(&mut st, 1480.0);
+    assert!(ui.targets.centre(F("more")).is_some(), "back");
+}
+
+/// ☰ → Top bar lists "Customise top bar…".
+#[test]
+fn the_app_menu_has_the_top_bar() {
+    let mut st = sort_lib();
+    let mut ui = DesktopUi::new();
+    let shown = top_bar_texts(&mut ui, &mut st);
+    assert!(!shown.is_empty());
+    let menu = egui::Rect::from_center_size(egui::pos2(20.0, 18.0), egui::Vec2::ZERO);
+    let shown = click_at(&mut ui, &mut st, menu);
+    let top = drawn_at(&shown, "Top bar").expect("in the menu");
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(top.center())]);
+    frame_with(&mut ui, &mut st, vec![]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let item = drawn_at(&shown, "Customise top bar…").expect("in the submenu");
+    click_at(&mut ui, &mut st, item);
+    assert_eq!(ui.dlg.settings.as_ref().map(|d| d.tab), Some(settings::Tab::Appearance));
 }
 
 /// The input of a 1400 × 900 window at `time` seconds.
@@ -2798,4 +3637,258 @@ fn the_windows_headings_leave_a_font_that_is_too_slow() {
         });
     };
     assert_eq!(frame(&st, &text), [true; 2]);
+}
+
+/// With the gamer card shown, a click anywhere in the sidebar goes back to the games: to those
+/// picked, also when they were picked already; Enter in the sidebar does too. A right-click, a
+/// click that only closes its menu, the scroll bar and the card itself leave the card open.
+#[test]
+fn a_click_in_the_sidebar_leaves_the_gamer_card() {
+    let on_card = |st: &mut AppState| {
+        let mut ui = DesktopUi::new();
+        ui.push(Action::GamerCard);
+        let mut shown = vec![];
+        for _ in 0..3 {
+            shown = frame_with(&mut ui, st, vec![]);
+        }
+        assert!(ui.card.is_some());
+        (ui, shown)
+    };
+    let mut st = card_lib(false);
+    let coll = |id, name: &str| crate::library::UserCollection { id, name: name.into(), ..Default::default() };
+    st.library.set_user_collections(vec![coll(7, "Picked")]);
+    // Rows (All games is the one shown already), a heading, and the room beside the hint.
+    for text in ["All games", "Favourites", "Steam", "Picked", "SOURCES", "Ctrl+click to pick several"] {
+        let (mut ui, shown) = on_card(&mut st);
+        let at = drawn_at(&shown, text).unwrap_or_else(|| panic!("{text} is drawn"));
+        let shown = click_at(&mut ui, &mut st, at);
+        assert!(ui.card.is_none(), "{text}");
+        assert!(drawn_at(&shown, "Back to games").is_none(), "{text}");
+    }
+    // What is picked already stays picked.
+    let (mut ui, shown) = on_card(&mut st);
+    ui.coll_sel = Some(7);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Picked").unwrap());
+    assert!(ui.card.is_none() && ui.coll_sel == Some(7));
+    let (mut ui, shown) = on_card(&mut st);
+    let steam = SrcKey::source(Source::Steam);
+    ui.src_sel = vec![steam];
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Steam").unwrap());
+    assert!(ui.card.is_none() && ui.src_sel == [steam]);
+    // The card itself, and a right-click with the click that closes its menu.
+    let (mut ui, shown) = on_card(&mut st);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Gamer card").unwrap());
+    assert!(ui.card.is_some());
+    let at = drawn_at(&shown, "Steam").unwrap().center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+    frame_with(&mut ui, &mut st, vec![press(true)]);
+    frame_with(&mut ui, &mut st, vec![press(false)]);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(ui.card.is_some() && ui.menu_open);
+    click_at(&mut ui, &mut st, drawn_at(&shown, "LIBRARY").unwrap());
+    assert!(ui.card.is_some() && !ui.menu_open, "that click closed the menu");
+    // The keyboard: into the sidebar, then Enter.
+    ui.side_nav.active = true;
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Enter)]);
+    assert!(ui.card.is_none());
+}
+
+fn key_press(key: egui::Key) -> egui::Event {
+    egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }
+}
+
+/// Esc with a menu open closes the menu, not the page behind it; the next Esc closes the page.
+#[test]
+fn esc_closes_an_open_menu_before_the_page_behind_it() {
+    let mut st = card_lib(false);
+    let mut ui = DesktopUi::new();
+    ui.push(Action::GamerCard);
+    let mut shown = vec![];
+    for _ in 0..3 {
+        shown = frame_with(&mut ui, &mut st, vec![]);
+    }
+    let at = drawn_at(&shown, "Steam").unwrap().center();
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame_with(&mut ui, &mut st, vec![egui::Event::PointerMoved(at)]);
+    frame_with(&mut ui, &mut st, vec![press(true)]);
+    frame_with(&mut ui, &mut st, vec![press(false)]);
+    frame_with(&mut ui, &mut st, vec![]);
+    assert!(ui.menu_open);
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+    frame_with(&mut ui, &mut st, vec![]);
+    assert!(!ui.menu_open && ui.card.is_some(), "only the menu is gone");
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Escape)]);
+    assert!(ui.card.is_none());
+}
+
+/// Pause game in the library: a paused game's cover says "Paused", not "Running", and its
+/// right-click menu offers Resume instead of the greyed-out "Running". A running game that isn't
+/// paused looks as it always did.
+#[test]
+fn a_paused_game_says_paused_on_its_cover_and_offers_resume_in_its_menu() {
+    let cover_words = |paused: bool| {
+        let mut st = sort_lib();
+        st.config.desktop.view = crate::config::DesktopView::Grid;
+        if paused {
+            st.launcher.pretend_paused(1);
+        } else {
+            st.launcher.pretend_running(1);
+        }
+        let ctx = st.ctx().clone();
+        let mut ui = DesktopUi::new();
+        let mut shapes = vec![];
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |eui| ui.show(eui, &mut st));
+            out.textures_delta.clear();
+            shapes = out.shapes;
+        }
+        let words: Vec<String> = texts(&shapes).into_iter().map(|(_, g)| g.text().to_string()).collect();
+        (words.iter().any(|w| w == "Running"), words.iter().any(|w| w == "Paused"))
+    };
+    assert_eq!(cover_words(false), (true, false), "running: the pill as before");
+    assert_eq!(cover_words(true), (false, true), "paused: the pill says so");
+    let menu_first = |running: bool, paused: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam)]);
+        let g = st.library.get(1).unwrap().clone();
+        let caps = StoreCaps::compute(&st, 1);
+        let ctx = egui::Context::default();
+        let mut acts = vec![];
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let lib = (&st.library, None);
+                menus::game_menu(ui, &g, running, paused, Some(&caps), lib, &DesktopUi::new().pal, &mut acts);
+            });
+        });
+        out.textures_delta.clear();
+        texts(&out.shapes).first().map(|(_, g)| g.text().to_string()).unwrap()
+    };
+    assert_eq!(menu_first(false, false), "Play");
+    assert_eq!(menu_first(true, false), "Running");
+    assert_eq!(menu_first(true, true), "Resume");
+}
+
+/// The game page's Pause / Resume button beside Stop shows by the status bar's rules: only with
+/// Pause game on and once the game itself runs (not while it starts), and a paused game keeps
+/// its Resume even with Pause game turned off since. Off and not paused: nothing new shows.
+#[test]
+fn the_game_pages_pause_button_follows_pause_games_rules() {
+    use crate::launch::LaunchEvent;
+    use details::{PlayState, pause_button};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Hades", Source::Steam)]);
+    let g = st.library.get(1).unwrap().clone();
+    st.config.controller.pause_game = true;
+    assert_eq!(pause_button(&st, &g, PlayState::Play), None, "not running");
+    st.launcher.pretend_running(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Starting), None, "still starting");
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "not seen running yet");
+    st.launcher.pretend_event(LaunchEvent::Started { id: 1 });
+    st.launcher.poll();
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(false), "Pause");
+    st.launcher.pretend_stop_asked(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "closing");
+    st.launcher.pretend_stopped(1);
+    st.launcher.pretend_running(1);
+    st.launcher.pretend_event(LaunchEvent::Started { id: 1 });
+    st.launcher.poll();
+    st.config.controller.pause_game = false;
+    assert_eq!(pause_button(&st, &g, PlayState::Running), None, "switched off: as before");
+    st.launcher.pretend_stopped(1);
+    st.launcher.pretend_paused(1);
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true), "Resume stays while paused");
+    st.config.controller.pause_game = true;
+    assert_eq!(pause_button(&st, &g, PlayState::Running), Some(true));
+}
+
+/// With Pause game's button beside it, Stop gives up exactly that button's room, so the icons
+/// after it keep their place; at the details panel's narrowest the row still fits on one line.
+/// Without the button the Play button is as wide as it always was.
+#[test]
+fn the_pause_button_takes_its_room_from_stop() {
+    use details::play_width;
+    let (s, gap, label) = (36.0, 8.0, 40.0);
+    // Before Pause game: Play fills what the icons leave, from its label + 60 up to 210.
+    assert_eq!(play_width(600.0, label, s, gap, None), 210.0);
+    assert_eq!(play_width(300.0, label, s, gap, None), 300.0 - 3.0 * (s + gap));
+    assert_eq!(play_width(150.0, label, s, gap, None), label + 60.0);
+    for avail in [268.0, 300.0, 400.0, 600.0, 900.0] {
+        let without = play_width(avail, label, s, gap, None);
+        let with = play_width(avail, label, s, gap, Some(s));
+        assert_eq!(with + s + gap, without, "{avail}: the icons after it don't move");
+    }
+    // The details panel at its narrowest (300, 268 inside its margins): Stop, Pause and the
+    // three icons fit on one line.
+    let row = play_width(268.0, label, s, gap, Some(s)) + (s + gap) + 3.0 * (s + gap);
+    assert!(row <= 268.0, "{row}");
+    // Narrower still, Stop stays readable: its label and icon, closer together.
+    assert_eq!(play_width(150.0, label, s, gap, Some(s)), label + 44.0);
+}
+
+/// In Settings → Appearance → Top bar a tile is picked up with Enter, carried with the arrows,
+/// put down with Enter and taken off the bar with Delete; the bar follows.
+#[test]
+fn a_top_bar_tile_moves_with_the_keys() {
+    use crate::config::TopBarItem as I;
+    let mut st = sort_lib();
+    st.config.desktop.own_windows = false;
+    let mut ui = DesktopUi::new();
+    ui.push(Action::SettingsAt(settings::Tab::Appearance, "appearance.topbar"));
+    for _ in 0..3 {
+        frame_with(&mut ui, &mut st, vec![]);
+    }
+    frame_with(&mut ui, &mut st, vec![]);
+    let d = ui.dlg.settings.as_ref().expect("Settings open");
+    assert!(d.opened.contains("appearance.topbar"), "the Top bar section opened");
+    // The Search tile (its id, as the editor gives it).
+    let search = egui::Id::unique(("ls_topbar_tile", "search"));
+    st.ctx().memory_mut(|m| m.request_focus(search));
+    frame_with(&mut ui, &mut st, vec![]);
+    let key = |k| egui::Event::Key {
+        key: k,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    for k in [egui::Key::Enter, egui::Key::ArrowLeft, egui::Key::Enter] {
+        frame_with(&mut ui, &mut st, vec![key(k)]);
+    }
+    let tb = &st.config.desktop.topbar;
+    assert!(tb.customised(), "{tb:?}");
+    assert_eq!(tb.lanes().middle, [I::Search], "one step left: into the middle");
+    let focus = st.ctx().memory(|m| m.focused());
+    assert_eq!(focus, Some(search), "the focus stays on the tile");
+    frame_with(&mut ui, &mut st, vec![key(egui::Key::Delete)]);
+    assert!(!st.config.desktop.topbar.shows(I::Search), "Delete takes it off the bar");
+    frame_with(&mut ui, &mut st, vec![key(egui::Key::Enter)]);
+    assert!(st.config.desktop.topbar.shows(I::Search), "Enter off the bar puts it back");
+    // Esc puts a carried tile down and leaves Settings open; Delete works while carried too.
+    for k in [egui::Key::Enter, egui::Key::Escape] {
+        frame_with(&mut ui, &mut st, vec![key(k)]);
+    }
+    assert!(ui.dlg.settings.is_some(), "Esc on a carried tile keeps Settings open");
+    assert!(st.config.desktop.topbar.shows(I::Search));
+    for k in [egui::Key::Enter, egui::Key::Delete] {
+        frame_with(&mut ui, &mut st, vec![key(k)]);
+    }
+    assert!(!st.config.desktop.topbar.shows(I::Search), "Delete on a carried tile takes it off");
+    assert!(ui.dlg.settings.is_some());
 }

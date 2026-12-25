@@ -14,6 +14,7 @@ mod addons;
 mod ambient;
 mod artwork;
 mod backups;
+mod card_choices;
 mod card_page;
 mod cleanup;
 mod credits;
@@ -55,6 +56,7 @@ mod statusbar;
 mod style;
 mod targets;
 mod theme_creator;
+mod tiles;
 mod topbar;
 mod undo;
 pub(crate) mod update_ui;
@@ -124,6 +126,8 @@ pub(crate) struct StoreCaps {
     pub save_backups: bool,
     /// It has a backup to restore (right-click → Restore saves…).
     pub has_backup: bool,
+    /// … of its settings alone.
+    pub settings_backup: bool,
 }
 
 impl StoreCaps {
@@ -140,6 +144,7 @@ impl StoreCaps {
             save_backups: st.config.save_backups.enabled
                 && st.library.get(id).is_some_and(crate::saves_app::can_back_up),
             has_backup: st.latest_backup(id).is_some(),
+            settings_backup: st.latest_backup(id).is_some_and(|b| b.settings),
         }
     }
 }
@@ -173,6 +178,9 @@ pub struct DesktopUi {
     pub(crate) backups: Option<backups::BackupsPage>,
     /// The gamer card page, shown instead of the games while open (card_page.rs).
     pub(crate) card: Option<card_page::CardPage>,
+    /// A menu or drop-down was open in the last frame. (egui's `any_popup_open` only knows those
+    /// drawn so far in this one.)
+    menu_open: bool,
     /// Collapsed explorer sections (by key: "library", "sources", "tags", "genre", …).
     pub(crate) collapsed: Vec<String>,
     /// The user's collection shown instead of a Library entry (by id).
@@ -313,6 +321,7 @@ impl Default for DesktopUi {
             stats: None,
             backups: None,
             card: None,
+            menu_open: false,
             collapsed: vec!["developer".into(), "publisher".into()],
             coll_sel: None,
             coll_dlg: None,
@@ -428,6 +437,7 @@ impl DesktopUi {
     pub fn show(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let t0 = Instant::now();
         self.show_inner(ui, st);
+        self.menu_open = ui.ctx().any_popup_open();
         if let Some((sum, n, max)) = &mut self.timing {
             let el = t0.elapsed();
             *sum += el;

@@ -6,8 +6,8 @@
 use super::*;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{short_path, size_label};
-use crate::ui::desktop::add::{Pick, PickKind};
-use crate::ui::desktop::emulation_ui::{card, empty_row, plural, row, row_separator, tone};
+use crate::ui::desktop::Action;
+use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, experimental_tag, plural, row, row_separator, tone};
 
 /// Choices for the limit per game and in total, in MB.
 const GAME_LIMITS_MB: [u64; 5] = [512, 1024, 2048, 5 * 1024, 10 * 1024];
@@ -18,8 +18,6 @@ const TOTAL_LIMITS_MB: [u64; 5] = [5 * 1024, 10 * 1024, 20 * 1024, 50 * 1024, 10
 pub(crate) struct SavesPage {
     /// What the backups use was asked for since the page opened.
     counted: bool,
-    /// "Change…": the folder picker.
-    pick: Option<Pick>,
     /// Testing hook (`settings-save-backups-advanced`): open the Advanced fold once.
     pub(crate) open_advanced: bool,
     /// "Show backups" was clicked: Settings closes and the Save backups page opens.
@@ -39,7 +37,10 @@ const LISTED: usize = 10;
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
     let p = &mut d.saves;
     let mut ch = false;
-    heading(ui, "Save backups", pal);
+    let title = rows::page_heading(ui, "Save backups", pal);
+    experimental_tag(ui, title.rect, pal);
+    ui.add(egui::Label::new(RichText::new(crate::saves::EXPERIMENTAL_NOTE).size(12.5).color(pal.dim)).wrap());
+    ui.add_space(6.0);
     let c = &mut st.config.save_backups;
     let mut switched = false;
     card(ui, pal, |ui| {
@@ -63,10 +64,24 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
             ch |= switch_row(
                 ui,
                 "Mark games that are backed up",
-                "A floppy disk with a tick beside the game's name, and on its page.",
+                "A floppy disk with a tick on games whose saves are backed up.",
                 &mut c.show_mark,
                 pal,
             );
+            if c.show_mark {
+                let sub = |ui: &mut Ui, title: &str, says: &str, on: &mut bool| {
+                    let mut changed = false;
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0);
+                        ui.vertical(|ui| changed = switch_row(ui, title, says, on, pal));
+                    });
+                    changed
+                };
+                ch |= sub(ui, "In the game list", "Beside the game's name.", &mut c.mark_list);
+                let page =
+                    "It also says there when the saves changed since the last backup, and offers to back them up.";
+                ch |= sub(ui, "On the game's page", page, &mut c.mark_page);
+            }
         }
     });
     if switched {
@@ -82,7 +97,6 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
         st.count_saves();
         st.count_cloud_games();
     }
-    ch |= poll_pick(st, p);
     ui.add_space(14.0);
     ch |= folder_and_totals(ui, st, p, pal);
     backups_list(ui, st, p, pal);
@@ -97,20 +111,6 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     ch
 }
 
-/// The folder picked with Change… arrived: backups go there from now on.
-fn poll_pick(st: &mut AppState, p: &mut SavesPage) -> bool {
-    let Some(picked) = p.pick.as_ref().and_then(Pick::poll) else { return false };
-    p.pick = None;
-    let Some(dir) = picked.into_iter().next() else { return false };
-    if !st.keepable(&dir) {
-        return false;
-    }
-    let c = &mut st.config.save_backups;
-    c.folder = (dir != crate::saves::default_folder(&st.paths)).then_some(dir);
-    st.count_saves();
-    true
-}
-
 /// The backup folder (Open, Change…), the space they may use, what they use, "Back up all games
 /// now" and its progress, and the last time the limits removed something.
 fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pal) -> bool {
@@ -118,11 +118,21 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
     let folder = st.config.save_backups.folder(&st.paths);
     let shown = short_path(&folder, &st.paths.home);
     let (mut open, mut change, mut all, mut show) = (false, false, false, false);
-    let picking = p.pick.is_some();
+    let picking = st.picking_backup_folder();
     let (uses, sub) = uses_line(st);
     let progress = st.saves.progress.clone();
+    let away = st.backup_folder_away(None);
+    let mut act = None;
     card(ui, pal, |ui| {
-        row(ui, pal, "Backup folder", &[(shown, pal.dim)], |ui| {
+        let folder = match &away {
+            Some(line) => (format!("{line}. {}", crate::saves::away::CONNECT), tone(ChipTone::Warn, pal)),
+            None => (shown, pal.dim),
+        };
+        row(ui, pal, "Backup folder", &[folder], |ui| {
+            if away.is_some() {
+                act = crate::ui::desktop::details::saves::folder_away_buttons(ui);
+                return;
+            }
             change = ui
                 .add_enabled(!picking, egui::Button::new("Change…"))
                 .on_hover_text(
@@ -169,6 +179,11 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         ui.add_space(4.0);
         hint_text(ui, n, pal);
     }
+    match act {
+        Some(Action::StartBackupsAgain) => st.start_backups_again(),
+        Some(_) => change = !picking,
+        None => {}
+    }
     if open {
         st.open_saves_folder(None);
     }
@@ -179,7 +194,7 @@ fn folder_and_totals(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pa
         p.show = true;
     }
     if change {
-        p.pick = Some(Pick::start(ui.ctx(), PickKind::Folder, "Choose where save backups go", Some(folder)));
+        st.pick_backup_folder();
     }
     ch
 }
@@ -228,6 +243,9 @@ fn backups_list(ui: &mut Ui, st: &mut AppState, p: &mut SavesPage, pal: &Pal) {
             plural(e.backups.len(), "backup", "backups"),
             size_label(e.bytes)
         );
+        if e.only_settings() {
+            sub.push_str(" · only its settings, not its saves");
+        }
         if e.id.is_none() {
             sub.push_str(" · not in your library");
         }
@@ -317,13 +335,16 @@ fn uses_line(st: &AppState) -> (String, String) {
     let Some(t) = &st.saves.totals else {
         return ("Adding up your backups…".into(), String::new());
     };
+    if t.away.is_some() {
+        return ("Your backups can't be read now".into(), "The backup folder isn't there".into());
+    }
     if t.backups == 0 {
         return ("No backups yet".into(), "Play a game, or back up all saves now".into());
     }
     let mut sub =
         format!("{} of {}", plural(t.backups, "backup", "backups"), plural(t.games, "game's saves", "games' saves"));
     if st.config.save_backups.total_limit_mb.is_some_and(|mb| t.bytes > mb.saturating_mul(1024 * 1024)) {
-        sub.push_str(" · Over the space you set: the oldest go at the next backup");
+        sub.push_str(" · Over the space you set: the oldest go at the next backup, except those always kept");
     }
     (format!("Backups use {}", size_label(t.bytes)), sub)
 }
@@ -343,8 +364,9 @@ fn advanced(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
     });
     hint_text(
         ui,
-        "Over a limit, the oldest backups go first. Each game's newest backup, and the backups made before a \
-         restore, are always kept. This page notes the latest removal until Lodestar closes.",
+        "Over a limit, the oldest backups go first. Always kept: each game's newest backup from each place it has \
+         saved in, one that held far more than the later ones, the one you last restored, and those made before a \
+         restore. This page notes the latest removal until Lodestar closes.",
         pal,
     );
     ui.add_space(8.0);

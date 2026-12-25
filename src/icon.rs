@@ -8,7 +8,9 @@
 
 pub mod child;
 pub mod custom;
+pub(crate) mod kde;
 pub mod menu;
+pub(crate) mod wayland;
 
 use parking_lot::RwLock;
 use std::path::Path;
@@ -30,11 +32,21 @@ pub struct Builtin {
 
 /// The icon Lodestar uses unless the user picks another one, and the one install.sh and the
 /// AppImage put in the menu.
-pub const DEFAULT: &str = "classic";
+pub const DEFAULT: &str = "aurora";
 
 /// Every built-in icon, in the order Settings shows them.
 pub const BUILTINS: &[Builtin] = &[
-    Builtin { id: "classic", name: "Classic", full: include_bytes!("../packaging/lodestar.svg"), small: &[] },
+    Builtin {
+        id: "aurora",
+        name: "Aurora",
+        full: include_bytes!("../assets/app-icons/aurora.svg"),
+        small: &[
+            (16, include_bytes!("../assets/app-icons/aurora-16.svg")),
+            (22, include_bytes!("../assets/app-icons/aurora-22.svg")),
+            (24, include_bytes!("../assets/app-icons/aurora-24.svg")),
+            (32, include_bytes!("../assets/app-icons/aurora-32.svg")),
+        ],
+    },
     Builtin {
         id: "star-chart",
         name: "Star chart",
@@ -51,15 +63,6 @@ pub const BUILTINS: &[Builtin] = &[
         small: &[
             (16, include_bytes!("../assets/app-icons/star-chart-bold-16.svg")),
             (32, include_bytes!("../assets/app-icons/star-chart-bold-32.svg")),
-        ],
-    },
-    Builtin {
-        id: "aurora",
-        name: "Aurora",
-        full: include_bytes!("../assets/app-icons/aurora.svg"),
-        small: &[
-            (16, include_bytes!("../assets/app-icons/aurora-16.svg")),
-            (32, include_bytes!("../assets/app-icons/aurora-32.svg")),
         ],
     },
     Builtin {
@@ -99,6 +102,15 @@ pub const BUILTINS: &[Builtin] = &[
         ],
     },
 ];
+
+/// Icons Lodestar no longer offers (Classic, the default up to 0.18.22), kept only to know their
+/// files in the app menu as Lodestar's own and put the icon in use there instead (`menu`).
+pub const RETIRED: &[Builtin] = &[Builtin {
+    id: "classic",
+    name: "Classic",
+    full: include_bytes!("../assets/app-icons/retired/classic.svg"),
+    small: &[],
+}];
 
 /// The built-in icon `id` names.
 pub fn builtin(id: &str) -> Option<&'static Builtin> {
@@ -212,7 +224,8 @@ pub fn current() -> Art {
     CURRENT.read().clone().unwrap_or(Art::Builtin(default_builtin()))
 }
 
-/// Use `art` from now on (window and tray; the app sends the window its new icon).
+/// Use `art` from now on (window and tray; on X11 the app sends the window its new icon, on
+/// Wayland `wayland` does).
 pub fn set_current(art: Art) {
     *CURRENT.write() = Some(art);
     GENERATION.fetch_add(1, Ordering::Relaxed);
@@ -248,7 +261,11 @@ pub(crate) fn png(art: &Art, size: u32) -> anyhow::Result<Vec<u8>> {
 /// Write `<hicolor>/<N>x<N>/apps/lodestar.png` for the usual sizes plus the scalable SVG, of the
 /// default icon (what install.sh and the AppImage put in the menu).
 pub fn export(hicolor: &Path) -> anyhow::Result<()> {
-    let art = Art::Builtin(default_builtin());
+    export_icon(hicolor, default_builtin())
+}
+
+pub(crate) fn export_icon(hicolor: &Path, icon: &'static Builtin) -> anyhow::Result<()> {
+    let art = Art::Builtin(icon);
     for size in EXPORT_SIZES {
         let dir = hicolor.join(format!("{size}x{size}/apps"));
         std::fs::create_dir_all(&dir)?;
@@ -256,7 +273,7 @@ pub fn export(hicolor: &Path) -> anyhow::Result<()> {
     }
     let dir = hicolor.join("scalable/apps");
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join("lodestar.svg"), default_builtin().svg())?;
+    std::fs::write(dir.join("lodestar.svg"), icon.svg())?;
     Ok(())
 }
 

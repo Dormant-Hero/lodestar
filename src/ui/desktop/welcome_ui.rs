@@ -92,12 +92,13 @@ pub(super) fn show(ctx: &egui::Context, st: &mut AppState, pal: &Pal) {
              Settings → Metadata.",
             pal,
         );
+        app_menu_line(ui, st, pal);
 
         let can_continue = !key.trim().is_empty() && check != Some(KeyCheck::Rejected);
         let buttons = Buttons::primary("Continue", can_continue)
             .cancel("Skip for now")
             .disabled_hint("Paste a key first, or skip for now");
-        let f = footer(ui, pal, buttons, |ui| hint_text(ui, &format!("You can add it later in {KEY_LATER}."), pal));
+        let f = footer(ui, pal, buttons, |ui| hint_text(ui, &format!("Add a key later in {KEY_LATER}."), pal));
         if f.primary {
             answer = Some(true);
         } else if f.cancel {
@@ -107,6 +108,29 @@ pub(super) fn show(ctx: &egui::Context, st: &mut AppState, pal: &Pal) {
     // Escape: not now (the toast says where the key goes later).
     if let Some(use_key) = answer.or(close.then_some(false)) {
         st.finish_welcome(use_key);
+    }
+}
+
+/// For an AppImage that isn't in the app menu: one line to add it (app_menu_app.rs). It is in
+/// Settings → General too.
+fn app_menu_line(ui: &mut Ui, st: &AppState, pal: &Pal) {
+    let Some(shown) = st.app_menu() else { return };
+    let missing = shown.state == Some(crate::app_menu::State::Missing);
+    if !missing && shown.last.is_none() {
+        return;
+    }
+    ui.add_space(4.0);
+    if let Some(text) = shown.last_text() {
+        hint_text(ui, text, pal);
+    }
+    if missing {
+        ui.horizontal(|ui| {
+            hint_text(ui, "Lodestar isn't in your app menu yet.", pal);
+            let add = egui::Button::new("Add it").small();
+            if ui.add_enabled(!shown.busy, add).on_hover_text(crate::app_menu_app::WHY).clicked() {
+                st.change_app_menu(crate::app_menu_app::Do::Add);
+            }
+        });
     }
 }
 
@@ -166,6 +190,20 @@ mod tests {
 
     /// One frame of the step on a 1280×800 window with `events`.
     fn frame(st: &mut AppState, events: Vec<Event>) {
+        run(st, events);
+    }
+
+    /// Where the step shows `text`.
+    fn place_of(st: &mut AppState, text: &str) -> Option<egui::Rect> {
+        run(st, vec![]).into_iter().find_map(|c| match c.shape {
+            egui::Shape::Text(t) if t.galley.job.text == text => {
+                Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+            }
+            _ => None,
+        })
+    }
+
+    fn run(st: &mut AppState, events: Vec<Event>) -> Vec<egui::epaint::ClippedShape> {
         let ctx = st.ctx().clone();
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1280.0, 800.0))),
@@ -173,7 +211,9 @@ mod tests {
             ..Default::default()
         };
         let pal = super::Pal::default();
-        ctx.run_ui(input, |ui| super::show(&ui.ctx().clone(), st, &pal)).textures_delta.clear();
+        let mut out = ctx.run_ui(input, |ui| super::show(&ui.ctx().clone(), st, &pal));
+        out.textures_delta.clear();
+        out.shapes
     }
 
     fn click(at: egui::Pos2) -> [Vec<Event>; 3] {
@@ -184,6 +224,31 @@ mod tests {
             modifiers: Default::default(),
         };
         [vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)]]
+    }
+
+    /// Only an AppImage that isn't in the app menu is offered it, and only the click adds it.
+    #[test]
+    fn the_app_menu_is_offered_and_added_by_a_click_only() {
+        use crate::app_menu::State;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(tmp.path());
+        st.welcome.open = true;
+        st.look_at_app_menu();
+        frame(&mut st, vec![]);
+        assert_eq!(st.app_menu(), None);
+        let app = tmp.path().join("Lodestar.AppImage");
+        st.app_menu.appimage = Some(app.clone());
+        st.look_at_app_menu();
+        for _ in 0..3 {
+            frame(&mut st, vec![]);
+        }
+        assert_eq!(st.app_menu().unwrap().state, Some(State::Missing), "showing it adds nothing");
+        let at = place_of(&mut st, "Add it").expect("offered").center();
+        for events in click(at) {
+            frame(&mut st, events);
+        }
+        assert_eq!(st.app_menu().unwrap().state, Some(State::Ours(app)));
+        assert!(st.welcome.open, "the step goes on");
     }
 
     #[test]

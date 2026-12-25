@@ -10,6 +10,7 @@ mod achievements;
 mod act;
 mod backups;
 mod card;
+mod card_choice;
 pub(crate) mod categories;
 pub(crate) mod combo;
 mod credits;
@@ -148,7 +149,7 @@ pub struct ControllerUi {
     achievements: Option<achievements::AchievementList>,
     /// A game's play sessions (the game menu's "Play history").
     history: Option<history::HistoryList>,
-    /// The gamer card (Library → Gamer card, or the level chip).
+    /// The gamer card (Menu → Gamer card, or the level chip).
     card: Option<card::CardView>,
     /// Where the level chip was drawn (a click opens the card).
     card_chip: Option<Rect>,
@@ -1311,7 +1312,7 @@ impl ControllerUi {
         if !self.shown_prompts.replace(prompts).is_some_and(|p| p != prompts) {
             return;
         }
-        if let Some(m) = self.menus.iter_mut().find(|m| m.kind == MenuKind::Themes) {
+        for m in self.menus.iter_mut().filter(|m| m.kind == MenuKind::Themes || card_choice::chooses(&m.kind)) {
             m.subtitle = Some(Self::theme_menu_subtitle(st));
         }
         if self.menus.iter().any(|m| m.kind == MenuKind::Quick) {
@@ -1423,7 +1424,19 @@ impl ControllerUi {
         let Some(m) = self.menus.last_mut() else {
             return false;
         };
-        let out = m.draw(ui.painter(), ui.max_rect(), look, now, dt, pointer);
+        let choosing_card = card_choice::chooses(&m.kind);
+        if choosing_card {
+            m.reserve = card_choice::reserve(m, ui.max_rect(), look);
+        }
+        let mut out = m.draw(ui.painter(), ui.max_rect(), look, now, dt, pointer);
+        if choosing_card {
+            // The mouse moves the highlight too: what is shown is always what A keeps.
+            if let Some(i) = out.pointed.filter(|i| *i != m.sel) {
+                m.sel = i;
+                out.animating = true;
+            }
+            card_choice::draw(ui.painter(), st, m, out.reserved, ui.max_rect(), look, now);
+        }
         if let Some(t) = out.tab {
             self.settings_tab(st, t);
         } else if let Some(i) = out.clicked {

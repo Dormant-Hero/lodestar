@@ -174,20 +174,30 @@ pub(crate) fn play_entry(
 }
 
 /// Right-click menu for a game (shared by every view). `caps`: its store actions, when known
-/// (they are for the selected game, which a right-click selects).
+/// (they are for the selected game, which a right-click selects). `paused`: the running game is
+/// paused (Pause game): its first entry is Resume.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn game_menu(
     ui: &mut egui::Ui,
     g: &Game,
     running: bool,
+    paused: bool,
     caps: Option<&StoreCaps>,
     (lib, cur): (&crate::library::Library, Option<u64>),
     pal: &Pal,
     actions: &mut Vec<Action>,
 ) {
     ui.set_min_width(210.0);
-    let (play_label, enabled) = play_entry(g, running, caps, lib);
+    let resume = running && paused;
+    let (play_label, enabled) = if resume { ("Resume", true) } else { play_entry(g, running, caps, lib) };
     if ui.add_enabled(enabled, egui::Button::new(play_label)).clicked() {
-        actions.push(if g.installed { Action::Play(g.id) } else { Action::Install(g.id) });
+        actions.push(if resume {
+            Action::Pause(g.id, false)
+        } else if g.installed {
+            Action::Play(g.id)
+        } else {
+            Action::Install(g.id)
+        });
     }
     super::emulation_ui::play_menu_entries(ui, g, g.installed && !running, actions);
     action_entries(ui, g, g.installed && !running, actions);
@@ -250,7 +260,10 @@ pub(crate) fn game_menu(
         actions.push(Action::SaveBackups(g.id));
     }
     if caps.is_some_and(|c| c.save_backups && c.has_backup)
-        && ui.button("Restore saves…").on_hover_text("Put back its newest backup (it asks first)").clicked()
+        && ui
+            .button(if caps.is_some_and(|c| c.settings_backup) { "Restore settings…" } else { "Restore saves…" })
+            .on_hover_text("Put back its newest backup (it asks first)")
+            .clicked()
     {
         actions.push(Action::RestoreSaves(g.id));
     }
@@ -461,7 +474,7 @@ fn completion_hint(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         .on_hover_text("Lodestar can set a game to Playing by itself when you start it")
         .clicked()
     {
-        actions.push(Action::Settings(settings::Tab::General));
+        actions.push(Action::SettingsAt(settings::Tab::General, "general.playing"));
     }
 }
 

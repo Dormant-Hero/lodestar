@@ -103,12 +103,16 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
     Request {
         backup: &f.backup,
         game: game(),
+        split: Default::default(),
+        store_name: String::new(),
         also: vec![],
+        place: &|i| Ok(Placed { roots: i.roots.clone(), left: vec![] }),
         fits: &|_| true,
         shared: &|_| false,
         fits_file: &|_| false,
         watch_dirs: vec![],
         steam_appid: None,
+        windows: false,
         folder: &f.folder,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
@@ -120,7 +124,7 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
 }
 
 fn undo_backups(f: &Fx) -> Vec<archive::Index> {
-    super::super::store::list_game(&f.folder, &game())
+    super::super::store::list_game(&f.folder, &game(), &Default::default())
         .into_iter()
         .filter(|b| b.kind == archive::Kind::BeforeRestore)
         .map(|b| archive::verify(&b.path).unwrap())
@@ -373,7 +377,7 @@ fn the_saves_you_had_stay_after_many_restores() {
         if done.same {
             assert_eq!(done.undo, None, "a restore that changes nothing keeps no undo");
         }
-        super::super::store::enforce(&f.folder, &limits, done.undo.as_slice(), 9_000);
+        super::super::store::enforce(&f.folder, None, &limits, done.undo.as_slice(), 9_000);
     }
     let undo = undo_backups(&f);
     assert_eq!(undo.len(), 1);
@@ -385,7 +389,7 @@ fn the_saves_you_had_stay_after_many_restores() {
     );
     // The saves become what they were again (the player went back in the game); restoring once
     // more finds the same saves in the earlier undo and keeps no second copy.
-    let first = super::super::store::list_game(&f.folder, &game())
+    let first = super::super::store::list_game(&f.folder, &game(), &Default::default())
         .into_iter()
         .find(|b| b.kind == archive::Kind::BeforeRestore)
         .unwrap()
@@ -413,7 +417,7 @@ fn only_this_games_backup_and_folders() {
     // the saves it replaces are kept with its backups now.
     other.also = vec![game().key()];
     restore(&other, Faults::default()).unwrap();
-    let kept = super::super::store::list_game(&f.folder, &other.game);
+    let kept = super::super::store::list_game(&f.folder, &other.game, &Default::default());
     assert_eq!(kept.iter().map(|b| b.kind).collect::<Vec<_>>(), [archive::Kind::BeforeRestore]);
     let f = fx();
     let before = snapshot(&f.home);
@@ -515,6 +519,47 @@ fn never_through_a_link() {
     fs::rename(&h.saves, &real).unwrap();
     std::os::unix::fs::symlink(&real, &h.saves).unwrap();
     assert!(matches!(restore(&req(&h, &idle), Faults::default()), Err(Error::Link(_))));
+}
+
+/// … and the folders after the one left out are restored from their own files in the zip.
+#[test]
+fn a_folder_after_one_through_a_link_restores_its_own_files() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let user = home.join("pfx/drive_c/users/steamuser");
+    let (real, other) = (user.join("Documents/MadeUp"), user.join("Saved Games/MadeUp"));
+    put(&real.join("slot.sav"), b"NEW slot");
+    put(&other.join("slot.sav"), b"NEW, other");
+    put(&other.join("only.sav"), b"NEW, only there");
+    std::os::unix::fs::symlink("./Documents", user.join("My Documents")).unwrap();
+    let root = |path: &Path, files: &[&str]| RootIn {
+        path: path.to_path_buf(),
+        portable: String::new(),
+        files: files.iter().map(PathBuf::from).collect(),
+    };
+    let plan = Plan {
+        game: game(),
+        kind: archive::Kind::Manual,
+        created: 1_000,
+        roots: vec![
+            root(&real, &["slot.sav"]),
+            root(&user.join("My Documents/MadeUp"), &["slot.sav"]),
+            root(&other, &["only.sav", "slot.sav"]),
+        ],
+        skipped: vec![],
+    };
+    let folder = home.join("backups");
+    let backup = super::super::store::new_path(&super::super::store::game_dir(&folder, &game()), 1_000);
+    archive::write(&backup, &plan).unwrap();
+    for f in [real.join("slot.sav"), other.join("slot.sav"), other.join("only.sav")] {
+        put(&f, b"old");
+    }
+    let journal = home.join("data");
+    fs::create_dir_all(&journal).unwrap();
+    let f = Fx { _t: t, home: home.clone(), saves: real.clone(), folder, journal, backup };
+    assert_eq!(restore(&req(&f, &idle), Faults::default()).unwrap().written, 3);
+    let now = [real.join("slot.sav"), other.join("slot.sav"), other.join("only.sav")].map(|p| fs::read(p).unwrap());
+    assert_eq!(now, [b"NEW slot".to_vec(), b"NEW, other".to_vec(), b"NEW, only there".to_vec()]);
 }
 
 /// A backup from 0.18.19 / 0.18.20 that holds a Proton save folder twice (once through the
@@ -659,7 +704,7 @@ fn a_damaged_or_tampered_backup_is_refused() {
     let idx = Index {
         format: 1,
         game: game(),
-        roots: vec![archive::RootRec { path: g.saves.to_string_lossy().into(), portable: String::new() }],
+        roots: vec![archive::RootRec { path: g.saves.to_string_lossy().into(), ..Default::default() }],
         files: vec![archive::FileRec {
             root: 0,
             rel: "../../.bashrc".into(),
@@ -911,4 +956,71 @@ fn putting_back_never_follows_a_link_made_since() {
     assert_eq!(fs::read(elsewhere.join("b.sav")).unwrap(), b"NEW slot B");
     assert_eq!(fs::read(f.saves.join("sub_b.sav.before-restore")).unwrap(), b"old slot B");
     assert!(r.message().contains(".before-restore"), "{}", r.message());
+}
+
+/// Stopped at any point while putting saves in another place than they were backed up from: they are
+/// put back as they were there, and the old place is never touched.
+#[test]
+fn an_interrupted_restore_to_another_place_is_put_back_there() {
+    let points = [Point::Stage(1), Point::Aside(0), Point::Place(0), Point::Place(2), Point::Commit];
+    for crash in points {
+        let f = fx();
+        let new = f.home.join("elsewhere/madeup");
+        put(&new.join("a.sav"), b"slot A in the new place");
+        let (old_before, new_before) = (snapshot(&f.saves), snapshot(&f.home.join("elsewhere")));
+        let place = |i: &Index| {
+            let mut roots = i.roots.clone();
+            roots[0].path = new.to_string_lossy().into_owned();
+            Ok(Placed { roots, left: vec![] })
+        };
+        let mut r = req(&f, &idle);
+        r.place = &place;
+        assert!(restore(&r, Faults { crash: Some(crash), fail: None }).is_err(), "{crash:?}");
+        assert!(journal_path(&f.journal).exists(), "{crash:?}");
+        let done = recover(&f.journal, &|w| {
+            assert_eq!(w.roots, std::slice::from_ref(&new), "what may write the new place is watched");
+            Ok(())
+        });
+        assert!(done.is_some_and(|d| d.settled), "{crash:?}");
+        assert_eq!(snapshot(&f.home.join("elsewhere")), new_before, "{crash:?}");
+        assert_eq!(snapshot(&f.saves), old_before, "{crash:?}");
+        // Then it goes through, and says where.
+        let done = restore(&r, Faults::default()).unwrap();
+        assert_eq!(done.moved, [(f.saves.clone(), new.clone())]);
+        assert_eq!(fs::read(new.join("a.sav")).unwrap(), b"NEW slot A");
+        assert_eq!(snapshot(&f.saves), old_before, "{crash:?}");
+        let undo = undo_backups(&f);
+        assert_eq!(undo.last().unwrap().roots[0].path, new.to_string_lossy(), "the undo is of the new place");
+    }
+}
+
+/// The new place goes through the same checks as any: the folders allowed, no links.
+#[test]
+fn a_new_place_is_checked_like_any() {
+    let f = fx();
+    let before = snapshot(&f.home);
+    let outside = f._t.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, f.home.join("link")).unwrap();
+    let mut with = snapshot(&f.home);
+    for (to, want) in [
+        (outside.join("x"), Error::NotAllowed(outside.join("x"))),
+        (f.folder.join("x"), Error::NotAllowed(f.folder.join("x"))),
+        (f.home.join("a/../../x"), Error::NotAllowed(f.home.join("a/../../x"))),
+        (f.home.join("link/x"), Error::Link(f.home.join("link"))),
+    ] {
+        let place = |i: &Index| {
+            let mut roots = i.roots.clone();
+            roots[0].path = to.to_string_lossy().into_owned();
+            Ok(Placed { roots, left: vec![] })
+        };
+        let mut r = req(&f, &idle);
+        r.place = &place;
+        assert_eq!(restore(&r, Faults::default()), Err(want));
+    }
+    with.remove(Path::new("link"));
+    let mut after = snapshot(&f.home);
+    after.remove(Path::new("link"));
+    assert_eq!((&with, after), (&before, before.clone()));
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }

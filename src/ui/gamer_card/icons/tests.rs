@@ -119,6 +119,8 @@ fn the_choices_list_the_built_in_sets_then_the_players() {
     assert_eq!(c[6].1, "My knights (yours)");
     assert_eq!(label("own:My knights", tmp.path()), "My knights (yours)");
     assert_eq!(label("own:Gone", tmp.path()), "Stars", "a removed set falls back to the stars");
+    assert_eq!(shown_value("own:My knights", tmp.path()), "own:My knights");
+    assert_eq!(shown_value("own:Gone", tmp.path()), "stars");
     assert_eq!(own_name("own:My knights"), Some("My knights"));
     assert_eq!(own_name("crests"), None);
 }
@@ -159,13 +161,13 @@ fn the_folder_opens_whatever_is_already_there_by_the_examples_name() {
 }
 
 #[test]
-fn the_controller_steps_from_a_set_no_longer_there_as_from_the_stars() {
-    let c: Vec<(String, String)> =
-        ["stars", "trophies", "own:Mine"].iter().map(|v| (v.to_string(), String::new())).collect();
-    assert_eq!(next_choice(&c, "stars"), "trophies");
-    assert_eq!(next_choice(&c, "own:Mine"), "stars");
-    assert_eq!(next_choice(&c, "own:Gone"), "trophies", "it showed as Stars, so the next is Trophies");
-    assert_eq!(next_choice(&[], "stars"), "stars");
+fn a_chooser_fades_the_star_standing_in_for_a_missing_picture() {
+    let mut slots: Vec<Slot> = SLOTS.iter().map(|_| Slot::Loading).collect();
+    slots[Mark::Level.slot()] = Slot::Fallback;
+    let set = IconSet::Own(Arc::new(slots));
+    assert!(set.strength(Mark::Level) < 1.0);
+    assert_eq!(set.strength(Mark::Chip), 1.0, "still loading: nothing stands in yet");
+    assert_eq!(IconSet::Stars.strength(Mark::Level), 1.0, "the stars themselves");
 }
 
 #[test]
@@ -189,4 +191,21 @@ fn rendered_built_in_pictures_are_kept_for_one_set_and_up_to_a_limit() {
     }
     drop(get);
     assert_eq!(made, 202);
+}
+
+#[test]
+fn any_set_can_be_shown_without_choosing_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(tmp.path());
+    write(&own_dir(&st.paths.data_dir).join("Mine/level.svg"), Builtin::Crests.svgs()[LEVEL].as_bytes());
+    st.config.gamer_card.icons = "blades".into();
+    let mut show = |v: &str| resolve_preview(&mut st, v, None, ImgSize::Icon);
+    assert!(matches!(show("stars"), IconSet::Stars));
+    assert!(matches!(show("dragons"), IconSet::Preview(Builtin::Dragons)), "drawn beside the others");
+    assert!(matches!(show("own:Gone"), IconSet::Stars));
+    let mine = show("own:Mine");
+    assert!(matches!(mine.own(Mark::Level), Some(Slot::Loading | Slot::Ready(_))));
+    assert!(matches!(mine.own(Mark::Tier(Tier::Rookie)), Some(Slot::Fallback)), "no picture: a star stands in");
+    assert_eq!(st.config.gamer_card.icons, "blades", "still the chosen one");
+    assert!(matches!(resolve(&mut st), IconSet::Drawn(Builtin::Blades)));
 }

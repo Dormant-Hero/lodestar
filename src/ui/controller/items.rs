@@ -5,9 +5,9 @@ use super::*;
 
 impl ControllerUi {
     /// The quick menu (Start), Playnite Fullscreen's right menu, short enough not to scroll:
-    /// the running game, the theme, Library (library.rs's page), Lodestar's update, Settings
-    /// (settings.rs; its Lodestar tab has going back and About), desktop mode, Power (the power
-    /// options' page) and quit.
+    /// the running game, the theme, Library (library.rs's page), the gamer card once it is on,
+    /// Lodestar's update, Settings (settings.rs; its Lodestar tab has going back and About),
+    /// desktop mode, Power (the power options' page) and quit.
     pub(super) fn quick_items(&self, st: &AppState) -> Vec<Item> {
         let c = &st.config.controller;
         let mut v = vec![];
@@ -17,6 +17,10 @@ impl ControllerUi {
         }
         v.push(Item::value("Theme", st.controller_theme.file.theme.name.clone(), Act::ThemeMenu));
         v.push(Item::action("Library", Act::LibraryMenu));
+        if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
+            let level = crate::ui::gamer_card::card(st).map(|c| format!("Level {}", c.level.level)).unwrap_or_default();
+            v.push(Item::value("Gamer card", level, Act::GamerCard));
+        }
         v.push(Self::update_item(st));
         v.push(Item::action("Settings", Act::SettingsMenu));
         // While the hints show the keyboard's keys, the row names its key too (with the pad's
@@ -63,7 +67,9 @@ impl ControllerUi {
         }
         if st.config.save_backups.enabled {
             let n = st.saves.totals.as_ref().map_or(0, |t| t.games);
-            let value = if n == 0 {
+            let value = if st.backup_folder_away(None).is_some() {
+                "Folder isn't there".into()
+            } else if n == 0 {
                 String::new()
             } else if n == 1 {
                 "1 game".into()
@@ -81,10 +87,6 @@ impl ControllerUi {
         }
         if !st.library.games.is_empty() {
             v.push(Item::action("Random game", Act::RandomGame));
-        }
-        if crate::ui::gamer_card::shown(&st.config.gamer_card, &st.config.achievements) {
-            let level = crate::ui::gamer_card::card(st).map(|c| format!("Level {}", c.level.level)).unwrap_or_default();
-            v.push(Item::value("Gamer card", level, Act::GamerCard));
         }
         v
     }
@@ -190,6 +192,12 @@ impl ControllerUi {
             // Not installed: Install leads (Play would only fail or open the store anyway).
             items.push(Item::action(st.install_label(g), Act::Install(id)));
         } else {
+            // (Its page says so: this is one press away in Options, so it comes first.)
+            if st.needs_backup(id) {
+                let changed = matches!(st.save_status(id), Some(crate::saves_app::SaveStatus::Changed { .. }));
+                let why = if changed { "Saves changed" } else { "Not backed up yet" };
+                items.push(Item::value("Back up saves now", why, Act::BackUpSaves(id)));
+            }
             items.push(Item::action("Play", Act::Play(id)));
             // The game's other actions ("Settings", "Launcher" …); the main one is what Play runs.
             for (i, a) in g.edits.actions.iter().enumerate() {
@@ -240,7 +248,7 @@ impl ControllerUi {
         };
         items.push(Item::value("Launch options", lo, Act::LaunchOptions(id)));
         // Only once save backups are switched on (Settings). Every game but a streamed one has the
-        // line (an emulated game's says its saves aren't backed up yet).
+        // line (one that isn't downloaded says so).
         if st.config.save_backups.enabled
             && let Some(status) = st.save_status(id).filter(|s| *s != crate::saves_app::SaveStatus::Streamed)
         {
@@ -255,7 +263,7 @@ impl ControllerUi {
             if let Some(b) = st.latest_backup(id) {
                 let value = format!("from {}", crate::saves::store::day_label(b.created));
                 items.push(
-                    Item::value("Restore saves", value, Act::AskRestoreSaves(id, b.path))
+                    Item::value(format!("Restore {}", b.what()), value, Act::AskRestoreSaves(id, b.path))
                         .with_help("Puts its newest backup back. It asks first."),
                 );
             }

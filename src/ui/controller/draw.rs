@@ -432,7 +432,10 @@ impl ControllerUi {
         // Launched but not seen running yet: a store client may be starting, updating or waiting
         // for a sign-in.
         let status = crate::ui::launching::status(st, id);
-        let mut y = playing_text(ui, &game, status.as_deref(), screen, look, y, since);
+        // Paused (Pause game): said, and the time played stands still.
+        let paused = crate::ui::launching::is_paused(st, id);
+        let since = since.without(crate::ui::launching::paused_for(st, id));
+        let mut y = playing_text(ui, &game, (status.as_deref(), paused), screen, look, y, since);
         let starting = status.is_some();
         // Steam's own progress (its shaders, its update of the game), when its logs say.
         if let Some(f) = crate::ui::launching::progress(st, id).filter(|_| starting) {
@@ -476,6 +479,8 @@ impl ControllerUi {
                 format!("The game starts as soon as Steam is ready. {menu_button}: Steam's window, menu and library.")
             } else if starting {
                 format!("The game starts as soon as its launcher is ready. {menu_button}: menu and library.")
+            } else if paused {
+                format!("The game is paused. {menu_button} opens the menu, where Resume game continues it.")
             } else {
                 format!("The game runs outside Lodestar; this screen returns when it exits. {menu_button}: menu and library.")
             },
@@ -483,8 +488,9 @@ impl ControllerUi {
             fade(look.dim, 0.8),
         );
         p.galley(pos2(c.x - hint.size().x / 2.0, br.bottom() + look.h(0.025)), hint, look.dim);
+        let keep = if paused { "Keep it paused" } else { "Keep playing" };
         let hints = match (armed, starting) {
-            (true, false) => vec![Hint::new(Button::A, "Quit game"), Hint::new(Button::B, "Keep playing")],
+            (true, false) => vec![Hint::new(Button::A, "Quit game"), Hint::new(Button::B, keep)],
             (false, false) => vec![Hint::new(Button::A, "Quit game…")],
             (true, true) => vec![Hint::new(Button::A, "Cancel launch"), Hint::new(Button::B, "Keep waiting")],
             (false, true) => vec![Hint::new(Button::A, "Cancel launch…")],
@@ -531,12 +537,12 @@ fn playing_backdrop(
     y
 }
 
-/// NOW PLAYING / STARTING (with a spinner), the game's name, and since when it runs (or the
-/// launch status). Returns where the button goes.
+/// NOW PLAYING / STARTING (with a spinner) / PAUSED, the game's name, and since when it runs
+/// (or the launch status). Returns where the button goes.
 fn playing_text(
     ui: &egui::Ui,
     game: &Game,
-    status: Option<&str>,
+    (status, paused): (Option<&str>, bool),
     screen: Rect,
     look: &Look,
     mut y: f32,
@@ -545,7 +551,14 @@ fn playing_text(
     let p = ui.painter();
     let c = screen.center();
     let label = p.layout_no_wrap(
-        if status.is_some() { "STARTING" } else { "NOW PLAYING" }.into(),
+        if status.is_some() {
+            "STARTING"
+        } else if paused {
+            "PAUSED"
+        } else {
+            "NOW PLAYING"
+        }
+        .into(),
         look.bold(0.018),
         look.accent,
     );
@@ -591,8 +604,7 @@ fn playing_text(
 /// The game page's "Saves" stat: what is known of its saves, short, and whether they are backed
 /// up (the mark's tick). Only while save backups are on and the mark is (Settings).
 fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
-    let c = &st.config.save_backups;
-    if !c.enabled || !c.show_mark {
+    if !st.config.save_backups.marks_page() {
         return None;
     }
     st.look_for_page(id);

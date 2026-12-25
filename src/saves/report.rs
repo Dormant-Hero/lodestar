@@ -2,8 +2,10 @@
 //! saves are, or why none were found, in plain text a tester can send.
 //!
 //! Read-only: it reads the library (never migrating it), the cached save-location list, folder
-//! listings and file sizes. It never opens a save file, downloads anything, writes, or backs up.
+//! listings and file sizes. It never opens a save file (but an emulated game's, only to tell it from
+//! a BIOS file), downloads anything, writes, or backs up.
 
+use super::emu::Unplaced;
 use super::find::{self, GameInfo, Located};
 use super::manifest::{self, Manifest};
 use crate::config::{Config, Paths};
@@ -26,19 +28,47 @@ pub enum Why {
     SharedPrefix,
     /// The list knows it, its saves are inside a Wine / Proton prefix, and Lodestar found none.
     NoPrefix,
+    /// A Minecraft instance: Lodestar knows where its worlds are, and it has none yet.
+    NoWorlds,
     /// The list knows it, and nothing is at any of its save paths here.
     NothingThere,
+    /// An online game: automatic backups leave it out.
+    Online,
+    /// Only its settings or logs are at its save paths. They are backed up all the same.
+    Settings,
     /// Only files the game came with are at its save paths (empty placeholders, its default
     /// settings): no saves yet.
     Shipped,
+    /// It keeps its progress in the Windows registry, not in files: that can't be backed up yet.
+    Registry,
+    /// An emulated game: Lodestar knows where its emulator saves, and nothing is there yet.
+    NotSaved,
+    /// An emulated game: Lodestar can't tell where its emulator saves.
+    Unplaced(Unplaced),
 }
 
 impl Why {
     pub fn of(l: &Located, g: &GameInfo, backed: &[crate::saves::CloudSource]) -> Why {
-        if l.found.file_count() > 0 && l.shipped {
+        if g.online {
+            return Why::Online;
+        }
+        let none = l.found.file_count() == 0 || l.shipped;
+        if let Some(s) = l.emu.as_ref().filter(|_| l.found.file_count() == 0) {
+            s.unplaced.clone().map_or(Why::NotSaved, Why::Unplaced)
+        } else if none && l.registry == Some(find::InRegistry::All) && g.own.is_empty() {
+            Why::Registry
+        } else if l.found.file_count() > 0 && l.shipped {
             Why::Shipped
         } else if l.found.file_count() > 0 {
-            if find::left_out(l, g, backed).is_some() { Why::Cloud } else { Why::Found }
+            if find::left_out(l, g, backed).is_some() {
+                Why::Cloud
+            } else if l.only_settings {
+                Why::Settings
+            } else {
+                Why::Found
+            }
+        } else if !g.launcher_saves.is_empty() {
+            Why::NoWorlds
         } else if !l.known && l.prefix.is_some() && !l.prefix_own {
             Why::SharedPrefix
         } else if !l.known {
@@ -55,14 +85,20 @@ impl Why {
         match self {
             Why::Found => "saves found",
             Why::Cloud => "saves found, left out: its store keeps them in the cloud",
+            Why::Online => "online games, left out: their progress is kept on their servers",
+            Why::Settings => "only settings or logs found, not its saves (backed up all the same)",
             Why::NoEntry => "not in the save-location list",
             Why::SharedPrefix => {
                 "not in the save-location list, in a Wine prefix that may hold other games, so nothing is guessed \
                  (add its save folder)"
             }
             Why::NoPrefix => "in the list, but its Wine / Proton prefix wasn't found",
+            Why::NoWorlds => "Minecraft instances without worlds yet",
             Why::NothingThere => "in the list, but nothing is at its save paths",
             Why::Shipped => "no saves yet: only files the game came with (empty placeholders, default settings)",
+            Why::Registry => "its progress is in the Windows registry, not in files: that can't be backed up yet",
+            Why::NotSaved => "emulated, and no saves in its emulator's folder yet",
+            Why::Unplaced(_) => "emulated, and Lodestar can't tell where its emulator saves",
         }
     }
 }
@@ -78,11 +114,24 @@ pub struct Row {
 
 /// Every game "Back up all" looks at, located (read-only).
 pub fn rows(games: &[Game], config: &Config, env: &find::Env, m: Option<&Manifest>) -> Vec<Row> {
+    let roms = std::sync::Arc::new(super::emu::guard::Roms::of(games));
+    let others = std::sync::Arc::new(find::others::Others::of(games, &config.save_backups));
+    let c = &config.save_backups;
+    let copy = |g: &Game| {
+        let own = c.games.get(&c.key(g)).and_then(crate::saves::GameRules::when);
+        let on = own.unwrap_or_else(|| c.when()) != super::rules::When::ByHand;
+        find::copies::Copy { info: GameInfo::of(g, c), on }
+    };
+    let by_id: std::collections::HashMap<_, &Game> = games.iter().map(|g| (g.id, g)).collect();
     games
         .iter()
         .filter(|g| crate::saves_app::can_back_up(g))
         .map(|g| {
-            let info = GameInfo::of(g, &config.save_backups);
+            let mut info = GameInfo { others: Some(others.clone()), ..GameInfo::of(g, &config.save_backups) };
+            info.copies = others.copies(g.id).iter().filter_map(|id| by_id.get(id)).map(|g| copy(g)).collect();
+            if let Some(e) = &mut info.emu {
+                e.roms = Some(roms.clone());
+            }
             let located = find::locate(&info, env, m);
             Row {
                 name: g.display_name().to_string(),
@@ -121,9 +170,26 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             );
         }
     }
-    let count = |w: &Why| rows.iter().filter(|r| r.why == *w).count();
+    // (Each game's own line says why its place isn't known.)
+    let unplaced = Why::Unplaced(Unplaced::NoEmulator);
+    let is = |r: &Row, w: &Why| std::mem::discriminant(&r.why) == std::mem::discriminant(w);
+    let count = |w: &Why| rows.iter().filter(|r| is(r, w)).count();
     let _ = writeln!(out, "Games looked at: {}", rows.len());
-    for w in [Why::Found, Why::Cloud, Why::NoEntry, Why::SharedPrefix, Why::NoPrefix, Why::NothingThere, Why::Shipped] {
+    let emulated = [Why::NotSaved, unplaced];
+    let listed = [
+        Why::Found,
+        Why::Cloud,
+        Why::Online,
+        Why::Settings,
+        Why::NoEntry,
+        Why::SharedPrefix,
+        Why::NoPrefix,
+        Why::NothingThere,
+        Why::Shipped,
+        Why::Registry,
+    ];
+    // (The lines for emulated games only when there are some.)
+    for w in listed.into_iter().chain(emulated.iter().filter(|w| count(w) > 0).cloned()) {
         let _ = writeln!(out, "  {:>4}  {}", count(&w), w.words());
         if w == Why::Cloud && count(&w) > 0 {
             let _ = writeln!(
@@ -134,8 +200,20 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
             );
         }
     }
-    for w in [Why::Found, Why::Cloud, Why::Shipped, Why::NothingThere, Why::NoPrefix, Why::SharedPrefix, Why::NoEntry] {
-        let mut group: Vec<&Row> = rows.iter().filter(|r| r.why == w).collect();
+    let groups = [
+        Why::Found,
+        Why::Cloud,
+        Why::Online,
+        Why::Settings,
+        Why::Shipped,
+        Why::NothingThere,
+        Why::NoPrefix,
+        Why::SharedPrefix,
+        Why::NoEntry,
+        Why::Registry,
+    ];
+    for w in groups.into_iter().chain(emulated) {
+        let mut group: Vec<&Row> = rows.iter().filter(|r| is(r, &w)).collect();
         if group.is_empty() {
             continue;
         }
@@ -163,8 +241,14 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
                 let shared = if l.prefix_own { "" } else { " (may hold other games)" };
                 let _ = writeln!(out, "    prefix: {}{shared}", super::short_path(p, home));
             }
+            if let Some(u) = l.emu.as_ref().and_then(|s| s.unplaced.as_ref()) {
+                let _ = writeln!(out, "    {}", u.line());
+            }
             for d in &l.folders {
                 let _ = writeln!(out, "    game folder: {}", super::short_path(d, home));
+            }
+            if l.registry == Some(find::InRegistry::Part) {
+                let _ = writeln!(out, "    (part of its progress is in the Windows registry, which isn't backed up)");
             }
             if l.guessed {
                 let _ =
@@ -180,8 +264,27 @@ pub fn text(rows: &[Row], list: Option<&manifest::Meta>, enabled: bool, home: &P
                     super::size_label(size(root, files))
                 );
             }
+            for p in &l.numbered.found {
+                let _ = writeln!(out, "    (found by the game's number: {})", super::short_path(p, home));
+            }
+            for (p, why) in &l.numbered.passed {
+                let _ = writeln!(out, "    not taken: {} {}", super::short_path(p, home), why.line());
+            }
+            if l.numbered.cut {
+                let _ = writeln!(out, "    (its prefix holds too much to look through all of it by the game's number)");
+            }
+            for (p, whose) in &l.theirs {
+                let _ = writeln!(out, "    left to {}: {}", whose.copy(), super::short_path(p, home));
+            }
             if l.found.too_many {
                 let _ = writeln!(out, "    (stopped at {} files: not a save folder)", super::walk::MAX_FILES);
+            }
+            for m in &l.moved {
+                let _ = writeln!(
+                    out,
+                    "    your folder is in another prefix; in the game's own: {}",
+                    super::short_path(&m.now, home)
+                );
             }
             for p in &l.own_missing {
                 let _ = writeln!(out, "    your folder has no files: {}", super::short_path(p, home));
@@ -207,6 +310,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
     let c = &config.save_backups;
     let ctx = super::worker::Ctx {
         folder: c.folder(paths),
+        chosen: c.folder.is_some(),
         limits: Default::default(),
         paths: paths.clone(),
         scan: config.scan.clone(),
@@ -215,6 +319,7 @@ pub fn run(paths: &Paths, config: &Config) -> i32 {
     };
     let mut env = ctx.env();
     env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid().map(u64::from)));
+    crate::emulation::registry::refresh(&crate::scan::ScanContext::from_config(config));
     let m = manifest::load(&paths.cache_dir);
     let meta = m.as_ref().map(|_| manifest::read_meta(&paths.cache_dir));
     let rows = rows(&games, config, &env, m.as_ref());

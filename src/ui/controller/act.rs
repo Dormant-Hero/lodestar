@@ -126,6 +126,10 @@ impl ControllerUi {
                 self.renderer.reset_view(ViewKind::Games);
                 self.refresh_quick(st);
             }
+            Act::CardLooksMenu => self.open_card_looks(st, now),
+            Act::SetCardLook(id) => self.set_card_look(st, id),
+            Act::CardIconsMenu => self.open_card_icons(st, now),
+            Act::SetCardIcons(v) => self.set_card_icons(st, v),
             Act::VariantMenu => self.open_variant_menu(st, now),
             Act::SchemeMenu => self.open_scheme_menu(st, now),
             Act::SetScheme(s) => {
@@ -318,6 +322,10 @@ impl ControllerUi {
             | Act::CycleCloseWhilePlaying
             | Act::ToggleTrayIcon => self.step_launchers_setting(st, &act),
             Act::ToggleAutostart | Act::CycleAutostart | Act::ReplaceAutostart => self.step_autostart(st, &act),
+            Act::AppMenu(what) => {
+                st.change_app_menu(what);
+                self.refresh_settings(st);
+            }
             Act::SetSort(s) => self.set_sort(st, s),
             Act::ToggleDescending => {
                 self.descending = !self.descending;
@@ -390,14 +398,25 @@ impl ControllerUi {
             Act::SavesWhen(id, w) => self.pick_saves_when(st, id, w),
             Act::SavesKeepMenu(id) => self.open_saves_keep(st, id, now),
             Act::SavesKeep(id, k) => self.pick_saves_keep(st, id, k),
-            Act::BackUpSaves(id) => st.back_up_game_saves(id),
+            Act::BackUpSaves(id) => {
+                st.back_up_game_saves(id);
+                // (From the game's Saves menu it stays: the backup is listed there.)
+                if matches!(self.menus.last().map(|m| &m.kind), Some(MenuKind::GameOptions(_))) {
+                    self.close_menus(st);
+                }
+            }
+            Act::SavesNumber(id, of, same) => self.answer_number(st, id, &of, same),
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
             Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
             Act::BackUpAllSaves => st.back_up_all_saves(),
+            Act::ChooseBackupFolder => st.pick_backup_folder(),
+            Act::StartBackupsAgain => st.start_backups_again(),
             Act::BackUpCategorySaves => self.back_up_category_saves(st),
             Act::BackupsPageMenu => self.open_backups_page(st, now),
             Act::BackupsGame(key) => self.open_backups_game(st, key, now),
             Act::BackupContents(path) => self.open_backup_contents(st, path, now),
+            Act::GivePick(key) => self.open_give_pick(st, key, now),
+            Act::TakeBack(key) => self.take_back(st, &key),
             Act::RestorePickMenu => self.open_restore_pick(st, now),
             Act::RestoreTick(id) => self.restore_tick(st, id),
             Act::AskRestoreLatest => self.ask_restore_latest(st, now),
@@ -407,6 +426,8 @@ impl ControllerUi {
             // In-game menu / menu button screen entries live in their own panels (ingame.rs,
             // combo.rs).
             Act::Resume
+            | Act::PauseGame(_)
+            | Act::ResumeOther(_)
             | Act::Screenshot
             | Act::Volume
             | Act::Library

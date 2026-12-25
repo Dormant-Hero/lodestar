@@ -8,7 +8,8 @@
 //! ([`Record`]: the user's earlier picture, or a change that was cut off halfway). An AppImage
 //! tool (Gear Lever, AppImageLauncher) keeps its own copy of the icon under another name, and a
 //! menu entry Lodestar didn't write is never touched; then Settings says the menu icon can't be
-//! changed from Lodestar.
+//! changed from Lodestar. For a menu entry of its own (app_menu.rs) Lodestar puts the icons there
+//! ([`put`]) and takes them away again ([`remove`]).
 
 use super::{Art, custom};
 use crate::fsutil::write_atomic;
@@ -61,6 +62,19 @@ impl Record {
         text.push('\n');
         write_atomic(&self.0, text.as_bytes())
     }
+
+    /// Beside the record from before the first icon of a change is written until the desktop was
+    /// told: a start that finds it finishes the change ([`outdated`]).
+    fn under_way(&self) -> PathBuf {
+        self.0.with_extension("changing")
+    }
+
+    /// The change is over, or there is nothing of Lodestar's left to change.
+    pub fn settled(&self) {
+        if let Err(e) = gone(std::fs::remove_file(self.under_way())) {
+            log::debug!("menu icon: {e}");
+        }
+    }
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -68,11 +82,22 @@ fn sha256(bytes: &[u8]) -> String {
     sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What is in a folder; None when there is no such folder. An error when it can't be read: whose
+/// icons are in it isn't known then.
+fn listed(dir: &Path) -> Result<Option<std::fs::ReadDir>, String> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::read_dir(dir) {
+        Ok(entries) => Ok(Some(entries)),
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(None),
+        Err(e) => Err(format!("{} can't be read ({e})", dir.display())),
+    }
+}
+
 /// The files under Lodestar's name: `(size folder, file)`, the folder `None` for `scalable`. An
 /// error says what is there that Lodestar never writes (so it writes nothing at all).
 fn files(hicolor: &Path) -> Result<Vec<(Option<u32>, PathBuf)>, String> {
     let mut out = vec![];
-    let Ok(dirs) = std::fs::read_dir(hicolor) else { return Ok(out) };
+    let Some(dirs) = listed(hicolor)? else { return Ok(out) };
     // A linked folder leads elsewhere (another theme, a dotfiles folder).
     let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink());
     if linked(hicolor) {
@@ -83,7 +108,7 @@ fn files(hicolor: &Path) -> Result<Vec<(Option<u32>, PathBuf)>, String> {
         if let Some(p) = [d.path(), apps.clone()].into_iter().find(|p| linked(p)) {
             return Err(format!("{} is a link", p.display()));
         }
-        let Ok(entries) = std::fs::read_dir(&apps) else { continue };
+        let Some(entries) = listed(&apps)? else { continue };
         for e in entries.flatten() {
             let p = e.path();
             if p.file_stem().and_then(|s| s.to_str()) != Some(NAME) {
@@ -166,11 +191,30 @@ pub fn check(hicolor: &Path, record: &Record, candidates: &[Art]) -> Found {
     Found::Ours(all)
 }
 
+/// Whether the menu doesn't show `now`, the icon in use, by a few of its files: quick enough for
+/// every start. The scalable one is what [`apply`] changes last, so it tells of an icon Lodestar no
+/// longer offers ([`super::RETIRED`]) and of the default that install.sh put over the chosen one; the
+/// small ones tell of `now` as it was drawn before. A change that was cut off left its mark
+/// ([`Record::under_way`]). ([`check`] says whether the files are Lodestar's.)
+pub fn outdated(hicolor: &Path, record: &Record, now: &Art) -> bool {
+    if record.under_way().exists() {
+        return true;
+    }
+    let svg = custom::read_limited(&hicolor.join(format!("scalable/apps/{NAME}.svg")));
+    let (Ok(svg), Art::Builtin(b)) = (&svg, now) else { return svg.is_ok() };
+    let same = |n: u32| {
+        let Ok(bytes) = custom::read_limited(&hicolor.join(format!("{n}x{n}/apps/{NAME}.png"))) else { return true };
+        let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok();
+        shows(&bytes, img.map(|i| i.into_rgba8()).as_ref(), Some(n), now)
+    };
+    b.svg() != svg.as_slice() || ![16, 24, 32].into_iter().all(same)
+}
+
 /// Write `art` over Lodestar's own icons in `hicolor` (only after [`check`] found them ours):
 /// every usual size and any other size that was there, each file whole. A built-in icon also
 /// gets the scalable SVG; the user's own image has none, so an old one is removed. `record` names
 /// the new files before the first is written, so a change cut off halfway is still known as
-/// Lodestar's.
+/// Lodestar's. [`announce`] ends the change.
 pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
     let mut sizes = BTreeSet::from(super::EXPORT_SIZES);
     sizes.extend(files(hicolor).map_err(anyhow::Error::msg)?.into_iter().filter_map(|(size, _)| size));
@@ -183,33 +227,101 @@ pub fn apply(hicolor: &Path, record: &Record, art: &Art) -> anyhow::Result<()> {
         new.push((scalable.clone(), b.svg().to_vec()));
     }
     let hashes: BTreeSet<String> = new.iter().map(|(_, bytes)| sha256(bytes)).collect();
+    write_atomic(&record.under_way(), b"")?;
     record.write(&record.read().union(&hashes).cloned().collect())?;
     for (p, bytes) in &new {
         write_atomic(p, bytes)?;
     }
     if let Art::Image(_) = art {
-        match std::fs::remove_file(&scalable) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-            _ => {}
-        }
+        gone(std::fs::remove_file(&scalable))?;
     }
     // Nothing of an earlier icon is left: only these are Lodestar's now.
     record.write(&hashes)?;
     Ok(())
 }
 
+/// Put `art` in the menu for an entry Lodestar adds there (app_menu.rs): the first icons under its
+/// name, or in place of its own ([`check`] with `known`). False: another program's icon is there and
+/// stays. [`announce`] ends the change.
+pub fn put(hicolor: &Path, record: &Record, art: &Art, known: &[Art]) -> anyhow::Result<bool> {
+    if let Found::Foreign(why) = check(hicolor, record, known) {
+        log::info!("menu icon left as it is: {why}");
+        return Ok(false);
+    }
+    apply(hicolor, record, art)?;
+    Ok(true)
+}
+
+/// Remove Lodestar's icons from the menu, when every one there is its own. Whether they were. The
+/// folders stay; [`announce`] ends the change.
+pub fn remove(hicolor: &Path, record: &Record, known: &[Art]) -> std::io::Result<bool> {
+    match check(hicolor, record, known) {
+        Found::Ours(_) => {}
+        Found::Missing => return Ok(false),
+        Found::Foreign(why) => {
+            log::info!("menu icon left as it is: {why}");
+            return Ok(false);
+        }
+    }
+    // The scalable one goes first (it sorts first), and no mark of a change stays: no start puts
+    // back what is gone ([`outdated`]).
+    record.settled();
+    for (_, p) in files(hicolor).map_err(std::io::Error::other)? {
+        gone(std::fs::remove_file(p))?;
+    }
+    gone(std::fs::remove_file(&record.0))?;
+    Ok(true)
+}
+
+/// Removing a file that isn't there is fine.
+fn gone(r: std::io::Result<()>) -> std::io::Result<()> {
+    match r {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Tell the desktop the icons changed, the standard way: the theme folder's time is moved on
 /// (icon caches older than it are no longer trusted), and GTK's cache of the folder is rebuilt
-/// when there is one.
+/// when there is one. On KDE its running programs are told too ([`super::kde`]).
 pub fn refresh(hicolor: &Path) {
     if let Ok(dir) = std::fs::File::open(hicolor)
         && let Err(e) = dir.set_modified(std::time::SystemTime::now())
     {
         log::debug!("menu icon: touching {}: {e}", hicolor.display());
     }
-    if cfg!(test) || !hicolor.join("icon-theme.cache").is_file() {
+    if cfg!(test) {
         return;
     }
+    if hicolor.join("icon-theme.cache").is_file() {
+        rebuild_gtk_cache(hicolor);
+    }
+    super::kde::icons_changed();
+}
+
+/// Tell the desktop of a change made with [`apply`], which is over then.
+pub fn announce(hicolor: &Path, record: &Record) {
+    refresh(hicolor);
+    record.settled();
+}
+
+/// [`announce`] at a start, where the window waits for it: for at most `limit`, then it goes on by
+/// itself (a session bus that doesn't answer, a tool that hangs).
+pub fn announce_within(hicolor: &Path, record: &Record, limit: std::time::Duration) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let (dir, record) = (hicolor.to_path_buf(), record.clone());
+    let run = move || {
+        announce(&dir, &record);
+        let _ = done.send(());
+    };
+    if let Err(e) = std::thread::Builder::new().name("menu-icon".into()).spawn(run) {
+        log::warn!("menu icon: no thread ({e})");
+    } else if wait.recv_timeout(limit).is_err() {
+        log::info!("menu icon: the desktop is still being told");
+    }
+}
+
+fn rebuild_gtk_cache(hicolor: &Path) {
     let mut cmd = std::process::Command::new("gtk-update-icon-cache");
     cmd.args(["-q", "-t"]).arg(hicolor).stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -355,6 +467,43 @@ mod tests {
             spoil(&hicolor);
             assert!(matches!(check(&hicolor, &record, &candidates()), Found::Foreign(_)), "{what}");
         }
+    }
+
+    /// For an entry of Lodestar's own: icons where there were none, any choice, and gone again with
+    /// nothing else touched.
+    #[test]
+    fn icons_are_put_in_an_empty_folder_and_removed_again() {
+        for art in [star(), own(90)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (hicolor, record) = (dir.path().join("hicolor"), Record::new(&dir.path().join("data")));
+            std::fs::create_dir_all(hicolor.join("48x48/apps")).unwrap();
+            std::fs::write(hicolor.join("48x48/apps/other.png"), b"x").unwrap();
+            let before = walk(&hicolor);
+            assert!(!remove(&hicolor, &record, &candidates()).unwrap(), "nothing there");
+            assert!(put(&hicolor, &record, &art, &candidates()).unwrap());
+            announce(&hicolor, &record);
+            let mut all = candidates();
+            all.push(art.clone());
+            assert!(matches!(check(&hicolor, &record, &all), Found::Ours(v) if !v.is_empty()));
+            assert!(!outdated(&hicolor, &record, &art));
+            assert!(remove(&hicolor, &record, &candidates()).unwrap());
+            assert_eq!(walk(&hicolor), before);
+            assert_eq!(walk(&dir.path().join("data")), BTreeSet::new(), "no list of icons that aren't there");
+            assert!(!outdated(&hicolor, &record, &art), "no start puts them back");
+        }
+    }
+
+    /// Another program's icon under Lodestar's name is neither replaced nor removed, and none of
+    /// Lodestar's beside it.
+    #[test]
+    fn someone_elses_icon_is_neither_replaced_nor_removed() {
+        let (_dir, hicolor, record) = installed();
+        std::fs::write(hicolor.join("48x48/apps/lodestar.png"), b"theirs").unwrap();
+        let before = walk(&hicolor);
+        assert!(!put(&hicolor, &record, &star(), &candidates()).unwrap());
+        assert!(!remove(&hicolor, &record, &candidates()).unwrap());
+        assert_eq!(walk(&hicolor), before);
+        assert_eq!(std::fs::read(hicolor.join("48x48/apps/lodestar.png")).unwrap(), b"theirs");
     }
 
     /// The same icon drawn slightly differently (an older SVG library) is still the same icon;
