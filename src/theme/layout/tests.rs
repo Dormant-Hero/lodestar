@@ -528,6 +528,39 @@ fn auto_columns_and_star_rows_that_need_each_other_settle() {
     assert_eq!(m.0.into_values().collect::<Vec<_>>(), [3], "the text 3 lines high, then 2, then 2 again");
 }
 
+/// A 500 x 400 cell with a cover beside a text. In the room a two-line text leaves, the cover is
+/// so small that the text takes one line, and in the room of one line so wide that it takes two.
+fn never_agreeing(cover: &'static str, text: &'static str, natural: [f32; 2]) -> N {
+    let mut c = cell(cover, [0, 0], 0.0, 0.0);
+    c.content = Content::Image { natural: Some(natural), stretch: Scale::Uniform };
+    let mut t = cell(text, [1, 1], 0.0, 0.0);
+    t.content = Content::Text(TextSpec { text: "x".repeat(25), size: 20.0, wrap: true, ..TextSpec::default() });
+    grid("g", [500.0, 400.0], &[STAR, AUTO], &[AUTO, STAR], vec![c, t])
+}
+
+#[test]
+fn a_cover_and_a_text_that_never_agree_stay_inside() {
+    // In turn one is measured by one line and the other by two, whatever the round.
+    let small = never_agreeing("small", "beside small", [200.0, 300.0]);
+    let mut big = never_agreeing("big", "beside big", [600.0, 900.0]);
+    big.col = 1;
+    let root = grid("root", [1000.0, 400.0], &[], &[STAR, STAR], vec![small, big]);
+    let mut m = Counted::default();
+    layout(&mut root.clone(), &mut m);
+    assert_eq!(m.0.into_values().collect::<Vec<_>>(), [2 * 5], "both texts, five times at most");
+
+    let [small, text, big, other] = either_order(root, ["small", "beside small", "big", "beside big"]);
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} is not {b}: {small:?} {text:?} {big:?} {other:?}");
+    let line = 20.0 * 1.33;
+    for (cover, text, x) in [(small, text, 0.0), (big, other, 500.0)] {
+        near(text.h, line);
+        near(text.y + text.h, 400.0);
+        near(text.x + text.w, x + 500.0);
+        near(cover.h, 400.0 - line);
+        near(cover.w, (400.0 - 2.0 * line) * 2.0 / 3.0);
+    }
+}
+
 #[test]
 fn an_auto_tracks_minimum_counts_once_under_a_child_that_spans_it() {
     let least = Def { min: 40.0, ..AUTO };

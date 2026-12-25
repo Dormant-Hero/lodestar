@@ -268,8 +268,9 @@ pub(crate) struct Node<T> {
     pub scale: f32,
     /// Grid: the Auto column / row sizes found while measuring.
     grid_auto: (Vec<f32>, Vec<f32>),
-    /// Grid: some cells were measured by other Auto rows than came out (`layout` measures again).
-    unsettled: bool,
+    /// Grid whose Auto columns and star rows need each other: the Auto rows the cells sizing its
+    /// columns were measured by. Where others came out, `layout` measures again.
+    rows_used: Vec<f32>,
     /// Grid: the column and row sizes it was arranged with.
     tracks: (Vec<f32>, Vec<f32>),
 }
@@ -312,7 +313,7 @@ impl<T> Node<T> {
             slot: Rect::default(),
             scale: 1.0,
             grid_auto: (vec![], vec![]),
-            unsettled: false,
+            rows_used: vec![],
             tracks: (vec![], vec![]),
         }
     }
@@ -354,24 +355,40 @@ fn in_line<T>(ch: &Node<T>, g: f32) -> bool {
 /// How often a tree is measured at most: again while it holds a grid whose Auto columns and star
 /// rows need each other and don't agree yet. It is the whole tree each time, so grids in grids
 /// are measured no more often than one alone.
-const MEASURINGS: usize = 4;
+///
+/// Some never agree: a text beside a wide cover takes two lines, which make the cover smaller,
+/// and beside that it takes one, which makes the cover wide again. A cover measured by the lower
+/// rows and arranged by the taller ones would push the text past the grid's edge, so the last
+/// measuring goes by the taller of the last two (`keep_taller_rows`), and both fit.
+const MEASURINGS: usize = 5;
 
 /// Drops what the last layout's measurings left for each other.
 fn forget<T>(n: &mut Node<T>) {
     n.grid_auto = (vec![], vec![]);
-    n.unsettled = false;
+    n.rows_used = vec![];
     n.children.iter_mut().for_each(forget);
+}
+
+/// Has the next measuring go by the taller of the rows the last one used and found.
+fn keep_taller_rows<T>(n: &mut Node<T>) {
+    for (found, used) in n.grid_auto.1.iter_mut().zip(&n.rows_used) {
+        *found = found.max(*used);
+    }
+    n.children.iter_mut().for_each(keep_taller_rows);
 }
 
 /// Lay out `root` in a `size` area at the origin.
 pub(crate) fn layout<T>(root: &mut Node<T>, size: [f32; 2], m: &mut dyn Measurer) {
     forget(root);
-    for _ in 0..MEASURINGS {
+    for left in (0..MEASURINGS).rev() {
         measure(root, size, m);
-        let mut settled = true;
-        walk(root, &mut |n, _| settled &= !n.unsettled);
-        if settled {
+        let mut agree = true;
+        walk(root, &mut |n, _| agree &= n.rows_used.is_empty() || n.rows_used == n.grid_auto.1);
+        if agree {
             break;
+        }
+        if left == 1 {
+            keep_taller_rows(root);
         }
     }
     arrange(root, Rect::new(0.0, 0.0, size[0], size[1]), m);
@@ -890,7 +907,7 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
     let dr = resolve(&rows, &auto_r, &star_mins(&rows, &ent_r, &auto_r), INF);
     let w = spaced(dc.iter().sum(), gc, nc - 1);
     let h = spaced(dr.iter().sum(), gr, nr - 1);
-    n.unsettled = circular && rows_before.as_ref() != Some(&auto_r);
+    n.rows_used = if circular { rows_before.unwrap_or_else(|| vec![INF; nr]) } else { vec![] };
     // Remember the Auto sizes for arrange and the next measuring.
     n.grid_auto = (auto_c, auto_r);
     [w, h]
