@@ -2322,3 +2322,28 @@ fn a_launch_that_never_was_is_over_for_hygiene_too() {
     assert!(matches!(rx.try_recv(), Ok(crate::launch::hygiene::Msg::Exited(7))));
     assert!(l.hygiene_ids.is_empty() && l.steam_opened.is_empty());
 }
+
+/// Lodestar closed right after a launch was cancelled: Steam's windows may still be on their way
+/// back up, though no launch is registered any more.
+#[test]
+fn closing_waits_for_steams_windows_on_their_way_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    l.leave_steams_windows();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    l.hygiene = Some(tx);
+    let back = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = back.clone();
+    let busy = std::thread::spawn(move || {
+        // Bringing them back takes a moment.
+        std::thread::sleep(Duration::from_millis(300));
+        back.store(true, std::sync::atomic::Ordering::SeqCst);
+        match rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(crate::launch::hygiene::Msg::Leave(done)) => done.send(()).unwrap(),
+            _ => panic!("not asked"),
+        }
+    });
+    l.leave_steams_windows();
+    assert!(seen.load(std::sync::atomic::Ordering::SeqCst), "closed before they were back");
+    busy.join().unwrap();
+}

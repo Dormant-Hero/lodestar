@@ -184,12 +184,14 @@ impl Launcher {
     }
 
     /// Lodestar quits: Steam's windows that were minimised for a game that hasn't started come
-    /// back (waits a moment at most).
+    /// back, also those of a launch cancelled just now that are still on their way (then no launch
+    /// is registered any more). Waits a moment at most; with nothing to do the answer is
+    /// immediate.
     pub fn leave_steams_windows(&mut self) {
-        if let Some(tx) = self.hygiene.as_ref().filter(|_| !self.hygiene_ids.is_empty()) {
+        if let Some(tx) = &self.hygiene {
             let (done_tx, done_rx) = unbounded();
-            if tx.send(hygiene::Msg::Leave(done_tx)).is_ok() {
-                let _ = done_rx.recv_timeout(Duration::from_secs(2));
+            if tx.send(hygiene::Msg::Leave(done_tx)).is_ok() && done_rx.recv_timeout(Duration::from_secs(4)).is_err() {
+                log::warn!("closing without knowing that Steam's windows are back up");
             }
         }
     }
