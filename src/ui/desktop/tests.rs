@@ -2670,7 +2670,11 @@ fn tick_all_ticks_the_shown_games_that_can_be_restored() {
     frame_with(&mut ui, &mut st, vec![key_with(egui::Key::A, Modifiers::COMMAND)]);
     frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Backspace)]);
     let (_, shown) = press(&mut ui, &mut st, "Tick all");
-    assert!(counts(&shown, 12));
+    assert!(counts(&shown, 12) && drawn_at(&shown, "9 of them not shown by this search").is_none());
+    // Ticked games the search hides are still counted: said.
+    search(&mut ui, &mut st, "quest 01");
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(counts(&shown, 12) && drawn_at(&shown, "9 of them not shown by this search").is_some());
     assert!(st.saves.progress.is_none() && st.saves.restoring.is_none() && st.saves.batch.is_none());
     assert_eq!(toml::to_string(&st.config).unwrap(), settings);
     let (_, shown) = press(&mut ui, &mut st, "Untick all");

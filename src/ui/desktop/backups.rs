@@ -544,6 +544,11 @@ fn search_and_ticks(
         if ui.button("Untick all").clicked() {
             *click = Some(Click::TickNone);
         }
+        let hidden = ticked.iter().filter(|e| !matches(e, &page.search)).count();
+        if hidden > 0 {
+            let text = format!("{hidden} of them not shown by this search");
+            ui.label(RichText::new(text).size(12.5).color(pal.dim));
+        }
         if blocked {
             let text = "A game is running: nothing is restored until it closes.";
             ui.label(RichText::new(text).size(12.5).color(tone(ChipTone::Warn, pal)));

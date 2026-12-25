@@ -2465,7 +2465,7 @@ pub(crate) fn names(v: &[&str]) -> String {
 }
 
 /// The games the question before "Restore latest for these" names: the first ones and how many more
-/// (all of them are ticked in the list it is over).
+/// (they are ticked in the list it is over, which says so when a search hides some).
 pub(crate) fn ticked_names(v: &[String]) -> String {
     const SHOWN: usize = 12;
     let shown = v[..v.len().min(SHOWN)].join(", ");
