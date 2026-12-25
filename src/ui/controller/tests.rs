@@ -2019,6 +2019,10 @@ fn a_save_folder_that_may_be_wrong_is_said() {
         ui.game_option_items(st, 1).into_iter().find(|i| i.label == "Saves").and_then(|i| i.value).unwrap()
     };
     assert_eq!(option(&ui, &st), "Check its folder");
+    // Something else to know comes first.
+    st.saves.page_view.as_mut().unwrap().1.as_mut().unwrap().changed = Some(true);
+    assert_ne!(option(&ui, &st), "Check its folder");
+    st.saves.page_view.as_mut().unwrap().1.as_mut().unwrap().changed = Some(false);
     ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Saves", ControllerUi::save_backup_items(&st, 1), 0.0));
     let m = ui.menus.last().unwrap();
     let at = m.items.iter().position(|i| i.label == "Is this the right folder?").unwrap();

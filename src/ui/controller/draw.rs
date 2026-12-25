@@ -614,7 +614,7 @@ fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
     st.look_for_page(id);
     let status = st.save_status(id)?;
     let text = status.short(crate::model::now_unix());
-    if st.folder_doubt(id).is_some() {
+    if status.backed_up() && st.folder_doubt(id).is_some() {
         // (No tick: it would look safe. The Saves menu says why.)
         return Some((CHECK_FOLDER.into(), false));
     }
