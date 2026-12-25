@@ -2723,13 +2723,15 @@ fn how_many_games_went_leaves_the_list_in_sight() {
     let (_dir, mut st, mut ui) = page_of_backups(3);
     let restored = || Went::Restored { notes: String::new(), told: String::new(), settings: false };
     let mut done: Vec<_> = (0..200).map(|i| (i, format!("Done {i}"), restored())).collect();
+    done.extend((200..400).map(|i| (i, format!("A game to start {i}"), Went::StartFirst("no prefix".into()))));
     done.push((900, "Failed".into(), Went::Not("made up".into())));
     let queue = (0..200).map(|i| (i, format!("Later {i}"), "/made-up/x.zip".into())).collect();
     st.saves.batch = Some(Batch { done, queue, ..Default::default() });
     let shown = (0..3).map(|_| frame_with(&mut ui, &mut st, vec![])).last().unwrap();
     assert!(drawn_at(&shown, "Restoring Later 0… · 199 more waiting").is_some());
     let failed = drawn_at(&shown, "Failed: not restored (made up).").expect("in sight");
-    assert!(failed.top() < shown.iter().find(|(_, g)| g.text().starts_with("Done ")).unwrap().0.top());
+    let start = shown.iter().find(|(_, g)| g.text().starts_with("Start these games once")).expect("after it");
+    assert!(failed.top() < start.0.top());
     assert!(drawn_at(&shown, "Quest 003").expect("the list").bottom() < 900.0);
 }
 

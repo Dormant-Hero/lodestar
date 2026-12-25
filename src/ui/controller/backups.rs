@@ -441,7 +441,7 @@ fn batch_lines(b: &crate::saves_app::Batch) -> String {
     let not = |w: &Went| matches!(w, Went::Not(_));
     let mut lines: Vec<String> = b.running_line().into_iter().collect();
     lines.extend(b.others().filter(|(w, ..)| not(w)).map(|(_, line, _)| line));
-    lines.extend(b.start_first().map(|(line, _)| line));
+    lines.extend(b.start_first_short());
     lines.extend(b.others().filter(|(w, ..)| !not(w)).map(|(_, line, _)| line));
     lines.join("\n")
 }

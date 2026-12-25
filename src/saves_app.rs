@@ -630,6 +630,16 @@ impl Batch {
         Some((line, why.join("\n\n")))
     }
 
+    /// The same for a place with room for a few lines: only the first of many games are named.
+    pub fn start_first_short(&self) -> Option<String> {
+        let first = self.done.iter().filter(|(_, _, w)| matches!(w, Went::StartFirst(_)));
+        let names: Vec<String> = first.map(|(_, n, _)| n.clone()).collect();
+        if names.len() < 2 {
+            return self.start_first().map(|(line, _)| line);
+        }
+        Some(format!("Start these games once, close them, then restore again: {}.", ticked_names(&names)))
+    }
+
     /// The game being restored, and how many wait.
     pub fn running_line(&self) -> Option<String> {
         let (_, name, _) = self.queue.first()?;

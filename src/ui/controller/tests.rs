@@ -2704,6 +2704,11 @@ fn games_not_restored_are_told_first() {
     let starts = ["Restoring Later 4… · 2 more waiting", "Coral: not restored", "Start Bravo once", "Alpha"];
     assert_eq!(said.lines().count(), starts.len(), "{said}");
     assert!(said.lines().zip(starts).all(|(l, s)| l.starts_with(s)), "{said}");
+    // Of many to start first, only some are named.
+    let b = st.saves.batch.as_mut().unwrap();
+    b.done.extend((20..60).map(|i| (i, format!("Start {i}"), Went::StartFirst("no prefix".into()))));
+    let line = b.start_first_short().unwrap();
+    assert!(line.starts_with("Start these games once") && line.ends_with("Start 30 and 29 more."), "{line}");
 }
 
 /// "Tick all": every game there that can be restored; once all are ticked the same line unticks them. It

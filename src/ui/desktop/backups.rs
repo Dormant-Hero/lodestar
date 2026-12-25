@@ -455,11 +455,12 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
             egui::ScrollArea::vertical().id_salt("ls_backups_went").max_height(240.0).auto_shrink([false, true]).show(
                 ui,
                 |ui| {
-                    if let Some((line, why)) = b.start_first() {
-                        let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
-                        ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
-                    }
+                    let mut start = b.start_first();
                     for (w, text, more) in b.others() {
+                        // (After those that weren't restored, however many it names.)
+                        if !matches!(w, Went::Not(_)) {
+                            start_first(ui, start.take(), pal);
+                        }
                         let colour = match w {
                             Went::Restored { .. } => tone(ChipTone::Good, pal),
                             Went::Same { .. } => pal.dim,
@@ -470,11 +471,19 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
                             r.on_hover_text(more);
                         }
                     }
+                    start_first(ui, start, pal);
                 },
             );
         });
     });
     ui.add_space(6.0);
+}
+
+/// The games to start once, and on hover why each.
+fn start_first(ui: &mut Ui, it: Option<(String, String)>, pal: &Pal) {
+    let Some((line, why)) = it else { return };
+    let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
+    ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
 }
 
 /// The search field, "Tick all" (the games the search shows), and once games are ticked, "Restore
