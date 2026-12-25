@@ -91,6 +91,12 @@ fn another_folder_takes_its_place_and_nothing_is_lost() {
     // The same one again changes nothing.
     w.st.replace_own_save_folder(id, &odd, odd.clone());
     assert_eq!(w.st.own_save_folders(id), std::slice::from_ref(&odd));
+    // Nor one that is never backed up.
+    let backups_at = w.st.config.save_backups.folder(&w.st.paths);
+    for never in [w.st.paths.home.clone(), "/".into(), backups_at, w.st.paths.data_dir.join("x")] {
+        w.st.replace_own_save_folder(id, &odd, never);
+        assert_eq!(w.st.own_save_folders(id), std::slice::from_ref(&odd));
+    }
     w.st.replace_own_save_folder(id, &odd, new.clone());
     settle(&mut w.st);
     assert_eq!(w.st.own_save_folders(id), [new]);

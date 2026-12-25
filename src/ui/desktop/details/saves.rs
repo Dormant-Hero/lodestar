@@ -42,6 +42,8 @@ pub(crate) struct Saves {
     unread: Option<String>,
     /// A folder the player added that may be the wrong one, and the line that says so.
     doubt: Option<(PathBuf, String)>,
+    /// The picker for another folder in its place is open.
+    choosing: bool,
     /// The game's own choices, and what all games have.
     own: (Option<When>, Option<Keep>),
     all: (When, Keep),
@@ -102,6 +104,7 @@ impl Saves {
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
             unread: (st.page_saves(id)).and_then(|v| crate::saves_app::unread_note(&v.unread, &st.paths.home)),
             doubt: st.folder_doubt(id).map(|d| (d.folder.clone(), d.line(&st.paths.home))),
+            choosing: st.choosing_another_folder(),
             own: (own.when(), own.keep()),
             all: (c.when(), c.keep_rule()),
         })
@@ -117,13 +120,21 @@ pub(crate) fn folder_away_buttons(ui: &mut Ui) -> Option<Action> {
 }
 
 /// The line that a folder the player added may be the wrong one, with its two answers: which was clicked.
-pub(crate) fn doubt_line(ui: &mut Ui, id: GameId, it: (&Path, &str), size: f32, pal: &Pal) -> Option<Action> {
+/// `choosing`: the picker for another folder is open.
+pub(crate) fn doubt_line(
+    ui: &mut Ui,
+    id: GameId,
+    it: (&Path, &str),
+    choosing: bool,
+    size: f32,
+    pal: &Pal,
+) -> Option<Action> {
     use crate::saves_app::doubt::{ANOTHER, ANOTHER_HELP, RIGHT, RIGHT_HELP};
     let (folder, line) = it;
     ui.add(egui::Label::new(RichText::new(line).size(size).color(pal.text)).wrap());
     ui.add_space(4.0);
     let answers = ui.horizontal_wrapped(|ui| {
-        let another = ui.button(ANOTHER).on_hover_text(ANOTHER_HELP).clicked();
+        let another = ui.add_enabled(!choosing, egui::Button::new(ANOTHER)).on_hover_text(ANOTHER_HELP).clicked();
         (another, ui.button(RIGHT).on_hover_text(RIGHT_HELP).clicked())
     });
     match answers.inner {
@@ -167,7 +178,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     }
     if let Some((folder, line)) = &s.doubt {
         ui.add_space(6.0);
-        acts.extend(doubt_line(ui, id, (folder, line), look.text_pt, pal));
+        acts.extend(doubt_line(ui, id, (folder, line), s.choosing, look.text_pt, pal));
     }
     if let Some(q) = &s.number {
         ui.add_space(6.0);

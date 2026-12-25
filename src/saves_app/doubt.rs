@@ -48,8 +48,13 @@ impl AppState {
         self.look_again(id);
     }
 
-    /// "Choose another folder": opens the picker, by the one there is. That one stays until another is
-    /// picked.
+    /// Whether the picker is open for another folder.
+    pub fn choosing_another_folder(&self) -> bool {
+        self.saves.choosing.is_some()
+    }
+
+    /// "Choose another folder": opens the picker in the one there is (picked again, nothing changes). That
+    /// one stays until another is picked.
     pub fn choose_another_folder(&mut self, id: GameId, old: PathBuf) {
         if self.saves.choosing.is_some() || self.number_waits(id) {
             return;
@@ -58,7 +63,7 @@ impl AppState {
         let (ctx, start) = (self.ctx().clone(), old.clone());
         let title = format!("Choose the folder {} saves in", crate::ui::game_name(self, id));
         let spawned = std::thread::Builder::new().name("file-picker".into()).spawn(move || {
-            let start = start.ancestors().skip(1).find(|d| d.is_dir()).unwrap_or(Path::new("/")).to_path_buf();
+            let start = start.ancestors().find(|d| d.is_dir()).unwrap_or(Path::new("/")).to_path_buf();
             let _ = tx.send(rfd::FileDialog::new().set_title(title).set_directory(start).pick_folder());
             ctx.request_repaint();
         });
@@ -78,6 +83,14 @@ impl AppState {
     /// Back up `new` for the game in place of `old`, one of the player's folders.
     pub(super) fn replace_own_save_folder(&mut self, id: GameId, old: &Path, new: PathBuf) {
         if new == old || !self.own_save_folders(id).iter().any(|p| p == old) {
+            return;
+        }
+        // (Nothing would be backed up of these.)
+        let home = &self.paths.home;
+        let backups = self.config.save_backups.folder(&self.paths);
+        let lodestars = [&self.paths.data_dir, &self.paths.config_dir, &self.paths.cache_dir, &backups];
+        if new == *home || new.parent().is_none() || lodestars.iter().any(|d| new.starts_with(d)) {
+            self.notify_error("Lodestar can't back up that folder for a game: choose the one the game saves in.");
             return;
         }
         self.add_own_save_folder(id, new.clone());

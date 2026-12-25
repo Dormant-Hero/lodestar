@@ -329,7 +329,8 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     if let Some(doubt) = st.folder_doubt(d.id) {
         ui.add_space(6.0);
         let line = doubt.line(home);
-        asked.doubt = super::details::saves::doubt_line(ui, d.id, (&doubt.folder, &line), 13.0, pal);
+        let (it, choosing) = ((doubt.folder.as_path(), line.as_str()), st.choosing_another_folder());
+        asked.doubt = super::details::saves::doubt_line(ui, d.id, it, choosing, 13.0, pal);
         ui.add_space(4.0);
     }
     if !v.folders.is_empty() && v.registry.is_some() && !(v.only_settings && v.registry == Some(InRegistry::All)) {
