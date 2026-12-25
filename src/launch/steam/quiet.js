@@ -2,7 +2,7 @@
 // values before it: launchingTitles, mainTitles, feed, feedPath, feedIface, waitFor, lateFor,
 // soonFor, deadAfter). It minimises Steam's harmless windows as KWin adds them, before their first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
 // says beforehand what is harmless: `Next` answers when that changes ("<number> <letters>",
-// `Harmless::letters` in windows.rs, whose rules these are; "x": the end).
+// `Harmless::letters` in windows.rs, whose rules these are; "x": the end, `Back` in quiet.rs).
 let number = "";
 let letters = "lw";
 let off = false;
@@ -165,6 +165,19 @@ function watch(w, fresh) {
         judge(w, s);
     }
 }
+// Nothing more is hidden. What was comes back first, if it is to ("b": what this script minimised,
+// "o": also Steam's main window from before the launch): Lodestar waits for `Done`, and may be
+// about to quit.
+function end() {
+    off = true;
+    for (const [w, s] of known) {
+        const ours = s.ours !== "" || s.held;
+        if (has("b") && (ours || (has("o") && w.minimized && kindOf(w) !== "other"))) {
+            back(w, s, false);
+        }
+    }
+    callDBus(feed, feedPath, feedIface, "Done");
+}
 function take(answer) {
     const parts = String(answer).split(" ");
     const was = letters;
@@ -172,7 +185,7 @@ function take(answer) {
     letters = parts[1] || "";
     heard = Date.now();
     if (has("x")) {
-        off = true;
+        end();
         return;
     }
     if (has("m") && was.indexOf("m") < 0) {

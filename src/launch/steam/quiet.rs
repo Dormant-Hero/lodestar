@@ -6,7 +6,8 @@
 //! * On KDE Plasma 6 (Wayland and X11) a script stays loaded in KWin for the launch (`quiet.js`)
 //!   and minimises them as KWin adds them, before their first picture. It asks what is harmless
 //!   over D-Bus (`Next`, answered when that changes) and says which windows it minimised (`Hid`)
-//!   and that the player opened Steam (`Opened`). It is loaded and unloaded as Lodestar's other
+//!   and that the player opened Steam (`Opened`). At the end it brings them back itself, before it
+//!   is unloaded (`Done`): that needs none of the D-Bus tools, which can be slow. It is loaded and unloaded as Lodestar's other
 //!   scripts are (`winhide_wayland::load_kwin_script`), also after a crash.
 //! * Elsewhere, or when KWin refuses the script, the X display's own list of windows is followed
 //!   (`super::x11`).
@@ -37,6 +38,20 @@ const ALIVE_EVERY: Duration = Duration::from_secs(10);
 /// itself gives up on an answer after 25 seconds.
 const DEAD_AFTER_MS: u64 = 15_000;
 
+/// How long the script may take to say it is done at the end.
+const DONE_WITHIN: Duration = Duration::from_secs(1);
+
+/// What comes back up, behind the window in front, as the watch stops.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Back {
+    #[default]
+    Nothing,
+    /// The windows it minimised.
+    Own,
+    /// Also Steam's main window that was open before and that launcher hygiene minimised.
+    All,
+}
+
 /// What the threads and the script share.
 pub struct Shared {
     state: Mutex<State>,
@@ -55,6 +70,9 @@ struct State {
     number: u64,
     started: bool,
     stop: bool,
+    back: Back,
+    /// The script did what it was told at the stop.
+    done: bool,
     works: bool,
     /// The windows minimised and not back up: KWin's own ids, or X11's.
     hid: Vec<String>,
@@ -126,7 +144,12 @@ impl Answers {
                 return Poll::Pending;
             }
             // "x": the script hides nothing more and doesn't ask again.
-            Poll::Ready(format!("{} {}", s.number, if s.stop { "x".into() } else { s.now.letters() }))
+            let end = match s.back {
+                Back::Nothing => "x",
+                Back::Own => "xb",
+                Back::All => "xbo",
+            };
+            Poll::Ready(format!("{} {}", s.number, if s.stop { end.into() } else { s.now.letters() }))
         })
         .await
     }
@@ -139,6 +162,11 @@ impl Answers {
     /// `window` is back up.
     fn back(&self, window: &str) {
         self.0.back(window);
+    }
+
+    /// The script did what it was told at its end.
+    fn done(&self) {
+        self.0.change(|s| s.done = true);
     }
 
     /// The player opened Steam (its window `_window`): the script hides nothing more.
@@ -239,23 +267,28 @@ impl Quiet {
         self.shared.state.lock().works
     }
 
-    /// Stop; `back`: the windows it minimised come back, behind the window in front.
-    pub fn stop(mut self, back: bool) {
+    /// Stop, with `back` up again when it returns. False: not the main window from before
+    /// ([`Back::All`]); that is left to the caller.
+    pub fn stop(mut self, back: Back) -> bool {
+        let hid = {
+            let mut s = self.shared.state.lock();
+            s.back = back;
+            s.hid.len()
+        };
         self.end();
+        if back != Back::Nothing && hid > 0 {
+            log::info!("{hid} window(s) of Steam's back up");
+        }
         let s = self.shared.state.lock();
-        if !back || s.hid.is_empty() {
-            return;
+        if s.in_kwin || back == Back::Nothing || s.hid.is_empty() {
+            return s.in_kwin && s.done;
         }
-        log::info!("{} window(s) of Steam's back up", s.hid.len());
-        if s.in_kwin {
-            kwin::restore(&s.hid, &[]);
-        } else {
-            let ids: Vec<u32> = s.hid.iter().filter_map(|w| w.parse().ok()).collect();
-            let r = std::panic::catch_unwind(|| crate::launch::winhide::restore(None, &ids));
-            if let Ok(Err(e)) = r {
-                log::info!("bringing Steam's windows back: {e:#}");
-            }
+        let ids: Vec<u32> = s.hid.iter().filter_map(|w| w.parse().ok()).collect();
+        let r = std::panic::catch_unwind(|| crate::launch::winhide::restore(None, &ids));
+        if let Ok(Err(e)) = r {
+            log::info!("bringing Steam's windows back: {e:#}");
         }
+        false
     }
 
     fn end(&mut self) {
@@ -301,7 +334,15 @@ fn in_kwin(shared: &Arc<Shared>) -> bool {
     while !s.stop {
         shared.changed.wait(&mut s);
     }
+    // Never unloaded before it brought them back.
+    let until = Instant::now() + DONE_WITHIN;
+    while !s.done && !shared.changed.wait_until(&mut s, until).timed_out() {}
+    let left = if s.done || s.back == Back::Nothing { vec![] } else { s.hid.clone() };
     drop(s);
+    if !left.is_empty() {
+        log::info!("KWin's script for Steam's windows didn't answer: bringing them back another way");
+        kwin::restore(&left, &[]);
+    }
     kwin::unload_kwin_script(&loaded);
     true
 }
@@ -475,7 +516,12 @@ mod tests {
         shared.change(|s| s.now = Harmless { launching: true, main: true, ..Default::default() });
         assert!(asked.join().unwrap().ends_with(" lm"));
         shared.change(|s| s.stop = true);
-        assert!(next("").ends_with(" x"), "the script's end");
+        for (back, letters) in [(Back::Nothing, " x"), (Back::Own, " xb"), (Back::All, " xbo")] {
+            shared.state.lock().back = back;
+            assert!(next("").ends_with(letters), "the script's end");
+        }
+        let _: () = proxy.call("Done", &()).unwrap();
+        assert!(shared.state.lock().done);
     }
 
     /// `quiet.js` itself, in a made-up KWin (`quiet_test.js`).

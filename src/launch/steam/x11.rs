@@ -191,6 +191,6 @@ mod tests {
         let later = window(STEAM, "Launching...");
         list(&[before, sign_in, launching, other, later]);
         assert!(requests().is_empty(), "nothing more is hidden");
-        q.stop(false);
+        q.stop(super::super::quiet::Back::Nothing);
     }
 }

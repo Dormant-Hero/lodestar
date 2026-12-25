@@ -41,7 +41,7 @@
 //!   game never started it stays; a Steam launch soon after takes it over and closes it after
 //!   its game.
 
-use super::steam::quiet::Quiet;
+use super::steam::quiet::{Back, Quiet};
 use super::steam::windows::{Harmless, Kind as SteamKind};
 use super::steam::{self as steam_ctl, IdleWatch, SteamStarted, SteamTiming};
 use super::track::{self, TAG_VAR};
@@ -210,8 +210,9 @@ pub trait SteamWatch: Send {
     fn started(&self);
     /// The windows are followed (else the times here have to do).
     fn works(&self) -> bool;
-    /// Stop; `back`: the windows it minimised come back, behind the window in front.
-    fn stop(self: Box<Self>, back: bool);
+    /// Stop, with `back` up again when it returns. False: not the main window from before
+    /// ([`Back::All`]).
+    fn stop(self: Box<Self>, back: Back) -> bool;
 }
 
 impl SteamWatch for Quiet {
@@ -221,7 +222,7 @@ impl SteamWatch for Quiet {
     fn works(&self) -> bool {
         Quiet::works(self)
     }
-    fn stop(self: Box<Self>, back: bool) {
+    fn stop(self: Box<Self>, back: Back) -> bool {
         Quiet::stop(*self, back)
     }
 }
@@ -698,7 +699,7 @@ impl<S: Sys> Hygiene<S> {
                     l.steam_shown = true;
                     l.steam_asked.clear();
                     if let Some(w) = l.steam_watch.take() {
-                        w.stop(false);
+                        w.stop(Back::Nothing);
                     }
                     self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(h) if *h == id));
                 }
@@ -793,7 +794,7 @@ impl<S: Sys> Hygiene<S> {
                 Job::UpdaterGone(id) => self.updater_gone(id),
                 Job::StopWatch(id) => {
                     if let Some(w) = self.launches.get_mut(&id).and_then(|l| l.steam_watch.take()) {
-                        w.stop(false);
+                        w.stop(Back::Nothing);
                     }
                 }
                 Job::Close(l) => self.close(l, now),
@@ -1060,18 +1061,21 @@ impl<S: Sys> Hygiene<S> {
 /// Stop following Steam's windows for `l`. When its game never ran, those minimised for it come
 /// back, behind the window in front.
 fn leave_windows<S: Sys>(sys: &mut S, l: &mut Launch) {
-    if let Some(w) = l.steam_watch.take() {
-        w.stop(!l.started);
-    }
     let ours: Vec<u32> = l.steam_asked.drain().filter(|(_, a)| a.times > 0).map(|(w, _)| w).collect();
-    if l.started || ours.is_empty() {
-        return;
+    let mut left: Vec<SteamWindow> = vec![];
+    if !l.started && !ours.is_empty() {
+        left = sys.steam_windows();
+        left.retain(|w| w.minimised && ours.contains(&w.id));
+        log::info!("game {} didn't start: {} window(s) of Steam's back up", l.info.id, left.len());
     }
-    let back = sys.steam_windows().into_iter().filter(|w| w.minimised && ours.contains(&w.id));
-    let back: Vec<SteamWindow> = back.collect();
-    if !back.is_empty() {
-        log::info!("game {} didn't start: {} window(s) of Steam's back up", l.info.id, back.len());
-        sys.restore_steam(&back);
+    let back = match (l.started, ours.is_empty()) {
+        (true, _) => Back::Nothing,
+        (false, true) => Back::Own,
+        (false, false) => Back::All,
+    };
+    let done = l.steam_watch.take().is_some_and(|w| w.stop(back));
+    if !done && !left.is_empty() {
+        sys.restore_steam(&left);
     }
 }
 
@@ -1347,8 +1351,9 @@ mod tests {
         watch_runs: bool,
         watch_works: bool,
         opened: Option<Arc<AtomicBool>>,
-        /// It was to bring back what it minimised.
-        watch_back: bool,
+        /// What it was to bring back, and whether it did so itself.
+        watch_back: Back,
+        watch_does: bool,
     }
 
     impl SteamWatch for Fake {
@@ -1356,10 +1361,11 @@ mod tests {
         fn works(&self) -> bool {
             self.0.lock().unwrap().watch_works
         }
-        fn stop(self: Box<Self>, back: bool) {
+        fn stop(self: Box<Self>, back: Back) -> bool {
             let mut w = self.0.lock().unwrap();
             w.watch_runs = false;
             w.watch_back = back;
+            w.watch_does
         }
     }
 
@@ -2010,9 +2016,11 @@ mod tests {
     #[test]
     fn steams_windows_come_back_when_the_game_never_ran() {
         let t0 = Instant::now();
-        for (quits, started) in [(false, false), (true, false), (false, true), (true, true)] {
+        let ends = [(false, false), (true, false), (false, true), (true, true)];
+        for ((quits, started), does) in ends.into_iter().flat_map(|e| [(e, false), (e, true)]) {
             let w = steam_world();
             w.0.lock().unwrap().watch_works = true;
+            w.0.lock().unwrap().watch_does = does;
             steam_win(&w, 1, SteamKind::Main);
             steam_win(&w, 2, SteamKind::Launching);
             let mut h = hygiene(&w);
@@ -2035,9 +2043,9 @@ mod tests {
             }
             let x = w.0.lock().unwrap();
             assert!(!x.watch_runs);
-            assert_eq!(x.watch_back, !started);
-            let want: &[Vec<u32>] = if started { &[] } else { &[vec![1, 2]] };
-            assert_eq!(x.restored, want, "quits {quits}, started {started}");
+            assert_eq!(x.watch_back, if started { Back::Nothing } else { Back::All });
+            let want: &[Vec<u32>] = if started || does { &[] } else { &[vec![1, 2]] };
+            assert_eq!(x.restored, want, "quits {quits}, started {started}, by the watch {does}");
         }
     }
 

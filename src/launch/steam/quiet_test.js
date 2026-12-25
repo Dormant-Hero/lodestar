@@ -37,7 +37,7 @@ class Kwin {
                 me.next = answer;
                 me.asked++;
             } else {
-                me.told.push(method + " " + value);
+                me.told.push(value === undefined ? method : method + " " + value);
             }
         };
         const clock = { now: () => me.now };
@@ -250,9 +250,25 @@ const tests = {
         k.says("x");
         k.pass(20000);
         assert(w.minimized && k.asked === asked && !k.open("Launching...").minimized);
+        assert(k.told.includes("Done"));
         const gone = new Kwin();
         gone.workspace.windowRemoved.emit(gone.open("Launching..."));
         assert.deepStrictEqual(gone.told, ["Hid Launching...", "Back Launching..."]);
+    },
+    "told to, it brings the windows back before it is done"() {
+        for (const [letters, all] of [["xb", false], ["xbo", true]]) {
+            const maker = new Kwin();
+            const [library, friends] = [maker.window("Steam"), maker.window("Friends List")];
+            const k = new Kwin(library, friends);
+            const w = k.open("Launching...");
+            // By Lodestar's own times, and by the player.
+            library.minimized = friends.minimized = true;
+            k.workspace.activeWindow = k.lodestar;
+            k.says(letters);
+            assert(!w.minimized && library.minimized === !all && friends.minimized, letters);
+            assert(k.workspace.activeWindow === k.lodestar && !k.opened());
+            assert(k.told.indexOf("Back Launching...") < k.told.indexOf("Done"));
+        }
     },
     "of the windows open before, only Launching goes"() {
         const maker = new Kwin();
