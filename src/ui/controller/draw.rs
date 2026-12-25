@@ -478,8 +478,8 @@ impl ControllerUi {
                 format!("Steam's window stays out of the way. {menu_button}: Steam's window, menu and library.")
             } else if steam {
                 format!("The game starts as soon as Steam is ready. {menu_button}: Steam's window, menu and library.")
-            } else if heroic == Some(crate::launch::heroic::Window::Closed) {
-                format!("Heroic's window stays out of the way. {menu_button}: Heroic's window, menu and library.")
+            } else if heroic == Some(crate::launch::heroic::Window::NeedsYou) {
+                format!("Heroic may need you in its window. {menu_button}: Heroic's window, menu and library.")
             } else if heroic.is_some() {
                 format!("The game starts as soon as Heroic is ready. {menu_button}: Heroic's window, menu and library.")
             } else if starting {

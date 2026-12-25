@@ -246,9 +246,7 @@ impl Client {
                 "Steam's windows stay under Lodestar while it gets the game ready. Bring them to the front, to skip \
                  its shader processing for one."
             }
-            Client::Heroic => {
-                "Heroic's window stays closed while it starts the game. Open it to see what Heroic is doing."
-            }
+            Client::Heroic => "Bring Heroic's window to the front, to sign in or see what it is doing.",
         }
     }
 }
