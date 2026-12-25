@@ -56,6 +56,7 @@ use crate::launch::SteamStep;
 use crate::model::GameId;
 use crate::procfs;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1368,6 +1369,7 @@ fn is_wine_system(argv0: &str) -> bool {
 /// that uses the system's Electron (Arch): `/usr/lib/electron43/electron
 /// /usr/lib/heroic-games-launcher/app.asar`, its page's process with `--app-path=` before that.
 pub(crate) fn is_heroic_process(cmdline: &[String]) -> bool {
+    let cmdline = &helper_words(cmdline)[..];
     let Some(name) = cmdline.first().map(|a| base_name(a)) else { return false };
     let its_app = |a: &String| {
         let a = a.strip_prefix("--app-path=").unwrap_or(a).to_lowercase();
@@ -1389,7 +1391,20 @@ pub(crate) fn is_steam_client_process(cmdline: &[String]) -> bool {
 
 /// Heroic's main (Electron browser) process: not one of its `--type=…` helpers.
 pub fn is_heroic_main(cmdline: &[String]) -> bool {
-    is_heroic_process(cmdline) && !cmdline.iter().any(|a| a.starts_with("--type="))
+    is_heroic_process(cmdline) && !helper_words(cmdline).iter().any(|a| a.starts_with("--type="))
+}
+
+/// The words of a command line. Electron's helpers (`--type=…`) write theirs as a single one, with
+/// spaces between its parts.
+pub(crate) fn helper_words(cmdline: &[String]) -> Cow<'_, [String]> {
+    let [one] = cmdline else { return cmdline.into() };
+    match one.split_once(" --") {
+        Some((program, rest)) if one.contains(" --type=") => {
+            let rest = format!("--{rest}");
+            std::iter::once(program).chain(rest.split(' ')).map(str::to_string).collect::<Vec<_>>().into()
+        }
+        _ => cmdline.into(),
+    }
 }
 
 /// Heroic runs now (checked when a `heroic://` link is opened).
@@ -1859,8 +1874,8 @@ mod tests {
     fn heroic_world() -> Vec<Proc> {
         vec![
             proc_(20, 1, "/app/bin/heroic/heroic|--no-sandbox"),
-            proc_(21, 20, "/app/bin/heroic/heroic|--type=zygote"),
-            proc_(22, 20, "/app/bin/heroic/heroic|--type=renderer"),
+            proc_(21, 20, "/app/bin/heroic/heroic --type=zygote --no-sandbox"),
+            proc_(22, 20, "/app/bin/heroic/heroic --type=renderer --enable-crash-reporter=1 --lang=en"),
             proc_(30, 1, "/usr/bin/bwrap|--args|40|--|/app/bin/heroic-run"),
         ]
     }
@@ -2400,15 +2415,24 @@ mod tests {
         assert!(heroic_running(&[pi(1, "/usr/bin/bash"), pi(2, "/opt/Heroic/heroic")]));
         assert!(heroic_running(&[pi(2, "/tmp/.mount_HeroicXyz/heroic|--ozone-platform=wayland")]));
         assert!(
-            !heroic_running(&[pi(2, "/opt/Heroic/heroic|--type=gpu-process")]),
+            !heroic_running(&[pi(2, "/opt/Heroic/heroic --type=gpu-process --no-sandbox")]),
             "a leftover helper isn't Heroic running"
         );
         // Arch's package: the system's Electron with Heroic's app.
         let asar = "/usr/lib/heroic-games-launcher/app.asar";
         assert!(heroic_running(&[pi(2, &format!("/usr/lib/electron43/electron|{asar}|heroic://ping"))]));
-        assert!(!heroic_running(&[pi(2, &format!("/usr/lib/electron43/electron|--type=renderer|--app-path={asar}"))]));
-        assert!(is_heroic_process(&cmd(&format!("/usr/lib/electron43/electron|--type=renderer|--app-path={asar}"))));
+        assert!(!heroic_running(&[pi(
+            2,
+            &format!("/usr/lib/electron43/electron --type=renderer --lang=en --app-path={asar} --x")
+        )]));
+        assert!(is_heroic_process(&cmd(&format!(
+            "/usr/lib/electron43/electron --type=renderer --lang=en --app-path={asar} --x"
+        ))));
         assert!(!heroic_running(&[pi(2, "/usr/lib/electron43/electron|/usr/lib/code/app.asar")]), "another app's");
+        // The older form, a word for each part, and a path with spaces.
+        assert!(!heroic_running(&[pi(2, "/opt/Heroic/heroic|--type=gpu-process|--no-sandbox")]));
+        assert!(is_heroic_process(&cmd("/opt/My Games/heroic --type=renderer --lang=en")));
+        assert!(heroic_running(&[pi(2, "/opt/My --Games/heroic")]));
         assert!(!heroic_running(&[pi(2, &format!("/usr/bin/nano|{asar}"))]));
         assert!(!heroic_running(&[pi(2, "/usr/bin/xdg-open|heroic://launch/gog/1")]));
         assert!(!heroic_running(&[pi(2, "/home/u/.config/heroic/tools/legendary")]));

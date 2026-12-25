@@ -13,7 +13,7 @@
 //! Heroic hides its window once more when it gets to the link, a few seconds after it started. A
 //! window opened before that would go again, so opening waits until Heroic is ready ([`Watch`]).
 
-use super::hygiene::{Proc, is_heroic_main, is_heroic_process};
+use super::hygiene::{Proc, helper_words, is_heroic_main, is_heroic_process};
 use super::spawn::is_heroic_link;
 use super::{Resolved, hygiene};
 use crate::model::GameId;
@@ -240,7 +240,7 @@ impl Watch {
 
 /// The process that draws Heroic's page.
 fn is_heroic_page(cmdline: &[String]) -> bool {
-    is_heroic_process(cmdline) && cmdline.iter().any(|a| a == "--type=renderer")
+    is_heroic_process(cmdline) && helper_words(cmdline).iter().any(|a| a == "--type=renderer")
 }
 
 #[cfg(test)]
