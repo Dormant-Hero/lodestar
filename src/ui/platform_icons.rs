@@ -82,17 +82,22 @@ impl Shape {
     }
 }
 
+/// The folder the outlines are written to.
+pub(crate) fn files_dir() -> std::path::PathBuf {
+    if cfg!(test) {
+        std::env::temp_dir().join("lodestar-test-platform-icons")
+    } else {
+        crate::config::Paths::detect().cache_dir.join("platform-icons")
+    }
+}
+
 /// The outline as a file, for a theme's picture (`{art.platformicon}`). The outlines are written
 /// to `<cache>/platform-icons` the first time one is asked for (any that differ from this
 /// version's), as console art is.
 pub fn file(shape: Shape) -> Option<std::path::PathBuf> {
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
-        let dir = if cfg!(test) {
-            std::env::temp_dir().join("lodestar-test-platform-icons")
-        } else {
-            crate::config::Paths::detect().cache_dir.join("platform-icons")
-        };
+        let dir = files_dir();
         match write_files(&dir) {
             Ok(()) => Some(dir),
             Err(e) => {

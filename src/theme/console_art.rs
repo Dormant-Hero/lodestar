@@ -307,13 +307,15 @@ pub fn path(key: &str, kind: ArtKind) -> Option<PathBuf> {
     Some(extracted()?.join(file_name(key, kind)))
 }
 
-/// `path` is one of the pictures Lodestar wrote itself: the console art or an add-on's card.
-/// The folder is compared as written, so a path that leads elsewhere through `..` isn't one.
+/// `path` is one of the pictures Lodestar wrote itself: the console art, an add-on's card or a
+/// console's outline (`platform_icons::file`). The folder is compared as written, so a path that
+/// leads elsewhere through `..` isn't one.
 pub fn is_own_file(path: &Path) -> bool {
     static DIRS: OnceLock<Vec<PathBuf>> = OnceLock::new();
     let dirs = DIRS.get_or_init(|| {
         let dir = version_dir();
-        ArtKind::ALL.iter().map(|k| k.name()).chain(["addon"]).map(|n| dir.join(n)).collect()
+        let art = ArtKind::ALL.iter().map(|k| k.name()).chain(["addon"]).map(|n| dir.join(n));
+        art.chain([crate::ui::platform_icons::files_dir()]).collect()
     });
     path.file_name().is_some() && path.parent().is_some_and(|p| dirs.iter().any(|d| d.as_os_str() == p.as_os_str()))
 }

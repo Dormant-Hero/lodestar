@@ -496,6 +496,25 @@ fn results_scrolled_past_are_not_uploaded() {
     assert!(pump(&mut cache, &paths[3], ImgSize::Icon).is_some());
 }
 
+/// Lodestar's own drawings, the consoles' outlines among them, need no process with limits; the
+/// same drawing anywhere else gets one.
+#[test]
+fn lodestars_own_drawings_are_drawn_in_lodestar() {
+    use crate::theme::console_art::{ArtKind, path};
+    use crate::ui::platform_icons::{Shape, file};
+    let dir = tempfile::tempdir().unwrap();
+    let processes = || child::DRAWN.with(|n| n.get());
+    let own = Shape::ALL.into_iter().map(file).chain([path("steam", ArtKind::Device)]);
+    for picture in own.map(Option::unwrap) {
+        assert!(load_pixels(dir.path(), &picture, 64).is_ok(), "{}", picture.display());
+        assert_eq!(processes(), 0, "{}", picture.display());
+    }
+    let copy = dir.path().join("console.svg");
+    std::fs::copy(file(Shape::Console).unwrap(), &copy).unwrap();
+    assert!(load_pixels(dir.path(), &copy, 64).is_ok());
+    assert_eq!(processes(), 1);
+}
+
 /// An SVG that would end or stall Lodestar fails like any broken picture, other covers still
 /// load, and the next start doesn't work on it again until the file changes.
 #[test]

@@ -422,8 +422,8 @@ pub(crate) fn svg_alone(bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeEr
     draw_tree(bytes, &opt, target_px)
 }
 
-/// The SVG file `path` holding `bytes`. Only Lodestar's own console artwork is drawn here; any
-/// other could end or stall the whole app, so it is drawn in a process with limits.
+/// The SVG file `path` holding `bytes`. Only what Lodestar wrote itself is drawn here;
+/// any other could end or stall the whole app, so it is drawn in a process with limits.
 fn draw_svg(path: &Path, bytes: &[u8], target_px: u32) -> Result<Pixels, DecodeError> {
     if crate::theme::console_art::is_own_file(path) {
         render_svg(bytes, path.parent(), target_px)
