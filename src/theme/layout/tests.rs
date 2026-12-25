@@ -562,6 +562,25 @@ fn a_cover_and_a_text_that_never_agree_stay_inside() {
 }
 
 #[test]
+fn a_tree_laid_out_again_comes_out_as_a_new_one() {
+    let new = || {
+        let mut g = never_agreeing("cover", "text", [200.0, 300.0]);
+        (g.width, g.height) = (None, None);
+        (g.ha, g.va) = (Al::Stretch, Al::Stretch);
+        g
+    };
+    let mut tree = new();
+    for size in [[300.0, 400.0], [400.0, 600.0], [300.0, 400.0], [200.0, 300.0]] {
+        let mut fresh = new();
+        super::layout(&mut tree, size, &mut Rough);
+        super::layout(&mut fresh, size, &mut Rough);
+        for name in ["cover", "text"] {
+            assert_eq!(find(&tree, name).rect, find(&fresh, name).rect, "{name} at {size:?}");
+        }
+    }
+}
+
+#[test]
 fn an_auto_tracks_minimum_counts_once_under_a_child_that_spans_it() {
     let least = Def { min: 40.0, ..AUTO };
     let mut wide = cell("wide", [1, 0], INF, 20.0);
