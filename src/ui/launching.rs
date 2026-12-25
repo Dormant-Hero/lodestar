@@ -219,6 +219,45 @@ pub(crate) fn progress(st: &AppState, id: GameId) -> Option<f32> {
     st.launch_progress(id)
 }
 
+/// A launcher whose window the player can bring up while it starts a game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Client {
+    Steam,
+}
+
+impl Client {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Client::Steam => "Steam",
+        }
+    }
+
+    /// The tooltip of its button.
+    pub(crate) fn tip(self) -> &'static str {
+        match self {
+            Client::Steam => {
+                "Steam's windows stay under Lodestar while it gets the game ready. Bring them to the front, to skip \
+                 its shader processing for one."
+            }
+        }
+    }
+}
+
+/// The launcher the launch of `id` waits for, when its window can be shown.
+pub(crate) fn offers_client(st: &AppState, id: GameId) -> Option<Client> {
+    offers_steam(st, id).then_some(Client::Steam)
+}
+
+/// That launcher's window is for the player now.
+pub(crate) fn client_asks(st: &AppState, id: GameId) -> bool {
+    steam_asks(st, id)
+}
+
+/// Bring that launcher's window to the front (the player asked).
+pub(crate) fn show_client(st: &mut AppState, id: GameId) {
+    show_steam(st, id);
+}
+
 /// The launch of `id` goes through Steam and waits for it: offer to show Steam's windows.
 pub(crate) fn offers_steam(st: &AppState, id: GameId) -> bool {
     if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
@@ -247,7 +286,7 @@ pub(crate) fn steam_working(st: &AppState, id: GameId) -> bool {
 }
 
 /// Bring Steam's windows to the front for the launch of `id` (the player asked).
-pub(crate) fn show_steam(st: &mut AppState, id: GameId) {
+fn show_steam(st: &mut AppState, id: GameId) {
     if fake(st).is_some() || st.no_launch {
         log::info!("screenshot run: not showing Steam's windows for game {id}");
         return;

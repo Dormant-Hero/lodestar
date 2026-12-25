@@ -180,8 +180,8 @@ pub enum Act {
     Volume,
     Library,
     QuitGameAsk(GameId),
-    /// Bring Steam's windows to the front while the game starts through it.
-    ShowSteam(GameId),
+    /// Bring the launcher's window to the front while the game starts through it.
+    ShowClient(GameId),
     /// Lodestar minimises itself (the game is under it): Resume's way out when it finds no window.
     HideLodestar,
     /// Every window of the game's processes to the front, Steam's among them: what Resume did

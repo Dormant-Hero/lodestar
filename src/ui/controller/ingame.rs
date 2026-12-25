@@ -303,10 +303,10 @@ impl ControllerUi {
                     .with_help("This game is paused. Resuming it lets it run again without switching to it: you stay on this game."),
             );
         }
-        // Steam's windows stay under Lodestar while it gets the game ready: the player can still
-        // see them (to skip its shader processing, or answer it).
-        if starting && crate::ui::launching::offers_steam(st, id) {
-            v.push(Item::action("Show Steam's window", Act::ShowSteam(id)));
+        // The launcher's window stays out of sight while it gets the game ready: the player can
+        // still see it (to skip Steam's shader processing, or answer it).
+        if starting && let Some(c) = crate::ui::launching::offers_client(st, id) {
+            v.push(Item::action(format!("Show {}'s window", c.name()), Act::ShowClient(id)));
         }
         if self.sys.shot.flatten().is_some() {
             v.push(Item::action("Take a screenshot", Act::Screenshot));
@@ -618,9 +618,9 @@ impl ControllerUi {
                 self.go(self.first_screen(st), now);
             }
             Act::QuitGameAsk(id) => self.ask_quit(st, id, now),
-            Act::ShowSteam(id) => {
+            Act::ShowClient(id) => {
                 self.sys.menus.retain(|m| on_top(&m.kind));
-                crate::ui::launching::show_steam(st, id);
+                crate::ui::launching::show_client(st, id);
             }
             Act::ShowGameWindows(id) => self.show_game_windows(st, id),
             Act::HideLodestar => {
@@ -976,7 +976,7 @@ mod tests {
         assert!(crate::ui::launching::debug_fake(&st, id, "starting-asks"));
         assert!(has(&st) && crate::ui::launching::steam_asks(&st, id));
         // A screenshot run shows nothing of the real Steam.
-        crate::ui::launching::show_steam(&mut st, id);
+        crate::ui::launching::show_client(&mut st, id);
         crate::ui::launching::stop(&mut st, id);
         assert!(!has(&st));
     }
