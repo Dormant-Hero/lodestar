@@ -377,3 +377,235 @@ fn a_grid_reads_out_the_track_sizes_it_was_arranged_with() {
     layout(&mut grid, &mut Rough);
     assert_eq!(grid.tracks(), (&[100.0, 50.0, 442.5, 1327.5][..], &[1080.0][..]));
 }
+
+fn px(v: f32) -> Def {
+    Def::new(Len::Px(v))
+}
+
+const STAR: Def = Def { len: Len::Star(1.0), min: 0.0, max: INF };
+const AUTO: Def = Def { len: Len::Auto, min: 0.0, max: INF };
+
+fn grid(name: &'static str, size: [f32; 2], rows: &[Def], cols: &[Def], children: Vec<N>) -> N {
+    let mut n = node(name);
+    n.panel = Panel::Grid { rows: rows.to_vec(), cols: cols.to_vec() };
+    n.width = Some(size[0]);
+    n.height = Some(size[1]);
+    n.ha = Al::Start;
+    n.va = Al::Start;
+    n.children = children;
+    n
+}
+
+/// A child of a grid that takes up to `w` x `h` of the room its cell is measured with.
+fn cell(name: &'static str, [row, col]: [usize; 2], w: f32, h: f32) -> N {
+    let mut n = node(name);
+    n.content = Content::Fixed([w, h]);
+    n.row = row;
+    n.col = col;
+    n
+}
+
+/// The rectangles of `names` in `root`, which come out the same with its children written the
+/// other way round.
+fn either_order<const C: usize>(mut root: N, names: [&str; C]) -> [Rect; C] {
+    let mut turned = root.clone();
+    turned.children.reverse();
+    layout(&mut root, &mut Rough);
+    layout(&mut turned, &mut Rough);
+    let rects = names.map(|n| find(&root, n).rect);
+    assert_eq!(rects, names.map(|n| find(&turned, n).rect), "written the other way round");
+    rects
+}
+
+#[test]
+fn a_picture_above_a_row_of_buttons_leaves_them_their_height() {
+    // A panel with its game's name, the cover in the room that is left, and 20 px buttons.
+    let mut cover = cell("cover", [1, 0], 0.0, 0.0);
+    cover.content = Content::Image { natural: Some([600.0, 900.0]), stretch: Scale::Uniform };
+    let mut go = node("go");
+    go.row = 2;
+    go.panel = Panel::Stack { horizontal: true };
+    go.children = vec![node("play"), node("stop")];
+    for b in &mut go.children {
+        (b.width, b.height) = (Some(20.0), Some(20.0));
+    }
+    let mut panel = grid("panel", [320.0, 460.0], &[AUTO, STAR, AUTO], &[], vec![fixed("name", 60.0, 12.0), cover, go]);
+    panel.padding = [8.0; 4];
+    let [cover, play, stop] = either_order(panel, ["cover", "play", "stop"]);
+    assert_eq!(cover, Rect::new(8.0, 20.0, 304.0, 412.0));
+    assert_eq!(play, Rect::new(8.0, 432.0, 20.0, 20.0), "whole, and inside the panel's padding");
+    assert_eq!(stop, Rect::new(28.0, 432.0, 20.0, 20.0));
+}
+
+#[test]
+fn a_star_track_before_an_auto_one_takes_what_that_leaves() {
+    let g =
+        grid("g", [400.0, 300.0], &[STAR, AUTO], &[], vec![cell("a", [0, 0], INF, INF), cell("b", [1, 0], 9.0, 60.0)]);
+    let rows = either_order(g, ["a", "b"]);
+    assert_eq!(rows, [Rect::new(0.0, 0.0, 400.0, 240.0), Rect::new(0.0, 240.0, 400.0, 60.0)]);
+    let g =
+        grid("g", [400.0, 300.0], &[], &[STAR, AUTO], vec![cell("a", [0, 0], INF, INF), cell("b", [0, 1], 60.0, 9.0)]);
+    let cols = either_order(g, ["a", "b"]);
+    assert_eq!(cols, [Rect::new(0.0, 0.0, 340.0, 300.0), Rect::new(340.0, 0.0, 60.0, 300.0)]);
+}
+
+#[test]
+fn a_star_track_before_an_auto_one_keeps_to_the_gaps_and_the_limits() {
+    let three = |rows: [Def; 3], tall: f32| {
+        let kids = vec![cell("a", [0, 0], INF, INF), cell("b", [1, 0], INF, INF), cell("c", [2, 0], 9.0, tall)];
+        let mut g = grid("g", [100.0, 300.0], &rows, &[], kids);
+        g.gap = [7.0, 10.0];
+        either_order(g, ["a", "b", "c"]).map(|r| (r.y, r.h))
+    };
+    assert_eq!(three([STAR, STAR, AUTO], 80.0), [(0.0, 100.0), (110.0, 100.0), (220.0, 80.0)]);
+    let most = Def { max: 40.0, ..STAR };
+    assert_eq!(three([most, STAR, AUTO], 80.0), [(0.0, 40.0), (50.0, 160.0), (220.0, 80.0)]);
+    let least = Def { min: 150.0, ..STAR };
+    assert_eq!(three([least, STAR, AUTO], 80.0), [(0.0, 150.0), (160.0, 50.0), (220.0, 80.0)]);
+    let held = Def { min: 120.0, ..AUTO };
+    assert_eq!(three([STAR, STAR, held], 80.0), [(0.0, 80.0), (90.0, 80.0), (180.0, 120.0)]);
+    let cut = Def { max: 50.0, ..AUTO };
+    assert_eq!(three([STAR, STAR, cut], 50.0), [(0.0, 115.0), (125.0, 115.0), (250.0, 50.0)]);
+}
+
+#[test]
+fn a_child_spanning_star_and_auto_tracks_takes_the_room_of_both() {
+    let mut both = cell("both", [0, 0], INF, INF);
+    both.row_span = 2;
+    let mut last = cell("last", [1, 0], 9.0, 60.0);
+    last.row_span = 2;
+    let kids = vec![both, cell("a", [0, 0], INF, INF), last];
+    let g = grid("g", [100.0, 300.0], &[STAR, AUTO, px(20.0)], &[], kids);
+    let [both, a, last] = either_order(g, ["both", "a", "last"]);
+    assert_eq!((a.h, both.h), (240.0, 280.0), "40 of the last child's 60 come from the auto row");
+    assert_eq!((last.y, last.h), (240.0, 60.0));
+}
+
+#[test]
+fn a_star_track_in_an_unbounded_direction_is_as_big_as_its_content() {
+    let kids = vec![cell("a", [0, 0], INF, 70.0), cell("b", [1, 0], INF, 30.0), cell("side", [0, 1], 40.0, 9.0)];
+    let mut g = grid("g", [200.0, 0.0], &[STAR, AUTO], &[STAR, AUTO], kids);
+    g.height = None;
+    let mut list = node("list");
+    list.panel = Panel::Stack { horizontal: false };
+    list.children = vec![g, fixed("under", 5.0, 5.0)];
+    let mut turned = list.clone();
+    turned.children[0].children.reverse();
+    for mut tree in [list, turned] {
+        layout(&mut tree, &mut Rough);
+        assert_eq!(find(&tree, "a").rect, Rect::new(0.0, 0.0, 160.0, 70.0));
+        assert_eq!(find(&tree, "b").rect, Rect::new(0.0, 70.0, 160.0, 30.0));
+        assert_eq!(find(&tree, "side").rect, Rect::new(160.0, 0.0, 40.0, 70.0));
+        assert_eq!(find(&tree, "under").rect.y, 100.0);
+    }
+}
+
+/// A 1000 x 600 grid whose cover is as wide as the height of its star row makes it, and whose
+/// text under the star column is as tall as the width the cover leaves makes it.
+fn cover_beside_text() -> N {
+    let mut cover = cell("cover", [0, 0], 0.0, 0.0);
+    cover.content = Content::Image { natural: Some([600.0, 900.0]), stretch: Scale::Uniform };
+    let mut text = cell("text", [1, 1], 0.0, 0.0);
+    text.content = Content::Text(TextSpec { text: "x".repeat(100), size: 20.0, wrap: true, ..TextSpec::default() });
+    grid("g", [1000.0, 600.0], &[STAR, AUTO], &[AUTO, STAR], vec![cell("fill", [0, 1], INF, INF), cover, text])
+}
+
+#[test]
+fn auto_columns_and_star_rows_that_need_each_other_settle() {
+    let [fill, cover, text] = either_order(cover_beside_text(), ["fill", "cover", "text"]);
+    // Beside a cover of any height (600 wide) the text would take 3 lines, beside this one 2.
+    let two_lines = 2.0 * 20.0 * 1.33;
+    let near = |a: f32, b: f32| assert!((a - b).abs() < 0.01, "{a} is not {b}: {fill:?} {cover:?} {text:?}");
+    near(text.h, two_lines);
+    near(cover.h, 600.0 - two_lines);
+    near(cover.w, cover.h * 600.0 / 900.0);
+    near(text.x, cover.w);
+    near(text.y, cover.h);
+    near(fill.w, 1000.0 - cover.w);
+    near(fill.h, cover.h);
+    let mut m = Counted::default();
+    layout(&mut cover_beside_text(), &mut m);
+    assert_eq!(m.0.into_values().collect::<Vec<_>>(), [3], "the text 3 lines high, then 2, then 2 again");
+}
+
+#[test]
+fn an_auto_tracks_minimum_counts_once_under_a_child_that_spans_it() {
+    let least = Def { min: 40.0, ..AUTO };
+    let mut wide = cell("wide", [1, 0], INF, 20.0);
+    wide.col_span = 2;
+    let kids = vec![wide, cell("small", [0, 0], 10.0, 10.0)];
+    let mut g = grid("g", [0.0, 100.0], &[STAR, AUTO], &[least, STAR], kids);
+    g.width = None;
+    let [g, wide, small] = either_order(g, ["g", "wide", "small"]);
+    assert_eq!((g.w, wide.w, small.w), (1920.0, 1920.0, 40.0));
+
+    let mut tall = cell("tall", [0, 1], 20.0, INF);
+    tall.row_span = 2;
+    let kids = vec![tall, cell("small", [0, 0], 10.0, 10.0)];
+    let mut g = grid("g", [100.0, 0.0], &[least, STAR], &[STAR, AUTO], kids);
+    g.height = None;
+    let [g, tall, small] = either_order(g, ["g", "tall", "small"]);
+    assert_eq!((g.h, tall.h, small.h), (1080.0, 1080.0, 40.0));
+}
+
+/// How often a text of each size was measured.
+#[derive(Default)]
+struct Counted(std::collections::BTreeMap<u32, usize>);
+
+impl Measurer for Counted {
+    fn measure(&mut self, t: &TextSpec, max_w: f32) -> [f32; 2] {
+        *self.0.entry(t.size as u32).or_default() += 1;
+        Rough.measure(t, max_w)
+    }
+}
+
+/// `deep` grids in each other, each with a text of the size of its depth in every cell; the next
+/// grid is in the star row's Auto column.
+fn nested(deep: u32, rows: &[Def], cols: &[Def]) -> N {
+    let mut inner = None;
+    for d in (1..=deep).rev() {
+        let mut kids: Vec<N> = [[0, 1], [0, 0], [1, 1], [1, 0]]
+            .into_iter()
+            .map(|at| {
+                let mut n = cell("text", at, 0.0, 0.0);
+                n.content = Content::Text(TextSpec { text: "xx".into(), size: d as f32, ..TextSpec::default() });
+                n
+            })
+            .collect();
+        kids.extend(inner.take());
+        let side = 200.0 * (deep + 1 - d) as f32;
+        inner = Some(grid("nested", [side, side], rows, cols, kids));
+    }
+    inner.unwrap()
+}
+
+#[test]
+fn grids_in_grids_are_measured_no_more_often_than_one() {
+    let most = |deep: u32, rows: &[Def], cols: &[Def]| {
+        let mut m = Counted::default();
+        layout(&mut nested(deep, rows, cols), &mut m);
+        m.0.into_values().max().unwrap()
+    };
+    for deep in [1, 3, 31] {
+        assert_eq!(most(deep, &[STAR, AUTO], &[STAR]), 4, "each of the four texts once, {deep} deep");
+        assert_eq!(most(deep, &[STAR, AUTO], &[AUTO, STAR]), 4 * 2, "and once more to see it settled");
+    }
+}
+
+#[test]
+fn a_grid_in_a_grid_in_a_grid_keeps_its_edges_free_in_either_order() {
+    for turned in [false, true] {
+        let mut tree = cell("core", [0, 1], INF, INF);
+        for _ in 0..3 {
+            let mut g = cell("g", [0, 1], 0.0, 0.0);
+            g.panel = Panel::Grid { rows: vec![STAR, AUTO], cols: vec![AUTO, STAR] };
+            g.children = vec![tree, cell("side", [0, 0], 30.0, INF), cell("foot", [1, 1], INF, 20.0)];
+            if turned {
+                g.children.reverse();
+            }
+            tree = g;
+        }
+        layout(&mut tree, &mut Rough);
+        assert_eq!(find(&tree, "core").rect, Rect::new(90.0, 0.0, 1830.0, 1020.0));
+    }
+}

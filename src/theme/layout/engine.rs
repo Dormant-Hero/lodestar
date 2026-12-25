@@ -268,6 +268,8 @@ pub(crate) struct Node<T> {
     pub scale: f32,
     /// Grid: the Auto column / row sizes found while measuring.
     grid_auto: (Vec<f32>, Vec<f32>),
+    /// Grid: some cells were measured by other Auto rows than came out (`layout` measures again).
+    unsettled: bool,
     /// Grid: the column and row sizes it was arranged with.
     tracks: (Vec<f32>, Vec<f32>),
 }
@@ -310,6 +312,7 @@ impl<T> Node<T> {
             slot: Rect::default(),
             scale: 1.0,
             grid_auto: (vec![], vec![]),
+            unsettled: false,
             tracks: (vec![], vec![]),
         }
     }
@@ -348,9 +351,29 @@ fn in_line<T>(ch: &Node<T>, g: f32) -> bool {
     g == 0.0 || ch.vis != Vis::Collapsed
 }
 
+/// How often a tree is measured at most: again while it holds a grid whose Auto columns and star
+/// rows need each other and don't agree yet. It is the whole tree each time, so grids in grids
+/// are measured no more often than one alone.
+const MEASURINGS: usize = 4;
+
+/// Drops what the last layout's measurings left for each other.
+fn forget<T>(n: &mut Node<T>) {
+    n.grid_auto = (vec![], vec![]);
+    n.unsettled = false;
+    n.children.iter_mut().for_each(forget);
+}
+
 /// Lay out `root` in a `size` area at the origin.
 pub(crate) fn layout<T>(root: &mut Node<T>, size: [f32; 2], m: &mut dyn Measurer) {
-    measure(root, size, m);
+    forget(root);
+    for _ in 0..MEASURINGS {
+        measure(root, size, m);
+        let mut settled = true;
+        walk(root, &mut |n, _| settled &= !n.unsettled);
+        if settled {
+            break;
+        }
+    }
     arrange(root, Rect::new(0.0, 0.0, size[0], size[1]), m);
 }
 
@@ -711,6 +734,17 @@ fn star_mins(defs: &[Def], ents: &[(std::ops::Range<usize>, f32)], auto: &[f32])
     mins
 }
 
+/// The cells that touch a star, in the order a grid measures them.
+#[derive(Clone, Copy, PartialEq)]
+enum Cells {
+    /// In star rows, and columns sized by their content.
+    SizeCols,
+    /// In star columns, and rows sized by their content.
+    SizeRows,
+    /// The others, which size no track.
+    Rest,
+}
+
 fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: &mut dyn Measurer) -> [f32; 2] {
     let rows = defs_or_one(rows);
     let cols = defs_or_one(cols);
@@ -748,7 +782,14 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
         let star_col = spans_star(&cols, cr.clone()) && !star_is_auto[0];
         let star_row = spans_star(&rows, rr.clone()) && !star_is_auto[1];
         if star_col || star_row {
-            later.push(k);
+            let kind = if !star_row && px(&rows, rr).is_none() {
+                Cells::SizeRows
+            } else if !star_col && px(&cols, cr).is_none() {
+                Cells::SizeCols
+            } else {
+                Cells::Rest
+            };
+            later.push((k, kind));
             continue;
         }
         let ow = px(&cols, cr.clone()).map_or(INF, |w| across(w, gc, &cr));
@@ -760,72 +801,97 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
         ent_c.push((cr, need[0]));
         ent_r.push((rr, need[1]));
     }
-    // Pass 2: stars share what is left; children in star cells get their share.
-    let mut wc = resolve(&cols, &auto_c, &star_c, c[0]);
-    let mut wr = resolve(&rows, &auto_r, &star_r, c[1]);
-    for k in later {
-        let ch = &mut n.children[k];
+    // Pass 2: stars share what the other tracks leave, so the cells whose content sizes a track
+    // come before those that only fill one, whatever order they are written in. Where some size
+    // columns and others rows, each kind needs the tracks of the other first: the columns go by
+    // the rows of the measuring before (`layout`), and in the first are offered any height.
+    let has = |kind| later.iter().any(|(_, k)| *k == kind);
+    let circular = has(Cells::SizeCols) && has(Cells::SizeRows);
+    let rows_before = (circular && !n.grid_auto.1.is_empty()).then(|| n.grid_auto.1.clone());
+    // The rows as the cells that size them find them, without what the turn before them added. All
+    // of that is a guess but an Auto row's min, which a child spanning it and a star adds to it.
+    let from_content: Vec<f32> =
+        (auto_r.iter().zip(&rows)).map(|(size, d)| if d.len == Len::Auto { size.max(d.min) } else { *size }).collect();
+    for kind in [Cells::SizeCols, Cells::SizeRows, Cells::Rest] {
+        match (kind, &rows_before) {
+            (Cells::SizeCols, Some(before)) => auto_r.clone_from(before),
+            (Cells::SizeRows, _) if circular => auto_r.clone_from(&from_content),
+            _ => {}
+        }
+        let mut wc = resolve(&cols, &auto_c, &star_c, c[0]);
+        let mut wr = resolve(&rows, &auto_r, &star_r, c[1]);
+        for &(k, _) in later.iter().filter(|(_, k)| *k == kind) {
+            let ch = &mut n.children[k];
+            let cr = span(ch.col, ch.col_span, nc);
+            let rr = span(ch.row, ch.row_span, nr);
+            // In an unbounded direction stars are Auto: the child gets all it wants (a Grid
+            // without row definitions in a vertical StackPanel sizes to its content).
+            let ow = if star_is_auto[0] {
+                px(&cols, cr.clone()).map_or(INF, |w| across(w, gc, &cr))
+            } else if spans_auto(&cols, cr.clone()) && !spans_star(&cols, cr.clone()) {
+                INF
+            } else {
+                across(wc[cr.clone()].iter().sum(), gc, &cr)
+            };
+            let oh = if circular && kind == Cells::SizeCols && rows_before.is_none() {
+                INF
+            } else if star_is_auto[1] {
+                px(&rows, rr.clone()).map_or(INF, |h| across(h, gr, &rr))
+            } else if spans_auto(&rows, rr.clone()) && !spans_star(&rows, rr.clone()) {
+                INF
+            } else {
+                across(wr[rr.clone()].iter().sum(), gr, &rr)
+            };
+            measure(ch, [ow, oh], m);
+            let need = [across(ch.desired[0], -gc, &cr), across(ch.desired[1], -gr, &rr)];
+            let before_c = auto_c.clone();
+            let before_r = auto_r.clone();
+            grow(
+                &mut auto_c,
+                &cols,
+                cr.clone(),
+                need[0]
+                    - wc[cr.clone()]
+                        .iter()
+                        .zip(&cols[cr.clone()])
+                        .filter(|(_, d)| d.len != Len::Auto)
+                        .map(|(w, _)| *w)
+                        .sum::<f32>(),
+                false,
+            );
+            grow(
+                &mut auto_r,
+                &rows,
+                rr.clone(),
+                need[1]
+                    - wr[rr.clone()]
+                        .iter()
+                        .zip(&rows[rr.clone()])
+                        .filter(|(_, d)| d.len != Len::Auto)
+                        .map(|(w, _)| *w)
+                        .sum::<f32>(),
+                false,
+            );
+            if before_c != auto_c || before_r != auto_r {
+                wc = resolve(&cols, &auto_c, &star_c, c[0]);
+                wr = resolve(&rows, &auto_r, &star_r, c[1]);
+            }
+        }
+    }
+    for (k, _) in later {
+        let ch = &n.children[k];
         let cr = span(ch.col, ch.col_span, nc);
         let rr = span(ch.row, ch.row_span, nr);
-        // In an unbounded direction stars are Auto: the child gets all it wants (a Grid
-        // without row definitions in a vertical StackPanel sizes to its content).
-        let ow = if star_is_auto[0] {
-            px(&cols, cr.clone()).map_or(INF, |w| across(w, gc, &cr))
-        } else if spans_auto(&cols, cr.clone()) && !spans_star(&cols, cr.clone()) {
-            INF
-        } else {
-            across(wc[cr.clone()].iter().sum(), gc, &cr)
-        };
-        let oh = if star_is_auto[1] {
-            px(&rows, rr.clone()).map_or(INF, |h| across(h, gr, &rr))
-        } else if spans_auto(&rows, rr.clone()) && !spans_star(&rows, rr.clone()) {
-            INF
-        } else {
-            across(wr[rr.clone()].iter().sum(), gr, &rr)
-        };
-        measure(ch, [ow, oh], m);
-        let need = [across(ch.desired[0], -gc, &cr), across(ch.desired[1], -gr, &rr)];
-        let before_c = auto_c.clone();
-        let before_r = auto_r.clone();
-        grow(
-            &mut auto_c,
-            &cols,
-            cr.clone(),
-            need[0]
-                - wc[cr.clone()]
-                    .iter()
-                    .zip(&cols[cr.clone()])
-                    .filter(|(_, d)| d.len != Len::Auto)
-                    .map(|(w, _)| *w)
-                    .sum::<f32>(),
-            false,
-        );
-        grow(
-            &mut auto_r,
-            &rows,
-            rr.clone(),
-            need[1]
-                - wr[rr.clone()]
-                    .iter()
-                    .zip(&rows[rr.clone()])
-                    .filter(|(_, d)| d.len != Len::Auto)
-                    .map(|(w, _)| *w)
-                    .sum::<f32>(),
-            false,
-        );
-        ent_c.push((cr, need[0]));
-        ent_r.push((rr, need[1]));
-        if before_c != auto_c || before_r != auto_r {
-            wc = resolve(&cols, &auto_c, &star_c, c[0]);
-            wr = resolve(&rows, &auto_r, &star_r, c[1]);
-        }
+        ent_c.push((cr.clone(), across(ch.desired[0], -gc, &cr)));
+        ent_r.push((rr.clone(), across(ch.desired[1], -gr, &rr)));
     }
     // Desired: definitions at their content size (stars at what their content needs).
     let dc = resolve(&cols, &auto_c, &star_mins(&cols, &ent_c, &auto_c), INF);
     let dr = resolve(&rows, &auto_r, &star_mins(&rows, &ent_r, &auto_r), INF);
     let w = spaced(dc.iter().sum(), gc, nc - 1);
     let h = spaced(dr.iter().sum(), gr, nr - 1);
-    // Remember the Auto sizes for arrange.
+    n.unsettled = circular && rows_before.as_ref() != Some(&auto_r);
+    // Remember the Auto sizes for arrange and the next measuring.
     n.grid_auto = (auto_c, auto_r);
     [w, h]
 }
