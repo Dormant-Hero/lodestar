@@ -864,6 +864,8 @@ pub struct Launcher {
     hygiene: Option<Sender<hygiene::Msg>>,
     /// Launches registered with the hygiene thread (their Started / Exited go there too).
     hygiene_ids: std::collections::HashSet<GameId>,
+    /// Lodestar closes: how long it waits for Steam's windows to come back.
+    leaving_until: Option<std::time::Instant>,
     /// What each game was last started through (for "Starting X via Y…").
     via: HashMap<GameId, Via>,
     /// How the monitor follows each game's last launch or adoption (whether Lodestar knows its

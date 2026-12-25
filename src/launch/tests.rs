@@ -2347,3 +2347,18 @@ fn closing_waits_for_steams_windows_on_their_way_back() {
     assert!(seen.load(std::sync::atomic::Ordering::SeqCst), "closed before they were back");
     busy.join().unwrap();
 }
+
+/// Closing asks for them in two frames: with no answer it waits once, not twice.
+#[test]
+fn closing_waits_once_for_steams_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut l = launcher(dir.path());
+    let (tx, rx) = crossbeam_channel::unbounded();
+    l.hygiene = Some(tx);
+    let (limit, begun) = (Duration::from_secs(1), std::time::Instant::now());
+    l.leave_steams_windows_within(limit);
+    assert!(begun.elapsed() >= limit);
+    l.leave_steams_windows_within(limit);
+    assert!(begun.elapsed() < limit * 2, "{:?}", begun.elapsed());
+    assert_eq!(rx.len(), 2, "asked again, for a launch in between");
+}

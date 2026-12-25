@@ -142,6 +142,7 @@ impl Launcher {
             hygiene_cfg: Default::default(),
             hygiene: None,
             hygiene_ids: Default::default(),
+            leaving_until: None,
             via: HashMap::new(),
             modes: HashMap::new(),
             foreign: Default::default(),
@@ -188,11 +189,19 @@ impl Launcher {
     /// is registered any more). Waits a moment at most; with nothing to do the answer is
     /// immediate.
     pub fn leave_steams_windows(&mut self) {
-        if let Some(tx) = &self.hygiene {
-            let (done_tx, done_rx) = unbounded();
-            if tx.send(hygiene::Msg::Leave(done_tx)).is_ok() && done_rx.recv_timeout(Duration::from_secs(4)).is_err() {
-                log::warn!("closing without knowing that Steam's windows are back up");
-            }
+        self.leave_steams_windows_within(Duration::from_secs(4));
+    }
+
+    /// Closing asks in more than one frame: `limit` is for all of them together.
+    pub(super) fn leave_steams_windows_within(&mut self, limit: Duration) {
+        let Some(tx) = &self.hygiene else { return };
+        let (done_tx, done_rx) = unbounded();
+        if tx.send(hygiene::Msg::Leave(done_tx)).is_err() {
+            return;
+        }
+        let until = *self.leaving_until.get_or_insert_with(|| Instant::now() + limit);
+        if Instant::now() < until && done_rx.recv_deadline(until).is_err() {
+            log::warn!("closing without knowing that Steam's windows are back up");
         }
     }
 
