@@ -241,6 +241,8 @@ pub enum Act {
     GivePick(String),
     TakeBack(String),
     RestoreTick(GameId),
+    /// Tick every game there, or once all are, untick them.
+    RestoreTickAll,
     AskRestoreLatest,
     /// The question's Restore.
     RestoreLatest,

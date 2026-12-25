@@ -2686,6 +2686,52 @@ fn restore_latest_for_several_games_asks_once_and_reports_each() {
     );
 }
 
+/// "Tick all": every game there that can be restored; once all are ticked the same line unticks them. It
+/// asks and restores nothing, and changes no settings.
+#[test]
+fn tick_all_ticks_every_game_that_can_be_restored() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    st.library
+        .replace((1..=5).map(|id| g(id, ["Alpha", "Bravo", "Coral", "Delta", "Echo"][id as usize - 1])).collect());
+    backups_listed(&mut st);
+    let all = &mut st.saves.totals.as_mut().unwrap().all;
+    let of = |all: &Vec<Vec<crate::saves::store::Backup>>, id: &str| {
+        let mut b = all[1][0].clone();
+        b.path = format!("/b/{id}.zip").into();
+        b.game.source_id = id.into();
+        b
+    };
+    // Only backups of a newer Lodestar, and a game that isn't in the library.
+    let newer = crate::saves::store::Backup { newer: true, ..of(all, "3") };
+    let gone = of(all, "77");
+    let fifth = of(all, "5");
+    all.extend([vec![newer], vec![gone], vec![fifth]]);
+    let settings = toml::to_string(&st.config).unwrap();
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    ui.menu_act(&mut st, Act::RestorePickMenu, 0.0);
+    let line = |ui: &ControllerUi| {
+        let m = ui.menus.last().unwrap();
+        assert_eq!(m.kind, MenuKind::RestorePick);
+        assert_eq!(m.selected_act(), Some(&Act::RestoreTickAll), "it stays picked");
+        m.items[m.sel].label.clone()
+    };
+    let ticked = |ui: &ControllerUi| ui.restore_ticked.iter().copied().collect::<Vec<_>>();
+    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Tick all", vec![]));
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Untick all", vec![1, 2, 5]));
+    assert_eq!(ui.menus.last().unwrap().items[0].label, "Restore latest for these (3)");
+    // With one unticked by hand it ticks the rest again.
+    ui.restore_tick(&st, 2);
+    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Tick all", vec![1, 5]));
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Untick all", vec![1, 2, 5]));
+    assert!(st.saves.progress.is_none() && st.saves.restoring.is_none() && st.saves.batch.is_none());
+    assert_eq!(toml::to_string(&st.config).unwrap(), settings);
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Tick all", vec![]));
+}
+
 /// The backup's folders to ask about are found while the question is open: it names them at once, and a
 /// Restore pressed just before that agrees to nothing.
 #[test]

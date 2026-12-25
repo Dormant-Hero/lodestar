@@ -39,7 +39,7 @@ impl ControllerUi {
         let progress = s.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
-        if games.iter().filter(|g| g.id.is_some() && g.latest().is_some()).count() > 1 {
+        if games.iter().filter(|g| g.restorable()).count() > 1 {
             v.push(Item::action("Restore latest for several games", Act::RestorePickMenu).with_help(
                 "After a reinstall or on a new computer: tick games, and each one's newest backup goes back.",
             ));
@@ -269,14 +269,17 @@ impl ControllerUi {
     }
 
     fn restore_pick_items(&self, st: &AppState) -> Vec<Item> {
-        let games: Vec<BackedUp> =
-            st.backed_up_games().into_iter().filter(|g| g.id.is_some() && g.latest().is_some()).collect();
+        let games: Vec<BackedUp> = st.backed_up_games().into_iter().filter(|g| g.restorable()).collect();
         let n = games.iter().filter(|g| g.id.is_some_and(|id| self.restore_ticked.contains(&id))).count();
         let mut v = vec![];
         if n > 0 {
             v.push(Item::action(format!("Restore latest for these ({n})"), Act::AskRestoreLatest));
         } else {
             v.push(Item::info("Restore latest", "Tick the games whose newest backup should go back."));
+        }
+        // (One line for both, so the selection stays on it.)
+        if !games.is_empty() {
+            v.push(Item::action(if n < games.len() { "Tick all" } else { "Untick all" }, Act::RestoreTickAll));
         }
         v.push(Item::heading("Games"));
         for g in &games {
@@ -294,6 +297,17 @@ impl ControllerUi {
         if !self.restore_ticked.remove(&id) {
             self.restore_ticked.insert(id);
         }
+        self.show_ticks(st);
+    }
+
+    pub(super) fn restore_tick_all(&mut self, st: &AppState) {
+        let all = st.backed_up_games().into_iter().filter(|g| g.restorable()).filter_map(|g| g.id).collect();
+        // (Not what it holds besides: a game whose backups are gone since it was ticked.)
+        self.restore_ticked = if self.restore_ticked.is_superset(&all) { Default::default() } else { all };
+        self.show_ticks(st);
+    }
+
+    fn show_ticks(&mut self, st: &AppState) {
         let items = self.restore_pick_items(st);
         if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == MenuKind::RestorePick) {
             m.replace_items(items);
