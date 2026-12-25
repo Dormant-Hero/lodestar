@@ -1,6 +1,7 @@
 // Lodestar's script for KWin while a Steam game starts (launch/steam/quiet.rs, which puts the
 // values before it: scriptName, launchingTitles, mainTitles, feed, feedPath, feedIface, waitFor,
-// lateFor, soonFor, deadAfter). It minimises Steam's harmless windows as KWin adds them, before their first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
+// lateFor, soonFor, deadAfter). It minimises Steam's harmless windows as KWin adds them, before
+// their first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
 // says beforehand what is harmless: `Next` answers when that changes ("<number> <letters>",
 // `Harmless::letters` in windows.rs, whose rules these are; "x": the end, `Back` in quiet.rs).
 let number = "";

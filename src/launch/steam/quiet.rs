@@ -7,8 +7,9 @@
 //!   and minimises them as KWin adds them, before their first picture. It asks what is harmless
 //!   over D-Bus (`Next`, answered when that changes) and says which windows it minimised (`Hid`)
 //!   and that the player opened Steam (`Opened`). At the end it brings them back itself, before it
-//!   is unloaded (`Done`): that needs none of the D-Bus tools, which can be slow. It is loaded and unloaded as Lodestar's other
-//!   scripts are (`winhide_wayland::load_kwin_script`), and unloads itself after a crash.
+//!   is unloaded (`Done`): that needs none of the D-Bus tools, which can be slow. It is loaded and
+//!   unloaded as Lodestar's other scripts are (`winhide_wayland::load_kwin_script`), and unloads
+//!   itself after a crash.
 //! * Elsewhere, or when KWin refuses the script, the X display's own list of windows is followed
 //!   (`super::x11`).
 //!
