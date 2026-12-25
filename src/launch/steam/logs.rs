@@ -52,7 +52,10 @@ pub fn bootstrap(line: &str) -> Option<Said> {
     let t = line.strip_prefix('[')?.split_once("] ")?.1.trim_end();
     let low = t.to_ascii_lowercase();
     let goes_on = ["using defaults", "continuing anyway"].iter().any(|e| low.ends_with(e));
-    if (low.starts_with("error") || low.contains("failed")) && !goes_on {
+    // A full disk and a damaged package may be said without "Error: ".
+    let bad = ["error", "corrupt"].iter().any(|b| low.starts_with(b))
+        || ["failed", "disk space"].iter().any(|b| low.contains(b));
+    if bad && !goes_on {
         return Some(Said::Updating(false));
     }
     const UPDATES: [&str; 6] = [
@@ -447,6 +450,9 @@ mod tests {
             "Failed to unzip package (steam_client.zip)",
             "failed to load manifest from buffer.",
             "ERROR: no space left",
+            "Not enough free disk space",
+            "Steam needs at least 250MB of free disk space to update.",
+            "Corrupt package file (steam_client.zip)",
         ] {
             assert_eq!(run(&["Extracting package...", t]), [true, false], "{t}");
         }
@@ -454,6 +460,7 @@ mod tests {
         for t in [
             "Failed to load cached hosts file (File 'update_hosts_cached.vdf' not found), using defaults",
             "Failed to remove temporary unzip folder, continuing anyway",
+            "Cache miss for steam_client.zip - file 'steam_client.zip' corrupt",
         ] {
             assert_eq!(run(&["Extracting package...", t]), [true, true], "{t}");
         }
