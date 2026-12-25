@@ -1254,9 +1254,17 @@ fn is_wine_system(argv0: &str) -> bool {
     )
 }
 
-/// `/opt/Heroic/heroic`, `/app/bin/heroic/heroic` (Flatpak), `/tmp/.mount_Heroic…/heroic`.
+/// `/opt/Heroic/heroic`, `/app/bin/heroic/heroic` (Flatpak), `/tmp/.mount_Heroic…/heroic`; a package
+/// that uses the system's Electron (Arch): `/usr/lib/electron43/electron
+/// /usr/lib/heroic-games-launcher/app.asar`, its page's process with `--app-path=` before that.
 pub(crate) fn is_heroic_process(cmdline: &[String]) -> bool {
-    cmdline.first().is_some_and(|a| matches!(base_name(a).as_str(), "heroic" | "heroic.bin"))
+    let Some(name) = cmdline.first().map(|a| base_name(a)) else { return false };
+    let its_app = |a: &String| {
+        let a = a.strip_prefix("--app-path=").unwrap_or(a).to_lowercase();
+        a.strip_suffix("/app.asar").is_some_and(|dir| base_name(dir).contains("heroic"))
+    };
+    matches!(name.as_str(), "heroic" | "heroic.bin")
+        || (name.starts_with("electron") && cmdline[1..].iter().any(its_app))
 }
 
 /// The Steam client's own processes (whose windows are Steam's library, popups, "launching…"):
@@ -2117,6 +2125,13 @@ mod tests {
             !heroic_running(&[pi(2, "/opt/Heroic/heroic|--type=gpu-process")]),
             "a leftover helper isn't Heroic running"
         );
+        // Arch's package: the system's Electron with Heroic's app.
+        let asar = "/usr/lib/heroic-games-launcher/app.asar";
+        assert!(heroic_running(&[pi(2, &format!("/usr/lib/electron43/electron|{asar}|heroic://ping"))]));
+        assert!(!heroic_running(&[pi(2, &format!("/usr/lib/electron43/electron|--type=renderer|--app-path={asar}"))]));
+        assert!(is_heroic_process(&cmd(&format!("/usr/lib/electron43/electron|--type=renderer|--app-path={asar}"))));
+        assert!(!heroic_running(&[pi(2, "/usr/lib/electron43/electron|/usr/lib/code/app.asar")]), "another app's");
+        assert!(!heroic_running(&[pi(2, &format!("/usr/bin/nano|{asar}"))]));
         assert!(!heroic_running(&[pi(2, "/usr/bin/xdg-open|heroic://launch/gog/1")]));
         assert!(!heroic_running(&[pi(2, "/home/u/.config/heroic/tools/legendary")]));
         assert!(is_heroic_main(&cmd("/app/bin/heroic/heroic")));
