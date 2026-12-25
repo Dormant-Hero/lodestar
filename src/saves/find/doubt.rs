@@ -156,6 +156,10 @@ fn judge<'a>(
     if install && solid.iter().any(|f| like_a_save(&f.name)) {
         return None;
     }
+    // (Not the install folder, which is often called as the save folder is.)
+    if !install && entry.is_some_and(|e| named_by_the_list(e, p)) {
+        return None;
+    }
     let backups = read();
     // What each backup has of the folder, its settings aside; the first one shows since when it is here.
     let held = |b: &Index| -> Option<BTreeSet<(PathBuf, String)>> {
@@ -233,6 +237,27 @@ fn dirs_touched(p: &Path, files: &[PathBuf]) -> i64 {
 fn same(a: &Path, b: &Path) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     a == b || real(a) == real(b)
+}
+
+/// `p` ends as one of the list's save places does, after what differs by computer: it may be that place, as
+/// another system or store has it.
+fn named_by_the_list(e: &Entry, p: &Path) -> bool {
+    let own: Vec<String> = p.iter().map(|c| c.to_string_lossy().to_lowercase()).collect();
+    e.files.iter().filter(|f| f.is_save()).any(|f| {
+        let path = f.path.replace('\\', "/").to_lowercase();
+        let parts: Vec<&str> = path.split('/').filter(|c| !c.is_empty()).collect();
+        let differs = |c: &&str| c.contains(['<', '*', '$']);
+        // With and without what may be the save's own name.
+        let folder = parts.split_last().filter(|(last, _)| last.contains(['*', '.'])).map(|(_, folder)| folder);
+        [Some(&parts[..]), folder].into_iter().flatten().any(|parts| {
+            // (A folder for each player at the end: with it or without.)
+            let ends = parts.iter().rev().take_while(|c| differs(c)).count();
+            let parts = &parts[..parts.len() - ends];
+            let fixed = &parts[parts.iter().rposition(&differs).map_or(0, |i| i + 1)..];
+            let is = |own: &[String]| own.len() >= fixed.len() && own[own.len() - fixed.len()..] == *fixed;
+            !fixed.is_empty() && (is(&own) || own.len() > ends && is(&own[..own.len() - ends]))
+        })
+    })
 }
 
 /// The list has save places for the game, and none may be in its install folder. (`<root>`, a store's
@@ -462,6 +487,23 @@ mod tests {
         h.put("Games/Quest/quest.exe", -90).back_up(-2);
         assert_eq!(h.played(&[1, 3]).why(), None);
         assert_eq!(h.played(&[1, 3, 5]).why(), Some(Why::Install));
+    }
+
+    #[test]
+    fn a_folder_the_list_has_for_another_system_is_right() {
+        let mut h = home("Shared/Maker/Quest");
+        h.put("Shared/Maker/Quest/a.bin", -50).back_up(-2).played(&[1, 3, 5]);
+        for right in [
+            "<home>/Maker/Quest",
+            "<winAppData>/Shared/Maker/<storeUserId>",
+            "<winDocuments>/maker/quest/*.dat",
+            "<root>/x/<storeUserId>/Quest",
+        ] {
+            assert_eq!(h.listed(&[right]).why(), None, "{right}");
+        }
+        for other in ["<winAppData>/Maker/Quest/Saves", "<winAppData>/Maker", "<winAppData>/<game>", "<home>"] {
+            assert_eq!(h.listed(&[other]).why(), Some(Why::Unchanged(3)), "{other}");
+        }
     }
 
     #[test]
