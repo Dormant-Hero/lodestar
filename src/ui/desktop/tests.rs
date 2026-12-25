@@ -2704,6 +2704,21 @@ fn the_question_about_many_games_fits_the_window() {
             assert!(at.top() > 0.0 && at.bottom() < 900.0, "{button}: {at:?}");
         }
     }
+    // The pad goes through all of it: every paragraph comes by.
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..320 {
+        ui.take_pad(&[crate::input::Nav::Down]);
+        for _ in 0..3 {
+            let shown = frame_with(&mut ui, &mut st, vec![]);
+            let head = drawn_at(&shown, "Restore the latest saves of 300 games?").unwrap();
+            let foot = drawn_last_at(&shown, "Restore").unwrap();
+            let named = shown.iter().filter(|(r, g)| {
+                g.text().contains("Odd Place") && r.top() >= head.bottom() && r.bottom() <= foot.top()
+            });
+            seen.extend(named.map(|(_, g)| g.text().to_string()));
+        }
+    }
+    assert_eq!(seen.len(), 300);
 }
 
 /// The rows of the Save backups page are apart, whether a game can be ticked or not.

@@ -1096,17 +1096,28 @@ fn ask(
         title(ui, &head, sub.as_deref(), pal, fam);
         // Many games can have a lot to say: it scrolls, so the buttons stay in the window.
         let room = (ctx.content_rect().height() - 220.0).max(120.0);
-        egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
-            for note in notes {
+        // (While it does, its paragraphs take the focus: Tab and the pad go through them.)
+        let id = egui::Id::unique("ls_backups_ask_text");
+        let (long, was): (bool, f32) = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+        let sense = if long { egui::Sense::focusable_noninteractive() } else { egui::Sense::hover() };
+        let area = egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap().sense(sense));
+            for note in notes.iter().flat_map(|n| n.split("\n\n")) {
                 ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
+                ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap().sense(sense));
             }
             if let Some(note) = cloud {
                 ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());
+                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap().sense(sense));
             }
         });
+        // The window gets taller a little each time it is drawn: on until it has its height.
+        let (height, whole) = (area.inner_rect.height(), area.content_size.y);
+        let now = (whole > height + 1.0, height);
+        if now != (long, was) {
+            ctx.data_mut(|d| d.insert_temp(id, now));
+            ctx.request_repaint();
+        }
         let buttons = Buttons::primary("Restore", blocked.is_none())
             .danger()
             .disabled_hint(blocked.unwrap_or_default())
