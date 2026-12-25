@@ -84,7 +84,7 @@ bar that stays. The creator's Check page names the slots that stay empty.
 
 | Slot | For | What Lodestar draws there | Size |
 |---|---|---|---|
-| `play` | `page`, `panel` | the button that plays, installs, downloads or stops the game, whichever its state calls for, with a drop-down when there are other ways to start it; beside Stop, with Pause game on in Settings, the button that pauses the game, or resumes it while it is paused | its own: both sides `"auto"` |
+| `play` | `page`, `panel` | the button that plays, installs, downloads or stops the game, whichever its state calls for, with a drop-down when there are other ways to start it; beside Stop, the button that pauses the game, with Pause game on in Settings, or resumes a paused one | its own: both sides `"auto"` |
 | `more` | `page`, `panel` | the shown game's menu (•••); not the More button of the top bar, which belongs to `main_items` | the theme's |
 | `edit` | `page`, `panel` | the pencil that opens the Edit dialog | the theme's |
 | `notices` | `page`, `panel` | what there is to say about the game just now, such as what its launch waits for, how far its download is, or that it is missing or has no emulator; often nothing | the theme's width, its own height: `"auto"` |
