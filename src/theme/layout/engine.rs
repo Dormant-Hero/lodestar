@@ -825,8 +825,10 @@ fn grid_measure<T>(n: &mut Node<T>, rows: &[Def], cols: &[Def], c: [f32; 2], m: 
     let has = |kind| later.iter().any(|(_, k)| *k == kind);
     let circular = has(Cells::SizeCols) && has(Cells::SizeRows);
     let rows_before = (circular && !n.grid_auto.1.is_empty()).then(|| n.grid_auto.1.clone());
-    // The rows as the cells that size them find them, without what the turn before them added. All
-    // of that is a guess but an Auto row's min, which a child spanning it and a star adds to it.
+    // The Auto rows as the cells without a star leave them. The cells that size columns may grow
+    // them as well, but only by a guess, as the star rows aren't settled yet, so the cells that
+    // size rows start from these again. A row's own min counts from the start: a child spanning
+    // the row and a star asks the star for that much less.
     let from_content: Vec<f32> =
         (auto_r.iter().zip(&rows)).map(|(size, d)| if d.len == Len::Auto { size.max(d.min) } else { *size }).collect();
     for kind in [Cells::SizeCols, Cells::SizeRows, Cells::Rest] {
