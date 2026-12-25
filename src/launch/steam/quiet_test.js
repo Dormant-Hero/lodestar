@@ -197,14 +197,34 @@ const tests = {
         l.raise(main);
         l.pass(300);
         assert(!main.minimized && l.workspace.activeWindow === main && l.opened());
-        // Opened long after Steam began with the shaders.
+    },
+    "Steam opens its window as the shaders begin; one that comes later is the player's"() {
+        const k = new Kwin();
+        k.says("lmw");
+        k.pass(400);
+        assert(k.open("Steam").minimized);
+        const l = new Kwin();
+        l.says("lmw");
+        l.pass(600);
+        assert(!l.open("Steam").minimized && l.open("Launching...").minimized && !l.opened());
+        // The library from before Play: the first click counts.
         const m = new Kwin();
+        const main = m.window("Steam");
+        m.workspace.windowAdded.emit(main);
+        m.pass(5000);
+        main.minimized = true;
         m.says("lmw");
-        for (let i = 0; i < 4; i++) {
-            m.pass(9000);
-            m.says("lmw");
-        }
-        assert(!m.open("Steam").minimized && m.open("Launching...").minimized && !m.opened());
+        m.pass(600);
+        m.raise(main);
+        m.pass(1000);
+        assert(!main.minimized && m.workspace.activeWindow === main && m.opened());
+        // Opened a moment before the shaders, then given its title once more.
+        const n = new Kwin();
+        const early = n.open("Steam");
+        n.pass(400);
+        n.says("lmw");
+        n.title(early, "Steam");
+        assert(!early.minimized);
     },
     "a question shows everything until it is answered"() {
         const k = new Kwin();

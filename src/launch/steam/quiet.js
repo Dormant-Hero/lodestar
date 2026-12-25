@@ -1,7 +1,6 @@
 // Lodestar's script for KWin while a Steam game starts (launch/steam/quiet.rs, which puts the
 // values before it: launchingTitles, mainTitles, feed, feedPath, feedIface, waitFor, lateFor,
-// opensFor, steamsOwn, deadAfter). It minimises Steam's harmless windows as KWin adds them, before their
-// first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
+// soonFor, deadAfter). It minimises Steam's harmless windows as KWin adds them, before their first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
 // says beforehand what is harmless: `Next` answers when that changes ("<number> <letters>",
 // `Harmless::letters` in windows.rs, whose rules these are; "x": the end).
 let number = "";
@@ -22,6 +21,10 @@ function kindOf(w) {
     // KWin adds " <2>" to a second window's title.
     const t = String(w.caption).replace(/ <\d+>\u200e?$/, "");
     return launchingTitles.includes(t) ? "launching" : mainTitles.includes(t) ? "main" : "other";
+}
+// Steam itself showed its main window at `at`, for the shaders: right as its log says so.
+function forShaders(at) {
+    return at >= mainSince - waitFor && at <= mainSince + soonFor;
 }
 function harmless(kind) {
     return kind === "launching" ? has("l") : kind === "main" && (has("m") || has("u"));
@@ -104,8 +107,8 @@ function judge(w, s) {
         return;
     }
     const kind = kindOf(w);
-    if (kind === "main" && has("m") && Date.now() - mainSince > opensFor) {
-        // Steam opens its shader window as it begins: this one is the player's.
+    if (kind === "main" && has("m") && !forShaders(s.at)) {
+        // The player's.
         return;
     }
     if (harmless(kind)) {
@@ -146,7 +149,7 @@ function watch(w, fresh) {
             gaveBack(w, s);
         } else if (s.held) {
             minimise(w, s);
-        } else if (kindOf(w) === "main" && has("m") && Date.now() - mainSince < steamsOwn && !s.again) {
+        } else if (kindOf(w) === "main" && has("m") && forShaders(Date.now()) && !s.again) {
             // Steam itself, showing its shaders.
             s.again = true;
             hide(w, s);

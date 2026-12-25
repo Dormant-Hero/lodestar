@@ -844,6 +844,9 @@ impl<S: Sys> Hygiene<S> {
         if l.steam_shown || harmless.asks {
             return;
         }
+        // Asked again for a window manager that is slow; with a working watch one that is still up
+        // may be up again, by the player.
+        let most = if works { 1 } else { 2 };
         let mut ask = vec![];
         for w in self.sys.steam_windows() {
             let a = l.steam_asked.entry(w.id).or_default();
@@ -872,7 +875,7 @@ impl<S: Sys> Hygiene<S> {
             };
             if !may {
                 l.steam_left.insert(w.id);
-            } else if a.times < 2 {
+            } else if a.times < most {
                 l.steam_left.remove(&w.id);
                 a.times += 1;
                 a.updater = harmless.update;
@@ -1967,10 +1970,14 @@ mod tests {
         h.handle(Msg::Launch(info(5, Client::Steam, "t5", None, false)), t0);
         h.handle(Msg::SteamStep(5, Some(SteamStep::Setup)), t0);
         h.run_due(t0);
-        put(&w, 1, true);
+        assert_eq!(asked(&w), [[1]]);
+        // Down and up again before the next look at it: not asked once more.
         h.run_due(t0 + Duration::from_secs(1));
+        put(&w, 1, true);
+        h.run_due(t0 + Duration::from_secs(3));
         put(&w, 1, false);
         h.run_due(t0 + Duration::from_secs(9));
+        assert!(asked(&w).is_empty());
         assert!(!w.0.lock().unwrap().opened.as_ref().unwrap().load(Ordering::Relaxed));
     }
 

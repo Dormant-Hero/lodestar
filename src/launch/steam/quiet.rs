@@ -36,8 +36,6 @@ const ALIVE_EVERY: Duration = Duration::from_secs(10);
 /// … and without an answer for this long it stops and brings back what it minimised. D-Bus
 /// itself gives up on an answer after 25 seconds.
 const DEAD_AFTER_MS: u64 = 15_000;
-/// Steam's main window may open for the shaders when Steam is already past them (few to do).
-const SHADERS_LINGER: Duration = Duration::from_secs(2);
 
 /// What the threads and the script share.
 pub struct Shared {
@@ -155,7 +153,7 @@ fn script(feed: &str) -> String {
     let str = crate::screens::kwin::js_str;
     format!(
         "const launchingTitles = {};\nconst mainTitles = {};\nconst feed = {};\nconst feedPath = {};\n\
-         const feedIface = {};\nconst waitFor = {};\nconst lateFor = {};\nconst opensFor = {};\nconst steamsOwn = {};\n\
+         const feedIface = {};\nconst waitFor = {};\nconst lateFor = {};\nconst soonFor = {};\n\
          const deadAfter = {DEAD_AFTER_MS};\n{}",
         list(windows::LAUNCHING),
         list(windows::MAIN),
@@ -164,8 +162,7 @@ fn script(feed: &str) -> String {
         str(IFACE),
         windows::WAIT.as_millis(),
         windows::LATE.as_millis(),
-        windows::OPENS.as_millis(),
-        windows::STEAMS_OWN.as_millis(),
+        windows::SOON.as_millis(),
         include_str!("quiet.js"),
     )
 }
@@ -321,7 +318,8 @@ fn serve_on(
 fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
     let notify = LogNotices::new(&tail);
     let mut said = logs::Launch::default();
-    let mut shaders_at: Option<Instant> = None;
+    // Steam's main window may open for the shaders when Steam is already past them (few to do).
+    let mut shaders_since: Option<Instant> = None;
     let mut told = Instant::now();
     loop {
         for s in tail.read(appid) {
@@ -336,16 +334,18 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
         }
         let mut now = Harmless::now(said.shown(), started);
         if now.main {
-            shaders_at = Some(Instant::now());
-        } else if !started && !now.asks && shaders_at.is_some_and(|t| t.elapsed() < SHADERS_LINGER) {
+            shaders_since.get_or_insert_with(Instant::now);
+        } else if !started && !now.asks && shaders_since.is_some_and(|t| t.elapsed() < windows::SOON) {
             now.main = true;
+        } else {
+            shaders_since = None;
         }
         if now != was || told.elapsed() >= ALIVE_EVERY {
             shared.change(|s| s.now = now);
             told = Instant::now();
         }
-        let linger = shaders_at.filter(|_| now.main && !matches!(said.step, Some(SteamStep::Shaders(_))));
-        let next = linger.map_or(told + ALIVE_EVERY, |t| (t + SHADERS_LINGER).min(told + ALIVE_EVERY));
+        let linger = shaders_since.filter(|_| !matches!(said.step, Some(SteamStep::Shaders(_))));
+        let next = linger.map_or(told + ALIVE_EVERY, |t| (t + windows::SOON).min(told + ALIVE_EVERY));
         notify.wait(wake, next.saturating_duration_since(Instant::now()));
     }
 }
@@ -422,12 +422,12 @@ mod tests {
         wait_for("the update", || is(update));
         append(&logs.join("bootstrap_log.txt"), "Update complete, launching Steam...");
         wait_for("its end", || is(cold));
+        let begun = Instant::now();
         append(&logs.join("console_log.txt"), &task("changed task to ProcessingShaderCache with \"\""));
         wait_for("the shaders", || is(shaders));
         append(&logs.join("console_log.txt"), &task("changed task to CreatingProcess with \"\""));
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(is(shaders), "for a moment longer");
         wait_for("past the shaders", || is(cold));
+        assert!(begun.elapsed() >= windows::SOON, "for a moment longer");
         append(&logs.join("console_log.txt"), &task("waiting for user response to ShowEula \"\""));
         wait_for("the question", || shared.harmless().is_some_and(|h| h.asks));
         append(&logs.join("console_log.txt"), &task("continues with user response \"0\""));
