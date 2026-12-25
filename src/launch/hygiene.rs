@@ -145,8 +145,13 @@ pub enum Msg {
     SteamStep(GameId, Option<SteamStep>),
     /// The player asked to see Steam's windows while the game starts.
     ShowSteam(GameId),
-    /// The link to Heroic is out; Some: Heroic was started without its window, to be opened by this.
-    HeroicSent(GameId, Option<Box<Watch>>),
+    /// The link to Heroic is out. `quiet`: Heroic was started without its window, to be opened by
+    /// `watch`; else it ran already.
+    HeroicSent {
+        id: GameId,
+        watch: Option<Box<Watch>>,
+        quiet: bool,
+    },
     /// The player asked to see the window of a Heroic started without it.
     ShowHeroic(GameId),
     /// Lodestar quits: Steam's windows are left alone from now on, and those minimised for a game
@@ -185,8 +190,8 @@ pub trait Sys: Send + 'static {
     /// Bring every normal window of `pids` to the front (un-minimised), the newest last: X11
     /// first, then the compositor. Returns how many X11 windows were asked to.
     fn show(&mut self, pids: &[u32]) -> usize;
-    /// Run the command that opens Heroic's window (`launch::heroic`).
-    fn open_heroic(&mut self, _open: &Resolved) {}
+    /// Run the command that opens Heroic's window (`launch::heroic`), after `wait`.
+    fn open_heroic(&mut self, _open: &Resolved, _wait: Duration) {}
     /// Watch Steam's windows from now on, while it starts this game.
     fn watch_steam(&mut self, _launch: &SteamLaunch) -> Option<Box<dyn SteamWatch>> {
         None
@@ -273,13 +278,18 @@ impl Sys for RealSys {
         show_windows(pids)
     }
 
-    fn open_heroic(&mut self, open: &Resolved) {
+    fn open_heroic(&mut self, open: &Resolved, wait: Duration) {
         // Unit tests never open the user's real Heroic.
         if cfg!(test) {
             return;
         }
         use std::os::unix::process::CommandExt as _;
-        let mut cmd = std::process::Command::new(&open.program);
+        // `sh` does the waiting: Lodestar may be gone by then.
+        let mut cmd = std::process::Command::new(if wait.is_zero() { open.program.as_str() } else { "sh" });
+        if !wait.is_zero() {
+            let secs = wait.as_secs() + 1;
+            cmd.args(["-c", "sleep \"$0\"; exec \"$@\"", &secs.to_string(), &open.program]);
+        }
         let null = std::process::Stdio::null;
         cmd.args(&open.args).envs(open.env.iter().map(|(k, v)| (k, v)));
         cmd.stdin(null()).stdout(null()).stderr(null()).process_group(0);
@@ -531,6 +541,8 @@ struct Launch {
     steam_watch: Option<Box<dyn SteamWatch>>,
     /// A Heroic started without its window for this launch.
     heroic: Option<Box<Watch>>,
+    /// What ran from the game's folder already when the link went out: not the game.
+    heroic_before: HashSet<(i32, u64)>,
 }
 
 impl Launch {
@@ -548,6 +560,7 @@ impl Launch {
             steam_asked: HashMap::new(),
             steam_watch: None,
             heroic: None,
+            heroic_before: HashSet::new(),
             info,
         }
     }
@@ -572,6 +585,17 @@ impl Launch {
                     _ => false,
                 },
             }
+    }
+
+    /// Processes in the game's folder.
+    fn in_folder<'a>(&self, procs: &'a [Proc]) -> impl Iterator<Item = &'a Proc> {
+        procs.iter().filter(|p| !p.zombie && in_game(p, self.info.folder.as_deref()))
+    }
+
+    /// The game of a Heroic launch runs (its `Started` comes by way of the UI, which may be a
+    /// moment behind).
+    fn heroic_game_runs(&self, procs: &[Proc]) -> bool {
+        self.in_folder(procs).any(|p| !self.heroic_before.contains(&(p.pid, p.start)))
     }
 
     fn tagged(&self, p: &Proc) -> bool {
@@ -641,6 +665,8 @@ pub struct Hygiene<S: Sys> {
     close_delay: Duration,
     kill_after: Duration,
     steam_timing: SteamTiming,
+    /// The Heroic (pid, start) Lodestar started without its window and never opened it for.
+    closed_heroic: Option<(i32, u64)>,
 }
 
 impl<S: Sys> Hygiene<S> {
@@ -654,6 +680,7 @@ impl<S: Sys> Hygiene<S> {
             close_delay: CLOSE_DELAY,
             kill_after: KILL_AFTER,
             steam_timing: SteamTiming::default(),
+            closed_heroic: None,
         }
     }
 
@@ -761,13 +788,25 @@ impl<S: Sys> Hygiene<S> {
                 }
                 self.jobs.push((now, Job::ShowSteam(id, true)));
             }
-            Msg::HeroicSent(id, watch) => {
-                // Heroic got a new link: if it runs, it shows its window for that by itself.
+            Msg::HeroicSent { id, mut watch, quiet } => {
+                let procs = self.sys.procs();
+                if !quiet {
+                    // The Heroic that runs is one whose window Lodestar left closed: 2.22 shows it
+                    // for this link, 3.0 doesn't. Followed like a new one; any other is as always.
+                    let closed = |p: &Proc| is_heroic_main(&p.cmdline) && Some((p.pid, p.start)) == self.closed_heroic;
+                    let waited = self.launches.values().any(|l| l.heroic.as_ref().is_some_and(|w| w.still_closed()));
+                    watch = watch.filter(|_| waited || procs.iter().any(closed));
+                    if let Some(w) = &watch {
+                        w.may_be_open();
+                    }
+                }
+                // This launch opens the window from now on.
                 for w in self.launches.values_mut().filter_map(|l| l.heroic.as_mut()) {
                     w.leave();
                 }
                 if let Some(l) = self.launches.get_mut(&id).filter(|l| !l.started) {
                     l.heroic = watch;
+                    l.heroic_before = l.in_folder(&procs).map(|p| (p.pid, p.start)).collect();
                     self.look_at_heroic(id, now);
                 }
             }
@@ -1001,15 +1040,18 @@ impl<S: Sys> Hygiene<S> {
     fn look_at_heroic(&mut self, id: GameId, now: Instant) {
         self.jobs.retain(|(_, j)| !matches!(j, Job::LookAtHeroic(h) if *h == id));
         let Some(l) = self.launches.get_mut(&id) else { return };
-        let folder = l.info.folder.as_deref();
-        let Some(w) = l.heroic.as_mut() else { return };
         let procs = self.sys.procs();
-        // `Started` comes by way of the UI, which may be a moment behind.
-        let game = procs.iter().any(|p| !p.zombie && in_game(p, folder));
+        let game = l.heroic_game_runs(&procs);
+        let Some(w) = l.heroic.as_mut() else { return };
+        if w.still_closed() {
+            self.closed_heroic =
+                procs.iter().find(|p| !p.zombie && is_heroic_main(&p.cmdline)).map(|p| (p.pid, p.start));
+        }
         if let Some(why) = w.look(&procs, game, now) {
             log::info!("opening Heroic's window for game {id}: {}", why.text());
-            self.sys.open_heroic(&w.open);
+            self.sys.open_heroic(&w.open, Duration::ZERO);
             w.opened(why);
+            self.closed_heroic = None;
             self.jobs.extend(heroic::FRONT_AT.map(|d| (now + d, Job::HeroicToFront(id))));
         }
         if !w.idle() {
@@ -1021,23 +1063,24 @@ impl<S: Sys> Hygiene<S> {
     fn heroic_to_front(&mut self, id: GameId) {
         let Some(l) = self.launches.get(&id) else { return };
         let procs = self.sys.procs();
-        if procs.iter().any(|p| !p.zombie && in_game(p, l.info.folder.as_deref())) {
+        if l.heroic_game_runs(&procs) {
             return;
         }
         let pids = window_pids(&client_procs(l, &procs));
         self.sys.show(&pids);
     }
 
-    /// Lodestar quits: nobody is left to open the window later, so it opens now for a game that
-    /// hasn't appeared.
+    /// Lodestar quits: nobody is left to open the window later, so it opens for a game that hasn't
+    /// appeared, now or as soon as Heroic is ready.
     fn leave_heroic(&mut self) {
         self.jobs.retain(|(_, j)| !matches!(j, Job::LookAtHeroic(_) | Job::HeroicToFront(_)));
+        let now = Instant::now();
         for l in self.launches.values_mut() {
-            let folder = l.info.folder.as_deref();
-            let Some(w) = l.heroic.as_mut().filter(|w| w.still_closed()) else { continue };
-            if !self.sys.procs().iter().any(|p| !p.zombie && in_game(p, folder)) {
+            let game = l.heroic_game_runs(&self.sys.procs());
+            let Some(w) = l.heroic.as_mut().filter(|w| w.still_closed() || !w.idle()) else { continue };
+            if !game {
                 log::info!("opening Heroic's window for game {}: Lodestar quits", l.info.id);
-                self.sys.open_heroic(&w.open);
+                self.sys.open_heroic(&w.open, w.ready_in(now));
             }
             w.leave();
         }
@@ -1498,6 +1541,8 @@ mod tests {
         shown: Vec<Vec<u32>>,
         /// What Heroic's window was opened with.
         opened_heroic: Vec<String>,
+        /// How long the last of them waits.
+        opened_after: Duration,
         records: Vec<StartedClient>,
         /// Records closed (by their client tag).
         closed: Vec<String>,
@@ -1553,8 +1598,10 @@ mod tests {
             self.0.lock().unwrap().shown.push(v);
             1
         }
-        fn open_heroic(&mut self, open: &Resolved) {
-            self.0.lock().unwrap().opened_heroic.push(open.args.join(" "));
+        fn open_heroic(&mut self, open: &Resolved, wait: Duration) {
+            let mut w = self.0.lock().unwrap();
+            w.opened_heroic.push(open.args.join(" "));
+            w.opened_after = wait;
         }
         fn watch_steam(&mut self, l: &SteamLaunch) -> Option<Box<dyn SteamWatch>> {
             assert_eq!(l.appid, 570);
@@ -1903,13 +1950,13 @@ mod tests {
         let mut h = hygiene(w);
         h.handle(Msg::Launch(info(3, Client::Heroic, "t3", None, false)), t0);
         let window = heroic::Shared::default();
-        h.handle(Msg::HeroicSent(3, Some(Box::new(Watch::new(ping(), window.clone(), t0)))), t0);
+        h.handle(sent(3, &window, true, t0), t0);
         window.set(heroic::Window::Closed);
         (h, window)
     }
 
-    fn ping() -> Resolved {
-        Resolved {
+    fn sent(id: GameId, window: &heroic::Shared, quiet: bool, t: Instant) -> Msg {
+        let open = Resolved {
             program: "xdg-open".into(),
             args: vec!["heroic://ping".into()],
             env: vec![],
@@ -1920,7 +1967,8 @@ mod tests {
             options: vec![],
             steam_string: None,
             make_dirs: vec![],
-        }
+        };
+        Msg::HeroicSent { id, watch: Some(Box::new(Watch::new(open, window.clone(), t))), quiet }
     }
 
     /// Run what is due, second by second, from `from` to `to` after `t0`.
@@ -2035,30 +2083,78 @@ mod tests {
 
     #[test]
     fn a_closed_heroic_opens_when_lodestar_quits_before_the_game() {
-        for finish in [false, true] {
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(20)).unwrap();
+        for (finish, there, loaded, waits) in
+            [(false, true, true, 0), (true, true, true, 0), (false, true, false, 5), (false, false, false, 15)]
+        {
+            let w = Fake::default();
+            if there {
+                w.0.lock().unwrap().procs = heroic_world();
+            }
+            let t0 = if loaded { long_ago } else { Instant::now() };
+            let (mut h, _) = quiet_heroic(&w, t0);
+            let (tx, rx) = unbounded();
+            h.handle(if finish { Msg::Finish(tx) } else { Msg::Leave(tx) }, Instant::now());
+            assert!(rx.try_recv().is_ok());
+            seconds(&mut h, Instant::now(), 1, 60);
+            assert_eq!(opened(&w), 1, "finish: {finish}");
+            // Heroic would hide it again before that.
+            let after = w.0.lock().unwrap().opened_after;
+            assert!(after <= Duration::from_secs(waits) && after + Duration::from_secs(2) > Duration::from_secs(waits));
+        }
+    }
+
+    /// Another game's link while the first waits, or after a game that left Heroic without its
+    /// window: that Heroic may stay closed for it (3.0), so the window opens for the new game.
+    #[test]
+    fn a_heroic_left_closed_is_followed_for_the_next_game() {
+        for first_ended in [false, true] {
             let w = Fake::default();
             w.0.lock().unwrap().procs = heroic_world();
             let t0 = Instant::now();
             let (mut h, _) = quiet_heroic(&w, t0);
-            let (tx, rx) = unbounded();
-            h.handle(if finish { Msg::Finish(tx) } else { Msg::Leave(tx) }, t0);
-            assert!(rx.try_recv().is_ok());
-            seconds(&mut h, t0, 1, 60);
-            assert_eq!(opened(&w), 1, "finish: {finish}");
+            h.cfg.close = false;
+            seconds(&mut h, t0, 0, 10);
+            let t1 = t0 + Duration::from_secs(10);
+            if first_ended {
+                h.handle(Msg::Started(3), t1);
+                h.handle(Msg::Exited(3), t1);
+            }
+            let second = heroic::Shared::default();
+            h.handle(Msg::Launch(info(4, Client::Heroic, "t4", None, true)), t1);
+            h.handle(sent(4, &second, false, t1), t1);
+            assert_eq!(second.get(), Some(heroic::Window::Asked));
+            seconds(&mut h, t1, 0, 39);
+            assert_eq!(opened(&w), 0);
+            seconds(&mut h, t1, 40, 100);
+            assert_eq!((opened(&w), second.get()), (1, Some(heroic::Window::NeedsYou)), "ended: {first_ended}");
         }
     }
 
-    /// Another game's link: the Heroic that runs shows its window for it.
     #[test]
-    fn another_heroic_game_ends_the_wait_for_the_first() {
+    fn a_heroic_the_player_had_open_is_left_alone() {
         let w = Fake::default();
         w.0.lock().unwrap().procs = heroic_world();
         let t0 = Instant::now();
+        let mut h = hygiene(&w);
+        let window = heroic::Shared::default();
+        h.handle(Msg::Launch(info(3, Client::Heroic, "t3", None, true)), t0);
+        h.handle(sent(3, &window, false, t0), t0);
+        seconds(&mut h, t0, 0, 100);
+        assert_eq!((opened(&w), window.get()), (0, None));
+        assert!(h.next_due().is_none());
+    }
+
+    /// Something left in the game's folder from before isn't the game.
+    #[test]
+    fn a_leftover_in_the_games_folder_does_not_keep_heroic_closed() {
+        let w = Fake::default();
+        w.0.lock().unwrap().procs = heroic_world();
+        w.0.lock().unwrap().procs.push(overwatch(40));
+        let t0 = Instant::now();
         let (mut h, _) = quiet_heroic(&w, t0);
-        h.handle(Msg::Launch(info(4, Client::Heroic, "t4", None, true)), t0);
-        h.handle(Msg::HeroicSent(4, None), t0);
         seconds(&mut h, t0, 0, 60);
-        assert_eq!(opened(&w), 0);
+        assert_eq!(opened(&w), 1);
     }
 
     #[test]

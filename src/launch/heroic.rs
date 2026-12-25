@@ -12,6 +12,8 @@
 //!
 //! Heroic hides its window once more when it gets to the link, a few seconds after it started. A
 //! window opened before that would go again, so opening waits until Heroic is ready ([`Watch`]).
+//! (With Heroic's own "minimise on launch" it can go once more after cloud saves were fetched; the
+//! player can ask again.)
 
 use super::hygiene::{Proc, helper_words, is_heroic_main, is_heroic_process};
 use super::spawn::is_heroic_link;
@@ -73,6 +75,8 @@ pub enum Window {
     Closed = 1,
     /// Opened: the player asked.
     Asked = 2,
+    /// The player asked; it opens as soon as Heroic is ready.
+    Opening = 4,
     /// Opened: the game didn't appear, so Heroic may want the player.
     NeedsYou = 3,
 }
@@ -83,6 +87,7 @@ impl Window {
         match self {
             Window::Closed => format!("Starting {name} via Heroic…"),
             Window::Asked => format!("Starting {name} via Heroic… sign in there if asked"),
+            Window::Opening => format!("Starting {name} via Heroic. Opening Heroic's window…"),
             Window::NeedsYou => {
                 format!(
                     "{name} hasn't started yet. Heroic may need you: check its window (sign in, an error or a question)."
@@ -103,10 +108,18 @@ impl Shared {
 
     /// None: Heroic's window is as always (not hidden by Lodestar), or the link isn't out yet.
     pub fn get(&self) -> Option<Window> {
-        [Window::Closed, Window::Asked, Window::NeedsYou]
+        [Window::Closed, Window::Asked, Window::NeedsYou, Window::Opening]
             .into_iter()
             .find(|w| *w as u8 == self.0.load(Ordering::Acquire))
     }
+}
+
+/// How a launch leaves Heroic's window.
+pub(super) struct Opens {
+    /// Opens it.
+    open: Resolved,
+    /// The link leaves it closed (else Heroic runs already).
+    quiet: bool,
 }
 
 /// What the spawn of a Heroic launch needs to start it without its window. Made only with
@@ -121,19 +134,20 @@ pub(super) struct Handover {
 
 impl Handover {
     /// Right before the link goes out: `r` with Heroic's window left closed, when Heroic doesn't
-    /// run, and what opens it.
-    pub(super) fn quieten(&self, r: Resolved) -> (Resolved, Option<Resolved>) {
+    /// run, and how to open it.
+    pub(super) fn quieten(&self, r: Resolved) -> (Resolved, Option<Opens>) {
         match quiet(&r) {
-            Some((link, open)) if !self.running.unwrap_or_else(|| (self.runs)()) => (link, Some(open)),
-            _ => (r, None),
+            Some((_, open)) if self.running.unwrap_or_else(|| (self.runs)()) => (r, Some(Opens { open, quiet: false })),
+            Some((link, open)) => (link, Some(Opens { open, quiet: true })),
+            None => (r, None),
         }
     }
 
-    /// The link is out; `open`: Heroic's window stays closed, and this opens it.
-    pub(super) fn sent(self, id: GameId, open: Option<Resolved>) {
-        let quiet = open.is_some();
-        let watch = open.map(|open| Watch::new(open, self.window.clone(), Instant::now()));
-        let _ = self.tx.send(hygiene::Msg::HeroicSent(id, watch.map(Box::new)));
+    /// The link is out.
+    pub(super) fn sent(self, id: GameId, opens: Option<Opens>) {
+        let quiet = opens.as_ref().is_some_and(|o| o.quiet);
+        let watch = opens.map(|o| Watch::new(o.open, self.window.clone(), Instant::now()));
+        let _ = self.tx.send(hygiene::Msg::HeroicSent { id, watch: watch.map(Box::new), quiet });
         // Only now: the player's click on the button this brings must come after the message.
         if quiet {
             self.window.set(Window::Closed);
@@ -199,9 +213,25 @@ impl Watch {
         self.done && !self.asked
     }
 
-    /// Heroic was seen and its window never opened.
+    /// Its window was never opened.
     pub(super) fn still_closed(&self) -> bool {
-        self.seen && !self.done
+        !self.done
+    }
+
+    /// How long until Heroic is ready for its window to be opened, as far as is known now.
+    pub(super) fn ready_in(&self, now: Instant) -> Duration {
+        if self.gone.is_some() {
+            return Duration::ZERO;
+        }
+        let left = |t: Instant, d: Duration| d.saturating_sub(now.saturating_duration_since(t));
+        let main = self.main.map_or(MAIN_READY, |t| left(t, MAIN_READY));
+        self.page.map_or(main, |t| left(t, PAGE_READY).min(main))
+    }
+
+    /// Heroic was left closed by an earlier launch and got this one's link: it may show its window
+    /// for that by itself (3.0 doesn't), so nothing is said about it.
+    pub(super) fn may_be_open(&self) {
+        self.window.set(Window::Asked);
     }
 
     /// One look at the processes: whether the window is to be opened now. `game`: the game runs
@@ -216,7 +246,8 @@ impl Watch {
         self.gone = since(self.seen && !running, self.gone);
         let past = |t: Option<Instant>, d: Duration| t.is_some_and(|t| now.saturating_duration_since(t) >= d);
         let ready = past(self.page, PAGE_READY) || past(self.main, MAIN_READY);
-        // With no Heroic there, opening it starts it, which always shows its window.
+        // With no Heroic there, opening it starts it, with its window (unless Heroic's own setting
+        // starts it in the tray).
         let can_open = ready || self.gone.is_some();
         if self.asked && can_open {
             return Some(Why::Player);

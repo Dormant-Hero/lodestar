@@ -187,9 +187,9 @@ impl Launcher {
     }
 
     /// Lodestar quits: Steam's windows that were minimised for a game that hasn't started come
-    /// back, and a Heroic started without its window for one opens it; also those of a launch cancelled just now that are still on their way (then no launch
-    /// is registered any more). Waits a moment at most; with nothing to do the answer is
-    /// immediate.
+    /// back, and a Heroic started without its window for one opens it; also those of a launch
+    /// cancelled just now that are still on their way (then no launch is registered any more).
+    /// Waits a moment at most; with nothing to do the answer is immediate.
     pub fn leave_steams_windows(&mut self) {
         self.leave_steams_windows_within(Duration::from_secs(4));
     }
@@ -785,6 +785,9 @@ impl Launcher {
     /// The player asked to see the window of the Heroic that starts `id`.
     pub fn show_heroic(&mut self, id: GameId) {
         if let Some(tx) = &self.hygiene {
+            if let Some(w) = self.heroic_windows.get(&id) {
+                w.set(heroic::Window::Opening);
+            }
             let _ = tx.send(hygiene::Msg::ShowHeroic(id));
         }
     }

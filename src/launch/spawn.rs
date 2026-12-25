@@ -82,7 +82,7 @@ impl SpawnJob {
             starts_steam,
             heroic,
         } = self;
-        let (r, opens_heroic) = match &heroic {
+        let (r, opens) = match &heroic {
             Some(h) => h.quieten(r),
             None => (r, None),
         };
@@ -157,7 +157,7 @@ impl SpawnJob {
             steam_logs,
         });
         if let Some(h) = heroic {
-            h.sent(id, opens_heroic);
+            h.sent(id, opens);
         }
         Ok(())
     }
