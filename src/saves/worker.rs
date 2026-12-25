@@ -740,7 +740,9 @@ fn do_job(
             let asked = games.iter().map(|g| g.id).zip(backups.iter().cloned()).collect();
             send(Done::Offers { asked, found: games.into_iter().zip(backups).filter_map(of).collect() });
         }
-        Job::Look { game } => {
+        Job::Look { mut game } => {
+            // (A folder of the player's is judged only while nothing runs, and a game may have started since.)
+            game.check = game.check.filter(|_| running.lock().is_empty());
             let mut env = ctx.env();
             env.read_steam_cloud(game.steam_appid);
             let have_list = the_list(ctx, list).is_some();

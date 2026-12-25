@@ -49,6 +49,18 @@ fn the_page_says_it_once_the_game_was_played_enough() {
     assert_eq!(w.st.folder_check(w.st.library.get(id).unwrap()), None);
 }
 
+/// Another game still runs when this one ends: its page says it once that one ends too.
+#[test]
+fn the_page_looks_once_nothing_runs() {
+    let (mut w, id, _) = odd_folder();
+    assert_eq!(look(&mut w, id), None);
+    w.st.launcher.pretend_running(id + 1);
+    played(&mut w, id, 3);
+    assert_eq!(look(&mut w, id), None);
+    w.st.launcher.pretend_ended(id + 1);
+    assert!(look(&mut w, id).is_some());
+}
+
 #[test]
 fn its_right_is_kept_until_the_folder_is_removed() {
     let (mut w, id, odd) = odd_folder();

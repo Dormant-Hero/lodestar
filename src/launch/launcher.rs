@@ -744,6 +744,12 @@ impl Launcher {
         self.active.push(id);
     }
 
+    /// Tests: … and no longer.
+    #[cfg(test)]
+    pub fn pretend_ended(&mut self, id: GameId) {
+        self.active.retain(|g| *g != id);
+    }
+
     /// Tests: `id` counts as running and paused, with nothing started or signalled.
     #[cfg(test)]
     pub fn pretend_paused(&mut self, id: GameId) {

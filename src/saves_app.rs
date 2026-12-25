@@ -1554,9 +1554,13 @@ impl AppState {
             && self.saves.page_emulators == emulators
             && self.saves.page_start.as_ref().is_none_or(as_then)
         {
-            // (Played since: that may say more of a folder the player added.)
+            // (Played since: that may say more of a folder the player added. Once nothing runs.)
             let plays = self.history.of_game(id).len();
-            if std::mem::replace(&mut self.saves.page_plays, plays) != plays {
+            if plays != self.saves.page_plays
+                && self.launcher.active_games().is_empty()
+                && !self.own_save_folders(id).is_empty()
+            {
+                self.saves.page_plays = plays;
                 self.look_again(id);
             }
             self.watch_page(id);
