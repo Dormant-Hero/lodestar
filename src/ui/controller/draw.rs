@@ -448,6 +448,7 @@ impl ControllerUi {
             y += look.h(0.012);
         }
         let steam = starting && crate::ui::launching::offers_steam(st, id);
+        let heroic = if starting { crate::ui::launching::heroic_window(st, id) } else { None };
         let armed = self.stop_armed.is_some_and(|t| now - t < STOP_CONFIRM_SECS);
         let a = look.prompts.name(Button::A);
         let label = match (armed, starting) {
@@ -477,6 +478,10 @@ impl ControllerUi {
                 format!("Steam's window stays out of the way. {menu_button}: Steam's window, menu and library.")
             } else if steam {
                 format!("The game starts as soon as Steam is ready. {menu_button}: Steam's window, menu and library.")
+            } else if heroic == Some(crate::launch::heroic::Window::Closed) {
+                format!("Heroic's window stays out of the way. {menu_button}: Heroic's window, menu and library.")
+            } else if heroic.is_some() {
+                format!("The game starts as soon as Heroic is ready. {menu_button}: Heroic's window, menu and library.")
             } else if starting {
                 format!("The game starts as soon as its launcher is ready. {menu_button}: menu and library.")
             } else if paused {

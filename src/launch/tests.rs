@@ -2362,3 +2362,70 @@ fn closing_waits_once_for_steams_windows() {
     assert!(begun.elapsed() < limit * 2, "{:?}", begun.elapsed());
     assert_eq!(rx.len(), 2, "asked again, for a launch in between");
 }
+
+/// Heroic starts without its window only with "Hide store launchers while playing" on, for a game Lodestar
+/// follows, while no Heroic runs; every other link goes out as it is.
+#[test]
+fn heroic_starts_without_its_window_only_when_it_may() {
+    use crate::launch::heroic::Window;
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::atomic::AtomicBool;
+    const LINK: &str = "heroic://launch?appName=x&runner=gog";
+    // Starts between the two looks of a launch with a script before the game.
+    static STARTED_BY_SCRIPT: AtomicBool = AtomicBool::new(false);
+    let no: fn() -> bool = || false;
+    let yes: fn() -> bool = || true;
+    let by_script: fn() -> bool = || STARTED_BY_SCRIPT.swap(true, Ordering::SeqCst);
+
+    let dir = tempfile::tempdir().unwrap();
+    let game_dir = dir.path().join("games/Some Game");
+    std::fs::create_dir_all(&game_dir).unwrap();
+    // The stand-in for Heroic: notes the link it got.
+    let got = dir.path().join("got");
+    let client = dir.path().join("client");
+    std::fs::write(&client, format!("#!/bin/sh\necho \"$1\" > '{0}.new' && mv '{0}.new' '{0}'\n", got.display()))
+        .unwrap();
+    std::fs::set_permissions(&client, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let followed = plan(TrackingMode::Default, Some(&game_dir));
+    let mut scripted = followed.clone();
+    scripted.scripts.before_start = vec![scripts::Script { text: "true".into(), label: "before".into() }];
+    let old = "heroic://launch/gog/x";
+    let quiet = format!("{LINK}&gui=false");
+    let cases = [
+        ("no Heroic", true, no, &followed, LINK, quiet.as_str()),
+        ("the switch is off", false, no, &followed, LINK, LINK),
+        ("Heroic runs", true, yes, &followed, LINK, LINK),
+        ("not followed", true, no, &plan(TrackingMode::None, Some(&game_dir)), LINK, LINK),
+        ("no folder", true, no, &plan(TrackingMode::Default, None), LINK, LINK),
+        ("the older link", true, no, &followed, old, old),
+        ("a script first", true, no, &scripted, LINK, quiet.as_str()),
+        ("a script started Heroic", true, by_script, &scripted, LINK, LINK),
+    ];
+    for (i, (what, hide, runs, plan, link, want)) in cases.into_iter().enumerate() {
+        let id = 60 + i as GameId;
+        let _ = std::fs::remove_file(&got);
+        let mut l = launcher(dir.path());
+        l.set_hygiene(hygiene::HygieneConfig { hide, close: true, ..Default::default() });
+        l.heroic_runs = runs;
+        let program = client.display().to_string();
+        let r = finish(program, vec![link.into()], vec![], None, ResolvedKind::OpenUrl, vec![]);
+        l.launch_planned(id, "Heroic game", &r, plan).unwrap();
+        let t0 = Instant::now();
+        while !got.exists() && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(&got).unwrap().trim(), want, "{what}");
+        let closed = want != link;
+        // The window's state comes right after the link.
+        while closed && l.heroic_window(id).is_none() && t0.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(l.heroic_window(id), closed.then_some(Window::Closed), "{what}");
+        l.stop_game(id);
+        if l.active_games().contains(&id) {
+            wait_exit(&mut l, id, Duration::from_secs(10));
+        }
+        assert_eq!(l.heroic_window(id), None, "{what}: over");
+    }
+}

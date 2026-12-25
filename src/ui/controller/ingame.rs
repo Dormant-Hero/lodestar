@@ -981,6 +981,32 @@ mod tests {
         assert!(!has(&st));
     }
 
+    /// The same for Heroic started without its window: offered while it starts the game, and marked
+    /// once Lodestar opened it because the game didn't come.
+    #[test]
+    fn the_in_game_menu_offers_heroics_closed_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = ControllerUi::new();
+        let shows = |st: &AppState| -> Vec<String> {
+            let items = ui.ingame_items(st, id);
+            items.iter().map(|i| i.label.clone()).filter(|l| l.starts_with("Show ") && l.ends_with("window")).collect()
+        };
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting-heroic"));
+        assert_eq!(shows(&st), ["Show Heroic's window"]);
+        assert!(!crate::ui::launching::client_asks(&st, id));
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting-heroic-asks"));
+        assert_eq!(shows(&st), ["Show Heroic's window"]);
+        assert!(crate::ui::launching::client_asks(&st, id));
+        assert!(crate::ui::launching::status(&st, id).is_some_and(|t| t.contains("check its window")));
+        crate::ui::launching::show_client(&mut st, id);
+        crate::ui::launching::stop(&mut st, id);
+        assert!(shows(&st).is_empty());
+    }
+
     /// What Resume does without a window: a message only when Lodestar can tell what happened;
     /// for a game whose processes it doesn't know (another launcher's, picked up running) it steps
     /// aside as before, and a screenshot never shows the message.

@@ -60,13 +60,32 @@ pub(super) struct SpawnJob {
     pub(super) scope: scope::Scope,
     /// Steam isn't running: this launch starts it.
     pub(super) starts_steam: bool,
+    /// Through Heroic: starts it without its window, if it isn't running.
+    pub(super) heroic: Option<super::heroic::Handover>,
 }
 
 impl SpawnJob {
     pub(super) fn spawn(self, monitor: &Sender<track::Msg>) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
-        let SpawnJob { id, name, r, program, log_dir, log_path, mode, folder, announced, tag, scope, starts_steam } =
-            self;
+        let SpawnJob {
+            id,
+            name,
+            r,
+            program,
+            log_dir,
+            log_path,
+            mode,
+            folder,
+            announced,
+            tag,
+            scope,
+            starts_steam,
+            heroic,
+        } = self;
+        let (r, opens_heroic) = match &heroic {
+            Some(h) => h.quieten(r),
+            None => (r, None),
+        };
         // The steam command may *become* the Steam client (when Steam wasn't running) and print
         // for as long as Steam runs; keep that out of the game log. Steam games' own output
         // goes to Steam anyway.
@@ -137,6 +156,9 @@ impl SpawnJob {
             helper,
             steam_logs,
         });
+        if let Some(h) = heroic {
+            h.sent(id, opens_heroic);
+        }
         Ok(())
     }
 }

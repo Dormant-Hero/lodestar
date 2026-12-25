@@ -157,6 +157,8 @@ impl Launcher {
             steam_steps: HashMap::new(),
             steam_shown: Default::default(),
             steam_opened: Default::default(),
+            heroic_windows: HashMap::new(),
+            heroic_runs: || hygiene::heroic_running(&track::read_procs(true)),
             unstarted_ends: Default::default(),
             epic_seen: Default::default(),
         }
@@ -185,7 +187,7 @@ impl Launcher {
     }
 
     /// Lodestar quits: Steam's windows that were minimised for a game that hasn't started come
-    /// back, also those of a launch cancelled just now that are still on their way (then no launch
+    /// back, and a Heroic started without its window for one opens it; also those of a launch cancelled just now that are still on their way (then no launch
     /// is registered any more). Waits a moment at most; with nothing to do the answer is
     /// immediate.
     pub fn leave_steams_windows(&mut self) {
@@ -215,7 +217,8 @@ impl Launcher {
     }
 
     /// Hand a launch to the hygiene thread when it goes through a store client and is followed
-    /// by the game's own folder (so `Started` means the game itself runs).
+    /// by the game's own folder (so `Started` means the game itself runs). Through Heroic with
+    /// "Hide store launchers while playing" on: what starts Heroic without its window.
     pub(super) fn register_hygiene(
         &mut self,
         id: GameId,
@@ -224,16 +227,17 @@ impl Launcher {
         mode: track::Mode,
         tag: &str,
         starts_steam: bool,
-    ) {
+    ) -> Option<heroic::Handover> {
         self.hygiene_ids.remove(&id);
+        self.heroic_windows.remove(&id);
         if !self.hygiene_cfg.active() {
-            return;
+            return None;
         }
         // Steam games: Steam's own windows are minimised once the game runs; a Steam Lodestar
         // started may be closed after the game (launch/steam.rs).
         if let track::Mode::Steam { appid } = mode {
             if !self.hygiene_cfg.hide_steam && !self.hygiene_cfg.closes_steam() {
-                return;
+                return None;
             }
             let opened = self.steam_opened.entry(id).insert_entry(Default::default());
             let info = hygiene::LaunchInfo {
@@ -251,21 +255,21 @@ impl Launcher {
             };
             let _ = self.hygiene_tx().send(hygiene::Msg::Launch(info));
             self.hygiene_ids.insert(id);
-            return;
+            return None;
         }
         if mode != track::Mode::GameFolder {
-            return;
+            return None;
         }
         let client = if is_heroic_link(r) {
             hygiene::Client::Heroic
         } else if plan.via_client {
             hygiene::Client::Wine
         } else {
-            return;
+            return None;
         };
         // Whether Heroic already runs decides whether it is closed after the game: look before
         // the link is opened (one /proc scan, only for Heroic links).
-        let heroic_was_running = client == hygiene::Client::Heroic && hygiene::heroic_running(&track::read_procs(true));
+        let heroic_was_running = client == hygiene::Client::Heroic && (self.heroic_runs)();
         let info = hygiene::LaunchInfo {
             id,
             tag: tag.to_string(),
@@ -275,8 +279,17 @@ impl Launcher {
             heroic_was_running,
             steam: None,
         };
-        let _ = self.hygiene_tx().send(hygiene::Msg::Launch(info));
+        let tx = self.hygiene_tx();
+        let _ = tx.send(hygiene::Msg::Launch(info));
         self.hygiene_ids.insert(id);
+        if client != hygiene::Client::Heroic || !self.hygiene_cfg.hide {
+            return None;
+        }
+        let window = heroic::Shared::default();
+        self.heroic_windows.insert(id, window.clone());
+        // Scripts before the game can take a while (or start Heroic): then it looks again.
+        let running = plan.scripts.before_start.is_empty().then_some(heroic_was_running);
+        Some(heroic::Handover { tx, window, running, runs: self.heroic_runs })
     }
 
     /// Resolve and start `game` (its Play action when set). Returns once the process is spawned
@@ -338,7 +351,7 @@ impl Launcher {
         if quiet.is_some() {
             steam::note_cold_start(&r.program, &tag);
         }
-        let job = SpawnJob {
+        let mut job = SpawnJob {
             id,
             name: name.to_string(),
             r: r.clone(),
@@ -356,11 +369,12 @@ impl Launcher {
                 scope::Scope::new(scope::Kind::Game(id), name)
             },
             starts_steam: quiet.is_some(),
+            heroic: None,
         };
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));
         self.modes.insert(id, mode);
-        self.register_hygiene(id, r, plan, mode, &tag, quiet.is_some());
+        job.heroic = self.register_hygiene(id, r, plan, mode, &tag, quiet.is_some());
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);
         self.adopted_at.remove(&id);
@@ -459,6 +473,7 @@ impl Launcher {
     /// The launch of `id` failed before it had a process: launcher hygiene lets go of it.
     pub(super) fn never_launched(&mut self, id: GameId) {
         self.steam_opened.remove(&id);
+        self.heroic_windows.remove(&id);
         if self.hygiene_ids.remove(&id) {
             let _ = self.hygiene_tx().send(hygiene::Msg::Exited(id));
         }
@@ -507,6 +522,7 @@ impl Launcher {
                     self.steam_steps.remove(id);
                     self.steam_shown.remove(id);
                     self.steam_opened.remove(id);
+                    self.heroic_windows.remove(id);
                     if self.active.contains(id) && !self.started.contains(id) {
                         self.unstarted_ends.insert(*id);
                     } else {
@@ -529,6 +545,7 @@ impl Launcher {
                     self.steam_steps.remove(id);
                     self.steam_shown.remove(id);
                     self.steam_opened.remove(id);
+                    self.heroic_windows.remove(id);
                     if !self.started.contains(id) {
                         self.started.push(*id);
                     }
@@ -754,6 +771,21 @@ impl Launcher {
             let _ = tx.send(hygiene::Msg::ShowSteam(id));
         } else if !cfg!(test) {
             let _ = std::thread::Builder::new().name("show-steam".into()).spawn(hygiene::show_steam_now);
+        }
+    }
+
+    /// Heroic's window for `id`, on its way through a Heroic started without it (None: not such a
+    /// launch, or the game runs). Asks for a frame a second later meanwhile, as [`Self::epic_note`].
+    pub fn heroic_window(&self, id: GameId) -> Option<heroic::Window> {
+        let w = self.heroic_windows.get(&id)?;
+        self.ctx.request_repaint_after(Duration::from_secs(1));
+        w.get()
+    }
+
+    /// The player asked to see the window of the Heroic that starts `id`.
+    pub fn show_heroic(&mut self, id: GameId) {
+        if let Some(tx) = &self.hygiene {
+            let _ = tx.send(hygiene::Msg::ShowHeroic(id));
         }
     }
 
