@@ -50,7 +50,9 @@ pub enum Said {
 /// What `line` of bootstrap_log says about Steam updating itself as it starts.
 pub fn bootstrap(line: &str) -> Option<Said> {
     let t = line.strip_prefix('[')?.split_once("] ")?.1.trim_end();
-    if t.starts_with("Error") || t.contains("failed") {
+    let low = t.to_ascii_lowercase();
+    let goes_on = ["using defaults", "continuing anyway"].iter().any(|e| low.ends_with(e));
+    if (low.starts_with("error") || low.contains("failed")) && !goes_on {
         return Some(Said::Updating(false));
     }
     const UPDATES: [&str; 6] = [
@@ -440,6 +442,21 @@ mod tests {
         assert_eq!(run(&["Checking for update on startup", "Nothing to do"]), [true, false]);
         let failed = ["Downloading update...", "Error: Download failed: http error 0"];
         assert_eq!(run(&failed), [true, false], "its window may say so: left alone");
+        for t in [
+            "Failed to apply update, reverting...",
+            "Failed to unzip package (steam_client.zip)",
+            "failed to load manifest from buffer.",
+            "ERROR: no space left",
+        ] {
+            assert_eq!(run(&["Extracting package...", t]), [true, false], "{t}");
+        }
+        // Steam goes on after these.
+        for t in [
+            "Failed to load cached hosts file (File 'update_hosts_cached.vdf' not found), using defaults",
+            "Failed to remove temporary unzip folder, continuing anyway",
+        ] {
+            assert_eq!(run(&["Extracting package...", t]), [true, true], "{t}");
+        }
         // While Steam runs it looks for updates and downloads them without a window.
         let background = [
             "Background update loop checking for update. . .",
