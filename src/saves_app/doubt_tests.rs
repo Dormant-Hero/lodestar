@@ -1,4 +1,4 @@
-//! A folder the player added that looks wrong, from its line to its answer. Made-up games in a test
+//! A folder the player added that looks wrong, from its line to the two answers. Made-up games in a test
 //! home.
 
 use super::restore_tests::{World, put, world};
@@ -66,4 +66,22 @@ fn its_right_is_kept_until_the_folder_is_removed() {
     w.st.remove_own_save_folder(id, &odd);
     assert!(w.st.config.save_backups.fine.is_empty());
     assert!(!toml::to_string(&w.st.config).unwrap().contains("fine"));
+}
+
+#[test]
+fn another_folder_takes_its_place_and_nothing_is_lost() {
+    let (mut w, id, odd) = odd_folder();
+    played(&mut w, id, 3);
+    assert!(look(&mut w, id).is_some());
+    let backups = w.st.backups_of(id);
+    let new = w.home.join("Games/Right");
+    put(&new.join("slot.sav"), b"saved");
+    // The same one again changes nothing.
+    w.st.replace_own_save_folder(id, &odd, odd.clone());
+    assert_eq!(w.st.own_save_folders(id), std::slice::from_ref(&odd));
+    w.st.replace_own_save_folder(id, &odd, new.clone());
+    settle(&mut w.st);
+    assert_eq!(w.st.own_save_folders(id), [new]);
+    assert_eq!(look(&mut w, id), None);
+    assert!(odd.join("GameUserSettings.ini").is_file() && backups.iter().all(|b| b.path.is_file()));
 }

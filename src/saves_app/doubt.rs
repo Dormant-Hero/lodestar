@@ -1,12 +1,21 @@
 //! A save folder the player added that may be the wrong one ([`crate::saves::find::doubt`]): the line on
-//! the game's page, and its answer.
+//! the game's page, and its two answers.
 
 use super::*;
 use crate::saves::find::doubt::{Check, Doubt};
 
-/// The answer to the line that ends it.
+/// The two answers to the line.
+pub const ANOTHER: &str = "Choose another folder";
+pub const ANOTHER_HELP: &str = "Back up another folder in its place. The files in this one and the backups made stay.";
 pub const RIGHT: &str = "It's right";
 pub const RIGHT_HELP: &str = "Lodestar won't ask about this folder again.";
+
+/// The picker for a folder in the place of one of a game's.
+pub(super) struct Choosing {
+    id: GameId,
+    old: PathBuf,
+    rx: crossbeam_channel::Receiver<Option<PathBuf>>,
+}
 
 impl AppState {
     /// What the player's folders of a game are judged by. None while a game runs: nothing is told then.
@@ -36,6 +45,46 @@ impl AppState {
             self.save_config();
         }
         // (Another one of its folders may be doubted.)
+        self.look_again(id);
+    }
+
+    /// "Choose another folder": opens the picker, by the one there is. That one stays until another is
+    /// picked.
+    pub fn choose_another_folder(&mut self, id: GameId, old: PathBuf) {
+        if self.saves.choosing.is_some() || self.number_waits(id) {
+            return;
+        }
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (ctx, start) = (self.ctx().clone(), old.clone());
+        let title = format!("Choose the folder {} saves in", crate::ui::game_name(self, id));
+        let spawned = std::thread::Builder::new().name("file-picker".into()).spawn(move || {
+            let start = start.ancestors().skip(1).find(|d| d.is_dir()).unwrap_or(Path::new("/")).to_path_buf();
+            let _ = tx.send(rfd::FileDialog::new().set_title(title).set_directory(start).pick_folder());
+            ctx.request_repaint();
+        });
+        self.saves.choosing = spawned.is_ok().then_some(Choosing { id, old, rx });
+    }
+
+    pub(super) fn poll_choosing(&mut self) {
+        let picked = match self.saves.choosing.as_ref().map(|c| c.rx.try_recv()) {
+            None | Some(Err(crossbeam_channel::TryRecvError::Empty)) => return,
+            Some(picked) => picked.ok().flatten(),
+        };
+        if let (Some(c), Some(new)) = (self.saves.choosing.take(), picked) {
+            self.replace_own_save_folder(c.id, &c.old, new);
+        }
+    }
+
+    /// Back up `new` for the game in place of `old`, one of the player's folders.
+    pub(super) fn replace_own_save_folder(&mut self, id: GameId, old: &Path, new: PathBuf) {
+        if new == old || !self.own_save_folders(id).iter().any(|p| p == old) {
+            return;
+        }
+        self.add_own_save_folder(id, new.clone());
+        // (Kept when the new one couldn't be added.)
+        if self.own_save_folders(id).contains(&new) {
+            self.remove_own_save_folder(id, old);
+        }
         self.look_again(id);
     }
 }

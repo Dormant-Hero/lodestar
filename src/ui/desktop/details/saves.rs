@@ -116,14 +116,21 @@ pub(crate) fn folder_away_buttons(ui: &mut Ui) -> Option<Action> {
     another.then_some(Action::ChooseBackupFolder).or(again.then_some(Action::StartBackupsAgain))
 }
 
-/// The line that a folder the player added may be the wrong one, with "It's right": whether that was clicked.
+/// The line that a folder the player added may be the wrong one, with its two answers: which was clicked.
 pub(crate) fn doubt_line(ui: &mut Ui, id: GameId, it: (&Path, &str), size: f32, pal: &Pal) -> Option<Action> {
-    use crate::saves_app::doubt::{RIGHT, RIGHT_HELP};
+    use crate::saves_app::doubt::{ANOTHER, ANOTHER_HELP, RIGHT, RIGHT_HELP};
     let (folder, line) = it;
     ui.add(egui::Label::new(RichText::new(line).size(size).color(pal.text)).wrap());
     ui.add_space(4.0);
-    let right = ui.button(RIGHT).on_hover_text(RIGHT_HELP).clicked();
-    right.then(|| Action::SaveFolderRight(id, folder.to_path_buf()))
+    let answers = ui.horizontal_wrapped(|ui| {
+        let another = ui.button(ANOTHER).on_hover_text(ANOTHER_HELP).clicked();
+        (another, ui.button(RIGHT).on_hover_text(RIGHT_HELP).clicked())
+    });
+    match answers.inner {
+        (true, _) => Some(Action::AnotherSaveFolder(id, folder.to_path_buf())),
+        (_, true) => Some(Action::SaveFolderRight(id, folder.to_path_buf())),
+        _ => None,
+    }
 }
 
 /// Draw the section (spacing above it first). Returns what was clicked.

@@ -108,6 +108,8 @@ pub struct SavesState {
     page_looked: Option<std::time::Instant>,
     /// The folder picker for the backup folder is open.
     picking: Option<crossbeam_channel::Receiver<Option<PathBuf>>>,
+    /// … for another folder in the place of one of a game's.
+    choosing: Option<doubt::Choosing>,
     /// How many plays of its game the open page was looked up with.
     page_plays: usize,
     /// When it was last looked whether a backup folder that is away is back.
@@ -2037,6 +2039,7 @@ impl AppState {
         self.saves_timer();
         self.learn_timer();
         self.poll_folder_picker();
+        self.poll_choosing();
         self.look_for_folder();
         self.finish_restore();
         let Some(w) = &self.saves.worker else { return };

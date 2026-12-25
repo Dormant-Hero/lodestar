@@ -2351,7 +2351,7 @@ fn the_saves_chip_offers_to_back_up() {
 }
 
 /// A folder the player added may be the wrong one: one line on the game's page and in the Save folders
-/// window, with its answer; the tick waits, the wording stays. "It's right" ends it.
+/// window, with its two answers; the tick waits, the wording stays. "It's right" ends it.
 #[test]
 fn a_save_folder_that_may_be_wrong_is_said() {
     use crate::history::{Ended, Session};
@@ -2383,14 +2383,14 @@ fn a_save_folder_that_may_be_wrong_is_said() {
         st.history.push(Session { game: 1, started, secs: 3600, ended: Ended::Closed });
     }
     let shown = frames(&mut ui, &mut st);
-    assert_eq!([line, "It's right", "Backed up"].map(|t| count(&shown, t)), [1; 3]);
+    assert_eq!([line, "Choose another folder", "It's right", "Backed up"].map(|t| count(&shown, t)), [1; 4]);
     ui.push(Action::SaveBackups(1));
     let shown = frames(&mut ui, &mut st);
-    assert_eq!([line, "It's right"].map(|t| count(&shown, t)), [2; 2], "in the window too");
+    assert_eq!([line, "Choose another folder", "It's right"].map(|t| count(&shown, t)), [2; 3], "in the window too");
     let right = drawn_last_at(&shown, "It's right").unwrap();
     click_at(&mut ui, &mut st, right);
     let shown = frames(&mut ui, &mut st);
-    assert_eq!([line, "It's right"].map(|t| count(&shown, t)), [0; 2]);
+    assert_eq!([line, "Choose another folder", "It's right"].map(|t| count(&shown, t)), [0; 3]);
 }
 
 /// The backup folder isn't there: said with its path on the game's page, the Save backups page and in Settings,

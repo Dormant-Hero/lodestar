@@ -118,6 +118,8 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
             d.own = st.own_save_folders(d.id);
         }
     }
+    // (Another folder was picked in the place of one, here or on the game's page.)
+    d.own = st.own_save_folders(d.id);
     if d.backing_up && !st.saves.busy {
         d.backing_up = false;
     }
@@ -242,8 +244,10 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
         d.own = st.own_save_folders(d.id);
         d.off = st.left_out_save_folders(d.id);
     }
-    if let Some(Action::SaveFolderRight(id, folder)) = asked.doubt {
-        st.folder_is_right(id, folder);
+    match asked.doubt {
+        Some(Action::AnotherSaveFolder(id, old)) => st.choose_another_folder(id, old),
+        Some(Action::SaveFolderRight(id, folder)) => st.folder_is_right(id, folder),
+        _ => {}
     }
     if let Some(key) = asked.take_back {
         st.take_back(&key);
