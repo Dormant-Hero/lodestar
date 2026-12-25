@@ -72,6 +72,8 @@ enum Click {
     Away(Action),
     Select(String),
     Tick(String, bool),
+    /// Tick these too (their keys).
+    TickAll(Vec<String>),
     TickNone,
     Ask(Ask),
     Restore(Ask),
@@ -235,6 +237,7 @@ impl DesktopUi {
                     page.checked.remove(&k);
                 }
             }
+            Click::TickAll(keys) => page.checked.extend(keys),
             Click::TickNone => page.checked.clear(),
             Click::Ask(a) => page.ask = Some(a),
             Click::Restore(Ask::One { id, backup, .. }) => {
@@ -305,7 +308,7 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], st: &AppState) {
         page.sel = Some(entries[1].key.clone());
     }
     if has("ticked") || has("many") {
-        page.checked = entries.iter().filter(|e| e.id.is_some()).take(3).map(|e| e.key.clone()).collect();
+        page.checked = entries.iter().filter(|e| e.restorable()).take(3).map(|e| e.key.clone()).collect();
     }
     if has("ask")
         && let Some(e) = entries.iter().find(|e| Some(&e.key) == page.sel.as_ref()).or(entries.first())
@@ -471,7 +474,8 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
     ui.add_space(6.0);
 }
 
-/// The search field, and once games are ticked, "Restore latest for these".
+/// The search field, "Tick all" (the games the search shows), and once games are ticked, "Restore
+/// latest for these".
 fn search_and_ticks(
     ui: &mut Ui,
     page: &mut BackupsPage,
@@ -482,14 +486,28 @@ fn search_and_ticks(
     click: &mut Option<Click>,
 ) {
     ui.add_space(12.0);
-    ui.horizontal(|ui| {
+    // (In a narrow window its buttons go on to the next line.)
+    ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut page.search)
                 .hint_text("Search games with backups")
                 .desired_width(280.0)
                 .id_salt("ls_backups_search"),
         );
-        let ticked: Vec<&BackedUp> = entries.iter().filter(|e| page.checked.contains(&e.key)).collect();
+        // Always at this place, so a second click on it never lands on "Restore latest for these".
+        let left: Vec<&BackedUp> = entries
+            .iter()
+            .filter(|e| e.restorable() && matches(e, &page.search) && !page.checked.contains(&e.key))
+            .collect();
+        let all = ui
+            .add_enabled(!left.is_empty(), egui::Button::new("Tick all"))
+            .on_hover_text("Ticks the games below that can be restored. Nothing is restored yet.")
+            .on_disabled_hover_text("No more games below to tick");
+        if all.clicked() {
+            *click = Some(Click::TickAll(left.iter().map(|e| e.key.clone()).collect()));
+        }
+        let ticked: Vec<&BackedUp> =
+            entries.iter().filter(|e| e.restorable() && page.checked.contains(&e.key)).collect();
         if ticked.is_empty() {
             ui.label(
                 RichText::new("Tick games to restore the latest saves of several at once (after a reinstall).")
@@ -596,7 +614,7 @@ fn game_row(
     // The tick box.
     let tick = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(20.0, 20.0));
     let mut on = page.checked.contains(&e.key);
-    if e.id.is_some() {
+    if e.restorable() {
         let r = ui.put(tick, egui::Checkbox::without_text(&mut on)).on_hover_text("Tick to restore several at once");
         if r.changed() {
             *click = Some(Click::Tick(e.key.clone(), on));

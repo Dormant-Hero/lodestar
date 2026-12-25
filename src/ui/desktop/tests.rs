@@ -2636,6 +2636,47 @@ fn page_of_backups(n: i64) -> (tempfile::TempDir, AppState, DesktopUi) {
     (dir, st, ui)
 }
 
+/// "Tick all" ticks the games the search shows that can be restored, and leaves the rest as they are. It
+/// asks and restores nothing, and changes no settings.
+#[test]
+fn tick_all_ticks_the_shown_games_that_can_be_restored() {
+    let (_dir, mut st, mut ui) = page_of_backups(12);
+    let settings = toml::to_string(&st.config).unwrap();
+    let press = |ui: &mut DesktopUi, st: &mut AppState, what: &str| {
+        let shown = frame_with(ui, st, vec![]);
+        let at = drawn_at(&shown, what).unwrap_or_else(|| panic!("{what}"));
+        (at, click_at(ui, st, at))
+    };
+    let counts = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], n: usize| {
+        drawn_at(shown, &format!("Restore latest for these ({n})")).is_some()
+    };
+    let search = |ui: &mut DesktopUi, st: &mut AppState, text: &str| {
+        let shown = frame_with(ui, st, vec![]);
+        let field = drawn_at(&shown, "Search games with backups").expect("the search");
+        click_at(ui, st, field);
+        frame_with(ui, st, vec![egui::Event::Text(text.into())]);
+    };
+    // Quest 010, 011 and 012.
+    search(&mut ui, &mut st, "quest 01");
+    let (at, shown) = press(&mut ui, &mut st, "Tick all");
+    assert!(counts(&shown, 3));
+    // Its place is still its own: a second click ticks nothing more and asks nothing.
+    assert_eq!(drawn_at(&shown, "Tick all"), Some(at));
+    let shown = click_at(&mut ui, &mut st, at);
+    assert!(counts(&shown, 3) && drawn_at(&shown, "Restore the latest saves of 3 games?").is_none());
+    // Without the search: those too, not the newer Lodestar's nor the one not in the library.
+    let shown = click_at(&mut ui, &mut st, drawn_at(&shown, "quest 01").expect("the search"));
+    assert!(counts(&shown, 3));
+    frame_with(&mut ui, &mut st, vec![key_with(egui::Key::A, Modifiers::COMMAND)]);
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Backspace)]);
+    let (_, shown) = press(&mut ui, &mut st, "Tick all");
+    assert!(counts(&shown, 12));
+    assert!(st.saves.progress.is_none() && st.saves.restoring.is_none() && st.saves.batch.is_none());
+    assert_eq!(toml::to_string(&st.config).unwrap(), settings);
+    let (_, shown) = press(&mut ui, &mut st, "Untick all");
+    assert!(drawn_at(&shown, "Untick all").is_none() && drawn_at(&shown, "Tick all").is_some());
+}
+
 /// The rows of the Save backups page are apart, whether a game can be ticked or not.
 #[test]
 fn the_rows_of_the_backups_page_do_not_overlap() {

@@ -152,6 +152,12 @@ impl BackedUp {
     pub fn latest(&self) -> Option<&crate::saves::store::Backup> {
         latest_of(&self.backups)
     }
+
+    /// "Restore latest" can put a backup of it back, so it can be ticked: it is in the library, and
+    /// this Lodestar can read one of its backups.
+    pub fn restorable(&self) -> bool {
+        self.id.is_some() && self.latest().is_some()
+    }
 }
 
 /// There are backups, and none has the game's saves, only its settings.

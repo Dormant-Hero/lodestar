@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Save backups
+- **Tick all**: on a new computer, tick every game with backups at once, then "Restore latest for these" puts them all
+  back. On the Save backups page it ticks the games your search shows; in controller mode it is under "Restore latest for
+  several games". Nothing is restored before you say yes.
 - The rows of the Save backups page no longer overlap.
 
 ## 0.18.24 — 25 December 2026
