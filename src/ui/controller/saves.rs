@@ -75,6 +75,12 @@ impl ControllerUi {
                 );
             }
         }
+        if let Some(doubt) = st.folder_doubt(id) {
+            use crate::saves_app::doubt::{ANOTHER, ANOTHER_HELP, RIGHT, RIGHT_HELP};
+            v.push(Item::info("Is this the right folder?", doubt.line(&st.paths.home)));
+            v.push(Item::action(ANOTHER, Act::AnotherSaveFolder(id, doubt.folder.clone())).with_help(ANOTHER_HELP));
+            v.push(Item::action(RIGHT, Act::SaveFolderRight(id, doubt.folder.clone())).with_help(RIGHT_HELP));
+        }
         // Its Lutris number was another game's: whether what is under it is its own (asked first,
         // and the answer can be changed).
         for ask in st.number_asks(id) {

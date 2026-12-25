@@ -253,6 +253,7 @@ impl ControllerUi {
             && let Some(status) = st.save_status(id).filter(|s| *s != crate::saves_app::SaveStatus::Streamed)
         {
             let value = match status.short(crate::model::now_unix()) {
+                _ if st.folder_doubt(id).is_some() => super::draw::CHECK_FOLDER.into(),
                 v if v.is_empty() => super::saves::menu_value(st, g),
                 v => v,
             };

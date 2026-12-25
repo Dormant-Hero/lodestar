@@ -227,6 +227,9 @@ pub enum Act {
     /// The backup folder isn't there: choose another, or make it again.
     ChooseBackupFolder,
     StartBackupsAgain,
+    /// A folder the player added may be the wrong one: choose another in its place, or it is right.
+    AnotherSaveFolder(GameId, std::path::PathBuf),
+    SaveFolderRight(GameId, std::path::PathBuf),
     /// Menu → Library: back up the saves of the category the player is in.
     BackUpCategorySaves,
     /// Menu → Library → Save backups: the page of every game's backups (backups.rs).
