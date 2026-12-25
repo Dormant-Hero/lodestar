@@ -445,30 +445,33 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
-            for (w, text, more) in b.others() {
-                let colour = match w {
-                    Went::Restored { .. } => tone(ChipTone::Good, pal),
-                    Went::Same { .. } => pal.dim,
-                    Went::Not(_) | Went::StartFirst(_) => pal.danger,
-                };
-                let r = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
-                if let Some(more) = more {
-                    r.on_hover_text(more);
-                }
-            }
-            if let Some((line, why)) = b.start_first() {
-                let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
-                ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
-            }
-            for (i, (_, name, _)) in b.queue.iter().enumerate() {
+            if let Some(text) = b.running_line() {
                 ui.horizontal(|ui| {
-                    if i == 0 {
-                        crate::ui::widgets::lazy_spinner(ui, 13.0, pal.dim);
-                    }
-                    let text = if i == 0 { format!("Restoring {name}…") } else { format!("{name}: waiting") };
+                    crate::ui::widgets::lazy_spinner(ui, 13.0, pal.dim);
                     ui.label(RichText::new(text).size(13.0).color(pal.dim));
                 });
             }
+            // Of many games they scroll here, so the list below stays in sight.
+            egui::ScrollArea::vertical().id_salt("ls_backups_went").max_height(240.0).auto_shrink([false, true]).show(
+                ui,
+                |ui| {
+                    if let Some((line, why)) = b.start_first() {
+                        let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
+                        ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
+                    }
+                    for (w, text, more) in b.others() {
+                        let colour = match w {
+                            Went::Restored { .. } => tone(ChipTone::Good, pal),
+                            Went::Same { .. } => pal.dim,
+                            Went::Not(_) | Went::StartFirst(_) => pal.danger,
+                        };
+                        let r = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+                        if let Some(more) = more {
+                            r.on_hover_text(more);
+                        }
+                    }
+                },
+            );
         });
     });
     ui.add_space(6.0);

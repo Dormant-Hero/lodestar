@@ -2715,6 +2715,24 @@ fn the_rows_of_the_backups_page_do_not_overlap() {
     assert!(rows.windows(2).all(|w| w[1] - w[0] >= 56.0), "{rows:?}");
 }
 
+/// How hundreds of games went leaves the list of games in sight: those not restored come first, and the
+/// ones that wait share a line.
+#[test]
+fn how_many_games_went_leaves_the_list_in_sight() {
+    use crate::saves_app::{Batch, Went};
+    let (_dir, mut st, mut ui) = page_of_backups(3);
+    let restored = || Went::Restored { notes: String::new(), told: String::new(), settings: false };
+    let mut done: Vec<_> = (0..200).map(|i| (i, format!("Done {i}"), restored())).collect();
+    done.push((900, "Failed".into(), Went::Not("made up".into())));
+    let queue = (0..200).map(|i| (i, format!("Later {i}"), "/made-up/x.zip".into())).collect();
+    st.saves.batch = Some(Batch { done, queue, ..Default::default() });
+    let shown = (0..3).map(|_| frame_with(&mut ui, &mut st, vec![])).last().unwrap();
+    assert!(drawn_at(&shown, "Restoring Later 0… · 199 more waiting").is_some());
+    let failed = drawn_at(&shown, "Failed: not restored (made up).").expect("in sight");
+    assert!(failed.top() < shown.iter().find(|(_, g)| g.text().starts_with("Done ")).unwrap().0.top());
+    assert!(drawn_at(&shown, "Quest 003").expect("the list").bottom() < 900.0);
+}
+
 /// Backups of an instance that isn't in the library: "Restore to a game…", the game, the question that
 /// names both, and "Not this game's" for a wrong pick.
 #[test]

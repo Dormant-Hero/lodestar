@@ -9,7 +9,7 @@ use super::*;
 use crate::saves::contents::files_label;
 use crate::saves::store::{self, Backup};
 use crate::saves::{short_path, size_label};
-use crate::saves_app::{BackedUp, LatestNotes};
+use crate::saves_app::{BackedUp, LatestNotes, Went};
 use std::path::PathBuf;
 
 fn backups_word(n: usize) -> String {
@@ -442,13 +442,14 @@ fn restored_lines(st: &AppState, id: GameId, v: &mut Vec<Item>) {
     }
 }
 
-/// "Restore latest for several games": how each went, and what still waits.
+/// "Restore latest for several games": how each went, and what still waits. Of many games only the first
+/// lines are shown, so those to do something about come first.
 fn batch_lines(b: &crate::saves_app::Batch) -> String {
-    let mut lines: Vec<String> = b.others().map(|(_, line, _)| line).collect();
+    let not = |w: &Went| matches!(w, Went::Not(_));
+    let mut lines: Vec<String> = b.running_line().into_iter().collect();
+    lines.extend(b.others().filter(|(w, ..)| not(w)).map(|(_, line, _)| line));
     lines.extend(b.start_first().map(|(line, _)| line));
-    for (i, (_, name, _)) in b.queue.iter().enumerate() {
-        lines.push(if i == 0 { format!("Restoring {name}…") } else { format!("{name}: waiting") });
-    }
+    lines.extend(b.others().filter(|(w, ..)| !not(w)).map(|(_, line, _)| line));
     lines.join("\n")
 }
 

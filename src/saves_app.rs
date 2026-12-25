@@ -630,11 +630,22 @@ impl Batch {
         Some((line, why.join("\n\n")))
     }
 
-    /// How each other game went: what to say, and what else there is to know. One game alone has it all
+    /// The game being restored, and how many wait.
+    pub fn running_line(&self) -> Option<String> {
+        let (_, name, _) = self.queue.first()?;
+        Some(match self.queue.len() - 1 {
+            0 => format!("Restoring {name}…"),
+            n => format!("Restoring {name}… · {n} more waiting"),
+        })
+    }
+
+    /// How each other game went, those not restored first: what to say, and what else there is to know. One game alone has it all
     /// in what is said; of several, each has a short line ([`Went::short_line`]).
     pub fn others(&self) -> impl Iterator<Item = (&Went, String, Option<&str>)> {
         let alone = self.done.len() + self.queue.len() == 1;
-        self.done.iter().filter(|(_, _, w)| !matches!(w, Went::StartFirst(_))).map(move |(_, name, w)| {
+        let not = |(_, _, w): &&(GameId, String, Went)| matches!(w, Went::Not(_));
+        let rest = |(_, _, w): &&(GameId, String, Went)| !matches!(w, Went::Not(_) | Went::StartFirst(_));
+        self.done.iter().filter(not).chain(self.done.iter().filter(rest)).map(move |(_, name, w)| {
             let (line, more) = if alone { (w.line(name), None) } else { w.short_line(name) };
             (w, line, more)
         })

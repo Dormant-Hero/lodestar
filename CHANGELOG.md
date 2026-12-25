@@ -7,6 +7,7 @@
   back. On the Save backups page it ticks the games your search shows; in controller mode it is under "Restore latest for
   several games". Nothing is restored before you say yes.
 - The question before restoring many games at once now always fits the window.
+- After restoring many games at once, those that couldn't be restored come first, and the list of games stays in sight.
 - The rows of the Save backups page no longer overlap.
 
 ## 0.18.24 — 25 December 2026

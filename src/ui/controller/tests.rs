@@ -2686,6 +2686,26 @@ fn restore_latest_for_several_games_asks_once_and_reports_each() {
     );
 }
 
+/// How several games went: only the first lines of many are shown, so those not restored come first.
+#[test]
+fn games_not_restored_are_told_first() {
+    use crate::saves_app::{Batch, Went};
+    let (_d, mut st, ui) = saves_setup();
+    let restored = Went::Restored { notes: String::new(), told: String::new(), settings: false };
+    let done = vec![
+        (1, "Alpha".into(), restored),
+        (2, "Bravo".into(), Went::StartFirst("no prefix".into())),
+        (3, "Coral".into(), Went::Not("made up".into())),
+    ];
+    let queue = [4, 5, 6].map(|i| (i, format!("Later {i}"), "/made-up/x.zip".into())).to_vec();
+    st.saves.batch = Some(Batch { done, queue, ..Default::default() });
+    let page = ui.backups_page_items(&st);
+    let said = page.iter().find(|i| i.label == "Restore latest").and_then(|i| i.value.clone()).unwrap();
+    let starts = ["Restoring Later 4… · 2 more waiting", "Coral: not restored", "Start Bravo once", "Alpha"];
+    assert_eq!(said.lines().count(), starts.len(), "{said}");
+    assert!(said.lines().zip(starts).all(|(l, s)| l.starts_with(s)), "{said}");
+}
+
 /// "Tick all": every game there that can be restored; once all are ticked the same line unticks them. It
 /// asks and restores nothing, and changes no settings.
 #[test]
