@@ -998,3 +998,87 @@ fn a_saved_key_wins_over_an_identity_that_names_another_theme() {
     assert_eq!(st.theme_key(Part::Desktop), "mine");
     assert!(st.uses_theme("mine") && !st.uses_theme("night"));
 }
+
+/// "a" is shown, a switch to "b" is read, and "a" is saved in the creator meanwhile (which marks
+/// the switch to show "a" again if it fails). A newer switch to "c" replaces it before it lands,
+/// and both fail to read: the mode shows the saved "a", not "a" as it was before the save.
+#[test]
+fn a_saved_change_shows_when_a_newer_switch_replaces_a_marked_one_and_fails() {
+    for part in [Part::Desktop, Part::Controller] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        crate::test_support::write_file(&themes.join("c/theme.toml"), "[theme]\nname = \"C\"\n");
+        st.themes.refresh();
+        st.use_theme(part, "a");
+        let held = st.hold_theme_loads();
+        std::fs::write(themes.join("b/theme.toml"), "not = = toml").unwrap();
+        std::fs::write(themes.join("c/theme.toml"), "not = = toml").unwrap();
+        st.use_theme(part, "b");
+        assert_eq!(held.started(), "b");
+        std::fs::write(themes.join("a/theme.toml"), "[theme]\nname = \"A2\"\n").unwrap();
+        st.reload_drawn("a");
+        st.use_theme(part, "c");
+        for _ in 0..5 {
+            held.release();
+        }
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.theme.name.as_str(), saved.as_str()), ("A2", "a"), "{part:?}");
+    }
+}
+
+/// As above with a colour scheme picked while the first switch is read: the mode shows "a" with
+/// that scheme once the newer switch fails.
+#[test]
+fn a_scheme_picked_shows_when_a_newer_switch_replaces_a_marked_one_and_fails() {
+    for part in [Part::Desktop, Part::Controller] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = two_user_themes(dir.path());
+        let themes = st.themes.themes_dir().to_path_buf();
+        crate::test_support::write_file(&themes.join("c/theme.toml"), "[theme]\nname = \"C\"\n");
+        st.themes.refresh();
+        st.use_theme(part, "a");
+        let held = st.hold_theme_loads();
+        std::fs::write(themes.join("b/theme.toml"), "not = = toml").unwrap();
+        std::fs::write(themes.join("c/theme.toml"), "not = = toml").unwrap();
+        st.use_theme(part, "b");
+        assert_eq!(held.started(), "b");
+        st.set_color_scheme(part, Some("dark".into()));
+        st.use_theme(part, "c");
+        for _ in 0..5 {
+            held.release();
+        }
+        st.settle_theme_loads();
+        let (drawn, saved) = match part {
+            Part::Desktop => (&st.desktop_theme, &st.config.desktop_theme),
+            Part::Controller => (&st.controller_theme, &st.config.controller.theme),
+        };
+        assert_eq!((drawn.file.palette.accent.to_hex().as_str(), saved.as_str()), ("#222222", "a"), "{part:?}");
+    }
+}
+
+/// A switch is read again (a scheme picked) after its theme's folder was renamed to other case:
+/// the switch waits for the theme found, under its own key.
+#[test]
+fn a_switch_asked_again_waits_for_the_theme_under_the_key_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = two_user_themes(dir.path());
+    let themes = st.themes.themes_dir().to_path_buf();
+    let held = st.hold_theme_loads();
+    st.use_theme(Part::Desktop, "b");
+    assert_eq!(held.started(), "b");
+    assert_eq!(st.theme_switching_to(Part::Desktop), Some("b"));
+    std::fs::rename(themes.join("b"), themes.join("B")).unwrap();
+    st.themes.refresh();
+    st.set_color_scheme(Part::Desktop, Some("dark".into()));
+    assert_eq!(st.theme_switching_to(Part::Desktop), Some("B"));
+    for _ in 0..3 {
+        held.release();
+    }
+    st.settle_theme_loads();
+    assert_eq!((st.desktop_theme.key.as_str(), st.config.desktop_theme.as_str()), ("B", "B"));
+}

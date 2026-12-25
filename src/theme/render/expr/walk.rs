@@ -13,8 +13,13 @@ pub(super) enum Use {
 /// The texts of `e` itself (not of the elements nested in it) with how each is read.
 pub(super) fn each_text(e: &Element, f: &mut dyn FnMut(&str, Use)) {
     let c = e.common();
-    for cond in [&c.visible_if, &c.hidden_if].into_iter().flatten() {
+    let states = c.states.iter().flatten().filter_map(|s| s.when.as_deref());
+    let own = [c.visible_if.as_deref(), c.hidden_if.as_deref(), c.active_if.as_deref()];
+    for cond in own.into_iter().flatten().chain(states) {
         f(cond, Use::Condition);
+    }
+    if let Some(crate::theme::Tooltip::Text(tip)) = c.tooltip.as_deref() {
+        f(tip, Use::Template);
     }
     for t in [&c.item_subtext, &c.item_caption].into_iter().flatten() {
         f(t, Use::Template);

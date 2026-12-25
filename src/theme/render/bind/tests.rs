@@ -166,6 +166,7 @@ fn resolves_bindings() {
         focused: false,
         page: false,
         collection_art: None,
+        desk: None,
     };
     assert_eq!(b.resolve("{list.countlabel} · {section.name}", false), "12 games · Sources");
     assert_eq!(b.resolve("{game.genrelist}", false), "Puzzle|FPS");
@@ -344,6 +345,18 @@ fn dates() {
     let s = format_date(1_700_000_000, "%Y-%m-%d");
     assert!(s.starts_with("2023-11-1"), "{s}");
     assert_eq!(format_date(0, "100%%"), "100%");
+    let day = |date, fmt| format_day(date, fmt);
+    assert_eq!(day("2011-04-19", "%a %e %B %Y").as_deref(), Some("Tue 19 April 2011"));
+    assert_eq!(day("2011-04-19", "relative").as_deref(), Some("19 Apr 2011"));
+    // A year alone has no day or month to show.
+    assert_eq!(day("2011", "%Y").as_deref(), Some("2011"));
+    assert_eq!(day("2011", "(%y) 100%%").as_deref(), Some("(11) 100%"));
+    for fmt in ["%d %b %Y", "relative", "%b"] {
+        assert_eq!(day("2011", fmt).as_deref(), Some("2011"), "{fmt}");
+    }
+    for not_one in ["", "1700000000", "2011-13-01", "2011-02-30", "2011-04", "2011-04-19-1", "19-04-2011", "Never"] {
+        assert_eq!(day(not_one, "%Y"), None, "{not_one}");
+    }
     assert_eq!(format_size(500), "500 B");
 }
 
@@ -397,4 +410,59 @@ fn only_one_whole_stored_binding_is_a_stored_path() {
     ] {
         assert!(!stored(e), "{e}");
     }
+}
+
+#[test]
+fn ui_values_follow_the_desktop_settings_and_are_empty_elsewhere() {
+    let ui = super::super::DeskUi { show_names: true, background_image: true, cover_width: 180.0, cover_height: 270.0 };
+    let b = Binder { desk: Some(DeskValues { ui, ..Default::default() }), ..Default::default() };
+    let all = "{ui.show_names}|{ui.background_image}|{ui.cover_width}|{ui.cover_height}";
+    assert_eq!(b.resolve(all, false), "true|true|180|270");
+    let ui = super::super::DeskUi { cover_width: 170.5, ..Default::default() };
+    let b = Binder { desk: Some(DeskValues { ui, ..Default::default() }), ..Default::default() };
+    assert_eq!(b.resolve(all, false), "||170.5|0");
+    assert_eq!(Binder::default().resolve(all, false), "|||", "nothing outside the desktop's parts");
+}
+
+#[test]
+fn the_background_rule_is_the_ambient_one_for_every_choice_and_theme() {
+    use crate::config::DesktopView;
+    use crate::theme::DesktopStyle;
+    use crate::ui::desktop::DesktopUi;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = crate::app::AppState::for_test(dir.path());
+    for choice in [None, Some(true), Some(false)] {
+        for (theme, details_only) in [(false, false), (true, false), (true, true)] {
+            for view in [DesktopView::Grid, DesktopView::Details] {
+                let style = DesktopStyle {
+                    background_image: theme,
+                    background_image_details_only: details_only,
+                    ..Default::default()
+                };
+                let mut t = (*st.desktop_theme).clone();
+                t.file.desktop = style.clone();
+                st.desktop_theme = Arc::new(t);
+                st.config.desktop.background_image = choice;
+                st.config.desktop.view = view;
+                let rule = super::super::DeskUi::background_image(choice, &style, view == DesktopView::Details);
+                assert_eq!(rule, DesktopUi::ambient_enabled(&st), "{choice:?} {theme} {details_only} {view:?}");
+                assert_eq!(rule, choice.unwrap_or(theme && (!details_only || view == DesktopView::Details)));
+            }
+        }
+    }
+}
+
+#[test]
+fn item_values_say_where_a_tile_is_in_its_list() {
+    use super::super::ItemPlace;
+    let all = "{item.hovered}|{item.selected}|{item.index}|{item.first}|{item.last}|{item.alt}";
+    let at = |place: ItemPlace| {
+        Binder { desk: Some(DeskValues { place, ..Default::default() }), ..Default::default() }.resolve(all, false)
+    };
+    assert_eq!(at(ItemPlace { hovered: true, selected: false, index: 0, count: 3 }), "true||0|true||");
+    assert_eq!(at(ItemPlace { hovered: false, selected: true, index: 1, count: 3 }), "|true|1|||true");
+    assert_eq!(at(ItemPlace { index: 2, count: 3, ..Default::default() }), "||2||true|");
+    assert_eq!(at(ItemPlace { index: 0, count: 1, ..Default::default() }), "||0|true|true|");
+    assert_eq!(at(ItemPlace::default()), "|||||", "a part drawn once has no item");
+    assert_eq!(Binder::default().resolve(all, false), "|||||");
 }

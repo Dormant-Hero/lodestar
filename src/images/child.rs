@@ -30,6 +30,8 @@ const BROKEN: i32 = 3;
 /// The SVG in `bytes`, its longer side `target_px`. Pictures it links to are read from `dir`
 /// (None: it links to none).
 pub(super) fn draw(bytes: &[u8], dir: Option<&Path>, target_px: u32) -> Result<Pixels, DecodeError> {
+    #[cfg(test)]
+    DRAWN.with(|n| n.set(n.get() + 1));
     let cmd = limited::command(ARG, "images::child::tests::the_helper");
     // The question: the size, the folder (its length, u32::MAX for none), the drawing.
     let name = dir.map(|d| d.as_os_str().as_bytes());
@@ -49,6 +51,12 @@ pub(super) fn draw(bytes: &[u8], dir: Option<&Path>, target_px: u32) -> Result<P
         _ if past_a_limit(status) => Err(DecodeError::TooComplex),
         _ => Err(DecodeError::Decode(format!("the process that draws SVGs ended with {status}"))),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many drawings this thread has given to a process of their own (tests only).
+    pub(super) static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// It ended by itself or at its limits (stack, memory, time), as it will every time; not killed

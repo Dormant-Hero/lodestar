@@ -810,3 +810,15 @@ fn children_of_the_wrong_shape_are_one_unread_key() {
     let t = ThemeFile::parse("[[games.elements]]\ntype = \"text\"\nchildren = []\n").unwrap();
     assert!(t.games.elements[0].common().extra.contains_key("children"));
 }
+
+#[test]
+fn a_copy_for_drawing_leaves_out_what_drawing_never_reads() {
+    let table = |keys: &str| -> Element { Element::from_table(toml::from_str(keys).unwrap()) };
+    let drawn = "type = \"text\"\nid = \"a\"\ntext = \"Words\"\ntooltip = \"Tip\"\nvisible_if = \"{game.name}\"\n\
+                 style = { color = \"#ff0000\" }\n";
+    let more = "name = \"Label\"\naction = \"play\"\nunknown = 1\npos = \"nowhere\"\n\
+                states = [{ when = \"{self.hovered}\", set = { opacity = 0.5 } }]\n";
+    let whole = table(&format!("{}{more}", drawn.replace(" }\n", ", nothing = 2 }\n")));
+    assert_eq!(whole.unread_values().count(), 2);
+    assert_eq!(whole.for_drawing(), table(drawn));
+}

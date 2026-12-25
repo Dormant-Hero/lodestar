@@ -106,10 +106,12 @@ data never changes where things go:
 
 ## Repeat and order
 
-`repeat = "{…}"` lays a box's children out once when its value has something in it and not at all when it is
-empty. A value is read as one item, even one that names a list such as `{game.genres}` (its items joined by
-commas).
-A repeated box lays out at most 500 copies, and a part at most 5,000 elements with its copies counted.
+`repeat = "{…}"` lays a box's children out once for each item of its value: `{game.genres}` once for each
+genre, `{game.links}` once for each link. A value that isn't a list is one item when it has something in it,
+and none when it is empty. Inside the box, `{each}` is the item and `{each.index}` its place from 0; an item of
+`{game.links}` also has `{each.name}` and `{each.url}`. Each copy is clicked, hovered and drawn on its own.
+A repeated box lays out at most 500 copies, and a part at most 5,000 elements with its copies counted. A part that
+reads very long texts or lists for each copy is cut off too; [loading.md](loading.md) has all the limits.
 
 `order` names the ids of a box's children to lay out first, in that order; the others follow as the file has
 them. A value names one id, whole, even one that names a list such as `{game.tags}`: that child goes first, and
@@ -129,14 +131,27 @@ An element that isn't a box is drawn as long as it has half a pixel or more each
 thick shows at a UI scale of 1 or more, and a line one point thick shows in a `viewbox` down to half its size.
 With less it draws nothing, though it keeps its place.
 
-A `scroll` lays its content out at its full length along its `direction` and always cuts it at its edge. It shows
-its content from the start.
+A `scroll` lays its content out at its full length along its `direction` and always cuts it at its edge. The
+mouse wheel scrolls the innermost scroll box under the pointer, as far as its content reaches; one at its end,
+or whose content fits, leaves the wheel to the box around it. One that scrolls sideways takes the wheel's turns
+that way too. Only the content moves: a bar beside the box (another dock edge, another grid row) stays where it is,
+and so do Lodestar's controls outside it, while slots inside move with the content and are cut at the box's
+edge. Each game starts at the top. Pages of tabs inside one scroll box share how far it is scrolled, and a page
+shorter than that shows its end. In a tile, list row or group header a scroll box shows its content from the
+start.
 
 ## Slots
 
 A `slot` is a place for one of Lodestar's own controls (`slot = "play"`, `"search"` …). It takes the size its
 `width`, `height` and place give it. Whatever the part draws above it (a later element, a higher `z`) is drawn
-over the control; whatever comes before it, under.
+over the control; whatever comes before it, under. A click goes to the topmost of them that does something when
+clicked, so one on decoration drawn over a control still reaches the control.
+
+A `width` or `height` of `"auto"` is as long as Lodestar's control comes out, and the part is laid out again
+when that changes. A control whose size changes with the room it gets (a text that wraps) is held at the largest
+size it came out at after two changes, and grows a few times at most, until the part's size, the game or the
+part's variables change. Tiles share one size for each slot, the largest any of them needed, and so do list rows
+and group headers.
 
 ## Text
 

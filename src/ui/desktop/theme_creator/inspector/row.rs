@@ -280,7 +280,9 @@ fn one(
     verdict: &Verdict,
 ) {
     let set = value.is_some_and(|v| Some(v) != default);
-    let ghost = controls::ghost(row, default);
+    let ghost = controls::ghost(row, default, place.desktop.then_some(p.body_text));
+    // An element's table holds an unset text size as the default for a screen.
+    let value = value.filter(|_| set || !matches!(row.ghost, Ghost::TextSize));
     let problem = p.problems.iter().find(|pr| pr.key == key).cloned();
     let unread = problem.as_ref().is_some_and(|pr| pr.raw.is_some());
     let shown = if unread { ghost.as_ref() } else { value.or(ghost.as_ref()) };

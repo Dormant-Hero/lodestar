@@ -2366,6 +2366,61 @@ fn a_preview_read_after_the_theme_menu_closed_is_dropped() {
     assert!(st.take_look("u1").is_none() && !st.looking("u1"));
 }
 
+/// The theme menu reopened while its switch is read, the switch lands, two built-ins are
+/// previewed (each drawn at once), and B backs out: the landed theme shows, with its scheme.
+/// Reading the drawn mark clears it, so the previews never count as the theme to go back to.
+#[test]
+fn a_theme_menu_reopened_after_its_switch_lands_backs_out_to_the_landed_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::test_support::write_file(
+        &st.themes.themes_dir().join("good/theme.toml"),
+        "[theme]\nname = \"Good\"\n[palette]\naccent = \"#111111\"\n\
+         [color_schemes.dark]\npalette = { accent = \"#222222\" }\n",
+    );
+    st.themes.refresh();
+    st.config.controller.color_scheme = Some("dark".into());
+    let held = st.hold_theme_loads();
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    ui.menu_act(&mut st, Act::SetTheme("good".into()), 0.0);
+    assert_eq!(held.started(), "good");
+    ui.menu_act(&mut st, Act::ThemeMenu, 1.0);
+    held.release();
+    st.settle_theme_loads();
+    for key in ["Shelf", "Classic"] {
+        ui.menus.last_mut().unwrap().select_act(&Act::SetTheme(key.into()));
+        assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme(key.into())));
+        ui.preview_theme(&mut st);
+        assert_eq!(st.controller_theme.key, key);
+    }
+    ui.menu_nav(&mut st, Nav::Back, 2.0);
+    assert!(ui.theme_preview.is_none());
+    assert_eq!((st.controller_theme.key.as_str(), st.config.controller.theme.as_str()), ("good", "good"));
+    assert_eq!(st.controller_theme.file.palette.accent.to_hex(), "#222222");
+}
+
+/// A switch from Settings lands (leaving the drawn mark set), then the theme menu opens, two
+/// built-ins are previewed and B backs out: the theme from before the menu shows.
+#[test]
+fn a_theme_menu_opened_after_a_switch_backs_out_past_two_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    crate::test_support::write_file(&st.themes.themes_dir().join("good/theme.toml"), "[theme]\nname = \"Good\"\n");
+    st.themes.refresh();
+    st.use_theme(Part::Controller, "good");
+    let mut ui = ControllerUi::new();
+    ui.menu_act(&mut st, Act::ThemeMenu, 0.0);
+    for key in ["Shelf", "Classic"] {
+        ui.menus.last_mut().unwrap().select_act(&Act::SetTheme(key.into()));
+        assert_eq!(ui.menus.last().and_then(|m| m.selected_act()), Some(&Act::SetTheme(key.into())));
+        ui.preview_theme(&mut st);
+        assert_eq!(st.controller_theme.key, key);
+    }
+    ui.menu_nav(&mut st, Nav::Back, 2.0);
+    assert_eq!((st.controller_theme.key.as_str(), st.config.controller.theme.as_str()), ("good", "good"));
+}
+
 /// Backups of Alpha (two) and Bravo (one), as the backup thread lists them.
 fn backups_listed(st: &mut AppState) {
     let of = |id: i64, path: &str, created: i64| crate::saves::store::Backup {

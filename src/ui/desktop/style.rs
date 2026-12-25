@@ -188,9 +188,10 @@ impl RowLook {
 /// Desktop text sizes [small, body, heading, monospace] in points (`DesktopStyle::font_scale`;
 /// Lodestar's own sizes when the theme sets none).
 pub fn text_sizes(d: &DesktopStyle) -> [f32; 4] {
+    let body = d.body_text();
     match d.font_scale {
-        None => [11.5, 14.0, 20.0, 13.0],
-        Some(fs) => [fs.pt(fs.small), fs.pt(1.0), fs.pt(fs.larger), fs.pt(13.0 / 14.0)],
+        None => [11.5, body, 20.0, 13.0],
+        Some(fs) => [fs.pt(fs.small), body, fs.pt(fs.larger), fs.pt(13.0 / 14.0)],
     }
 }
 

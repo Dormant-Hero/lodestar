@@ -156,18 +156,47 @@ are.
 | box `row_sizes`, `column_sizes` | at most 256 entries |
 | `[desktop]` `background_image_layers`, `background_image_masks` | at most 16 each |
 | elements | at most 5,000 a view (nested ones counted), 50,000 a theme |
-| one text | at most 64 KB; `visible_if` and `hidden_if` at most 4 KB (a longer one isn't read) |
+| one text | at most 64 KB; `visible_if`, `hidden_if`, `active_if` and a state's `when` at most 4 KB (a longer one isn't read) |
+| an element's `states` | at most 16 |
+| a desktop part's `vars` | at most 64 |
 | font files of a theme | at most 40 MB each, 60 files and 100 MB together, counted in the order `regular`, `bold`, `title`, then the other names (the rest draw in the theme's `regular` font, or the default font for a path) |
 
-A repeated box lays out at most 500 copies, and a desktop part at most 5,000 elements with the copies counted;
-past them, the rest isn't laid out. A part takes out the pictures whose stand-in got no room, and is laid out
-again, at most 8 times over ([boxes.md](boxes.md)); pictures still short of room after that stay where they are.
+A desktop part holds as much as the game it shows gives it, so some limits count what is drawn rather than what is
+in the file:
+
+| What | At most |
+|---|---|
+| copies a repeated box lays out | 500 |
+| elements of a part, its copies counted | 5,000 |
+| different looks that states give a part's elements in one frame, all tiles together | 6,000; past them an element is drawn without its states |
+| looks for the pointer (hover and press) made ahead in a part, its copies counted | 1,000, fewer when their texts or lists are very long; past them each is made the first time it is needed ([desktop.md](desktop.md), "States") |
+| what a part reads and draws: its texts, conditions and lists, and its gradients, tiled pictures, badges and stars, once for every copy | about 4 MB, with a text it shows counted 16 times (so 250 KB of text to show) |
+| what all the tiles, all the list rows or all the group headers in the window read and draw together | about 16 MB |
+| letters all the desktop parts in the window draw in one frame, a letter counted once for every font and size it shows in | about 3,500 at sizes for reading (14,000 in Japanese or Chinese), fewer of large ones or in a font with large ones |
+
+A part with too many elements, too much to read or draw or too many letters is cut off, at the same place in every
+frame: what comes after isn't drawn. When tiles together have too much, the last ones stay empty. The creator's Check
+page says which part is cut off, at which element and by which limit, for the game the preview shows and for a window
+full of tiles. It also notes a part whose looks for the pointer aren't all made ahead, though nothing of that part is
+left out. Players see no message.
+
+A theme's own font can be too slow to draw: its rules can take seconds over one text, or turn one letter into
+thousands. One that costs a desktop part too much time in one frame, or some in every frame, isn't used in desktop
+parts any more until the theme's fonts are loaded again: Lodestar's own font is drawn in its place. The Check page
+names the font. Ordinary fonts, large Chinese and Japanese ones included, stay below what is too much, also while
+the games are scrolled or the size of the interface changes. The exception is Nastaliq, the style Urdu is written in.
+Its fonts take several times as long as others, and one may be left out when a 4K window full of small tiles with
+many texts is scrolled, or on a slow computer one with tiles of the usual size.
+
+A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over
+([boxes.md](boxes.md)); pictures still short of room after that stay where they are.
 
 A number a key takes from a `[palette]` entry is held to that key's range too, and the Check page says which
 entry it came from. The patches of variants, screen shapes and console looks are held to the ranges of the kind they are drawn as,
 and the elements a patch brings count for the screen it reaches, beside that screen's own. A gradient's stops
 and a number that isn't finite are held wherever they stand in the file, a view's background, `[desktop]` (its
 background layers and masks too) and the control looks included.
-Elements nest at most 31 deep, and brackets in a `visible_if` or `hidden_if` at most 32. While drawing, text is
+Elements nest at most 31 deep, and brackets in a condition (`visible_if`, `hidden_if`, `active_if`, `when`) at
+most 32. While drawing, text is
 at most 512 pixels tall, a tiled picture draws at most 16,384 tiles (past them the tiles grow), and a drawing
 (SVG) is made at most 8,192 pixels a side and 64 MB.

@@ -2,7 +2,8 @@
 //! each row is a state, a use, an input text and what the renderer gives for it. The inputs are the
 //! built-in themes' texts, texts in the shapes the Playnite importer writes, the edge cases of the
 //! syntax, and the size words and `repeat` / `order` values a desktop box's layout reads (those of
-//! the expressions fixture). A row that panics reads `PANIC`.
+//! the expressions fixture). A row that panics reads `PANIC`. Lodestar's own pictures are
+//! written as `$ART` (console art) and `$ICONS` (platform outlines).
 
 use super::system::battery;
 use super::*;
@@ -61,6 +62,16 @@ fn world() -> World {
         ..Game::blank("Portal 2")
     };
     full.edits.background_placement = Some(BackgroundPlacement { x: 0.2, y: 0.9, zoom: 1.5 });
+    full.edits.notes = "Finish the co-op campaign.".into();
+    full.edits.version = Some("1.2".into());
+    full.edits.region = Some("Europe".into());
+    full.edits.age_rating = Some("PEGI 12".into());
+    full.meta.series = Some("Portal".into());
+    full.meta.release_date = Some("2011-04-19".into());
+    full.meta.features = vec!["Steam Cloud".into(), "Achievements".into()];
+    full.meta.links = vec![GameLink { name: "Wiki".into(), url: "https://wiki.example/portal-2".into() }];
+    full.install_dir = Some("/games/Portal 2".into());
+    full.modified = Some(1_100_000_000);
     full.edits.user_score = Some(85);
     full.edits.completion = Some(CompletionStatus::Beaten);
     set_achievements(full.id, Some((12, 40)));
@@ -150,6 +161,12 @@ fn eval(w: &World, state: &str, usage: &str, input: &str) -> String {
         .and_then(|p| Some(p.parent()?.parent()?.display().to_string()));
     let got = match art {
         Some(art) => got.replace(&art, "$ART"),
+        None => got,
+    };
+    let icons = crate::ui::platform_icons::file(crate::ui::platform_icons::Shape::Console)
+        .and_then(|p| Some(p.parent()?.display().to_string()));
+    let got = match icons {
+        Some(icons) => got.replace(&icons, "$ICONS"),
         None => got,
     };
     got.replace(&w.own_dir.display().to_string(), "$OWN")

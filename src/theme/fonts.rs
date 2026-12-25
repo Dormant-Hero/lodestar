@@ -33,10 +33,19 @@
 
 pub mod bundled;
 mod check;
+mod guard;
+mod own;
+mod trial;
+
+pub use check::LetterSize;
+#[cfg(test)]
+pub(crate) use check::tests::font_of_squares;
+pub use own::OwnFont;
 
 use super::{DeskPart, Element, TextStyle, Theme, View};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use egui::{FontData, FontDefinitions, FontFamily};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -68,6 +77,8 @@ impl FontSource {
 struct Loaded {
     key: String,
     data: Option<Arc<FontData>>,
+    /// For a theme's own file.
+    own: Option<OwnFont>,
 }
 
 /// What the loader threads send back.
@@ -138,6 +149,8 @@ pub struct FontRegistry {
     wanted: HashMap<String, HashMap<String, String>>,
     /// Source key -> font data (None = failed to load).
     ready: BTreeMap<String, Option<Arc<FontData>>>,
+    /// Source key -> a theme's own file (`own_font`).
+    own: HashMap<String, OwnFont>,
     /// Source keys of host fallback fonts, in chain order (symbols first, then CJK).
     fallbacks: Vec<String>,
     /// The symbol fallbacks were queued (once, on the first `ensure`).
@@ -163,7 +176,9 @@ pub struct FontRegistry {
     /// A family name we registered, used to notice if someone else replaced egui's fonts.
     marker: Option<FontFamily>,
     /// Goes up whenever the fonts text is drawn in change (`generation`).
-    generation: u64,
+    generation: Cell<u64>,
+    /// What the themes' own fonts take in desktop parts.
+    guard: guard::Guard,
     check: Checker,
 }
 
@@ -175,6 +190,7 @@ impl Default for FontRegistry {
             pending: None,
             wanted: HashMap::new(),
             ready: BTreeMap::new(),
+            own: HashMap::new(),
             fallbacks: vec![],
             symbols_requested: false,
             requested: HashSet::new(),
@@ -188,7 +204,8 @@ impl Default for FontRegistry {
             last_sig: vec![],
             dirty: false,
             marker: None,
-            generation: 0,
+            generation: Cell::new(0),
+            guard: guard::Guard::default(),
             check: Arc::new(check::font),
         }
     }
@@ -204,14 +221,14 @@ impl FontRegistry {
         // Families registered last pass are active now.
         if let Some(p) = self.pending.take() {
             self.active = p;
-            self.generation += 1;
+            self.fonts_changed();
         }
         // Someone else replaced egui's font definitions: register ours again.
         if let Some(m) = &self.marker {
             let present = ctx.fonts(|f| f.definitions().families.contains_key(m));
             if !present {
                 self.active.clear();
-                self.generation += 1;
+                self.fonts_changed();
                 self.dirty = true;
             }
         }
@@ -227,6 +244,9 @@ impl FontRegistry {
                     // The worker names the theme files it doesn't use itself.
                     if l.data.is_none() && !FontSource::is_file_key(&l.key) {
                         log::info!("font {} unavailable; using the built-in font", l.key);
+                    }
+                    if let Some(own) = l.own {
+                        self.own.insert(l.key.clone(), own);
                     }
                     self.ready.insert(l.key, l.data);
                     self.dirty = true;
@@ -259,7 +279,11 @@ impl FontRegistry {
     /// A number that changes whenever the fonts egui draws text in change (a theme's font became
     /// active, a fallback arrived): text measured before it may measure differently now.
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.generation.get()
+    }
+
+    fn fonts_changed(&self) {
+        self.generation.set(self.generation.get() + 1);
     }
 
     /// Every font asked for has arrived and is active in egui (tests wait for this before they
@@ -312,7 +336,7 @@ impl FontRegistry {
         let spawned = std::thread::Builder::new().name("fonts".into()).spawn(move || {
             for (key, src) in to_load {
                 let data = load_source(&src).map(Arc::new);
-                if tx.send(Msg::Font(Loaded { key, data })).is_err() {
+                if tx.send(Msg::Font(Loaded { key, data, own: None })).is_err() {
                     return;
                 }
             }
@@ -324,21 +348,22 @@ impl FontRegistry {
 
     /// egui family for a font reference (name from [fonts] or relative path). Unknown → Proportional.
     pub fn family(&self, theme: &Theme, font: Option<&str>) -> FontFamily {
-        let Some(map) = self.active.get(theme.key.as_str()) else {
-            return FontFamily::Proportional;
-        };
+        self.active_font(theme, font).map_or(FontFamily::Proportional, |(_, name)| FontFamily::Name(name.clone()))
+    }
+
+    /// The reference and the family name of the theme's font that `font` draws in, if one is
+    /// active.
+    fn active_font(&self, theme: &Theme, font: Option<&str>) -> Option<(&String, &Arc<str>)> {
+        let map = self.active.get(theme.key.as_str())?;
         let r = font.map(str::trim).filter(|s| !s.is_empty()).unwrap_or("regular");
-        if let Some(n) = map.get(r) {
-            return FontFamily::Name(n.clone());
-        }
         // A missing bold/title face falls back to the theme's regular face.
-        if r != "regular"
-            && theme_has_name(theme, r)
-            && let Some(n) = map.get("regular")
-        {
-            return FontFamily::Name(n.clone());
-        }
-        FontFamily::Proportional
+        map.get_key_value(r).or_else(|| theme_has_name(theme, r).then(|| map.get_key_value("regular")).flatten())
+    }
+
+    /// The theme's own font file that `font` draws in, if it is one.
+    pub fn own_font(&self, theme: &Theme, font: Option<&str>) -> Option<&OwnFont> {
+        let (r, _) = self.active_font(theme, font)?;
+        self.own.get(self.wanted.get(&theme.key)?.get(r)?)
     }
 
     fn collect(&mut self, themes: &[&Theme]) {
@@ -368,6 +393,11 @@ impl FontRegistry {
         let keys: Vec<String> = sources.iter().map(|(k, _)| k.clone()).collect();
         if self.sent.get(theme).is_some_and(|(_, last)| *last == keys) {
             return;
+        }
+        // One too slow before gets another try.
+        for own in keys.iter().filter_map(|key| self.own.get(key)).filter(|own| own.slow.take()) {
+            log::info!("font {} is tried again", own.file.display());
+            self.fonts_changed();
         }
         self.serial += 1;
         let serial = self.serial;
@@ -636,9 +666,11 @@ fn load_theme_fonts(jobs: Receiver<Job>, tx: Sender<Msg>, check: Checker) {
         };
         if let Some((key, src)) = job.sources.pop_front()
             && loaded.insert(key.clone())
-            && tx.send(Msg::Font(Loaded { data: load(&src, sizes.get(&key).copied(), &check), key })).is_err()
         {
-            return;
+            let (data, own) = load(&src, sizes.get(&key).copied(), &check).unzip();
+            if tx.send(Msg::Font(Loaded { key, data, own: own.flatten() })).is_err() {
+                return;
+            }
         }
         // Jobs sent meanwhile come before this one's next turn.
         for new in jobs.try_iter() {
@@ -718,9 +750,9 @@ fn past_lines(
 /// Load a font. A file from a theme's folder is read only when the font limits kept it, and at
 /// most the `size` they counted (never past `MAX_FONT_BYTES`), and it must also pass `check`
 /// before egui gets it.
-fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<Arc<FontData>> {
+fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<(Arc<FontData>, Option<OwnFont>)> {
     let FontSource::File(p) = src else {
-        return load_source(src).map(Arc::new);
+        return load_source(src).map(|data| (Arc::new(data), None));
     };
     let Some(bytes) = size.and_then(|n| read_font_within(p, n.min(MAX_FONT_BYTES))) else {
         log::info!("font {} unavailable; using the built-in font", src.key());
@@ -735,7 +767,8 @@ fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<Arc<Font
             if c.outline_errors > 0 {
                 log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
             }
-            Some(Arc::new(data))
+            let own = OwnFont::new(p, &data, &c.large);
+            Some((Arc::new(data), Some(own)))
         }
         Err(why) => {
             log::warn!("font {} not used: {why}", p.display());

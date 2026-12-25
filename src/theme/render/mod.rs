@@ -12,30 +12,40 @@
 //! Per-frame work is proportional to the number of *visible* items. Smooth scrolling, image
 //! cross-fades and text auto-scroll request repaints only while they move.
 
+pub(crate) mod actions;
 mod backdrop;
 pub mod bind;
 mod boxes;
+mod cut;
 pub mod draw;
 mod elements;
 pub(crate) mod expr;
 pub mod gradient;
 mod items;
+mod letters;
 mod lists;
 mod motion;
 mod plan;
 mod points;
 mod prefetch;
 mod prepare;
+mod reading;
 mod rows;
 mod scene;
+mod scroll;
 mod stack;
+mod states;
 mod video;
 
-pub use bind::{Binder, CollectionItem};
+use bind::Vars;
+pub use bind::{Binder, CollectionItem, DeskValues};
+pub use cut::{Cut, Limit};
 pub use rows::{pick_rows, rail_entries};
-pub use scene::{DeskScene, Items, RailScene, RowScene, Scene, SceneExtra};
+pub use scene::{DeskScene, DeskUi, ItemPlace, Items, RailScene, RowScene, Scene, SceneExtra};
 // Public: merge_element, prepare_view.
 pub use prepare::*;
+pub use reading::TEXT_SHOWN;
+pub use states::{AHEAD, looks_ahead};
 
 use crate::images::{Adjust, ImageCache, ImgSize};
 use crate::library::Collection;
@@ -46,13 +56,16 @@ pub use backdrop::picks as backdrop_picks;
 use draw::*;
 use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, TextureHandle, Vec2, pos2, vec2};
 use elements::*;
+use letters::Letters;
 use lists::*;
 pub use motion::desktop_reduces_motion;
 use motion::*;
 use plan::Step;
-use std::collections::HashMap;
+use reading::Reading;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
@@ -71,9 +84,26 @@ pub struct Output {
     /// `rail` element: the section (index into `RailScene::shown`) under the pointer / clicked.
     pub rail_hovered: Option<usize>,
     pub rail_clicked: Option<usize>,
-    /// Desktop parts: where Lodestar draws its own controls, in paint order (the slot's name,
-    /// its rect and what it is cut to).
-    pub slots: Vec<(String, Rect, Rect)>,
+    /// Desktop parts: where Lodestar draws its own controls, in paint order.
+    pub slots: Vec<SlotSpot>,
+    /// Desktop parts: the elements clicked this frame, their actions for the host to run (the
+    /// renderer runs the ones that set the part's variables itself).
+    pub acted: Vec<actions::Acted>,
+    /// Desktop parts: where an element can be clicked, in paint order.
+    pub action_rects: Vec<Rect>,
+    /// Desktop parts: where a limit cut them off.
+    pub cuts: Vec<Cut>,
+}
+
+/// Where Lodestar draws its control for a slot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlotSpot {
+    pub slot: String,
+    pub rect: Rect,
+    /// What the control is cut to.
+    pub clip: Rect,
+    /// The layer to draw it in: over what the part paints before it, under what comes after.
+    pub layer: egui::LayerId,
 }
 
 /// A view ready to draw: overrides merged, elements in draw order.
@@ -226,6 +256,27 @@ pub struct Renderer {
     /// Desktop parts as laid out, by what they depend on (boxes.rs), with the frame each was
     /// last drawn in, most recently used last.
     arranged: Vec<(u64, u64, Vec<boxes::Piece>)>,
+    /// Each desktop part's variables while its theme shows (`{var.*}`, bind/var.rs).
+    vars: HashMap<DeskPart, Vars>,
+    /// What is read once of each element of those parts, by where it is in memory: kept until
+    /// another view is prepared.
+    once: HashMap<*const Element, Rc<states::Once>>,
+    /// What each part has used of its limits in the frame it was last drawn in.
+    tallies: HashMap<DeskPart, states::Tally>,
+    /// What can be clicked or has a tip in a part and wasn't drawn in the last frame, as a limit cut
+    /// the part off before it, by its item and state keys: it takes no clicks in the next one.
+    undrawn: HashMap<(DeskPart, Option<u64>), (u64, HashSet<usize>)>,
+    /// The letters those parts have drawn in this frame, all of them together.
+    letters: Letters,
+    /// The pointer's states that place an element and held in the last frame, by the element's
+    /// state key (states.rs): what the next layout of its part places it by. In key order, as
+    /// the arrangement key hashes them.
+    pointed: std::collections::BTreeMap<usize, (DeskPart, u16)>,
+    /// For a part where those changed in the last frame: what it was drawn for, the pointer's
+    /// place included, and in how many frames in a row they have changed (`note_pointed`).
+    unsettled: HashMap<DeskPart, ((u64, Option<Pos2>), u8)>,
+    /// The sizes Lodestar's controls in a part's `"auto"` slots last came out at (`slot_size`).
+    slot_sizes: HashMap<DeskPart, boxes::SlotSizes>,
     /// The egui frame drawn in, and the one the per-frame upkeep (gradient cache, state
     /// sweep, kept arrangements) last ran in.
     frame_nr: u64,
@@ -527,6 +578,14 @@ impl Renderer {
             fx_states: HashMap::new(),
             steps: Vec::new(),
             arranged: Vec::new(),
+            vars: HashMap::new(),
+            once: HashMap::new(),
+            tallies: HashMap::new(),
+            undrawn: HashMap::new(),
+            letters: Letters::default(),
+            pointed: Default::default(),
+            unsettled: HashMap::new(),
+            slot_sizes: HashMap::new(),
             frame_nr: 0,
             upkept: None,
         }
@@ -544,6 +603,12 @@ impl Renderer {
             self.row_states.clear();
             self.fx_states.clear();
             self.arranged.clear();
+            self.vars.clear();
+            self.once.clear();
+            self.undrawn.clear();
+            self.pointed.clear();
+            self.unsettled.clear();
+            self.slot_sizes.clear();
             self.videos.stop_all();
         }
     }
@@ -564,6 +629,8 @@ impl Renderer {
             return Some(p.clone());
         }
         let p = Arc::new(prepare_view_for(&theme.file, view, coll, variant, self.aspect_key.as_deref())?);
+        // It may be where a view let go of was.
+        self.once.clear();
         self.prepared.insert(key, p.clone());
         Some(p)
     }
@@ -601,6 +668,15 @@ impl Renderer {
         theme.resolve(rel.unwrap_or(c))
     }
 
+    /// The size Lodestar's control in slot `slot` of desktop part `part` came out at, for a slot
+    /// whose `width` or `height` is `"auto"`: the part is laid out again with it. True for a new
+    /// size, which the window asks one more frame for. A size that keeps changing is held at the
+    /// largest it was. (No window draws desktop parts yet: the tests stand in for one.)
+    #[cfg(test)]
+    pub fn slot_size(&mut self, part: DeskPart, slot: &str, size: Vec2) -> bool {
+        self.slot_sizes.entry(part).or_default().report(slot, size)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &mut self,
@@ -615,8 +691,9 @@ impl Renderer {
         let (now, dt, ppp) = ui.input(|i| (i.time, i.stable_dt.clamp(1.0 / 240.0, 1.0 / 20.0), i.pixels_per_point));
         let controller_opts = scene.extra.desk.map(|_| std::mem::replace(&mut self.opts, ViewOpts::desktop()));
         // A theme with layouts for other screen shapes: follow the screen (the views prepared
-        // for the old shape are dropped and the next frame uses the new layout).
-        if !theme.file.aspects.is_empty() && screen.height() > 0.0 {
+        // for the old shape are dropped and the next frame uses the new layout). A desktop part's
+        // rect is no screen, and none of its keys follow the shape.
+        if scene.extra.desk.is_none() && !theme.file.aspects.is_empty() && screen.height() > 0.0 {
             let key = theme.file.aspect_key(screen.width() / screen.height()).map(str::to_string);
             if key != self.aspect_key {
                 self.aspect_key = key;
@@ -633,10 +710,15 @@ impl Renderer {
             self.gradients.next_frame();
             self.sweep_states();
             self.trim_arrangements(last);
+            self.trim_looks(last);
+            self.undrawn.retain(|_, (drawn, _)| Some(*drawn) == last);
+            self.letters.next_frame(ui.input(|i| i.max_texture_side));
         }
         let frame = view_frame(&prepared.view, screen);
         let mut painter = ui.painter_at(screen);
         painter.multiply_opacity(scene.opacity.clamp(0.0, 1.0));
+        let reading = Reading::default();
+        let letters = std::mem::take(&mut self.letters);
         let base = Binder {
             game: scene.game,
             collection: scene.collection,
@@ -646,6 +728,13 @@ impl Renderer {
             focused: false,
             page: scene.view_ref().is_game_page(),
             collection_art: (!theme.own_art().is_empty()).then_some(theme.own_art()),
+            desk: scene.extra.desk.map(|d| DeskValues {
+                ui: d.ui,
+                place: d.place,
+                reading: Some(&reading),
+                letters: Some(&letters),
+                ..Default::default()
+            }),
         };
         let mut f = Frame {
             painter,
@@ -674,7 +763,7 @@ impl Renderer {
             f.painter.rect_filled(screen, 0.0, bg.average().to_egui());
         }
         if let Some(desk) = scene.extra.desk {
-            self.draw_part(&mut f, &prepared.view, desk, screen);
+            self.draw_part(&mut f, ui, &prepared.view, desk, screen);
         } else {
             let rail_focused = scene.extra.rail.is_some_and(|r| r.focused);
             for &i in &prepared.order {
@@ -722,7 +811,9 @@ impl Renderer {
         if let Some(opts) = controller_opts {
             self.opts = opts;
         }
-        f.out
+        let out = f.out;
+        self.letters = letters;
+        out
     }
 
     fn state(&mut self, kind: ViewKind, i: usize) -> &mut ElemState {
@@ -873,10 +964,12 @@ impl Renderer {
             }
             let sh = f.sh();
             let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
-            let family = f.fonts.family(f.theme, style.font.as_deref());
             let color = fade(style.color.get().to_egui(), common.opacity.get());
             let px = (style.font_size.get() * sh * f.ts).max(4.0);
-            self.draw_chips(f, common, &parts, style, background.as_ref().map(Brush::average), px, pad, family, color);
+            if !parts.iter().all(|(p, _)| f.letters_fit(p, style, px)) {
+                return;
+            }
+            self.draw_chips(f, common, &parts, style, background.as_ref().map(Brush::average), px, pad, color);
             return;
         }
         let t = f.base.resolve(text, false);
@@ -932,7 +1025,10 @@ impl Renderer {
                 Some(([a0, b0], horizontal)) => {
                     gradient_rect(&f.painter, r, rad, [fade(a0.to_egui(), a), fade(b0.to_egui(), a)], horizontal)
                 }
-                None => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
+                None => {
+                    let vertices = self.gradients.paint(&f.painter, r, [rad; 4], g, a);
+                    f.base.charge(vertices * reading::VERTEX);
+                }
             },
             Brush::Solid(c) => {
                 let mut shape = egui::epaint::RectShape::filled(r, cr(rad), fade(c.get().to_egui(), a));
@@ -989,14 +1085,25 @@ impl Renderer {
     }
 }
 
-/// What a date element shows at `now`: the clock, its value as a date, or the value's own
-/// words when it isn't a timestamp ("Never", "Today" …).
+/// What a date element shows at `now`: the clock, its value (a timestamp, a date or a year) in
+/// `format`, or the value's own words when it is none of them ("Never", "Today" …).
 fn datetime_text(b: &Binder, value: &str, clock: bool, format: &str, now: i64) -> String {
+    let text = date_text(b, value, clock, format, now);
+    b.charge(format.len() + text.len() * reading::SHOWN);
+    text
+}
+
+fn date_text(b: &Binder, value: &str, clock: bool, format: &str, now: i64) -> String {
     if clock {
         let fmt = if format == "%d %b %Y" { "%H:%M" } else { format };
         return bind::format_date(now, fmt);
     }
-    match b.resolve(value, true).trim().parse::<i64>() {
+    let raw = b.resolve(value, true);
+    let raw = raw.trim();
+    if let Some(day) = bind::format_day(raw, format) {
+        return day;
+    }
+    match raw.parse::<i64>() {
         Ok(ts) if ts > 0 => bind::format_date(ts, format),
         _ => b.resolve(value, false).trim().to_string(),
     }

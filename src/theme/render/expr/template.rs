@@ -1,7 +1,8 @@
 //! A template: literal text and bindings, with each binding's field found once.
 
 use super::lex::{Piece, filters, key_and_filters, pieces};
-use crate::theme::render::bind::{Binder, Field, Form};
+use crate::theme::render::bind::{Binder, Field, Form, OnRecord};
+use crate::theme::render::reading;
 
 #[derive(Debug)]
 pub(crate) struct Template {
@@ -52,6 +53,7 @@ impl Binding {
         let mut item = |n: usize| {
             let mut i = 0;
             self.field.items(b, &self.arg, &mut |x| {
+                b.charge(reading::ITEM);
                 if i == n {
                     out.push_str(x);
                 }
@@ -107,19 +109,33 @@ impl Template {
     }
 
     pub(crate) fn write(&self, b: &Binder, form: Form, out: &mut String) {
+        let cost = if form == Form::Text { reading::SHOWN } else { 1 };
         for p in &self.parts {
+            if b.read_out() {
+                return;
+            }
+            let before = out.len();
             match p {
                 Part::Text(t) => out.push_str(t),
                 Part::Bind(x) => x.write(b, form, out),
             }
+            b.charge(reading::VALUE + (out.len() - before) * cost);
         }
     }
 
     /// Calls `f` with each item when the template is one binding of a list value (no index);
     /// None otherwise.
     pub(super) fn each_item(&self, b: &Binder, f: &mut dyn FnMut(&str)) -> Option<()> {
+        self.each_record(b, &mut |text, _| f(text))
+    }
+
+    /// `each_item`, each with its fields (`{game.links}`: a name and a url).
+    pub(crate) fn each_record(&self, b: &Binder, f: &mut OnRecord) -> Option<()> {
         match &*self.parts {
-            [Part::Bind(x)] if x.index.is_none() => x.field.items(b, &x.arg, f),
+            [Part::Bind(x)] if x.index.is_none() && !b.read_out() => x.field.records(b, &x.arg, &mut |text, fields| {
+                b.charge(reading::ITEM + text.len());
+                f(text, fields);
+            }),
             _ => None,
         }
     }

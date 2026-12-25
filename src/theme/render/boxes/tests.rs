@@ -90,6 +90,9 @@ pub(super) fn collapsed(id: &str) -> bool {
     ARRANGED.with(|a| a.borrow().iter().find(|(i, ..)| i == id).map(|(.., c)| *c)).unwrap_or_else(|| panic!("{id}"))
 }
 
+/// What a test's host draws after the part, given what the part said.
+pub(crate) type Host = Box<dyn FnMut(&mut egui::Ui, &Output)>;
+
 /// A theme with desktop parts, drawn headless one frame at a time.
 pub(crate) struct Harness {
     pub theme: Theme,
@@ -102,11 +105,19 @@ pub(crate) struct Harness {
     pub corner: Vec2,
     /// The item a repeated part is drawn for.
     pub item: Option<u64>,
+    /// The desktop's settings the part follows.
+    pub ui: DeskUi,
     pub game: Game,
     /// The time of the next frame, seconds.
     pub time: f64,
     /// What the renderer said of the last frame.
     pub last_output: Output,
+    /// The pointer and keyboard events of the next frame.
+    pub events: Vec<egui::Event>,
+    /// Whether the part takes clicks (`Scene::interactive`).
+    pub interactive: bool,
+    /// What the host draws after the part, each frame.
+    pub host: Option<Host>,
     _dir: tempfile::TempDir,
 }
 
@@ -148,9 +159,13 @@ impl Harness {
             part: DeskPart::Page,
             corner: Vec2::ZERO,
             item: None,
+            ui: DeskUi::default(),
             game,
             time: 0.0,
             last_output: Output::default(),
+            events: vec![],
+            interactive: true,
+            host: None,
             _dir: dir,
         }
     }
@@ -173,6 +188,7 @@ impl Harness {
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         self.time += 1.0 / 60.0;
@@ -188,15 +204,22 @@ impl Harness {
             hints: &[],
             prompts: Default::default(),
             opacity: 1.0,
-            interactive: false,
-            extra: SceneExtra { desk: desk.map(|part| DeskScene { part, item: self.item }), ..Default::default() },
+            interactive: self.interactive,
+            extra: SceneExtra {
+                desk: desk.map(|part| DeskScene { item: self.item, ui: self.ui, ..DeskScene::new(part) }),
+                ..Default::default()
+            },
         };
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let corner = self.corner;
         let mut said = Output::default();
+        let host = &mut self.host;
         let mut out = self.ctx.run_ui(input, |ui| {
             let screen = ui.max_rect().translate(corner);
             said = r.draw(ui, screen, theme, prepared, fonts, images, &scene);
+            if let Some(host) = host {
+                host(ui, &said);
+            }
         });
         self.last_output = said;
         out.textures_delta.clear();
@@ -211,7 +234,9 @@ impl Harness {
         self.draw_tiles(&rects, games)
     }
 
-    /// Draw the part once in each of `rects` in one frame, for each game in turn.
+    /// Draw the part once in each of `rects` in one frame, for each game in turn, each tile at
+    /// its place in the list and the second one the hovered item. What they said of clicks is
+    /// put together.
     pub fn draw_tiles(&mut self, rects: &[Rect], games: &[Game]) -> egui::FullOutput {
         let part = self.part;
         let prepared = self.r.prepare(&self.theme, ViewRef::Desktop(part), None, None).unwrap();
@@ -219,14 +244,18 @@ impl Harness {
             time: Some(self.time),
             predicted_dt: 1.0 / 60.0,
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 1000.0))),
+            events: std::mem::take(&mut self.events),
             ..Default::default()
         };
         self.time += 1.0 / 60.0;
         self.images.begin_frame();
         self.fonts.ensure(&self.ctx, &[&self.theme]);
+        let (desk_ui, interactive) = (self.ui, self.interactive);
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
+        let mut said = Output::default();
         let mut out = self.ctx.run_ui(input, |ui| {
-            for (rect, g) in rects.iter().zip(games.iter().cycle()) {
+            for (i, (rect, g)) in rects.iter().zip(games.iter().cycle()).enumerate() {
+                let place = ItemPlace { hovered: i == 1, selected: false, index: i, count: rects.len() };
                 let scene = Scene {
                     kind: ViewKind::Games,
                     game: Some(g),
@@ -237,12 +266,20 @@ impl Harness {
                     hints: &[],
                     prompts: Default::default(),
                     opacity: 1.0,
-                    interactive: false,
-                    extra: SceneExtra { desk: Some(DeskScene { part, item: Some(g.id as u64) }), ..Default::default() },
+                    interactive,
+                    extra: SceneExtra {
+                        desk: Some(DeskScene { item: Some(g.id as u64), ui: desk_ui, place, ..DeskScene::new(part) }),
+                        ..Default::default()
+                    },
                 };
-                r.draw(ui, *rect, theme, &prepared, fonts, images, &scene);
+                let mut tile = r.draw(ui, *rect, theme, &prepared, fonts, images, &scene);
+                said.acted.append(&mut tile.acted);
+                said.action_rects.append(&mut tile.action_rects);
+                said.cuts.append(&mut tile.cuts);
+                said.slots.append(&mut tile.slots);
             }
         });
+        self.last_output = said;
         out.textures_delta.clear();
         out
     }
@@ -261,7 +298,9 @@ impl Harness {
         self.time += 1.0 / 60.0;
         self.images.begin_frame();
         self.fonts.ensure(&self.ctx, &[&self.theme]);
+        let desk_ui = self.ui;
         let (r, theme, fonts, images, game) = (&mut self.r, &self.theme, &self.fonts, &mut self.images, &self.game);
+        let mut said = Output::default();
         let mut out = self.ctx.run_ui(input, |ui| {
             for (part, prepared) in parts.iter().zip(&prepared) {
                 let scene = Scene {
@@ -275,12 +314,35 @@ impl Harness {
                     prompts: Default::default(),
                     opacity: 1.0,
                     interactive: false,
-                    extra: SceneExtra { desk: Some(DeskScene { part: *part, item: None }), ..Default::default() },
+                    extra: SceneExtra {
+                        desk: Some(DeskScene { ui: desk_ui, ..DeskScene::new(*part) }),
+                        ..Default::default()
+                    },
                 };
-                r.draw(ui, ui.max_rect(), theme, prepared, fonts, images, &scene);
+                said.cuts.append(&mut r.draw(ui, ui.max_rect(), theme, prepared, fonts, images, &scene).cuts);
             }
         });
+        self.last_output = said;
         out.textures_delta.clear();
+    }
+
+    /// Move the pointer to `at`, press and let go there, a frame each, and return what the part
+    /// said of the last one (egui finds what is under the pointer from the frame before).
+    pub fn click(&mut self, size: Vec2, at: Pos2) -> Output {
+        self.draw(size);
+        self.events.push(egui::Event::PointerMoved(at));
+        self.draw(size);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.events.push(button(true));
+        self.draw(size);
+        self.events.push(button(false));
+        self.draw(size);
+        self.last_output.clone()
     }
 
     /// Run `f` with a frame of the page drawn at `ppp` points to a pixel, as `draw` makes one.
@@ -296,7 +358,10 @@ impl Harness {
             prompts: Default::default(),
             opacity: 1.0,
             interactive: false,
-            extra: SceneExtra { desk: Some(DeskScene { part: DeskPart::Page, item: None }), ..Default::default() },
+            extra: SceneExtra {
+                desk: Some(DeskScene { ui: self.ui, ..DeskScene::new(DeskPart::Page) }),
+                ..Default::default()
+            },
         };
         let (r, theme, fonts, images) = (&mut self.r, &self.theme, &self.fonts, &mut self.images);
         let mut result = None;
@@ -1391,8 +1456,8 @@ fn lay_out_page(h: &mut Harness, game: bool) -> u64 {
         if !game {
             f.base.game = None;
         }
-        r.arrange_part(f, &prepared.view, DeskPart::Page, size);
-        r.arrangement_key(f, &prepared.view, DeskPart::Page, size)
+        r.arrange_part(f, &prepared.view, size, Build { part: DeskPart::Page, pointer: true, left: NODES });
+        r.arrangement_key(f, &prepared.view, DeskPart::Page, size, true, &mut None).hash
     })
 }
 
@@ -2043,8 +2108,11 @@ fn the_ui_scale_is_part_of_what_an_arrangement_depends_on() {
     // Text is laid out on whole pixels, so its measured size depends on the scale.
     let mut h = Harness::new(&format!("{PAGE}type = \"text\"\ntext = \"Hello\"\n"));
     let prepared = h.r.prepare(&h.theme, ViewRef::Desktop(DeskPart::Page), None, None).unwrap();
-    let mut key =
-        |ppp| h.with_frame(ppp, &mut |r, f| r.arrangement_key(f, &prepared.view, DeskPart::Page, vec2(400.0, 300.0)));
+    let mut key = |ppp| {
+        h.with_frame(ppp, &mut |r, f| {
+            r.arrangement_key(f, &prepared.view, DeskPart::Page, vec2(400.0, 300.0), true, &mut None).hash
+        })
+    };
     assert_eq!(key(1.0), key(1.0));
     assert_ne!(key(1.0), key(1.25));
 }
@@ -2152,6 +2220,7 @@ fn parts_drawn_together_keep_their_arrangements_however_much_they_hold() {
 fn a_part_at_rest_asks_for_no_frames() {
     let src = format!("{PAGE}type = \"box\"\nbackground = \"#202020\"\n{}", child("r", "width = 10\nheight = 10"));
     let mut h = Harness::new(&src);
+    h.settle_fonts();
     for _ in 0..3 {
         h.draw(vec2(300.0, 200.0));
     }
@@ -2215,7 +2284,7 @@ fn big_page_timings() {
     let key = h.with_frame(1.0, &mut |r, f| {
         let t = std::time::Instant::now();
         for _ in 0..runs {
-            std::hint::black_box(r.arrangement_key(f, &prepared.view, DeskPart::Page, size));
+            std::hint::black_box(r.arrangement_key(f, &prepared.view, DeskPart::Page, size, true, &mut None));
         }
         t.elapsed() / runs
     });
@@ -2249,7 +2318,7 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
             prompts: Default::default(),
             opacity: 1.0,
             interactive: false,
-            extra: SceneExtra { desk: Some(DeskScene { part: desk, item: None }), ..Default::default() },
+            extra: SceneExtra { desk: Some(DeskScene::new(desk)), ..Default::default() },
         };
         let (r, theme, fonts, images) = (&mut h.r, &h.theme, &h.fonts, &mut h.images);
         let mut out = h.ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
@@ -2268,7 +2337,17 @@ fn gradients_drawn_early_in_a_frame_are_kept_however_many_parts_follow() {
     assert_eq!(first_mesh[0], first_mesh[1], "the page's mesh was kept, not made again");
 }
 
+mod actions;
+mod each;
+mod fixture;
+mod letters;
+mod limits;
+mod slots;
+mod states;
+mod text_size;
 mod tiles;
+mod ui;
+mod vars;
 
 /// A part made in code: `els` in the page.
 fn page_of(els: Vec<Element>) -> Harness {

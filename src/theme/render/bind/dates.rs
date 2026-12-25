@@ -1,6 +1,6 @@
 //! Dates and times as themes show them (helpers, not a namespace).
 
-use crate::model::{civil_from_days, format_last_played};
+use crate::model::{civil_from_days, days_from_civil, format_last_played};
 use std::fmt::Write as _;
 
 /// Local broken-down time (year, month 1-12, day, hour, minute, weekday 0=Sunday).
@@ -54,7 +54,33 @@ pub fn format_date(ts: i64, fmt: &str) -> String {
     if fmt.trim().eq_ignore_ascii_case("relative") {
         return format_last_played(Some(ts));
     }
-    let (y, mo, d, h, mi, wd) = local_time(ts);
+    write_time(local_time(ts), fmt)
+}
+
+/// A date written `2011-04-19`, or a year alone (`2011`), in `fmt`. A year is written as it is
+/// where `fmt` asks for more than one. None when `date` is neither.
+pub fn format_day(date: &str, fmt: &str) -> Option<String> {
+    let digits = |s: &str, n: usize| (s.len() == n && s.bytes().all(|b| b.is_ascii_digit())).then(|| s.parse::<u32>());
+    let mut parts = date.split('-');
+    let y = i64::from(digits(parts.next()?, 4)?.ok()?);
+    let Some(month) = parts.next() else {
+        let year_alone = fmt.replace("%%", "").split('%').skip(1).all(|s| s.starts_with(['Y', 'y']));
+        let named = fmt.contains('%') && year_alone;
+        return Some(if named { write_time((y, 1, 1, 0, 0, 0), fmt) } else { date.to_string() });
+    };
+    let (m, d) = (digits(month, 2)?.ok()?, digits(parts.next()?, 2)?.ok()?);
+    let days = days_from_civil(y, m, d);
+    if parts.next().is_some() || !(1..=12).contains(&m) || civil_from_days(days) != (y, m, d) {
+        return None;
+    }
+    if fmt.trim().eq_ignore_ascii_case("relative") {
+        return Some(format_last_played(Some(days * 86_400)));
+    }
+    Some(write_time((y, m, d, 0, 0, (days + 4).rem_euclid(7) as u32), fmt))
+}
+
+/// The parts `local_time` gives, in `fmt`.
+fn write_time((y, mo, d, h, mi, wd): (i64, u32, u32, u32, u32, u32), fmt: &str) -> String {
     let mut out = String::new();
     let mut chars = fmt.chars();
     while let Some(c) = chars.next() {

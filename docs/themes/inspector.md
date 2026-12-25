@@ -99,8 +99,8 @@ These keys had no place in the creator before the settings panel, and now have a
 
 * **Every element:** `id`, `rotation_origin`, `selected_radius`, `selected_glow`, `uninstalled_scrim`,
   `caption_background`; inside a box: `dock`, `cell`, `width`, `height`, `min`, `max`, `halign`, `valign`,
-  `inherit_corners`. `action` and `tooltip` do something in the desktop window's parts only, and are edited in
-  the part's TOML for now.
+  `inherit_corners`. `action`, `tooltip`, `states` and `active_if` do something in the desktop window's parts
+  only, and are edited in the part's TOML for now.
 * **Picture:** `fallback_style`, `shadow`. **Shape:** `shadow`.
 * **Carousel:** `wheel_origin`, `wheel_align`, `cross_offset`, `items_around`, `item_tint`, `selected_margins`.
 * **Grid:** `tiles` and the thirteen keys inside it.

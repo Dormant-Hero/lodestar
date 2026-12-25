@@ -1,7 +1,7 @@
 //! The rows shared by many kinds: the keys every element has (`COMMON`), a box's keys, a text
 //! style, a shadow, a glow, a gradient, a transition and a grid's tiles.
 
-use super::{Applies, Axis, Ghost, Group, Limit, Row, Test, Unit, Widget};
+use super::{Applies, Axis, Ghost, Group, Limit, Row, STATES_RELEASE, Test, Unit, Widget};
 use crate::theme::limits::{self, Range};
 
 /// A control's own ends, for a number the model doesn't hold to a range.
@@ -91,6 +91,7 @@ static TILE_TABLE: Widget = Widget::Table(TILE);
 /// `tile`: on or off, or a table.
 pub static TILE_FORMS: Widget = Widget::Shorthand(&Widget::Bool, &TILE_TABLE);
 static TOOLTIP_TABLE: Widget = Widget::Table(TOOLTIP_VIEW);
+static STATE_TABLE: Widget = Widget::Table(STATE);
 static NUMBERS: Widget = Widget::Number { range: Limit::None, step: 1.0 };
 /// A text style: the name of a style it is based on, or the whole table.
 pub static STYLE_FORMS: Widget = Widget::Shorthand(&Widget::Text, &Widget::Table(TEXT_STYLE));
@@ -198,6 +199,7 @@ pub static TEXT_STYLE: &[Row] = &[
         number(Limit::ModelByUnit(limits::FONT_SIZE), 0.001),
         "How tall the text is.",
     )
+    .ghost(Ghost::TextSize)
     .unit(LENGTH)
     .reference(),
     Row::new("color", "Colour", Group::Look, Widget::Color, "The text's colour.").reference(),
@@ -341,13 +343,27 @@ pub static BOX_KEYS: &[Row] = &[
         "Repeat for",
         Group::Own,
         Widget::Binding,
-        "Lays its parts out once when this has something in it, or not at all; a list such as {game.tags} \
-         counts as one entry.",
+        "Lays its parts out once for each item of a list such as {game.genres}, at most 500 times; {each} \
+         inside is the item and {each.index} its place from 0. A text with something in it is one item.",
     )
     .ghost(Ghost::Absent("once")),
     Row::new("order", "Order", Group::Own, Widget::Text, "The id of the part to lay out first; the rest follow.")
         .ghost(Ghost::Absent("as the file has them")),
     Row::new("modal", "Holds focus", Group::Own, Widget::Bool, "While it shows, nothing behind it can be used."),
+];
+
+/// One of an element's states.
+static STATE: &[Row] = &[
+    Row::new("when", "When", Group::Own, Widget::Condition, "The condition, such as {self.hovered}.")
+        .since(STATES_RELEASE),
+    Row::new(
+        "set",
+        "Changes",
+        Group::Own,
+        Widget::Map(&Widget::Text),
+        "The element's own keys with the values they take: how it looks and where it is.",
+    )
+    .since(STATES_RELEASE),
 ];
 
 /// A grid's tiles.
@@ -706,6 +722,26 @@ pub static COMMON: &[Row] = &[
     )
     .applies(Applies::DesktopView)
     .ghost(Ghost::Absent("none")),
+    Row::new(
+        "states",
+        "Looks when",
+        Group::DoesSomething,
+        Widget::List(&STATE_TABLE),
+        "Other looks it takes while a condition holds, such as under the pointer; later ones win.",
+    )
+    .applies(Applies::DesktopView)
+    .since(STATES_RELEASE)
+    .ghost(Ghost::Absent("none")),
+    Row::new(
+        "active_if",
+        "Active when",
+        Group::DoesSomething,
+        Widget::Condition,
+        "When it counts as active, such as a tab whose page shows: {self.active} reads it.",
+    )
+    .applies(Applies::DesktopView)
+    .since(STATES_RELEASE)
+    .ghost(Ghost::Absent("never")),
     Row::new("dock", "Pinned to", Group::Place, Widget::Choice(DOCK), "The box edge it is pinned to.")
         .applies(Applies::InBox)
         .ghost(Ghost::Absent("left; the last part takes the rest")),

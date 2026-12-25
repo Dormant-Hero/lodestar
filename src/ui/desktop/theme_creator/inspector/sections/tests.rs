@@ -45,6 +45,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
         let mut p = Panel {
             pal: &pal,
             palette: &palette,
+            body_text: 14.0,
             fonts: &fonts,
             values: &values,
             condition: None,

@@ -250,6 +250,53 @@ fn square(side: i16) -> Vec<u8> {
     glyph
 }
 
+/// A font whose every letter is a square, `side` thousandths of the text's size across.
+pub(crate) fn font_of_squares(side: i16) -> Vec<u8> {
+    truetype(&vec![square(side); 500])
+}
+
+#[test]
+fn the_check_tells_what_glyphs_out_of_the_ordinary_take() {
+    let large = |font: Vec<u8>| super::font(&FontData::from_owned(font)).unwrap().large;
+    let titillium = bundled::data("titillium-web").expect("this build bundles Titillium Web").to_vec();
+    assert!(large(titillium).values().all(|s| s.width * s.height < 1.2 && (s.outline, s.time) == (0.0, 0.0)));
+    let sizes = large(truetype(&[square(500), square(2_000), vec![], square(5_000), square(900)]));
+    let mut boxes: Vec<(u32, f32, f32)> = sizes.iter().map(|(g, s)| (*g, s.width.round(), s.height.round())).collect();
+    boxes.sort_unstable_by_key(|b| b.0);
+    assert_eq!(boxes, [(1, 2.0, 2.0), (3, 5.0, 5.0)]);
+    let zigzags = large(truetype(&[zigzag(4, 500), zigzag(1_000, 500)]));
+    assert!(zigzags.len() == 1 && zigzags[&1].outline > 400.0, "{zigzags:?}");
+    let slow = large(truetype(&[square(500), hinted_triangle(0), hinted_triangle(1)]));
+    assert!(slow.len() == 1 && slow.values().all(|s| s.time > 1e6), "{slow:?}");
+}
+
+#[test]
+fn a_letter_is_found_as_fast_in_a_file_of_many_tables() {
+    let mut tables = truetype_tables(&vec![square(5_000); 500]);
+    // 30,000 tables more, and as many entries in the table of letters that all name one subtable.
+    let n = 30_000u16;
+    let letters = &mut tables[0].1;
+    let subtable = u32::from_be_bytes(letters[8..12].try_into().unwrap()) as usize;
+    let entry = [&letters[4..8], &(4 + 8 * u32::from(n)).to_be_bytes()].concat();
+    *letters = [&[0, 0], &n.to_be_bytes()[..], &entry.repeat(n.into()), &letters[subtable..]].concat();
+    tables.extend((0..n).map(|i| ([b'~', b'~', (i >> 8) as u8, i as u8], vec![])));
+    let data = FontData::from_owned(sfnt(tables));
+    let own = OwnFont::new(Path::new("own.ttf"), &data, &super::font(&data).unwrap().large);
+    let started = super::thread_time();
+    assert!((0..2_000).all(|i| own.size(char::from(b'a' + (i % 26) as u8)).width > 4.0));
+    let took = super::thread_time() - started;
+    assert!(took < Duration::from_millis(50), "{took:?}");
+    assert_eq!(own.size('\u{4e00}'), super::LetterSize::ORDINARY, "the font has none");
+}
+
+#[test]
+fn times_are_counted_as_on_the_computer_they_were_measured_on() {
+    let took = |ms: f32| super::LetterSize { time: ms * 1e6, ..super::LetterSize::ORDINARY };
+    let large = |slowness| super::large(&[took(0.5), took(6.0), took(3.0)], slowness);
+    assert_eq!(large(1.0), HashMap::from([(1, took(6.0)), (2, took(3.0))]));
+    assert_eq!(large(4.0), HashMap::from([(1, took(1.5))]));
+}
+
 #[test]
 fn a_glyph_too_big_to_draw_at_the_tallest_text_is_refused() {
     // Titillium's em is 1,000 units: at the tallest text, a square 8 ems across covers the
@@ -378,7 +425,7 @@ fn egui_lays_out_only_a_font_whose_outlines_passed() {
     let egui_alone = |d: &FontData| {
         let budget = super::Budget { start: super::thread_time(), time: super::CHECK_TIME, per_glyph: Duration::ZERO };
         let laid_out = super::lay_out_sample(d, &skrifa::FontRef::new(d.bytes()).unwrap(), &budget, 0)?;
-        Ok(super::Checked { laid_out, glyphs: 0, outline_errors: 0 })
+        Ok(super::Checked { large: Default::default(), laid_out, glyphs: 0, outline_errors: 0 })
     };
     assert!(matches!(super::guarded(&data, egui_alone), Err(Refused::Panicked)));
     assert!(matches!(super::font(&data), Err(Refused::TooBig(_))), "refused before egui gets it");

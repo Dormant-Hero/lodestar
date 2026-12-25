@@ -505,6 +505,19 @@ pub fn layout(
     wrap_width: Option<f32>,
     max_rows: Option<u32>,
 ) -> Arc<Galley> {
+    painter.layout_job(text_job(text, family, px, color, style, wrap_width, max_rows))
+}
+
+/// The text `layout` lays out.
+pub fn text_job(
+    text: &str,
+    family: FontFamily,
+    px: f32,
+    color: Color32,
+    style: &TextStyle,
+    wrap_width: Option<f32>,
+    max_rows: Option<u32>,
+) -> LayoutJob {
     let text = if style.upper() { text.to_uppercase() } else { text.to_string() };
     let format = TextFormat {
         font_id: text_font(px, family),
@@ -528,7 +541,7 @@ pub fn layout(
         Align::Center => egui::Align::Center,
         Align::Right => egui::Align::RIGHT,
     };
-    painter.layout_job(job)
+    job
 }
 
 /// Single line, truncated with "…" at `max_width`.
@@ -619,10 +632,11 @@ pub use hints::*;
 
 /// Repeat `tex` (`natural` = one tile's size) over `rect`, as one mesh. Themes may tint a
 /// 16 px white square into a coloured panel, which is thousands of tiles on a 1080p or 4K
-/// screen: past `limits::TILES` the tiles grow instead (a plain square looks the same).
-pub fn paint_tiled(painter: &Painter, rect: Rect, tex: &TextureHandle, natural: Vec2, tint: Color32) {
+/// screen: past `limits::TILES` the tiles grow instead (a plain square looks the same). How many
+/// vertices that took.
+pub fn paint_tiled(painter: &Painter, rect: Rect, tex: &TextureHandle, natural: Vec2, tint: Color32) -> usize {
     if !(rect.width() > 0.0 && rect.height() > 0.0) {
-        return;
+        return 0;
     }
     let (ts, nx, ny) = tile_grid(rect.size(), natural);
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
@@ -635,7 +649,9 @@ pub fn paint_tiled(painter: &Painter, rect: Rect, tex: &TextureHandle, natural: 
             mesh.add_rect_with_uv(r, uv, tint);
         }
     }
+    let vertices = mesh.vertices.len();
     painter.with_clip_rect(rect.intersect(painter.clip_rect())).add(mesh);
+    vertices
 }
 
 /// Tile size and columns × rows for `paint_tiled` (never more than `limits::TILES`).

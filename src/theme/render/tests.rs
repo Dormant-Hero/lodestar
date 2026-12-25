@@ -96,8 +96,8 @@ columns = "lots"
 }
 
 /// A patch value that a table read key by key can't read draws the theme's own value for that
-/// key, as one of the element itself does, and is kept as it is; the rest of the patch's table
-/// is used.
+/// key, as one of the element itself does; the rest of the patch's table is used. A view
+/// prepared for drawing doesn't keep the patch's value (the creator does, `ops/keys/tests.rs`).
 #[test]
 fn a_patch_value_inside_a_table_that_cant_be_read_keeps_the_themes_own() {
     let src = r##"

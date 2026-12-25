@@ -26,7 +26,7 @@ pub fn show(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, page:
         Page::Background => backdrop::page(ui, st, d, pal),
         Page::Sounds => sounds(ui, d, pal),
         Page::Choices => choices(ui, st, d, pal),
-        Page::Check => check(ui, d, pal),
+        Page::Check => check(ui, st, d, pal),
         Page::File => file_page(ui, d, pal),
         Page::Layout => {}
     }
@@ -1079,9 +1079,10 @@ fn choices(ui: &mut Ui, st: &AppState, d: &mut CreatorDlg, pal: &Pal) {
     }
 }
 
-fn check(ui: &mut Ui, d: &mut CreatorDlg, pal: &Pal) {
+fn check(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let Some(doc) = d.doc.as_ref() else { return };
-    let found = d.pv.findings(doc).to_vec();
+    let mut found = d.pv.findings(doc).to_vec();
+    found.extend_from_slice(d.pv.cuts(ui, st, doc));
     heading(ui, "Check", pal);
     if found.is_empty() {
         ui.label(RichText::new("✓ Everything looks right.").color(pal.text));

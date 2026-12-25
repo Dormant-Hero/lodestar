@@ -3,7 +3,7 @@
 //! screen shapes and console looks.
 
 use super::common::{FIT, GRADIENT, LENGTH, number, span};
-use super::{Applies, Ghost, Group, Limit, Row, Unit, Widget};
+use super::{Applies, Ghost, Group, Limit, Row, STATES_RELEASE, Unit, Widget};
 
 /// A section row: states are per element, so none of these changes in one.
 const fn row(path: &'static str, label: &'static str, group: Group, widget: Widget, help: &'static str) -> Row {
@@ -168,6 +168,16 @@ pub static VIEW: &[Row] = &[
         "The screen size it was laid out on, to scale it as one piece on any screen shape.",
     )
     .ghost(Ghost::Absent("stretches with the screen")),
+    row(
+        "vars",
+        "Variables",
+        Group::DoesSomething,
+        Widget::Map(&Widget::Text),
+        "Names the parts' actions set, with their values as the part opens: true or false, a number or a text.",
+    )
+    .applies(Applies::DesktopView)
+    .since(STATES_RELEASE)
+    .ghost(Ghost::Absent("none")),
 ];
 
 static SELECTION_BORDER: &[Row] = &[

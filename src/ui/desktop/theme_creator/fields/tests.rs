@@ -226,8 +226,14 @@ fn common() -> Common {
         }],
         brightness: 0.5,
         saturation: 0.5,
-        action: Some(Action::Many(vec!["play".into(), "close".into()])),
-        tooltip: Some(Tooltip::View { view: "card".into() }),
+        action: Some(Box::new(Action::Many(vec!["play".into(), "close".into()]))),
+        tooltip: Some(Box::new(Tooltip::View { view: "card".into() })),
+        states: Some(Box::new([State {
+            when: Some("{self.hovered}".into()),
+            set: toml::toml! { opacity = 0.5 },
+            extra: toml::Table::new(),
+        }])),
+        active_if: Some("{var.tab} == 1".into()),
         dock: Some(Dock::Top),
         cell: Some(vec![0, 1, 1, 2]),
         width: Some(Length::Word("auto".into())),
@@ -332,6 +338,13 @@ fn every_shared_block_has_one_row_per_key_and_no_more() {
     assert_described("gradient", common::GRADIENT, &table_of(&g));
 }
 
+#[test]
+fn every_shared_row_is_shown_for_some_kind() {
+    let unused = |r: &&Row| !kinds::KINDS.iter().any(|k| k.uses(r.path));
+    let paths: Vec<&str> = common::COMMON.iter().filter(unused).map(|r| r.path).collect();
+    assert!(paths.is_empty(), "{paths:?}");
+}
+
 /// A row whose control moves in steps under a whole number starts the key as a decimal: a
 /// key that holds a whole number stays one when the control changes it, so "1" would only ever
 /// move to 0, 1, 2 ….
@@ -364,9 +377,20 @@ fn the_shared_blocks_count_what_the_model_has() {
         common::GLOW.len(),
         common::GRADIENT.len(),
     ];
-    assert_eq!(counts, [47, 13, 10, 7, 13, 2, 4, 2, 3]);
+    assert_eq!(counts, [49, 13, 10, 7, 13, 2, 4, 2, 3]);
     assert_eq!(TextStyle::FIELDS.len(), common::TEXT_STYLE.len());
     assert!(TextStyle::FIELDS.iter().zip(common::TEXT_STYLE).all(|(k, r)| *k == r.path));
+}
+
+/// Keys a release after the format-3 one first reads say so, and no state may change them.
+#[test]
+fn element_states_are_read_since_their_release_and_never_set_by_a_state() {
+    for key in ["states", "active_if"] {
+        let row = common::COMMON.iter().find(|r| r.path == key).expect(key);
+        assert_eq!((row.since, row.overridable), ("0.19.0", false), "{key}");
+        assert!(matches!(row.applies, Applies::DesktopView), "{key}");
+    }
+    assert_eq!(common::COMMON.iter().filter(|r| r.since != FORMAT_3_RELEASE).count(), 2);
 }
 
 fn color() -> Ref<Color> {
@@ -620,7 +644,13 @@ fn a_kind_lists_its_name_first_then_its_own_keys_then_the_rest() {
 }
 
 fn view(elements: Vec<Element>) -> View {
-    View { background: Some(gradient()), elements, viewbox: Some([1920.0, 1080.0]), unread: Default::default() }
+    View {
+        background: Some(gradient()),
+        elements,
+        viewbox: Some([1920.0, 1080.0]),
+        vars: [("tab".to_string(), VarValue::Integer(0))].into(),
+        unread: Default::default(),
+    }
 }
 
 fn region() -> Option<Region> {

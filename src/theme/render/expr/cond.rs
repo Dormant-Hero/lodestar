@@ -491,7 +491,11 @@ impl Node {
             Node::Contains { left, right } => {
                 let r = value(right, b);
                 let mut found = false;
-                match left.each_item(b, &mut |x| found |= compare(x.trim(), Op::Eq, &r)) {
+                let mut test = |x: &str| {
+                    b.charge(r.len());
+                    found |= compare(x.trim(), Op::Eq, &r);
+                };
+                match left.each_item(b, &mut test) {
                     Some(()) => found,
                     None => value(left, b).to_ascii_lowercase().contains(&r.to_ascii_lowercase()),
                 }

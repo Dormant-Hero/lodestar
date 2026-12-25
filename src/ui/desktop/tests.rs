@@ -3604,6 +3604,41 @@ fn a_page_over_the_games_closes_the_others() {
     assert_eq!(open(&ui), (true, false, false));
 }
 
+#[test]
+fn the_windows_headings_leave_a_font_that_is_too_slow() {
+    use crate::theme::{Theme, ThemeFile, fonts, paths::ThemeFolder};
+    use egui::FontFamily::Proportional;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("own.ttf"), fonts::font_of_squares(700)).unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let file = ThemeFile::parse("[fonts]\nbold = \"own.ttf\"\ntitle = \"own.ttf\"\n").unwrap();
+    let theme = Theme::new("t", file, Some(ThemeFolder::open(dir.path().into())));
+    st.desktop_theme = std::sync::Arc::new(theme);
+    st.fonts = fonts::FontRegistry::slowed(2_000);
+    let ctx = st.ctx().clone();
+    let frame = |st: &AppState, draw: &dyn Fn(&mut egui::Ui)| {
+        ctx.run_ui(egui::RawInput::default(), |ui| draw(ui)).textures_delta.clear();
+        let mut window = DesktopUi::new();
+        window.refresh_look(&ctx, st);
+        [window.fonts.bold == Proportional, window.fonts.title == Proportional]
+    };
+    let start = std::time::Instant::now();
+    while frame(&st, &|_| {}) != [false; 2] {
+        assert!(start.elapsed().as_secs() < 20, "the font never arrived");
+        let theme = st.desktop_theme.clone();
+        st.fonts.ensure(&ctx, &[&theme]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // A desktop part draws a text in it.
+    let text = |ui: &mut egui::Ui| {
+        st.fonts.lay_out(ui.painter(), &st.desktop_theme, Some("title"), |family| {
+            let font = egui::FontId::new(10.0, family);
+            egui::text::LayoutJob::simple_singleline("a".into(), font, egui::Color32::WHITE)
+        });
+    };
+    assert_eq!(frame(&st, &text), [true; 2]);
+}
+
 /// With the gamer card shown, a click anywhere in the sidebar goes back to the games: to those
 /// picked, also when they were picked already; Enter in the sidebar does too. A right-click, a
 /// click that only closes its menu, the scroll bar and the card itself leave the card open.

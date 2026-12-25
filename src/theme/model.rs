@@ -116,6 +116,8 @@ mod look;
 pub use look::*;
 mod motion;
 pub use motion::*;
+pub mod states;
+pub use states::{State, VarValue};
 pub mod notes;
 pub use notes::Note;
 mod schemes;
@@ -567,10 +569,17 @@ pub struct Common {
     pub saturation: f32,
     /// What clicking the element does (desktop views).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<Action>,
+    pub action: Option<Box<Action>>,
     /// Shown when the pointer rests on the element (desktop views).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tooltip: Option<Tooltip>,
+    pub tooltip: Option<Box<Tooltip>>,
+    /// Looks the element takes while a condition holds, later ones over earlier ones (desktop
+    /// views; `states.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub states: Option<Box<[State]>>,
+    /// When the element counts as active (`{self.active}`): a tab whose page shows, say.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "read_boxed_condition")]
+    pub active_if: Option<Box<str>>,
     /// Inside a box (boxes.rs): the edge it is pinned to (`layout = "dock"`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dock: Option<Dock>,
@@ -640,6 +649,10 @@ fn read_condition<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::
     Ok(Some(c))
 }
 
+fn read_boxed_condition<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Box<str>>, D::Error> {
+    Ok(read_condition(d)?.map(String::into_boxed_str))
+}
+
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -703,6 +716,8 @@ impl Default for Common {
             shrink: false,
             action: None,
             tooltip: None,
+            states: None,
+            active_if: None,
             dock: None,
             cell: None,
             width: None,
@@ -732,6 +747,10 @@ pub struct View {
     /// spare room at the edges. None: positions and sizes stretch with the screen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewbox: Option<[f32; 2]>,
+    /// The view's variables and their values as it opens (`{var.<name>}`; desktop parts set
+    /// them with actions).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, VarValue>,
     #[serde(skip)]
     pub unread: Unread,
 }

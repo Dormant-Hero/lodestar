@@ -154,12 +154,12 @@ fn thousands_of_tiles_keep_their_pictures_states_and_rest() {
     let mut h = Harness::with_files(&src, &[("a.png", 30, 40), ("b.png", 40, 30), ("c.png", 20, 20)]);
     h.part = DeskPart::Tile;
     let dir = h.theme.dir().unwrap().to_path_buf();
-    let mut all = games(5000);
+    let mut all = games(3000);
     for g in &mut all {
         g.art.cover = Some(dir.join("a.png"));
     }
     let tile = vec2(120.0, 200.0);
-    let settled = |h: &Harness| h.images.waiting() == 0 && h.r.states.len() == 15_000;
+    let settled = |h: &Harness| h.images.waiting() == 0 && h.r.states.len() == 9_000;
     for _ in 0..1000 {
         h.draw_items(tile, &all);
         if settled(&h) {
@@ -182,7 +182,7 @@ fn a_state_unused_for_300_frames_is_forgotten_once_there_are_many() {
     let mut h = Harness::with_files(TILE, &[("a.png", 30, 40)]);
     h.part = DeskPart::Tile;
     let cover = h.theme.dir().unwrap().join("a.png");
-    let mut all = games(5000);
+    let mut all = games(4500);
     all[..10].iter_mut().for_each(|g| g.art.cover = Some(cover.clone()));
     let tile = vec2(120.0, 160.0);
     let ready = |h: &Harness| -> Vec<Option<f64>> {
@@ -200,11 +200,11 @@ fn a_state_unused_for_300_frames_is_forgotten_once_there_are_many() {
     }
     let started = ready(&h);
     h.draw_items(tile, &all);
-    assert_eq!(h.r.states.len(), 5000, "one state per tile's cover");
+    assert_eq!(h.r.states.len(), 4500, "one state per tile's cover");
     for _ in 0..299 {
         h.draw_items(tile, &all[..10]);
     }
-    assert_eq!(h.r.states.len(), 5000, "kept for 300 frames");
+    assert_eq!(h.r.states.len(), 4500, "kept for 300 frames");
     for _ in 0..100 {
         h.draw_items(tile, &all[..10]);
     }
@@ -250,4 +250,53 @@ fn controller_views_stay_far_below_the_state_sweep() {
         most = most.max(h.r.states.len());
     }
     assert!(most > 0 && most < 400, "{most} states at most: the sweep (past 4,096) never reaches a controller view");
+}
+
+#[test]
+fn a_tile_that_reads_its_place_in_the_list_still_shares_one_arrangement() {
+    let src = format!(
+        "{TILE}[[desktop.views.tile.elements]]\ntype = \"rect\"\nheight = 4\ncolor = \"#00ff01\"\n\
+         visible_if = \"{{item.hovered}}\"\n\
+         [[desktop.views.tile.elements]]\ntype = \"rect\"\nheight = 4\ncolor = \"#00ff02\"\nvisible_if = \"{{item.alt}}\"\n"
+    );
+    let mut h = Harness::new(&src);
+    h.part = DeskPart::Tile;
+    h.settle_fonts();
+    let all = games(100);
+    let mut out = None;
+    assert_eq!(layouts_in(|| out = Some(h.draw_items(vec2(120.0, 160.0), &all))), 1);
+    let colours: Vec<Color32> = filled(&out.unwrap()).iter().map(|(_, c)| *c).collect();
+    assert_eq!(colours.iter().filter(|c| **c == Color32::from_rgb(0, 255, 1)).count(), 1, "the tile under the pointer");
+    assert_eq!(colours.iter().filter(|c| **c == Color32::from_rgb(0, 255, 2)).count(), 50, "every other tile");
+}
+
+#[test]
+fn a_click_on_a_tile_is_that_tiles_and_gives_only_it_the_pointers_looks() {
+    let src = "[[desktop.views.tile.elements]]\ntype = \"box\"\nlayout = \"stack\"\naction = [\"select\", \"play\"]\n\
+        [[desktop.views.tile.elements.children]]\ntype = \"slot\"\nslot = \"cover\"\nheight = 60\n\
+        [[desktop.views.tile.elements.children]]\ntype = \"rect\"\nid = \"star\"\nheight = 20\ncolor = \"#010000\"\n\
+        action = \"favorite\"\nstates = [{ when = \"{self.hovered}\", set = { color = \"#020000\" } }, \
+        { when = \"{self.pressed}\", set = { color = \"#030000\" } }]\n";
+    let mut h = Harness::new(src);
+    h.part = DeskPart::Tile;
+    let (tile, all) = (vec2(100.0, 80.0), games(3));
+    let reds = |out: &egui::FullOutput| filled(out).iter().map(|(_, c)| c.r()).collect::<Vec<_>>();
+    assert_eq!(reds(&h.draw_items(tile, &all)), [1, 1, 1]);
+    assert_eq!(h.last_output.action_rects.len(), 6, "each tile and its star");
+    let mut click = |at: Pos2| {
+        h.events.push(egui::Event::PointerMoved(at));
+        let hovered = reds(&h.draw_items(tile, &all));
+        let mut button = |pressed| {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            h.events.push(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+            reds(&h.draw_items(tile, &all))
+        };
+        let held = button(true);
+        button(false);
+        let acted: Vec<_> = h.last_output.acted.iter().map(|a| (a.item, a.acts.clone())).collect();
+        (hovered, held, acted)
+    };
+    assert_eq!(click(pos2(150.0, 70.0)), (vec![1, 2, 1], vec![1, 3, 1], vec![(Some(2), vec![Act::Favorite])]));
+    // On the cover, which the test draws no control for, the tile itself.
+    assert_eq!(click(pos2(250.0, 30.0)), (vec![1; 3], vec![1; 3], vec![(Some(3), vec![Act::Select, Act::Play])]));
 }

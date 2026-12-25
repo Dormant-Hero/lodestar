@@ -94,6 +94,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
             let mut p = Panel {
                 pal: &pal,
                 palette,
+                body_text: 14.0,
                 fonts: &fonts,
                 values: &values,
                 condition: None,
@@ -386,6 +387,7 @@ fn a_click_on_a_control_asks_for_its_change() {
             let mut p = Panel {
                 pal: &pal,
                 palette: &palette,
+                body_text: 14.0,
                 fonts: &fonts,
                 values: &values,
                 condition: None,
@@ -509,6 +511,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
             let mut p = Panel {
                 pal: &pal,
                 palette: &palette,
+                body_text: 14.0,
                 fonts: &fonts,
                 values: &values,
                 condition: None,

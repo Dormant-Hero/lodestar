@@ -46,6 +46,23 @@ pub fn fill_element(e: &mut Element, palette: &Palette) {
     elements(&mut w, "", std::slice::from_mut(e));
 }
 
+/// `fill_element` for an element of a desktop part, whose lengths are points: the renderer's
+/// copy of one with a state laid over it. Its texts without a size take `body`.
+pub fn fill_desktop_element(e: &mut Element, palette: &Palette, body: f32) {
+    for v in [&mut Fill::new(palette) as &mut dyn Visit, &mut BodySize { size: body, color: palette.text }] {
+        let mut w = Walk { at: String::new(), unit: Unit::Points, v };
+        elements(&mut w, "", std::slice::from_mut(e));
+    }
+}
+
+/// Give every text of a desktop part's `view` that has no size of its own the size `body`. It is
+/// for the renderer's copy of the view: the theme's own keeps the key unset.
+pub fn size_desktop_texts(view: &mut View, palette: &Palette, body: f32) {
+    let mut v = BodySize { size: body, color: palette.text };
+    let mut w = Walk { at: String::new(), unit: Unit::Points, v: &mut v };
+    w.view("", view, Unit::Points);
+}
+
 /// The load's fill: the theme's own `[palette]`, no choices (spec §1.10, step 1). It is also
 /// the creator's fill after every change, which is where the edit finding earns its keep: a
 /// value that differs from what the last fill set has been typed in, and its key stops
@@ -78,6 +95,9 @@ trait Visit {
 
     /// A table that may take its keys from another by name (`model/based.rs`).
     fn based(&mut self, _style: &mut TextStyle) {}
+
+    /// The style of the text an image shows when it has no picture.
+    fn stand_in(&mut self, _style: &mut Option<TextStyle>) {}
 
     /// The four values of a `padding` or a `corner_radius` that come next, until
     /// `shorthand_done`, are one value written for all four sides (`padding = "@gap"`): one
@@ -190,6 +210,29 @@ impl Visit for Fill<'_> {
             });
         }
         r.fill(held);
+    }
+}
+
+/// Puts Lodestar's body text size, in points, in every desktop text that sets none. A size the
+/// theme sets is held to at least a point when it loads, so one below that is the model's
+/// default (a share of a screen's height) or a name the palette hasn't got.
+struct BodySize {
+    size: f32,
+    /// The colour of a picture's stand-in text without a style.
+    color: Color,
+}
+
+impl Visit for BodySize {
+    fn color(&mut self, _at: &str, _key: &str, _r: &mut Ref<Color>) {}
+
+    fn number(&mut self, _at: &str, key: &str, r: &mut Ref<f32>, _range: Option<Range>) {
+        if key == "font_size" && r.get() < limits::FONT_SIZE.points.min {
+            r.set(self.size);
+        }
+    }
+
+    fn stand_in(&mut self, style: &mut Option<TextStyle>) {
+        style.get_or_insert_with(|| TextStyle { color: self.color.into(), ..TextStyle::default() });
     }
 }
 
@@ -412,6 +455,7 @@ impl Walk<'_> {
             Element::Image { tint, overlay, fallback_style, shadow, .. } => {
                 self.opt_brush("tint", tint.as_mut());
                 self.opt_brush("overlay", overlay.as_mut());
+                self.v.stand_in(fallback_style);
                 if let Some(s) = fallback_style {
                     self.text_style("fallback_style", s);
                 }

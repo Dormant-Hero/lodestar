@@ -48,6 +48,16 @@ pub(crate) fn bindings_in(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// What reading `e` costs before any of its values: as much as its own texts are long.
+pub(super) fn text_cost(e: &Element) -> usize {
+    let mut cost = super::reading::ELEMENT + e.common().id.len();
+    walk::each_text(e, &mut |text, _| cost += text.len() + super::reading::VALUE);
+    if let Element::Badges { icons, .. } = e {
+        cost += icons.iter().map(|(k, v)| k.len() + v.len() + super::reading::VALUE).sum::<usize>();
+    }
+    cost
+}
+
 /// Compile every text of a view's elements, nested ones included, ahead of drawing.
 pub(super) fn prepare_view(view: &View) {
     for e in &view.elements {

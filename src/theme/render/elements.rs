@@ -34,9 +34,8 @@ pub(super) fn progress_room(px: f32) -> (f32, f32) {
 /// spaced as on a background (`on_pills`) or as plain text, `pad` inside each, as tall as the
 /// tallest with the room a progress bar takes.
 pub(super) fn chips_size(
-    painter: &Painter,
+    f: &Frame,
     parts: &[(String, Option<ChipIcon>)],
-    family: egui::FontFamily,
     px: f32,
     style: &TextStyle,
     on_pills: bool,
@@ -48,7 +47,7 @@ pub(super) fn chips_size(
     let mut total = 0.0f32;
     let mut h = 0.0f32;
     for (i, (p, icon)) in parts.iter().enumerate() {
-        let g = layout(painter, p, family.clone(), px, Color32::WHITE, &st, None, None);
+        let g = f.layout(p, px, Color32::WHITE, &st, None, None);
         let room = match icon {
             Some(ChipIcon::Progress(_)) | None => 0.0,
             Some(_) => icon_w,
@@ -193,7 +192,8 @@ impl Renderer {
             if common.blur.get() > 0.0 {
                 paint_blurred(&f.painter, rect, tex, fit, tint, common.blur.get() * sh, crop);
             } else if tile {
-                paint_tiled(&f.painter, rect, tex, natural, tint);
+                let vertices = paint_tiled(&f.painter, rect, tex, natural, tint);
+                f.base.charge(vertices * reading::VERTEX);
             } else if let Some(([from, to], horizontal)) = changing {
                 return paint_image_tinted(
                     &f.painter,
@@ -266,7 +266,10 @@ impl Renderer {
                         horizontal,
                     ),
                     // More stops, an angle, radial: the mesh, cached per size.
-                    None => self.gradients.paint(&f.painter, r, [rad; 4], g, alpha),
+                    None => {
+                        let vertices = self.gradients.paint(&f.painter, r, [rad; 4], g, alpha);
+                        f.base.charge(vertices * reading::VERTEX);
+                    }
                 },
                 Brush::Solid(c) => {
                     f.painter.rect_filled(r, cr(rad), fade(c.get().to_egui(), alpha));
@@ -304,7 +307,6 @@ impl Renderer {
             .unwrap_or_else(|| TextStyle { color: Ref::new(f.theme.file.palette.text), ..Default::default() });
         st.align = Align::Center;
         st.line_spacing.set(st.line_spacing.get().min(1.1));
-        let fam = f.fonts.family(f.theme, st.font.as_deref());
         let color = fade(st.color.get().to_egui(), common.opacity.get());
         let inner = rect.shrink2(vec2(rect.width() * 0.04, rect.height() * 0.06));
         // The theme's size when it set one, else what fills the box; never wider than the box.
@@ -313,14 +315,23 @@ impl Renderer {
         } else {
             inner.height() * 0.5
         };
-        let mut px = wanted.clamp(6.0, (sh * 0.2).max(6.0));
-        let longest = text
-            .split_whitespace()
-            .map(|w| layout(&f.painter, w, fam.clone(), px, color, &st, None, None).size().x)
-            .fold(0.0f32, f32::max);
-        px = word_fit_px(px, longest, inner.width()).max(6.0);
+        // At most a fifth of a screen; a desktop part's frame is only as tall as the picture.
+        let most = if f.base.desk.is_some() { inner.height() } else { sh * 0.2 };
+        // In a desktop part in steps of two points, so tiles without a picture share a few sizes
+        // rather than each have its own (letters.rs).
+        let step = |px: f32| if f.base.desk.is_some() { (px / 2.0).floor() * 2.0 } else { px };
+        let mut px = step(wanted.clamp(6.0, most.max(6.0)));
+        if !f.letters_fit(text, &st, px) {
+            return;
+        }
+        let longest =
+            text.split_whitespace().map(|w| f.layout(w, px, color, &st, None, None).size().x).fold(0.0f32, f32::max);
+        px = step(word_fit_px(px, longest, inner.width()).max(6.0));
+        if !f.letters_fit(text, &st, px) {
+            return;
+        }
         let rows = if line_height(px, st.line_spacing.get()) * 2.0 <= inner.height() { 2 } else { 1 };
-        let g = layout(&f.painter, text, fam, px, color, &st, Some(inner.width()), Some(rows));
+        let g = f.layout(text, px, color, &st, Some(inner.width()), Some(rows));
         let pos = galley_pos(inner, &g, Align::Center, VAlign::Center);
         paint_galley(&f.painter, pos, &g, color, st.shadow_color().map(|c| c.to_egui()), common.rotation);
     }
@@ -367,8 +378,10 @@ impl Renderer {
     ) {
         let (sw, sh) = (f.sw(), f.sh());
         let px = (style.font_size.get() * sh * f.ts).max(4.0);
+        if !f.letters_fit(text, style, px) {
+            return;
+        }
         let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
-        let family = f.fonts.family(f.theme, style.font.as_deref());
         let color = fade(style.color.get().to_egui(), common.opacity.get());
         let box_w = common.size[0] * sw;
         let box_h = common.size[1] * sh;
@@ -393,7 +406,7 @@ impl Renderer {
         } else {
             (None, None)
         };
-        let galley = layout(&f.painter, text, family, px, color, style, wrap_w, rows);
+        let galley = f.layout(text, px, color, style, wrap_w, rows);
         let natural = galley.size() + pad * 2.0;
         let rect = Self::text_rect(f, common, natural);
         if let Some(bg) = background {
@@ -486,7 +499,6 @@ impl Renderer {
         background: Option<Color>,
         px: f32,
         pad: Vec2,
-        family: egui::FontFamily,
         color: Color32,
     ) {
         let sh = f.sh();
@@ -501,21 +513,8 @@ impl Renderer {
         let (bar_h, bar_gap) = progress_room(px);
         let extra =
             if parts.iter().any(|(_, i)| matches!(i, Some(ChipIcon::Progress(_)))) { bar_h + bar_gap } else { 0.0 };
-        let galleys: Vec<_> = parts
-            .iter()
-            .map(|(p, _)| {
-                layout(
-                    &f.painter,
-                    p,
-                    family.clone(),
-                    px,
-                    color,
-                    &TextStyle { align: Align::Left, ..style.clone() },
-                    None,
-                    None,
-                )
-            })
-            .collect();
+        let st = TextStyle { align: Align::Left, ..style.clone() };
+        let galleys: Vec<_> = parts.iter().map(|(p, _)| f.layout(p, px, color, &st, None, None)).collect();
         let gap = if background.is_some() { px * 0.5 } else { px * 1.1 };
         let h = galleys.iter().map(|g| g.size().y).fold(0.0, f32::max) + pad.y * 2.0 + extra;
         let total: f32 =
@@ -612,6 +611,8 @@ impl Renderer {
             return;
         }
         let b = f.base;
+        // Each star is drawn twice: unfilled, then as far as it is filled.
+        b.charge(10 * reading::PILL);
         let size = size_class(s * f.ppp);
         let tf = filled
             .and_then(|p| self.pick_image(f.theme, f.images, &b, p, &[], size))
@@ -687,6 +688,7 @@ impl Renderer {
         let a = common.opacity.get();
         let tint = color.as_ref().map_or(Color32::WHITE, |c| c.get().to_egui());
         let size = size_class(side * f.ppp);
+        f.base.charge(active.len().min(cols * rows) * reading::PILL);
         for (i, slot) in active.iter().enumerate().take(cols * rows) {
             let (cx, cy) = if *column { (i / per, i % per) } else { (i % per, i / per) };
             let x = match align {

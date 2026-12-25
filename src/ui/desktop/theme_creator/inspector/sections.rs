@@ -228,6 +228,7 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
     let mut panel = Panel {
         pal,
         palette: &palette,
+        body_text: doc.file.desktop.body_text(),
         fonts: &fonts,
         values: &values,
         condition: None,

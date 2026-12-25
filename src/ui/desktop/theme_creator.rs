@@ -20,6 +20,7 @@
 //! (`Job`), and the preview draws only when something changes.
 
 mod bindings;
+mod cuts;
 mod doc;
 mod fields;
 mod files;
@@ -782,6 +783,11 @@ fn keys(ctx: &egui::Context, d: &mut CreatorDlg) {
 }
 
 fn editor(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: &egui::FontFamily, height: f32) {
+    if let Some(doc) = &d.doc {
+        // The preview and the Check page, whose count is in the bar, need the theme's own fonts.
+        let (dt, ct, theme) = (st.desktop_theme.clone(), st.controller_theme.clone(), d.pv.ensure_theme(doc));
+        st.fonts.ensure(ui.ctx(), &[&dt, &ct, &theme]);
+    }
     top_bar(ui, st, d, pal, fam);
     if let Some(b) = d.banner.clone() {
         let color = if b.error { pal.danger } else { pal.accent };
@@ -892,7 +898,6 @@ fn top_bar(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: &
             }
         });
     });
-    let _ = st;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -901,7 +906,9 @@ fn top_bar(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: &
             if p == Page::Check
                 && let Some(doc) = &d.doc
             {
-                let n = d.pv.findings(doc).iter().filter(|f| f.level != validate::Level::Note).count();
+                let wrong =
+                    |found: &[validate::Finding]| found.iter().filter(|f| f.level != validate::Level::Note).count();
+                let n = wrong(d.pv.findings(doc)) + wrong(d.pv.cuts(ui, st, doc));
                 if n > 0 {
                     label = RichText::new(format!("Check ({n})")).size(13.0);
                     if d.page != Page::Check {

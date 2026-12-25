@@ -79,7 +79,9 @@ impl Renderer {
             Some(Brush::Solid(c)) => {
                 f.painter.rect_filled(r, cr(rad), fade(c.get().to_egui(), a));
             }
-            Some(Brush::Gradient(g)) => self.gradients.paint(&f.painter, r, [rad; 4], g, a),
+            Some(Brush::Gradient(g)) => {
+                self.gradients.paint(&f.painter, r, [rad; 4], g, a);
+            }
             None => {}
         }
         if let Some(bc) = border_color {
@@ -276,16 +278,7 @@ impl Renderer {
                 if *clock && !self.opts.show_clock {
                     return None;
                 }
-                let text = if *clock {
-                    let fmt = if format == "%d %b %Y" { "%H:%M" } else { format.as_str() };
-                    bind::format_date(crate::model::now_unix(), fmt)
-                } else {
-                    let raw = f.base.resolve(value, true);
-                    match raw.trim().parse::<i64>() {
-                        Ok(ts) if ts > 0 => bind::format_date(ts, format),
-                        _ => f.base.resolve(value, false).trim().to_string(),
-                    }
-                };
+                let text = datetime_text(&f.base, value, *clock, format, crate::model::now_unix());
                 if text.is_empty() {
                     return None;
                 }
@@ -416,8 +409,7 @@ impl Renderer {
         let sh = f.sh();
         let px = (style.font_size.get() * sh * f.ts).max(4.0);
         let pad = common.padding.as_ref().map(|p| vec2(p.left.get() * sh, p.top.get() * sh)).unwrap_or(Vec2::ZERO);
-        let fam = f.fonts.family(f.theme, style.font.as_deref());
-        let size = chips_size(&f.painter, &parts, fam, px, style, background.is_some(), pad);
+        let size = chips_size(f, &parts, px, style, background.is_some(), pad);
         let w = boxed[0].unwrap_or_else(|| con.limit[0].map_or(size.x, |l| size.x.min(l)));
         Some(Sized {
             size: vec2(w, boxed[1].unwrap_or(size.y)),

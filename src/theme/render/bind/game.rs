@@ -19,6 +19,25 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
             let items: Items = |b, _, f| b.game.iter().flat_map(|g| &g.tags).for_each(|x| f(x));
             return Some((Field::list(|b, _, _, out| joined(b.game.map(|g| &g.tags[..]), out), items), ""));
         }
+        // The store's feature list (modes and perspectives; the user's own when edited).
+        "features" => {
+            let items: Items = |b, _, f| b.game.iter().flat_map(|g| &g.meta.features).for_each(|x| f(x));
+            return Some((Field::list(|b, _, _, out| joined(b.game.map(|g| &g.meta.features[..]), out), items), ""));
+        }
+        // The game's links by name, as its page lists them.
+        "links" => {
+            let items: Items = |b, _, f| links(b).iter().for_each(|l| f(&l.name));
+            let records: Records = |b, _, f| {
+                for l in links(b) {
+                    f(&l.name, &[("name", &l.name), ("url", &l.url)]);
+                }
+            };
+            let write: Write = |b, _, _, out| {
+                let names: Vec<String> = links(b).into_iter().map(|l| l.name).collect();
+                joined(Some(&names), out);
+            };
+            return Some((Field::with_records(write, items, records), ""));
+        }
         _ => {}
     }
     let write: Write = match name {
@@ -167,9 +186,58 @@ pub(super) fn field(name: &str) -> Option<(Field, &str)> {
                 out.push(c);
             }
         },
+        _ => return detail_field(name),
+    };
+    Some((Field::new(write), ""))
+}
+
+/// `game.*` details the game page lists under its facts: the user's notes and the values of
+/// Edit game details.
+fn detail_field(name: &str) -> Option<(Field, &str)> {
+    let write: Write = match name {
+        "notes" => |b, _, _, out| text(b.game.map(|g| g.edits.notes.as_str()), out),
+        "series" => |b, _, _, out| text(b.game.and_then(|g| g.meta.series.as_deref()), out),
+        "version" => |b, _, _, out| text(b.game.and_then(|g| g.edits.version.as_deref()), out),
+        "region" => |b, _, _, out| text(b.game.and_then(|g| g.edits.region.as_deref()), out),
+        // The user's age rating, else the one the game's store gave.
+        "agerating" => |b, _, _, out| {
+            text(b.game.and_then(|g| g.edits.age_rating.as_deref().or(g.meta.age_rating.as_deref())), out)
+        },
+        "installdir" => |b, _, _, out| {
+            if let Some(d) = b.game.and_then(|g| g.install_dir.as_deref()) {
+                out.push_str(&d.to_string_lossy());
+            }
+        },
+        // The full date where it is known ("2011-04-19"), else the year.
+        "releasedate" => |b, _, _, out| {
+            if let Some(g) = b.game {
+                match (g.meta.release_date.as_deref().filter(|d| !d.trim().is_empty()), g.meta.release_year) {
+                    (Some(d), _) => out.push_str(d.trim()),
+                    (None, Some(y)) => {
+                        let _ = write!(out, "{y}");
+                    }
+                    (None, None) => {}
+                }
+            }
+        },
+        // The last change to the game's data, else when it was added; written as `added` is.
+        "modified" => |b, _, form, out| {
+            if let Some(g) = b.game {
+                let t = g.modified.unwrap_or(g.added);
+                if form == Form::Raw {
+                    let _ = write!(out, "{t}");
+                } else {
+                    out.push_str(&format_last_played(Some(t)));
+                }
+            }
+        },
         _ => return label_field(name),
     };
     Some((Field::new(write), ""))
+}
+
+fn text(v: Option<&str>, out: &mut String) {
+    out.push_str(v.map(str::trim).unwrap_or(""));
 }
 
 /// `game.*` labels in words: scores, play time, last played, favourite, controller / Steam
@@ -272,6 +340,13 @@ fn label_field(name: &str) -> Option<(Field, &str)> {
         _ => return None,
     };
     Some((Field::new(write), ""))
+}
+
+/// The game's links, counted as read.
+fn links(b: &Binder) -> Vec<GameLink> {
+    let links = b.game.map(Game::links).unwrap_or_default();
+    b.charge(links.len() * reading::LINK);
+    links
 }
 
 /// A list as text: its items joined by ", ".

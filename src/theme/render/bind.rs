@@ -3,18 +3,25 @@
 mod art;
 mod collection;
 mod dates;
+mod each;
+mod element;
 mod game;
 mod item;
 mod list;
 mod section;
 mod system;
 mod theme;
+mod ui;
+mod var;
 
-pub use dates::{format_date, local_time};
+pub use dates::{format_date, format_day, local_time};
+pub(crate) use each::EachItem;
+pub(crate) use element::SelfState;
 pub use game::{format_size, set_achievements, set_library_achievements};
 pub use system::fake_battery;
+pub(crate) use var::{Vars, read_as as read_var_as, set as set_var, toggle as toggle_var};
 
-use super::expr;
+use super::{expr, reading};
 use crate::library::Collection;
 use crate::model::*;
 use std::borrow::Cow;
@@ -33,6 +40,11 @@ pub(crate) enum Form {
 type Write = fn(&Binder, &str, Form, &mut String);
 /// Calls the function with each item of a value that is a list (genres, tags).
 type Items = fn(&Binder, &str, &mut dyn FnMut(&str));
+/// Calls the function with each item of a list of records (the game's links): its text and its
+/// named fields.
+type Records = fn(&Binder, &str, &mut OnRecord);
+/// Called with an item of a list of records: its text and its named fields.
+pub(crate) type OnRecord<'f> = dyn FnMut(&str, &[(&'static str, &str)]) + 'f;
 type Namespace = fn(&str) -> Option<(Field, &str)>;
 
 /// What a binding key reads: found once by `field`, then called for every value written.
@@ -40,6 +52,7 @@ type Namespace = fn(&str) -> Option<(Field, &str)>;
 pub(crate) struct Field {
     write: Write,
     items: Option<Items>,
+    records: Option<Records>,
     /// The value is a path Lodestar stored (a game's art, a collection's pictures, console art),
     /// which may lie anywhere on the disk; a picture entry that is only this binding is used as
     /// stored, any other is a file of the theme's folder.
@@ -51,17 +64,22 @@ impl Field {
     pub(super) const NONE: Field = Field::new(|_, _, _, _| {});
 
     const fn new(write: Write) -> Field {
-        Field { write, items: None, stored: false }
+        Field { write, items: None, records: None, stored: false }
     }
 
     /// A value that is a list: written as text (`"Puzzle, FPS"`) and read item by item.
     const fn list(write: Write, items: Items) -> Field {
-        Field { write, items: Some(items), stored: false }
+        Field { write, items: Some(items), records: None, stored: false }
+    }
+
+    /// A list of records: `list`, its items also read with their fields.
+    const fn with_records(write: Write, items: Items, records: Records) -> Field {
+        Field { write, items: Some(items), records: Some(records), stored: false }
     }
 
     /// A path Lodestar stored (`stored`).
     const fn path(write: Write) -> Field {
-        Field { write, items: None, stored: true }
+        Field { write, items: None, records: None, stored: true }
     }
 
     pub(super) fn is_stored(self) -> bool {
@@ -84,6 +102,17 @@ impl Field {
         (self.items?)(b, arg, f);
         Some(())
     }
+
+    /// `items`, each with its fields (none for a list of texts).
+    pub(super) fn records(self, b: &Binder, arg: &str, f: &mut OnRecord) -> Option<()> {
+        match self.records {
+            Some(records) => {
+                records(b, arg, f);
+                Some(())
+            }
+            None => self.items(b, arg, &mut |x| f(x, &[])),
+        }
+    }
 }
 
 /// Each binding namespace lives in its own file; the first word of a key names it. A
@@ -93,12 +122,16 @@ impl Field {
 const NAMESPACES: &[(&str, Namespace)] = &[
     ("art", art::field),
     ("collection", collection::field),
+    ("each", each::field),
+    ("self", element::field),
     ("game", game::field),
     ("item", item::field),
     ("list", list::field),
     ("section", section::field),
     ("system", system::field),
     ("theme", theme::field),
+    ("ui", ui::field),
+    ("var", var::field),
 ];
 
 /// The field a key names and its argument. The key splits at its first `.` into namespace and
@@ -159,6 +192,16 @@ pub(crate) const KEYS: &[&str] = &[
     "game.protondb",
     "game.protondblabel",
     "game.protondbshort",
+    "game.notes",
+    "game.links",
+    "game.series",
+    "game.version",
+    "game.region",
+    "game.agerating",
+    "game.installdir",
+    "game.features",
+    "game.releasedate",
+    "game.modified",
     "game.consoleart.card",
     "game.consoleart.hero",
     "game.consoleart.mark",
@@ -182,7 +225,22 @@ pub(crate) const KEYS: &[&str] = &[
     "art.icon",
     "art.banner",
     "art.video",
+    "art.sourceicon",
+    "art.platformicon",
     "item.focused",
+    "item.hovered",
+    "item.selected",
+    "item.index",
+    "item.first",
+    "item.last",
+    "item.alt",
+    "each",
+    "each.index",
+    "each.name",
+    "each.url",
+    "self.hovered",
+    "self.pressed",
+    "self.active",
     "list.index",
     "list.count",
     "list.countlabel",
@@ -190,6 +248,10 @@ pub(crate) const KEYS: &[&str] = &[
     "system.battery",
     "system.charging",
     "theme.dir",
+    "ui.show_names",
+    "ui.background_image",
+    "ui.cover_width",
+    "ui.cover_height",
 ];
 
 /// One entry of the collections view.
@@ -222,6 +284,27 @@ pub struct Binder<'a> {
     /// The theme's own pictures per collection (`Theme::own_art`) for `{collection.art.*}` /
     /// `{game.consoleart.*}`; None = Lodestar's console artwork only.
     pub collection_art: Option<&'a std::collections::BTreeMap<String, crate::theme::console_art::OwnArt>>,
+    /// Drawing a desktop part: what its own bindings read (`{ui.*}`, `{item.*}`, `{each}`,
+    /// `{var.*}`, `{self.*}`).
+    pub desk: Option<DeskValues<'a>>,
+}
+
+/// What only a desktop part's bindings read.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DeskValues<'a> {
+    pub ui: super::DeskUi,
+    /// A tile's, a list row's or a group header's item (`{item.*}`).
+    pub place: super::ItemPlace,
+    /// The item of the innermost repeated box being laid out or drawn.
+    pub each: Option<&'a EachItem>,
+    /// The part's variables (`{var.*}`).
+    pub vars: Option<&'a Vars>,
+    /// The element being drawn (`{self.*}`).
+    pub this: SelfState,
+    /// What may still be read (None: as much as there is).
+    pub reading: Option<&'a super::Reading>,
+    /// The letters the window's parts have drawn in this frame.
+    pub letters: Option<&'a super::Letters>,
 }
 
 impl<'a> Binder<'a> {
@@ -243,6 +326,7 @@ impl<'a> Binder<'a> {
     /// Resolve every `{key}` in `tpl`. Text without braces is returned borrowed.
     pub fn resolve<'t>(&self, tpl: &'t str, raw: bool) -> Cow<'t, str> {
         if !tpl.contains('{') {
+            self.charge(if raw { tpl.len() } else { tpl.len() * reading::SHOWN });
             return Cow::Borrowed(tpl);
         }
         let mut out = String::with_capacity(tpl.len() + 16);
