@@ -460,6 +460,9 @@ const CLOSE_DELAY: Duration = Duration::from_secs(4);
 const KILL_AFTER: Duration = Duration::from_secs(8);
 /// How long Steam's windows are followed after its game showed up ("Launching…" may still open).
 const STEAM_WATCH_AFTER: Duration = Duration::from_secs(15);
+/// A main window of Steam's that opens within this time of Steam asking the player something is
+/// taken as opened for that.
+const FOR_QUESTION: Duration = Duration::from_secs(1);
 /// How long after Steam updated itself its updater's window is gone; one that isn't comes back.
 const UPDATER_GONE: Duration = Duration::from_secs(2);
 
@@ -489,8 +492,11 @@ struct Launch {
     steam_shown: bool,
     /// Steam: its windows that were open before the launch.
     steam_before: HashSet<u32>,
-    /// Steam: its windows seen up and left alone; the player may have opened them.
-    steam_left: HashSet<u32>,
+    /// Steam: its main windows there when it asked the player something, and those that go again
+    /// after the answer: minimised here before it, or opened by Steam for the question (right
+    /// after it). One that comes at another time is the player's.
+    steam_at_question: HashSet<u32>,
+    steam_for_question: HashSet<u32>,
     steam_asked: HashMap<u32, Asked>,
     steam_watch: Option<Box<dyn SteamWatch>>,
 }
@@ -505,7 +511,8 @@ impl Launch {
             steam_step: None,
             steam_shown: false,
             steam_before: HashSet::new(),
-            steam_left: HashSet::new(),
+            steam_at_question: HashSet::new(),
+            steam_for_question: HashSet::new(),
             steam_asked: HashMap::new(),
             steam_watch: None,
             info,
@@ -543,6 +550,8 @@ enum Job {
     Hide(GameId),
     /// Steam's windows to the front for a game that hasn't started yet; true: the player asked.
     ShowSteam(GameId, bool),
+    /// Steam asked the player something: its main window may have come for that.
+    AtQuestion(GameId),
     /// Steam updated itself: a window of its updater's that is still there comes back.
     UpdaterGone(GameId),
     /// Steam's windows aren't followed any more.
@@ -674,10 +683,15 @@ impl<S: Sys> Hygiene<S> {
                     return;
                 }
                 if matches!(before, Some(SteamStep::Asks(_))) && !step.is_some_and(|s| s.needs_player()) {
-                    // Opened for Steam's question, now answered: treated as if open before.
-                    let main = self.sys.steam_windows().into_iter().filter(|w| w.kind == SteamKind::Main);
-                    let new: Vec<u32> = main.map(|w| w.id).filter(|w| !l.steam_left.contains(w)).collect();
-                    l.steam_before.extend(new);
+                    // Up for Steam's question, now answered: treated as if open before.
+                    l.steam_before.extend(l.steam_for_question.drain());
+                    self.jobs.retain(|(_, j)| !matches!(j, Job::AtQuestion(q) if *q == id));
+                }
+                if matches!(step, Some(SteamStep::Asks(_))) {
+                    l.steam_at_question = main_windows(&mut self.sys).collect();
+                    let ours = l.steam_asked.iter().filter(|(w, a)| a.times > 0 && l.steam_at_question.contains(w));
+                    l.steam_for_question.extend(ours.map(|(w, _)| *w));
+                    self.jobs.push((now + FOR_QUESTION, Job::AtQuestion(id)));
                 }
                 if before == Some(SteamStep::Updating) {
                     self.jobs.push((now + UPDATER_GONE, Job::UpdaterGone(id)));
@@ -732,8 +746,10 @@ impl<S: Sys> Hygiene<S> {
                 let _ = done.send(());
             }
             Msg::Exited(id) => {
-                self.jobs
-                    .retain(|(_, j)| !matches!(j, Job::Hide(h) | Job::UpdaterGone(h) | Job::StopWatch(h) if *h == id));
+                self.jobs.retain(|(_, j)| match j {
+                    Job::Hide(h) | Job::AtQuestion(h) | Job::UpdaterGone(h) | Job::StopWatch(h) => *h != id,
+                    _ => true,
+                });
                 let Some(mut l) = self.launches.remove(&id) else { return };
                 leave_windows(&mut self.sys, &mut l);
                 // A game that never showed up: the user may still be busy in the client (login,
@@ -791,6 +807,12 @@ impl<S: Sys> Hygiene<S> {
                     self.hide(id)
                 }
                 Job::ShowSteam(id, player) => self.show_steam(id, player),
+                Job::AtQuestion(id) => {
+                    if let Some(l) = self.launches.get_mut(&id) {
+                        let new = main_windows(&mut self.sys).filter(|w| !l.steam_at_question.contains(w));
+                        l.steam_for_question.extend(new);
+                    }
+                }
                 Job::UpdaterGone(id) => self.updater_gone(id),
                 Job::StopWatch(id) => {
                     if let Some(w) = self.launches.get_mut(&id).and_then(|l| l.steam_watch.take()) {
@@ -874,10 +896,7 @@ impl<S: Sys> Hygiene<S> {
                 // A working watch has seen it open: it is hidden already, or to be left up.
                 harmless.hides(w.kind) && !works
             };
-            if !may {
-                l.steam_left.insert(w.id);
-            } else if a.times < most {
-                l.steam_left.remove(&w.id);
+            if may && a.times < most {
                 a.times += 1;
                 a.updater = harmless.update;
                 ask.push(w.id);
@@ -1056,6 +1075,11 @@ impl<S: Sys> Hygiene<S> {
             }
         }
     }
+}
+
+/// Steam's main windows there now.
+fn main_windows<S: Sys>(sys: &mut S) -> impl Iterator<Item = u32> + use<S> {
+    sys.steam_windows().into_iter().filter(|w| w.kind == SteamKind::Main).map(|w| w.id)
 }
 
 /// Stop following Steam's windows for `l`. When its game never ran, those minimised for it come
@@ -1932,11 +1956,38 @@ mod tests {
         h.handle(Msg::SteamStep(5, Some(SteamStep::Asks(SteamAsk::Licence))), t0);
         steam_win(&w, 1, SteamKind::Main);
         steam_win(&w, 2, SteamKind::Other);
-        h.run_due(t0);
+        h.run_due(t0 + Duration::from_secs(1));
         assert!(asked(&w).is_empty());
-        h.handle(Msg::SteamStep(5, Some(SteamStep::Cloud)), t0);
-        h.run_due(t0);
+        h.handle(Msg::SteamStep(5, Some(SteamStep::Cloud)), t0 + Duration::from_secs(4));
+        h.run_due(t0 + Duration::from_secs(4));
         assert_eq!(asked(&w), [[1]]);
+    }
+
+    /// The library the player opened, during the shaders or while Steam's question is there, stays
+    /// after they answered it.
+    #[test]
+    fn a_library_the_player_opened_stays_after_they_answer_a_question() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        for opened in [40, 65] {
+            let w = steam_world();
+            w.0.lock().unwrap().watch_works = true;
+            let mut h = hygiene(&w);
+            h.handle(Msg::Launch(info(5, Client::Steam, "t5", None, false)), t0);
+            h.handle(Msg::SteamStep(5, Some(SteamStep::Shaders(None))), t0);
+            h.run_due(at(10));
+            if opened < 60 {
+                steam_win(&w, 1, SteamKind::Main);
+            }
+            h.handle(Msg::SteamStep(5, Some(SteamStep::Asks(SteamAsk::Other))), at(60));
+            h.run_due(at(62));
+            if opened > 60 {
+                steam_win(&w, 1, SteamKind::Main);
+            }
+            h.handle(Msg::SteamStep(5, Some(SteamStep::Launching)), at(70));
+            h.run_due(at(80));
+            assert!(asked(&w).is_empty(), "opened after {opened} s");
+        }
     }
 
     /// Not one that was up before the question, nor when the launch failed and the player goes
