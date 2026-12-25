@@ -2750,6 +2750,13 @@ fn tick_all_ticks_every_game_that_can_be_restored() {
     assert_eq!(toml::to_string(&st.config).unwrap(), settings);
     ui.menu_nav(&mut st, Nav::Accept, 0.0);
     assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Tick all", vec![]));
+    // One whose backups can't be restored any more since it was ticked isn't asked about.
+    ui.menu_nav(&mut st, Nav::Accept, 0.0);
+    for b in st.saves.totals.as_mut().unwrap().all.iter_mut().flatten().filter(|b| b.game.source_id == "5") {
+        b.newer = true;
+    }
+    ui.menu_act(&mut st, Act::AskRestoreLatest, 0.0);
+    assert_eq!(ui.menus.last().unwrap().title, "Restore the latest saves of 2 games?");
 }
 
 /// The backup's folders to ask about are found while the question is open: it names them at once, and a

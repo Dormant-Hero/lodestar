@@ -307,6 +307,12 @@ impl ControllerUi {
         self.show_ticks(st);
     }
 
+    /// The ticked games that can be restored as things are now, and their names.
+    fn ticked_now(&self, games: &[BackedUp]) -> (Vec<GameId>, Vec<String>) {
+        let its = |g: &BackedUp| g.id.filter(|id| g.restorable() && self.restore_ticked.contains(id));
+        games.iter().filter_map(|g| Some((its(g)?, g.name.clone()))).unzip()
+    }
+
     fn show_ticks(&mut self, st: &AppState) {
         let items = self.restore_pick_items(st);
         if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == MenuKind::RestorePick) {
@@ -316,12 +322,7 @@ impl ControllerUi {
 
     /// The question before restoring several: names the games (Cancel selected).
     pub(super) fn ask_restore_latest(&mut self, st: &mut AppState, now: f64) {
-        let names: Vec<String> = st
-            .backed_up_games()
-            .into_iter()
-            .filter(|g| g.id.is_some_and(|id| self.restore_ticked.contains(&id)))
-            .map(|g| g.name)
-            .collect();
+        let (ids, names) = self.ticked_now(&st.backed_up_games());
         if names.is_empty() {
             return;
         }
@@ -329,7 +330,6 @@ impl ControllerUi {
             st.notify("Close the running game first: nothing is restored while a game runs.");
             return;
         }
-        let ids: Vec<GameId> = self.restore_ticked.iter().copied().collect();
         st.forget_offers();
         st.look_for_offers(&ids);
         let text = restore_latest_text(st, &names, &ids);
@@ -359,12 +359,7 @@ impl ControllerUi {
         if !self.asked_as_shown(st, &MenuKind::RestoreLatestAsk) {
             return;
         }
-        let ids: Vec<GameId> = st
-            .backed_up_games()
-            .into_iter()
-            .filter_map(|g| g.id)
-            .filter(|id| self.restore_ticked.contains(id))
-            .collect();
+        let (ids, _) = self.ticked_now(&st.backed_up_games());
         while self.menus.last().is_some_and(|m| matches!(m.kind, MenuKind::RestoreLatestAsk | MenuKind::RestorePick)) {
             self.menus.pop();
         }
@@ -378,9 +373,7 @@ impl ControllerUi {
         let games = st.backed_up_games();
         let page = self.backups_page_items(st);
         let pick = self.restore_pick_items(st);
-        let ticked: Vec<GameId> = self.restore_ticked.iter().copied().collect();
-        let names = games.iter().filter(|g| g.id.is_some_and(|id| ticked.contains(&id))).map(|g| g.name.clone());
-        let names: Vec<String> = names.collect();
+        let (ticked, names) = self.ticked_now(&games);
         for m in &mut self.menus {
             match &m.kind {
                 MenuKind::BackupsPage => m.replace_items(page.clone()),
