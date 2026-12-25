@@ -405,7 +405,7 @@ impl AppState {
         // Steam getting the game ready: its windows stay under the covers once it works on the
         // game, unless Steam asks the player something or says why it couldn't start the game
         // (its logs say), or the player asked to see them. Before Steam names a step its windows
-        // stay uncovered: it may still be starting, asking for a sign-in or updating itself.
+        // stay uncovered: it may still be starting or asking for a sign-in.
         s.steam_starting = s.game.as_ref().is_some_and(|g| {
             self.launcher.launched_via(g.id) == Some(crate::launch::Via::Steam)
                 && !self.launcher.is_started(g.id)
@@ -736,6 +736,8 @@ mod tests {
             st.launcher.poll();
         };
         use crate::launch::{SteamAsk, SteamStep};
+        step(&mut st, SteamStep::Updating);
+        assert!(!marked(&mut st), "Steam updates itself: its small window stays covered");
         step(&mut st, SteamStep::Setup);
         assert!(!marked(&mut st), "Steam gets it ready: its windows stay covered");
         step(&mut st, SteamStep::Shaders(Some(40)));

@@ -112,6 +112,9 @@ pub enum LaunchEvent {
 /// (`launch::track`: its setup step, its shader work).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SteamStep {
+    /// Installing an update of Steam's own before it starts (its small "Installing update"
+    /// window), when Lodestar started Steam.
+    Updating,
     /// Getting the game ready: its install scripts (first-run installers, redistributables),
     /// checking its shader depot, stats, controller layout and the like.
     Setup,
@@ -153,6 +156,7 @@ impl SteamStep {
     /// The Starting line for game `name` while Steam does this.
     pub fn line(self, name: &str) -> String {
         match self {
+            SteamStep::Updating => "Steam is updating itself…".into(),
             SteamStep::Setup => format!("Steam is getting {name} ready…"),
             SteamStep::Downloading => format!("Steam is downloading what {name} needs…"),
             SteamStep::Verifying => format!("Steam is checking {name}'s files…"),
@@ -860,6 +864,8 @@ pub struct Launcher {
     hygiene: Option<Sender<hygiene::Msg>>,
     /// Launches registered with the hygiene thread (their Started / Exited go there too).
     hygiene_ids: std::collections::HashSet<GameId>,
+    /// Lodestar closes: how long it waits for Steam's windows to come back.
+    leaving_until: Option<std::time::Instant>,
     /// What each game was last started through (for "Starting X via Y…").
     via: HashMap<GameId, Via>,
     /// How the monitor follows each game's last launch or adoption (whether Lodestar knows its
@@ -891,6 +897,8 @@ pub struct Launcher {
     steam_steps: HashMap<GameId, SteamStep>,
     /// Steam launches not started yet whose player asked to see Steam's windows.
     steam_shown: std::collections::HashSet<GameId>,
+    /// Set by launcher hygiene once the player opened Steam themself while the game started.
+    steam_opened: HashMap<GameId, std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Launches that ended before their game was ever seen running (`ended_unstarted`).
     unstarted_ends: std::collections::HashSet<GameId>,
     epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,

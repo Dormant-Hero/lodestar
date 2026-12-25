@@ -26,7 +26,7 @@ impl Worker {
         let load = move |s: &str| {
             // On the worker's thread, before the first script that may ask.
             served.get_or_init(|| super::feed::Feed::start(feed.clone()));
-            load_kwin_script("screens", s)
+            load_kwin_script("screens", |_| s.to_string())
         };
         Worker::start_with(load, unload_kwin_script, wake)
     }

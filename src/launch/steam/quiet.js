@@ -1,0 +1,260 @@
+// Lodestar's script for KWin while a Steam game starts (launch/steam/quiet.rs, which puts the
+// values before it: scriptName, launchingTitles, mainTitles, feed, feedPath, feedIface, waitFor,
+// lateFor, soonFor, deadAfter). It minimises Steam's harmless windows as KWin adds them, before
+// their first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
+// says beforehand what is harmless: `Next` answers when that changes ("<number> <letters>",
+// `Harmless::letters` in windows.rs, whose rules these are; "x": the end, `Back` in quiet.rs).
+let number = "";
+let letters = "lw";
+let off = false;
+let mainSince = 0;
+let heard = Date.now();
+const known = new Map();
+
+function has(letter) {
+    return letters.indexOf(letter) >= 0;
+}
+function isSteams(w) {
+    const c = String(w.resourceClass).toLowerCase();
+    return (c === "steam" || c === "steamwebhelper") && w.normalWindow && !w.transient;
+}
+function kindOf(w) {
+    // KWin adds " <2>" to a second window's title.
+    const t = String(w.caption).replace(/ <\d+>\u200e?$/, "");
+    return launchingTitles.includes(t) ? "launching" : mainTitles.includes(t) ? "main" : "other";
+}
+// Steam itself showed its main window at `at`, for the shaders: right as its log says so.
+function forShaders(at) {
+    return at >= mainSince - waitFor && at <= mainSince + soonFor;
+}
+function harmless(kind) {
+    return kind === "launching" ? has("l") : kind === "main" && (has("m") || has("u"));
+}
+function tell(method, w) {
+    callDBus(feed, feedPath, feedIface, method, String(w.internalId));
+}
+const timers = new Set();
+function after(ms, f) {
+    const t = new QTimer();
+    timers.add(t);
+    t.interval = ms;
+    t.singleShot = true;
+    t.timeout.connect(function () {
+        timers.delete(t);
+        f();
+    });
+    t.start();
+}
+function minimise(w, s) {
+    s.self = true;
+    w.minimized = true;
+    s.self = false;
+}
+function hide(w, s) {
+    s.ours = has("u") ? "update" : "yes";
+    s.held = s.raised = false;
+    s.front = s.front || workspace.activeWindow === w;
+    minimise(w, s);
+    tell("Hid", w);
+}
+// Steam's log may be about to say what this main window is for: held back for a moment. One that
+// came back up (`raised`) and isn't Steam's doing is the player's.
+function hold(w, s, raised) {
+    s.held = true;
+    s.raised = raised;
+    s.front = s.front || raised || workspace.activeWindow === w;
+    minimise(w, s);
+    tell("Hid", w);
+    after(waitFor, function () {
+        if (!s.held || !known.has(w)) {
+            return;
+        }
+        if (s.raised && !off && !has("a")) {
+            opened(w);
+        } else {
+            back(w, s, s.front);
+        }
+    });
+}
+function gaveBack(w, s) {
+    s.ours = "";
+    s.held = s.raised = false;
+    tell("Back", w);
+}
+// Back up; `front`: in front (where it was when it was minimised), else behind.
+function back(w, s, front) {
+    const active = workspace.activeWindow;
+    gaveBack(w, s);
+    s.self = true;
+    w.minimized = false;
+    s.self = false;
+    if (front) {
+        workspace.activeWindow = w;
+    } else if (active && active !== w) {
+        workspace.raiseWindow(active);
+    }
+}
+function opened(w) {
+    off = true;
+    for (const [o, s] of known) {
+        if (s.held) {
+            back(o, s, s.front);
+        }
+    }
+    tell("Opened", w);
+}
+function judge(w, s) {
+    if (off || s.ours !== "" || w.minimized || Date.now() - s.at > lateFor) {
+        return;
+    }
+    const kind = kindOf(w);
+    if (kind === "main" && has("m") && !forShaders(s.at)) {
+        // The player's.
+        return;
+    }
+    if (harmless(kind)) {
+        hide(w, s);
+    } else if (kind === "main" && has("w") && !s.held) {
+        hold(w, s, false);
+    }
+}
+function watch(w, fresh) {
+    if (known.has(w) || !isSteams(w)) {
+        return;
+    }
+    const s = {
+        at: fresh ? Date.now() : 0,
+        ours: "",
+        held: false,
+        raised: false,
+        front: false,
+        self: false,
+        again: false,
+        asked: false,
+    };
+    known.set(w, s);
+    w.captionChanged.connect(function () {
+        if ((s.ours !== "" || s.held) && kindOf(w) === "other") {
+            back(w, s, s.front);
+        } else {
+            judge(w, s);
+        }
+    });
+    w.minimizedChanged.connect(function () {
+        if (s.self || w.minimized) {
+            return;
+        }
+        if (off || has("a") || kindOf(w) === "other") {
+            // Hidden again once Steam's question is answered.
+            s.asked = !off && s.ours !== "";
+            gaveBack(w, s);
+        } else if (s.held) {
+            minimise(w, s);
+        } else if (kindOf(w) === "main" && has("m") && forShaders(Date.now()) && !s.again) {
+            // Steam itself, showing its shaders.
+            s.again = true;
+            hide(w, s);
+        } else if (kindOf(w) === "main" && has("w") && !has("m") && !has("u")) {
+            hold(w, s, true);
+        } else {
+            // Also the updater's window: nothing says that Steam raises that itself.
+            gaveBack(w, s);
+            opened(w);
+        }
+    });
+    if (fresh) {
+        judge(w, s);
+    }
+}
+// Nothing more is hidden. What was comes back first, if it is to ("b": what this script minimised,
+// "o": also Steam's main window from before the launch): Lodestar waits for `Done`, and may be
+// about to quit.
+function end() {
+    off = true;
+    for (const [w, s] of known) {
+        const ours = s.ours !== "" || s.held;
+        if (has("b") && (ours || (has("o") && w.minimized && kindOf(w) !== "other"))) {
+            back(w, s, false);
+        }
+    }
+    callDBus(feed, feedPath, feedIface, "Done");
+    unload();
+}
+// KWin forgets this script once it is back in its own loop. Lodestar does the same at the end, and
+// at its next start; neither happens when it crashed.
+function unload() {
+    alive.stop();
+    callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", scriptName);
+}
+function take(answer) {
+    const parts = String(answer).split(" ");
+    const was = letters;
+    number = parts[0];
+    letters = parts[1] || "";
+    heard = Date.now();
+    if (has("x")) {
+        end();
+        return;
+    }
+    if (has("m") && was.indexOf("m") < 0) {
+        mainSince = heard;
+    }
+    for (const [w, s] of known) {
+        const answered = s.asked && !has("a");
+        if (!off && (s.held || (answered && !w.minimized)) && harmless(kindOf(w))) {
+            s.again = s.again || s.raised;
+            hide(w, s);
+        }
+        s.asked = s.asked && !answered;
+    }
+    if (was.indexOf("u") >= 0 && !has("u")) {
+        // The updater's window closes now; one that stays says something else.
+        after(lateFor, function () {
+            for (const [w, s] of known) {
+                if (s.ours === "update" && !off && !harmless(kindOf(w))) {
+                    back(w, s, s.front);
+                }
+            }
+        });
+    }
+}
+function listen() {
+    callDBus(feed, feedPath, feedIface, "Next", number, function (answer) {
+        take(answer);
+        if (!has("x")) {
+            listen();
+        }
+    });
+}
+// Those that were open before the launch are left to Lodestar; "Launching…" is this launch's.
+for (const w of workspace.windowList()) {
+    watch(w, kindOf(w) === "launching");
+}
+workspace.windowAdded.connect(function (w) {
+    watch(w, true);
+});
+workspace.windowRemoved.connect(function (w) {
+    const s = known.get(w);
+    if (s && (s.ours !== "" || s.held)) {
+        tell("Back", w);
+    }
+    known.delete(w);
+});
+// Lodestar answers at least every ten seconds. When it no longer does (it crashed), nothing more
+// is hidden, what was comes back, and the script goes.
+const alive = new QTimer();
+alive.interval = 2000;
+alive.timeout.connect(function () {
+    if (Date.now() - heard < deadAfter) {
+        return;
+    }
+    off = true;
+    for (const [w, s] of known) {
+        if (s.ours !== "" || s.held) {
+            back(w, s, false);
+        }
+    }
+    unload();
+});
+alive.start();
+listen();

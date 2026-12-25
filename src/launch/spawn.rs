@@ -58,12 +58,15 @@ pub(super) struct SpawnJob {
     pub(super) tag: String,
     /// The systemd scope it runs in.
     pub(super) scope: scope::Scope,
+    /// Steam isn't running: this launch starts it.
+    pub(super) starts_steam: bool,
 }
 
 impl SpawnJob {
     pub(super) fn spawn(self, monitor: &Sender<track::Msg>) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
-        let SpawnJob { id, name, r, program, log_dir, log_path, mode, folder, announced, tag, scope } = self;
+        let SpawnJob { id, name, r, program, log_dir, log_path, mode, folder, announced, tag, scope, starts_steam } =
+            self;
         // The steam command may *become* the Steam client (when Steam wasn't running) and print
         // for as long as Steam runs; keep that out of the game log. Steam games' own output
         // goes to Steam anyway.
@@ -118,7 +121,7 @@ impl SpawnJob {
         }
         // Steam's logs from where they end now, before Steam is asked to start the game: its
         // first lines (a licence question comes at once) are written right after.
-        let steam_logs = matches!(mode, track::Mode::Steam { .. }).then(track::steam_log_tail);
+        let steam_logs = matches!(mode, track::Mode::Steam { .. }).then(|| track::steam_log_tail(starts_steam));
         let child = scope::spawn(cmd, &scope).with_context(|| format!("couldn't start {}", r.program))?;
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
         // `lodestar --epic-launch …` says why when it gives up.

@@ -720,6 +720,7 @@ impl eframe::App for App {
         if self.st.quit || (close && !cancel) {
             // A paused game never stays frozen after Lodestar (its watchdog covers a crash).
             self.st.launcher.resume_all();
+            self.st.launcher.leave_steams_windows();
             self.desktop.on_quit(&mut self.st);
             // After the settings' last save: keys still on their way are kept.
             self.st.finish_secrets();

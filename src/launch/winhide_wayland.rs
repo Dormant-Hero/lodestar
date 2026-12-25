@@ -166,6 +166,41 @@ fn kwin_raise_script(pids: &[u32]) -> String {
     )
 }
 
+/// Minimised windows of the Steam client's un-minimised, behind the window in front, which keeps
+/// the focus: those with KWin's `ids`, and those titled one of `titles` (KWin doesn't give scripts
+/// a window's X11 id).
+fn kwin_restore_script(ids: &[String], titles: &[String]) -> String {
+    let list = |l: &[String]| serde_json::to_string(l).unwrap_or_else(|_| "[]".into());
+    format!(
+        "const ids = {};\n\
+         const titles = {};\n\
+         const front = workspace.activeWindow;\n\
+         for (const w of workspace.windowList()) {{\n\
+         \x20   const title = String(w.caption).replace(/ <\\d+>\\u200e?$/, \"\");\n\
+         \x20   const steams = /^steam(webhelper)?$/i.test(String(w.resourceClass)) && titles.includes(title);\n\
+         \x20   if ((steams || ids.includes(String(w.internalId))) && w.minimized) {{\n\
+         \x20       w.minimized = false;\n\
+         \x20   }}\n\
+         }}\n\
+         if (front) {{\n\
+         \x20   workspace.raiseWindow(front);\n\
+         \x20   workspace.activeWindow = front;\n\
+         }}\n",
+        list(ids),
+        list(titles)
+    )
+}
+
+/// Bring those windows back up behind the window in front (KWin only).
+pub(super) fn restore(ids: &[String], titles: &[String]) -> bool {
+    if detect() != Compositor::Kwin {
+        return false;
+    }
+    // Run by the time it is loaded; unloaded here, as Lodestar may be about to quit.
+    let name = load_kwin_script("back", |_| kwin_restore_script(ids, titles));
+    name.inspect(|n| unload_kwin_script(n)).is_some()
+}
+
 /// Bring every normal window of `pids` to the front through the compositor, the newest last
 /// (KWin); Hyprland and Sway focus the first, as [`activate`].
 pub fn show_all(pids: &[u32]) -> Option<&'static str> {
@@ -194,20 +229,30 @@ pub fn kwin_script(pids: &[u32]) -> String {
     )
 }
 
+/// How long one of the D-Bus tools may take. Their own limit is for KWin's answer; on a session
+/// bus that takes the connection and never says a word they would wait for ever.
+const TOOL_WITHIN: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// What `tool` printed, when it did its job in time (else it is ended).
+fn answer(tool: Command, limit: std::time::Duration) -> Option<String> {
+    let (status, out) = crate::limited::run(tool, &[], 64 * 1024, limit).ok()??;
+    status.success().then(|| String::from_utf8_lossy(&out).into_owned())
+}
+
 /// One D-Bus method call on the session bus; returns its stdout. `args` are (D-Bus type, value).
 fn dbus_call(dest: &str, path: &str, iface: &str, method: &str, args: &[(&str, &str)]) -> Option<String> {
-    let out = if has("busctl") {
+    let tool = if has("busctl") {
         let sig: String = args.iter().map(|(t, _)| *t).collect();
         let mut c = Command::new("busctl");
-        c.args(["--user", "call", dest, path, iface, method]);
+        c.args(["--user", "--timeout=5", "call", dest, path, iface, method]);
         if !sig.is_empty() {
             c.arg(sig);
             c.args(args.iter().map(|(_, v)| *v));
         }
-        quiet(&mut c)?
+        c
     } else if has("gdbus") {
         let mut c = Command::new("gdbus");
-        c.args(["call", "--session", "--dest", dest, "--object-path", path, "--method"]);
+        c.args(["call", "--session", "--timeout", "5", "--dest", dest, "--object-path", path, "--method"]);
         c.arg(format!("{iface}.{method}"));
         for (t, v) in args {
             // gdbus takes GVariant text: strings quoted, numbers bare.
@@ -217,15 +262,15 @@ fn dbus_call(dest: &str, path: &str, iface: &str, method: &str, args: &[(&str, &
                 c.arg(*v);
             }
         }
-        quiet(&mut c)?
+        c
     } else {
         let q = ["qdbus6", "qdbus"].into_iter().find(|q| has(q))?;
         let mut c = Command::new(q);
         c.args([dest, path, &format!("{iface}.{method}")]);
         c.args(args.iter().map(|(_, v)| *v));
-        quiet(&mut c)?
+        c
     };
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    answer(tool, TOOL_WITHIN)
 }
 
 /// The script id in `loadScript`'s reply: busctl `i 3`, gdbus `(3,)`, qdbus `3`.
@@ -241,7 +286,7 @@ fn kwin(pids: &[u32]) -> bool {
 /// names it (`lodestar-<tag>-<pid>-<n>`). False when KWin (or every D-Bus tool) is missing or
 /// refused it. Blocks for the D-Bus calls (short-lived processes, tens of ms).
 pub(crate) fn run_kwin_script(tag: &str, script: &str) -> bool {
-    let Some((name, ran)) = load(tag, script) else { return false };
+    let Some((name, ran)) = load(tag, |_| script.to_string()) else { return false };
     // KWin reads and runs the file asynchronously: unload it a little later.
     let _ = std::thread::Builder::new().name("kwin-unload".into()).spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(5));
@@ -253,8 +298,9 @@ pub(crate) fn run_kwin_script(tag: &str, script: &str) -> bool {
 /// Load `script` into KWin and run it, and leave it loaded (its signal handlers keep working)
 /// until [`unload_kwin_script`] with the name returned. Its file stays in Lodestar's cache
 /// meanwhile, which is how [`unload_stale_kwin_scripts`] finds it after a crash. None when KWin
-/// refused it or it threw as it started (nothing is left loaded then).
-pub(crate) fn load_kwin_script(tag: &str, script: &str) -> Option<String> {
+/// refused it or it threw as it started (nothing is left loaded then). `script` makes its text,
+/// given that name.
+pub(crate) fn load_kwin_script(tag: &str, script: impl FnOnce(&str) -> String) -> Option<String> {
     let (name, ran) = load(tag, script)?;
     if !ran {
         unload_kwin_script(&name);
@@ -306,14 +352,14 @@ fn kwin_dir() -> std::path::PathBuf {
 }
 
 /// Write, load and run `script`: its name and whether it ran. None when it couldn't be loaded.
-fn load(tag: &str, script: &str) -> Option<(String, bool)> {
+fn load(tag: &str, script: impl FnOnce(&str) -> String) -> Option<(String, bool)> {
     let dir = kwin_dir();
     std::fs::create_dir_all(&dir).ok()?;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("lodestar-{tag}-{}-{n}", std::process::id());
     let file = dir.join(format!("{name}.js"));
-    std::fs::write(&file, script).ok()?;
+    std::fs::write(&file, script(&name)).ok()?;
     let path = file.to_string_lossy().into_owned();
     let id =
         dbus_call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", &[("s", &path), ("s", &name)])
@@ -393,6 +439,19 @@ mod tests {
     }
 
     #[test]
+    fn a_d_bus_tool_that_hangs_is_given_up() {
+        let sh = |s: &str| {
+            let mut c = Command::new("sh");
+            c.args(["-c", s]);
+            c
+        };
+        let (short, long) = (std::time::Duration::from_millis(200), std::time::Duration::from_secs(20));
+        assert_eq!(crate::test_support::within(10, move || answer(sh("exec sleep 60"), short)), None);
+        assert_eq!(answer(sh("echo i 3"), long).as_deref(), Some("i 3\n"));
+        assert_eq!(answer(sh("echo i 3; exit 1"), long), None);
+    }
+
+    #[test]
     fn a_script_that_threw_as_it_started_counts_as_refused() {
         // KWin answers `run` with success after a script threw at its start (on Plasma 5 the
         // screens script does: no `workspace.windowList` there) and deletes it.
@@ -453,6 +512,13 @@ mod tests {
         let all = kwin_raise_script(&[42, 7]);
         assert!(all.contains("w.minimized = false") && !all.contains("best"), "{all}");
         assert_eq!(all.matches('{').count(), all.matches('}').count(), "{all}");
+        let back = kwin_restore_script(&["{a-b}".into()], &["Steam".into(), "a \"b\"".into()]);
+        assert!(back.contains("const ids = [\"{a-b}\"];\nconst titles = [\"Steam\",\"a \\\"b\\\"\"];"), "{back}");
+        assert!(
+            back.contains(r"replace(/ <\d+>\u200e?$/") && back.contains("workspace.activeWindow = front"),
+            "{back}"
+        );
+        assert_eq!(back.matches('{').count(), back.matches('}').count(), "{back}");
         assert_eq!(show_all(&[]), None);
         assert_eq!(s.matches('{').count(), s.matches('}').count(), "{s}");
         assert_eq!(hyprland_focus_args(42), ["dispatch", "focuswindow", "pid:42"]);
