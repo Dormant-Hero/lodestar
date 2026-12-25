@@ -1,5 +1,10 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Save backups
+- The rows of the Save backups page no longer overlap.
+
 ## 0.18.24 — 25 December 2026
 
 ### Save backups

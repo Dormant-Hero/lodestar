@@ -636,6 +636,8 @@ fn game_row(
             *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
         }
     }
+    // (The tick box and the button moved where the next row goes: up into this one.)
+    ui.advance_cursor_after_rect(rect);
     if resp.clicked() {
         *click = Some(Click::Select(e.key.clone()));
     }

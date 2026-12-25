@@ -2591,6 +2591,64 @@ fn restore_latest_on_a_row_shows_how_it_went() {
     }
 }
 
+/// Games with a made-up backup each on the Save backups page: `n` that can be restored, one with only a
+/// newer Lodestar's, one that isn't in the library.
+fn page_of_backups(n: i64) -> (tempfile::TempDir, AppState, DesktopUi) {
+    use crate::saves::store::Backup;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut games: Vec<_> = (1..=n).map(|i| fake_game(i, &format!("Quest {i:03}"), Source::Desktop)).collect();
+    games.push(fake_game(n + 1, "Newer Quest", Source::Desktop));
+    st.library = Library::new(games);
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    let backup = |name: &str, source_id: String, newer: bool| Backup {
+        path: format!("/made-up/{name}.zip").into(),
+        game: crate::saves::archive::GameRef {
+            source: Source::Desktop.key().into(),
+            source_id,
+            name: name.to_string(),
+        },
+        created: 1_800_000_000,
+        kind: crate::saves::archive::Kind::Manual,
+        size: 1024,
+        files: 1,
+        saves_bytes: 1024,
+        newer,
+        list: String::new(),
+        settings: false,
+        partial: false,
+        store_name: String::new(),
+        console: String::new(),
+        roots: vec![],
+        save_roots: vec![],
+        by_name: vec![],
+    };
+    let its = |g: &crate::model::Game| vec![backup(&g.name, g.source_id.clone(), g.id > n)];
+    let mut all: Vec<_> = st.library.games.iter().map(its).collect();
+    all.push(vec![backup("Lost Quest", "lost".into(), false)]);
+    st.saves.totals =
+        Some(crate::saves::worker::Totals { backups: all.len(), games: all.len(), all, ..Default::default() });
+    st.name_backups();
+    (dir, st, ui)
+}
+
+/// The rows of the Save backups page are apart, whether a game can be ticked or not.
+#[test]
+fn the_rows_of_the_backups_page_do_not_overlap() {
+    let (_dir, mut st, mut ui) = page_of_backups(4);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    // (The game shown on the right has its name there too.)
+    let rows: Vec<f32> = shown.iter().filter(|(_, g)| g.text().contains("Quest")).map(|(r, _)| r.top()).collect();
+    let mut rows: Vec<f32> = rows.into_iter().filter(|y| *y > 190.0).collect();
+    rows.sort_by(f32::total_cmp);
+    assert!(rows.len() >= 5, "{rows:?}");
+    assert!(rows.windows(2).all(|w| w[1] - w[0] >= 56.0), "{rows:?}");
+}
+
 /// Backups of an instance that isn't in the library: "Restore to a game…", the game, the question that
 /// names both, and "Not this game's" for a wrong pick.
 #[test]
