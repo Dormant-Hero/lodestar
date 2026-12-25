@@ -84,7 +84,7 @@ bar that stays. The creator's Check page names the slots that stay empty.
 
 | Slot | For | What Lodestar draws there | Size |
 |---|---|---|---|
-| `play` | `page`, `panel` | the button that plays, installs, downloads or stops the game, whichever its state calls for, with a drop-down when there are other ways to start it | its own: both sides `"auto"` |
+| `play` | `page`, `panel` | the button that plays, installs, downloads or stops the game, whichever its state calls for, with a drop-down when there are other ways to start it; beside Stop, with Pause game on in Settings, the button that pauses the game, or resumes it while it is paused | its own: both sides `"auto"` |
 | `more` | `page`, `panel` | the shown game's menu (•••); not the More button of the top bar, which belongs to `main_items` | the theme's |
 | `edit` | `page`, `panel` | the pencil that opens the Edit dialog | the theme's |
 | `notices` | `page`, `panel` | what there is to say about the game just now, such as what its launch waits for, how far its download is, or that it is missing or has no emulator; often nothing | the theme's width, its own height: `"auto"` |
@@ -96,7 +96,7 @@ bar that stays. The creator's Check page names the slots that stay empty.
 | `extras` | `page`, `panel` | what Lodestar's own game page shows and the theme has no place for | the theme's width, its own height: `"auto"` |
 | `search` | `topbar` | the search field and, while a filter or grouping is on whose own control doesn't show, its chips, all inside the size the theme gives the slot | the theme's |
 | `menu` | `topbar`, `strip` | the button of Lodestar's menu (☰) | the theme's |
-| `main_items` | `topbar` | the rest of Lodestar's top bar: the views, Group, Sort, Show, a random game, the sidebar, the details panel, and its More button with what has no room | the theme's height, its own width: `"auto"` |
+| `main_items` | `topbar` | the rest of Lodestar's top bar: the views, Group, Sort, Show, a random game, the gamer card's level (while it shows in the top bar), the sidebar, the details panel, and its More button with what has no room | the theme's height, its own width: `"auto"` |
 | `filters_toggle` | `topbar` | the button that opens and closes the filter panel | the theme's |
 | `progress` | `topbar` | what is going on: a running game, a library scan, metadata or artwork being downloaded | the theme's |
 | `zoom` | `topbar` | the slider for the size of the covers | the theme's |
@@ -113,7 +113,7 @@ out of view.
 
 | Action | Does |
 |---|---|
-| `play` | Play, Install or Stop, as the game's state says |
+| `play` | what Lodestar's Play button does, as the game's state says: Play, Install or Stop. For a paused game that is Stop; it never resumes one |
 | `more`, `edit` | the game's menu, the Edit dialog |
 | `select` | selects the tile's or row's game |
 | `favorite` | adds the game to the favourites or takes it out |
