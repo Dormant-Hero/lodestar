@@ -16,6 +16,7 @@ class Kwin {
         this.told = [];
         this.next = null;
         this.asked = 0;
+        this.unloaded = false;
         this.workspace = {
             activeWindow: null,
             windowAdded: signal(),
@@ -31,9 +32,15 @@ class Kwin {
                 this.due = me.now + this.interval;
                 me.timers.add(this);
             }
+            stop() {
+                me.timers.delete(this);
+            }
         }
-        const callDBus = (_feed, _path, _iface, method, value, answer) => {
-            if (method === "Next") {
+        const callDBus = (to, _path, _iface, method, value, answer) => {
+            if (to === "org.kde.KWin") {
+                assert(method === "unloadScript" && value === "lodestar-steam-1-0");
+                me.unloaded = true;
+            } else if (method === "Next") {
                 me.next = answer;
                 me.asked++;
             } else {
@@ -239,9 +246,15 @@ const tests = {
         const k = new Kwin();
         const w = k.open("Launching...");
         k.pass(14000);
-        assert(w.minimized);
+        assert(w.minimized && !k.unloaded);
         k.pass(4000);
         assert(!w.minimized && k.workspace.activeWindow === k.lodestar && !k.open("Launching...").minimized);
+        assert(k.unloaded && k.timers.size === 0);
+        // Also after the player opened Steam.
+        const l = new Kwin();
+        l.raise(l.open("Launching..."));
+        l.pass(18000);
+        assert(l.opened() && l.unloaded);
     },
     "at the end it hides nothing more and asks no more"() {
         const k = new Kwin();
@@ -250,7 +263,7 @@ const tests = {
         k.says("x");
         k.pass(20000);
         assert(w.minimized && k.asked === asked && !k.open("Launching...").minimized);
-        assert(k.told.includes("Done"));
+        assert(k.told.includes("Done") && k.unloaded && k.timers.size === 0);
         const gone = new Kwin();
         gone.workspace.windowRemoved.emit(gone.open("Launching..."));
         assert.deepStrictEqual(gone.told, ["Hid Launching...", "Back Launching..."]);

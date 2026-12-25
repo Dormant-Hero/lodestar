@@ -197,7 +197,7 @@ pub(super) fn restore(ids: &[String], titles: &[String]) -> bool {
         return false;
     }
     // Run by the time it is loaded; unloaded here, as Lodestar may be about to quit.
-    let name = load_kwin_script("back", &kwin_restore_script(ids, titles));
+    let name = load_kwin_script("back", |_| kwin_restore_script(ids, titles));
     name.inspect(|n| unload_kwin_script(n)).is_some()
 }
 
@@ -276,7 +276,7 @@ fn kwin(pids: &[u32]) -> bool {
 /// names it (`lodestar-<tag>-<pid>-<n>`). False when KWin (or every D-Bus tool) is missing or
 /// refused it. Blocks for the D-Bus calls (short-lived processes, tens of ms).
 pub(crate) fn run_kwin_script(tag: &str, script: &str) -> bool {
-    let Some((name, ran)) = load(tag, script) else { return false };
+    let Some((name, ran)) = load(tag, |_| script.to_string()) else { return false };
     // KWin reads and runs the file asynchronously: unload it a little later.
     let _ = std::thread::Builder::new().name("kwin-unload".into()).spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(5));
@@ -288,8 +288,9 @@ pub(crate) fn run_kwin_script(tag: &str, script: &str) -> bool {
 /// Load `script` into KWin and run it, and leave it loaded (its signal handlers keep working)
 /// until [`unload_kwin_script`] with the name returned. Its file stays in Lodestar's cache
 /// meanwhile, which is how [`unload_stale_kwin_scripts`] finds it after a crash. None when KWin
-/// refused it or it threw as it started (nothing is left loaded then).
-pub(crate) fn load_kwin_script(tag: &str, script: &str) -> Option<String> {
+/// refused it or it threw as it started (nothing is left loaded then). `script` makes its text,
+/// given that name.
+pub(crate) fn load_kwin_script(tag: &str, script: impl FnOnce(&str) -> String) -> Option<String> {
     let (name, ran) = load(tag, script)?;
     if !ran {
         unload_kwin_script(&name);
@@ -341,14 +342,14 @@ fn kwin_dir() -> std::path::PathBuf {
 }
 
 /// Write, load and run `script`: its name and whether it ran. None when it couldn't be loaded.
-fn load(tag: &str, script: &str) -> Option<(String, bool)> {
+fn load(tag: &str, script: impl FnOnce(&str) -> String) -> Option<(String, bool)> {
     let dir = kwin_dir();
     std::fs::create_dir_all(&dir).ok()?;
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let name = format!("lodestar-{tag}-{}-{n}", std::process::id());
     let file = dir.join(format!("{name}.js"));
-    std::fs::write(&file, script).ok()?;
+    std::fs::write(&file, script(&name)).ok()?;
     let path = file.to_string_lossy().into_owned();
     let id =
         dbus_call("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", &[("s", &path), ("s", &name)])

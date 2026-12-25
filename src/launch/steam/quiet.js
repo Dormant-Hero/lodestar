@@ -1,6 +1,6 @@
 // Lodestar's script for KWin while a Steam game starts (launch/steam/quiet.rs, which puts the
-// values before it: launchingTitles, mainTitles, feed, feedPath, feedIface, waitFor, lateFor,
-// soonFor, deadAfter). It minimises Steam's harmless windows as KWin adds them, before their first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
+// values before it: scriptName, launchingTitles, mainTitles, feed, feedPath, feedIface, waitFor,
+// lateFor, soonFor, deadAfter). It minimises Steam's harmless windows as KWin adds them, before their first picture: asking Lodestar first would show them for a quarter of a second. So Lodestar
 // says beforehand what is harmless: `Next` answers when that changes ("<number> <letters>",
 // `Harmless::letters` in windows.rs, whose rules these are; "x": the end, `Back` in quiet.rs).
 let number = "";
@@ -177,6 +177,13 @@ function end() {
         }
     }
     callDBus(feed, feedPath, feedIface, "Done");
+    unload();
+}
+// KWin forgets this script once it is back in its own loop. Lodestar does the same at the end, and
+// at its next start; neither happens when it crashed.
+function unload() {
+    alive.stop();
+    callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", scriptName);
 }
 function take(answer) {
     const parts = String(answer).split(" ");
@@ -233,11 +240,11 @@ workspace.windowRemoved.connect(function (w) {
     known.delete(w);
 });
 // Lodestar answers at least every ten seconds. When it no longer does (it crashed), nothing more
-// is hidden and what was comes back.
+// is hidden, what was comes back, and the script goes.
 const alive = new QTimer();
 alive.interval = 2000;
 alive.timeout.connect(function () {
-    if (off || Date.now() - heard < deadAfter) {
+    if (Date.now() - heard < deadAfter) {
         return;
     }
     off = true;
@@ -246,6 +253,7 @@ alive.timeout.connect(function () {
             back(w, s, false);
         }
     }
+    unload();
 });
 alive.start();
 listen();

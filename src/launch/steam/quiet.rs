@@ -8,7 +8,7 @@
 //!   over D-Bus (`Next`, answered when that changes) and says which windows it minimised (`Hid`)
 //!   and that the player opened Steam (`Opened`). At the end it brings them back itself, before it
 //!   is unloaded (`Done`): that needs none of the D-Bus tools, which can be slow. It is loaded and unloaded as Lodestar's other
-//!   scripts are (`winhide_wayland::load_kwin_script`), also after a crash.
+//!   scripts are (`winhide_wayland::load_kwin_script`), and unloads itself after a crash.
 //! * Elsewhere, or when KWin refuses the script, the X display's own list of windows is followed
 //!   (`super::x11`).
 //!
@@ -175,14 +175,15 @@ impl Answers {
     }
 }
 
-/// The script, asking on the bus name `feed`.
-fn script(feed: &str) -> String {
+/// The script loaded as `name`, asking on the bus name `feed`.
+fn script(name: &str, feed: &str) -> String {
     let list = |l: &[&str]| serde_json::to_string(l).unwrap_or_else(|_| "[]".into());
     let str = crate::screens::kwin::js_str;
     format!(
-        "const launchingTitles = {};\nconst mainTitles = {};\nconst feed = {};\nconst feedPath = {};\n\
+        "const scriptName = {};\nconst launchingTitles = {};\nconst mainTitles = {};\nconst feed = {};\nconst feedPath = {};\n\
          const feedIface = {};\nconst waitFor = {};\nconst lateFor = {};\nconst soonFor = {};\n\
          const deadAfter = {DEAD_AFTER_MS};\n{}",
+        str(name),
         list(windows::LAUNCHING),
         list(windows::MAIN),
         str(feed),
@@ -325,7 +326,7 @@ fn in_kwin(shared: &Arc<Shared>) -> bool {
             return false;
         }
     };
-    let Some(loaded) = kwin::load_kwin_script("steam", &script(&name)) else {
+    let Some(loaded) = kwin::load_kwin_script("steam", |own| script(own, &name)) else {
         log::info!("KWin refused the script for Steam's windows");
         return false;
     };
@@ -534,7 +535,7 @@ mod tests {
             eprintln!("node not available; skipping");
             return;
         };
-        let text = serde_json::to_string(&script("a.b")).unwrap();
+        let text = serde_json::to_string(&script("lodestar-steam-1-0", "a.b")).unwrap();
         let test = format!("const script = {text};\n{}", include_str!("quiet_test.js"));
         node.stdin.take().unwrap().write_all(test.as_bytes()).unwrap();
         let out = node.wait_with_output().unwrap();
@@ -544,7 +545,8 @@ mod tests {
 
     #[test]
     fn the_script_carries_its_values() {
-        let s = script("a.b");
+        let s = script("c", "a.b");
+        assert!(s.contains("const scriptName = \"c\";"));
         assert!(s.contains("const feed = \"a.b\";") && s.contains("\"Launching...\"") && s.contains("[\"Steam\","));
         assert!(s.contains("const waitFor = 250;") && s.contains("const deadAfter = 15000;"));
         assert_eq!(s.matches('{').count(), s.matches('}').count());
