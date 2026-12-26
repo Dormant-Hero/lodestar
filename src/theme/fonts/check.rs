@@ -248,6 +248,15 @@ pub(super) fn guarded(
     catch_unwind(AssertUnwindSafe(|| check(data))).unwrap_or(Err(Refused::Panicked))
 }
 
+/// egui's fonts with this one alone.
+fn only_font(data: &FontData) -> Fonts {
+    const NAME: &str = "checked";
+    let mut defs = FontDefinitions::empty();
+    defs.font_data.insert(NAME.into(), Arc::new(data.clone()));
+    defs.families.insert(FontFamily::Proportional, vec![NAME.into()]);
+    Fonts::new(TextOptions::default(), defs)
+}
+
 /// Register the font with egui as the only font and lay out a line of text in it: egui opens
 /// the face, builds its hinting and shaping data, shapes the line and draws each glyph of it.
 /// Returns how many glyphs the line has. The line is laid out in pieces, so a font slow to
@@ -259,11 +268,7 @@ fn lay_out_sample(
     budget: &Budget,
     glyphs: u32,
 ) -> Result<(usize, bool), Refused> {
-    const NAME: &str = "checked";
-    let mut defs = FontDefinitions::empty();
-    defs.font_data.insert(NAME.into(), Arc::new(data.clone()));
-    defs.families.insert(FontFamily::Proportional, vec![NAME.into()]);
-    let mut fonts = Fonts::new(TextOptions::default(), defs);
+    let mut fonts = only_font(data);
     let mapped = font.charmap().mappings().filter_map(|(c, _)| char::from_u32(c)).filter(|c| !c.is_control());
     let sample: Vec<char> = (' '..='~').chain(mapped.take(256)).collect();
     let mut laid_out = 0;
@@ -273,36 +278,37 @@ fn lay_out_sample(
         laid_out += line.rows.iter().map(|r| r.glyphs.len()).sum::<usize>();
         budget.check(glyphs)?;
     }
-    Ok((laid_out, heavy(&mut fonts, &sample)))
+    Ok((laid_out, heavy(&mut fonts, &sample, slowness(), &thread_time)))
 }
 
 /// Whether a font takes far more to lay a text out than any real one (`text_is_heavy`), tried with
 /// its letters side by side, a few words and each letter repeated: a rule may only work on the
 /// letter it is for, or look 64 letters ahead. Each letter is tried once and twice too, as egui
 /// leaves a short text alone when its rules make over 65,536 glyphs of it: a letter that is 10,000
-/// doesn't show in a run of 8.
-fn heavy(fonts: &mut Fonts, sample: &[char]) -> bool {
+/// doesn't show in a run of 8. The times are for a computer `slowness` times as slow as the one
+/// they were measured on, read from `clock`.
+fn heavy(fonts: &mut Fonts, sample: &[char], slowness: f32, clock: &impl Fn() -> Duration) -> bool {
     const WORDS: &str = "The quick brown fox jumps over the lazy dog, 1234567890 times.";
-    let slowness = slowness().max(1.0);
-    let end = thread_time() + TRYING_TIME.mul_f32(slowness);
+    let slowness = slowness.max(1.0);
+    let end = clock() + TRYING_TIME.mul_f32(slowness);
     let run = |c: char, times| std::iter::repeat_n(c, times).collect::<String>();
     let side_by_side = sample.chunks(32).map(|piece| piece.iter().collect()).chain([WORDS.into()]);
     let few = sample.iter().flat_map(|c| [run(*c, 1), run(*c, 2)]);
     let eight = sample.iter().map(|c| run(*c, 8));
     let short = side_by_side.chain(few).chain(eight).map(|text| (text, HEAVY_TIME));
     let long = ('!'..='~').map(|c| (run(c, 128), HEAVY_RUN_TIME));
-    let mut texts = short.chain(long).take_while(|_| thread_time() < end);
-    texts.any(|(text, per_glyph)| text_is_heavy(fonts, &text, per_glyph.mul_f32(slowness)))
+    let mut texts = short.chain(long).take_while(|_| clock() < end);
+    texts.any(|(text, per_glyph)| text_is_heavy(fonts, &text, per_glyph.mul_f32(slowness), clock))
 }
 
 /// Whether `text` draws more glyphs or pixels than `HEAVY_GROWTH` and `HEAVY_PIXELS` allow its
 /// letters, or takes longer than `per_glyph` for each glyph to shape. A text shorter than 32
 /// letters may have the pixels of 32, as a real font can have a few very wide glyphs.
-fn text_is_heavy(fonts: &mut Fonts, text: &str, per_glyph: Duration) -> bool {
+fn text_is_heavy(fonts: &mut Fonts, text: &str, per_glyph: Duration, clock: &impl Fn() -> Duration) -> bool {
     let mut lay_out = |color| {
-        let started = thread_time();
+        let started = clock();
         let galley = fonts.with_pixels_per_point(1.0).layout_no_wrap(text.into(), FontId::proportional(SIZE), color);
-        (galley, thread_time() - started)
+        (galley, clock() - started)
     };
     let (galley, took) = lay_out(Color32::BLACK);
     let glyphs: Vec<_> = galley.rows.iter().flat_map(|row| &row.glyphs).map(|glyph| glyph.uv_rect).collect();

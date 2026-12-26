@@ -1,6 +1,9 @@
 //! Which fonts are too slow for controller views.
 
+use super::super::{heavy, only_font, text_is_heavy};
 use super::*;
+use egui::{Color32, FontId};
+use std::cell::Cell;
 
 fn is_heavy(font: Vec<u8>) -> bool {
     super::super::font(&FontData::from_owned(font)).unwrap().heavy
@@ -122,4 +125,76 @@ fn a_heavy_font_draws_in_desktop_parts_only() {
     assert_eq!(families(None), (named("T:regular"), named("T:regular")));
     assert_eq!(families(Some("bold")), (FontFamily::Proportional, named("T:bold")));
     assert_eq!(families(Some("title")), families(None), "it has none, and the regular one isn't heavy");
+}
+
+/// Whether `text` is heavy at 100 microseconds a glyph, when laying it out takes these
+/// microseconds, one time after the other.
+fn text_taking(font: Vec<u8>, text: &str, took: &[u64]) -> bool {
+    let (reads, now) = (Cell::new(0), Cell::new(0));
+    // Each layout reads the clock before and after.
+    let clock = || {
+        let read = reads.replace(reads.get() + 1);
+        if read % 2 == 1 {
+            now.set(now.get() + took[read / 2]);
+        }
+        Duration::from_micros(now.get())
+    };
+    let mut fonts = only_font(&FontData::from_owned(font));
+    text_is_heavy(&mut fonts, text, Duration::from_micros(100), &clock)
+}
+
+#[test]
+fn a_text_is_slow_only_when_it_is_so_twice() {
+    let slow = |took: &[u64]| text_taking(font_of_squares(500), "abcdefgh", took);
+    assert!(slow(&[900, 900]));
+    assert!(!slow(&[900, 700]), "the computer was busy the first time");
+    assert!(!slow(&[700]));
+}
+
+#[test]
+fn a_letter_that_draws_nothing_has_its_time_too() {
+    // A font of symbols with no space, as icon fonts are: egui leaves its zero width joiners out.
+    let symbols = || BUILTIN_SYMBOLS_TTF.to_vec();
+    let text = "\u{200d}\u{200d}";
+    let drawn = only_font(&FontData::from_static(BUILTIN_SYMBOLS_TTF)).with_pixels_per_point(1.0).layout_no_wrap(
+        text.into(),
+        FontId::proportional(20.0),
+        Color32::WHITE,
+    );
+    assert_eq!(drawn.rows[0].glyphs.len(), 0);
+    assert!(!text_taking(symbols(), text, &[150, 150]));
+    assert!(text_taking(symbols(), text, &[250, 250]));
+}
+
+/// Whether an ordinary font is heavy when each reading of the clock is `step` after the last, and
+/// how much time that took.
+fn heavy_by_the_clock(letters: usize, slowness: f32, step: Duration) -> (bool, Duration) {
+    let reads = Cell::new(0);
+    let clock = || {
+        reads.set(reads.get() + 1);
+        step * reads.get()
+    };
+    let mut fonts = only_font(&FontData::from_owned(font_of_squares(500)));
+    let is_heavy = heavy(&mut fonts, &vec!['a'; letters], slowness, &clock);
+    (is_heavy, step * reads.get())
+}
+
+#[test]
+fn a_slow_computer_has_more_time_and_a_fast_one_no_less() {
+    let is_heavy = |slowness, micros| heavy_by_the_clock(1, slowness, Duration::from_micros(micros)).0;
+    assert!(is_heavy(1.0, 1_500));
+    assert!(!is_heavy(2.0, 1_500));
+    assert!(is_heavy(2.0, 2_500));
+    assert!(!is_heavy(0.5, 900));
+}
+
+#[test]
+fn letters_are_tried_for_a_second_at_most() {
+    let step = Duration::from_micros(900);
+    for (slowness, most) in [(1.0, 1.0), (3.0, 3.0)] {
+        let (is_heavy, took) = heavy_by_the_clock(2_000, slowness, step);
+        assert!(!is_heavy);
+        let took = took.as_secs_f32();
+        assert!((most..most + 0.01).contains(&took), "{took} s of {most}");
+    }
 }
