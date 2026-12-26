@@ -601,6 +601,10 @@ fn playing_text(
     y
 }
 
+/// A folder the player added may be the wrong one: the Saves stat and the Options line to the menu that
+/// says why.
+pub(super) const CHECK_FOLDER: &str = "Check its folder";
+
 /// The game page's "Saves" stat: what is known of its saves, short, and whether they are backed
 /// up (the mark's tick). Only while save backups are on and the mark is (Settings).
 fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
@@ -610,6 +614,10 @@ fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
     st.look_for_page(id);
     let status = st.save_status(id)?;
     let text = status.short(crate::model::now_unix());
+    if status.backed_up() && st.folder_doubt(id).is_some() {
+        // (No tick: it would look safe. The Saves menu says why.)
+        return Some((CHECK_FOLDER.into(), false));
+    }
     (!text.is_empty()).then(|| (text, status.backed_up()))
 }
 

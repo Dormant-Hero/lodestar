@@ -7,7 +7,7 @@
 use super::add::{Pick, PickKind};
 use super::dialogs::{Buttons, body_height, footer, hint_text, modal, modal_esc_only, title};
 use super::emulation_ui::{ChipTone, card, empty_row, group_title, row, row_separator, row_short, tone};
-use super::{DesktopUi, Pal};
+use super::{Action, DesktopUi, Pal};
 use crate::app::AppState;
 use crate::model::GameId;
 use crate::saves::find::InRegistry;
@@ -86,6 +86,8 @@ struct Asked {
     number: Option<(String, bool)>,
     /// Backups restored to this game aren't its own after all (their key).
     take_back: Option<String>,
+    /// The answer to the line that one of the player's folders may be the wrong one.
+    doubt: Option<Action>,
     close: bool,
 }
 
@@ -116,6 +118,8 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
             d.own = st.own_save_folders(d.id);
         }
     }
+    // (Another folder was picked in the place of one, here or on the game's page.)
+    d.own = st.own_save_folders(d.id);
     if d.backing_up && !st.saves.busy {
         d.backing_up = false;
     }
@@ -240,6 +244,11 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
         d.own = st.own_save_folders(d.id);
         d.off = st.left_out_save_folders(d.id);
     }
+    match asked.doubt {
+        Some(Action::AnotherSaveFolder(id, old)) => st.choose_another_folder(id, old),
+        Some(Action::SaveFolderRight(id, folder)) => st.folder_is_right(id, folder),
+        _ => {}
+    }
     if let Some(key) = asked.take_back {
         st.take_back(&key);
     }
@@ -317,6 +326,13 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             folder_row(ui, &f.path, (home, prefix), &[(sub, pal.dim)], button, pal, asked);
         }
     });
+    if let Some(doubt) = st.folder_doubt(d.id) {
+        ui.add_space(6.0);
+        let line = doubt.line(home);
+        let (it, choosing) = ((doubt.folder.as_path(), line.as_str()), st.choosing_another_folder());
+        asked.doubt = super::details::saves::doubt_line(ui, d.id, it, choosing, 13.0, pal);
+        ui.add_space(4.0);
+    }
     if !v.folders.is_empty() && v.registry.is_some() && !(v.only_settings && v.registry == Some(InRegistry::All)) {
         ui.add_space(4.0);
         hint_text(ui, REGISTRY_TOO, pal);

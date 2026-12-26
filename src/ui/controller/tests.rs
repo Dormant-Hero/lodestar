@@ -1995,6 +1995,47 @@ fn options_offer_a_backup_when_the_saves_changed() {
     assert_eq!(marks(&st), [Some("Off".into()), None, None]);
 }
 
+/// A folder the player added may be the wrong one: the page and Options say to check it, the Saves menu
+/// says why, with its two answers.
+#[test]
+fn a_save_folder_that_may_be_wrong_is_said() {
+    use crate::saves::find::doubt::{Doubt, Why};
+    use crate::saves::worker::{Folder, View};
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    let odd = std::path::PathBuf::from("/made-up/Odd");
+    let key = st.config.save_backups.key(st.library.get(1).unwrap());
+    st.config.save_backups.own.insert(key, vec![odd.clone()]);
+    let view = View {
+        backups: vec![a_backup("/b/new.zip", 1_800_000_000, false)],
+        folders: vec![Folder { path: odd.clone(), files: 1, bytes: 1 }],
+        changed: Some(false),
+        doubt: Some(Doubt { folder: odd.clone(), why: Why::Install }),
+        ..Default::default()
+    };
+    st.saves.page_view = Some((1, Some(view.clone())));
+    st.saves.view = Some((1, Some(view)));
+    let option = |ui: &ControllerUi, st: &AppState| {
+        ui.game_option_items(st, 1).into_iter().find(|i| i.label == "Saves").and_then(|i| i.value).unwrap()
+    };
+    assert_eq!(option(&ui, &st), "Check its folder");
+    // Something else to know comes first.
+    st.saves.page_view.as_mut().unwrap().1.as_mut().unwrap().changed = Some(true);
+    assert_ne!(option(&ui, &st), "Check its folder");
+    st.saves.page_view.as_mut().unwrap().1.as_mut().unwrap().changed = Some(false);
+    ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Saves", ControllerUi::save_backup_items(&st, 1), 0.0));
+    let m = ui.menus.last().unwrap();
+    let at = m.items.iter().position(|i| i.label == "Is this the right folder?").unwrap();
+    let line = "The folder /made-up/Odd may not be where this game saves: it is the folder the game is installed in.";
+    assert_eq!(m.items[at].value.as_deref(), Some(line));
+    assert_eq!(m.items[at + 1].act, Some(Act::AnotherSaveFolder(1, odd.clone())));
+    let right = m.items[at + 2].act.clone().unwrap();
+    assert_eq!(right, Act::SaveFolderRight(1, odd));
+    ui.menu_act(&mut st, right, 0.0);
+    assert!(!labels_of(&ui.menus.last().unwrap().items).iter().any(|l| l == "Is this the right folder?"));
+    assert_ne!(option(&ui, &st), "Check its folder");
+}
+
 /// The Library menu backs up the category the player is in: its games.
 #[test]
 fn the_category_line_backs_up_the_category_on_screen() {

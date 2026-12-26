@@ -2350,6 +2350,49 @@ fn the_saves_chip_offers_to_back_up() {
     assert_eq!(settings(&mut ui, &mut st).0, [true, false, false]);
 }
 
+/// A folder the player added may be the wrong one: one line on the game's page and in the Save folders
+/// window, with its two answers; the tick waits, the wording stays. "It's right" ends it.
+#[test]
+fn a_save_folder_that_may_be_wrong_is_said() {
+    use crate::history::{Ended, Session};
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
+    let odd = st.paths.home.join("Games/Odd");
+    crate::test_support::write_file(&odd.join("GameUserSettings.ini"), b"volume=3");
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    st.add_own_save_folder(1, odd);
+    st.back_up_saves(&[1]);
+    saves_settle(&mut st);
+    let mut ui = DesktopUi::new();
+    ui.selected = Some(1);
+    let frames = |ui: &mut DesktopUi, st: &mut AppState| {
+        for _ in 0..4 {
+            frame_with(ui, st, vec![]);
+            saves_settle(st);
+        }
+        frame_with(ui, st, vec![])
+    };
+    let line = "The folder ~/Games/Odd may not be where this game saves: it has only settings or logs.";
+    let count = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], what: &str| {
+        shown.iter().filter(|(_, g)| g.text() == what).count()
+    };
+    assert_eq!(count(&frames(&mut ui, &mut st), line), 0);
+    for hours in [1, 3] {
+        let started = crate::model::now_unix() + hours * 3600;
+        st.history.push(Session { game: 1, started, secs: 3600, ended: Ended::Closed });
+    }
+    let shown = frames(&mut ui, &mut st);
+    assert_eq!([line, "Choose another folder", "It's right", "Backed up"].map(|t| count(&shown, t)), [1; 4]);
+    ui.push(Action::SaveBackups(1));
+    let shown = frames(&mut ui, &mut st);
+    assert_eq!([line, "Choose another folder", "It's right"].map(|t| count(&shown, t)), [2; 3], "in the window too");
+    let right = drawn_last_at(&shown, "It's right").unwrap();
+    click_at(&mut ui, &mut st, right);
+    let shown = frames(&mut ui, &mut st);
+    assert_eq!([line, "Choose another folder", "It's right"].map(|t| count(&shown, t)), [0; 3]);
+}
+
 /// The backup folder isn't there: said with its path on the game's page, the Save backups page and in Settings,
 /// each with the ways on; none of them says that the game is backed up, or not yet.
 #[test]

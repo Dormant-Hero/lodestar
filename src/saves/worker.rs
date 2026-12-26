@@ -303,6 +303,8 @@ pub struct View {
     pub unread: Vec<PathBuf>,
     /// … and what else to know of its saves.
     pub emulated: Vec<String>,
+    /// A folder the player added that may be the wrong one.
+    pub doubt: Option<find::doubt::Doubt>,
 }
 
 /// What a restore of a backup leaves as it is, for the question before it.
@@ -738,7 +740,9 @@ fn do_job(
             let asked = games.iter().map(|g| g.id).zip(backups.iter().cloned()).collect();
             send(Done::Offers { asked, found: games.into_iter().zip(backups).filter_map(of).collect() });
         }
-        Job::Look { game } => {
+        Job::Look { mut game } => {
+            // (A folder of the player's is judged only while nothing runs, and a game may have started since.)
+            game.check = game.check.filter(|_| running.lock().is_empty());
             let mut env = ctx.env();
             env.read_steam_cloud(game.steam_appid);
             let have_list = the_list(ctx, list).is_some();
@@ -1160,8 +1164,11 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let found: Vec<PathBuf> = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f))).collect();
     let emulated = g.emu.iter().flat_map(|e| [e.shared_note(&found), e.whole_game_note(&found)]).flatten().collect();
     let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
+    let entry = l.entry.as_ref().and_then(|(name, _)| m?.find(None, None, &[name]));
+    let doubt = find::doubt::doubt(g, entry, &l, &backups);
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
+        doubt,
         seen,
         changed,
         untold,
