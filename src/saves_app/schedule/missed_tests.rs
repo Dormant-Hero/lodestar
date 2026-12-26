@@ -403,6 +403,20 @@ fn no_promise_without_saves() {
     assert!(w.st.toasts.last().unwrap().text.ends_with("usb/backups)."));
 }
 
+/// A choice made for another game of that name, gone since, isn't taken for this one's: its backups are away,
+/// which doesn't make it a new game.
+#[test]
+fn a_choice_of_another_game_isnt_taken_over_meanwhile() {
+    let mut w = world(1);
+    let rules = GameRules { name: "Made-up Quest 00".into(), when: When::ByHand.code(), ..Default::default() };
+    w.st.config.save_backups.set_game_rules("desktop-gone", rules);
+    w.play(0, "second");
+    assert_eq!(w.missed(), 1);
+    w.back();
+    w.go_on();
+    assert_eq!((w.kinds(0), w.missed()), (ONE_MORE.to_vec(), 0));
+}
+
 /// Backups switched off meanwhile: nothing until they are on again.
 #[test]
 fn nothing_while_backups_are_off() {

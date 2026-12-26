@@ -479,11 +479,11 @@ impl AppState {
             .find(|(k, _)| !self.library.games.iter().any(|g| self.config.save_backups.key(g) == **k))?;
         let mut rules = rules.clone();
         let own = self.config.save_backups.key(g);
-        let new = self
-            .saves
-            .totals
-            .as_ref()
-            .is_some_and(|t| !t.all.iter().any(|l| l.first().is_some_and(|b| b.game.key() == own)));
+        // (With the backup folder away, that it has none isn't known.)
+        let new =
+            self.saves.totals.as_ref().is_some_and(|t| {
+                t.away.is_none() && !t.all.iter().any(|l| l.first().is_some_and(|b| b.game.key() == own))
+            });
         if !new {
             rules.when.clear();
         }
