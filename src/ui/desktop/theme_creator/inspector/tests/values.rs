@@ -47,3 +47,29 @@ fn the_line_under_a_field_reads_values_as_the_renderer_does() {
     assert_eq!(picture("covers/{game.genres[1]}.png"), ["Now: a picture (Indie.png)"]);
     assert_eq!(picture("{game.backdrop}"), ["Now: a picture (cover.jpg)"], "what the theme's order picks");
 }
+
+#[test]
+fn undo_from_the_keyboard_works_wherever_no_text_is_typed() {
+    let theme = "[[games.elements]]\ntype = \"text\"\ntext = \"Old\"\n";
+    let mut d = creator(theme, Layer::Base);
+    let mut frames = Frames::new();
+    let undo = || vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)];
+    d.insp.reveal = Some("text".into());
+    let settled = (0..4).map(|_| frames.window(&mut d, vec![])).last().expect("a frame");
+    let renamed = |d: &CreatorDlg| d.doc.as_ref().expect("a theme").file.theme.name == "New";
+    d.doc.as_mut().expect("a theme").change("Rename", |f| f.theme.name = "New".into());
+
+    for events in click_at(last_painted(&settled, "Old")) {
+        frames.window(&mut d, events);
+    }
+    assert!(frames.ctx.text_edit_focused());
+    frames.window(&mut d, undo());
+    assert!(renamed(&d), "in a text field it is the field's own");
+
+    frames.window(&mut d, vec![key_press(egui::Key::Escape, egui::Modifiers::NONE)]);
+    frames.window(&mut d, vec![key_press(egui::Key::Tab, egui::Modifiers::NONE)]);
+    frames.window(&mut d, vec![]);
+    assert!(frames.ctx.memory(|m| m.focused()).is_some() && !frames.ctx.text_edit_focused(), "a button has the focus");
+    frames.window(&mut d, undo());
+    assert!(!renamed(&d), "one step is undone");
+}

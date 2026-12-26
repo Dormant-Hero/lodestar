@@ -21,6 +21,7 @@
   condition, or one item of a list. An older Lodestar would show such a theme wrongly.
 - The values list of a condition offers every value a condition can test, such as the genres, the year or the logo, and
   no longer offers values that only the desktop window has.
+- Ctrl+Z undoes a step also while a button, a slider or a list has the focus, as after the Tab key. It did nothing there.
 
 ## 0.18.25 — 26 December 2026
 

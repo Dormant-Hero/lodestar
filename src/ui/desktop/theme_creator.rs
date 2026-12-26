@@ -763,7 +763,7 @@ fn keys(ctx: &egui::Context, d: &mut CreatorDlg) {
     if d.doc.is_none() {
         return;
     }
-    let typing = ctx.memory(|m| m.focused()).is_some() && ctx.egui_wants_keyboard_input();
+    let typing = ctx.text_edit_focused();
     let (undo, redo, save) = ctx.input_mut(|i| {
         let redo =
             i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
