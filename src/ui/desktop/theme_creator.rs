@@ -159,7 +159,7 @@ pub(crate) struct Banner {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BindTarget {
     pub id: egui::Id,
-    pub kinds: Vec<bindings::Use>,
+    pub kind: bindings::Use,
 }
 
 pub(crate) struct CreatorDlg {
@@ -837,7 +837,7 @@ fn editor(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: &e
     }
     if d.debug_bind {
         d.debug_bind = false;
-        d.bind = Some(BindTarget { id: egui::Id::unique("ls_creator_text_field"), kinds: vec![bindings::Use::Text] });
+        d.bind = Some(BindTarget { id: egui::Id::unique("ls_creator_text_field"), kind: bindings::Use::Text });
     }
 }
 
@@ -988,7 +988,7 @@ fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: 
                     let items: Vec<&bindings::Binding> = bindings::ALL
                         .iter()
                         .filter(|b| b.group == g)
-                        .filter(|b| target.kinds.is_empty() || target.kinds.contains(&b.kind))
+                        .filter(|b| bindings::offered(b, target.kind))
                         .filter(|b| ql.is_empty() || b.label.to_lowercase().contains(&ql) || b.key.contains(&ql))
                         .collect();
                     if items.is_empty() {

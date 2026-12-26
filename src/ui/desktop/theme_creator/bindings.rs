@@ -145,6 +145,16 @@ pub fn find(key: &str) -> Option<&'static Binding> {
     ALL.iter().find(|b| b.key == key)
 }
 
+/// The groups only a desktop part can read: the creator's fields are a controller screen's.
+const DESKTOP_GROUPS: [&str; 3] = ["Desktop window", "Repeated box", "This element"];
+
+/// The picker offers `b` for a field that takes `kind`: a condition (`Flag`) can test every
+/// value but a picture's whole one.
+pub fn offered(b: &Binding, kind: Use) -> bool {
+    let fits = if kind == Flag { b.kind != Whole } else { b.kind == kind };
+    fits && !DESKTOP_GROUPS.contains(&b.group)
+}
+
 /// A value as the picker shows it beside its binding: a file by its name only, and an empty
 /// value as "empty", with what that means in a condition for a value made for conditions.
 pub fn shown(b: &Binding, value: &str) -> String {
@@ -188,7 +198,7 @@ pub fn unknown_in(text: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find, shown, unknown_in};
+    use super::{ALL, Use, find, offered, shown, unknown_in};
 
     #[test]
     fn an_empty_value_says_so_and_what_it_means_in_a_condition() {
@@ -198,6 +208,22 @@ mod tests {
         assert_eq!(shown(at("game.completion"), ""), "empty");
         assert_eq!(shown(at("art.logo"), "/home/someone/art/logo.png"), "logo.png");
         assert_eq!(shown(at("theme.dir"), "/home/someone/themes/mine"), "mine");
+    }
+
+    #[test]
+    fn a_condition_is_offered_every_value_a_controller_screen_has() {
+        let list = |kind| ALL.iter().filter(move |b| offered(b, kind));
+        let condition: Vec<&str> = list(Use::Flag).map(|b| b.key).collect();
+        for key in ["game.genres", "game.year", "art.logo", "game.rating", "game.favorite", "item.focused"] {
+            assert!(condition.contains(&key), "{key}");
+        }
+        for key in ["game.backdrop", "ui.show_names", "ui.cover_width", "each", "each.index", "self.hovered"] {
+            assert!(!condition.contains(&key), "{key}");
+        }
+        assert!(list(Use::Text).all(|b| b.kind == Use::Text), "a text field's are texts");
+        let left_out: Vec<&str> =
+            ALL.iter().filter(|b| b.kind == Use::Text && !offered(b, Use::Text)).map(|b| b.key).collect();
+        assert_eq!(left_out, ["ui.cover_width", "ui.cover_height", "each", "each.index", "each.name", "each.url"]);
     }
 
     #[test]

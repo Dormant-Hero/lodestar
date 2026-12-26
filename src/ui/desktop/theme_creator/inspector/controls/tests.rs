@@ -581,12 +581,16 @@ fn a_picture_shows_now_by_its_files_name() {
 fn a_condition_says_whether_it_holds_and_what_its_values_are() {
     let values = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
     assert_eq!(
-        condition_line(false, &values(&[("game.installed", ""), ("game.favorite", " ")])),
-        "Now: false · {game.installed} is empty · {game.favorite} is empty"
+        condition_line(false, &values(&[("game.installed", ""), (" game.favorite ", " ")])),
+        "Now: false · {game.installed} is empty (false) · { game.favorite } is empty (false)"
     );
     assert_eq!(
         condition_line(true, &values(&[("game.played", "true"), ("art.logo", "/home/someone/art/logo.png")])),
         "Now: true · {game.played} is “true” · {art.logo} is “…/logo.png”"
+    );
+    assert_eq!(
+        condition_line(true, &values(&[("game.year", ""), ("game.genres[3]", ""), ("game.nmae", "")])),
+        "Now: true · {game.year} is empty · {game.genres[3]} is empty · {game.nmae} is empty"
     );
     assert_eq!(condition_line(true, &[]), "Now: true");
 }

@@ -19,6 +19,8 @@
 - "Now:" under a text or a picture shows one item of a list, such as `{game.genres[0]}`. It said that it was empty.
 - A saved theme says that it needs Lodestar 0.18.11 when it uses what came with it: brackets, `contains` or `in` in a
   condition, or one item of a list. An older Lodestar would show such a theme wrongly.
+- The values list of a condition offers every value a condition can test, such as the genres, the year or the logo, and
+  no longer offers values that only the desktop window has.
 
 ## 0.18.25 — 26 December 2026
 

@@ -1099,8 +1099,8 @@ fn a_condition_says_under_its_field_whether_it_holds_now() {
     d.insp.reveal = Some("hidden_if".into());
     let texts: Vec<String> = (0..4).flat_map(|_| frames.frame(&mut d, vec![])).map(|(t, _)| t).collect();
     let said = |line: &str| texts.iter().any(|t| t == line);
-    assert!(said("Now: false · {game.installed} is empty · {game.favorite} is empty"), "{texts:?}");
-    assert!(said("Now: true · {game.favorite} is empty"), "{texts:?}");
+    assert!(said("Now: false · {game.installed} is empty (false) · {game.favorite} is empty (false)"), "{texts:?}");
+    assert!(said("Now: true · {game.favorite} is empty (false)"), "{texts:?}");
     assert!(
         !texts.iter().any(|t| t.starts_with("Now: (")),
         "the values aren't put in the condition's place: {texts:?}"
@@ -1166,27 +1166,27 @@ fn the_line_under_a_condition_follows_the_condition_in_the_frame_it_changes_in()
         texts.iter().filter(|(t, _)| t.starts_with("Now:")).map(|(t, _)| t.clone()).collect()
     };
     let next_row = |texts: &[(String, egui::Pos2)]| texts.iter().find(|(t, _)| t == "Hidden when").expect("it").1.y;
-    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
-    assert_eq!(now(&settled), ["Now: false · {game.favorite} is empty"]);
-    for events in click_at(painted(&settled, "{game.favorite}", None)) {
+    let (mut d, mut frames, settled) = shown_when("{game.year}");
+    assert_eq!(now(&settled), ["Now: false · {game.year} is empty"]);
+    for events in click_at(painted(&settled, "{game.year}", None)) {
         frames.frame(&mut d, events);
     }
     let end = key_press(egui::Key::End, egui::Modifiers::NONE);
     let typed = frames.frame(&mut d, vec![end, egui::Event::Text(" && {game.name}".into())]);
-    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite} && {game.name}"));
-    assert_eq!(now(&typed), ["Now: false · {game.favorite} is empty · {game.name} is empty"], "as typed");
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.year} && {game.name}"));
+    assert_eq!(now(&typed), ["Now: false · {game.year} is empty · {game.name} is empty"], "as typed");
     assert_eq!(next_row(&typed), next_row(&settled), "the rows under it stay where they are");
 
     // A value put in from the values list.
-    let (mut d, mut frames, settled) = shown_when("{game.favorite}");
-    for events in click_at(painted(&settled, "＋ Value", Some("{game.favorite}"))) {
+    let (mut d, mut frames, settled) = shown_when("{game.year}");
+    for events in click_at(painted(&settled, "＋ Value", Some("{game.year}"))) {
         frames.frame(&mut d, events);
     }
     let field = d.bind.take().expect("the list was asked for").id;
-    d.bind_pick = Some((field, "{game.played}".into()));
+    d.bind_pick = Some((field, "{game.region}".into()));
     let picked = frames.frame(&mut d, vec![]);
-    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.favorite}{game.played}"));
-    assert_eq!(now(&picked), ["Now: false · {game.favorite} is empty · {game.played} is empty"], "as put in");
+    assert_eq!(first(&d).common().visible_if.as_deref(), Some("{game.year}{game.region}"));
+    assert_eq!(now(&picked), ["Now: false · {game.year} is empty · {game.region} is empty"], "as put in");
     assert_eq!(next_row(&picked), next_row(&settled));
 }
 
@@ -1230,8 +1230,8 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
             element("type = \"text\"\ntext = \"x\"\nvisible_if = \"{game.favorite}\""),
             "visible_if",
             "{game.favorite}",
-            "Ever played",
-            "visible_if = \"{game.favorite}{game.played}\"",
+            "Release year",
+            "visible_if = \"{game.favorite}{game.year}\"",
         ),
         (
             element("type = \"text\"\ntext = \"Made by \""),
@@ -1278,9 +1278,9 @@ fn a_value_clicked_in_the_values_list_goes_into_its_field_as_one_step_to_undo() 
     }
     frames.frame(&mut d, vec![key_press(egui::Key::End, egui::Modifiers::NONE), egui::Event::Text(" && ".into())]);
     open_values(&mut d, &mut frames, "{game.favorite} && ");
-    click_value(&mut d, &mut frames, "Ever played");
+    click_value(&mut d, &mut frames, "Release year");
     let condition = |d: &CreatorDlg| first(d).common().visible_if.clone().unwrap_or_default();
-    assert_eq!(condition(&d), "{game.favorite} && {game.played}");
+    assert_eq!(condition(&d), "{game.favorite} && {game.year}");
     frames.window(&mut d, undo());
     assert_eq!(condition(&d), "{game.favorite} && ", "the value is taken out, what was typed stays");
     frames.window(&mut d, undo());
@@ -1299,7 +1299,7 @@ fn a_value_clicked_for_a_field_that_is_gone_goes_into_no_field() {
     // Undone while the list is open: the element is gone, and its field with it.
     frames.window(&mut d, vec![key_press(egui::Key::Z, egui::Modifiers::COMMAND)]);
     assert_eq!(d.sel, None);
-    click_value(&mut d, &mut frames, "Ever played");
+    click_value(&mut d, &mut frames, "Release year");
     // Back again and selected, it is as it was added.
     frames.window(&mut d, vec![key_press(egui::Key::Y, egui::Modifiers::COMMAND)]);
     d.sel = Some(ElPath::top(1));
