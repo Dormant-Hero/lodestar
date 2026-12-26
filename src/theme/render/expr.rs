@@ -19,6 +19,7 @@ pub(crate) use chips::Chips;
 pub(crate) use cond::{Check as ConditionCheck, Cond};
 use std::sync::Arc;
 pub(crate) use template::{Template, indexed};
+use walk::Use;
 pub(crate) use walk::each_written;
 
 /// The compiled form of a template text.
@@ -61,6 +62,13 @@ pub(crate) fn filled(text: &str, value: impl Fn(&str) -> String) -> String {
         lex::Piece::Text(text) => text.to_string(),
     };
     lex::pieces(text).map(piece).collect()
+}
+
+/// `text` is written in a way Lodestar reads only since 0.18.11: it names one item of a list
+/// (`{game.genres[0]}`), or is a condition with what conditions gained then (`cond::newer_form`).
+pub(crate) fn newer_form(text: &str, how: Use) -> bool {
+    bindings_in(text).any(|b| indexed(without_filters(b)).1.is_some())
+        || how == Use::Condition && cond::newer_form(text)
 }
 
 /// What reading `e` costs before any of its values: as much as its own texts are long.
