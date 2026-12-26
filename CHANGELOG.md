@@ -1,18 +1,28 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.25 — 26 December 2026
 
 ### Starting Steam games
-- **When Steam updates itself before a game starts, Lodestar says so**: "Steam is updating itself…", in desktop and
-  controller mode. Before, it only said that the game was starting.
-- **Steam's small windows no longer show when you press Play**: its "Launching…" window, its update and the window it
-  opens for the game's shaders stay out of sight from the moment they open, in desktop and controller mode. On KDE Plasma
-  6 they normally don't appear at all; on other desktops they can show for a moment, and Sway and Hyprland may keep them on the screen. A
+- **Steam's small windows no longer pop up when you press Play.** Its "Launching…" window, its update and the window it
+  opens for the game's shaders stay out of sight, in desktop and controller mode. On KDE Plasma 6 they normally don't
+  appear at all; on other desktops they can show for a moment, and Sway and Hyprland may keep them on the screen. A
   sign-in, a question, an error or any other window of Steam's shows as always.
-- **You can always get into Steam.** Show Steam's window works during its update too, and leaves Steam alone for the rest
-  of that launch. A Steam window you open yourself, from the tray, the app menu or the taskbar, also stays open.
-- When you cancel a launch, a game doesn't start or you close Lodestar meanwhile, Steam's windows are no longer left
-  minimised. With "Minimise Steam while playing" off, nothing is hidden.
+- **When Steam updates itself before a game starts, Lodestar says so**: "Steam is updating itself…". Before, it only
+  said that the game was starting.
+- **You can always get into Steam.** "Show Steam's window" works during its update too, and leaves Steam alone for the
+  rest of that launch. A Steam window you open yourself, from the tray, the app menu or the taskbar, also stays open.
+- Steam's windows are no longer left minimised when you cancel a launch, a game doesn't start or you close Lodestar
+  meanwhile.
+- If you switched off minimising Steam while you play, nothing is hidden.
+
+### Starting games through Heroic
+- **Heroic's window no longer opens when Lodestar starts it for a game**, with "Hide store launchers while playing" on.
+  This needs Heroic 2.22 or later; a Heroic that is already open works as before.
+- If the game hasn't started after 40 seconds, or Heroic closes before it, Heroic's window opens, so you can see a
+  sign-in or an error. You can open it sooner with the new "Show Heroic's window" while the game starts.
+- **Heroic is now minimised while you play, and closed after the game when Lodestar started it**, as your settings say,
+  also when it comes from Flathub or from Arch's and CachyOS's own package. Lodestar often didn't recognise it before.
+- Lodestar no longer says that a game is running while Heroic is still setting it up for its first start.
 
 ### Save backups
 - **Tick all**: on a new computer, tick every game with backups at once, then "Restore latest for these" puts them all
@@ -21,20 +31,13 @@
 - **Lodestar now tells you when a save folder you added looks wrong**: it has only settings or logs, it is the folder the
   game is installed in, or nothing in it changed the last times you played. The game's page then has one line with
   "Choose another folder" and "It's right". The folder is still backed up, and nothing is removed.
-- The question before restoring many games at once now always fits the window.
 - After restoring many games at once, those that couldn't be restored come first, and the list of games stays in sight.
+- The question before restoring many games at once now always fits the window.
 - The rows of the Save backups page no longer overlap.
 
-### Starting games through Heroic
-- **Heroic's window no longer opens when Lodestar starts it for a game**, with "Hide store launchers while playing" on.
-  This needs Heroic 2.22 or later; a Heroic that is already open works as before.
-- If the game hasn't started after 40 seconds, or Heroic closes before it, Heroic's window opens, so you can see a
-  sign-in or an error. You can open it sooner with the new "Show Heroic's window" while the game starts.
-- Heroic from Arch's and CachyOS's own package is now minimised while you play, and closed after the game when Lodestar
-  started it, as your settings say. Lodestar didn't recognise it before.
-- The same now works for Heroic from Flathub when Lodestar started it. It stayed open before.
-- **A game's first start through Heroic no longer counts as playing too early.** Lodestar took Heroic's set-up of the game
-  for the game itself, so it said that the game was running, and Heroic's window didn't open if the start then failed.
+### Themes
+- Imported Playnite fullscreen themes whose bottom bar or top bar was cut off or too tall now fit the screen. Import the
+  theme again to get the change.
 
 ## 0.18.24 — 25 December 2026
 

@@ -80,6 +80,13 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.18.25" date="2026-12-26" type="stable">
+      <description>
+        <p>Steam's small windows and Heroic's window stay out of sight when you start a game, and open when they need
+          you. Save backups: tick every game at once to restore them all on a new computer, and Lodestar says when a save
+          folder you added looks wrong.</p>
+      </description>
+    </release>
     <release version="0.18.24" date="2026-12-25" type="stable">
       <description>
         <p>Save backups, now marked Experimental, find where a game saves now, also on a new computer and between a
