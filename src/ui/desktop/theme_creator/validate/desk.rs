@@ -1,12 +1,12 @@
 //! The Check page's lines about what the desktop window can't use in a desktop part: actions,
 //! slots, states and the part's variables.
 
-use super::{Finding, Level, Listed, bindings, condition_said, note_place, plain_reason, texts};
+use super::{Finding, Level, Listed, bindings, condition_said, note_place, plain_reason};
 use crate::theme::model::notes::element_place;
 use crate::theme::model::states::{NOT_CHANGED_YET, NOT_OVERRIDABLE};
 use crate::theme::render::actions::{self, Act, Context, Problem};
 use crate::theme::render::bind::read_var_as;
-use crate::theme::render::expr::bindings_in;
+use crate::theme::render::expr::{bindings_in, each_written};
 use crate::theme::render::{AHEAD, TEXT_SHOWN, looks_ahead};
 use crate::theme::*;
 
@@ -164,12 +164,9 @@ impl Walk<'_, '_> {
         let own = e.without_children();
         let states: Vec<Element> =
             c.states.iter().flatten().enumerate().map(|(i, s)| self.state(at, &own, i + 1, s)).collect();
-        let mut read: Vec<&str> = texts(e);
-        read.extend(states.iter().flat_map(texts));
-        read.extend(c.active_if.as_deref());
-        read.extend(c.states.iter().flatten().filter_map(|s| s.when.as_deref()));
-        if let Some(Tooltip::Text(tip)) = c.tooltip.as_deref() {
-            read.push(tip);
+        let mut read: Vec<&str> = vec![];
+        for e in std::iter::once(e).chain(&states) {
+            each_written(e, &mut |_, text, _| read.push(text));
         }
         match c.action.as_deref() {
             Some(model::Action::One(a)) => read.push(a),

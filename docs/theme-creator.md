@@ -124,7 +124,7 @@ creator does this for you when you add an element while a variant is chosen).
   console looks, and jump to editing them.
 * **Check** — what would stop the theme working, what looks like a mistake (a misspelled
   value, a missing picture, an element off the screen, two elements with the same name), in
-  plain words, with *Show* to go to the element.
+  plain words, with *Show* to go to the element, or straight to the setting when it is about one.
 * **Theme file** — the whole `theme.toml`, for anything the pages don't cover.
 
 ## Testing and sharing
