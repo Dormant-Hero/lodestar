@@ -19,6 +19,7 @@ use super::hygiene::{Proc, helper_words, is_heroic_main, is_heroic_process};
 use super::spawn::is_heroic_link;
 use super::{Resolved, hygiene};
 use crate::model::GameId;
+use crate::procfs;
 use crossbeam_channel::Sender;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -203,6 +204,11 @@ impl Watch {
         self.asked = true;
     }
 
+    /// Heroic is setting the game up ([`is_setup_step`]): the wait for the game starts after that.
+    pub(super) fn at_work(&mut self, now: Instant) {
+        self.sent = now;
+    }
+
     /// Something else shows Heroic's window: not to be opened by itself any more.
     pub(super) fn leave(&mut self) {
         self.done = true;
@@ -269,6 +275,23 @@ impl Watch {
     }
 }
 
+/// Whether a process in the game's folder is Heroic preparing the game, not the game. Before a
+/// game's first start Heroic runs the store's set-up (GOG's script interpreter, redistributables)
+/// through Wine from that folder, which can take a while and says nothing about the start itself.
+///
+/// It gives those steps Proton's verb `run`, and names the game (`HEROIC_APP_NAME`) only when it
+/// starts it. In doubt it is the game.
+pub(super) fn is_setup_step(env: Option<&[u8]>, cmdline: &[String]) -> bool {
+    let var = |name: &str| procfs::env_entries(env.unwrap_or_default()).find(|(k, _)| *k == name.as_bytes());
+    if var("HEROIC_APP_NAME").is_some() {
+        return false;
+    }
+    var("PROTON_VERB").is_some_and(|(_, v)| matches!(v, b"run" | b"runinprefix"))
+        || cmdline.iter().any(|a| a == "/VERYSILENT")
+        // Heroic's own child, about to become one or the other.
+        || is_heroic_process(cmdline)
+}
+
 /// The process that draws Heroic's page.
 fn is_heroic_page(cmdline: &[String]) -> bool {
     is_heroic_process(cmdline) && helper_words(cmdline).iter().any(|a| a == "--type=renderer")
@@ -277,6 +300,24 @@ fn is_heroic_page(cmdline: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_up_steps_are_told_from_the_game() {
+        let words = |s: &str| s.split('|').map(str::to_string).collect::<Vec<_>>();
+        let step = |env: &str, c: &str| is_setup_step(Some(env.replace('|', "\0").as_bytes()), &words(c));
+        let isi = "S:\\tools\\redist\\gog\\__redist\\ISI\\scriptinterpreter.exe|/VERYSILENT|/ProductId=1";
+        assert!(step("WINEPREFIX=/p|PROTON_VERB=run", "python3|/umu/umu-run"));
+        assert!(step("PROTON_VERB=runinprefix", "wine|cmd|/c"));
+        assert!(step("PROTON_VERB=run", isi));
+        assert!(is_setup_step(None, &words(isi)), "its environment can't be read");
+        assert!(step("HOME=/h", "/app/bin/heroic/heroic heroic://launch?appName=a"));
+        // The game, whatever the player set for it.
+        assert!(!step("HEROIC_APP_NAME=1|PROTON_VERB=waitforexitandrun", "S:\\Games\\Rayman2.exe"));
+        assert!(!step("HEROIC_APP_NAME=1|PROTON_VERB=run", "S:\\Games\\Rayman2.exe"));
+        assert!(!step("PROTON_VERB=waitforexitandrun", "Z:\\g\\a.exe"), "a game added by hand");
+        assert!(!step("HOME=/h", "/g/a/start.sh"));
+        assert!(!is_setup_step(None, &words("/g/a/game")));
+    }
 
     #[test]
     fn only_a_start_link_with_its_parts_named_gets_the_word() {

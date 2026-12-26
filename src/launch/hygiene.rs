@@ -175,6 +175,8 @@ pub struct Proc {
     pub prefix: Option<PathBuf>,
     /// `TAG_VAR` from its environment.
     pub tag: Option<String>,
+    /// Heroic setting a game up, not the game (only told for processes with one of the above).
+    pub heroic_setup: bool,
     /// Its pids in nested pid namespaces (Flatpak, pressure-vessel): `_NET_WM_PID` holds those.
     pub nspids: Vec<i32>,
 }
@@ -595,7 +597,7 @@ impl Launch {
     /// The game of a Heroic launch runs (its `Started` comes by way of the UI, which may be a
     /// moment behind).
     fn heroic_game_runs(&self, procs: &[Proc]) -> bool {
-        self.in_folder(procs).any(|p| !self.heroic_before.contains(&(p.pid, p.start)))
+        self.in_folder(procs).any(|p| !p.heroic_setup && !self.heroic_before.contains(&(p.pid, p.start)))
     }
 
     fn tagged(&self, p: &Proc) -> bool {
@@ -1042,7 +1044,11 @@ impl<S: Sys> Hygiene<S> {
         let Some(l) = self.launches.get_mut(&id) else { return };
         let procs = self.sys.procs();
         let game = l.heroic_game_runs(&procs);
+        let sets_up = l.in_folder(&procs).any(|p| p.heroic_setup);
         let Some(w) = l.heroic.as_mut() else { return };
+        if sets_up {
+            w.at_work(now);
+        }
         if w.still_closed() {
             self.closed_heroic =
                 procs.iter().find(|p| !p.zombie && is_heroic_main(&p.cmdline)).map(|p| (p.pid, p.start));
@@ -1492,6 +1498,7 @@ pub fn read_procs(root: &Path) -> Vec<Proc> {
                     q.tag = Some(String::from_utf8_lossy(v).into_owned());
                 }
             }
+            q.heroic_setup = (q.prefix.is_some() || q.tag.is_some()) && heroic::is_setup_step(Some(&env), &q.cmdline);
         }
         if q.prefix.is_some() || q.tag.is_some() || is_heroic_process(&q.cmdline) {
             q.exe = std::fs::read_link(dir.join("exe")).ok();
@@ -2045,6 +2052,28 @@ mod tests {
 
     /// Heroic hides its window when it gets to the link: the player's wish waits for that, and is
     /// the only time the window opens, unless they ask again.
+    /// The store's set-up runs from the game's folder before a first start. It isn't the game, and
+    /// Heroic doesn't need the player while it runs.
+    #[test]
+    fn the_wait_for_the_game_starts_after_its_set_up() {
+        let w = Fake::default();
+        w.0.lock().unwrap().procs = heroic_world();
+        let t0 = Instant::now();
+        let (mut h, _) = quiet_heroic(&w, t0);
+        let folder = h.launches[&3].info.folder.clone().unwrap();
+        seconds(&mut h, t0, 0, 9);
+        let mut step = proc_(50, 1, "python3|/umu/umu-run");
+        (step.cwd, step.heroic_setup) = (Some(folder), true);
+        w.0.lock().unwrap().procs.push(step);
+        seconds(&mut h, t0, 10, 99);
+        assert_eq!(opened(&w), 0, "set up for a minute and a half");
+        w.0.lock().unwrap().procs.retain(|p| p.pid != 50);
+        seconds(&mut h, t0, 100, 135);
+        assert_eq!(opened(&w), 0);
+        seconds(&mut h, t0, 136, 145);
+        assert_eq!(opened(&w), 1, "no game after it");
+    }
+
     #[test]
     fn the_player_can_open_a_closed_heroic_at_any_moment() {
         let at = |t0: Instant, s| t0 + Duration::from_secs(s);
