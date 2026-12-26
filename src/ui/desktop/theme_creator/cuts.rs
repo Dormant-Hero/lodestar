@@ -1,7 +1,7 @@
 //! The Check page's lines about where a limit cuts a desktop part off. How much a part holds
 //! follows the game it shows, so each part is laid out for the preview's game, out of sight, in
 //! the largest window, and the renderer says what it left out or no longer makes ahead. A font of
-//! the theme that is too slow for the parts has a line here too.
+//! the theme that is too slow for the parts, or for the controller screens, has a line here too.
 
 use super::doc::Doc;
 use super::preview::Preview;
@@ -51,7 +51,13 @@ impl Preview {
         if (!known || again) && !ui.input(|i| i.pointer.any_down()) {
             let left = if known { self.cuts.again - 1 } else { LOOKS };
             let drawn = !doc.file.desktop.views.is_empty();
-            let found = if drawn { self.find_cuts(ui, st, doc) } else { vec![] };
+            let mut found = if drawn { self.find_cuts(ui, st, doc) } else { vec![] };
+            if doc.file.theme.controller_mode {
+                let theme = self.ensure_theme(doc);
+                let line =
+                    |file| slow_font(file, &theme, "The controller screens use Lodestar's own font in its place.");
+                found.extend(st.fonts.heavy_fonts(&theme).into_iter().map(line));
+            }
             let again = if drawn && st.images.waiting() > 0 { left } else { 0 };
             self.cuts = Cuts { found_for: Some(found_for), found, again, looked_in: frame };
         }
@@ -81,7 +87,9 @@ impl Preview {
                 }
             }
         }
-        found.extend(st.fonts.slow_fonts(&theme).into_iter().map(|file| slow_font(file, &theme)));
+        let instead = "The parts of the desktop use Lodestar's own font in its place, until the theme's fonts are loaded \
+                       again.";
+        found.extend(st.fonts.slow_fonts(&theme).into_iter().map(|file| slow_font(file, &theme, instead)));
         found
     }
 }
@@ -189,12 +197,11 @@ fn finding(cut: &Cut, game: Option<&str>) -> Finding {
     Finding { level, text, at: None, key: Some(format!("desktop.views.{}", cut.part.key())) }
 }
 
-/// The line for the font in `file`, which was too slow.
-fn slow_font(file: &Path, theme: &Theme) -> Finding {
+/// The line for the font in `file`, which is too slow. `instead` says what is drawn in another.
+fn slow_font(file: &Path, theme: &Theme, instead: &str) -> Finding {
     let name = theme.dir().and_then(|dir| file.strip_prefix(dir).ok()).unwrap_or(file).display();
     let text = format!(
-        "The font “{name}” takes too long to draw. The parts of the desktop use Lodestar's own font in its place, \
-         until the theme's fonts are loaded again. Use another font, or a simpler version of this one."
+        "The font “{name}” takes too long to draw. {instead} Use another font, or a simpler version of this one."
     );
     Finding { level: Level::Warning, text, at: None, key: None }
 }

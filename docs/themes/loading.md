@@ -188,6 +188,11 @@ the games are scrolled or the size of the interface changes. The exception is Na
 Its fonts take several times as long as others, and one may be left out when a 4K window full of small tiles with
 many texts is scrolled, or on a slow computer one with tiles of the usual size.
 
+The controller screens are looked after when the theme is loaded instead: some letters and words are tried in each
+of its font files, and a file that takes far more than any real font does isn't used there. Lodestar's own font is
+drawn in its place, and the Check page names the file. None of the thousands of ordinary fonts tried takes that
+much, Nastaliq included.
+
 A part takes out the pictures whose stand-in got no room, and is laid out again, at most 8 times over
 ([boxes.md](boxes.md)); pictures still short of room after that stay where they are.
 
