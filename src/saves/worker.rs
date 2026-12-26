@@ -339,6 +339,19 @@ pub struct Totals {
     pub away: Option<PathBuf>,
 }
 
+/// The backup folder isn't there now, and what a backup didn't get to for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Away {
+    pub folder: PathBuf,
+    pub games: Vec<(GameId, String)>,
+}
+
+impl Away {
+    fn new(folder: PathBuf, games: &[GameInfo]) -> Away {
+        Away { folder, games: games.iter().map(|g| (g.id, g.game.name.clone())).collect() }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Done {
     Progress {
@@ -354,8 +367,7 @@ pub enum Done {
         /// The folders of a game's saves that couldn't be read: what is in them isn't backed up.
         unread: Vec<(GameId, Vec<PathBuf>)>,
         tidy: Tidy,
-        /// The backup folder isn't there now, and these games weren't looked at for it (their names).
-        away: Option<(PathBuf, Vec<String>)>,
+        away: Option<Away>,
     },
     /// The folder the player picked, and the one for the backups; Err: it can't be made.
     Folder(Result<(PathBuf, PathBuf), String>),
@@ -797,7 +809,7 @@ fn do_job(
                 }
                 // (Before each: a drive may go any time.)
                 if let Some(folder) = ctx.away() {
-                    away = Some((folder, games[i..].iter().map(|g| g.game.name.clone()).collect()));
+                    away = Some(Away::new(folder, &games[i..]));
                     break;
                 }
                 let m = the_list(ctx, list);
@@ -828,7 +840,7 @@ fn do_job(
                 if matches!(r, Outcome::Failed(_))
                     && let Some(folder) = ctx.away()
                 {
-                    away = Some((folder, games[i..].iter().map(|g| g.game.name.clone()).collect()));
+                    away = Some(Away::new(folder, &games[i..]));
                     break;
                 }
                 match &r {
@@ -2264,8 +2276,8 @@ mod tests {
             let Some(Done::BackedUp { results, away, .. }) = got.into_inner().pop() else { panic!() };
             assert_eq!(results.len(), at_write, "{results:?}");
             assert!(results.iter().all(|r| matches!(r.2, Outcome::Made(_))));
-            let left = ["One", "Two", "Three"][at_write..].iter().map(|n| n.to_string()).collect();
-            assert_eq!(away, Some((mount.clone(), left)));
+            let games = (1..).zip(["One", "Two", "Three"].map(String::from)).skip(at_write).collect();
+            assert_eq!(away, Some(Away { folder: mount.clone(), games }));
             assert_eq!(mount.exists(), stays);
             assert!(!stays || fs::read_dir(&mount).unwrap().next().is_none(), "nothing is made there");
             assert_eq!(store::game_dirs(&drive).len(), at_write);
