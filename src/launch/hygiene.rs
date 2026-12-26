@@ -2050,8 +2050,6 @@ mod tests {
         }
     }
 
-    /// Heroic hides its window when it gets to the link: the player's wish waits for that, and is
-    /// the only time the window opens, unless they ask again.
     /// The store's set-up runs from the game's folder before a first start. It isn't the game, and
     /// Heroic doesn't need the player while it runs.
     #[test]
@@ -2074,6 +2072,8 @@ mod tests {
         assert_eq!(opened(&w), 1, "no game after it");
     }
 
+    /// Heroic hides its window when it gets to the link: the player's wish waits for that, and is
+    /// the only time the window opens, unless they ask again.
     #[test]
     fn the_player_can_open_a_closed_heroic_at_any_moment() {
         let at = |t0: Instant, s| t0 + Duration::from_secs(s);
