@@ -103,6 +103,7 @@ impl Ctx {
         let mut env = Env::detect(&ctx.home, roots, self.never());
         env.backups = Some(self.folder.clone());
         env.chosen = self.chosen;
+        env.data = self.paths.data_dir.clone();
         // Epic's own launcher, also where the player said it is (Settings → Libraries).
         for d in crate::scan::epic_launcher::data_dirs(&ctx) {
             if !env.epic.contains(&d) {
@@ -823,9 +824,18 @@ fn do_job(
                 {
                     r = Outcome::Failed(why);
                 }
+                // The drive went while it was backed up: it is as the games not looked at yet.
+                if matches!(r, Outcome::Failed(_))
+                    && let Some(folder) = ctx.away()
+                {
+                    away = Some((folder, games[i..].iter().map(|g| g.game.name.clone()).collect()));
+                    break;
+                }
                 match &r {
                     Outcome::Made(b) | Outcome::Settings(b) => {
-                        log::info!("save backups: {}: backed up ({b} bytes)", g.game.name)
+                        log::info!("save backups: {}: backed up ({b} bytes)", g.game.name);
+                        // (Now: the place its drive goes, empty, isn't taken for it by the next game.)
+                        ctx.note_folder();
                     }
                     Outcome::Same => log::info!("save backups: {}: no changes since the last backup", g.game.name),
                     // Not why: it may name a file in a folder of the player's settings.
@@ -842,9 +852,6 @@ fn do_job(
             }
             keep_seen(&ctx.journal_dir(), seen);
             // This job's backups are kept whatever their time says (a clock set back).
-            if !made.is_empty() {
-                ctx.note_folder();
-            }
             let tidy = ctx.tidy(the_list(ctx, list), &made);
             send(Done::BackedUp { kind, results, open, unread, tidy, away });
         }
@@ -1327,6 +1334,12 @@ fn changed_since(
         })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What a test does right before a backup is written.
+    static BEFORE_WRITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
 /// [`back_up_into`], for tests.
 #[cfg(test)]
 pub fn back_up(
@@ -1574,6 +1587,12 @@ fn back_up_found(
         partial: !l.found.unread.is_empty(),
         there: env.chosen,
     };
+    #[cfg(test)]
+    BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));
+    // (Reading the saves took a while. Where its drive goes, an empty folder may stay.)
+    if env.chosen && super::away::is_away(&env.data, folder) {
+        return Outcome::Failed("the backup folder isn't there".into());
+    }
     match archive::write_about(&path, &plan, &about) {
         Ok(idx) => {
             if let Some(n) = newest
@@ -2209,6 +2228,48 @@ mod tests {
         // Its source chosen: backed up, so not listed.
         assert_eq!(survey(&games, &env, Some(&m), &[CloudSource::Ea]).len(), 2);
         assert!(!home.join("backups").exists());
+    }
+
+    /// The drive goes between two games, or right before a backup is written: nothing is made where it goes,
+    /// no backup counts as failed, and the games left are named.
+    #[test]
+    fn a_drive_that_goes_while_games_are_backed_up() {
+        for (at_write, stays) in [(1, true), (1, false), (0, false)] {
+            let t = tempfile::tempdir().unwrap();
+            // The folder is the very place the drive is mounted.
+            let (mount, drive) = (t.path().join("usb"), t.path().join("drive"));
+            fs::create_dir(&mount).unwrap();
+            let ctx = Ctx { folder: mount.clone(), chosen: true, ..test_ctx(t.path()) };
+            let games = ["One", "Two", "Three"].into_iter().zip(1..).map(|(name, id)| {
+                let own = t.path().join("saves").join(name);
+                fs::create_dir_all(&own).unwrap();
+                fs::write(own.join("a.sav"), name).unwrap();
+                let game = archive::GameRef { source: "manual".into(), source_id: name.into(), name: name.into() };
+                GameInfo { id, game, own: vec![own], ..Default::default() }
+            });
+            let job = Job::Backup { games: games.collect(), kind: Kind::Timed, by_hand: false };
+            let (mut n, from, to) = (0, mount.clone(), drive.clone());
+            BEFORE_WRITING.set(Some(Box::new(move || {
+                if n == at_write {
+                    fs::rename(&from, &to).unwrap();
+                    if stays {
+                        fs::create_dir(&from).unwrap();
+                    }
+                }
+                n += 1;
+            })));
+            let got = std::cell::RefCell::new(vec![]);
+            do_job(&ctx, job, &mut None, &Default::default(), &|d| got.borrow_mut().push(d), &|| false);
+            BEFORE_WRITING.set(None);
+            let Some(Done::BackedUp { results, away, .. }) = got.into_inner().pop() else { panic!() };
+            assert_eq!(results.len(), at_write, "{results:?}");
+            assert!(results.iter().all(|r| matches!(r.2, Outcome::Made(_))));
+            let left = ["One", "Two", "Three"][at_write..].iter().map(|n| n.to_string()).collect();
+            assert_eq!(away, Some((mount.clone(), left)));
+            assert_eq!(mount.exists(), stays);
+            assert!(!stays || fs::read_dir(&mount).unwrap().next().is_none(), "nothing is made there");
+            assert_eq!(store::game_dirs(&drive).len(), at_write);
+        }
     }
 
     /// A backup's contents are read from its index, only in the backup folder.
