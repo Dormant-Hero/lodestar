@@ -282,7 +282,8 @@ fn a_themes_font_is_looked_at_once_it_is_there() {
     assert_eq!(look(), 0, "drawn in Lodestar's own font");
     let found = (0..500).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(20));
-        look() == 1
+        // Its letters are too large for the part, and too heavy for the controller screens.
+        look() == 2
     });
     assert!(found);
 }
@@ -314,9 +315,39 @@ fn a_font_too_slow_to_draw_is_named() {
     });
     let found = found.unwrap();
     let said = "The font “fonts/own.ttf” takes too long to draw. The parts of the desktop use Lodestar's own font in \
-                its place,";
+                its place, until the theme's fonts are loaded again.";
     assert!(found.text.starts_with(said) && found.level == Level::Warning, "{}", found.text);
     assert_eq!([look(), look()], [[found.clone()], [found]], "still, with the text in Lodestar's font");
+}
+
+#[test]
+fn a_font_too_heavy_for_the_controller_screens_is_named_if_the_theme_has_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("t");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("own.ttf"), crate::theme::fonts::font_of_squares(2_500)).unwrap();
+    for controller_mode in [true, false] {
+        let mut st = library(dir.path(), 1, 0);
+        let file =
+            format!("[theme]\nname = \"T\"\ncontroller_mode = {controller_mode}\n[fonts]\nregular = \"own.ttf\"\n");
+        let doc = Doc::new("t".into(), folder.clone(), &file).unwrap();
+        let mut shown = Preview::default();
+        let mut found = vec![];
+        while found.is_empty() && !st.fonts.settled() || shown.cuts.found_for.is_none() {
+            let ctx = st.ctx().clone();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let theme = shown.ensure_theme(&doc);
+                st.fonts.ensure(&ctx, &[&theme]);
+                found = shown.cuts(ui, &mut st, &doc).to_vec();
+            });
+            out.textures_delta.clear();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let texts: Vec<&str> = found.iter().map(|f| f.text.as_str()).collect();
+        let said = "The font “own.ttf” takes too long to draw. The controller screens use Lodestar's own font in its place. \
+                    Use another font, or a simpler version of this one.";
+        assert_eq!(texts, if controller_mode { vec![said] } else { vec![] });
+    }
 }
 
 #[test]

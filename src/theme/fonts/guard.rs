@@ -185,8 +185,17 @@ impl FontRegistry {
 
     /// The files of `theme` that were too slow.
     pub fn slow_fonts(&self, theme: &Theme) -> Vec<&Path> {
+        self.own_files(theme, |own| own.slow.get())
+    }
+
+    /// The files of `theme` that are too heavy for controller views.
+    pub fn heavy_fonts(&self, theme: &Theme) -> Vec<&Path> {
+        self.own_files(theme, |own| own.heavy)
+    }
+
+    fn own_files(&self, theme: &Theme, which: impl Fn(&OwnFont) -> bool) -> Vec<&Path> {
         let keys = self.wanted.get(&theme.key).into_iter().flat_map(HashMap::values);
-        let own = keys.filter_map(|key| self.own.get(key)).filter(|own| own.slow.get());
+        let own = keys.filter_map(|key| self.own.get(key)).filter(|own| which(own));
         let mut files: Vec<&Path> = own.map(|own| own.file.as_path()).collect();
         files.sort_unstable();
         files.dedup();
