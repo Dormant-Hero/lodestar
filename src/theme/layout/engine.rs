@@ -359,7 +359,9 @@ fn in_line<T>(ch: &Node<T>, g: f32) -> bool {
 /// Some never agree: a text beside a wide cover takes two lines, which make the cover smaller,
 /// and beside that it takes one, which makes the cover wide again. A cover measured by the lower
 /// rows and arranged by the taller ones would push the text past the grid's edge, so the last
-/// measuring goes by the taller of the last two (`keep_taller_rows`), and both fit.
+/// measuring goes by the taller of the last two (`keep_taller_rows`), and both fit in a grid by
+/// itself. In a grid inside another the text can still end past the edge, however often the tree
+/// is measured.
 const MEASURINGS: usize = 5;
 
 /// Drops what the last layout's measurings left for each other.
