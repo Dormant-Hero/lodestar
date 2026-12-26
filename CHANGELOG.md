@@ -8,6 +8,10 @@
 - Lodestar also looks for the backup folder once more right before it writes a backup, in case its drive was just
   unplugged.
 
+### Themes
+- **A font that takes seconds to draw no longer freezes controller mode.** Lodestar uses its own font in its place, and
+  the theme creator's Check page names the file.
+
 ## 0.18.25 — 26 December 2026
 
 ### Starting Steam games
