@@ -1905,6 +1905,7 @@ impl AppState {
     fn use_backup_folder(&mut self, to: Option<PathBuf>) {
         let usual = crate::saves::default_folder(&self.paths);
         self.config.save_backups.folder = to.filter(|to| *to != usual);
+        self.saves.timer.moved = true;
         self.save_config();
         self.saves_folder_changed();
     }
@@ -2268,7 +2269,7 @@ impl AppState {
                 }
             }
             Done::BackedUp { kind, results, open, unread, tidy, away } => {
-                if let Some(crate::saves::worker::Away { folder, games }) = away {
+                if let Some(crate::saves::worker::Away { folder, games, later }) = away {
                     if kind == Kind::AfterPlay {
                         self.missed(games.iter().map(|(id, _)| *id));
                     }
@@ -2280,7 +2281,8 @@ impl AppState {
                             (_, true) => "No saves were backed up".to_string(),
                             (more, false) => format!("{} games weren't backed up", more.len()),
                         };
-                        self.notify_error_unlogged(format!("{what}: the backup folder isn't there ({why})."));
+                        let then = if later { " It will be once the folder is back." } else { "" };
+                        self.notify_error_unlogged(format!("{what}: the backup folder isn't there ({why}).{then}"));
                     }
                     self.count_saves();
                     if results.is_empty() {

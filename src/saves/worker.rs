@@ -344,12 +344,9 @@ pub struct Totals {
 pub struct Away {
     pub folder: PathBuf,
     pub games: Vec<(GameId, String)>,
-}
-
-impl Away {
-    fn new(folder: PathBuf, games: &[GameInfo]) -> Away {
-        Away { folder, games: games.iter().map(|g| (g.id, g.game.name.clone())).collect() }
-    }
+    /// They were just played, and have saves to back up once it is back: not a game whose store's cloud keeps
+    /// them, or without any.
+    pub later: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -809,7 +806,7 @@ fn do_job(
                 }
                 // (Before each: a drive may go any time.)
                 if let Some(folder) = ctx.away() {
-                    away = Some(Away::new(folder, &games[i..]));
+                    away = Some(folder_away(folder, &games[i..], kind, &env, the_list(ctx, list), &ctx.cloud_backed));
                     break;
                 }
                 let m = the_list(ctx, list);
@@ -840,7 +837,7 @@ fn do_job(
                 if matches!(r, Outcome::Failed(_))
                     && let Some(folder) = ctx.away()
                 {
-                    away = Some(Away::new(folder, &games[i..]));
+                    away = Some(folder_away(folder, &games[i..], kind, &env, the_list(ctx, list), &ctx.cloud_backed));
                     break;
                 }
                 match &r {
@@ -1006,6 +1003,19 @@ fn added_roots(g: &GameInfo, l: &find::Located) -> Vec<(PathBuf, archive::Added)
         each.then(|| (root.clone(), archive::Added::Files))
     };
     l.found.roots.iter().filter_map(of).collect()
+}
+
+/// The backup folder isn't there: these games weren't backed up.
+fn folder_away(
+    folder: PathBuf,
+    games: &[GameInfo],
+    kind: Kind,
+    env: &Env,
+    m: Option<&Manifest>,
+    backed: &[CloudSource],
+) -> Away {
+    let later = kind == Kind::AfterPlay && survey(games, env, m, backed).is_empty();
+    Away { folder, games: games.iter().map(|g| (g.id, g.game.name.clone())).collect(), later }
 }
 
 /// A restore that wasn't begun.
@@ -2277,7 +2287,7 @@ mod tests {
             assert_eq!(results.len(), at_write, "{results:?}");
             assert!(results.iter().all(|r| matches!(r.2, Outcome::Made(_))));
             let games = (1..).zip(["One", "Two", "Three"].map(String::from)).skip(at_write).collect();
-            assert_eq!(away, Some(Away { folder: mount.clone(), games }));
+            assert_eq!(away, Some(Away { folder: mount.clone(), games, later: false }));
             assert_eq!(mount.exists(), stays);
             assert!(!stays || fs::read_dir(&mount).unwrap().next().is_none(), "nothing is made there");
             assert_eq!(store::game_dirs(&drive).len(), at_write);

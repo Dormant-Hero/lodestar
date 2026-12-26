@@ -149,6 +149,10 @@ pub struct Timer {
     looked: Option<Instant>,
     /// The games (by key) whose saves changed since: backed up next.
     changed: HashSet<String>,
+    /// The missed games backed up since the folder is back, by name: said once all are ([`Schedule::missed`]).
+    caught_up: Vec<String>,
+    /// Another folder was chosen since, or the same one made again: not the one that was away.
+    pub(super) moved: bool,
     /// A timed backup failed, and it was said (once a run; the log has each).
     told: bool,
 }
@@ -208,7 +212,19 @@ impl AppState {
             s.again.remove(&key);
             s.missed.insert(key);
         }
+        self.saves.timer.moved = false;
         self.keep_schedule();
+    }
+
+    /// The missed games are caught up on: said once for all, and only if a backup was made.
+    fn say_caught_up(&mut self) {
+        let said = match std::mem::take(&mut self.saves.timer.caught_up).as_slice() {
+            [] => return,
+            [one] => format!("{one} is backed up now."),
+            more => format!("{} games are backed up now.", more.len()),
+        };
+        let back = if self.saves.timer.moved { "" } else { "The backup folder is back: " };
+        self.notify_long(format!("{back}{said}"));
     }
 
     /// The game was looked at some other way: there is nothing left to catch up on.
@@ -255,6 +271,7 @@ impl AppState {
         let c = &self.config.save_backups;
         let (on, timed) = (c.enabled, c.timed());
         if !on || !timed && self.schedule().missed.is_empty() {
+            self.say_caught_up();
             self.saves.timer.at = None;
             return;
         }
@@ -272,6 +289,7 @@ impl AppState {
         } else if self.back_up_due(crate::model::now_unix()) {
             WAIT
         } else {
+            self.say_caught_up();
             self.look_for_changes()
         };
         self.saves.timer.at = Some(Instant::now() + next);
@@ -351,7 +369,11 @@ impl AppState {
         for (id, name, r) in results {
             let game = self.library.get(*id).map(|g| (self.config.save_backups.key(g), self.game_when(g)));
             if let Some((key, when)) = game {
+                let missed = self.schedule().missed.contains(&key);
                 self.schedule().done(key, when, r, now);
+                if missed && matches!(r, Outcome::Made(_) | Outcome::Settings(_)) {
+                    self.saves.timer.caught_up.push(name.clone());
+                }
             }
             match r {
                 Outcome::Made(_) | Outcome::Settings(_) => self.look_again(*id),
@@ -363,6 +385,10 @@ impl AppState {
             }
         }
         self.keep_schedule();
+        // (Those left wait, for their emulator to close.)
+        if results.is_empty() && !away && self.launcher.active_games().is_empty() {
+            self.say_caught_up();
+        }
         // None looked at (another Lodestar has the backups, or a game started): later.
         let next = match results.is_empty() {
             _ if away => EVERY,

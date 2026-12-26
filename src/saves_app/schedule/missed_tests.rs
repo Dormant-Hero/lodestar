@@ -334,7 +334,7 @@ fn what_wasnt_reached_stays() {
     w.st.saves.totals.as_mut().unwrap().away = None;
     let folder = w.root.join("usb/backups");
     let games = vec![(w.ids[0], String::new()), (w.ids[2], String::new())];
-    let then = done(&w, Some(Away { folder: folder.clone(), games }));
+    let then = done(&w, Some(Away { folder: folder.clone(), games, later: false }));
     w.st.saves_done(then);
     settle(&mut w.st);
     assert_eq!(w.missed(), 2);
@@ -361,6 +361,46 @@ fn another_folder_meanwhile() {
         w.go_on();
         assert_eq!((w.kinds(0), w.missed()), (vec![Kind::Timed], 0), "again: {again}");
     }
+}
+
+/// After the play it is said that the backup follows, and once the folder is back that it was made: one notice
+/// for all, and none when nothing was.
+#[test]
+fn what_is_said() {
+    for (n, text, moved, then) in [
+        (1, "second", false, Some("The backup folder is back: Made-up Quest 00 is backed up now.")),
+        (3, "second", false, Some("The backup folder is back: 3 games are backed up now.")),
+        (1, "second", true, Some("Made-up Quest 00 is backed up now.")),
+        (2, "first", false, None),
+    ] {
+        let mut w = world(n);
+        (0..n).for_each(|i| w.play(i, text));
+        let said = |w: &World| w.st.toasts.iter().map(|t| t.text.clone()).collect::<Vec<_>>();
+        let [first] = &said(&w)[..] else { panic!("{:?}", said(&w)) };
+        assert!(first.starts_with("Made-up Quest 00 wasn't backed up: the backup folder isn't there ("), "{first}");
+        assert!(first.ends_with("usb/backups). It will be once the folder is back."), "{first}");
+        w.st.toasts.clear();
+        if moved {
+            let other = w.root.join("other");
+            w.st.choose_backup_folder(&other);
+            settle(&mut w.st);
+        } else {
+            w.back();
+        }
+        w.go_on();
+        w.tick();
+        assert_eq!(said(&w), Vec::from_iter(then.map(String::from)));
+    }
+}
+
+/// One with nothing to back up isn't promised a backup.
+#[test]
+fn no_promise_without_saves() {
+    let mut w = world(1);
+    std::fs::remove_dir_all(w.saves(0)).unwrap();
+    w.st.saves_after_play(w.ids[0]);
+    settle(&mut w.st);
+    assert!(w.st.toasts.last().unwrap().text.ends_with("usb/backups)."));
 }
 
 /// Backups switched off meanwhile: nothing until they are on again.
