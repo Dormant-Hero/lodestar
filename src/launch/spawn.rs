@@ -145,6 +145,7 @@ impl SpawnJob {
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
         // `lodestar --epic-launch …` says why when it gives up.
         let helper = r.args.first().is_some_and(|a| a == super::epic::FLAG);
+        let by_heroic = is_heroic_link(&r);
         let _ = monitor.send(track::Msg::Track {
             id,
             child,
@@ -154,6 +155,7 @@ impl SpawnJob {
             folder,
             announced,
             helper,
+            heroic: by_heroic,
             steam_logs,
         });
         if let Some(h) = heroic {

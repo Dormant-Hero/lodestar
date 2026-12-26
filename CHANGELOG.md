@@ -32,6 +32,9 @@
   sign-in or an error. You can open it sooner with the new "Show Heroic's window" while the game starts.
 - Heroic from Arch's and CachyOS's own package is now minimised while you play, and closed after the game when Lodestar
   started it, as your settings say. Lodestar didn't recognise it before.
+- The same now works for Heroic from Flathub when Lodestar started it. It stayed open before.
+- **A game's first start through Heroic no longer counts as playing too early.** Lodestar took Heroic's set-up of the game
+  for the game itself, so it said that the game was running, and Heroic's window didn't open if the start then failed.
 
 ## 0.18.24 — 25 December 2026
 
