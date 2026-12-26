@@ -2591,6 +2591,169 @@ fn restore_latest_on_a_row_shows_how_it_went() {
     }
 }
 
+/// Games with a made-up backup each on the Save backups page: `n` that can be restored, one with only a
+/// newer Lodestar's, one that isn't in the library.
+fn page_of_backups(n: i64) -> (tempfile::TempDir, AppState, DesktopUi) {
+    use crate::saves::store::Backup;
+    let dir = tempfile::tempdir().unwrap();
+    let mut st = AppState::for_test(dir.path());
+    let mut games: Vec<_> = (1..=n).map(|i| fake_game(i, &format!("Quest {i:03}"), Source::Desktop)).collect();
+    games.push(fake_game(n + 1, "Newer Quest", Source::Desktop));
+    st.library = Library::new(games);
+    saves_on_offline(&mut st, dir.path().join("backups"));
+    let mut ui = DesktopUi::new();
+    ui.push(Action::BackupsPage);
+    frame_with(&mut ui, &mut st, vec![]);
+    saves_settle(&mut st);
+    let backup = |name: &str, source_id: String, newer: bool| Backup {
+        path: format!("/made-up/{name}.zip").into(),
+        game: crate::saves::archive::GameRef {
+            source: Source::Desktop.key().into(),
+            source_id,
+            name: name.to_string(),
+        },
+        created: 1_800_000_000,
+        kind: crate::saves::archive::Kind::Manual,
+        size: 1024,
+        files: 1,
+        saves_bytes: 1024,
+        newer,
+        list: String::new(),
+        settings: false,
+        partial: false,
+        store_name: String::new(),
+        console: String::new(),
+        roots: vec![],
+        save_roots: vec![],
+        by_name: vec![],
+    };
+    let its = |g: &crate::model::Game| vec![backup(&g.name, g.source_id.clone(), g.id > n)];
+    let mut all: Vec<_> = st.library.games.iter().map(its).collect();
+    all.push(vec![backup("Lost Quest", "lost".into(), false)]);
+    st.saves.totals =
+        Some(crate::saves::worker::Totals { backups: all.len(), games: all.len(), all, ..Default::default() });
+    st.name_backups();
+    (dir, st, ui)
+}
+
+/// "Tick all" ticks the games the search shows that can be restored, and leaves the rest as they are. It
+/// asks and restores nothing, and changes no settings.
+#[test]
+fn tick_all_ticks_the_shown_games_that_can_be_restored() {
+    let (_dir, mut st, mut ui) = page_of_backups(12);
+    let settings = toml::to_string(&st.config).unwrap();
+    let press = |ui: &mut DesktopUi, st: &mut AppState, what: &str| {
+        let shown = frame_with(ui, st, vec![]);
+        let at = drawn_at(&shown, what).unwrap_or_else(|| panic!("{what}"));
+        (at, click_at(ui, st, at))
+    };
+    let counts = |shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], n: usize| {
+        drawn_at(shown, &format!("Restore latest for these ({n})")).is_some()
+    };
+    let search = |ui: &mut DesktopUi, st: &mut AppState, text: &str| {
+        let shown = frame_with(ui, st, vec![]);
+        let field = drawn_at(&shown, "Search games with backups").expect("the search");
+        click_at(ui, st, field);
+        frame_with(ui, st, vec![egui::Event::Text(text.into())]);
+    };
+    // Quest 010, 011 and 012.
+    search(&mut ui, &mut st, "quest 01");
+    let (at, shown) = press(&mut ui, &mut st, "Tick all");
+    assert!(counts(&shown, 3));
+    // Its place is still its own: a second click ticks nothing more and asks nothing.
+    assert_eq!(drawn_at(&shown, "Tick all"), Some(at));
+    let shown = click_at(&mut ui, &mut st, at);
+    assert!(counts(&shown, 3) && drawn_at(&shown, "Restore the latest saves of 3 games?").is_none());
+    // Without the search: those too, not the newer Lodestar's nor the one not in the library.
+    let shown = click_at(&mut ui, &mut st, drawn_at(&shown, "quest 01").expect("the search"));
+    assert!(counts(&shown, 3));
+    frame_with(&mut ui, &mut st, vec![key_with(egui::Key::A, Modifiers::COMMAND)]);
+    frame_with(&mut ui, &mut st, vec![key_press(egui::Key::Backspace)]);
+    let (_, shown) = press(&mut ui, &mut st, "Tick all");
+    assert!(counts(&shown, 12) && drawn_at(&shown, "9 of them not shown by this search").is_none());
+    // Ticked games the search hides are still counted: said.
+    search(&mut ui, &mut st, "quest 01");
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    assert!(counts(&shown, 12) && drawn_at(&shown, "9 of them not shown by this search").is_some());
+    assert!(st.saves.progress.is_none() && st.saves.restoring.is_none() && st.saves.batch.is_none());
+    assert_eq!(toml::to_string(&st.config).unwrap(), settings);
+    let (_, shown) = press(&mut ui, &mut st, "Untick all");
+    assert!(drawn_at(&shown, "Untick all").is_none() && drawn_at(&shown, "Tick all").is_some());
+}
+
+/// The question about hundreds of games still fits the window: it names the first ones, and its buttons
+/// are there however much there is to say.
+#[test]
+fn the_question_about_many_games_fits_the_window() {
+    let (_dir, mut st, mut ui) = page_of_backups(300);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    let shown = click_at(&mut ui, &mut st, drawn_at(&shown, "Tick all").unwrap());
+    click_at(&mut ui, &mut st, drawn_at(&shown, "Restore latest for these (300)").unwrap());
+    for many_folders in [false, true] {
+        if many_folders {
+            st.pretend_offers(std::path::Path::new("/made-up/Odd Place"));
+        }
+        for _ in 0..3 {
+            frame_with(&mut ui, &mut st, vec![]);
+        }
+        let shown = frame_with(&mut ui, &mut st, vec![]);
+        assert!(drawn_at(&shown, "Restore the latest saves of 300 games?").is_some());
+        assert!(shown.iter().any(|(_, g)| g.text().contains(" and 288 more: each game's newest backup goes back")));
+        for button in ["Restore", "Cancel"] {
+            let at = drawn_last_at(&shown, button).expect(button);
+            assert!(at.top() > 0.0 && at.bottom() < 900.0, "{button}: {at:?}");
+        }
+    }
+    // The pad goes through all of it: every paragraph comes by.
+    let mut seen = std::collections::BTreeSet::new();
+    for _ in 0..320 {
+        ui.take_pad(&[crate::input::Nav::Down]);
+        for _ in 0..3 {
+            let shown = frame_with(&mut ui, &mut st, vec![]);
+            let head = drawn_at(&shown, "Restore the latest saves of 300 games?").unwrap();
+            let foot = drawn_last_at(&shown, "Restore").unwrap();
+            let named = shown.iter().filter(|(r, g)| {
+                g.text().contains("Odd Place") && r.top() >= head.bottom() && r.bottom() <= foot.top()
+            });
+            seen.extend(named.map(|(_, g)| g.text().to_string()));
+        }
+    }
+    assert_eq!(seen.len(), 300);
+}
+
+/// The rows of the Save backups page are apart, whether a game can be ticked or not.
+#[test]
+fn the_rows_of_the_backups_page_do_not_overlap() {
+    let (_dir, mut st, mut ui) = page_of_backups(4);
+    let shown = frame_with(&mut ui, &mut st, vec![]);
+    // (The game shown on the right has its name there too.)
+    let rows: Vec<f32> = shown.iter().filter(|(_, g)| g.text().contains("Quest")).map(|(r, _)| r.top()).collect();
+    let mut rows: Vec<f32> = rows.into_iter().filter(|y| *y > 190.0).collect();
+    rows.sort_by(f32::total_cmp);
+    assert!(rows.len() >= 5, "{rows:?}");
+    assert!(rows.windows(2).all(|w| w[1] - w[0] >= 56.0), "{rows:?}");
+}
+
+/// How hundreds of games went leaves the list of games in sight: those not restored come first, and the
+/// ones that wait share a line.
+#[test]
+fn how_many_games_went_leaves_the_list_in_sight() {
+    use crate::saves_app::{Batch, Went};
+    let (_dir, mut st, mut ui) = page_of_backups(3);
+    let restored = || Went::Restored { notes: String::new(), told: String::new(), settings: false };
+    let mut done: Vec<_> = (0..200).map(|i| (i, format!("Done {i}"), restored())).collect();
+    done.extend((200..400).map(|i| (i, format!("A game to start {i}"), Went::StartFirst("no prefix".into()))));
+    done.push((900, "Failed".into(), Went::Not("made up".into())));
+    let queue = (0..200).map(|i| (i, format!("Later {i}"), "/made-up/x.zip".into())).collect();
+    st.saves.batch = Some(Batch { done, queue, ..Default::default() });
+    let shown = (0..3).map(|_| frame_with(&mut ui, &mut st, vec![])).last().unwrap();
+    assert!(drawn_at(&shown, "Restoring Later 0… · 199 more waiting").is_some());
+    let failed = drawn_at(&shown, "Failed: not restored (made up).").expect("in sight");
+    let start = shown.iter().find(|(_, g)| g.text().starts_with("Start these games once")).expect("after it");
+    assert!(failed.top() < start.0.top());
+    assert!(drawn_at(&shown, "Quest 003").expect("the list").bottom() < 900.0);
+}
+
 /// Backups of an instance that isn't in the library: "Restore to a game…", the game, the question that
 /// names both, and "Not this game's" for a wrong pick.
 #[test]

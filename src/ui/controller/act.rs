@@ -419,6 +419,7 @@ impl ControllerUi {
             Act::TakeBack(key) => self.take_back(st, &key),
             Act::RestorePickMenu => self.open_restore_pick(st, now),
             Act::RestoreTick(id) => self.restore_tick(st, id),
+            Act::RestoreTickAll => self.restore_tick_all(st),
             Act::AskRestoreLatest => self.ask_restore_latest(st, now),
             Act::RestoreLatest => self.restore_latest(st),
             // Settings → Input → Combination: its own panel on top (combo.rs).

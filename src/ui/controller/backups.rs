@@ -9,7 +9,7 @@ use super::*;
 use crate::saves::contents::files_label;
 use crate::saves::store::{self, Backup};
 use crate::saves::{short_path, size_label};
-use crate::saves_app::{BackedUp, LatestNotes};
+use crate::saves_app::{BackedUp, LatestNotes, Went};
 use std::path::PathBuf;
 
 fn backups_word(n: usize) -> String {
@@ -39,7 +39,7 @@ impl ControllerUi {
         let progress = s.progress.as_ref().filter(|(_, of, _)| *of > 0);
         let value = progress.map(|(done, of, _)| format!("{} of {of}", (done + 1).min(*of))).unwrap_or_default();
         v.push(Item::value("Back up all saves now", value, Act::BackUpAllSaves));
-        if games.iter().filter(|g| g.id.is_some() && g.latest().is_some()).count() > 1 {
+        if games.iter().filter(|g| g.restorable()).count() > 1 {
             v.push(Item::action("Restore latest for several games", Act::RestorePickMenu).with_help(
                 "After a reinstall or on a new computer: tick games, and each one's newest backup goes back.",
             ));
@@ -269,14 +269,17 @@ impl ControllerUi {
     }
 
     fn restore_pick_items(&self, st: &AppState) -> Vec<Item> {
-        let games: Vec<BackedUp> =
-            st.backed_up_games().into_iter().filter(|g| g.id.is_some() && g.latest().is_some()).collect();
+        let games: Vec<BackedUp> = st.backed_up_games().into_iter().filter(|g| g.restorable()).collect();
         let n = games.iter().filter(|g| g.id.is_some_and(|id| self.restore_ticked.contains(&id))).count();
         let mut v = vec![];
         if n > 0 {
             v.push(Item::action(format!("Restore latest for these ({n})"), Act::AskRestoreLatest));
         } else {
             v.push(Item::info("Restore latest", "Tick the games whose newest backup should go back."));
+        }
+        // (One line for both, so the selection stays on it.)
+        if !games.is_empty() {
+            v.push(Item::action(if n < games.len() { "Tick all" } else { "Untick all" }, Act::RestoreTickAll));
         }
         v.push(Item::heading("Games"));
         for g in &games {
@@ -294,6 +297,23 @@ impl ControllerUi {
         if !self.restore_ticked.remove(&id) {
             self.restore_ticked.insert(id);
         }
+        self.show_ticks(st);
+    }
+
+    pub(super) fn restore_tick_all(&mut self, st: &AppState) {
+        let all = st.backed_up_games().into_iter().filter(|g| g.restorable()).filter_map(|g| g.id).collect();
+        // (Not what it holds besides: a game whose backups are gone since it was ticked.)
+        self.restore_ticked = if self.restore_ticked.is_superset(&all) { Default::default() } else { all };
+        self.show_ticks(st);
+    }
+
+    /// The ticked games that can be restored as things are now, and their names.
+    fn ticked_now(&self, games: &[BackedUp]) -> (Vec<GameId>, Vec<String>) {
+        let its = |g: &BackedUp| g.id.filter(|id| g.restorable() && self.restore_ticked.contains(id));
+        games.iter().filter_map(|g| Some((its(g)?, g.name.clone()))).unzip()
+    }
+
+    fn show_ticks(&mut self, st: &AppState) {
         let items = self.restore_pick_items(st);
         if let Some(m) = self.menus.iter_mut().rev().find(|m| m.kind == MenuKind::RestorePick) {
             m.replace_items(items);
@@ -302,12 +322,7 @@ impl ControllerUi {
 
     /// The question before restoring several: names the games (Cancel selected).
     pub(super) fn ask_restore_latest(&mut self, st: &mut AppState, now: f64) {
-        let names: Vec<String> = st
-            .backed_up_games()
-            .into_iter()
-            .filter(|g| g.id.is_some_and(|id| self.restore_ticked.contains(&id)))
-            .map(|g| g.name)
-            .collect();
+        let (ids, names) = self.ticked_now(&st.backed_up_games());
         if names.is_empty() {
             return;
         }
@@ -315,7 +330,6 @@ impl ControllerUi {
             st.notify("Close the running game first: nothing is restored while a game runs.");
             return;
         }
-        let ids: Vec<GameId> = self.restore_ticked.iter().copied().collect();
         st.forget_offers();
         st.look_for_offers(&ids);
         let text = restore_latest_text(st, &names, &ids);
@@ -345,12 +359,7 @@ impl ControllerUi {
         if !self.asked_as_shown(st, &MenuKind::RestoreLatestAsk) {
             return;
         }
-        let ids: Vec<GameId> = st
-            .backed_up_games()
-            .into_iter()
-            .filter_map(|g| g.id)
-            .filter(|id| self.restore_ticked.contains(id))
-            .collect();
+        let (ids, _) = self.ticked_now(&st.backed_up_games());
         while self.menus.last().is_some_and(|m| matches!(m.kind, MenuKind::RestoreLatestAsk | MenuKind::RestorePick)) {
             self.menus.pop();
         }
@@ -364,9 +373,7 @@ impl ControllerUi {
         let games = st.backed_up_games();
         let page = self.backups_page_items(st);
         let pick = self.restore_pick_items(st);
-        let ticked: Vec<GameId> = self.restore_ticked.iter().copied().collect();
-        let names = games.iter().filter(|g| g.id.is_some_and(|id| ticked.contains(&id))).map(|g| g.name.clone());
-        let names: Vec<String> = names.collect();
+        let (ticked, names) = self.ticked_now(&games);
         for m in &mut self.menus {
             match &m.kind {
                 MenuKind::BackupsPage => m.replace_items(page.clone()),
@@ -397,14 +404,10 @@ impl ControllerUi {
 
 /// What the question before "Restore latest for these" says.
 fn restore_latest_text(st: &AppState, names: &[String], ids: &[GameId]) -> String {
-    // (All of them were ticked in the menu under it.)
-    let shown = &names[..names.len().min(12)];
-    let more =
-        if names.len() > shown.len() { format!(" and {} more", names.len() - shown.len()) } else { String::new() };
     let head = format!(
         "{}.\n\nEach game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
          running, nothing is restored.",
-        shown.join(", ") + &more
+        crate::saves_app::ticked_names(names)
     );
     let LatestNotes { notes, cloud } = st.latest_notes_now(ids);
     std::iter::once(head).chain(notes).chain(cloud).collect::<Vec<_>>().join("\n\n")
@@ -432,13 +435,14 @@ fn restored_lines(st: &AppState, id: GameId, v: &mut Vec<Item>) {
     }
 }
 
-/// "Restore latest for several games": how each went, and what still waits.
+/// "Restore latest for several games": how each went, and what still waits. Of many games only the first
+/// lines are shown, so those to do something about come first.
 fn batch_lines(b: &crate::saves_app::Batch) -> String {
-    let mut lines: Vec<String> = b.others().map(|(_, line, _)| line).collect();
-    lines.extend(b.start_first().map(|(line, _)| line));
-    for (i, (_, name, _)) in b.queue.iter().enumerate() {
-        lines.push(if i == 0 { format!("Restoring {name}…") } else { format!("{name}: waiting") });
-    }
+    let not = |w: &Went| matches!(w, Went::Not(_));
+    let mut lines: Vec<String> = b.running_line().into_iter().collect();
+    lines.extend(b.others().filter(|(w, ..)| not(w)).map(|(_, line, _)| line));
+    lines.extend(b.start_first_short());
+    lines.extend(b.others().filter(|(w, ..)| !not(w)).map(|(_, line, _)| line));
     lines.join("\n")
 }
 

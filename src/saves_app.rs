@@ -152,6 +152,12 @@ impl BackedUp {
     pub fn latest(&self) -> Option<&crate::saves::store::Backup> {
         latest_of(&self.backups)
     }
+
+    /// "Restore latest" can put a backup of it back, so it can be ticked: it is in the library, and
+    /// this Lodestar can read one of its backups.
+    pub fn restorable(&self) -> bool {
+        self.id.is_some() && self.latest().is_some()
+    }
 }
 
 /// There are backups, and none has the game's saves, only its settings.
@@ -624,11 +630,32 @@ impl Batch {
         Some((line, why.join("\n\n")))
     }
 
-    /// How each other game went: what to say, and what else there is to know. One game alone has it all
+    /// The same for a place with room for a few lines: only the first of many games are named.
+    pub fn start_first_short(&self) -> Option<String> {
+        let first = self.done.iter().filter(|(_, _, w)| matches!(w, Went::StartFirst(_)));
+        let names: Vec<String> = first.map(|(_, n, _)| n.clone()).collect();
+        if names.len() < 2 {
+            return self.start_first().map(|(line, _)| line);
+        }
+        Some(format!("Start these games once, close them, then restore again: {}.", ticked_names(&names)))
+    }
+
+    /// The game being restored, and how many wait.
+    pub fn running_line(&self) -> Option<String> {
+        let (_, name, _) = self.queue.first()?;
+        Some(match self.queue.len() - 1 {
+            0 => format!("Restoring {name}…"),
+            n => format!("Restoring {name}… · {n} more waiting"),
+        })
+    }
+
+    /// How each other game went, those not restored first: what to say, and what else there is to know. One game alone has it all
     /// in what is said; of several, each has a short line ([`Went::short_line`]).
     pub fn others(&self) -> impl Iterator<Item = (&Went, String, Option<&str>)> {
         let alone = self.done.len() + self.queue.len() == 1;
-        self.done.iter().filter(|(_, _, w)| !matches!(w, Went::StartFirst(_))).map(move |(_, name, w)| {
+        let not = |(_, _, w): &&(GameId, String, Went)| matches!(w, Went::Not(_));
+        let rest = |(_, _, w): &&(GameId, String, Went)| !matches!(w, Went::Not(_) | Went::StartFirst(_));
+        self.done.iter().filter(not).chain(self.done.iter().filter(rest)).map(move |(_, name, w)| {
             let (line, more) = if alone { (w.line(name), None) } else { w.short_line(name) };
             (w, line, more)
         })
@@ -2435,6 +2462,14 @@ pub(crate) fn names(v: &[&str]) -> String {
         },
         n => format!("{} and {} more", v[..SHOWN].join(", "), n - SHOWN),
     }
+}
+
+/// The games the question before "Restore latest for these" names: the first ones and how many more
+/// (they are ticked in the list it is over, which says so when a search hides some).
+pub(crate) fn ticked_names(v: &[String]) -> String {
+    const SHOWN: usize = 12;
+    let shown = v[..v.len().min(SHOWN)].join(", ");
+    if v.len() > SHOWN { format!("{shown} and {} more", v.len() - SHOWN) } else { shown }
 }
 
 /// "Restore latest for these" in one short line: how many games were restored, already had those saves

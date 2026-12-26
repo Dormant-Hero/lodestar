@@ -72,6 +72,8 @@ enum Click {
     Away(Action),
     Select(String),
     Tick(String, bool),
+    /// Tick these too (their keys).
+    TickAll(Vec<String>),
     TickNone,
     Ask(Ask),
     Restore(Ask),
@@ -235,6 +237,7 @@ impl DesktopUi {
                     page.checked.remove(&k);
                 }
             }
+            Click::TickAll(keys) => page.checked.extend(keys),
             Click::TickNone => page.checked.clear(),
             Click::Ask(a) => page.ask = Some(a),
             Click::Restore(Ask::One { id, backup, .. }) => {
@@ -305,7 +308,7 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], st: &AppState) {
         page.sel = Some(entries[1].key.clone());
     }
     if has("ticked") || has("many") {
-        page.checked = entries.iter().filter(|e| e.id.is_some()).take(3).map(|e| e.key.clone()).collect();
+        page.checked = entries.iter().filter(|e| e.restorable()).take(3).map(|e| e.key.clone()).collect();
     }
     if has("ask")
         && let Some(e) = entries.iter().find(|e| Some(&e.key) == page.sel.as_ref()).or(entries.first())
@@ -442,36 +445,49 @@ fn batch_result(ui: &mut Ui, st: &AppState, pal: &Pal) {
         egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
-            for (w, text, more) in b.others() {
-                let colour = match w {
-                    Went::Restored { .. } => tone(ChipTone::Good, pal),
-                    Went::Same { .. } => pal.dim,
-                    Went::Not(_) | Went::StartFirst(_) => pal.danger,
-                };
-                let r = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
-                if let Some(more) = more {
-                    r.on_hover_text(more);
-                }
-            }
-            if let Some((line, why)) = b.start_first() {
-                let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
-                ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
-            }
-            for (i, (_, name, _)) in b.queue.iter().enumerate() {
+            if let Some(text) = b.running_line() {
                 ui.horizontal(|ui| {
-                    if i == 0 {
-                        crate::ui::widgets::lazy_spinner(ui, 13.0, pal.dim);
-                    }
-                    let text = if i == 0 { format!("Restoring {name}…") } else { format!("{name}: waiting") };
+                    crate::ui::widgets::lazy_spinner(ui, 13.0, pal.dim);
                     ui.label(RichText::new(text).size(13.0).color(pal.dim));
                 });
             }
+            // Of many games they scroll here, so the list below stays in sight.
+            egui::ScrollArea::vertical().id_salt("ls_backups_went").max_height(240.0).auto_shrink([false, true]).show(
+                ui,
+                |ui| {
+                    let mut start = b.start_first();
+                    for (w, text, more) in b.others() {
+                        // (After those that weren't restored, however many it names.)
+                        if !matches!(w, Went::Not(_)) {
+                            start_first(ui, start.take(), pal);
+                        }
+                        let colour = match w {
+                            Went::Restored { .. } => tone(ChipTone::Good, pal),
+                            Went::Same { .. } => pal.dim,
+                            Went::Not(_) | Went::StartFirst(_) => pal.danger,
+                        };
+                        let r = ui.add(egui::Label::new(RichText::new(text).size(13.0).color(colour)).wrap());
+                        if let Some(more) = more {
+                            r.on_hover_text(more);
+                        }
+                    }
+                    start_first(ui, start, pal);
+                },
+            );
         });
     });
     ui.add_space(6.0);
 }
 
-/// The search field, and once games are ticked, "Restore latest for these".
+/// The games to start once, and on hover why each.
+fn start_first(ui: &mut Ui, it: Option<(String, String)>, pal: &Pal) {
+    let Some((line, why)) = it else { return };
+    let text = RichText::new(line).size(13.0).color(tone(ChipTone::Warn, pal));
+    ui.add(egui::Label::new(text).wrap()).on_hover_text(why);
+}
+
+/// The search field, "Tick all" (the games the search shows), and once games are ticked, "Restore
+/// latest for these".
 fn search_and_ticks(
     ui: &mut Ui,
     page: &mut BackupsPage,
@@ -482,14 +498,28 @@ fn search_and_ticks(
     click: &mut Option<Click>,
 ) {
     ui.add_space(12.0);
-    ui.horizontal(|ui| {
+    // (In a narrow window its buttons go on to the next line.)
+    ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::TextEdit::singleline(&mut page.search)
                 .hint_text("Search games with backups")
                 .desired_width(280.0)
                 .id_salt("ls_backups_search"),
         );
-        let ticked: Vec<&BackedUp> = entries.iter().filter(|e| page.checked.contains(&e.key)).collect();
+        // Always at this place, so a second click on it never lands on "Restore latest for these".
+        let left: Vec<&BackedUp> = entries
+            .iter()
+            .filter(|e| e.restorable() && matches(e, &page.search) && !page.checked.contains(&e.key))
+            .collect();
+        let all = ui
+            .add_enabled(!left.is_empty(), egui::Button::new("Tick all"))
+            .on_hover_text("Ticks the games below that can be restored. Nothing is restored yet.")
+            .on_disabled_hover_text("No more games below to tick");
+        if all.clicked() {
+            *click = Some(Click::TickAll(left.iter().map(|e| e.key.clone()).collect()));
+        }
+        let ticked: Vec<&BackedUp> =
+            entries.iter().filter(|e| e.restorable() && page.checked.contains(&e.key)).collect();
         if ticked.is_empty() {
             ui.label(
                 RichText::new("Tick games to restore the latest saves of several at once (after a reinstall).")
@@ -513,6 +543,11 @@ fn search_and_ticks(
         }
         if ui.button("Untick all").clicked() {
             *click = Some(Click::TickNone);
+        }
+        let hidden = ticked.iter().filter(|e| !matches(e, &page.search)).count();
+        if hidden > 0 {
+            let text = format!("{hidden} of them not shown by this search");
+            ui.label(RichText::new(text).size(12.5).color(pal.dim));
         }
         if blocked {
             let text = "A game is running: nothing is restored until it closes.";
@@ -596,7 +631,7 @@ fn game_row(
     // The tick box.
     let tick = Rect::from_center_size(pos2(rect.left() + 24.0, rect.center().y), vec2(20.0, 20.0));
     let mut on = page.checked.contains(&e.key);
-    if e.id.is_some() {
+    if e.restorable() {
         let r = ui.put(tick, egui::Checkbox::without_text(&mut on)).on_hover_text("Tick to restore several at once");
         if r.changed() {
             *click = Some(Click::Tick(e.key.clone(), on));
@@ -636,6 +671,8 @@ fn game_row(
             *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
         }
     }
+    // (The tick box and the button moved where the next row goes: up into this one.)
+    ui.advance_cursor_after_rect(rect);
     if resp.clicked() {
         *click = Some(Click::Select(e.key.clone()));
     }
@@ -1052,19 +1089,34 @@ fn ask(
                 format!(
                     "{}: each game's newest backup goes back, and the save files that replaces are backed up first. While a game is \
                      running, nothing is restored.",
-                    names.join(", ")
+                    crate::saves_app::ticked_names(names)
                 ),
             ),
         };
         title(ui, &head, sub.as_deref(), pal, fam);
-        ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
-        for note in notes {
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
-        }
-        if let Some(note) = cloud {
-            ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap());
+        // Many games can have a lot to say: it scrolls, so the buttons stay in the window.
+        let room = (ctx.content_rect().height() - 220.0).max(120.0);
+        // (While it does, its paragraphs take the focus: Tab and the pad go through them.)
+        let id = egui::Id::unique("ls_backups_ask_text");
+        let (long, was): (bool, f32) = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+        let sense = if long { egui::Sense::focusable_noninteractive() } else { egui::Sense::hover() };
+        let area = egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap().sense(sense));
+            for note in notes.iter().flat_map(|n| n.split("\n\n")) {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap().sense(sense));
+            }
+            if let Some(note) = cloud {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new(RichText::new(note).size(12.0).color(pal.dim)).wrap().sense(sense));
+            }
+        });
+        // The window gets taller a little each time it is drawn: on until it has its height.
+        let (height, whole) = (area.inner_rect.height(), area.content_size.y);
+        let now = (whole > height + 1.0, height);
+        if now != (long, was) {
+            ctx.data_mut(|d| d.insert_temp(id, now));
+            ctx.request_repaint();
         }
         let buttons = Buttons::primary("Restore", blocked.is_none())
             .danger()
