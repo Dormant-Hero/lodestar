@@ -1437,16 +1437,31 @@ pub fn is_heroic_main(cmdline: &[String]) -> bool {
     is_heroic_process(cmdline) && !helper_words(cmdline).iter().any(|a| a.starts_with("--type="))
 }
 
-/// The words of a command line. Electron's helpers (`--type=…`) write theirs as a single one, with
-/// spaces between its parts.
+/// The words of a command line. Electron writes a helper's (`--type=…`) as a single one, with
+/// spaces between its parts; and Heroic's own one too, once a link started it
+/// (`/app/bin/heroic/heroic heroic://launch?…`).
 pub(crate) fn helper_words(cmdline: &[String]) -> Cow<'_, [String]> {
     let [one] = cmdline else { return cmdline.into() };
-    match one.split_once(" --") {
-        Some((program, rest)) if one.contains(" --type=") => {
-            let rest = format!("--{rest}");
-            std::iter::once(program).chain(rest.split(' ')).map(str::to_string).collect::<Vec<_>>().into()
+    // The program's own path may have spaces.
+    let program_ends = |i: usize| {
+        let rest = one[i + 1..].trim_start();
+        let link = rest.get(..9).is_some_and(|r| r.eq_ignore_ascii_case("heroic://"));
+        match base_name(&one[..i]).as_str() {
+            "heroic" | "heroic.bin" => link || rest.starts_with("--"),
+            name => name.starts_with("electron") && (link || rest.starts_with("--") || rest.starts_with('/')),
         }
-        _ => cmdline.into(),
+    };
+    let end = if one.contains(" --type=") {
+        one.find(" --")
+    } else {
+        one.match_indices(' ').map(|(i, _)| i).find(|&i| program_ends(i))
+    };
+    match end {
+        Some(i) => {
+            let rest = one[i..].split(' ').filter(|w| !w.is_empty());
+            std::iter::once(&one[..i]).chain(rest).map(str::to_string).collect::<Vec<_>>().into()
+        }
+        None => cmdline.into(),
     }
 }
 
@@ -1929,9 +1944,13 @@ mod tests {
 
     #[test]
     fn heroic_is_closed_only_when_lodestar_started_it() {
-        for was_running in [false, true] {
+        // The second as the Flatpak's looks when a link started it.
+        let mains =
+            ["/app/bin/heroic/heroic|--no-sandbox", "/app/bin/heroic/heroic heroic://launch?appName=a&gui=false"];
+        for (was_running, main) in [false, true].into_iter().flat_map(|r| mains.map(|m| (r, m))) {
             let w = Fake::default();
             w.0.lock().unwrap().procs = heroic_world();
+            w.0.lock().unwrap().procs[0].cmdline = cmd(main);
             let mut h = hygiene(&w);
             let t0 = Instant::now();
             h.handle(Msg::Launch(info(3, Client::Heroic, "t3", None, was_running)), t0);
@@ -1941,7 +1960,7 @@ mod tests {
             h.handle(Msg::Exited(3), t0);
             h.run_due(t0 + Duration::from_secs(10));
             let want = if was_running { vec![] } else { vec![(20, libc::SIGTERM)] };
-            assert_eq!(w.0.lock().unwrap().signals, want, "was running: {was_running}");
+            assert_eq!(w.0.lock().unwrap().signals, want, "{main}, was running: {was_running}");
         }
     }
 
@@ -2533,6 +2552,24 @@ mod tests {
         assert!(!heroic_running(&[pi(2, "/usr/bin/xdg-open|heroic://launch/gog/1")]));
         assert!(!heroic_running(&[pi(2, "/home/u/.config/heroic/tools/legendary")]));
         assert!(is_heroic_main(&cmd("/app/bin/heroic/heroic")));
+        // Started by a link, its own command line is a single word too.
+        let link = "heroic://launch?appName=1207658940&runner=gog&gui=false";
+        for main in [
+            format!("/app/bin/heroic/heroic {link}"),
+            format!("/app/bin/heroic/heroic --ozone-platform=wayland {link}"),
+            format!("/opt/My Games/Heroic/heroic {link}"),
+            format!("/usr/lib/electron43/electron {asar} {link}"),
+        ] {
+            assert!(heroic_running(&[pi(2, &main)]), "{main}");
+        }
+        for other in [
+            format!("/usr/bin/xdg-open {link}"),
+            "/opt/heroic saga/game".into(),
+            "/usr/lib/electron43/electron /usr/lib/code/app.asar".into(),
+            format!("/app/bin/heroic/heroic --type=renderer {link}"),
+        ] {
+            assert!(!heroic_running(&[pi(2, &other)]), "{other}");
+        }
     }
 
     #[test]
