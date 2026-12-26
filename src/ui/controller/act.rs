@@ -411,11 +411,6 @@ impl ControllerUi {
             Act::BackUpAllSaves => st.back_up_all_saves(),
             Act::ChooseBackupFolder => st.pick_backup_folder(),
             Act::StartBackupsAgain => st.start_backups_again(),
-            Act::AnotherSaveFolder(id, old) => st.choose_another_folder(id, old),
-            Act::SaveFolderRight(id, folder) => {
-                st.folder_is_right(id, folder);
-                self.refresh_save_backups(st);
-            }
             Act::BackUpCategorySaves => self.back_up_category_saves(st),
             Act::BackupsPageMenu => self.open_backups_page(st, now),
             Act::BackupsGame(key) => self.open_backups_game(st, key, now),
@@ -424,7 +419,6 @@ impl ControllerUi {
             Act::TakeBack(key) => self.take_back(st, &key),
             Act::RestorePickMenu => self.open_restore_pick(st, now),
             Act::RestoreTick(id) => self.restore_tick(st, id),
-            Act::RestoreTickAll => self.restore_tick_all(st),
             Act::AskRestoreLatest => self.ask_restore_latest(st, now),
             Act::RestoreLatest => self.restore_latest(st),
             // Settings → Input → Combination: its own panel on top (combo.rs).
@@ -438,7 +432,7 @@ impl ControllerUi {
             | Act::Volume
             | Act::Library
             | Act::QuitGameAsk(_)
-            | Act::ShowClient(_)
+            | Act::ShowSteam(_)
             | Act::ShowGameWindows(_)
             | Act::HideLodestar
             | Act::QuitGameDo(_)

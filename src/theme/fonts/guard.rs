@@ -148,7 +148,7 @@ impl FontRegistry {
     pub fn desk_font(&self, theme: &Theme, font: Option<&str>) -> (FontFamily, Option<&OwnFont>) {
         match self.own_font(theme, font) {
             Some(own) if own.slow.get() => (FontFamily::Proportional, None),
-            own => (self.family(theme, font), own),
+            own => (self.any_family(theme, font), own),
         }
     }
 

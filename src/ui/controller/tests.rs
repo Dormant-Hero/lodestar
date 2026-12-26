@@ -1995,47 +1995,6 @@ fn options_offer_a_backup_when_the_saves_changed() {
     assert_eq!(marks(&st), [Some("Off".into()), None, None]);
 }
 
-/// A folder the player added may be the wrong one: the page and Options say to check it, the Saves menu
-/// says why, with its two answers.
-#[test]
-fn a_save_folder_that_may_be_wrong_is_said() {
-    use crate::saves::find::doubt::{Doubt, Why};
-    use crate::saves::worker::{Folder, View};
-    let (_d, mut st, mut ui) = saves_setup();
-    st.config.save_backups.enabled = true;
-    let odd = std::path::PathBuf::from("/made-up/Odd");
-    let key = st.config.save_backups.key(st.library.get(1).unwrap());
-    st.config.save_backups.own.insert(key, vec![odd.clone()]);
-    let view = View {
-        backups: vec![a_backup("/b/new.zip", 1_800_000_000, false)],
-        folders: vec![Folder { path: odd.clone(), files: 1, bytes: 1 }],
-        changed: Some(false),
-        doubt: Some(Doubt { folder: odd.clone(), why: Why::Install }),
-        ..Default::default()
-    };
-    st.saves.page_view = Some((1, Some(view.clone())));
-    st.saves.view = Some((1, Some(view)));
-    let option = |ui: &ControllerUi, st: &AppState| {
-        ui.game_option_items(st, 1).into_iter().find(|i| i.label == "Saves").and_then(|i| i.value).unwrap()
-    };
-    assert_eq!(option(&ui, &st), "Check its folder");
-    // Something else to know comes first.
-    st.saves.page_view.as_mut().unwrap().1.as_mut().unwrap().changed = Some(true);
-    assert_ne!(option(&ui, &st), "Check its folder");
-    st.saves.page_view.as_mut().unwrap().1.as_mut().unwrap().changed = Some(false);
-    ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Saves", ControllerUi::save_backup_items(&st, 1), 0.0));
-    let m = ui.menus.last().unwrap();
-    let at = m.items.iter().position(|i| i.label == "Is this the right folder?").unwrap();
-    let line = "The folder /made-up/Odd may not be where this game saves: it is the folder the game is installed in.";
-    assert_eq!(m.items[at].value.as_deref(), Some(line));
-    assert_eq!(m.items[at + 1].act, Some(Act::AnotherSaveFolder(1, odd.clone())));
-    let right = m.items[at + 2].act.clone().unwrap();
-    assert_eq!(right, Act::SaveFolderRight(1, odd));
-    ui.menu_act(&mut st, right, 0.0);
-    assert!(!labels_of(&ui.menus.last().unwrap().items).iter().any(|l| l == "Is this the right folder?"));
-    assert_ne!(option(&ui, &st), "Check its folder");
-}
-
 /// The Library menu backs up the category the player is in: its games.
 #[test]
 fn the_category_line_backs_up_the_category_on_screen() {
@@ -2725,84 +2684,6 @@ fn restore_latest_for_several_games_asks_once_and_reports_each() {
         report.value.as_deref(),
         Some("Bravo: not restored (it is running).\nAlpha: not restored (Bravo is running).")
     );
-}
-
-/// How several games went: only the first lines of many are shown, so those not restored come first.
-#[test]
-fn games_not_restored_are_told_first() {
-    use crate::saves_app::{Batch, Went};
-    let (_d, mut st, ui) = saves_setup();
-    let restored = Went::Restored { notes: String::new(), told: String::new(), settings: false };
-    let done = vec![
-        (1, "Alpha".into(), restored),
-        (2, "Bravo".into(), Went::StartFirst("no prefix".into())),
-        (3, "Coral".into(), Went::Not("made up".into())),
-    ];
-    let queue = [4, 5, 6].map(|i| (i, format!("Later {i}"), "/made-up/x.zip".into())).to_vec();
-    st.saves.batch = Some(Batch { done, queue, ..Default::default() });
-    let page = ui.backups_page_items(&st);
-    let said = page.iter().find(|i| i.label == "Restore latest").and_then(|i| i.value.clone()).unwrap();
-    let starts = ["Restoring Later 4… · 2 more waiting", "Coral: not restored", "Start Bravo once", "Alpha"];
-    assert_eq!(said.lines().count(), starts.len(), "{said}");
-    assert!(said.lines().zip(starts).all(|(l, s)| l.starts_with(s)), "{said}");
-    // Of many to start first, only some are named.
-    let b = st.saves.batch.as_mut().unwrap();
-    b.done.extend((20..60).map(|i| (i, format!("Start {i}"), Went::StartFirst("no prefix".into()))));
-    let line = b.start_first_short().unwrap();
-    assert!(line.starts_with("Start these games once") && line.ends_with("Start 30 and 29 more."), "{line}");
-}
-
-/// "Tick all": every game there that can be restored; once all are ticked the same line unticks them. It
-/// asks and restores nothing, and changes no settings.
-#[test]
-fn tick_all_ticks_every_game_that_can_be_restored() {
-    let (_d, mut st, mut ui) = saves_setup();
-    st.config.save_backups.enabled = true;
-    st.library
-        .replace((1..=5).map(|id| g(id, ["Alpha", "Bravo", "Coral", "Delta", "Echo"][id as usize - 1])).collect());
-    backups_listed(&mut st);
-    let all = &mut st.saves.totals.as_mut().unwrap().all;
-    let of = |all: &Vec<Vec<crate::saves::store::Backup>>, id: &str| {
-        let mut b = all[1][0].clone();
-        b.path = format!("/b/{id}.zip").into();
-        b.game.source_id = id.into();
-        b
-    };
-    // Only backups of a newer Lodestar, and a game that isn't in the library.
-    let newer = crate::saves::store::Backup { newer: true, ..of(all, "3") };
-    let gone = of(all, "77");
-    let fifth = of(all, "5");
-    all.extend([vec![newer], vec![gone], vec![fifth]]);
-    let settings = toml::to_string(&st.config).unwrap();
-    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
-    ui.menu_act(&mut st, Act::RestorePickMenu, 0.0);
-    let line = |ui: &ControllerUi| {
-        let m = ui.menus.last().unwrap();
-        assert_eq!(m.kind, MenuKind::RestorePick);
-        assert_eq!(m.selected_act(), Some(&Act::RestoreTickAll), "it stays picked");
-        m.items[m.sel].label.clone()
-    };
-    let ticked = |ui: &ControllerUi| ui.restore_ticked.iter().copied().collect::<Vec<_>>();
-    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Tick all", vec![]));
-    ui.menu_nav(&mut st, Nav::Accept, 0.0);
-    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Untick all", vec![1, 2, 5]));
-    assert_eq!(ui.menus.last().unwrap().items[0].label, "Restore latest for these (3)");
-    // With one unticked by hand it ticks the rest again.
-    ui.restore_tick(&st, 2);
-    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Tick all", vec![1, 5]));
-    ui.menu_nav(&mut st, Nav::Accept, 0.0);
-    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Untick all", vec![1, 2, 5]));
-    assert!(st.saves.progress.is_none() && st.saves.restoring.is_none() && st.saves.batch.is_none());
-    assert_eq!(toml::to_string(&st.config).unwrap(), settings);
-    ui.menu_nav(&mut st, Nav::Accept, 0.0);
-    assert_eq!((line(&ui).as_str(), ticked(&ui)), ("Tick all", vec![]));
-    // One whose backups can't be restored any more since it was ticked isn't asked about.
-    ui.menu_nav(&mut st, Nav::Accept, 0.0);
-    for b in st.saves.totals.as_mut().unwrap().all.iter_mut().flatten().filter(|b| b.game.source_id == "5") {
-        b.newer = true;
-    }
-    ui.menu_act(&mut st, Act::AskRestoreLatest, 0.0);
-    assert_eq!(ui.menus.last().unwrap().title, "Restore the latest saves of 2 games?");
 }
 
 /// The backup's folders to ask about are found while the question is open: it names them at once, and a

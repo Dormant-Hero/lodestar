@@ -11,7 +11,6 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
-pub mod doubt;
 mod given;
 pub use given::{NOT_ITS, NOT_ITS_MORE, given_line};
 mod learn;
@@ -108,10 +107,6 @@ pub struct SavesState {
     page_looked: Option<std::time::Instant>,
     /// The folder picker for the backup folder is open.
     picking: Option<crossbeam_channel::Receiver<Option<PathBuf>>>,
-    /// … for another folder in the place of one of a game's.
-    choosing: Option<doubt::Choosing>,
-    /// How many plays of its game the open page was looked up with.
-    page_plays: usize,
     /// When it was last looked whether a backup folder that is away is back.
     away_looked: Option<std::time::Instant>,
     /// It was said after a game that the folder is away (once, until it is back).
@@ -156,12 +151,6 @@ impl BackedUp {
     /// Its newest backup this Lodestar can restore ([`latest_of`]).
     pub fn latest(&self) -> Option<&crate::saves::store::Backup> {
         latest_of(&self.backups)
-    }
-
-    /// "Restore latest" can put a backup of it back, so it can be ticked: it is in the library, and
-    /// this Lodestar can read one of its backups.
-    pub fn restorable(&self) -> bool {
-        self.id.is_some() && self.latest().is_some()
     }
 }
 
@@ -635,32 +624,11 @@ impl Batch {
         Some((line, why.join("\n\n")))
     }
 
-    /// The same for a place with room for a few lines: only the first of many games are named.
-    pub fn start_first_short(&self) -> Option<String> {
-        let first = self.done.iter().filter(|(_, _, w)| matches!(w, Went::StartFirst(_)));
-        let names: Vec<String> = first.map(|(_, n, _)| n.clone()).collect();
-        if names.len() < 2 {
-            return self.start_first().map(|(line, _)| line);
-        }
-        Some(format!("Start these games once, close them, then restore again: {}.", ticked_names(&names)))
-    }
-
-    /// The game being restored, and how many wait.
-    pub fn running_line(&self) -> Option<String> {
-        let (_, name, _) = self.queue.first()?;
-        Some(match self.queue.len() - 1 {
-            0 => format!("Restoring {name}…"),
-            n => format!("Restoring {name}… · {n} more waiting"),
-        })
-    }
-
-    /// How each other game went, those not restored first: what to say, and what else there is to know. One game alone has it all
+    /// How each other game went: what to say, and what else there is to know. One game alone has it all
     /// in what is said; of several, each has a short line ([`Went::short_line`]).
     pub fn others(&self) -> impl Iterator<Item = (&Went, String, Option<&str>)> {
         let alone = self.done.len() + self.queue.len() == 1;
-        let not = |(_, _, w): &&(GameId, String, Went)| matches!(w, Went::Not(_));
-        let rest = |(_, _, w): &&(GameId, String, Went)| !matches!(w, Went::Not(_) | Went::StartFirst(_));
-        self.done.iter().filter(not).chain(self.done.iter().filter(rest)).map(move |(_, name, w)| {
+        self.done.iter().filter(|(_, _, w)| !matches!(w, Went::StartFirst(_))).map(move |(_, name, w)| {
             let (line, more) = if alone { (w.line(name), None) } else { w.short_line(name) };
             (w, line, more)
         })
@@ -932,7 +900,6 @@ impl AppState {
 
     fn game_info_in(&self, owned: &std::collections::HashSet<String>, g: &Game) -> GameInfo {
         let mut info = self.game_info(g);
-        info.check = self.folder_check(g);
         info.adopted = self.adopted_in(owned, g).iter().filter_map(|bs| bs.first()).map(|b| b.game.clone()).collect();
         info
     }
@@ -1156,7 +1123,6 @@ impl AppState {
                 self.config.save_backups.own.remove(&key);
             }
         }
-        self.config.save_backups.forget_fine();
         self.config.save_backups.name_folders(g);
         self.save_config();
         self.look_at_saves(id);
@@ -1554,15 +1520,6 @@ impl AppState {
             && self.saves.page_emulators == emulators
             && self.saves.page_start.as_ref().is_none_or(as_then)
         {
-            // (Played since: that may say more of a folder the player added. Once nothing runs.)
-            let plays = self.history.of_game(id).len();
-            if plays != self.saves.page_plays
-                && self.launcher.active_games().is_empty()
-                && !self.own_save_folders(id).is_empty()
-            {
-                self.saves.page_plays = plays;
-                self.look_again(id);
-            }
             self.watch_page(id);
             return;
         }
@@ -1570,7 +1527,6 @@ impl AppState {
         let game = self.game_info_adopting(g);
         self.saves.page_emulators = emulators;
         self.saves.page_start = Some(start);
-        self.saves.page_plays = self.history.of_game(id).len();
         self.saves.page_view = Some((id, None));
         self.saves.looks += 1;
         self.saves_send(Job::Look { game });
@@ -2043,7 +1999,6 @@ impl AppState {
         self.saves_timer();
         self.learn_timer();
         self.poll_folder_picker();
-        self.poll_choosing();
         self.look_for_folder();
         self.finish_restore();
         let Some(w) = &self.saves.worker else { return };
@@ -2482,14 +2437,6 @@ pub(crate) fn names(v: &[&str]) -> String {
     }
 }
 
-/// The games the question before "Restore latest for these" names: the first ones and how many more
-/// (they are ticked in the list it is over, which says so when a search hides some).
-pub(crate) fn ticked_names(v: &[String]) -> String {
-    const SHOWN: usize = 12;
-    let shown = v[..v.len().min(SHOWN)].join(", ");
-    if v.len() > SHOWN { format!("{shown} and {} more", v.len() - SHOWN) } else { shown }
-}
-
 /// "Restore latest for these" in one short line: how many games were restored, already had those saves
 /// or weren't restored. The Save backups page has the rest ([`Batch::start_first`], [`Went::line`]).
 fn batch_summary(done: &[(GameId, String, Went)]) -> String {
@@ -2599,8 +2546,6 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
 
 #[cfg(test)]
 mod added_tests;
-#[cfg(test)]
-mod doubt_tests;
 #[cfg(test)]
 mod given_tests;
 #[cfg(test)]

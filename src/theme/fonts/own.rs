@@ -16,6 +16,8 @@ pub struct OwnFont {
     /// long as the file is.
     large: Vec<(char, LetterSize)>,
     pub(super) file: PathBuf,
+    /// Whether it is too heavy for controller views (`check`).
+    pub(super) heavy: bool,
     /// What its texts in desktop parts took in this frame that counts for every frame, and whether
     /// they took too long (`guard`).
     pub(super) spent: Cell<Duration>,
@@ -31,7 +33,7 @@ impl OwnFont {
             let letters = font.charmap();
             ('\0'..=char::MAX).filter_map(|c| size(&letters, c)).collect()
         });
-        OwnFont { large, file: file.into(), spent: Cell::default(), slow: Cell::default() }
+        OwnFont { large, heavy: false, file: file.into(), spent: Cell::default(), slow: Cell::default() }
     }
 
     /// What drawing `c` takes. The font may swap it for another glyph by the letters around it,

@@ -180,8 +180,8 @@ pub enum Act {
     Volume,
     Library,
     QuitGameAsk(GameId),
-    /// Bring the launcher's window to the front while the game starts through it.
-    ShowClient(GameId),
+    /// Bring Steam's windows to the front while the game starts through it.
+    ShowSteam(GameId),
     /// Lodestar minimises itself (the game is under it): Resume's way out when it finds no window.
     HideLodestar,
     /// Every window of the game's processes to the front, Steam's among them: what Resume did
@@ -227,9 +227,6 @@ pub enum Act {
     /// The backup folder isn't there: choose another, or make it again.
     ChooseBackupFolder,
     StartBackupsAgain,
-    /// A folder the player added may be the wrong one: choose another in its place, or it is right.
-    AnotherSaveFolder(GameId, std::path::PathBuf),
-    SaveFolderRight(GameId, std::path::PathBuf),
     /// Menu → Library: back up the saves of the category the player is in.
     BackUpCategorySaves,
     /// Menu → Library → Save backups: the page of every game's backups (backups.rs).
@@ -244,8 +241,6 @@ pub enum Act {
     GivePick(String),
     TakeBack(String),
     RestoreTick(GameId),
-    /// Tick every game there, or once all are, untick them.
-    RestoreTickAll,
     AskRestoreLatest,
     /// The question's Restore.
     RestoreLatest,
@@ -465,16 +460,6 @@ pub struct Menu {
     pub reserve: f32,
     scroll: f32,
     scroll_init: bool,
-    /// A question too long for the screen, while its first answer is selected: how far its text is
-    /// scrolled, how far it goes and a step of it (`Menu::read_on`).
-    read: Read,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Read {
-    at: f32,
-    end: f32,
-    step: f32,
 }
 
 #[derive(Default)]
@@ -512,7 +497,6 @@ impl Menu {
             reserve: 0.0,
             scroll: 0.0,
             scroll_init: false,
-            read: Read::default(),
         }
     }
 
@@ -578,26 +562,11 @@ impl Menu {
         }
     }
 
-    /// ↑ / ↓ on the first answer of a question too long for the screen go through its text, a step at a
-    /// time from its start; past its end, on to the next answer.
-    fn read_on(&mut self, d: i32) -> bool {
-        let mut acts = self.items.iter().enumerate().filter(|(_, i)| i.act.is_some()).map(|(n, _)| n);
-        if !self.centred || acts.next() != Some(self.sel) || acts.next().is_none() {
-            return false;
-        }
-        let Read { at, end, step } = self.read;
-        let to = (at + step * d.signum() as f32).clamp(0.0, end);
-        self.read.at = to;
-        to != at
-    }
-
     pub fn move_sel(&mut self, d: i32) {
         let n = self.items.len() as i32;
-        if n == 0 || self.read_on(d) {
+        if n == 0 {
             return;
         }
-        // (Back on that answer: from the start again.)
-        self.read.at = 0.0;
         let mut i = self.sel as i32;
         for _ in 0..n {
             i += d.signum();
@@ -912,12 +881,9 @@ impl Menu {
         let sel_h = m.heights.get(self.sel).copied().unwrap_or(m.row_h);
         let last_act = self.items.iter().rposition(|i| i.act.is_some());
         let first_act = self.items.iter().position(|i| i.act.is_some());
-        self.read.end = (m.total - avail).max(0.0);
-        self.read.step = avail * 0.7;
         let target = if m.total <= avail || self.centred && first_act == Some(self.sel) && last_act != first_act {
-            // (Up to the first answer of a question too long for the screen: to where its text starts, and
-            // from there through it.)
-            self.read.at.min(self.read.end)
+            // (Up to the first answer of a question too long for the screen: to where its text starts.)
+            0.0
         } else if last_act == Some(self.sel) {
             // Information blocks after the last selectable row can't be selected: on that row
             // the list scrolls to its end so they can be read (never past the row itself).
@@ -1138,7 +1104,7 @@ mod tests {
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 800.0));
         let look = Look::new(&st, screen);
         let ctx = st.ctx().clone();
-        for (sentences, fits) in [(12, true), (60, false), (300, false)] {
+        for (sentences, fits) in [(12, true), (60, false)] {
             let text = "One more thing to know before it is restored. ".repeat(sentences);
             let answers = [Item::action("Restore", Act::Rescan), Item::action("Cancel", Act::CloseMenu)];
             let items = [Item::info("Restore", text)].into_iter().chain(answers).collect();
@@ -1160,14 +1126,6 @@ mod tests {
                 scrolled.push(m.scroll > 0.0);
             }
             assert_eq!(scrolled, [!fits, false], "{sentences}: Restore leads to its start");
-            // Down from there: all of it comes by before the next answer.
-            let mut seen = m.read.step / 0.7;
-            while m.selected_act() == Some(&Act::Rescan) {
-                m.move_sel(1);
-                assert!(m.read.at <= seen, "{sentences}: a part is skipped");
-                seen = m.read.at + m.read.step / 0.7;
-            }
-            assert!(m.selected_act() == Some(&Act::CloseMenu) && (fits || m.read.end > 0.0), "{sentences}");
         }
     }
 

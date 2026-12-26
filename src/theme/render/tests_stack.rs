@@ -740,3 +740,43 @@ fn a_hidden_blurred_picture_takes_no_room_in_a_stack() {
     let hidden = top(&mut rig);
     assert!(hidden + 50.0 < shown, "the text moves up into the picture's place ({hidden} vs {shown})");
 }
+
+/// A view whose texts all use a font of the theme, moving in every frame: another game is selected
+/// while the window changes its size.
+#[test]
+fn a_themes_font_stays_in_a_moving_view_unless_it_is_too_heavy() {
+    let src = "[fonts]\nregular = \"own.ttf\"\n\
+               [[games.elements]]\ntype = \"carousel\"\npos = [0, 0]\nsize = [1, 0.5]\nitem_size = [0.2, 0.3]\n\
+               selected_scale = 1.5\n\
+               [[games.elements]]\ntype = \"textlist\"\npos = [0, 0.5]\nsize = [0.5, 0.3]\n\
+               [[games.elements]]\ntype = \"stack\"\npos = [0.5, 0.5]\nsize = [0.5, 0]\n\
+               [[games.elements.children]]\ntype = \"text\"\ntext = \"{game.name}\"\n\
+               [[games.elements]]\ntype = \"text\"\npos = [0, 0.8]\nsize = [1, 0.2]\ntext = \"{game.description}\"\n";
+    for (side, family) in [(700, egui::FontFamily::Name("t:regular".into())), (2_500, egui::FontFamily::Proportional)] {
+        let mut rig = Rig::new(src, (0..40).map(|i| game(i, &format!("Game {i}"))).collect());
+        std::fs::write(rig._dir.path().join("own.ttf"), crate::theme::fonts::font_of_squares(side)).unwrap();
+        let folder = crate::theme::paths::ThemeFolder::open(rig._dir.path().into());
+        rig.theme = Theme::new("t", rig.theme.file.clone(), Some(folder));
+        // In a desktop part each text new to the font would take too long.
+        rig.fonts = FontRegistry::slowed(2_000);
+        while !rig.fonts.settled() || rig.fonts.own_font(&rig.theme, None).is_none() {
+            rig.fonts.ensure(&rig.ctx, &[&rig.theme]);
+            rig.frame(0.0, 0);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let mut sizes = HashSet::new();
+        for i in 0..160 {
+            rig.screen.max = pos2(1000.0 + i as f32, 500.0 + i as f32);
+            let out = rig.frame(1.0 + i as f64 / 60.0, i / 4);
+            let galleys = out.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => Some(&t.galley),
+                _ => None,
+            });
+            let fonts: Vec<_> = galleys.map(|g| g.job.sections[0].format.font_id.clone()).collect();
+            assert!(fonts.len() > 8 && fonts.iter().all(|font| font.family == family), "{side} {i}: {fonts:?}");
+            sizes.extend(fonts.iter().map(|font| font.size.to_bits()));
+        }
+        assert!(sizes.len() > 300, "{}", sizes.len());
+        assert_eq!(rig.fonts.slow_fonts(&rig.theme), Vec::<&Path>::new());
+    }
+}

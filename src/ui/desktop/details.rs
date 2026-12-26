@@ -92,8 +92,7 @@ fn play_state_now(
 
 /// Under the Play row while `id` is starting: spinner + what the launch waits for, Steam's
 /// progress when its logs say, and "Show Steam's window" for a launch through Steam (its windows
-/// stay under Lodestar meanwhile), or another launcher kept out of sight. True when that button was
-/// clicked.
+/// stay under Lodestar meanwhile). True when that button was clicked.
 fn launch_status_line(ui: &mut Ui, st: &AppState, id: crate::model::GameId, pal: &Pal) -> bool {
     let Some(text) = crate::ui::launching::status(st, id) else {
         return false;
@@ -110,13 +109,16 @@ fn launch_status_line(ui: &mut Ui, st: &AppState, id: crate::model::GameId, pal:
         let w = ui.available_width().clamp(120.0, 320.0);
         ui.add(egui::ProgressBar::new(f).desired_width(w).desired_height(8.0).fill(pal.accent));
     }
-    if let Some(c) = crate::ui::launching::offers_client(st, id) {
+    if crate::ui::launching::offers_steam(st, id) {
         ui.add_space(6.0);
-        let asks = crate::ui::launching::client_asks(st, id);
-        let label = RichText::new(format!("Show {}'s window", c.name())).size(12.5);
+        let asks = crate::ui::launching::steam_asks(st, id);
+        let label = RichText::new("Show Steam's window").size(12.5);
         let button =
             if asks { egui::Button::new(label.color(pal.play_text)).fill(pal.play) } else { egui::Button::new(label) };
-        show = ui.add(button).on_hover_text(c.tip()).clicked();
+        show = ui
+            .add(button)
+            .on_hover_text("Steam's windows stay under Lodestar while it gets the game ready. Bring them to the front, to skip its shader processing for one.")
+            .clicked();
     }
     show
 }
@@ -205,7 +207,7 @@ impl DesktopUi {
             let state = play_state_now(st, g, running, Some(&caps));
             self.play_row(ui, g, state, pause_button(st, g, state), 42.0);
             if launch_status_line(ui, st, g.id, &pal) {
-                self.push(Action::ShowClient(g.id));
+                self.push(Action::ShowSteam(g.id));
             }
             super::romm_ui::progress_line(ui, st, g.id, &pal);
             super::missing_ui::page_hint(ui, g, &pal);
@@ -519,7 +521,7 @@ impl DesktopUi {
         let state = play_state_now(st, g, running, Some(&caps));
         self.play_row(ui, g, state, pause_button(st, g, state), 44.0);
         if launch_status_line(ui, st, g.id, &pal) {
-            self.push(Action::ShowClient(g.id));
+            self.push(Action::ShowSteam(g.id));
         }
         super::romm_ui::progress_line(ui, st, g.id, &pal);
         super::missing_ui::page_hint(ui, g, &pal);
@@ -1142,8 +1144,6 @@ struct SavesChip {
     label: &'static str,
     tip: String,
     ok: bool,
-    /// A folder the player added may be the wrong one: no tick, and no alarm either.
-    plain: bool,
     /// Clicked, it offers to back this game up now (false: a backup or a restore is running).
     back_up: Option<(crate::model::GameId, bool)>,
 }
@@ -1173,8 +1173,7 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
         _ => return None,
     };
     let free = st.saves.progress.is_none() && st.saves.restoring.is_none();
-    let plain = ok && st.folder_doubt(id).is_some();
-    Some(SavesChip { label, tip, ok, plain, back_up: st.needs_backup(id).then_some((id, free)) })
+    Some(SavesChip { label, tip, ok, back_up: st.needs_backup(id).then_some((id, free)) })
 }
 
 /// The row of small feature chips under the Play row: controller support and the Steam Deck
@@ -1197,9 +1196,7 @@ fn feature_chips(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         if let Some(s) = saved {
-            let (icon, tint) = if s.plain {
-                (Icon::Save, pal.dim)
-            } else if s.ok {
+            let (icon, tint) = if s.ok {
                 (Icon::SavedCheck, mix(pal.text, pal.dim, 0.25))
             } else {
                 (Icon::Save, super::emulation_ui::tone(super::emulation_ui::catalog::ChipTone::Warn, pal))

@@ -448,7 +448,6 @@ impl ControllerUi {
             y += look.h(0.012);
         }
         let steam = starting && crate::ui::launching::offers_steam(st, id);
-        let heroic = if starting { crate::ui::launching::heroic_window(st, id) } else { None };
         let armed = self.stop_armed.is_some_and(|t| now - t < STOP_CONFIRM_SECS);
         let a = look.prompts.name(Button::A);
         let label = match (armed, starting) {
@@ -478,10 +477,6 @@ impl ControllerUi {
                 format!("Steam's window stays out of the way. {menu_button}: Steam's window, menu and library.")
             } else if steam {
                 format!("The game starts as soon as Steam is ready. {menu_button}: Steam's window, menu and library.")
-            } else if heroic == Some(crate::launch::heroic::Window::NeedsYou) {
-                format!("Heroic may need you in its window. {menu_button}: Heroic's window, menu and library.")
-            } else if heroic.is_some() {
-                format!("The game starts as soon as Heroic is ready. {menu_button}: Heroic's window, menu and library.")
             } else if starting {
                 format!("The game starts as soon as its launcher is ready. {menu_button}: menu and library.")
             } else if paused {
@@ -606,10 +601,6 @@ fn playing_text(
     y
 }
 
-/// A folder the player added may be the wrong one: the Saves stat and the Options line to the menu that
-/// says why.
-pub(super) const CHECK_FOLDER: &str = "Check its folder";
-
 /// The game page's "Saves" stat: what is known of its saves, short, and whether they are backed
 /// up (the mark's tick). Only while save backups are on and the mark is (Settings).
 fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
@@ -619,10 +610,6 @@ fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
     st.look_for_page(id);
     let status = st.save_status(id)?;
     let text = status.short(crate::model::now_unix());
-    if status.backed_up() && st.folder_doubt(id).is_some() {
-        // (No tick: it would look safe. The Saves menu says why.)
-        return Some((CHECK_FOLDER.into(), false));
-    }
     (!text.is_empty()).then(|| (text, status.backed_up()))
 }
 

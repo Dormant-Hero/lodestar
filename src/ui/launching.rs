@@ -11,7 +11,6 @@
 //! (`AppState::no_launch`).
 
 use crate::app::AppState;
-use crate::launch::heroic::Window as HeroicWindow;
 use crate::model::GameId;
 use std::sync::Mutex;
 
@@ -204,9 +203,6 @@ pub(crate) fn status(st: &AppState, id: GameId) -> Option<String> {
         if let Some(step) = f.step {
             return Some(step.line(&name(st, id)));
         }
-        if let Some(w) = f.heroic {
-            return Some(w.line(&name(st, id)));
-        }
         // The real line's wording, with the game's own store as the client.
         let via = st.library.get(id).map(|g| g.source.display()).unwrap_or("its launcher");
         return Some(format!("Starting {} via {via}… sign in there if asked", name(st, id)));
@@ -221,64 +217,6 @@ pub(crate) fn progress(st: &AppState, id: GameId) -> Option<f32> {
         return f.step.and_then(|s| s.progress());
     }
     st.launch_progress(id)
-}
-
-/// A launcher whose window the player can bring up while it starts a game.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Client {
-    Steam,
-    /// Started without its window for this launch.
-    Heroic,
-}
-
-impl Client {
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Client::Steam => "Steam",
-            Client::Heroic => "Heroic",
-        }
-    }
-
-    /// The tooltip of its button.
-    pub(crate) fn tip(self) -> &'static str {
-        match self {
-            Client::Steam => {
-                "Steam's windows stay under Lodestar while it gets the game ready. Bring them to the front, to skip \
-                 its shader processing for one."
-            }
-            Client::Heroic => "Bring Heroic's window to the front, to sign in or see what it is doing.",
-        }
-    }
-}
-
-/// The launcher the launch of `id` waits for, when its window can be shown.
-pub(crate) fn offers_client(st: &AppState, id: GameId) -> Option<Client> {
-    if heroic_window(st, id).is_some() {
-        return Some(Client::Heroic);
-    }
-    offers_steam(st, id).then_some(Client::Steam)
-}
-
-/// That launcher's window is for the player now.
-pub(crate) fn client_asks(st: &AppState, id: GameId) -> bool {
-    heroic_window(st, id) == Some(HeroicWindow::NeedsYou) || steam_asks(st, id)
-}
-
-/// Bring that launcher's window to the front (the player asked).
-pub(crate) fn show_client(st: &mut AppState, id: GameId) {
-    match offers_client(st, id) {
-        Some(Client::Heroic) if fake(st).is_none() && !st.no_launch => st.launcher.show_heroic(id),
-        Some(Client::Heroic) => log::info!("screenshot run: not showing Heroic's window for game {id}"),
-        _ => show_steam(st, id),
-    }
-}
-
-/// The window of a Heroic Lodestar started without it, while `id` starts through it.
-pub(crate) fn heroic_window(st: &AppState, id: GameId) -> Option<HeroicWindow> {
-    if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        return f.heroic;
-    }
-    st.heroic_window(id)
 }
 
 /// The launch of `id` goes through Steam and waits for it: offer to show Steam's windows.
@@ -298,18 +236,18 @@ pub(crate) fn steam_asks(st: &AppState, id: GameId) -> bool {
     st.starting_via_steam(id) && st.launcher.steam_step(id).is_some_and(|s| s.needs_player())
 }
 
-/// Steam named a step of its own for `id` (updating itself, getting the game ready, its shaders
-/// …): from then on its windows are kept under Lodestar (while it doesn't need the player).
-/// Before (a sign-in), and once the player asked to see Steam or opened it, they're left alone.
+/// Steam named a step of its own for `id` (getting it ready, its shaders …): from then on its
+/// windows are kept under Lodestar (while it doesn't need the player). Before (a sign-in, Steam
+/// updating itself) they're left alone.
 pub(crate) fn steam_working(st: &AppState, id: GameId) -> bool {
     if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
         return f.step.is_some();
     }
-    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some() && !st.launcher.steam_shown(id)
+    st.starting_via_steam(id) && st.launcher.steam_step(id).is_some()
 }
 
 /// Bring Steam's windows to the front for the launch of `id` (the player asked).
-fn show_steam(st: &mut AppState, id: GameId) {
+pub(crate) fn show_steam(st: &mut AppState, id: GameId) {
     if fake(st).is_some() || st.no_launch {
         log::info!("screenshot run: not showing Steam's windows for game {id}");
         return;
@@ -371,12 +309,7 @@ pub(crate) fn paused_for(st: &AppState, id: GameId) -> std::time::Duration {
 /// Pause (`pause`) or continue `id`. A screenshot run only switches its fake.
 pub(crate) fn set_paused(st: &mut AppState, id: GameId, pause: bool) -> Result<(), crate::launch::pause::PauseError> {
     if fake(st).is_some_and(|f| f.id == id && f.kind.playing()) {
-        set_fake(Some(Fake {
-            id,
-            kind: if pause { FakeKind::Paused } else { FakeKind::Running },
-            step: None,
-            heroic: None,
-        }));
+        set_fake(Some(Fake { id, kind: if pause { FakeKind::Paused } else { FakeKind::Running }, step: None }));
         return Ok(());
     }
     if st.no_launch {
@@ -424,8 +357,6 @@ struct Fake {
     kind: FakeKind,
     /// `starting-setup` / `starting-shaders` …: what Steam does for the game meanwhile.
     step: Option<crate::launch::SteamStep>,
-    /// `starting-heroic` / `starting-heroic-asks`: Heroic's window meanwhile.
-    heroic: Option<HeroicWindow>,
 }
 
 static FAKE: Mutex<Option<Fake>> = Mutex::new(None);
@@ -448,23 +379,16 @@ fn set_fake(f: Option<Fake>) {
 }
 
 /// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
-/// `starting-updating` / `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
-/// `starting-launching`: Steam updating itself, getting the game ready, downloading for it, processing its
-/// shaders with Steam's progress, asking the player, starting it; `starting-heroic` / `starting-heroic-asks`:
-/// through a Heroic whose window is kept closed, then opened as the game didn't come; `running` (or `playing`) /
+/// `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
+/// `starting-launching`: Steam getting the game ready, downloading for it, processing its
+/// shaders with Steam's progress, asking the player, starting it; `running` (or `playing`) /
 /// `paused`: the game runs, paused for `paused`; `resume-missed` / `resume-gone`: the game runs,
 /// and the controller UI shows Resume's message). Returns false for another `what` or a run that
 /// could launch.
 pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     use crate::launch::SteamStep;
-    let heroic = match what {
-        "starting-heroic" => Some(HeroicWindow::Closed),
-        "starting-heroic-asks" => Some(HeroicWindow::NeedsYou),
-        _ => None,
-    };
     let (kind, step) = match what {
-        "starting" | "starting-heroic" | "starting-heroic-asks" => (FakeKind::Starting, None),
-        "starting-updating" => (FakeKind::Starting, Some(SteamStep::Updating)),
+        "starting" => (FakeKind::Starting, None),
         "starting-setup" => (FakeKind::Starting, Some(SteamStep::Setup)),
         "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders(Some(34)))),
         "starting-download" => (FakeKind::Starting, Some(SteamStep::Downloading)),
@@ -479,6 +403,6 @@ pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     if !st.no_launch {
         return false;
     }
-    set_fake(Some(Fake { id, kind, step, heroic }));
+    set_fake(Some(Fake { id, kind, step }));
     true
 }

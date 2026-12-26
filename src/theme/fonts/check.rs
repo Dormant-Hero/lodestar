@@ -3,7 +3,8 @@
 //! egui opens a font on the UI thread the first time text uses it, and panics when it can't.
 //! So a theme's own file first goes through the same steps here, on the loader thread: it is
 //! opened as egui opens it, registered with egui alone and a line of text laid out in it, and
-//! every glyph is outlined, all within a time limit. Fonts compiled into Lodestar or found on
+//! every glyph is outlined, all within a time limit. A font that passes but takes far more to lay
+//! out than any real one is told apart too (`heavy`). Fonts compiled into Lodestar or found on
 //! the system are trusted.
 
 use super::{MAX_FONT_BYTES, MAX_THEME_FONT_BYTES, MAX_THEME_FONT_FILES};
@@ -52,6 +53,8 @@ impl LetterSize {
 pub(super) struct Checked {
     /// What the glyphs out of the ordinary take.
     pub large: HashMap<u32, LetterSize>,
+    /// Whether a few letters take so much to lay out that controller views don't use the font.
+    pub heavy: bool,
     /// Glyphs of a line of text egui laid out in the font.
     pub laid_out: usize,
     /// Glyphs outlined: every glyph the font has.
@@ -154,6 +157,18 @@ const MAX_GLYPH_MEMORY: usize = 16 << 20;
 /// keep it busy for days.
 const MAX_GLYPH_PROGRAM: usize = 1 << 20;
 
+/// What a font may take for the letters and words tried in it before it is heavy: glyphs drawn for
+/// each letter; the pixels of their boxes for each letter, in text one pixel tall; the time to
+/// shape each glyph, and that in a long run of one letter. The most that 2,467 real fonts take is
+/// 6 glyphs (Duployan shorthand 288), 2.1 pixels, 100 and 10 microseconds.
+const HEAVY_GROWTH: usize = 400;
+const HEAVY_PIXELS: f32 = 5.0;
+const HEAVY_TIME: Duration = Duration::from_millis(1);
+const HEAVY_RUN_TIME: Duration = Duration::from_micros(75);
+
+/// How long letters and words are tried. Nearly all real fonts take under a tenth of a second.
+const TRYING_TIME: Duration = Duration::from_secs(1);
+
 /// Check a font the way egui will use it: open it, outline every glyph, then lay a line of text
 /// out in egui. The outlines come first, so a glyph too big to draw is refused before egui
 /// draws it.
@@ -171,8 +186,8 @@ fn within(data: &FontData, time: Duration, per_glyph: Duration) -> Result<Checke
         return Err(Refused::TooComplex);
     }
     let Outlined { glyphs, errors, sizes } = outline_every_glyph(&font, count, &budget)?;
-    let laid_out = lay_out_sample(data, &font, &budget, glyphs)?;
-    Ok(Checked { large: large(&sizes, slowness()), laid_out, glyphs, outline_errors: errors })
+    let (laid_out, heavy) = lay_out_sample(data, &font, &budget, glyphs)?;
+    Ok(Checked { large: large(&sizes, slowness()), heavy, laid_out, glyphs, outline_errors: errors })
 }
 
 /// What the glyphs of `sizes` out of the ordinary take, on a computer `slowness` times as slow
@@ -237,7 +252,13 @@ pub(super) fn guarded(
 /// the face, builds its hinting and shaping data, shapes the line and draws each glyph of it.
 /// Returns how many glyphs the line has. The line is laid out in pieces, so a font slow to
 /// shape is stopped within a piece once the check has used its `budget` for the font's `glyphs`.
-fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, budget: &Budget, glyphs: u32) -> Result<usize, Refused> {
+/// Says too whether the font is `heavy`.
+fn lay_out_sample(
+    data: &FontData,
+    font: &skrifa::FontRef,
+    budget: &Budget,
+    glyphs: u32,
+) -> Result<(usize, bool), Refused> {
     const NAME: &str = "checked";
     let mut defs = FontDefinitions::empty();
     defs.font_data.insert(NAME.into(), Arc::new(data.clone()));
@@ -252,7 +273,47 @@ fn lay_out_sample(data: &FontData, font: &skrifa::FontRef, budget: &Budget, glyp
         laid_out += line.rows.iter().map(|r| r.glyphs.len()).sum::<usize>();
         budget.check(glyphs)?;
     }
-    Ok(laid_out)
+    Ok((laid_out, heavy(&mut fonts, &sample)))
+}
+
+/// Whether a font takes far more to lay a text out than any real one (`text_is_heavy`), tried with
+/// its letters side by side, a few words and each letter repeated: a rule may only work on the
+/// letter it is for, or look 64 letters ahead. Each letter is tried once and twice too, as egui
+/// leaves a short text alone when its rules make over 65,536 glyphs of it: a letter that is 10,000
+/// doesn't show in a run of 8.
+fn heavy(fonts: &mut Fonts, sample: &[char]) -> bool {
+    const WORDS: &str = "The quick brown fox jumps over the lazy dog, 1234567890 times.";
+    let slowness = slowness().max(1.0);
+    let end = thread_time() + TRYING_TIME.mul_f32(slowness);
+    let run = |c: char, times| std::iter::repeat_n(c, times).collect::<String>();
+    let side_by_side = sample.chunks(32).map(|piece| piece.iter().collect()).chain([WORDS.into()]);
+    let few = sample.iter().flat_map(|c| [run(*c, 1), run(*c, 2)]);
+    let eight = sample.iter().map(|c| run(*c, 8));
+    let short = side_by_side.chain(few).chain(eight).map(|text| (text, HEAVY_TIME));
+    let long = ('!'..='~').map(|c| (run(c, 128), HEAVY_RUN_TIME));
+    let mut texts = short.chain(long).take_while(|_| thread_time() < end);
+    texts.any(|(text, per_glyph)| text_is_heavy(fonts, &text, per_glyph.mul_f32(slowness)))
+}
+
+/// Whether `text` draws more glyphs or pixels than `HEAVY_GROWTH` and `HEAVY_PIXELS` allow its
+/// letters, or takes longer than `per_glyph` for each glyph to shape. A text shorter than 32
+/// letters may have the pixels of 32, as a real font can have a few very wide glyphs.
+fn text_is_heavy(fonts: &mut Fonts, text: &str, per_glyph: Duration) -> bool {
+    let mut lay_out = |color| {
+        let started = thread_time();
+        let galley = fonts.with_pixels_per_point(1.0).layout_no_wrap(text.into(), FontId::proportional(SIZE), color);
+        (galley, thread_time() - started)
+    };
+    let (galley, took) = lay_out(Color32::BLACK);
+    let glyphs: Vec<_> = galley.rows.iter().flat_map(|row| &row.glyphs).map(|glyph| glyph.uv_rect).collect();
+    let drawings: HashMap<_, _> = glyphs.iter().map(|at| (at.min, at.size.x * at.size.y)).collect();
+    let pixels = drawings.values().sum::<f32>() / (SIZE * SIZE);
+    let letters = text.chars().count();
+    let limit = per_glyph * glyphs.len().max(letters) as u32;
+    glyphs.len() > HEAVY_GROWTH * letters
+        || pixels > HEAVY_PIXELS * letters.max(32) as f32
+        // Its glyphs are drawn by now, and in another colour it is only shaped again.
+        || took > limit && lay_out(Color32::RED).1 > limit
 }
 
 /// The number of glyphs the font counts (in its `maxp` table): every glyph the check measures.

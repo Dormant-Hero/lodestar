@@ -12,8 +12,8 @@ pub(crate) enum Action {
     Stop(GameId),
     /// Pause game (`true`) or continue it (the status bar, once turned on in Settings).
     Pause(GameId, bool),
-    /// Bring the launcher's window to the front while this game starts through it.
-    ShowClient(GameId),
+    /// Bring Steam's windows to the front while this game starts through it.
+    ShowSteam(GameId),
     ToggleFavorite(GameId),
     Hide(GameId),
     Unhide(GameId),
@@ -85,9 +85,6 @@ pub(crate) enum Action {
     SavesKeep(GameId, Option<crate::saves::rules::Keep>),
     /// … whether the backups under its Lutris number, once another game's, are its own.
     SavesNumber(GameId, String, bool),
-    /// … a folder the player added may be the wrong one: choose another in its place, or it is right.
-    AnotherSaveFolder(GameId, std::path::PathBuf),
-    SaveFolderRight(GameId, std::path::PathBuf),
     /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
     BackupsPage,
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
@@ -236,7 +233,7 @@ impl DesktopUi {
                     st.notify_error(format!("Couldn't {what} the game. {e}"));
                 }
             }
-            Action::ShowClient(id) => crate::ui::launching::show_client(st, id),
+            Action::ShowSteam(id) => crate::ui::launching::show_steam(st, id),
             Action::ToggleFavorite(id) => st.toggle_favorite(id),
             Action::Hide(id) => {
                 if st.library.get(id).is_some_and(|g| g.hidden) {
@@ -359,8 +356,6 @@ impl DesktopUi {
             Action::SavesWhen(id, w) => st.set_game_when(id, w),
             Action::SavesKeep(id, k) => st.set_game_keep(id, k),
             Action::SavesNumber(id, of, same) => st.answer_number(id, &of, same),
-            Action::AnotherSaveFolder(id, old) => st.choose_another_folder(id, old),
-            Action::SaveFolderRight(id, folder) => st.folder_is_right(id, folder),
             Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),

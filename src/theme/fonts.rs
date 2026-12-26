@@ -8,7 +8,8 @@
 //!     pub fn ensure(&mut self, ctx: &egui::Context, themes: &[&Theme])
 //!     /// Load the CJK fallback font when `text` needs it (call with game names).
 //!     pub fn request_coverage(&mut self, text: &str)
-//!     /// egui family for a font reference (name from [fonts] or relative path). Unknown → Proportional.
+//!     /// egui family for a font reference (name from [fonts] or relative path) in a controller view.
+//!     /// Unknown, or a file too heavy for them → Proportional.
 //!     pub fn family(&self, theme: &Theme, font: Option<&str>) -> egui::FontFamily
 //!   }
 //!
@@ -346,8 +347,17 @@ impl FontRegistry {
         }
     }
 
-    /// egui family for a font reference (name from [fonts] or relative path). Unknown → Proportional.
+    /// egui family for a font reference (name from [fonts] or relative path) in a controller view.
+    /// Unknown, or a file too heavy for them (`check`) → Proportional. A desktop part has `desk_font`.
     pub fn family(&self, theme: &Theme, font: Option<&str>) -> FontFamily {
+        match self.own_font(theme, font) {
+            Some(own) if own.heavy => FontFamily::Proportional,
+            _ => self.any_family(theme, font),
+        }
+    }
+
+    /// `family`, whether the font is too heavy or not.
+    fn any_family(&self, theme: &Theme, font: Option<&str>) -> FontFamily {
         self.active_font(theme, font).map_or(FontFamily::Proportional, |(_, name)| FontFamily::Name(name.clone()))
     }
 
@@ -767,7 +777,11 @@ fn load(src: &FontSource, size: Option<u64>, check: &Checker) -> Option<(Arc<Fon
             if c.outline_errors > 0 {
                 log::info!("font {file}: {} of its {} glyphs can't be drawn", c.outline_errors, c.glyphs);
             }
-            let own = OwnFont::new(p, &data, &c.large);
+            if c.heavy {
+                log::warn!("font {file} takes too long to lay out: controller views use the built-in font instead");
+            }
+            let mut own = OwnFont::new(p, &data, &c.large);
+            own.heavy = c.heavy;
             Some((Arc::new(data), Some(own)))
         }
         Err(why) => {

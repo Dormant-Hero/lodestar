@@ -52,8 +52,6 @@ pub enum Msg {
         announced: bool,
         /// The launched program is a helper that may give up ([`EXIT_GAVE_UP`]).
         helper: bool,
-        /// Heroic starts the game: what it runs to set the game up isn't the game.
-        heroic: bool,
         /// `Mode::Steam`: Steam's logs, from where they ended before the launch command ran
         /// ([`steam_log_tail`]).
         steam_logs: Option<super::steam::logs::Tail>,
@@ -155,8 +153,6 @@ struct Entry {
     paused_total: Duration,
     /// Our child is a launch helper that says when it gives up ([`EXIT_GAVE_UP`]).
     helper: bool,
-    /// Heroic starts the game ([`super::heroic::is_setup_step`]).
-    heroic: bool,
     /// `Mode::Steam` before the game started: what Steam was last seen doing for it.
     step: Option<SteamStep>,
     /// `Mode::Steam`: Steam's logs, followed from the launch on, and what they said so far.
@@ -295,7 +291,7 @@ impl Monitor {
     /// Returns true when a scan should happen right away.
     fn handle(&mut self, m: Msg) -> bool {
         match m {
-            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper, heroic, steam_logs } => {
+            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper, steam_logs } => {
                 let token = self.next_token;
                 self.next_token += 1;
                 let sid = child.id() as i32;
@@ -340,7 +336,6 @@ impl Monitor {
                     paused: None,
                     paused_total: Duration::ZERO,
                     helper,
-                    heroic,
                     step: None,
                     busy_at: None,
                     steam_logs: steam_logs.filter(|_| matches!(mode, Mode::Steam { .. })),
@@ -678,10 +673,6 @@ fn folder_procs(e: &mut Entry, procs: &[ProcInfo], proc_root: &Path) -> Vec<i32>
             continue;
         }
         if runs_from(proc_root, p.pid, None, &dir) {
-            // Not remembered: the same process may become the game.
-            if e.heroic && is_heroic_setup(proc_root, p.pid) {
-                continue;
-            }
             e.in_folder.insert(key);
             e.folder_seen = true;
             out.push(p.pid);
@@ -690,13 +681,6 @@ fn folder_procs(e: &mut Entry, procs: &[ProcInfo], proc_root: &Path) -> Vec<i32>
         }
     }
     out
-}
-
-fn is_heroic_setup(proc_root: &Path, pid: i32) -> bool {
-    let cmdline = std::fs::read(proc_root.join(pid.to_string()).join("cmdline")).unwrap_or_default();
-    let words: Vec<String> =
-        cmdline.split(|&c| c == 0).filter(|w| !w.is_empty()).map(|w| String::from_utf8_lossy(w).into_owned()).collect();
-    super::heroic::is_setup_step(read_environ(proc_root, pid).as_deref(), &words)
 }
 
 /// Process `pid`'s executable, working directory or program path (argv[0], also Wine's `Z:\…`
@@ -771,7 +755,7 @@ fn update_steam(
         // Steps that log nothing for a long while (a download, Steam's question) keep the wait
         // going, up to a limit: Steam logs nothing when the player dismisses its question.
         let longest = match step {
-            Some(SteamStep::Updating | SteamStep::Downloading | SteamStep::Verifying) => Some(STEAM_DOWNLOAD_WAIT),
+            Some(SteamStep::Downloading | SteamStep::Verifying) => Some(STEAM_DOWNLOAD_WAIT),
             Some(SteamStep::Asks(_)) => Some(STEAM_QUESTION_WAIT),
             _ => None,
         };
@@ -1293,7 +1277,6 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         paused: None,
         paused_total: Duration::ZERO,
         helper: false,
-        heroic: false,
         step: None,
         busy_at: None,
         steam_logs: None,
@@ -1810,8 +1793,8 @@ fn normalized(path: &str) -> String {
 
 /// Steam's logs from where they end now, to follow a launch through Steam (unit tests never read
 /// the user's real ones).
-pub(crate) fn steam_log_tail(starts_steam: bool) -> super::steam::logs::Tail {
-    super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() }, starts_steam)
+pub(crate) fn steam_log_tail() -> super::steam::logs::Tail {
+    super::steam::logs::Tail::new(&if cfg!(test) { vec![] } else { steam_roots() })
 }
 
 /// Where Steam is installed here, as its processes show it: its usual folders as they are and as
@@ -2711,7 +2694,6 @@ mod tests {
             paused: None,
             paused_total: Duration::ZERO,
             helper: false,
-            heroic: false,
             step: None,
             busy_at: None,
             steam_logs: None,
@@ -2845,7 +2827,7 @@ mod tests {
         let to = Duration::from_secs(180);
         let prep = |step| LaunchEvent::Preparing { id: 9, step };
         let mut e = steam_entry(t0);
-        e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root), true));
+        e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
         let mut ev = vec![];
         assert!(!update_steam(&mut e, 570, &[], &mut ev, at(1), to));
         assert!(ev.is_empty(), "the line from before the launch isn't read: {ev:?}");
@@ -2858,7 +2840,7 @@ mod tests {
         assert_eq!(ev, vec![prep(Some(SteamStep::Setup)), prep(Some(SteamStep::Shaders(Some(15))))]);
         // Silence for longer than the wait: given up as before.
         let mut quiet = steam_entry(t0);
-        quiet.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root), true));
+        quiet.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
         let mut qev = vec![];
         assert!(update_steam(&mut quiet, 570, &[], &mut qev, at(181), to));
         // A question in Steam's window: the wait goes on however long the player takes.
@@ -2893,7 +2875,7 @@ mod tests {
             ("changed task to DownloadingDepots with \"\"", STEAM_DOWNLOAD_WAIT),
         ] {
             let mut e = steam_entry(t0);
-            e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root), true));
+            e.steam_logs = Some(super::super::steam::logs::Tail::new(std::slice::from_ref(&root)));
             let mut f = std::fs::OpenOptions::new().append(true).open(&console).unwrap();
             writeln!(f, "[t] GameAction [AppID 570, ActionID 1] : LaunchApp {line}").unwrap();
             let mut ev = vec![];
@@ -3045,39 +3027,12 @@ mod tests {
             paused: None,
             paused_total: Duration::ZERO,
             helper: true,
-            heroic: false,
             step: None,
             busy_at: None,
             steam_logs: None,
             steam_said: Default::default(),
             step_since: None,
         }
-    }
-
-    /// Heroic's set-up of a game runs from the game's folder, and the same process can become the
-    /// game.
-    #[test]
-    fn heroics_set_up_of_a_game_is_not_the_game() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("40");
-        std::fs::create_dir(&dir).unwrap();
-        std::os::unix::fs::symlink("/g/rayman", dir.join("cwd")).unwrap();
-        std::fs::write(dir.join("cmdline"), "python3\0/umu/umu-run\0").unwrap();
-        std::fs::write(dir.join("environ"), "PROTON_VERB=run\0").unwrap();
-        let mut child = std::process::Command::new("true").spawn().unwrap();
-        let mut e = helper_entry(&child, Path::new("/g/rayman"), Instant::now());
-        child.wait().unwrap();
-        (e.child_start, e.heroic) = (None, true);
-        let procs = [p(40, 1, 40, 40)];
-        assert!(folder_procs(&mut e, &procs, root.path()).is_empty());
-        assert!(!e.folder_seen);
-        std::fs::write(dir.join("cmdline"), "S:\\rayman\\Rayman2.exe\0").unwrap();
-        std::fs::write(dir.join("environ"), "PROTON_VERB=waitforexitandrun\0HEROIC_APP_NAME=1\0").unwrap();
-        assert_eq!(folder_procs(&mut e, &procs, root.path()), vec![40]);
-        // Another launcher's game: whatever runs from its folder, as always.
-        std::fs::write(dir.join("environ"), "PROTON_VERB=run\0").unwrap();
-        (e.heroic, e.in_folder) = (false, HashSet::new());
-        assert_eq!(folder_procs(&mut e, &procs, root.path()), vec![40]);
     }
 
     /// Ended by SIGTERM within a few seconds.

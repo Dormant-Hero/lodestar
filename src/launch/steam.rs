@@ -402,9 +402,6 @@ pub fn shutdown(flatpak: bool) {
 }
 
 pub mod logs;
-pub mod quiet;
-pub mod windows;
-mod x11;
 
 #[cfg(test)]
 mod tests;
