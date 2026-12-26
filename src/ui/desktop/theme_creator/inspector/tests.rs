@@ -8,6 +8,8 @@ use super::row::Shows;
 use super::*;
 use toml::Table;
 
+mod values;
+
 fn element(text: &str) -> Element {
     Element::from_table(toml::from_str::<Table>(text).expect("a table"))
 }
