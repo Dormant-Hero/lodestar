@@ -303,10 +303,10 @@ impl ControllerUi {
                     .with_help("This game is paused. Resuming it lets it run again without switching to it: you stay on this game."),
             );
         }
-        // Steam's windows stay under Lodestar while it gets the game ready: the player can still
-        // see them (to skip its shader processing, or answer it).
-        if starting && crate::ui::launching::offers_steam(st, id) {
-            v.push(Item::action("Show Steam's window", Act::ShowSteam(id)));
+        // The launcher's window stays out of sight while it gets the game ready: the player can
+        // still see it (to skip Steam's shader processing, or answer it).
+        if starting && let Some(c) = crate::ui::launching::offers_client(st, id) {
+            v.push(Item::action(format!("Show {}'s window", c.name()), Act::ShowClient(id)));
         }
         if self.sys.shot.flatten().is_some() {
             v.push(Item::action("Take a screenshot", Act::Screenshot));
@@ -618,9 +618,9 @@ impl ControllerUi {
                 self.go(self.first_screen(st), now);
             }
             Act::QuitGameAsk(id) => self.ask_quit(st, id, now),
-            Act::ShowSteam(id) => {
+            Act::ShowClient(id) => {
                 self.sys.menus.retain(|m| on_top(&m.kind));
-                crate::ui::launching::show_steam(st, id);
+                crate::ui::launching::show_client(st, id);
             }
             Act::ShowGameWindows(id) => self.show_game_windows(st, id),
             Act::HideLodestar => {
@@ -976,9 +976,35 @@ mod tests {
         assert!(crate::ui::launching::debug_fake(&st, id, "starting-asks"));
         assert!(has(&st) && crate::ui::launching::steam_asks(&st, id));
         // A screenshot run shows nothing of the real Steam.
-        crate::ui::launching::show_steam(&mut st, id);
+        crate::ui::launching::show_client(&mut st, id);
         crate::ui::launching::stop(&mut st, id);
         assert!(!has(&st));
+    }
+
+    /// The same for Heroic started without its window: offered while it starts the game, and marked
+    /// once Lodestar opened it because the game didn't come.
+    #[test]
+    fn the_in_game_menu_offers_heroics_closed_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut st, id) = st_with_game(dir.path());
+        st.no_launch = true;
+        st.mode = Mode::Controller;
+        let _fake = crate::ui::launching::FAKE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let ui = ControllerUi::new();
+        let shows = |st: &AppState| -> Vec<String> {
+            let items = ui.ingame_items(st, id);
+            items.iter().map(|i| i.label.clone()).filter(|l| l.starts_with("Show ") && l.ends_with("window")).collect()
+        };
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting-heroic"));
+        assert_eq!(shows(&st), ["Show Heroic's window"]);
+        assert!(!crate::ui::launching::client_asks(&st, id));
+        assert!(crate::ui::launching::debug_fake(&st, id, "starting-heroic-asks"));
+        assert_eq!(shows(&st), ["Show Heroic's window"]);
+        assert!(crate::ui::launching::client_asks(&st, id));
+        assert!(crate::ui::launching::status(&st, id).is_some_and(|t| t.contains("check its window")));
+        crate::ui::launching::show_client(&mut st, id);
+        crate::ui::launching::stop(&mut st, id);
+        assert!(shows(&st).is_empty());
     }
 
     /// What Resume does without a window: a message only when Lodestar can tell what happened;

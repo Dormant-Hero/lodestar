@@ -379,7 +379,9 @@ fn launchers(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         pal,
         "Hide store launchers while playing",
         "",
-        Some("Minimised once the game is running. Sign-in, update and error screens stay in view."),
+        Some(
+            "Minimised once the game is running. Sign-in, update and error screens stay in view. Heroic starts without its window, which opens if the game doesn't come.",
+        ),
         &mut l.hide_launchers,
     );
     row_separator(ui, pal);

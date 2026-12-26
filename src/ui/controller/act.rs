@@ -438,7 +438,7 @@ impl ControllerUi {
             | Act::Volume
             | Act::Library
             | Act::QuitGameAsk(_)
-            | Act::ShowSteam(_)
+            | Act::ShowClient(_)
             | Act::ShowGameWindows(_)
             | Act::HideLodestar
             | Act::QuitGameDo(_)

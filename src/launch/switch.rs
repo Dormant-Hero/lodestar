@@ -178,7 +178,17 @@ impl AppState {
         if let Some(s) = self.launcher.steam_step(id) {
             return Some(s.line(&self.game_name(id)));
         }
+        // A Heroic started without its window.
+        if let Some(w) = self.launcher.heroic_window(id) {
+            return Some(w.line(&self.game_name(id)));
+        }
         Some(starting_line(&self.game_name(id), self.launcher.launched_via(id), source))
+    }
+
+    /// Heroic's window while `id` is on its way through a Heroic started without it.
+    pub fn heroic_window(&self, id: GameId) -> Option<crate::launch::heroic::Window> {
+        let waits = self.launcher.active_games().contains(&id) && !self.launcher.is_started(id);
+        waits.then(|| self.launcher.heroic_window(id)).flatten()
     }
 
     /// `id` is on its way through Steam and not running yet: the Starting screen offers to show

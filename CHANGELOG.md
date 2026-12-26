@@ -25,6 +25,14 @@
 - After restoring many games at once, those that couldn't be restored come first, and the list of games stays in sight.
 - The rows of the Save backups page no longer overlap.
 
+### Starting games through Heroic
+- **Heroic's window no longer opens when Lodestar starts it for a game**, with "Hide store launchers while playing" on.
+  This needs Heroic 2.22 or later; a Heroic that is already open works as before.
+- If the game hasn't started after 40 seconds, or Heroic closes before it, Heroic's window opens, so you can see a
+  sign-in or an error. You can open it sooner with the new "Show Heroic's window" while the game starts.
+- Heroic from Arch's and CachyOS's own package is now minimised while you play, and closed after the game when Lodestar
+  started it, as your settings say. Lodestar didn't recognise it before.
+
 ## 0.18.24 — 25 December 2026
 
 ### Save backups
