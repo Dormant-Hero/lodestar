@@ -16,6 +16,7 @@
 - **The Check page finds misspelled values in more places**: a rating's star pictures, a text list's bar picture, a
   grid's tile pictures, and what a box repeats for, its order and its sizes. Show goes straight to the setting with the
   misspelled value.
+- "Now:" under a text or a picture shows one item of a list, such as `{game.genres[0]}`. It said that it was empty.
 
 ## 0.18.25 — 26 December 2026
 

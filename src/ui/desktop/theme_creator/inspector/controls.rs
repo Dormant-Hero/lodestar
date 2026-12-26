@@ -16,9 +16,9 @@ use super::layers::{Flash, Marks, Source};
 use super::row::Shows;
 use super::units::{Base, Reading, Scale};
 use crate::theme::limits::Unit as Units;
+use crate::theme::render::expr::filled;
 use crate::theme::{Brush, Chain, Color, Corners, Palette, PaletteValue, Ref, Sides, ViewKind};
 use egui::{Id, RichText, Ui, vec2};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use toml::Value;
 
@@ -40,8 +40,9 @@ pub struct Panel<'a> {
     pub body_text: f32,
     /// The fonts a style may name.
     pub fonts: &'a [String],
-    /// What values like `{game.name}` show now, for the line under a text that has them.
-    pub values: &'a HashMap<&'static str, String>,
+    /// What a value (what is between its braces, `game.name`) shows now, for the line under a
+    /// text that has some.
+    pub value: &'a dyn Fn(&str) -> String,
     /// The line under a condition's field for the condition as typed (`condition_line`).
     /// None in a panel that can't read a condition: its field gets no line.
     pub condition: Option<&'a dyn Fn(&str) -> String>,
@@ -473,7 +474,7 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
     });
     let line = match kinds {
         Use::Flag => p.condition.filter(|_| !s.is_empty()).map(|line| line(s)),
-        _ => s.contains('{').then(|| now_line(&super::resolve(p.values, s), kinds)),
+        _ => s.contains('{').then(|| now_line(&filled(s, p.value), kinds)),
     };
     if let Some(line) = line {
         ui.label(RichText::new(line).size(11.5).color(p.pal.dim));

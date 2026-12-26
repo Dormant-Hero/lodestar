@@ -6,6 +6,7 @@ use super::super::fields::{self, Parent, Place};
 use super::controls::tests::draw;
 use super::row::Shows;
 use super::*;
+use std::collections::HashMap;
 use toml::Table;
 
 mod values;
@@ -45,7 +46,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
         let text = element("type = 'text'\ntext = '{game.name}'");
         let palette = Palette::default();
         let pal = Pal::from_palette(&palette);
-        let (fonts, values) = (vec!["regular".to_string()], HashMap::new());
+        let fonts = vec!["regular".to_string()];
         let kind = KINDS.iter().find(|k| k.key == "text").expect("a text");
         let shown_table = text.to_table().expect("a table");
         let (mut bind, mut pick) = (None, None);
@@ -57,7 +58,7 @@ fn only_a_text_on_the_screen_keeps_the_values_pickers_field() {
                 palette: &palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                values: &values,
+                value: &|_| String::new(),
                 condition: None,
                 view: ViewKind::Games,
                 base: units::Base::new(parent, false, 16.0 / 9.0),
@@ -115,7 +116,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
     let ctx = egui::Context::default();
     let palette = Palette::default();
     let pal = Pal::from_palette(&palette);
-    let (fonts, values) = (vec!["regular".to_string()], HashMap::new());
+    let fonts = vec!["regular".to_string()];
     let format = date.to_table().expect("a table").get("format").cloned();
     let (mut edits, mut at, mut words) = (vec![], egui::Pos2::ZERO, String::new());
     let button = |at: egui::Pos2, pressed| {
@@ -149,7 +150,7 @@ fn a_date_format_of_the_themes_own_survives_the_dropdown_being_opened_and_closed
                 palette: &palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                values: &values,
+                value: &|_| String::new(),
                 condition: None,
                 view: ViewKind::Games,
                 base: units::Base::new(Parent::Screen, false, 16.0 / 9.0),

@@ -8,6 +8,7 @@ use super::super::units::{Base, Reading};
 use super::*;
 use crate::theme::{Element, ThemeFile};
 use egui::{Event, PointerButton, Pos2, RawInput, Rect};
+use std::collections::HashMap;
 use toml::Table;
 
 const SCREEN: Rect = Rect { min: Pos2::new(0.0, 0.0), max: Pos2::new(400.0, 6000.0) };
@@ -79,7 +80,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
 ) -> (Drawn, Vec<(String, Pos2)>) {
     let ctx = egui::Context::default();
     let pal = Pal::from_palette(palette);
-    let (fonts, values) = (fonts(), HashMap::new());
+    let fonts = fonts();
     let kind = KINDS.iter().find(|k| k.key == e.kind()).expect("a kind with rows");
     let shown = e.to_table().expect("a table");
     let bare = Table::from_iter([("type".to_string(), Value::String(e.kind().to_string()))]);
@@ -96,7 +97,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
                 palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                values: &values,
+                value: &|_| String::new(),
                 condition: None,
                 view: ViewKind::Games,
                 base: Base::new(place.parent, place.desktop, 16.0 / 9.0),
@@ -376,7 +377,7 @@ fn a_click_on_a_control_asks_for_its_change() {
     let ctx = egui::Context::default();
     let palette = Palette::default();
     let pal = Pal::from_palette(&palette);
-    let (fonts, values) = (fonts(), HashMap::new());
+    let fonts = fonts();
     let mut edits = vec![];
     let mut at = Pos2::ZERO;
     for events in [vec![], vec![], click(Pos2::ZERO)] {
@@ -389,7 +390,7 @@ fn a_click_on_a_control_asks_for_its_change() {
                 palette: &palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                values: &values,
+                value: &|_| String::new(),
                 condition: None,
                 view: ViewKind::Games,
                 base: Base::new(Parent::Screen, false, 16.0 / 9.0),
@@ -502,7 +503,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
     let row = Row::new("color", "Colour", fields::Group::Look, Widget::Color, "Its colour.");
     let palette = Palette::default();
     let pal = Pal::from_palette(&palette);
-    let (fonts, values) = (fonts(), HashMap::new());
+    let fonts = fonts();
     let linked = Value::String("@accent".into());
     for gutter_unlinks in [false, true] {
         let ctx = egui::Context::default();
@@ -513,7 +514,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
                 palette: &palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                values: &values,
+                value: &|_| String::new(),
                 condition: None,
                 view: ViewKind::Games,
                 base: Base::new(Parent::Screen, false, 16.0 / 9.0),

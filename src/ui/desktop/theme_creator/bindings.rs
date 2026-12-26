@@ -1,6 +1,8 @@
 //! The values a theme can show (`{game.name}`, `{art.cover}` …), in plain words, for the
 //! bindings picker. The list follows theme/model.rs.
 
+use crate::theme::render::expr::{bindings_in, indexed, without_filters};
+
 /// What a value is good for (which fields the picker offers it in).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
@@ -168,24 +170,18 @@ pub fn groups() -> Vec<&'static str> {
     g
 }
 
-/// The `{…}` keys in a text that Lodestar doesn't know (typos).
-pub fn unknown_in(text: &str) -> Vec<String> {
+/// Lodestar has the value `key` names, or the list it names an item of (`game.tags[0]`).
+pub fn known(key: &str) -> bool {
+    find(indexed(key).0).is_some()
+}
+
+/// The `{…}` keys in a text that Lodestar doesn't know (typos), once each.
+pub fn unknown_in(text: &str) -> Vec<&str> {
     let mut out = vec![];
-    let mut rest = text;
-    while let Some(open) = rest.find('{') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('}') else { break };
-        let key = after[..close].trim();
-        // `{game.tags[0]}`: an item of a known value.
-        let named = key
-            .strip_suffix(']')
-            .and_then(|k| k.rsplit_once('['))
-            .filter(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
-            .map_or(key, |(k, _)| k);
-        if !key.is_empty() && find(named).is_none() && !out.iter().any(|k| k == key) {
-            out.push(key.to_string());
+    for key in bindings_in(text).map(without_filters) {
+        if !key.is_empty() && !known(key) && !out.contains(&key) {
+            out.push(key);
         }
-        rest = &after[close + 1..];
     }
     out
 }
@@ -211,6 +207,15 @@ mod tests {
             unknown_in("{game.nmae[0]} {game.tags[x]} {game.nmae}"),
             ["game.nmae[0]", "game.tags[x]", "game.nmae"]
         );
+    }
+
+    #[test]
+    fn a_value_is_read_from_its_braces_as_the_renderer_reads_it() {
+        assert!(
+            unknown_in("{ game.name | upper } {game.year|default:\\}} {game.tags[0]|lower} {} {|upper}").is_empty()
+        );
+        assert_eq!(unknown_in("{game.nmae|upper} {game.nmae|default:{game.name}}"), ["game.nmae"]);
+        assert!(unknown_in("{game.name} {game.nmae").is_empty(), "an unclosed brace is plain text");
     }
 
     #[test]

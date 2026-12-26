@@ -6,7 +6,7 @@ use crate::theme::model::notes::element_place;
 use crate::theme::model::states::{NOT_CHANGED_YET, NOT_OVERRIDABLE};
 use crate::theme::render::actions::{self, Act, Context, Problem};
 use crate::theme::render::bind::read_var_as;
-use crate::theme::render::expr::{bindings_in, each_written};
+use crate::theme::render::expr::{bindings_in, each_written, without_filters};
 use crate::theme::render::{AHEAD, TEXT_SHOWN, looks_ahead};
 use crate::theme::*;
 
@@ -173,18 +173,16 @@ impl Walk<'_, '_> {
             Some(model::Action::Many(list)) => read.extend(list.iter().map(String::as_str)),
             None => {}
         }
-        let mut keys: Vec<&str> =
-            read.into_iter().flat_map(bindings_in).map(|b| b.split('|').next().unwrap_or(b).trim()).collect();
+        let mut keys: Vec<&str> = read.into_iter().flat_map(bindings_in).map(without_filters).collect();
         keys.sort_unstable();
         keys.dedup();
         for key in keys {
             match key.strip_prefix("var.") {
                 Some(name) => self.undeclared(at, name),
-                None => {
-                    for k in bindings::unknown_in(&format!("{{{key}}}")) {
-                        self.add(Level::Warning, at, format!("{{{k}}} is a value Lodestar doesn't know. A typo?"));
-                    }
+                None if !key.is_empty() && !bindings::known(key) => {
+                    self.add(Level::Warning, at, format!("{{{key}}} is a value Lodestar doesn't know. A typo?"));
                 }
+                None => {}
             }
         }
     }

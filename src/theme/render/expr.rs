@@ -18,7 +18,7 @@ use crate::theme::{Element, View};
 pub(crate) use chips::Chips;
 pub(crate) use cond::{Check as ConditionCheck, Cond};
 use std::sync::Arc;
-pub(crate) use template::Template;
+pub(crate) use template::{Template, indexed};
 pub(crate) use walk::each_written;
 
 /// The compiled form of a template text.
@@ -47,6 +47,20 @@ pub(crate) fn bindings_in(text: &str) -> impl Iterator<Item = &str> {
         lex::Piece::Bind(inside) => Some(inside),
         lex::Piece::Text(_) => None,
     })
+}
+
+/// A binding (what is between its braces) without its filters: `game.genres[0]`.
+pub(crate) fn without_filters(binding: &str) -> &str {
+    lex::key_and_filters(binding).0
+}
+
+/// `text` with `value` of each binding in it (what is between its braces) in its place.
+pub(crate) fn filled(text: &str, value: impl Fn(&str) -> String) -> String {
+    let piece = |piece| match piece {
+        lex::Piece::Bind(inside) => value(inside),
+        lex::Piece::Text(text) => text.to_string(),
+    };
+    lex::pieces(text).map(piece).collect()
 }
 
 /// What reading `e` costs before any of its values: as much as its own texts are long.

@@ -21,3 +21,29 @@ fn show_for_a_setting_with_no_row_on_this_screen_lets_go_of_it() {
     let d = gone_to(theme, "tooltip");
     assert_eq!(d.insp.reveal, None, "a tooltip is a desktop part's: nothing waits to be shown");
 }
+
+/// What the line under the field at `key` says for a game with two genres, `field` being the
+/// element's.
+fn now_under(field: &str, key: &str) -> Vec<String> {
+    let mut d = creator(&format!("[[games.elements]]\n{field}\n"), Layer::Base);
+    let mut frames = Frames::new();
+    let mut game = crate::model::Game::blank("Celeste");
+    game.meta.genres = vec!["Platformer".into(), "Indie".into()];
+    game.art.cover = Some("/art/cover.jpg".into());
+    frames.st.library.replace(vec![game]);
+    d.insp.reveal = Some(key.to_string());
+    let texts = (0..4).map(|_| frames.window(&mut d, vec![])).last().expect("a frame");
+    texts.into_iter().map(|(t, _)| t).filter(|t| t.starts_with("Now:")).collect()
+}
+
+#[test]
+fn the_line_under_a_field_reads_values_as_the_renderer_does() {
+    let text = |text: &str| now_under(&format!("type = \"text\"\ntext = \"{text}\""), "text");
+    assert_eq!(text("{game.genres[0]} game"), ["Now: Platformer game"]);
+    assert_eq!(text("{game.genres[1]}, {game.genres[2]}{game.name[0]}"), ["Now: Indie, Celeste"]);
+    assert_eq!(text("{ game.name } and {game.name"), ["Now: Celeste and {game.name"], "an unclosed brace is text");
+    assert_eq!(text("{game.nmae}"), ["Now: (empty for this game)"]);
+    let picture = |path: &str| now_under(&format!("type = \"image\"\npath = \"{path}\""), "path");
+    assert_eq!(picture("covers/{game.genres[1]}.png"), ["Now: a picture (Indie.png)"]);
+    assert_eq!(picture("{game.backdrop}"), ["Now: a picture (cover.jpg)"], "what the theme's order picks");
+}
