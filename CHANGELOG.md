@@ -1,5 +1,13 @@
 # Lodestar changelog
 
+## Unreleased
+
+### Save backups
+- **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the
+  games you played are backed up by themselves once it is back.
+- Lodestar also looks for the backup folder once more right before it writes a backup, in case its drive was just
+  unplugged.
+
 ## 0.18.25 — 26 December 2026
 
 ### Starting Steam games

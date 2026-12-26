@@ -479,6 +479,8 @@ pub struct Env {
     pub backups: Option<PathBuf>,
     /// The player chose it: it is only made when they do (`away`).
     pub chosen: bool,
+    /// Lodestar's own data folder, where `away` notes which backup folders were used.
+    pub data: PathBuf,
     /// The numbered folders of each prefix looked through so far.
     pub numbered: numbered::Seen,
     /// The games the launchers' Flatpaks run ([`sandbox`]).
@@ -613,6 +615,7 @@ impl Env {
             steam_cloud: Default::default(),
             backups: None,
             chosen: false,
+            data: PathBuf::new(),
             numbered: Default::default(),
             programs: std::env::var_os("PATH")
                 .map_or(vec![], |p| std::env::split_paths(&p).filter(|d| d != home && d.starts_with(home)).collect()),

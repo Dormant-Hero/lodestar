@@ -214,6 +214,7 @@ impl AppState {
         let Some(found) = found else { return };
         // Some of its backups were listed as the other game's.
         let listed_anew = matches!(&found, Found::Holder(h, _) if !h.names.is_empty());
+        let mut own_id = None;
         let c = &mut self.config.save_backups;
         match found {
             Found::Same => {
@@ -266,7 +267,11 @@ impl AppState {
                     c.set_game_rules(&number, Default::default());
                     c.set_game_rules(&key, r);
                 }
+                own_id = Some((number, key));
             }
+        }
+        if let Some((number, key)) = own_id {
+            self.missed_as(&number, key);
         }
         self.saves.numbers_new.push(id);
         self.saves.numbers_recount |= listed_anew;
@@ -561,6 +566,43 @@ mod tests {
         library(&mut st, &[("12", "Another Quest")]);
         let other = id(&st, "Another Quest");
         (st, other, folder)
+    }
+
+    /// Played while the backup folder was away, so whose its number is couldn't be told: it still is caught
+    /// up on once the folder is back and the game has an id of its own.
+    #[test]
+    fn a_missed_backup_follows_the_game_to_its_own_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut st = AppState::for_test(dir.path());
+        st.saves.started = true;
+        st.config.save_backups.enabled = true;
+        let folder = crate::test_support::made(dir.path().join("backups"));
+        st.config.save_backups.folder = Some(folder.clone());
+        library(&mut st, &[("12", "Made-up Quest")]);
+        let (quest, its) = (id(&st, "Made-up Quest"), saves(&st, "quest", b"quest one"));
+        st.add_own_save_folder(quest, its);
+        back_up(&mut st, quest);
+        std::fs::rename(&folder, dir.path().join("away")).unwrap();
+        st.count_saves();
+        settle(&mut st);
+        library(&mut st, &[("12", "Another Quest")]);
+        let other = id(&st, "Another Quest");
+        let number = |st: &AppState| st.config.save_backups.key(st.library.get(other).unwrap());
+        st.saves_after_play(other);
+        settle(&mut st);
+        assert_eq!(number(&st), "lutris-12");
+        std::fs::rename(dir.path().join("away"), &folder).unwrap();
+        st.count_saves();
+        settle(&mut st);
+        assert_ne!(number(&st), "lutris-12");
+        let its = saves(&st, "another", b"another one");
+        st.add_own_save_folder(other, its);
+        settle(&mut st);
+        assert!(st.backups_of(other).is_empty());
+        st.saves.timer.at = Some(std::time::Instant::now());
+        st.poll_saves();
+        settle(&mut st);
+        assert_eq!(st.backups_of(other).len(), 1);
     }
 
     #[test]

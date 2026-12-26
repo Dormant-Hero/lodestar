@@ -1905,6 +1905,7 @@ impl AppState {
     fn use_backup_folder(&mut self, to: Option<PathBuf>) {
         let usual = crate::saves::default_folder(&self.paths);
         self.config.save_backups.folder = to.filter(|to| *to != usual);
+        self.saves.timer.moved = true;
         self.save_config();
         self.saves_folder_changed();
     }
@@ -2163,6 +2164,7 @@ impl AppState {
                 if self.saves.batch.as_ref().and_then(Batch::running) == Some(id) =>
             {
                 self.saves.restoring = None;
+                self.restored_over(id, &result);
                 self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
                 let went = match result {
@@ -2203,6 +2205,7 @@ impl AppState {
             }
             Done::Restored { id, name, result, added, tidy, .. } => {
                 self.saves.restoring = None;
+                self.restored_over(id, &result);
                 self.given_if(result.is_ok());
                 self.keep_added(id, added);
                 let settings = self.saves.restoring_from.take().is_some_and(|p| self.settings_backup(&p));
@@ -2255,7 +2258,10 @@ impl AppState {
             }
             Done::BackedUp { kind: Kind::Timed, results, tidy, away, .. } => {
                 self.timed_done(&results, away.is_some());
-                let changed = !tidy.removed.is_empty()
+                // (Known to be away, it is looked for more often: `look_for_folder`.)
+                let went = away.is_some() && self.saves.totals.as_ref().is_some_and(|t| t.away.is_none());
+                let changed = went
+                    || !tidy.removed.is_empty()
                     || results.iter().any(|r| matches!(r.2, Outcome::Made(_) | Outcome::Settings(_)));
                 self.saves_tidied(tidy, true);
                 if changed {
@@ -2263,16 +2269,20 @@ impl AppState {
                 }
             }
             Done::BackedUp { kind, results, open, unread, tidy, away } => {
-                if let Some((folder, games)) = away {
+                if let Some(crate::saves::worker::Away { folder, games, later }) = away {
+                    if kind == Kind::AfterPlay {
+                        self.missed(games.iter().map(|(id, _)| *id));
+                    }
                     // (After games: once, until it is back.)
                     if kind == Kind::Manual || !std::mem::replace(&mut self.saves.away_told, true) {
                         let why = crate::saves::short_path(&folder, &self.paths.home);
                         let what = match (games.as_slice(), results.is_empty()) {
-                            ([one], _) => format!("{one} wasn't backed up"),
+                            ([(_, one)], _) => format!("{one} wasn't backed up"),
                             (_, true) => "No saves were backed up".to_string(),
                             (more, false) => format!("{} games weren't backed up", more.len()),
                         };
-                        self.notify_error_unlogged(format!("{what}: the backup folder isn't there ({why})."));
+                        let then = if later { " It will be once the folder is back." } else { "" };
+                        self.notify_error_unlogged(format!("{what}: the backup folder isn't there ({why}).{then}"));
                     }
                     self.count_saves();
                     if results.is_empty() {
@@ -2354,6 +2364,9 @@ impl AppState {
                     // (With its emulator open, a newer save may follow.)
                     if matches!(r, Outcome::Made(_) | Outcome::Settings(_) | Outcome::Same) && !open.contains(id) {
                         self.plays_backed_up(*id);
+                    }
+                    if !matches!(r, Outcome::Failed(_) | Outcome::Changing(_)) && !open.contains(id) {
+                        self.not_missed(*id);
                     }
                     self.look_again(*id);
                 }
