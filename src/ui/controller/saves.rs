@@ -82,6 +82,10 @@ impl ControllerUi {
             v.push(Item::action(RIGHT, Act::SaveFolderRight(id, doubt.folder.clone())).with_help(RIGHT_HELP));
         }
         v.extend(st.new_folders(id).into_iter().map(|line| Item::info("Its save folder", line)));
+        let unsure = st.unsure_line(id);
+        if let Some((_, line)) = &unsure {
+            v.push(Item::info("Its save folder", line.clone()));
+        }
         // Its Lutris number was another game's: whether what is under it is its own (asked first,
         // and the answer can be changed).
         for ask in st.number_asks(id) {
@@ -109,6 +113,11 @@ impl ControllerUi {
             ));
         }
         v.push(Item::action("Back up saves now", Act::BackUpSaves(id)));
+        // (Not first: the menu opens on the first one.)
+        if let Some((folder, _)) = unsure {
+            use crate::saves_app::doubt::{RIGHT, SURE_HELP};
+            v.push(Item::action(RIGHT, Act::SaveFolderRight(id, folder)).with_help(SURE_HELP));
+        }
         let view = s.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
         let Some(view) = view else {
             v.push(Item::info("Backups", "Looking…"));

@@ -9,6 +9,9 @@ use crate::saves::find::known::{Holds, Judged};
 pub const ANOTHER: &str = "Choose another folder";
 pub const ANOTHER_HELP: &str = "Back up another folder in its place. The files in this one and the backups made stay.";
 pub const RIGHT: &str = "It's right";
+/// Of a folder that isn't known to hold saves yet, after "Backed up …".
+pub const UNSURE: &str = "Not sure yet that these are saves.";
+pub const SURE_HELP: &str = "The folder you added has this game's saves.";
 pub const RIGHT_HELP: &str = "Lodestar won't ask about this folder again.";
 
 /// What the save folders the player added to a game are, for its marks: the same wherever one is shown.
@@ -89,6 +92,29 @@ impl AppState {
             Folders::Wrong(d) => Some(d),
             _ => None,
         }
+    }
+
+    /// The folder that isn't known to hold a game's saves yet, where its page says that they are backed up.
+    pub fn unsure_folder(&self, id: GameId) -> Option<&Path> {
+        use SaveStatus::{BackedUp, InBackups, Last};
+        let marked = |s| matches!(s, BackedUp { .. } | Last { .. } | InBackups { settings: false, .. });
+        match self.folders(id) {
+            Folders::Unsure(f) if self.save_status(id).is_some_and(marked) => f,
+            _ => None,
+        }
+    }
+
+    /// … and the line that says so: with its name where the player added more.
+    pub fn unsure_line(&self, id: GameId) -> Option<(PathBuf, String)> {
+        let folder = self.unsure_folder(id)?.to_path_buf();
+        let line = match self.own_save_folders(id).len() {
+            0 | 1 => UNSURE.to_string(),
+            _ => format!(
+                "Not sure yet that the files in {} are saves.",
+                crate::saves::short_path(&folder, &self.paths.home)
+            ),
+        };
+        Some((folder, line))
     }
 
     /// What the folders the player added to a game hold, for those no backup of it has yet: said as soon as

@@ -120,10 +120,11 @@ fn a_folder_is_ticked_once_it_is_known_to_hold_saves() {
     w.st.add_own_save_folder(id, own.clone());
     settle(&mut w.st);
     assert_eq!(w.st.new_folders(id), ["Not sure yet that these are saves: 1 file, newest from today"]);
+    assert_eq!(w.st.unsure_folder(id), None, "that is said of what is backed up");
     w.back_up(id, Kind::Manual);
     assert!(w.st.save_status(id).unwrap().backed_up(), "backed up all the same");
     assert!(w.st.new_folders(id).is_empty());
-    assert_eq!(w.st.folders(id), Folders::Unsure(Some(&own)));
+    assert_eq!((w.st.folders(id), w.st.unsure_folder(id)), (Folders::Unsure(Some(&own)), Some(own.as_path())));
     assert!(!ticked(&w, id));
     // Played, and written then: by itself, with no page open.
     w.st.saves.page_view = None;
@@ -132,7 +133,7 @@ fn a_folder_is_ticked_once_it_is_known_to_hold_saves() {
     settle(&mut w.st);
     settle(&mut w.st);
     assert_eq!(w.st.folders(id), Folders::Right);
-    assert!(ticked(&w, id));
+    assert!(ticked(&w, id) && w.st.unsure_folder(id).is_none());
 }
 
 /// After an update, or a restart: a folder added before is judged by the backups and plays there are.

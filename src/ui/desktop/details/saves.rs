@@ -44,6 +44,8 @@ pub(crate) struct Saves {
     doubt: Option<(PathBuf, String)>,
     /// The folders the player added are known to hold its saves (or there are none).
     known: bool,
+    /// … or this one isn't yet.
+    unsure: Option<(PathBuf, String)>,
     /// What those no backup has yet hold.
     new_folders: Vec<String>,
     /// The picker for another folder in its place is open.
@@ -109,6 +111,7 @@ impl Saves {
             unread: (st.page_saves(id)).and_then(|v| crate::saves_app::unread_note(&v.unread, &st.paths.home)),
             known: st.folders(id) == crate::saves_app::doubt::Folders::Right,
             new_folders: st.new_folders(id),
+            unsure: st.unsure_line(id),
             doubt: st.folder_doubt(id).map(|d| (d.folder.clone(), d.line(&st.paths.home))),
             choosing: st.choosing_another_folder(),
             own: (own.when(), own.keep()),
@@ -191,6 +194,16 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     for line in &s.new_folders {
         ui.add_space(4.0);
         ui.add(egui::Label::new(RichText::new(line).size(look.text_pt).color(pal.dim)).wrap());
+    }
+    if let Some((folder, line)) = &s.unsure {
+        use crate::saves_app::doubt::{RIGHT, SURE_HELP};
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.add(egui::Label::new(RichText::new(line).size(look.text_pt).color(pal.dim)).wrap());
+            if ui.small_button(RIGHT).on_hover_text(SURE_HELP).clicked() {
+                acts.push(Action::SaveFolderRight(id, folder.clone()));
+            }
+        });
     }
     if let Some(q) = &s.number {
         ui.add_space(6.0);
