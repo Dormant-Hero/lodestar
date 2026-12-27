@@ -16,6 +16,8 @@
 - **The Check page finds misspelled values in more places**: a rating's star pictures, a text list's bar picture, a
   grid's tile pictures, and what a box repeats for, its order and its sizes. Show goes straight to the setting with the
   misspelled value.
+- A variable (`{var.name}`) on a controller screen is no longer called a misspelled value. The Check page says that
+  only parts of the desktop window have variables.
 - "Now:" under a text or a picture shows one item of a list, such as `{game.genres[0]}`. It said that it was empty.
 - A saved theme says that it needs Lodestar 0.18.11 when it uses what came with it: brackets, `contains` or `in` in a
   condition, or one item of a list. An older Lodestar would show such a theme wrongly.

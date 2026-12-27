@@ -46,6 +46,9 @@ pub fn view_name(k: ViewKind) -> &'static str {
     VIEW_NAMES.iter().find(|(v, _)| *v == k).map(|(_, n)| *n).unwrap_or("view")
 }
 
+/// The texts of an element that nothing reads on a controller screen.
+const DESKTOP_KEYS: [&str; 3] = ["active_if", "states", "tooltip"];
+
 fn label(e: &Element) -> String {
     let n = e.common().name.trim();
     if n.is_empty() { format!("a {}", super::ops::kind_word(e).to_lowercase()) } else { format!("“{n}”") }
@@ -761,9 +764,14 @@ fn check_with<'a>(
                 }
                 each_written(e, &mut |key, text, _| {
                     for k in bindings::unknown_in(text) {
+                        let why = match k.strip_prefix("var.") {
+                            None => "which Lodestar doesn't know — a typo?",
+                            Some(_) if DESKTOP_KEYS.contains(&key) => continue,
+                            Some(_) => "which is empty here: only a part of the desktop window has variables.",
+                        };
                         listed.add(Level::Warning, || Finding {
                             level: Level::Warning,
-                            text: format!("{} ({vname}) uses {{{k}}}, which Lodestar doesn't know — a typo?", label(e)),
+                            text: format!("{} ({vname}) uses {{{k}}}, {why}", label(e)),
                             at: at.clone(),
                             key: Some(key.to_string()),
                         });

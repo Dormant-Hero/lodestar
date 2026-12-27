@@ -284,6 +284,20 @@ fn a_typo_in_any_text_of_an_element_has_one_line_which_goes_to_its_setting() {
 }
 
 #[test]
+fn a_variable_on_a_controller_screen_is_no_typo_and_is_named_only_where_it_leaves_a_text_empty() {
+    let lines = |keys: &str| -> Vec<(String, Option<String>)> {
+        let theme = file(&format!("[[games.elements]]\ntype = \"text\"\n{keys}"));
+        let found = check(&theme, None).into_iter().filter(|f| f.text.contains("{var."));
+        found.map(|f| (f.text, f.key)).collect()
+    };
+    let inert = "active_if = \"{var.tab} == 1\"\ntooltip = \"Page {var.tab}\"\n\
+                 states = [{ when = \"{self.active} && {var.more}\", set = { opacity = 0.5 } }]\n";
+    assert_eq!(lines(inert), []);
+    let empty = "a text (Games) uses {var.tab}, which is empty here: only a part of the desktop window has variables.";
+    assert_eq!(lines("text = \"Page {var.tab}\""), [(empty.to_string(), Some("text".to_string()))]);
+}
+
+#[test]
 fn a_typo_in_any_text_of_a_desktop_part_has_one_line() {
     for toml in TYPOS {
         let mut f = file("[desktop.views.page]\nelements = [{ type = \"rect\" }]\n");
