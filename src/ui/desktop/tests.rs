@@ -4158,7 +4158,11 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     t.settle();
     let page = shown(&mut ui, &mut t.desk);
     let line = "Got the saves of 1 game. Nothing newer for 1 game. Your answer is needed for 1 game.";
-    assert!(drawn_at(&page, line).is_some(), "{:?}", page.iter().map(|p| p.1.text()).collect::<Vec<_>>());
+    // (Drawn, and not cut off at the end.)
+    let whole = |page: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str| {
+        page.iter().any(|(_, g)| g.text() == text && !g.elided)
+    };
+    assert!(whole(&page, line), "{:?}", page.iter().map(|p| p.1.text()).collect::<Vec<_>>());
     assert!(drawn_at(&page, "Both PCs have saves of Made-up Quest").is_some());
     assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("new"));
     // The same question on the game's page.
@@ -4178,7 +4182,8 @@ fn saves_are_got_from_another_pc_with_a_few_clicks() {
     let mut other = DesktopUi::new();
     other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
     let page = shown(&mut other, &mut t.lap);
-    assert!(drawn_at(&page, "Desktop wants to send its saves").is_some());
+    assert!(whole(&page, "Desktop wants to send its saves"));
+    assert!(whole(&page, "They are only used where they are newer. What is here is backed up first."));
     click_at(&mut other, &mut t.lap, drawn_at(&page, "Not now").expect("a no"));
     assert!(drawn_at(&shown(&mut other, &mut t.lap), "Desktop wants to send its saves").is_none());
 }

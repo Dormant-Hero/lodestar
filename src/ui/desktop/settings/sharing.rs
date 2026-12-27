@@ -182,9 +182,9 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
     }
     let ex = &st.sharing.exchanges;
     let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
-    let (line, warn) = exchange_line(st, pc)
-        .unwrap_or_else(|| (format!("Continue where you left off on {}. Newer saves only.", pc.name), false));
-    let says = [(line, if warn { tone(ChipTone::Warn, pal) } else { pal.dim })];
+    let line = exchange_line(st, pc);
+    let hint = format!("Continue where you left off on {}. Newer saves only.", pc.name);
+    let says = if line.is_none() { vec![(hint, pal.dim)] } else { vec![] };
     row(ui, pal, "Saves", &says, |ui| {
         if ex.busy(pc.id) {
             if ui.button("Stop").clicked() {
@@ -202,13 +202,17 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
             act = Some(Do::GetSaves(pc.id));
         }
     });
-    // (One line each: the row's own is cut to one.)
+    // (Under the row, where a long one wraps: the row's own line is cut.)
+    match line {
+        Some((line, true)) => rows::warning(ui, pal, &line),
+        Some((line, false)) => rows::note(ui, pal, &line),
+        None => {}
+    }
     for (game, why) in exchange_misses(st, pc.id) {
-        ui.add(egui::Label::new(RichText::new(format!("{game}: {why}")).size(12.0).color(pal.dim)).wrap());
+        rows::note(ui, pal, &format!("{game}: {why}"));
     }
     if ex.offered.iter().any(|o| o.0 == pc.id) {
-        let says = "They are only used where they are newer. What is here is backed up first.";
-        row(ui, pal, &format!("{} wants to send its saves", pc.name), &[(says.to_string(), pal.dim)], |ui| {
+        row(ui, pal, &format!("{} wants to send its saves", pc.name), &[], |ui| {
             if ui.button("Not now").clicked() {
                 act = Some(Do::Offer(pc.id, false, false));
             }
@@ -219,6 +223,7 @@ fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &
                 act = Some(Do::Offer(pc.id, true, false));
             }
         });
+        rows::note(ui, pal, "They are only used where they are newer. What is here is backed up first.");
     }
     for o in ex.open.iter().filter(|o| o.pc() == pc.id) {
         ui.push_id(("ls_shared_saves", o.pc(), o.game()), |ui| {
