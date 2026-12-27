@@ -1154,6 +1154,7 @@ impl<S: Sys> Hygiene<S> {
                 }
                 for p in procs.iter().filter(|p| !p.zombie && is_heroic_main(&p.cmdline)) {
                     log::info!("closing Heroic (pid {}): Lodestar started it for game {}", p.pid, l.info.id);
+                    crate::launch::heroic::closes((p.pid, p.start));
                     self.sys.signal(p.pid, p.start, libc::SIGTERM);
                 }
             }

@@ -21,6 +21,8 @@ use super::{Resolved, hygiene};
 use crate::model::GameId;
 use crate::procfs;
 use crossbeam_channel::Sender;
+use parking_lot::Mutex;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -291,6 +293,34 @@ pub(super) fn is_setup_step(env: Option<&[u8]>, cmdline: &[String]) -> bool {
         || cmdline.iter().any(|a| a == "/VERYSILENT")
         // Heroic's own child, about to become one or the other.
         || is_heroic_process(cmdline)
+}
+
+/// The Heroics Lodestar has asked to quit (main process, start).
+static CLOSING: Mutex<Vec<(i32, u64)>> = Mutex::new(Vec::new());
+/// How long a launch waits for such a Heroic to be gone.
+const CLOSING_LIMIT: Duration = Duration::from_secs(15);
+
+/// `main` is being asked to quit: until it is gone, a link would go to it and be lost.
+pub(super) fn closes(main: (i32, u64)) {
+    CLOSING.lock().push(main);
+}
+
+/// Such a Heroic isn't gone yet.
+pub(super) fn is_closing() -> bool {
+    let mut c = CLOSING.lock();
+    c.retain(|&(pid, start)| procfs::is_same_live(Path::new("/proc"), pid, start));
+    !c.is_empty()
+}
+
+/// Wait while it `closes`, not for long; `go_on` false: the launch was cancelled.
+pub(super) fn wait_closed(closes: fn() -> bool, go_on: &dyn Fn() -> bool) {
+    let t0 = Instant::now();
+    if closes() {
+        log::info!("waiting for Heroic to finish closing");
+    }
+    while closes() && go_on() && t0.elapsed() < CLOSING_LIMIT {
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// The process that draws Heroic's page.

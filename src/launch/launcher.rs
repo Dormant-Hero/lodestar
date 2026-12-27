@@ -160,6 +160,7 @@ impl Launcher {
             steam_opened: Default::default(),
             heroic_windows: HashMap::new(),
             steam_eyes: Default::default(),
+            heroic_closes: heroic::is_closing,
             heroic_runs: || hygiene::heroic_running(&track::read_procs(true)),
             unstarted_ends: Default::default(),
             epic_seen: Default::default(),
@@ -262,6 +263,7 @@ impl Launcher {
         plan: &LaunchPlan,
         mode: track::Mode,
         tag: &str,
+        heroic_closes: bool,
     ) -> Option<heroic::Handover> {
         self.heroic_windows.remove(&id);
         if !self.hygiene_cfg.active() {
@@ -279,7 +281,7 @@ impl Launcher {
         };
         // Whether Heroic already runs decides whether it is closed after the game: look before
         // the link is opened (one /proc scan, only for Heroic links).
-        let heroic_was_running = client == hygiene::Client::Heroic && (self.heroic_runs)();
+        let heroic_was_running = client == hygiene::Client::Heroic && !heroic_closes && (self.heroic_runs)();
         let info = hygiene::LaunchInfo {
             id,
             tag: tag.to_string(),
@@ -298,7 +300,8 @@ impl Launcher {
         let window = heroic::Shared::default();
         self.heroic_windows.insert(id, window.clone());
         // Scripts before the game can take a while (or start Heroic): then it looks again.
-        let running = plan.scripts.before_start.is_empty().then_some(heroic_was_running);
+        let now = plan.scripts.before_start.is_empty() && !heroic_closes;
+        let running = now.then_some(heroic_was_running);
         Some(heroic::Handover { tx, window, running, runs: self.heroic_runs })
     }
 
@@ -381,10 +384,12 @@ impl Launcher {
         self.via.insert(id, via_of(r, plan));
         self.modes.insert(id, mode);
         let steam_info = self.register_steam(id, plan, mode, &tag, starts_steam);
-        job.heroic = self.register_hygiene(id, r, plan, mode, &tag);
+        // One Lodestar closes after the last game: this launch starts a new one.
+        let heroic_closes = is_heroic_link(r) && (self.heroic_closes)();
+        job.heroic = self.register_hygiene(id, r, plan, mode, &tag, heroic_closes);
         let scripts = &plan.scripts;
-        // Scripts before the game can take a while, as can a closing Steam: then it looks again.
-        let waits = steam_closes || !scripts.before_start.is_empty();
+        // Scripts before the game can take a while, as can a closing launcher: then it looks again.
+        let waits = steam_closes || heroic_closes || !scripts.before_start.is_empty();
         job.steam = steam.map(|now| SteamJob {
             eyes: self.steam_eyes.clone(),
             seen: (!waits).then_some(now),
@@ -424,7 +429,7 @@ impl Launcher {
             }
             return Ok(());
         }
-        // Before-start scripts (and a closing Steam) first, off the UI thread; the game counts as
+        // Before-start scripts (and a closing launcher) first, off the UI thread; the game counts as
         // launching meanwhile.
         self.logs.insert(id, log_path);
         self.kinds.insert(id, r.kind);
@@ -437,6 +442,7 @@ impl Launcher {
         let runner = self.scripts.clone();
         let ev_tx = self.ev_tx.clone();
         let ctx = self.ctx.clone();
+        let closes = self.heroic_closes;
         let scripts = scripts.clone();
         let spawned = std::thread::Builder::new().name("pre-launch".into()).spawn(move || {
             let guard = runner.hold();
@@ -451,6 +457,9 @@ impl Launcher {
                 ctx.request_repaint();
             };
             let go_on = || state.load(Ordering::SeqCst) != PRE_CANCELLED;
+            if heroic_closes {
+                heroic::wait_closed(closes, &go_on);
+            }
             job.wait_for_steam(&go_on, &|step| send(LaunchEvent::Preparing { id, step }));
             let go = state.compare_exchange(PRE_PENDING, PRE_SPAWNED, Ordering::SeqCst, Ordering::SeqCst).is_ok();
             if !go {

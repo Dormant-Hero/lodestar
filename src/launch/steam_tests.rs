@@ -176,3 +176,38 @@ fn a_cancelled_play_doesnt_go_out_again() {
     std::thread::sleep(Duration::from_millis(2500));
     assert_eq!(s.asked().len(), 1);
 }
+
+/// Heroic, closed after the last game, would take the next game's link with it.
+#[test]
+fn a_play_while_heroic_closes_waits_for_it() {
+    use std::sync::atomic::AtomicBool;
+    static CLOSES: AtomicBool = AtomicBool::new(true);
+    let mut s = Stage::new(State::Gone);
+    s.l.set_hygiene(hygiene::HygieneConfig { hide: true, close: true, ..Default::default() });
+    s.l.heroic_closes = || CLOSES.load(Ordering::SeqCst);
+    s.l.heroic_runs = s.l.heroic_closes;
+    // Not Steam's command: the same stand-in under another name.
+    let opener = s.dir.path().join("opener");
+    std::os::unix::fs::symlink(s.dir.path().join("steam"), &opener).unwrap();
+    let program = opener.to_string_lossy().into_owned();
+    let link = "heroic://launch?appName=a&runner=gog";
+    let r = finish(program, vec![link.into()], vec![], None, ResolvedKind::OpenUrl, vec![]);
+    let plan = LaunchPlan { install_dir: Some(s.dir.path().join("game")), via_client: true, ..Default::default() };
+    s.l.launch_planned(1, "Game", &r, &plan).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(s.l.is_waiting(1) && s.asked().is_empty());
+    CLOSES.store(false, Ordering::SeqCst);
+    let got = s.dir.path().join("opener.asked");
+    s.until("sent", |_, _| std::fs::read_to_string(&got).is_ok_and(|t| t.trim() == format!("{link}&gui=false")));
+}
+
+#[test]
+fn a_heroic_asked_to_quit_is_closing_until_it_is_gone() {
+    let mut old = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = old.id() as i32;
+    heroic::closes((pid, crate::procfs::read_stat(pid).unwrap().start));
+    assert!(heroic::is_closing());
+    old.kill().unwrap();
+    old.wait().unwrap();
+    assert!(!heroic::is_closing());
+}

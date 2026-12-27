@@ -911,6 +911,8 @@ pub struct Launcher {
     steam_eyes: steam::Eyes,
     /// Whether Heroic runs (tests put their own answer here).
     heroic_runs: fn() -> bool,
+    /// Whether one Lodestar asked to quit isn't gone yet (the same).
+    heroic_closes: fn() -> bool,
     /// Launches that ended before their game was ever seen running (`ended_unstarted`).
     unstarted_ends: std::collections::HashSet<GameId>,
     epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,
