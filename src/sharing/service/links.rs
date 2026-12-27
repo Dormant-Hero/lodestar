@@ -242,9 +242,10 @@ impl Drop for Slot {
             && kind != Kind::Pairing
         {
             // The answering side hears at once when the other PC is gone, the asking one only when
-            // it asks: they end together (once what is being asked is done).
-            if kind == Kind::Answering && !l.has(&key, kind) {
-                l.askers.remove(&key);
+            // it asks: so it does (once what is being asked is done). It isn't just ended, as it may
+            // be a new connection, made since the other PC came back.
+            if kind == Kind::Answering {
+                l.ask(&key, Box::new(ping));
             }
             drop(l);
             self.inner.lost(&key);
@@ -372,9 +373,7 @@ fn ask(mut link: Link, jobs: &Receiver<Job>) -> Result<(), wire::Error> {
             Err(RecvTimeoutError::Timeout) if said.elapsed() < PING => {}
             Err(RecvTimeoutError::Timeout) => {
                 said = Instant::now();
-                link.within(HELLO);
-                wire::send(&mut link, &Request::Ping)?;
-                wire::receive::<Answer>(&mut link, wire::SMALL)?;
+                ping(&mut link)?;
             }
             Err(RecvTimeoutError::Disconnected) => {
                 link.close();
@@ -382,6 +381,13 @@ fn ask(mut link: Link, jobs: &Receiver<Job>) -> Result<(), wire::Error> {
             }
         }
     }
+}
+
+/// Whether the other PC is still there.
+fn ping(link: &mut Link) -> Result<(), wire::Error> {
+    link.within(HELLO);
+    wire::send(link, &Request::Ping)?;
+    wire::receive::<Answer>(link, wire::SMALL).map(drop)
 }
 
 /// Answer what the other PC asks.
@@ -408,5 +414,31 @@ impl Inner {
             self.calls.lock().entry(key).or_default().at = at;
         }
         self.tell(Event::Seen { key, name, at });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{at, home, id, start, until};
+    use super::*;
+
+    /// The end of one connection says nothing about the other: that one may be newer.
+    #[test]
+    fn a_connection_that_ends_leaves_the_one_to_ask_on() {
+        let (a, b) = (id(), id());
+        let desk = start(&a, "Desktop", vec![(b.public(), None)], vec![home()]);
+        let lap = start(&b, "Laptop", vec![(a.public(), Some(at(&desk)))], vec![home()]);
+        let (links, key) = (&lap.inner.links, a.public());
+        assert!(until(|| links.lock().has(&key, Kind::Answering) && links.lock().askers.contains_key(&key)));
+        let asker = || links.lock().askers.get(&key).map(|(id, _)| *id);
+        let before = asker();
+        let old = links.lock().open.iter().find(|o| o.kind == Kind::Answering).unwrap().id;
+        links.lock().end(|o| o.id == old);
+        assert!(until(|| !links.lock().open.iter().any(|o| o.id == old)));
+        assert_eq!(asker(), before);
+        let (said, heard) = unbounded();
+        links.lock().ask(&key, Box::new(move |link| ping(link).inspect(|()| said.send(()).unwrap())));
+        assert!(heard.recv_timeout(Duration::from_secs(8)).is_ok(), "the other PC still answers");
+        assert_eq!(asker(), before);
     }
 }
