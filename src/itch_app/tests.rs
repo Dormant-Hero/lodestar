@@ -75,3 +75,16 @@ fn a_game_keeps_the_prefix_it_first_started_in() {
     st.itch_keep_prefix(id);
     assert_eq!(game(&st, id).edits.itch, ItchProton::default(), "the itch app starts it");
 }
+
+#[test]
+fn time_played_with_proton_is_kept_apart_from_itchs_count() {
+    for (held, after) in [(None, 160), (Some(ItchHeld::Key), 100)] {
+        let (_t, st, id) = library(held);
+        st.count_playtime(id, 60).unwrap();
+        let mut g = ScannedGame::new(Source::Itch, "cave-1", "Made-up Valley");
+        g.playtime_secs = Some(100);
+        let mut db = Db::open(&st.paths.db_file()).unwrap();
+        db.merge_scan(&[g], &[Source::Itch]).unwrap();
+        assert_eq!(db.get(id).unwrap().unwrap().playtime_secs, after);
+    }
+}

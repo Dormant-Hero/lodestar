@@ -1199,7 +1199,7 @@ impl AppState {
             && records_own_playtime(kind)
             && !failed
             && secs > 0
-            && self.db.add_playtime(id, secs).is_ok()
+            && self.count_playtime(id, secs).is_ok()
         {
             self.library.update(id, |g| g.playtime_secs += secs);
         }

@@ -79,6 +79,8 @@ fn fold_rows(conn: &Connection, from: i64, to: i64, count: Count, hidden: Hidden
 struct UserData {
     favorite: bool,
     playtime: i64,
+    /// The part of it that its launcher doesn't count.
+    own_secs: i64,
     play_count: i64,
     last_played: Option<i64>,
     user_name: Option<String>,
@@ -101,7 +103,7 @@ fn read(conn: &Connection, id: i64) -> Result<UserData> {
     Ok(conn.query_row(
         "SELECT favorite, playtime_secs, play_count, last_played, user_name, user_rating, tags_json, user_art_json, \
          launch_override_json, controller_override, edits_json, fetched_at, fetched_art_json, fetched_meta_json, added, \
-         hidden, art_json FROM games WHERE id = ?1",
+         hidden, art_json, own_secs FROM games WHERE id = ?1",
         [id],
         |r| {
             Ok(UserData {
@@ -122,6 +124,7 @@ fn read(conn: &Connection, id: i64) -> Result<UserData> {
                 added: r.get(14)?,
                 hidden: r.get::<_, i64>(15)? != 0,
                 art: r.get(16)?,
+                own_secs: r.get(17)?,
             })
         },
     )?)
@@ -197,6 +200,10 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count, hidden: H
         Count::Add => b.playtime.max(0).saturating_add(a.playtime.max(0)),
         Count::Larger => b.playtime.max(a.playtime).max(0),
     };
+    b.own_secs = match count {
+        Count::Add => b.own_secs.saturating_add(a.own_secs),
+        Count::Larger => b.own_secs.max(a.own_secs),
+    };
     b.play_count = b.play_count.max(0).saturating_add(a.play_count.max(0));
     b.last_played = match (b.last_played, a.last_played) {
         (Some(x), Some(y)) => Some(x.max(y)),
@@ -251,7 +258,7 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count, hidden: H
     conn.execute(
         "UPDATE games SET favorite=?2, playtime_secs=?3, play_count=?4, last_played=?5, user_name=?6, user_rating=?7, \
          tags_json=?8, user_art_json=?9, launch_override_json=?10, controller_override=?11, edits_json=?12, \
-         fetched_at=?13, fetched_art_json=?14, fetched_meta_json=?15, added=COALESCE(?16, added), hidden=?17 WHERE id=?1",
+         fetched_at=?13, fetched_art_json=?14, fetched_meta_json=?15, added=COALESCE(?16, added), hidden=?17, own_secs=?18 WHERE id=?1",
         params![
             to,
             b.favorite as i64,
@@ -270,6 +277,7 @@ fn move_user_data(conn: &Connection, from: i64, to: i64, count: Count, hidden: H
             b.fetched_meta,
             b.added,
             b.hidden as i64,
+            b.own_secs,
         ],
     )?;
     if renamed && let Some(n) = &b.user_name {

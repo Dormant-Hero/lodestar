@@ -1,7 +1,8 @@
 //! Windows games installed with the itch app, as Lodestar starts them (`scan::itch`, `launch::itch`).
 
 use crate::app::AppState;
-use crate::model::{GameId, Install, ItchProton};
+use crate::db::Db;
+use crate::model::{Game, GameId, Install, ItchProton};
 
 impl AppState {
     /// The next of the ways to start game `id`, for a list with one row: Automatic, then each of them.
@@ -17,6 +18,11 @@ impl AppState {
         self.set_edits(id, e);
     }
 
+    /// Adds a session's time to `id`'s. The itch app doesn't know of the ones without it.
+    pub(crate) fn count_playtime(&self, id: GameId, secs: u64) -> anyhow::Result<()> {
+        count_playtime(&self.db, self.library.get(id), id, secs)
+    }
+
     /// Before `id` starts with Proton for the first time: the prefix it gets stays its own from now on, also when
     /// the game is renamed on itch.io.
     pub(crate) fn itch_keep_prefix(&mut self, id: GameId) {
@@ -29,6 +35,11 @@ impl AppState {
         e.itch.prefix = Some(prefix);
         self.set_edits(id, e);
     }
+}
+
+/// [`AppState::count_playtime`], for `--play` too.
+pub(crate) fn count_playtime(db: &Db, game: Option<&Game>, id: GameId, secs: u64) -> anyhow::Result<()> {
+    if game.is_some_and(Game::itch_with_proton) { db.add_own_playtime(id, secs) } else { db.add_playtime(id, secs) }
 }
 
 #[cfg(test)]

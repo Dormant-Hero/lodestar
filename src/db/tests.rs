@@ -423,3 +423,28 @@ fn rich_desc_column_is_added_to_older_libraries() {
     // Not the user's data: storing one doesn't count as a change to the game.
     assert_eq!(modified(), before);
 }
+
+/// A game its launcher counts the time of, but not of the sessions Lodestar starts without that launcher.
+#[test]
+fn time_a_launcher_cant_know_of_comes_on_top_of_its_count() {
+    let mut db = Db::open_memory().unwrap();
+    let scan = |db: &mut Db, secs: u64| {
+        let mut g = sg(Source::Itch, "cave", "Made-up Valley");
+        g.playtime_secs = Some(secs);
+        db.merge_scan(&[g], &[Source::Itch]).unwrap();
+        let g = db.load_all().unwrap().remove(0);
+        (g.id, g.playtime_secs)
+    };
+    let (id, _) = scan(&mut db, 100);
+    db.add_own_playtime(id, 50).unwrap();
+    assert_eq!(scan(&mut db, 100).1, 150);
+    assert_eq!(scan(&mut db, 100).1, 150, "every scan the same");
+    // Played with the launcher again: both counts are in it.
+    assert_eq!(scan(&mut db, 400).1, 450);
+    // One that Lodestar counted too isn't counted twice.
+    db.add_playtime(id, 30).unwrap();
+    assert_eq!(scan(&mut db, 430).1, 480);
+    // Set by hand to less than the time without the launcher: no more than that comes on top.
+    db.set_play_stats(id, 20, 1, None).unwrap();
+    assert_eq!(scan(&mut db, 430).1, 450);
+}
