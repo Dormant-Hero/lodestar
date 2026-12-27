@@ -1,7 +1,11 @@
 //! What sharing between the player's own PCs remembers (`sharing`): the public half of this
 //! Lodestar's key, the paired PCs and the networks it shares on. The private half is with the
 //! other keys (`secrets`), never here. An older Lodestar never reads these tables.
+#![allow(dead_code)] // (Used once PCs ask each other for saves.)
 
+use crate::model::GameId;
+use crate::saves::archive::GameRef;
+use crate::saves::received::note::Note;
 use crate::sharing::identity::PublicKey;
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
@@ -14,7 +18,17 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         name TEXT NOT NULL,
         address TEXT NOT NULL DEFAULT '',
         paired INTEGER NOT NULL,
-        seen INTEGER
+        seen INTEGER,
+        takes INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS sharing_games (
+        pc INTEGER NOT NULL,
+        game TEXT NOT NULL,
+        name TEXT NOT NULL,
+        theirs INTEGER,
+        their_name TEXT NOT NULL DEFAULT '',
+        note TEXT,
+        PRIMARY KEY (pc, game)
     );
     CREATE TABLE IF NOT EXISTS sharing_networks (
         profile TEXT NOT NULL,
@@ -23,6 +37,9 @@ pub(super) const CREATE: &str = "CREATE TABLE IF NOT EXISTS sharing_pcs (
         announced TEXT NOT NULL,
         PRIMARY KEY (profile, gateway)
     );";
+
+/// `sharing_games.theirs`: the game isn't there, by the player's word.
+const NONE: GameId = -1;
 
 /// Where the public half of this Lodestar's own key is (kv).
 const OWN_KEY: &str = "sharing_public_key";
@@ -39,6 +56,18 @@ pub struct PairedPc {
     /// When it was last connected. None: only the code was right so far, which the other PC may
     /// not have heard (the last message can get lost).
     pub seen: Option<i64>,
+    /// Saves it wants to send are taken without a question first (one about the saves themselves is
+    /// still asked).
+    pub takes: bool,
+}
+
+/// What is remembered of a game here and a paired PC.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SharedGame {
+    /// The player said which game it is there: its number and name in that PC's library, or none of them.
+    pub picked: Option<Option<(GameId, String)>>,
+    /// Its saves when both PCs were last in step.
+    pub note: Option<Note>,
 }
 
 /// A network the player shares on: known by its profile on this PC and its router together.
@@ -64,6 +93,7 @@ impl super::Db {
     pub fn set_sharing_key(&self, key: &PublicKey) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute("DELETE FROM sharing_pcs", [])?;
+        tx.execute("DELETE FROM sharing_games", [])?;
         tx.execute(
             "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![OWN_KEY, key.text()],
@@ -72,12 +102,13 @@ impl super::Db {
     }
 
     pub fn paired_pcs(&self) -> Result<Vec<PairedPc>> {
-        let mut st = self.conn.prepare("SELECT id, key, name, address, paired, seen FROM sharing_pcs ORDER BY id")?;
+        let mut st =
+            self.conn.prepare("SELECT id, key, name, address, paired, seen, takes FROM sharing_pcs ORDER BY id")?;
         let rows = st.query_map([], |r| {
             let key = PublicKey::parse(&r.get::<_, String>(1)?);
             let (id, name, address) = (r.get(0)?, r.get(2)?, r.get(3)?);
-            let (paired, seen) = (r.get(4)?, r.get(5)?);
-            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen }))
+            let (paired, seen, takes) = (r.get(4)?, r.get(5)?, r.get(6)?);
+            Ok(key.map(|key| PairedPc { id, key, name, address, paired, seen, takes }))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().collect())
     }
@@ -105,7 +136,62 @@ impl super::Db {
     }
 
     pub fn remove_paired_pc(&self, key: &PublicKey) -> Result<()> {
-        self.conn.execute("DELETE FROM sharing_pcs WHERE key = ?1", [key.text()])?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM sharing_games WHERE pc IN (SELECT id FROM sharing_pcs WHERE key = ?1)", [key.text()])?;
+        tx.execute("DELETE FROM sharing_pcs WHERE key = ?1", [key.text()])?;
+        Ok(tx.commit()?)
+    }
+
+    /// Whether saves the PC `pc` wants to send are taken without asking.
+    pub fn take_from(&self, pc: i64, takes: bool) -> Result<()> {
+        self.conn.execute("UPDATE sharing_pcs SET takes = ?2 WHERE id = ?1", params![pc, takes])?;
+        Ok(())
+    }
+
+    /// What is remembered of `game` and the PC `pc`. Nothing when that was of another game: a launcher may give
+    /// a number out again.
+    pub fn shared_game(&self, pc: i64, game: &GameRef) -> Result<SharedGame> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT theirs, their_name, note FROM sharing_games WHERE pc = ?1 AND game = ?2 AND name = ?3",
+                params![pc, game.key(), game.name],
+                |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?)),
+            )
+            .optional()?;
+        let Some((theirs, name, note)) = row else { return Ok(SharedGame::default()) };
+        // (A note that can't be read is none: then the player is asked.)
+        let note = note.and_then(|n| serde_json::from_str(&n).ok());
+        Ok(SharedGame { picked: theirs.map(|id| (id != NONE).then_some((id, name))), note })
+    }
+
+    fn shared_game_row(&self, pc: i64, game: &GameRef) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sharing_games (pc, game, name) VALUES (?1, ?2, ?3)
+             ON CONFLICT(pc, game) DO UPDATE SET name = excluded.name, theirs = NULL, their_name = '', note = NULL
+             WHERE name <> excluded.name",
+            params![pc, game.key(), game.name],
+        )?;
+        Ok(())
+    }
+
+    /// `game` and its like on the PC `pc` are in step.
+    pub fn keep_note(&self, pc: i64, game: &GameRef, note: &Note) -> Result<()> {
+        self.shared_game_row(pc, game)?;
+        let note = serde_json::to_string(note)?;
+        self.conn
+            .execute("UPDATE sharing_games SET note = ?3 WHERE pc = ?1 AND game = ?2", params![pc, game.key(), note])?;
+        Ok(())
+    }
+
+    /// The player said what `game` is on the PC `pc` (None: nothing there). What was noted was of another.
+    pub fn pick_game(&self, pc: i64, game: &GameRef, theirs: Option<(GameId, &str)>) -> Result<()> {
+        self.shared_game_row(pc, game)?;
+        let (id, name) = theirs.unwrap_or((NONE, ""));
+        self.conn.execute(
+            "UPDATE sharing_games SET theirs = ?3, their_name = ?4, note = NULL WHERE pc = ?1 AND game = ?2",
+            params![pc, game.key(), id, name],
+        )?;
         Ok(())
     }
 
@@ -147,7 +233,7 @@ fn has_tables(conn: &rusqlite::Connection) -> bool {
             r.get(0)
         })
         .unwrap();
-    n == 2
+    n == 3
 }
 
 #[cfg(test)]
@@ -166,7 +252,9 @@ mod tests {
         let path = dir.path().join("library.db");
         {
             let db = Db::open(&path).unwrap();
-            db.conn.execute_batch("DROP TABLE sharing_pcs; DROP TABLE sharing_networks;").unwrap();
+            db.conn
+                .execute_batch("DROP TABLE sharing_pcs; DROP TABLE sharing_networks; DROP TABLE sharing_games;")
+                .unwrap();
             assert!(!has_tables(&db.conn));
         }
         assert!(has_tables(&Db::open(&path).unwrap().conn));
@@ -195,6 +283,39 @@ mod tests {
         // Its number isn't given to another.
         db.add_paired_pc(&key(), "New", "", 500).unwrap();
         assert!(db.paired_pcs().unwrap()[0].id > pcs[1].id);
+    }
+
+    #[test]
+    fn a_games_note_and_pick_are_kept_for_that_game_and_pc() {
+        let db = Db::open_memory().unwrap();
+        let laptop = key();
+        db.add_paired_pc(&laptop, "Laptop", "", 1).unwrap();
+        let pc = db.paired_pcs().unwrap()[0].id;
+        let game = |name: &str| GameRef { source: "lutris".into(), source_id: "12".into(), name: name.into() };
+        let quest = game("Quest");
+        assert_eq!(db.shared_game(pc, &quest).unwrap(), SharedGame::default());
+        let note = Note { at: 5, earlier: vec!["x".into()], ..Default::default() };
+        db.keep_note(pc, &quest, &note).unwrap();
+        assert_eq!(db.shared_game(pc, &quest).unwrap(), SharedGame { picked: None, note: Some(note.clone()) });
+        assert_eq!(db.shared_game(pc + 1, &quest).unwrap(), SharedGame::default());
+        // Another game there: the note was of the one before.
+        db.pick_game(pc, &quest, Some((44, "Quest 1"))).unwrap();
+        let picked = Some(Some((44, "Quest 1".to_string())));
+        assert_eq!(db.shared_game(pc, &quest).unwrap(), SharedGame { picked: picked.clone(), note: None });
+        db.keep_note(pc, &quest, &note).unwrap();
+        assert_eq!(db.shared_game(pc, &quest).unwrap(), SharedGame { picked, note: Some(note.clone()) });
+        db.pick_game(pc, &quest, None).unwrap();
+        assert_eq!(db.shared_game(pc, &quest).unwrap().picked, Some(None));
+        // Lutris gave its number to another game.
+        assert_eq!(db.shared_game(pc, &game("Racer")).unwrap(), SharedGame::default());
+        db.keep_note(pc, &game("Racer"), &note).unwrap();
+        assert_eq!(db.shared_game(pc, &game("Racer")).unwrap().picked, None);
+        assert_eq!(db.shared_game(pc, &quest).unwrap(), SharedGame::default());
+        // It goes with the PC.
+        db.take_from(pc, true).unwrap();
+        assert!(db.paired_pcs().unwrap()[0].takes);
+        db.remove_paired_pc(&laptop).unwrap();
+        assert_eq!(db.shared_game(pc, &game("Racer")).unwrap(), SharedGame::default());
     }
 
     #[test]
