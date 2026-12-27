@@ -97,6 +97,7 @@ fn req<'a>(f: &'a F, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         steam_appid: None,
         windows: false,
         folder: &f.folder,
+        there: false,
         journal_dir: &f.journal,
         allowed: vec![f.home.clone()],
         exact: vec![],

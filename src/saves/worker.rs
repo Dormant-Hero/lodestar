@@ -1051,11 +1051,6 @@ impl PutBack<'_> {
         let mut out: Vec<PathBuf> = came().filter(|p| places.hold(p) || places.holds_file(p)).collect();
         let still = |made: Option<&archive::Index>| pc.as_ref().map_or(Ok(()), |pc| pc.still(made));
         out.extend(pc.iter().flat_map(|pc| pc.away.iter().cloned()));
-        let gone = || {
-            #[cfg(test)]
-            BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));
-            ctx.away().is_some()
-        };
         let fits = |root: &Path| places.hold(root);
         let shared = |root: &Path| places.shared_root(root);
         let fits_file = |file: &Path| places.holds_file(file);
@@ -1074,6 +1069,7 @@ impl PutBack<'_> {
             steam_appid: game.steam_appid,
             windows: game.ignores_case(located.prefix.is_some()),
             folder: &ctx.folder,
+            there: pc.is_some() && env.chosen,
             journal_dir: &ctx.journal_dir(),
             allowed,
             exact: folders_exact,
@@ -1085,8 +1081,6 @@ impl PutBack<'_> {
                 whole: pc.whole.clone(),
                 still: &still,
                 asked: pc.asked,
-                there: env.chosen,
-                gone: &gone,
             }),
         };
         let result = restore::restore(&req, restore::Faults::default());
@@ -1495,6 +1489,11 @@ thread_local! {
     static BEFORE_WRITING: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(test)]
+pub(super) fn before_writing() {
+    BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));
+}
+
 /// [`back_up_into`], for tests.
 #[cfg(test)]
 pub fn back_up(
@@ -1732,7 +1731,7 @@ fn back_up_found(
         ..Default::default()
     };
     #[cfg(test)]
-    BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));
+    before_writing();
     // (Reading the saves took a while. Where its drive goes, an empty folder may stay.)
     if env.chosen && super::away::is_away(&env.data, folder) {
         return Outcome::Failed("the backup folder isn't there".into());

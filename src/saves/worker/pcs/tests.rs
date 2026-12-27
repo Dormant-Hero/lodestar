@@ -597,6 +597,44 @@ fn a_backup_put_back_there_is_asked_about() {
     desk.get(&lap, false).unwrap();
 }
 
+/// The same when the player restores a backup by hand.
+#[test]
+fn a_backup_drive_that_goes_stops_a_restore_by_hand() {
+    let mut desk = pc("4");
+    desk.ctx.chosen = true;
+    crate::saves::away::make(&desk.ctx.paths.data_dir, &desk.ctx.folder).unwrap();
+    let job = |j: Job| {
+        let mut list = Some((desk.ctx.paths.cache_dir.clone(), list()));
+        let said = RefCell::new(None);
+        let done = |d: Done| {
+            if let Done::Restored { result, .. } = d {
+                *said.borrow_mut() = Some(result);
+            }
+        };
+        do_job(&desk.ctx, j, &mut list, &desk.running, &done, &|| false);
+        said.into_inner()
+    };
+    desk.save("slot.sav", "old");
+    job(Job::Backup { games: vec![desk.game.clone()], kind: Kind::Manual, by_hand: true });
+    let backup = desk.undos().remove(0).path;
+    desk.save("slot.sav", "new");
+    let (mount, drive) = (desk.ctx.folder.clone(), desk.ctx.folder.with_file_name("drive"));
+    let (from, to) = (mount.clone(), drive.clone());
+    BEFORE_WRITING.set(Some(Box::new(move || {
+        fs::rename(&from, &to).unwrap();
+        fs::create_dir(&from).unwrap();
+    })));
+    let said = job(Job::Restore { game: desk.game.clone(), backup: backup.clone(), agreed: vec![] });
+    BEFORE_WRITING.set(None);
+    assert!(said.unwrap().unwrap_err().contains("isn't there"));
+    assert_eq!(desk.all(), saves(&[("slot.sav", "new")]));
+    assert!(fs::read_dir(&mount).unwrap().next().is_none(), "nothing is made there");
+    fs::remove_dir(&mount).unwrap();
+    fs::rename(&drive, &mount).unwrap();
+    job(Job::Restore { game: desk.game.clone(), backup, agreed: vec![] }).unwrap().unwrap();
+    assert_eq!(desk.all(), saves(&[("slot.sav", "old")]));
+}
+
 /// The laptop took newer saves from here, and word of it got lost. Then an older backup is put back here: the
 /// laptop's aren't newer than that, though the note has just these.
 #[test]

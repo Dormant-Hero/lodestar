@@ -88,7 +88,7 @@ impl Fx {
         still: &dyn Fn(Option<&Index>) -> Result<(), String>,
         f: Faults,
     ) -> Result<Restored, Error> {
-        let pc = OtherPc { whole: self.whole(), still, asked: false, there: false, gone: &|| false };
+        let pc = OtherPc { whole: self.whole(), still, asked: false };
         let req = Request {
             backup: &self.zip,
             game: game(),
@@ -103,6 +103,7 @@ impl Fx {
             steam_appid: None,
             windows: false,
             folder: &self.folder,
+            there: false,
             journal_dir: &self.journal,
             allowed: vec![self.home.clone()],
             exact: vec![],

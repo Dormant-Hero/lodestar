@@ -77,6 +77,8 @@ pub struct Request<'a> {
     pub fits_file: &'a dyn Fn(&Path) -> bool,
     /// The backup folder (the undo backup goes into the game's folder there).
     pub folder: &'a Path,
+    /// The backup folder has to be there ([`archive::About::there`]), also when the backup isn't in it.
+    pub there: bool,
     /// Where the journal is kept (`<data>/save-backups`).
     pub journal_dir: &'a Path,
     /// Save folders must be inside one of these.
@@ -112,11 +114,6 @@ pub struct OtherPc<'a> {
     pub still: &'a dyn Fn(Option<&Index>) -> Result<(), String>,
     /// The player was asked first ([`archive::OtherPc::asked`]).
     pub asked: bool,
-    /// The backup folder has to be there ([`archive::About::there`]).
-    pub there: bool,
-    /// It isn't there now. (Reading the undo backup's saves took a while, and nothing was read from it, as a
-    /// backup of its own would be. Where its drive goes, an empty folder may stay.)
-    pub gone: &'a dyn Fn() -> bool,
 }
 
 /// A backup's save folders as they are now, and those of them a restore leaves alone.
@@ -1134,6 +1131,7 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
         steam_appid: None,
         windows: false,
         folder,
+        there: false,
         journal_dir,
         allowed: vec![allowed.to_path_buf()],
         exact: vec![],
@@ -1335,18 +1333,23 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         let dir = super::store::game_dir(req.folder, &req.game);
         let path = super::store::new_path(&dir, req.now);
+        let there = req.there || req.backup.starts_with(req.folder);
         let about = archive::About {
             console: index.console.clone(),
             cores: index.cores.clone(),
             store_name: req.store_name.clone(),
-            there: req.other_pc.as_ref().map_or(req.backup.starts_with(req.folder), |pc| pc.there),
+            there,
             other_pc: req.other_pc.as_ref().map(|pc| archive::OtherPc {
                 asked: pc.asked,
                 came: todo.iter().filter(|t| !t.exists).map(|t| t.dest.to_string_lossy().into_owned()).collect(),
             }),
             ..Default::default()
         };
-        if req.other_pc.as_ref().is_some_and(|pc| (pc.gone)()) {
+        #[cfg(test)]
+        super::worker::before_writing();
+        // (Reading what is here took a while. Where the folder's drive goes, an empty one may stay.)
+        let data = req.journal_dir.parent().unwrap_or(req.journal_dir);
+        if there && super::away::is_away(data, req.folder) {
             return Err(Error::Undo("the backup folder isn't there".into()));
         }
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
