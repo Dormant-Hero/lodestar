@@ -338,3 +338,18 @@ fn a_panel_hidden_and_shown_again_has_its_kept_width() {
         assert_eq!(w.width_of(panel), dragged, "{panel:?}");
     }
 }
+
+/// Without a kept width to go back to, a panel dragged shut opens at its usual one, not as
+/// narrow as the drag left it.
+#[test]
+fn a_panel_dragged_shut_opens_at_its_usual_width() {
+    for panel in [SidePanel::Sidebar, SidePanel::Details] {
+        let mut w = Window::new(DesktopView::Grid);
+        let usual = w.width_of(panel);
+        w.flick_shut(panel);
+        w.st.config.desktop.show_sidebar = true;
+        w.st.config.desktop.show_details_panel = true;
+        w.settle();
+        assert_eq!((w.width_of(panel), w.kept(panel)), (usual, None), "{panel:?}");
+    }
+}

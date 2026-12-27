@@ -22,6 +22,11 @@ fn width(ui: &Ui, id: Id) -> Option<f32> {
     PanelState::load(ui, id).map(|s| s.size().x)
 }
 
+fn set_width(ui: &Ui, id: Id, width: f32) {
+    let outer_rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 0.0));
+    ui.data_mut(|d| d.insert_persisted(id, PanelState { outer_rect }));
+}
+
 impl DesktopUi {
     /// Before the egui panel `salt` is drawn in `ui`: give it the width kept for `panel` in the
     /// theme drawn, or `widest` when the window has no room for more; what is kept stays as it
@@ -35,8 +40,7 @@ impl DesktopUi {
         if !held {
             let kept = st.desktop_identity().and_then(|theme| st.config.desktop.panel_width(theme, panel));
             if let Some(w) = kept {
-                let outer_rect = Rect::from_min_size(Pos2::ZERO, vec2(w.min(widest), 0.0));
-                ui.data_mut(|d| d.insert_persisted(id, PanelState { outer_rect }));
+                set_width(ui, id, w.min(widest));
             } else if self.kept_widths[panel as usize] {
                 ui.data_mut(|d| d.remove::<PanelState>(id));
             }
@@ -46,10 +50,19 @@ impl DesktopUi {
         Placed { panel, id, before, let_go, stop: held.then(|| widest.max(before.unwrap_or(0.0))) }
     }
 
-    /// After the panel was drawn, open: keep the width it was dragged to, once its edge is let
-    /// go.
-    pub(super) fn keep_width(&mut self, ui: &Ui, st: &mut AppState, placed: Placed) {
-        let Some(now) = width(ui, placed.id).filter(|_| placed.let_go) else { return };
+    /// After the panel was drawn, `now` wide or closed: keep the width it was dragged to, once
+    /// its edge is let go. Dragged shut, it goes back to its width from before.
+    pub(super) fn keep_width(&mut self, ui: &Ui, st: &mut AppState, placed: Placed, now: Option<f32>) {
+        if !placed.let_go {
+            return;
+        }
+        let Some(now) = now else {
+            match placed.before {
+                Some(w) => set_width(ui, placed.id, w),
+                None => ui.data_mut(|d| d.remove::<PanelState>(placed.id)),
+            }
+            return;
+        };
         if Some(now) == placed.before {
             return;
         }

@@ -654,12 +654,11 @@ impl DesktopUi {
             .size_range(f.min..=width.stop.unwrap_or(f.max))
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_sidebar, |ui| self.explorer(ui, st));
-        if let Some(r) = r {
-            self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Sidebar);
+        let drawn = r.map(|r| r.response.rect);
+        if let Some(r) = drawn {
+            self.paint_panel(ui, slot, r, ambient::Panel::Sidebar);
         }
-        if show_sidebar {
-            self.keep_width(ui, st, width);
-        }
+        self.keep_width(ui, st, width, drawn.filter(|_| show_sidebar).map(|r| r.width()));
         if show_sidebar != st.config.desktop.show_sidebar {
             st.config.desktop.show_sidebar = show_sidebar;
             self.mark_config_dirty();
@@ -689,12 +688,11 @@ impl DesktopUi {
             .size_range(f.min.min(max_details)..=max_details)
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_details, |ui| self.details_panel(ui, st));
-        if let Some(r) = r {
-            self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Details);
+        let drawn = r.map(|r| r.response.rect);
+        if let Some(r) = drawn {
+            self.paint_panel(ui, slot, r, ambient::Panel::Details);
         }
-        if show_details {
-            self.keep_width(ui, st, width);
-        }
+        self.keep_width(ui, st, width, drawn.filter(|_| show_details).map(|r| r.width()));
         if show_details != st.config.desktop.show_details_panel {
             st.config.desktop.show_details_panel = show_details;
             self.mark_config_dirty();
@@ -742,7 +740,7 @@ impl DesktopUi {
                 }
             });
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::List);
-        self.keep_width(ui, st, width);
+        self.keep_width(ui, st, width, Some(r.response.rect.width()));
         let slot = self.panel_slot(ui);
         let r = egui::CentralPanel::default().frame(egui::Frame::new().fill(fills.page)).show(ui, |ui| {
             if shown.view.is_empty() {
