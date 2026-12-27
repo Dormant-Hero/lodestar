@@ -984,6 +984,7 @@ fn do_job(
                 steam_appid: game.steam_appid,
                 windows: game.ignores_case(located.prefix.is_some()),
                 folder: &ctx.folder,
+                there: false,
                 journal_dir: &ctx.journal_dir(),
                 allowed,
                 exact: folders_exact,
