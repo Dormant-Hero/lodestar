@@ -4138,3 +4138,47 @@ fn a_top_bar_tile_moves_with_the_keys() {
     assert!(!st.config.desktop.topbar.shows(I::Search), "Delete on a carried tile takes it off");
     assert!(ui.dlg.settings.is_some());
 }
+
+/// Settings → Share between PCs and the game's page: get saves, the question, its answer.
+#[test]
+fn saves_are_got_from_another_pc_with_a_few_clicks() {
+    use crate::sharing_app::saves::tests::{GAMES, Two, id, read, save};
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "here");
+    save(&t.lap, "quest", "slot.sav", "there");
+    save(&t.lap, "racer", "slot.sav", "new");
+    let mut ui = DesktopUi::new();
+    let shown = |ui: &mut DesktopUi, st: &mut AppState| {
+        frame_with(ui, st, vec![]);
+        frame_with(ui, st, vec![])
+    };
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+    let page = shown(&mut ui, &mut t.desk);
+    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Get saves").expect("the button"));
+    t.settle();
+    let page = shown(&mut ui, &mut t.desk);
+    let line = "Got the saves of 1 game. Nothing newer for 1 game. Your answer is needed for 1 game.";
+    assert!(drawn_at(&page, line).is_some(), "{:?}", page.iter().map(|p| p.1.text()).collect::<Vec<_>>());
+    assert!(drawn_at(&page, "Both PCs have saves of Made-up Quest").is_some());
+    assert_eq!(read(&t.desk, "racer", "slot.sav").as_deref(), Some("new"));
+    // The same question on the game's page.
+    ui.dlg.settings = None;
+    let quest = id(&t.desk, "Made-up Quest");
+    let its = shared_saves::of_game(&t.desk, quest);
+    assert!(its[0].asks() && !shared_saves::of_game(&t.desk, id(&t.desk, "Racer"))[0].asks());
+    ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+    let page = shown(&mut ui, &mut t.desk);
+    click_at(&mut ui, &mut t.desk, drawn_at(&page, "Use Laptop's").expect("an answer"));
+    t.settle();
+    assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("there"));
+    // Offered: the laptop's page asks.
+    let page = shown(&mut ui, &mut t.desk);
+    click_at(&mut ui, &mut t.desk, drawn_last_at(&page, "Send saves").expect("the button"));
+    t.settle();
+    let mut other = DesktopUi::new();
+    other.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Sharing));
+    let page = shown(&mut other, &mut t.lap);
+    assert!(drawn_at(&page, "Desktop wants to send its saves").is_some());
+    click_at(&mut other, &mut t.lap, drawn_at(&page, "Not now").expect("a no"));
+    assert!(drawn_at(&shown(&mut other, &mut t.lap), "Desktop wants to send its saves").is_none());
+}

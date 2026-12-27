@@ -4,8 +4,10 @@
 
 use super::osk::{Osk, Purpose};
 use super::*;
+use crate::db::sharing::PairedPc;
 use crate::sharing::pair::Side;
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
+use crate::sharing_app::saves::{Answered, Open, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
 };
@@ -27,6 +29,17 @@ pub enum SharingAct {
     /// A paired PC (its id): ask to remove it, and do it.
     AskRemove(i64),
     Remove(i64),
+    TurnOnBackups,
+    /// Get saves from a PC (of one game, or all), or offer it this one's.
+    Get(i64, Option<GameId>),
+    Send(i64, Option<GameId>),
+    /// The question about a game's saves with this PC, and an answer to it.
+    AskSaves(i64, GameId),
+    Answer(i64, GameId, Answered),
+    /// To a PC that wants to send its saves: get them, and always.
+    Offer(i64, bool, bool),
+    AskFirst(i64),
+    StopGetting(i64),
 }
 
 fn act(a: SharingAct) -> Act {
@@ -87,8 +100,37 @@ impl ControllerUi {
                 }
                 self.menus.pop();
             }
+            SharingAct::TurnOnBackups => {
+                st.turn_on_save_backups();
+                self.refresh_settings(st);
+            }
+            SharingAct::Get(pc, game) => st.get_saves(pc, game.map_or(Which::All, Which::Game)),
+            SharingAct::Send(pc, game) => st.send_saves(pc, game),
+            SharingAct::AskSaves(pc, game) => {
+                let open = st.sharing.exchanges.open.iter().find(|o| (o.pc(), o.game()) == (pc, game));
+                let Some(open) = open else { return };
+                let shown = st.open_shown(open);
+                let mut items: Vec<Item> = vec![];
+                if !shown.lines.is_empty() {
+                    items.push(Item::info("Whose saves?", shown.lines.join("\n")));
+                }
+                let answer = |a: Answered| act(SharingAct::Answer(pc, game, a));
+                items.extend(shown.answers.into_iter().map(|(label, a)| Item::action(label, answer(a))));
+                let mut m = Menu::new(MenuKind::Confirm, shown.title, items, now).centred().wide();
+                // A stray double press must not replace the saves.
+                m.select_act(&answer(Answered::Later));
+                self.menus.push(m);
+            }
+            SharingAct::Answer(pc, game, a) => {
+                self.menus.pop();
+                st.answer_saves(pc, game, &a);
+            }
+            SharingAct::Offer(pc, get, always) => st.answer_offer(pc, get, always),
+            SharingAct::AskFirst(pc) => st.ask_before_taking(pc),
+            SharingAct::StopGetting(pc) => st.sharing.exchanges.stop_getting(pc),
         }
         self.refresh_sharing(st);
+        self.refresh_save_backups(st);
     }
 
     pub(super) fn ask_pairing_code(&mut self, at: SocketAddr, now: f64) {
@@ -97,6 +139,12 @@ impl ControllerUi {
 
     /// Per frame while the page or the pairing is open: what they show follows what happens.
     pub(super) fn refresh_sharing(&mut self, st: &mut AppState) {
+        // (A game's Saves menu, while saves come or go.)
+        if !st.sharing.exchanges.reports.is_empty()
+            && self.menus.iter().any(|m| matches!(m.kind, MenuKind::SaveBackups(_)))
+        {
+            self.refresh_save_backups(st);
+        }
         if !self.menus.iter().any(|m| matches!(m.kind, MenuKind::Sharing | MenuKind::SharingPair)) {
             return;
         }
@@ -151,6 +199,7 @@ fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
     for pc in &st.sharing.pcs {
         let line = pc_line(pc, Some(&status)).0;
         v.push(Item::value(&pc.name, line, act(SharingAct::AskRemove(pc.id))).with_help("A: remove this PC"));
+        saves_items(st, pc, &status, None, &mut v);
     }
     trouble_items(st, &status, command, &mut v);
     if let Place::On(_, at) = &status.place {
@@ -162,6 +211,62 @@ fn sharing_items(st: &AppState, command: Option<String>) -> Vec<Item> {
         v.push(Item::info("This PC's address", address));
     }
     v
+}
+
+/// Getting and sending saves with `pc`, of `game` alone or of all.
+fn saves_items(st: &AppState, pc: &PairedPc, status: &Status, game: Option<GameId>, v: &mut Vec<Item>) {
+    let name = &pc.name;
+    if st.sharing_needs_backups() {
+        let help = "Sharing saves needs save backups: whatever is replaced is backed up first.";
+        v.push(Item::action("Turn on save backups", act(SharingAct::TurnOnBackups)).with_help(help));
+        return;
+    }
+    let ex = &st.sharing.exchanges;
+    if game.is_none() && ex.offered.iter().any(|o| o.0 == pc.id) {
+        let says = "They are only used where they are newer. What is here is backed up first.";
+        v.push(Item::info(format!("{name} wants to send its saves"), says));
+        v.push(Item::action("Get them", act(SharingAct::Offer(pc.id, true, false))));
+        v.push(Item::action(format!("Always from {name}"), act(SharingAct::Offer(pc.id, true, true))));
+        v.push(Item::action("Not now", act(SharingAct::Offer(pc.id, false, false))));
+    }
+    for o in ex.open.iter().filter(|o| o.pc() == pc.id && game.is_none_or(|g| g == o.game())) {
+        let what = if matches!(o, Open::Whose { .. }) { "Whose saves?" } else { "Which game?" };
+        let label = st.library.get(o.game()).map_or_else(String::new, |g| g.display_name().to_string());
+        v.push(Item::value(label, what, act(SharingAct::AskSaves(o.pc(), o.game()))).with_help(st.open_shown(o).title));
+    }
+    let its = game.is_none() || ex.reports.get(&pc.id).is_some_and(|r| r.of == game);
+    if let Some((line, _)) = exchange_line(st, pc).filter(|_| its) {
+        v.push(Item::info(format!("Saves and {name}"), line));
+    }
+    if game.is_none() {
+        v.extend(exchange_misses(st, pc.id).into_iter().map(|(g, why)| Item::info(g, why)));
+    }
+    if ex.busy(pc.id) {
+        v.push(Item::action("Stop", act(SharingAct::StopGetting(pc.id))));
+    } else if status.pcs.get(&pc.key).is_some_and(|p| p.connected) {
+        let get = act(SharingAct::Get(pc.id, game));
+        v.push(Item::action(format!("Get saves from {name}"), get).with_help("Only where they are newer."));
+        let send = act(SharingAct::Send(pc.id, game));
+        v.push(Item::action(format!("Send saves to {name}"), send).with_help("It asks there first."));
+    }
+    if game.is_none() && pc.takes {
+        let help = format!("Saves that {name} sends are got without asking.");
+        v.push(
+            Item::action(format!("Ask before getting {name}'s saves"), act(SharingAct::AskFirst(pc.id)))
+                .with_help(help),
+        );
+    }
+}
+
+/// The same in a game's Saves menu. Nothing for those who don't share.
+pub(super) fn game_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
+    let Some(status) = st.sharing.status().filter(|_| !st.sharing_needs_backups()) else { return };
+    if !st.sharing.pcs.is_empty() {
+        v.push(Item::heading("Your other PCs"));
+    }
+    for pc in &st.sharing.pcs {
+        saves_items(st, pc, &status, Some(id), v);
+    }
 }
 
 fn trouble_items(st: &AppState, status: &Status, command: Option<String>, v: &mut Vec<Item>) {
@@ -221,6 +326,55 @@ mod tests {
         st.config.sharing.enabled = true;
         st.sharing.key = KeyState::Missing;
         assert_eq!(labels(&sharing_items(&st, None)), ["Share with my other PCs", "Make a new key"]);
+    }
+
+    /// Get, the question, and its answer, from the page's rows to the files.
+    #[test]
+    fn saves_are_got_and_asked_about_on_the_page() {
+        use crate::sharing_app::saves::tests::{GAMES, Two, id, read, save};
+        let mut t = Two::new(GAMES, GAMES);
+        save(&t.desk, "quest", "slot.sav", "here");
+        save(&t.lap, "quest", "slot.sav", "there");
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut t.desk, act(SharingAct::Page), 0.0);
+        let find = |v: &[Item], label: &str| v.iter().find(|i| i.label == label).and_then(|i| i.act.clone());
+        let get = find(&sharing_items(&t.desk, None), "Get saves from Laptop").unwrap();
+        ui.menu_act(&mut t.desk, get, 0.0);
+        t.settle();
+        // On the page, and in the game's Saves menu.
+        let quest = id(&t.desk, "Made-up Quest");
+        let mut its = vec![];
+        game_items(&t.desk, quest, &mut its);
+        let ask = find(&sharing_items(&t.desk, None), "Made-up Quest").unwrap();
+        assert_eq!(find(&its, "Made-up Quest"), Some(ask.clone()));
+        ui.menu_act(&mut t.desk, ask, 0.0);
+        let m = ui.menus.last().unwrap();
+        assert_eq!(labels(&m.items), ["Use Laptop's", "Keep this PC's", "Decide later"]);
+        let later = act(SharingAct::Answer(t.desk.sharing.pcs[0].id, quest, Answered::Later));
+        assert_eq!(m.selected_act(), Some(&later), "a stray press changes nothing");
+        let theirs = find(&m.items, "Use Laptop's").unwrap();
+        ui.menu_act(&mut t.desk, theirs, 0.0);
+        t.settle();
+        assert_eq!(read(&t.desk, "quest", "slot.sav").as_deref(), Some("there"));
+        // Offered: the other PC asks.
+        let send = act(SharingAct::Send(t.desk.sharing.pcs[0].id, None));
+        ui.menu_act(&mut t.desk, send, 0.0);
+        t.settle();
+        let asked = sharing_items(&t.lap, None);
+        assert!(asked.iter().any(|i| i.label == "Desktop wants to send its saves"));
+        assert!(find(&asked, "Get them").is_some() && find(&asked, "Always from Desktop").is_some());
+    }
+
+    #[test]
+    fn without_save_backups_the_page_offers_to_turn_them_on() {
+        let mut t = crate::sharing_app::saves::tests::Two::new(&[], &[]);
+        t.desk.config.save_backups.enabled = false;
+        let items = sharing_items(&t.desk, None);
+        let offered = labels(&items);
+        assert!(offered.contains(&"Turn on save backups") && !offered.iter().any(|l| l.starts_with("Get saves")));
+        let mut ui = ControllerUi::new();
+        ui.menu_act(&mut t.desk, act(SharingAct::TurnOnBackups), 0.0);
+        assert!(t.desk.config.save_backups.enabled);
     }
 
     #[test]

@@ -17,7 +17,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-#[allow(dead_code)] // (Used once the pages show it.)
 pub mod saves;
 
 /// A PC paired with the code that never connected since is forgotten after a day.

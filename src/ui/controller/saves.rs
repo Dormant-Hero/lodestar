@@ -177,6 +177,7 @@ impl ControllerUi {
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }
         }
+        super::sharing::game_items(st, id, &mut v);
         let (all, own) = (&st.config.save_backups, game_rules(st, Some(id)));
         let or_same = |own: Option<String>| own.unwrap_or_else(|| "Same as all games".into());
         v.push(Item::heading("This game"));

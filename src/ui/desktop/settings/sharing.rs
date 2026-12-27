@@ -6,10 +6,12 @@ use super::*;
 use crate::db::sharing::PairedPc;
 use crate::sharing::pair::{Side, clean_name};
 use crate::sharing::service::{PORT, Pairing, Place, Status, Step};
+use crate::sharing_app::saves::{Answered, Which, exchange_line, exchange_misses};
 use crate::sharing_app::{
     BLOCKED, COPY, KeyState, NEW_KEY_NOTE, blocked, pairing_line, pc_line, place_line, share_here,
 };
 use crate::ui::desktop::emulation_ui::{ChipTone, card, empty_row, row, row_separator, tone};
+use crate::ui::desktop::shared_saves::question;
 use std::net::{IpAddr, SocketAddr};
 
 /// The page's own state while Settings is open.
@@ -38,6 +40,15 @@ enum Do {
     NewKey,
     ShareHere(crate::sharing::home::Network),
     StopSharingOn(crate::db::sharing::SharedNetwork),
+    TurnOnBackups,
+    /// Get the saves of all games from this PC, or offer it all of this one's.
+    GetSaves(i64),
+    SendSaves(i64),
+    Answer(i64, crate::model::GameId, Answered),
+    /// To a PC that wants to send its saves: get them, and always.
+    Offer(i64, bool, bool),
+    AskFirst(i64),
+    StopGetting(i64),
 }
 
 pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> bool {
@@ -74,6 +85,7 @@ pub(super) fn page(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pa
     card(ui, pal, |ui| {
         for pc in &st.sharing.pcs {
             act = pc_row(ui, p, pc, &status, pal).or(act.take());
+            act = saves_with(ui, st, pc, &status, pal).or(act.take());
             row_separator(ui, pal);
         }
         if st.sharing.pcs.is_empty() && status.pairing.is_none() {
@@ -153,6 +165,76 @@ fn pc_row(ui: &mut Ui, p: &mut SharingPage, pc: &PairedPc, status: &Status, pal:
             act = Some(Do::Remove(pc.clone()));
         }
     });
+    act
+}
+
+/// Getting and sending saves: the buttons, how it goes, and what is asked.
+fn saves_with(ui: &mut Ui, st: &AppState, pc: &PairedPc, status: &Status, pal: &Pal) -> Option<Do> {
+    let mut act = None;
+    if st.sharing_needs_backups() {
+        let says = "Sharing saves needs save backups: whatever is replaced is backed up first.";
+        row(ui, pal, "Saves", &[(says.to_string(), pal.dim)], |ui| {
+            if ui.button("Turn on save backups").clicked() {
+                act = Some(Do::TurnOnBackups);
+            }
+        });
+        return act;
+    }
+    let ex = &st.sharing.exchanges;
+    let ready = status.pcs.get(&pc.key).is_some_and(|p| p.connected) && !ex.busy(pc.id);
+    let (line, warn) = exchange_line(st, pc)
+        .unwrap_or_else(|| (format!("Continue where you left off on {}. Newer saves only.", pc.name), false));
+    let says = [(line, if warn { tone(ChipTone::Warn, pal) } else { pal.dim })];
+    row(ui, pal, "Saves", &says, |ui| {
+        if ex.busy(pc.id) {
+            if ui.button("Stop").clicked() {
+                act = Some(Do::StopGetting(pc.id));
+            }
+            return;
+        }
+        // (Laid out from the right.)
+        let send = ui.add_enabled(ready, egui::Button::new("Send saves"));
+        if send.on_hover_text(format!("Offer this PC's saves to {}. It asks there first.", pc.name)).clicked() {
+            act = Some(Do::SendSaves(pc.id));
+        }
+        let get = ui.add_enabled(ready, egui::Button::new("Get saves"));
+        if get.on_hover_text(format!("Get the newer saves of all games from {}", pc.name)).clicked() {
+            act = Some(Do::GetSaves(pc.id));
+        }
+    });
+    // (One line each: the row's own is cut to one.)
+    for (game, why) in exchange_misses(st, pc.id) {
+        ui.add(egui::Label::new(RichText::new(format!("{game}: {why}")).size(12.0).color(pal.dim)).wrap());
+    }
+    if ex.offered.iter().any(|o| o.0 == pc.id) {
+        let says = "They are only used where they are newer. What is here is backed up first.";
+        row(ui, pal, &format!("{} wants to send its saves", pc.name), &[(says.to_string(), pal.dim)], |ui| {
+            if ui.button("Not now").clicked() {
+                act = Some(Do::Offer(pc.id, false, false));
+            }
+            if ui.button(format!("Always from {}", pc.name)).clicked() {
+                act = Some(Do::Offer(pc.id, true, true));
+            }
+            if ui.button("Get them").clicked() {
+                act = Some(Do::Offer(pc.id, true, false));
+            }
+        });
+    }
+    for o in ex.open.iter().filter(|o| o.pc() == pc.id) {
+        ui.push_id(("ls_shared_saves", o.pc(), o.game()), |ui| {
+            if let Some(a) = question(ui, &st.open_shown(o), pal) {
+                act = Some(Do::Answer(o.pc(), o.game(), a));
+            }
+        });
+    }
+    if pc.takes {
+        let says = format!("Saves that {} sends are got without asking.", pc.name);
+        row(ui, pal, "Always get them", &[(says, pal.dim)], |ui| {
+            if ui.button("Ask first").clicked() {
+                act = Some(Do::AskFirst(pc.id));
+            }
+        });
+    }
     act
 }
 
@@ -342,6 +424,13 @@ fn do_it(st: &mut AppState, p: &mut SharingPage, act: Option<Do>) -> bool {
         Some(Do::NewKey) => st.replace_sharing_key(),
         Some(Do::ShareHere(n)) => st.share_on(&n),
         Some(Do::StopSharingOn(n)) => st.stop_sharing_on(&n),
+        Some(Do::TurnOnBackups) => st.turn_on_save_backups(),
+        Some(Do::GetSaves(pc)) => st.get_saves(pc, Which::All),
+        Some(Do::SendSaves(pc)) => st.send_saves(pc, None),
+        Some(Do::Answer(pc, game, a)) => st.answer_saves(pc, game, &a),
+        Some(Do::Offer(pc, get, always)) => st.answer_offer(pc, get, always),
+        Some(Do::AskFirst(pc)) => st.ask_before_taking(pc),
+        Some(Do::StopGetting(pc)) => st.sharing.exchanges.stop_getting(pc),
     }
     false
 }
