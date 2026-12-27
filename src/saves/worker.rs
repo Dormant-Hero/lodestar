@@ -19,6 +19,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[allow(dead_code)] // (Used once PCs ask each other for saves.)
+pub mod pcs;
+
 /// After a game closes, its saves are read this long after (the game or Steam may still be
 /// writing them).
 const AFTER_PLAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -97,6 +100,19 @@ impl Ctx {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
+    }
+    /// When a backup of `game` was. A list that is there but can't be read counts as a time of its own: then the
+    /// other PC asks once.
+    fn put_back_at(&self, game: &archive::GameRef) -> Option<i64> {
+        let all: BTreeMap<String, i64> = match std::fs::read(self.journal_dir().join(BY_HAND)) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(all) => all,
+                Err(_) => return Some(-1),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(_) => return Some(-1),
+        };
+        all.get(&game.key()).copied()
     }
     fn note_by_hand(&self, game: &archive::GameRef, now: i64) {
         let mut all = self.by_hand();
@@ -192,6 +208,9 @@ pub enum Job {
     LearnEnd { games: Vec<super::archive::GameRef>, until: i64 },
     /// It starts again: whether the folders noticed have changed since.
     LearnStart { game: super::archive::GameRef, now: i64 },
+    /// A game's saves go to another of the player's PCs, or come from one.
+    #[allow(dead_code)]
+    ForPc(Box<pcs::Ask>),
 }
 
 impl Job {
@@ -205,6 +224,7 @@ impl Job {
             | Job::Numbers { games }
             | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
+            Job::ForPc(ask) => std::slice::from_mut(&mut ask.game),
             Job::Totals { .. }
             | Job::Contents { .. }
             | Job::CheckList { .. }
@@ -668,6 +688,7 @@ fn do_job(
     }
     match job {
         Job::Numbers { .. } => {}
+        Job::ForPc(ask) => pcs::answer(ctx, *ask, list, running),
         Job::Changes { keys } => {
             let dir = ctx.journal_dir();
             let mut all = AllSeen::load(&dir);
@@ -936,7 +957,7 @@ fn do_job(
             }
             // (Before it: also one cut off in the middle counts.)
             ctx.note_by_hand(&game.game, now());
-            let of = PutBack { ctx, game: &game, env: &env, backup: &backup, index: &index };
+            let of = PutBack { ctx, game: &game, env: &env, backup: &backup, index: &index, pc: None };
             let (result, start_first) = of.now(the_list(ctx, list), running, aim);
             // The limits never take the backup just restored, nor the undo.
             let mut stay: Vec<PathBuf> = result.as_ref().ok().and_then(|r| r.undo.clone()).into_iter().collect();
@@ -962,6 +983,8 @@ struct PutBack<'a> {
     env: &'a Env,
     backup: &'a Path,
     index: &'a archive::Index,
+    /// They are another PC's saves.
+    pc: Option<pcs::Taking<'a>>,
 }
 
 impl PutBack<'_> {
@@ -973,7 +996,7 @@ impl PutBack<'_> {
         running: &Mutex<HashSet<GameId>>,
         aim: super::aim::Aim,
     ) -> (Result<restore::Restored, String>, bool) {
-        let PutBack { ctx, game, env, backup, index } = *self;
+        let PutBack { ctx, game, env, backup, index, ref pc } = *self;
         let super::aim::Aim { roots: now_at, left, two, places, .. } = aim;
         let located = find::locate(game, env, m);
         let mut allowed = vec![env.home.clone()];
@@ -1027,17 +1050,20 @@ impl PutBack<'_> {
         // Back to how it was before another PC's saves came: the files those added go.
         let ours = index.kind == Kind::BeforeRestore && backup.starts_with(&ctx.folder);
         let came = index.other_pc.iter().filter(|_| ours).flat_map(|o| &o.came);
-        let out: Vec<PathBuf> =
+        let mut out: Vec<PathBuf> =
             came.map(PathBuf::from).filter(|p| places.hold(p) || places.holds_file(p)).collect();
+        let still = |made: Option<&archive::Index>| pc.as_ref().map_or(Ok(()), |pc| pc.still(made));
+        out.extend(pc.iter().flat_map(|pc| pc.away.iter().cloned()));
         let fits = |root: &Path| places.hold(root);
         let shared = |root: &Path| places.shared_root(root);
         let fits_file = |file: &Path| places.holds_file(file);
         let req = restore::Request {
             backup,
             game: game.game.clone(),
-            split: game.split.clone(),
+            // (Another PC's names its game by that PC's numbers: which game it is, is known by now.)
+            split: if pc.is_some() { Default::default() } else { game.split.clone() },
             store_name: game.store_name(),
-            also: game.adopted.iter().map(archive::GameRef::key).collect(),
+            also: pc.iter().map(|_| index.game.key()).chain(game.adopted.iter().map(archive::GameRef::key)).collect(),
             place: &place,
             fits: &fits,
             shared: &shared,
@@ -1053,7 +1079,12 @@ impl PutBack<'_> {
             idle: &idle,
             now: now(),
             out: &out,
-            other_pc: None,
+            other_pc: pc.as_ref().map(|pc| restore::OtherPc {
+                whole: pc.whole.clone(),
+                still: &still,
+                asked: pc.asked,
+                there: env.chosen,
+            }),
         };
         let result = restore::restore(&req, restore::Faults::default());
         let start_first = matches!(result, Err(restore::Error::StartFirst(_)));
@@ -1127,6 +1158,7 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             send(Done::BackedUp { kind, results, open, unread, tidy: Tidy::default(), away: None });
         }
         Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
+        Job::ForPc(ask) => pcs::busy(*ask),
         Job::Look { game } => {
             send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() }, asked: true })
         }
@@ -1624,9 +1656,6 @@ fn back_up_found(
             super::size_label(bytes)
         ));
     }
-    let folders = find::game_folders(l, env);
-    let app = find::sandbox::of(g, env, l.prefix.as_deref());
-    let base = |root: &Path| find::base_of(l.install.as_deref(), &folders, root);
     let listed = store::list_game(folder, &g.game, &g.split);
     // Never older than the game's newest backup (a clock set back): the newest stays the one
     // made last, so the backups-kept limit never takes it.
@@ -1635,16 +1664,7 @@ fn back_up_found(
         game: g.game.clone(),
         kind,
         created,
-        roots: l
-            .found
-            .roots
-            .iter()
-            .map(|(root, files)| archive::RootIn {
-                path: root.clone(),
-                portable: find::portable_in(app, root, l.prefix.as_deref(), base(root).as_deref(), env),
-                files: files.iter().cloned().collect(),
-            })
-            .collect(),
+        roots: super::received::roots_in(g, env, l),
         skipped: l.found.skipped.iter().map(|p| format!("{} (a link)", p.display())).collect(),
     };
     // An emulated game: never a ROM, BIOS file or key, whatever found it.

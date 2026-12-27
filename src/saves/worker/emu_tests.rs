@@ -454,3 +454,50 @@ fn a_save_that_is_the_whole_disk_is_said() {
         assert_eq!(v.emulated.iter().any(|n| n.contains("copy of the whole game disk")), said, "{rom} {core} {bytes}");
     }
 }
+
+/// The same game on two PCs: RetroArch from a file on one, the Flatpak on the other, which keeps its saves in
+/// another place.
+#[test]
+fn saves_go_from_one_retroarch_to_another_kind_of_it() {
+    use super::pcs::{Ask, Came, What};
+    use crate::saves::received::note::Stand;
+    let ask = |h: &Home, what: What| job(h, Job::ForPc(Box::new(Ask { game: h.info(), what })));
+    let (desk, mut lap) = (quest(), quest());
+    fs::remove_file(lap.ra.join("saves/mGBA/Quest.srm")).unwrap();
+    lap.reg.emulators[0].kind =
+        crate::emulation::detect::InstallKind::Flatpak { app_id: "org.libretro.RetroArch".into() };
+    let app = lap.home.join(".var/app/org.libretro.RetroArch/config/retroarch");
+    fs::create_dir_all(app.parent().unwrap()).unwrap();
+    fs::rename(&lap.ra, &app).unwrap();
+    for c in &mut lap.reg.emulators[0].cores {
+        *c = app.join("cores").join(c.file_name().unwrap());
+    }
+    lap.ra = app;
+    for h in [&desk, &lap] {
+        for f in ["saves/mGBA/Quest.srm", "saves/mGBA/Other.srm"] {
+            if let Ok(f) = fs::File::options().write(true).open(h.ra.join(f)) {
+                f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+            }
+        }
+    }
+    let (reply, made) = crossbeam_channel::bounded(1);
+    ask(&desk, What::Make { dir: desk.home.join("to"), known: None, reply });
+    let made = made.try_recv().unwrap().unwrap().unwrap();
+    let came = Came { zip: made.zip, state: made.state, held: made.held, note: None };
+    let (reply, compared) = crossbeam_channel::bounded(1);
+    ask(&lap, What::Compare { came: came.clone(), reply });
+    let c = compared.try_recv().unwrap().unwrap();
+    assert_eq!((c.stand, c.go), (Stand::Newer, vec![]));
+    let (reply, taken) = crossbeam_channel::bounded(1);
+    let ready: super::pcs::Ready = Arc::new(|| Ok(()));
+    ask(&lap, What::Take { came: came.clone(), shown: c.shown, asked: false, ready, reply });
+    assert_eq!(taken.try_recv().unwrap().unwrap().restored.written, 1);
+    assert_eq!(read(&lap.ra.join("saves/mGBA/Quest.srm")), "save");
+    // Another core there may not read it: nothing is put anywhere.
+    fs::remove_file(lap.ra.join("saves/mGBA/Quest.srm")).unwrap();
+    lap.game.edits.emulator_profile = Some("vbam".into());
+    let (reply, compared) = crossbeam_channel::bounded(1);
+    ask(&lap, What::Compare { came, reply });
+    assert!(compared.try_recv().unwrap().is_err());
+    assert!(!lap.ra.join("saves/VBA-M").exists() && !lap.ra.join("saves/mGBA/Quest.srm").exists());
+}

@@ -11,6 +11,8 @@
 //! * `store`: the backup folder's layout, listing, and the limits.
 //! * `restore`: putting a backup back without ever damaging the current saves (stage, verify,
 //!   journal, atomic swap, rollback, recovery after a crash).
+//! * `received`: saves that go to another of the player's PCs, or come from one: what may, and who has the
+//!   newer ones.
 //! * `worker`: the one thread that does all of it, in turn.
 //!
 //! Off until the player switches it on (Settings → Save backups).
@@ -31,6 +33,8 @@ pub mod manifest;
 pub mod names;
 pub mod number;
 pub mod online;
+#[allow(dead_code)] // (Used once PCs ask each other for saves.)
+pub mod received;
 pub mod report;
 pub mod restore;
 pub mod rules;
