@@ -31,6 +31,8 @@ thread_local! {
     /// What a test does right before and right after each look at the card and the backup folder, and once the
     /// new card is in place.
     static AT_LOOKS: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+    /// The new card comes out wrong.
+    static SPOILT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -205,6 +207,8 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         return Ok(restore::Restored { same: true, ..Default::default() });
     }
     let new = put::put(before.clone(), saved.clone(), &ask.folders).map_err(|no| not(no.line()))?;
+    #[cfg(test)]
+    let new = if SPOILT.get() { [&new[..30], &[!new[30]], &new[31..]].concat() } else { new };
     if let Err(why) = proof::check(&before, &saved, &new, &ask.folders) {
         log::warn!("save backups: a new memory card didn't pass its check: {why}");
         return Err(not(format!("The new card Lodestar made didn't pass its check, so it wasn't used. {WHOLE}")));

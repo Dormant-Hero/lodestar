@@ -192,6 +192,27 @@ fn a_game_with_several_folders() {
     assert_eq!(names(&put_back(&empty, &backup, &["BASLUS-00001B", "BASLUS-00001A"]).unwrap()).len(), 2);
 }
 
+/// Files deleted out of the game's folder: what is left of them in the backup's list doesn't come along.
+#[test]
+fn a_folder_with_deleted_files() {
+    let f: &[File] = &[("a", 5000, 1), ("b", 1000, 1), ("c", 3000, 1), ("d", 700, 1)];
+    let mut backup = Hand(card(8, false, &[("BASLUS-00001A", f)]));
+    let list = u32_at(&backup.0, Hand::entry(2) + 16);
+    let second = (backup.next(list) & !IN_USE) as usize;
+    // "b", of one cluster: the last of the list's second one.
+    let b = (DATA + second) * CLUSTER + PAGE;
+    assert_eq!(backup.0[b + 64], b'b');
+    backup.0[b + 1] &= 0x7f;
+    let its = u32_at(&backup.0, b + 16);
+    backup.fat(its).copy_from_slice(&0x7fff_ffff_u32.to_le_bytes());
+    let backup = with_check_data(&backup.0);
+    let here = card(8, true, &[("BASLUS-00001A", &[("a", 10, 9)]), ("BASLUS-00002B", f)]);
+    let new = put_back(&here, &backup, &["BASLUS-00001A"]).unwrap();
+    let c = Image::open(new.clone()).unwrap();
+    assert_eq!(length(&c.root().unwrap().1[2]), 5, "the two of its own, and three files");
+    assert_eq!(file(&new, "BASLUS-00001A", "d"), contents(("d", 700, 1)));
+}
+
 #[test]
 fn a_full_card() {
     let (old, new): (&[File], &[File]) = (&[("a", 9 * 1024, 1)], &[("a", 6 * 1024, 9)]);

@@ -112,6 +112,14 @@ fn the_games_own_files() {
         assert!(no.is_err(), "{byte}");
         assert!(spoiled(|c| c[root(THE_GAME) + byte] ^= 1).is_err(), "the root's {byte}");
     }
+    // The date in its "." or "..", or their names.
+    for (i, byte) in [(0, 28), (1, 28), (0, 64), (1, 65)] {
+        let no = spoiled(|c| {
+            let at = inside(c, THE_GAME, i);
+            c[at + byte] ^= 1;
+        });
+        assert_eq!(no, Err("the folder's own entries aren't the backup's"), "{i} {byte}");
+    }
     // Its "." says it is elsewhere in the root.
     let no = spoiled(|c| {
         let at = inside(c, THE_GAME, 0);
@@ -151,6 +159,51 @@ fn the_cards_own_places() {
     assert_eq!(no, Err("a cluster with two owners"));
     // What was free may be anything.
     assert_eq!(spoiled(|c| c[(DATA + 5000) * CLUSTER] ^= 1), Ok(()));
+}
+
+/// What is left in the root of a deleted folder stays as it is.
+#[test]
+fn a_deleted_entry() {
+    let chosen = [GAME.to_string()];
+    let backup = card(8, false, &[(GAME, OLD)]);
+    let mut before = card(8, false, &[(OTHER, NEW), (GAME, NEW), ("BASLUS-00003C", NEW)]);
+    before[root(4) + 1] &= 0x7f;
+    let after = put(before.clone(), backup.clone(), &chosen).unwrap();
+    assert_eq!(check(&before, &backup, &after, &chosen), Ok(()));
+    for byte in [0, 28, 64] {
+        let mut spoiled = after.clone();
+        spoiled[root(4) + byte] ^= 1;
+        let no = check(&before, &backup, &spoiled, &chosen);
+        assert_eq!(no, Err("another entry of the root is different"), "{byte}");
+    }
+}
+
+/// The game may not be put where the console puts nothing: behind the last full thousand, or in a bad block.
+#[test]
+fn clusters_the_console_leaves_alone() {
+    // The one cluster of its file "a" is moved to `to`.
+    let moved = |bad: Option<usize>, to: usize| {
+        let chosen = [GAME.to_string()];
+        let small: &[File] = &[("a", 10, 1)];
+        let backup = card(8, false, &[(GAME, small)]);
+        let mut before = card(8, false, &[(OTHER, NEW)]);
+        let mut after = put(before.clone(), backup.clone(), &chosen).unwrap();
+        let entry = inside(&after, THE_GAME, 2);
+        let from = number(&after, entry + 16);
+        after.copy_within((DATA + from) * CLUSTER..(DATA + from + 1) * CLUSTER, (DATA + to) * CLUSTER);
+        put_number(&mut after, entry + 16, to);
+        put_number(&mut after, fat(to), u32::MAX as usize);
+        put_number(&mut after, fat(from), 0x7fff_ffff);
+        if let Some(block) = bad {
+            put_number(&mut before, 208, block);
+            put_number(&mut after, 208, block);
+        }
+        check(&before, &backup, &after, &chosen)
+    };
+    let no = Err("a cluster the console leaves alone");
+    assert_eq!((moved(None, 8000), moved(None, 8001)), (Ok(()), no));
+    let block = (DATA + 5000) / 8;
+    assert_eq!((moved(None, 5000), moved(Some(block), 5000), moved(Some(block + 1), 5000)), (Ok(()), no, Ok(())));
 }
 
 /// A cluster in use that no file has is no free room.

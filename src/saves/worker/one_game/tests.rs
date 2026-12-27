@@ -26,6 +26,7 @@ struct Setup {
     card: GameInfo,
     /// Of the first day.
     backup: PathBuf,
+    keep: crate::saves::rules::Keep,
 }
 
 impl Setup {
@@ -37,7 +38,7 @@ impl Setup {
         Ctx {
             folder: self.folder(),
             chosen: true,
-            limits: Default::default(),
+            limits: Arc::new(Mutex::new(store::Limits { keep: self.keep, ..Default::default() })),
             paths: crate::config::Paths {
                 home: self.h.home.clone(),
                 config_dir: self.h.home.join("lodestar/config"),
@@ -103,7 +104,7 @@ fn setup(now: &[u8]) -> Setup {
         roms: Some(Arc::new(Roms::of([&h.game]))),
         alike: vec![],
     });
-    let mut s = Setup { h, file, card: info, backup: PathBuf::new() };
+    let mut s = Setup { h, file, card: info, backup: PathBuf::new(), keep: Default::default() };
     fs::create_dir_all(s.folder()).unwrap();
     s.job(Job::Backup { games: vec![s.card.clone()], kind: Kind::Manual, by_hand: true }, &[]);
     // (Of another second than what is made next, which goes by its name.)
@@ -179,6 +180,53 @@ fn a_game_that_is_the_same_already_changes_nothing() {
     assert!(fs::read(&s.file).unwrap() == card_of(1, 9) && s.backups().len() == 1);
 }
 
+/// The proof has the last word on the new card.
+#[test]
+fn a_new_card_that_came_out_wrong_is_never_used() {
+    let s = setup(&card_of(5, 9));
+    let looks = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = looks.clone();
+    at_looks(move |n| count.set(n));
+    SPOILT.set(true);
+    let why = s.restore(s.ask()).unwrap_err();
+    SPOILT.set(false);
+    assert!(why.contains("didn't pass its check") && why.ends_with("Nothing was changed."), "{why}");
+    assert!(fs::read(&s.file).unwrap() == card_of(5, 9) && s.backups().len() == 1);
+    assert_eq!((looks.get(), s.left()), (0, 0), "it wasn't even written");
+}
+
+/// Neither the backup it came from nor the copy of the card goes by the limits, however few are kept.
+#[test]
+fn the_limits_leave_both_backups() {
+    let mut s = setup(&card_of(5, 9));
+    s.job(Job::Backup { games: vec![s.card.clone()], kind: Kind::Manual, by_hand: true }, &[]);
+    s.keep = crate::saves::rules::Keep::Last(1);
+    let undo = s.restore(s.ask()).unwrap().undo.unwrap();
+    let left: Vec<PathBuf> = s.backups().into_iter().map(|b| b.path).collect();
+    assert!(left.contains(&s.backup) && left.contains(&undo), "{left:?}");
+}
+
+/// PCSX2, or a game, starts once the new card is being made: before the copy of the card, and before the swap.
+#[test]
+fn not_when_a_game_starts_meanwhile() {
+    for look in [1, 3] {
+        let s = setup(&card_of(5, 9));
+        let running = Arc::new(Mutex::new(HashSet::new()));
+        let starts = running.clone();
+        at_looks(move |n| {
+            if n == look {
+                starts.lock().insert(7);
+            }
+        });
+        let got = std::cell::RefCell::new(vec![]);
+        let job = Job::OneGame(Box::new(s.ask()));
+        do_job(&s.ctx(), job, &mut None, &running, &|d| got.borrow_mut().push(d), &|| false);
+        let why = said(got.into_inner()).unwrap_err();
+        assert!(why.contains("Close the game"), "{look}: {why}");
+        assert!(fs::read(&s.file).unwrap() == card_of(5, 9) && s.left() == 0, "{look}");
+    }
+}
+
 /// Once the new card is in place, something writes the old one back: it isn't said to be restored.
 #[test]
 fn the_old_card_back_in_place_is_no_restore() {
@@ -198,6 +246,8 @@ fn the_old_card_back_in_place_is_no_restore() {
 #[test]
 fn not_while_a_game_runs() {
     let s = setup(&card_of(5, 9));
+    // (Said at once, before anything is made.)
+    at_looks(|_| panic!("too late"));
     let why = said(s.job(Job::OneGame(Box::new(s.ask())), &[7])).unwrap_err();
     assert!(why.contains("Close the game") && why.ends_with("Nothing was changed."), "{why}");
     assert!(fs::read(&s.file).unwrap() == card_of(5, 9) && s.backups().len() == 1);
