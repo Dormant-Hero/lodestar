@@ -2619,7 +2619,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
         let made_names: Vec<&str> = last.made.iter().map(|(_, n, _)| n.as_str()).collect();
         format!(
             "Save backups: saves of {} backed up ({}): {}.",
-            games(made),
+            // (Counted by name only where the list is known.)
+            if last.made.len() == made { cards::count_of(last.made.iter().map(|(id, ..)| *id)) } else { games(made) },
             crate::saves::size_label(bytes),
             names(&made_names)
         )
@@ -2627,7 +2628,9 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
         "Save backups: nothing new to back up.".to_string()
     };
     if same > 0 {
-        t.push_str(&format!(" {} had no changes since the last backup.", games(same)));
+        let same =
+            if last.same.len() == same { cards::count_of(last.same.iter().map(|(id, _)| *id)) } else { games(same) };
+        t.push_str(&format!(" {same} had no changes since the last backup."));
     }
     if failed > 0 {
         t.push_str(&format!(" {} couldn't be backed up.", games(failed)));

@@ -51,7 +51,7 @@ impl ControllerUi {
             v.push(Item::info(format!("Last \"Back up all\" · {}", store::when_label(l.when)), last_all_lines(l)));
         }
         let listed = s.totals.as_ref().is_some_and(|t| t.away.is_none());
-        let folders = st.folder_cards().join(", ");
+        let folders = st.folder_cards();
         if listed && (!cards.is_empty() || !folders.is_empty()) {
             v.push(Item::heading("Memory cards"));
             for c in &cards {
@@ -78,7 +78,7 @@ impl ControllerUi {
                 v.push(Item::heading(format!(
                     "{} of {} · {}",
                     backups_word(t.backups),
-                    games_word(games.len()),
+                    card_text::count_listed(&games, &cards),
                     size_label(t.bytes)
                 )));
                 // Games no longer in the library last, under their own heading.

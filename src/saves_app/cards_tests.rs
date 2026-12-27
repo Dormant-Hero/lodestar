@@ -1,7 +1,7 @@
 //! Memory cards that many games save on, as `AppState` handles them. Made-up cards and games in a test home;
 //! no emulator is started.
 
-use super::cards::{OnCard, is_card_id, not_here};
+use super::cards::{OnCard, count_line, folders_line, is_card_id, not_here};
 use super::restore_tests::{World, put, world};
 use super::tests::settle;
 use super::*;
@@ -393,4 +393,24 @@ fn a_card_missed_while_the_folder_was_away_isnt_forgotten_before_it_is_looked_fo
     w.st.saves_timer();
     settle(&mut w.st);
     assert_eq!(kinds(&mut w, id), [Kind::Timed]);
+}
+
+/// Cards count apart from games, and only those that have a backup.
+#[test]
+fn games_and_cards_are_counted_apart() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1)), ("Mcd002.ps2", &card_of(2, 1))]);
+    listed(&mut w);
+    let line = |w: &World| {
+        assert_eq!(w.st.games_and_cards().1.len(), 2);
+        w.st.backed_up_count()
+    };
+    assert_eq!(line(&w), "0 games");
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    assert_eq!(line(&w), "1 memory card");
+    assert_eq!(count_line(2, 1), "2 games and 1 memory card");
+    let one = folders_line(&["A"]);
+    assert!(one.contains("keeps it as a folder"), "{one}");
+    assert!(folders_line(&["A", "B"]).contains("A, B. PCSX2 keeps them as folders"));
 }

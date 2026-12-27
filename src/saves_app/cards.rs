@@ -102,8 +102,31 @@ pub fn on_line(games: &str) -> String {
 }
 
 /// Said of the cards (`names`) that are kept as folders.
-pub fn folders_line(names: &str) -> String {
-    format!("Not backed up: {names}. PCSX2 keeps it as a folder, and Lodestar can't back up that kind of card yet.")
+pub fn folders_line(names: &[&str]) -> String {
+    let it = if names.len() == 1 { "it as a folder" } else { "them as folders" };
+    let names = names.join(", ");
+    format!("Not backed up: {names}. PCSX2 keeps {it}, and Lodestar can't back up that kind of card yet.")
+}
+
+/// "3 games and 1 memory card": what the Save backups page has backups of.
+pub fn count_line(games: usize, cards: usize) -> String {
+    let word = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match (games, cards) {
+        (_, 0) => word(games, "game"),
+        (0, _) => word(cards, "memory card"),
+        _ => format!("{} and {}", word(games, "game"), word(cards, "memory card")),
+    }
+}
+
+/// The same for what the Save backups page lists. (A card may have no backup yet.)
+pub fn count_listed(games: &[BackedUp], cards: &[BackedUp]) -> String {
+    count_line(games.len(), cards.iter().filter(|c| !c.backups.is_empty()).count())
+}
+
+/// The same for these, games and cards together.
+pub fn count_of(ids: impl Iterator<Item = GameId>) -> String {
+    let (cards, games): (Vec<GameId>, Vec<GameId>) = ids.partition(|id| is_card_id(*id));
+    count_line(games.len(), cards.len())
 }
 
 /// The question before a card is restored: its title, and what it says first.
@@ -487,6 +510,13 @@ impl AppState {
         let newest = |c: &Card| totals?.per_game.get(&self.config.save_backups.key(&c.game)).map(|n| n.1);
         let since = |c: &&Card| c.written.zip(newest(c)).is_none_or(|(written, newest)| written >= newest);
         self.saves.cards.all.iter().filter(|c| c.to_back_up()).filter(since).map(|c| c.game.id).collect()
+    }
+
+    /// How many games, and how many memory cards, the backup folder has backups of.
+    pub fn backed_up_count(&self) -> String {
+        let Some(t) = &self.saves.totals else { return count_line(0, 0) };
+        let cards = t.per_game.iter().filter(|(k, (n, _))| *n > 0 && card::is_key(k)).count();
+        count_line(t.games.saturating_sub(cards), cards)
     }
 
     /// The cards may have changed: look again.

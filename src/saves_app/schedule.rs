@@ -150,7 +150,7 @@ pub struct Timer {
     /// The games (by key) whose saves changed since: backed up next.
     changed: HashSet<String>,
     /// The missed games backed up since the folder is back, by name: said once all are ([`Schedule::missed`]).
-    caught_up: Vec<String>,
+    caught_up: Vec<(GameId, String)>,
     /// Another folder was chosen since, or the same one made again: not the one that was away.
     pub(super) moved: bool,
     /// A timed backup failed, and it was said (once a run; the log has each).
@@ -221,8 +221,8 @@ impl AppState {
     fn say_caught_up(&mut self) {
         let said = match std::mem::take(&mut self.saves.timer.caught_up).as_slice() {
             [] => return,
-            [one] => format!("{one} is backed up now."),
-            more => format!("{} games are backed up now.", more.len()),
+            [(_, one)] => format!("{one} is backed up now."),
+            more => format!("{} are backed up now.", super::cards::count_of(more.iter().map(|(id, _)| *id))),
         };
         let back = if self.saves.timer.moved { "" } else { "The backup folder is back: " };
         self.notify_long(format!("{back}{said}"));
@@ -381,7 +381,7 @@ impl AppState {
                 let missed = self.schedule().missed.contains(&key);
                 self.schedule().done(key, when, r, now);
                 if missed && matches!(r, Outcome::Made(_) | Outcome::Settings(_)) {
-                    self.saves.timer.caught_up.push(name.clone());
+                    self.saves.timer.caught_up.push((*id, name.clone()));
                 }
             }
             match r {

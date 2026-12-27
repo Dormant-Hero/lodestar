@@ -107,6 +107,7 @@ impl DesktopUi {
         let pal = self.pal;
         let bold = self.fonts.bold.clone();
         let (entries, cards) = st.games_and_cards();
+        let folder_cards = !st.folder_cards().is_empty();
         let Some(page) = self.backups.as_mut() else { return };
         debug_hook(page, &entries, &cards, st);
         if page.sel.as_ref().is_none_or(|k| !entries.iter().chain(&cards).any(|e| &e.key == k)) {
@@ -117,7 +118,7 @@ impl DesktopUi {
         egui::ScrollArea::vertical().id_salt("ls_backups_scroll").auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 18)).show(ui, |ui| {
                 let w = ui.available_width();
-                header(ui, st, &entries, busy, &bold, &pal, &mut click);
+                header(ui, st, &cards::count_listed(&entries, &cards), busy, &bold, &pal, &mut click);
                 ui.add_space(10.0);
                 last_all(ui, st, &pal, &mut click);
                 batch_result(ui, st, &pal);
@@ -131,7 +132,7 @@ impl DesktopUi {
                         });
                         ui.add_space(8.0);
                     });
-                } else if entries.is_empty() && cards.is_empty() {
+                } else if entries.is_empty() && cards.is_empty() && !folder_cards {
                     card(ui, &pal, |ui| {
                         empty_row(ui, "No backups yet. \"Back up all saves now\" makes the first ones.", false, &pal)
                     });
@@ -343,7 +344,7 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], cards: &[BackedUp], 
 fn header(
     ui: &mut Ui,
     st: &AppState,
-    entries: &[BackedUp],
+    count: &str,
     busy: bool,
     bold: &egui::FontFamily,
     pal: &Pal,
@@ -384,7 +385,7 @@ fn header(
         Some(t) => format!(
             "{} of {} · {} · {}",
             backups_word(t.backups),
-            games_word(entries.len()),
+            count,
             size_label(t.bytes),
             short_path(&st.config.save_backups.folder(&st.paths), &st.paths.home)
         ),
@@ -579,8 +580,9 @@ fn memory_cards(
     pal: &Pal,
     click: &mut Option<Click>,
 ) {
-    let folders = st.folder_cards().join(", ");
-    if shown.is_empty() && folders.is_empty() {
+    let folders = st.folder_cards();
+    let folders = (!folders.is_empty()).then(|| cards::folders_line(&folders));
+    if shown.is_empty() && folders.is_none() {
         return;
     }
     let say = |ui: &mut Ui, text: &str| {
@@ -600,9 +602,9 @@ fn memory_cards(
             }
         });
     }
-    if !folders.is_empty() {
+    if let Some(line) = folders {
         ui.add_space(4.0);
-        say(ui, &cards::folders_line(&folders));
+        say(ui, &line);
     }
     ui.add_space(8.0);
     group_title(ui, "GAMES", pal);
@@ -621,7 +623,9 @@ fn list(
     click: &mut Option<Click>,
 ) {
     if shown.is_empty() {
-        card(ui, pal, |ui| empty_row(ui, "No game with backups matches.", false, pal));
+        let none =
+            if page.search.trim().is_empty() { "No backups of games yet." } else { "No game with backups matches." };
+        card(ui, pal, |ui| empty_row(ui, none, false, pal));
         return;
     }
     // Games no longer in the library apart, so their backups aren't lost among the others.
@@ -694,12 +698,14 @@ fn game_row(
     let cover = Rect::from_min_size(pos2(rect.left() + 42.0, rect.top() + 6.0), vec2(33.0, h - 12.0));
     let cover_art = e.id.and_then(|id| st.library.get(id)).and_then(|g| g.art.cover.clone());
     match cover_art.as_ref().and_then(|c| st.images.get(c, ImgSize::Icon)) {
+        // (A memory card has no cover.)
+        _ if e.is_card() => {}
         Some(t) => paint_cover(p, cover, &t, 3, Color32::WHITE, vec2(0.5, 0.25)),
         None => {
             p.rect_filled(cover, 3.0, name_tint(&e.name, pal.surface_alt));
         }
     }
-    let x = cover.right() + 12.0;
+    let x = if e.is_card() { rect.left() + 16.0 } else { cover.right() + 12.0 };
     let button_w = 120.0;
     let text_w = rect.right() - x - button_w - 16.0;
     let fg = if sel { pal.text } else { mix(pal.text, pal.dim, 0.1) };
@@ -709,7 +715,7 @@ fn game_row(
     let sub = if e.only_settings() { format!("Only its settings, not its saves · {sub}") } else { sub };
     let sub = if e.backups.is_empty() { "Not backed up yet".to_string() } else { sub };
     let on_it = e.id.and_then(|id| st.card_games(id, false));
-    let sub = on_it.map_or(sub.clone(), |on| format!("{on} · {sub}"));
+    let sub = on_it.map_or(sub.clone(), |on| format!("{sub} · {on}"));
     let sg = truncated(p, &sub, egui::FontId::proportional(12.0), pal.dim, text_w);
     p.galley(pos2(x, rect.top() + 31.0), sg, pal.dim);
     // Restore latest.
@@ -866,8 +872,6 @@ fn card_about(ui: &mut Ui, st: &mut AppState, e: &BackedUp, busy: bool, pal: &Pa
     let Some(id) = e.id else { return };
     let on = st.card_games(id, true).map_or_else(|| cards::NOTHING.to_string(), |on| cards::on_line(&on));
     ui.add(egui::Label::new(RichText::new(on).size(13.0).color(pal.text)).wrap());
-    ui.add_space(2.0);
-    ui.add(egui::Label::new(RichText::new(cards::ABOUT).size(12.5).color(pal.dim)).wrap());
     let mut acts = vec![];
     super::details::saves::choices_of(ui, st, id, pal, &mut acts);
     ui.add_space(6.0);
