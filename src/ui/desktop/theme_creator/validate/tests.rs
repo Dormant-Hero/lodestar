@@ -298,6 +298,18 @@ fn a_typo_line_names_its_setting_and_two_states_with_the_same_typo_have_one_line
 }
 
 #[test]
+fn the_same_typo_in_two_settings_has_a_line_for_each() {
+    let theme = file(
+        "[[games.elements]]\ntype = \"text\"\ntext = \"{game.nmae}\"\nvisible_if = \"{game.nmae}\"\n\
+         tooltip = \"{game.nmae}\"\n",
+    );
+    let found = check(&theme, None).into_iter().filter(|f| f.text.ends_with("a typo?"));
+    let mut keys: Vec<String> = found.map(|f| f.key.expect("its key")).collect();
+    keys.sort();
+    assert_eq!(keys, ["text", "tooltip", "visible_if"]);
+}
+
+#[test]
 fn a_variable_on_a_controller_screen_is_no_typo_and_is_named_only_where_it_leaves_a_text_empty() {
     let lines = |keys: &str| -> Vec<(String, Option<String>)> {
         let theme = file(&format!("[[games.elements]]\ntype = \"text\"\n{keys}"));
