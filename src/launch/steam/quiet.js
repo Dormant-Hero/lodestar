@@ -27,7 +27,13 @@ function kindOf(w) {
 }
 // Steam itself showed its main window at `at`, for the shaders: right as its logs say so.
 function forShaders(at) {
-    return at >= mainSince - waitFor && at <= mainSaid + soonFor;
+    const near = (said) => at >= said - waitFor && at <= said + soonFor;
+    return near(mainSince) || near(mainSaid);
+}
+// Steam's interface said that it begins with the shaders, its log not yet: a main window that
+// opens later than `soonFor` after the first may still be shown for them.
+function logToCome() {
+    return has("m") && !has("s");
 }
 // A window that came back up just now was brought up by Steam: right after it opened (nobody clicks
 // that fast), or for the shaders. Steam may do so more than once.
@@ -86,6 +92,7 @@ function hide(w, s) {
 // came back up (`raised`) and isn't Steam's doing is the player's.
 function hold(w, s, raised) {
     s.held = true;
+    s.heldAt = Date.now();
     s.raised = raised;
     s.front = s.front || raised || workspace.activeWindow === w;
     minimise(w, s);
@@ -150,12 +157,13 @@ function judge(w, s) {
         }
         return;
     }
-    if (kind === "main" && has("m") && !forShaders(s.at)) {
+    const early = kind === "main" && has("m") && !forShaders(s.at);
+    if (early && !logToCome()) {
         // The player's.
         note(w, s, "left up: it opened " + age(mainSaid) + " after the shaders began, so the player did");
         return;
     }
-    if (harmless(kind)) {
+    if (harmless(kind) && !early) {
         hide(w, s);
     } else if (kind === "main" && has("w")) {
         hold(w, s, false);
@@ -178,6 +186,7 @@ function watch(w, fresh) {
         at: fresh ? Date.now() : 0,
         ours: "",
         held: false,
+        heldAt: 0,
         raised: false,
         front: false,
         self: false,
@@ -207,7 +216,7 @@ function watch(w, fresh) {
             minimise(w, s);
         } else if (harmless(kindOf(w)) && bySteam(w, s)) {
             hide(w, s);
-        } else if (kindOf(w) === "main" && has("w") && !has("m") && !has("u")) {
+        } else if (kindOf(w) === "main" && has("w") && !has("u") && (!has("m") || logToCome())) {
             hold(w, s, true);
         } else {
             // Also the updater's window: nothing says that Steam raises that itself.
@@ -256,7 +265,8 @@ function take(answer) {
     }
     for (const [w, s] of known) {
         const answered = s.asked && !has("a");
-        if (!off && (s.held || (answered && !w.minimized)) && harmless(kindOf(w))) {
+        const why = s.held && kindOf(w) === "main" && has("m") ? forShaders(s.heldAt) : s.held;
+        if (!off && (why || (answered && !w.minimized)) && harmless(kindOf(w))) {
             hide(w, s);
         }
         s.asked = s.asked && !answered;

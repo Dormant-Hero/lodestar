@@ -123,7 +123,7 @@ const tests = {
         const game = k.window("Launching...", "game");
         k.workspace.windowAdded.emit(game);
         assert(!game.minimized);
-        k.says("lmw");
+        k.says("lmsw");
         assert(k.open("Steam").minimized);
         k.pass(3000);
         assert(!k.opened());
@@ -180,13 +180,13 @@ const tests = {
             w.minimized = true;
             k.pass(5000);
             if (logFirst) {
-                k.says("lmw");
+                k.says("lmsw");
                 k.raise(w);
             } else {
                 k.raise(w);
                 assert(w.minimized);
                 k.pass(100);
-                k.says("lmw");
+                k.says("lmsw");
             }
             k.pass(1000);
             assert(w.minimized && !k.opened(), "log first: " + logFirst);
@@ -238,11 +238,11 @@ const tests = {
     },
     "Steam opens its window as the shaders begin; one that comes later is the player's"() {
         const k = new Kwin();
-        k.says("lmw");
+        k.says("lmsw");
         k.pass(400);
         assert(k.open("Steam").minimized);
         const l = new Kwin();
-        l.says("lmw");
+        l.says("lmsw");
         l.pass(600);
         assert(!l.open("Steam").minimized && l.open("Launching...").minimized && !l.opened());
         // The library from before Play: the first click counts.
@@ -251,7 +251,7 @@ const tests = {
         m.workspace.windowAdded.emit(main);
         m.pass(5000);
         main.minimized = true;
-        m.says("lmw");
+        m.says("lmsw");
         m.pass(600);
         m.raise(main);
         m.pass(1000);
@@ -260,7 +260,7 @@ const tests = {
         const n = new Kwin();
         const early = n.open("Steam");
         n.pass(400);
-        n.says("lmw");
+        n.says("lmsw");
         n.title(early, "Steam");
         assert(!early.minimized);
     },
@@ -273,6 +273,37 @@ const tests = {
         assert(k.open("Steam").minimized, "soon after the log's");
         k.pass(200);
         assert(!k.open("Steam").minimized && !k.opened());
+    },
+    "between the interface's line and the log's, a window waits for the log"() {
+        for (const steams of [true, false]) {
+            const k = new Kwin();
+            const old = k.window("Steam");
+            k.workspace.windowAdded.emit(old);
+            k.pass(3000);
+            old.minimized = true;
+            k.says("lmw");
+            k.pass(700);
+            const w = k.open("Steam");
+            assert(w.minimized);
+            k.pass(100);
+            k.says("lmw");
+            k.pass(steams ? 100 : 200);
+            k.says("lmsw");
+            k.title(w, "Steam");
+            assert(w.minimized === steams && !k.opened());
+            const l = new Kwin();
+            const main = l.window("Steam");
+            l.workspace.windowAdded.emit(main);
+            l.pass(3000);
+            main.minimized = true;
+            l.says("lmw");
+            l.pass(700);
+            l.raise(main);
+            l.pass(steams ? 200 : 300);
+            l.says("lmsw");
+            l.pass(1000);
+            assert(main.minimized === steams && l.opened() === !steams);
+        }
     },
     "each decision is noted once, without the window's title"() {
         const noted = (k, ...lines) => assert.deepStrictEqual(k.notes, lines);
