@@ -184,7 +184,7 @@ impl Default for ScanConfig {
             include_uninstalled: true,
             extra_prefix_dirs: vec![],
             extra_epic_dirs: vec![],
-            itch_proton: false,
+            itch_proton: true,
             desktop_ignore: vec![
                 "settings".into(),
                 "uninstall".into(),

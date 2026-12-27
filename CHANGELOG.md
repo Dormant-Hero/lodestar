@@ -16,6 +16,23 @@
 - **Saves of games from the itch app are found.** Windows games are looked for in the one Windows folder the app uses for all
   of them, and Linux games in the folders of the itch Flatpak.
 
+### Games from itch.io
+- **Windows games you installed with the itch app now start with Proton, and the app stays closed.** Each game gets a
+  Windows folder of its own, as games you add yourself do. Edit → Installation shows what a game starts with and lets you
+  choose the itch app, the Proton build, the folder and the program. In controller mode it is "Starts with" under
+  Launch options.
+- **Before such a game starts for the first time, Lodestar looks for the saves it made with the itch app.** It offers to
+  copy them, and the originals stay where they are. If you have played a game and its saves can't be found or copied,
+  Lodestar says so and you can stay with the itch app. If you choose Proton for a game yourself, it starts without this
+  question. Saves made with Proton and with the itch app are kept apart after that.
+- **If a game closes with an error soon after it starts with Proton**, Lodestar offers to use the itch app for it.
+- The itch app is still used where Proton isn't installed, for games that sign in through the app, for its sandbox, and
+  for games you gave a launch command there. Linux games start with the itch app as before, and so do games whose
+  download is for both.
+- To use the itch app for all games, turn off "Start Windows games with Proton" in Settings → Libraries → itch.io.
+- Good to know: updates still come when you open the itch app. It doesn't count the time you play with Proton, Lodestar
+  does. As with other games started with Proton, the game can see your home folder.
+
 ## 0.18.26 — 27 December 2026
 
 ### Starting games
