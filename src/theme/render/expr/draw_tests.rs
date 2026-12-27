@@ -136,7 +136,7 @@ fn the_walk_lists_every_text_the_renderer_reads() {
         [Some(&theme.file.collections), Some(&theme.file.games), theme.file.details.as_ref(), theme.file.home.as_ref()];
     let page = theme.file.desktop.views.get(DeskPart::Page);
     for e in views.into_iter().chain([page]).flatten().flat_map(|v| &v.elements) {
-        e.for_each_nested(&mut |e| each_text(e, &mut |text, how| got.push((text.to_string(), how))));
+        e.for_each_nested(&mut |e| each_text(e, &mut |_, text, how| got.push((text.to_string(), how))));
     }
     let want = [
         ("{collection.count} > 0 && {collection.name} != fixture-carousel-cond", C),

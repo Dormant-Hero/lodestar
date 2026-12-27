@@ -1,8 +1,11 @@
 //! The theme being edited: its file, where it lives, undo / redo, and what is saved.
 
 use super::fields::{self, Row, Widget};
+use super::ops;
 use crate::theme::paths::ThemeFolder;
-use crate::theme::{Note, ThemeFile};
+use crate::theme::render::expr::{each_written, newer_form};
+use crate::theme::render::merge_element;
+use crate::theme::{Element, Note, ThemeFile, ViewKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -181,27 +184,33 @@ impl Doc {
         self.file != self.saved
     }
 
-    /// The text to save. Its `[theme] needs` names the newest Lodestar a key it uses came
-    /// with, when that is newer than the first one that read its format; one the author typed
-    /// that is newer still is kept.
+    /// The text to save (`text_of`).
     pub fn text(&self) -> anyhow::Result<String> {
-        let text = self.file.to_theme_toml(Some(&self.raw))?;
-        // Past the size a theme may be, saving refuses it anyway.
-        let Ok(written) = crate::theme::load::read_table(&text) else { return Ok(text) };
-        match needs(fields::rows_for_file(), &written, &self.file.theme.needs) {
-            None => Ok(text),
-            Some(needs) => {
-                let mut file = self.file.clone();
-                file.theme.needs = needs;
-                file.to_theme_toml(Some(&self.raw))
-            }
-        }
+        text_of(&self.file, &self.raw)
     }
 
     /// The text was written: that is what's on disk now.
     pub fn mark_saved(&mut self, file: ThemeFile) {
         self.saved = file;
         self.older = false;
+    }
+}
+
+/// The text `file`, read from the table `raw`, is saved as. Its `[theme] needs` names the newest
+/// Lodestar a key it uses, or the way one of its texts is written, came with, when that is newer
+/// than the first one that read its format; one the author typed that is newer still is kept.
+pub fn text_of(file: &ThemeFile, raw: &toml::Table) -> anyhow::Result<String> {
+    let text = file.to_theme_toml(Some(raw))?;
+    // Past the size a theme may be, saving refuses it anyway.
+    let Ok(written) = crate::theme::load::read_table(&text) else { return Ok(text) };
+    let texts = newer_texts(file).then_some(fields::LISTS_RELEASE);
+    match needs(newest(fields::rows_for_file(), &written), texts, &file.theme.needs) {
+        None => Ok(text),
+        Some(needs) => {
+            let mut file = file.clone();
+            file.theme.needs = needs;
+            file.to_theme_toml(Some(raw))
+        }
     }
 }
 
@@ -212,12 +221,29 @@ fn older(raw: &toml::Table) -> bool {
     format.is_none_or(|f| f < i64::from(crate::theme::model::FORMAT))
 }
 
-/// The `needs` a theme written as `written` (its keys as `rows` describe them) is to be saved
-/// with, when it changes: the newest `since` of the keys it uses, if later than the release
-/// that first read its format and than `typed`, the one the author gave.
-fn needs(rows: &[Row], written: &toml::Table, typed: &str) -> Option<String> {
-    let newest = newest(rows, written)?;
+/// The `needs` a theme is to be saved with, when it changes: the later of the releases its
+/// `keys` and the way its `texts` are written came with, if later than the release that first
+/// read its format and than `typed`, the one the author gave.
+fn needs(keys: Option<&'static str>, texts: Option<&'static str>, typed: &str) -> Option<String> {
+    let newest = keys.into_iter().chain(texts).reduce(|a, b| if later(b, a) { b } else { a })?;
     (later(newest, fields::FORMAT_3_RELEASE) && later(newest, typed)).then(|| newest.to_string())
+}
+
+/// A text of the theme's elements, as they are or as a layer changes them, is written in a way
+/// only `fields::LISTS_RELEASE` reads.
+fn newer_texts(file: &ThemeFile) -> bool {
+    let mut newer = false;
+    let mut look = |e: &Element| each_written(e, &mut |_, text, how| newer |= newer_form(text, how));
+    file.each_element(&mut |_, e| look(e));
+    let views = [ViewKind::Collections, ViewKind::Games, ViewKind::Details, ViewKind::Home];
+    for layer in file.variants.values().chain(file.aspects.values()).chain(file.overrides.values()) {
+        for (kind, view) in views.iter().filter_map(|kind| Some((*kind, file.view(*kind)?))) {
+            let patches = ops::tables(layer, kind);
+            let changed = view.elements.iter().filter_map(|e| merge_element(e, patches.get(&e.common().id)?).ok());
+            changed.for_each(|e| e.for_each_nested(&mut look));
+        }
+    }
+    newer
 }
 
 /// The newest `since` among the keys of `t` that `rows` describe, nested tables and elements

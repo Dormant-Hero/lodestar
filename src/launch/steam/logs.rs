@@ -18,6 +18,11 @@
 //!   An error or anything that isn't the update ends it. Steam looks for updates while it runs too
 //!   (`Background update loop …`): without a window, so that doesn't count.
 //!
+//! * `logs/webhelper_js.txt`: `LaunchGameAction: OnGameActionUserRequest: <id> LaunchApp
+//!   ProcessingShaderCache`, written by Steam's interface as it opens its main window for the
+//!   shaders. console_log says so up to a second later on a cold start (64 launches in October to
+//!   December 2026: always there, in a quarter of them in the second before console_log's line).
+//!
 //! content_log.txt says an update's size only once, when it starts (`update started : download
 //! 0/404499168`), so updates get no progress; at a launch Steam's download (DownloadingDepots) is
 //! often the game's shader depot rather than a game update, so the line names neither.
@@ -45,6 +50,8 @@ pub enum Said {
     Failed(u32),
     /// Steam updates itself before it starts (true), or no longer does.
     Updating(bool),
+    /// Steam's interface opens its main window for the game's shaders.
+    ShowsShaders,
 }
 
 /// What `line` of bootstrap_log says about Steam updating itself as it starts.
@@ -121,6 +128,12 @@ pub fn shader(line: &str, appid: u32) -> Option<Said> {
     Some(Said::Shaders(pct.min(100) as u8))
 }
 
+/// What `line` of webhelper_js says about `appid`'s launch.
+pub fn interface(line: &str, appid: u32) -> Option<Said> {
+    let rest = line.split_once(&format!("OnGameActionUserRequest: {appid} LaunchApp "))?.1;
+    (word(rest) == "ProcessingShaderCache").then_some(Said::ShowsShaders)
+}
+
 /// The first word (Steam's step names are one word).
 fn word(s: &str) -> &str {
     s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("")
@@ -176,6 +189,8 @@ impl Launch {
             }
             Said::Failed(n) => self.failed = Some(n),
             Said::Updating(on) => self.updating = on,
+            // Only about its window (`super::quiet`): the step itself is console_log's.
+            Said::ShowsShaders => {}
         }
     }
 
@@ -212,6 +227,7 @@ enum Kind {
     Bootstrap,
     Console,
     Shader,
+    Interface,
 }
 
 impl Tail {
@@ -232,6 +248,7 @@ impl Tail {
                 ("bootstrap_log.txt", Kind::Bootstrap),
                 ("console_log.txt", Kind::Console),
                 ("shader_log.txt", Kind::Shader),
+                ("webhelper_js.txt", Kind::Interface),
             ] {
                 if kind == Kind::Bootstrap && !starts_steam {
                     continue;
@@ -263,6 +280,7 @@ impl Tail {
                     Kind::Bootstrap => bootstrap(&line),
                     Kind::Console => console(&line, appid),
                     Kind::Shader => shader(&line, appid),
+                    Kind::Interface => interface(&line, appid),
                 };
                 out.extend(said);
             }
@@ -349,6 +367,18 @@ mod tests {
             None
         );
         assert_eq!(c("ExecuteSteamURL: \"steam://rungameid/2679460\""), None);
+    }
+
+    #[test]
+    fn the_interface_says_it_opens_its_window() {
+        let i = |t: &str| interface(&line(&format!("SteamUI: INFO: LaunchGameAction: {t}")), APP);
+        assert_eq!(i("OnGameActionUserRequest: 2679460 LaunchApp ProcessingShaderCache "), Some(Said::ShowsShaders));
+        assert_eq!(i("OnGameActionUserRequest: 2679460 LaunchApp ShowInterstitials "), None);
+        assert_eq!(i("OnGameActionUserRequest: 26794600 LaunchApp ProcessingShaderCache "), None);
+        assert_eq!(i("OnGameActionUserRequest: 1086940 LaunchApp ProcessingShaderCache "), None);
+        let mut l = Launch { step: Some(SteamStep::Cloud), ..Default::default() };
+        l.take(Said::ShowsShaders);
+        assert_eq!(l.shown(), Some(SteamStep::Cloud), "the step comes from console_log");
     }
 
     #[test]
@@ -507,7 +537,7 @@ mod tests {
         let link = dir.path().join("link");
         std::os::unix::fs::symlink(&root, &link).unwrap();
         let mut t = Tail::new(&[root.clone(), link, dir.path().join("none")], false);
-        assert_eq!(t.files.len(), 2);
+        assert_eq!(t.files.len(), 3);
         assert_eq!(t.dirs(), [std::fs::canonicalize(root.join("logs")).unwrap()]);
         assert!(t.read(APP).is_empty(), "what was there before the launch isn't read");
         let mut f = std::fs::OpenOptions::new().append(true).open(&console_log).unwrap();

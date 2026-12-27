@@ -2000,6 +2000,7 @@ fn options_offer_a_backup_when_the_saves_changed() {
 #[test]
 fn a_save_folder_that_may_be_wrong_is_said() {
     use crate::saves::find::doubt::{Doubt, Why};
+    use crate::saves::find::known::Judged;
     use crate::saves::worker::{Folder, View};
     let (_d, mut st, mut ui) = saves_setup();
     st.config.save_backups.enabled = true;
@@ -2010,11 +2011,11 @@ fn a_save_folder_that_may_be_wrong_is_said() {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false)],
         folders: vec![Folder { path: odd.clone(), files: 1, bytes: 1 }],
         changed: Some(false),
-        doubt: Some(Doubt { folder: odd.clone(), why: Why::Install }),
         ..Default::default()
     };
     st.saves.page_view = Some((1, Some(view.clone())));
     st.saves.view = Some((1, Some(view)));
+    st.pretend_judged(1, Judged::Wrong(Doubt { folder: odd.clone(), why: Why::Install }));
     let option = |ui: &ControllerUi, st: &AppState| {
         ui.game_option_items(st, 1).into_iter().find(|i| i.label == "Saves").and_then(|i| i.value).unwrap()
     };
@@ -2860,4 +2861,42 @@ fn a_click_on_the_level_chip_is_the_chips_alone() {
     assert!(!super::chip_clicked(chip, Some((pos2(1150.0, 30.0), false)), false), "only hovered");
     assert!(!super::chip_clicked(chip, Some((pos2(900.0, 30.0), true)), false), "beside the chip");
     assert!(!super::chip_clicked(None, on, false), "no chip drawn");
+}
+
+/// A folder the player added isn't known to hold saves yet: no tick, and the Saves menu says so, with
+/// "It's right" after what it opens on.
+#[test]
+fn a_save_folder_that_isnt_known_yet_is_said() {
+    use crate::saves::find::known::{Holds, Judged};
+    use crate::saves::worker::{Folder, View};
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    let own = std::path::PathBuf::from("/made-up/Mine");
+    let key = st.config.save_backups.key(st.library.get(1).unwrap());
+    st.config.save_backups.own.insert(key, vec![own.clone()]);
+    let mut view = View {
+        folders: vec![Folder { path: own.clone(), files: 1, bytes: 1 }],
+        holds: vec![(own.clone(), Holds::Settings)],
+        ..Default::default()
+    };
+    st.saves.view = Some((1, Some(view.clone())));
+    st.pretend_judged(1, Judged::Unsure(own.clone()));
+    let items = |st: &AppState| ControllerUi::save_backup_items(st, 1);
+    let said = |st: &AppState, what: &str| items(st).iter().any(|i| i.value.as_deref() == Some(what));
+    let right = |st: &AppState| items(st).iter().position(|i| i.label == "It's right");
+    assert!(said(&st, "Only settings or logs in it so far"), "before its first backup");
+    assert_eq!(right(&st), None);
+    view.backups = vec![crate::saves::store::Backup {
+        roots: vec![(own.clone(), 1)],
+        ..a_backup("/b/new.zip", 1_800_000_000, false)
+    }];
+    view.changed = Some(false);
+    st.saves.view = Some((1, Some(view)));
+    assert!(said(&st, "Not sure yet that these are saves.") && !said(&st, "Only settings or logs in it so far"));
+    let at = right(&st).unwrap();
+    assert!(items(&st)[..at].iter().any(|i| i.act == Some(Act::BackUpSaves(1))));
+    ui.menus.push(Menu::new(MenuKind::SaveBackups(1), "Saves", items(&st), 0.0));
+    ui.menu_act(&mut st, Act::SaveFolderRight(1, own.clone()), 0.0);
+    assert_eq!(st.config.save_backups.fine, [own]);
+    assert!(right(&st).is_none() && !said(&st, "Not sure yet that these are saves."));
 }

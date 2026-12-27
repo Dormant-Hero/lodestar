@@ -4,6 +4,7 @@
 
 use super::archive::{self, Kind};
 use super::changes::{AllSeen, Seen};
+use super::find::known::{self, Judged, Lists};
 use super::find::{self, Env, GameInfo};
 use super::learn::look as learn;
 use super::manifest::{self, Checked, Manifest, Meta};
@@ -139,6 +140,8 @@ pub enum Job {
     /// What the backups use in all.
     /// `own`: the player's own folders, by game key.
     Totals { own: std::collections::BTreeMap<String, Vec<PathBuf>> },
+    /// What the folders the player added to these games are: known to hold their saves or not, for the marks.
+    Judge { games: Vec<GameInfo> },
     /// How many of these games each cloud source keeps the saves of (Settings).
     CloudCounts { games: Vec<GameInfo> },
     /// Which of these games a backup of many games leaves out, and why (the Save backups page). `all`: these
@@ -176,6 +179,7 @@ impl Job {
     pub fn games_mut(&mut self) -> &mut [GameInfo] {
         match self {
             Job::Backup { games, .. }
+            | Job::Judge { games }
             | Job::CloudCounts { games }
             | Job::Survey { games, .. }
             | Job::Numbers { games }
@@ -304,8 +308,10 @@ pub struct View {
     pub unread: Vec<PathBuf>,
     /// … and what else to know of its saves.
     pub emulated: Vec<String>,
-    /// A folder the player added that may be the wrong one.
-    pub doubt: Option<find::doubt::Doubt>,
+    /// What the folders the player added are, and which those were (None: there is none).
+    pub judged: Option<Box<(Vec<PathBuf>, Judged)>>,
+    /// … and what each holds.
+    pub holds: Vec<(PathBuf, known::Holds)>,
 }
 
 /// What a restore of a backup leaves as it is, for the question before it.
@@ -365,6 +371,12 @@ pub enum Done {
         unread: Vec<(GameId, Vec<PathBuf>)>,
         tidy: Tidy,
         away: Option<Away>,
+    },
+    /// [`Job::Judge`]: what each game's folders, these, are. `all`: nothing else was asked for meanwhile, which
+    /// leaves the rest for later.
+    Judged {
+        found: Vec<(GameId, Vec<PathBuf>, Judged)>,
+        all: bool,
     },
     /// The folder the player picked, and the one for the backups; Err: it can't be made.
     Folder(Result<(PathBuf, PathBuf), String>),
@@ -584,6 +596,7 @@ fn do_job(
         job,
         Job::Totals { .. }
             | Job::CheckList { .. }
+            | Job::Judge { .. }
             | Job::CloudCounts { .. }
             | Job::Survey { .. }
             | Job::Contents { .. }
@@ -695,6 +708,25 @@ fn do_job(
             }
             send(Done::Totals(t));
         }
+        Job::Judge { games } => {
+            let mut env = ctx.env();
+            env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
+            let m = the_list(ctx, list);
+            let (mut found, mut all) = (vec![], true);
+            for mut g in games {
+                // (What the player asked for meanwhile goes first; the rest is asked for again.)
+                if asked() {
+                    all = false;
+                    break;
+                }
+                let busy = !running.lock().is_empty();
+                g.check.iter_mut().for_each(|c| c.busy |= busy);
+                if let Some(judged) = judge(&g, &env, m, &ctx.folder) {
+                    found.push((g.id, g.own, judged));
+                }
+            }
+            send(Done::Judged { found, all });
+        }
         Job::CloudCounts { games } => {
             let mut env = ctx.env();
             env.read_steam_cloud(games.iter().filter_map(|g| g.steam_appid));
@@ -751,8 +783,8 @@ fn do_job(
             send(Done::Offers { asked, found: games.into_iter().zip(backups).filter_map(of).collect() });
         }
         Job::Look { mut game } => {
-            // (A folder of the player's is judged only while nothing runs, and a game may have started since.)
-            game.check = game.check.filter(|_| running.lock().is_empty());
+            // (No folder is said to be wrong while a game runs, and one may have started since.)
+            game.check.iter_mut().for_each(|c| c.busy |= !running.lock().is_empty());
             let mut env = ctx.env();
             env.read_steam_cloud(game.steam_appid);
             let have_list = the_list(ctx, list).is_some();
@@ -1051,6 +1083,21 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
     }
 }
 
+/// What the folders the player added to `g` are.
+fn judge(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path) -> Option<Judged> {
+    let l = find::locate(g, env, m);
+    let entry = l.entry.as_ref().and_then(|(name, _)| m?.find(None, None, &[name]));
+    known::judge(g, env, entry, &l, &Lists::of(|| its_backups(g, folder)))
+}
+
+/// The backups of `g`, and those from when it had another id, newest first.
+fn its_backups(g: &GameInfo, folder: &Path) -> Vec<Backup> {
+    let games = std::iter::once(&g.game).chain(&g.adopted);
+    let mut backups: Vec<Backup> = games.flat_map(|of| store::list_game(folder, of, &g.split)).collect();
+    backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
+    backups
+}
+
 /// By cloud source, how many of `games` it keeps the saves of: those a backup of many games
 /// leaves out unless the source is chosen (never a game with a folder of the player's).
 fn cloud_counts(games: &[GameInfo], env: &Env, m: Option<&Manifest>) -> Vec<(CloudSource, usize)> {
@@ -1146,13 +1193,8 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
             });
         }
     }
-    // Its own backups, and those from when it had another id, newest first.
-    let mut backups = store::list_game(folder, &g.game, &g.split);
-    for other in &g.adopted {
-        backups.extend(store::list_game(folder, other, &g.split));
-    }
+    let mut backups = its_backups(g, folder);
     backups.iter_mut().for_each(|b| b.check_settings(&g.own, m));
-    backups.sort_by(|a, b| b.created.cmp(&a.created).then(b.path.cmp(&a.path)));
     let newest = backups.iter().find(|b| b.kind != Kind::BeforeRestore && !b.newer);
     let read = Hashes::default();
     let windows = g.ignores_case(l.prefix.is_some());
@@ -1194,10 +1236,13 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let emulated = g.emu.iter().flat_map(|e| [e.shared_note(&found), e.whole_game_note(&found)]).flatten().collect();
     let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
     let entry = l.entry.as_ref().and_then(|(name, _)| m?.find(None, None, &[name]));
-    let doubt = find::doubt::doubt(g, entry, &l, &backups);
+    let judged = known::judge(g, env, entry, &l, &Lists::of(|| backups.clone()));
+    let holds = known::holds(g, env, entry, &l, judged == Some(Judged::Right));
+    let judged = judged.map(|j| Box::new((g.own.clone(), j)));
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
-        doubt,
+        judged,
+        holds,
         seen,
         changed,
         untold,

@@ -78,6 +78,8 @@ pub struct Harmless {
     pub launching: bool,
     /// The main window, for the game's shaders.
     pub main: bool,
+    /// Steam's log says it is at the shaders (its interface may have said so first).
+    pub step: bool,
     /// The updater's window.
     pub update: bool,
     /// The game hasn't started: a main window opening may be one of these two a moment before
@@ -97,6 +99,7 @@ impl Harmless {
         Harmless {
             launching: true,
             main: matches!(step, Some(SteamStep::Shaders(_))),
+            step: matches!(step, Some(SteamStep::Shaders(_))),
             update: step == Some(SteamStep::Updating),
             wait: !started,
             asks: false,
@@ -111,13 +114,23 @@ impl Harmless {
         }
     }
 
+    /// Steam's interface said that it begins with the shaders, its log not yet: a main window that
+    /// opens later than [`SOON`] after the first may still be shown for them.
+    fn log_to_come(&self) -> bool {
+        self.main && !self.step
+    }
+
     /// For KWin's script: a letter for each that is on.
     pub fn letters(&self) -> String {
-        [(self.launching, 'l'), (self.main, 'm'), (self.update, 'u'), (self.wait, 'w'), (self.asks, 'a')]
-            .iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, c)| *c)
-            .collect()
+        let all = [
+            (self.launching, 'l'),
+            (self.main, 'm'),
+            (self.step, 's'),
+            (self.update, 'u'),
+            (self.wait, 'w'),
+            (self.asks, 'a'),
+        ];
+        all.iter().filter(|(on, _)| *on).map(|(_, c)| *c).collect()
     }
 }
 
@@ -126,10 +139,10 @@ pub const LATE: Duration = Duration::from_millis(1000);
 /// How long Steam's log may take to say why its main window opened or came back up. Without a
 /// word from it, the player opened it.
 pub const WAIT: Duration = Duration::from_millis(250);
-/// Steam shows its main window for the shaders right as its log says it begins with them (its
-/// interface does both at once, without a timer). One that opens or comes back up later than this
-/// is taken for the player's and left up, even if Steam was only slow: better Steam's window once
-/// too often than a click undone.
+/// Steam shows its main window for the shaders right as its logs say it begins with them (its
+/// interface does both at once, without a timer; console_log can be later: counted from either).
+/// One that opens or comes back up later than this is taken for the player's and left up, even if
+/// Steam was only slow: better Steam's window once too often than a click undone.
 pub const SOON: Duration = Duration::from_millis(500);
 
 /// What to do about a window (its X11 id).
@@ -151,38 +164,70 @@ struct Win {
     minimised: bool,
     /// Minimised by these rules, and whether as the updater's window.
     ours: Option<bool>,
-    /// Minimised once more already (Steam brings its window up for the shaders once).
-    again: bool,
     /// Minimised by these rules until Steam asked the player something.
     asked: bool,
     /// Came back up, and Steam's log hasn't said why ([`WAIT`]).
     raised: Option<Instant>,
 }
 
-/// Steam itself showed its main window at `at`, for the shaders it began with at `since`
-/// ([`SOON`], or [`WAIT`] before its log said so).
-fn for_the_shaders(since: Option<Instant>, at: Instant) -> bool {
-    since.is_some_and(|t| at + WAIT >= t && at <= t + SOON)
+/// Steam itself showed its main window at `at`, for the shaders: `said` is when its logs first and
+/// last said it begins with them (until [`SOON`] after, from [`WAIT`] before).
+fn for_the_shaders(said: Option<(Instant, Instant)>, at: Instant) -> bool {
+    let near = |said: Instant| at + WAIT >= said && at <= said + SOON;
+    said.is_some_and(|(first, last)| near(first) || near(last))
 }
 
 /// The rules for one launch's windows (see the module docs), fed with what happens to them.
 #[derive(Debug, Default)]
 pub struct Rules {
     now: Harmless,
-    /// Since when the main window is harmless for the shaders.
-    main_since: Option<Instant>,
+    /// When Steam's logs first and last said that it begins with the shaders.
+    shaders: Option<(Instant, Instant)>,
     /// When the updater was done: a window of it still there then says something else.
     update_over: Option<Instant>,
     windows: HashMap<u32, Win>,
     off: bool,
+    /// What was decided and why, for Lodestar's log (as `quiet.js` does).
+    notes: Vec<String>,
 }
 
 impl Rules {
+    /// The decisions since the last look, a line each: the kind of window, never its title.
+    pub fn notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
+    }
+
+    fn note(&mut self, kind: Kind, what: &str) {
+        let name = match kind {
+            Kind::Launching => "the Launching window",
+            Kind::Main => "Steam's main window",
+            Kind::Other => "another window of Steam's",
+        };
+        self.notes.push(format!("{name} {what}"));
+    }
+
+    /// Minimised `after` it opened.
+    fn note_hidden(&mut self, kind: Kind, again: bool, after: Duration) {
+        let why = match kind {
+            Kind::Launching => "",
+            _ if self.now.update => " (Steam updates itself)",
+            _ => " (the game's shaders)",
+        };
+        let hidden = if again { "hidden again" } else { "hidden" };
+        self.note(kind, &format!("{hidden}, {} ms after it opened{why}", after.as_millis()));
+    }
+
+    fn note_opened(&mut self, kind: Kind) {
+        self.note(kind, "came back up: taken for the player's, nothing more is hidden");
+    }
+
     /// What is harmless changed.
     pub fn set(&mut self, now: Harmless, at: Instant) -> Vec<Do> {
         let was = std::mem::replace(&mut self.now, now);
         if now.main && !was.main {
-            self.main_since = Some(at);
+            self.shaders = Some((at, at));
+        } else if now.step && !was.step {
+            self.shaders = self.shaders.map(|(first, _)| (first, at));
         }
         if was.update && !now.update {
             self.update_over = Some(at);
@@ -191,20 +236,23 @@ impl Rules {
             return vec![];
         }
         let mut out = vec![];
-        let main_since = self.main_since;
+        let shaders = self.shaders;
+        let mut hidden = vec![];
         for (id, w) in &mut self.windows {
             let late = match w.kind {
-                Kind::Main if now.main => for_the_shaders(main_since, w.opened),
+                Kind::Main if now.main => for_the_shaders(shaders, w.opened),
                 _ => at.saturating_duration_since(w.opened) < LATE,
             };
-            if w.raised.is_some() && (now.asks || now.hides(w.kind)) {
+            // Main windows only for the shaders they came up for: Steam's log may still be to come.
+            let harmless = |t| now.hides(w.kind) && (!now.main || for_the_shaders(shaders, t));
+            if w.raised.is_some_and(|t| now.asks || harmless(t)) {
                 w.raised = None;
                 if now.asks {
                     out.extend(w.ours.take().map(|_| Do::Back(*id)));
                 } else {
-                    w.again = true;
                     w.ours = Some(now.update);
                     out.push(Do::Minimise(*id));
+                    hidden.push((w.kind, true, at.saturating_duration_since(w.opened)));
                     continue;
                 }
             }
@@ -213,7 +261,11 @@ impl Rules {
             if (late || answered) && !w.minimised && w.ours.is_none() && now.hides(w.kind) {
                 w.ours = Some(now.update);
                 out.push(Do::Minimise(*id));
+                hidden.push((w.kind, answered, at.saturating_duration_since(w.opened)));
             }
+        }
+        for (kind, again, after) in hidden {
+            self.note_hidden(kind, again, after);
         }
         out
     }
@@ -224,7 +276,7 @@ impl Rules {
         let now = self.now;
         let opened = if new { at } else { at.checked_sub(LATE).unwrap_or(at) };
         let known = self.windows.contains_key(&id);
-        let blank = Win { kind, opened, minimised, ours: None, again: false, asked: false, raised: None };
+        let blank = Win { kind, opened, minimised, ours: None, asked: false, raised: None };
         let w = self.windows.entry(id).or_insert(blank);
         let was = std::mem::replace(w, Win { kind, minimised, ..*w });
         let up = known && was.minimised && !minimised;
@@ -237,37 +289,59 @@ impl Rules {
         }
         if w.ours.is_some() && kind == Kind::Other {
             w.ours = None;
+            self.note(kind, "back up: it took another title");
             return vec![Do::Restore(id)];
         }
+        let age = at.saturating_duration_since(w.opened);
         if up {
             // Back up: Steam's question, a window restored above, Steam itself, or the player.
             let mut out: Vec<Do> = w.ours.map(|_| Do::Back(id)).into_iter().collect();
             if now.asks || kind == Kind::Other {
                 w.asked = now.asks && !out.is_empty();
                 w.ours = None;
+                if now.asks {
+                    self.note(kind, "came back up: Steam needs the player");
+                }
                 return out;
             }
-            if kind == Kind::Main && now.main && for_the_shaders(self.main_since, at) && !w.again {
-                w.again = true;
+            // By Steam itself: right after it opened (nobody clicks that fast), or for the
+            // shaders. It may do so more than once.
+            let shaders = kind == Kind::Main && now.main && for_the_shaders(self.shaders, at);
+            if now.hides(kind) && (shaders || at <= w.opened + SOON) {
+                w.ours = Some(now.update);
+                self.note_hidden(kind, true, age);
                 return vec![Do::Minimise(id)];
             }
-            if kind == Kind::Main && now.wait && !now.hides(kind) {
+            if kind == Kind::Main && now.wait && (!now.hides(kind) || now.log_to_come()) {
                 w.raised = Some(at);
                 return vec![];
             }
             w.ours = None;
             self.off = true;
+            self.note_opened(kind);
             out.push(Do::Opened);
             return out;
         }
         let fresh = !known || was.kind != kind;
-        if kind == Kind::Main && now.main && !for_the_shaders(self.main_since, w.opened) {
+        if !fresh || minimised || w.ours.is_some() || age >= LATE {
             return vec![];
         }
-        if fresh && !minimised && w.ours.is_none() && now.hides(kind) && at.saturating_duration_since(w.opened) < LATE {
+        let early = kind == Kind::Main && now.main && !for_the_shaders(self.shaders, w.opened);
+        if early && !now.log_to_come() {
+            self.note(kind, "left up: it opened too long after the shaders began, so the player did");
+            return vec![];
+        }
+        if now.hides(kind) && !early {
             w.ours = Some(now.update);
+            self.note_hidden(kind, false, age);
             return vec![Do::Minimise(id)];
         }
+        let left = match kind {
+            _ if now.asks => "left up: Steam asks something",
+            Kind::Main if now.wait => "left up, unless Steam's logs say in a moment why it opened",
+            _ => "left up: not one known to be harmless now",
+        };
+        self.note(kind, left);
         vec![]
     }
 
@@ -286,26 +360,36 @@ impl Rules {
     /// that came back up without a word in Steam's log is the player's.
     pub fn due(&mut self, at: Instant) -> Vec<Do> {
         let mut out = vec![];
+        let mut opened = None;
         for (id, w) in &mut self.windows {
             if w.raised.is_some_and(|t| at >= t + WAIT) {
                 w.raised = None;
                 out.extend(w.ours.take().map(|_| Do::Back(*id)));
                 if !std::mem::replace(&mut self.off, true) {
                     out.push(Do::Opened);
+                    opened = Some(w.kind);
                 }
             }
+        }
+        if let Some(kind) = opened {
+            self.note_opened(kind);
         }
         if self.update_over.is_none_or(|t| at < t + LATE) {
             return out;
         }
         self.update_over = None;
+        let mut stayed = None;
         for (id, w) in &mut self.windows {
             if w.ours == Some(true) && !self.now.hides(w.kind) && !self.off {
                 w.ours = None;
                 // Its coming back isn't the player's doing.
                 w.minimised = false;
                 out.push(Do::Restore(*id));
+                stayed = Some(w.kind);
             }
+        }
+        if let Some(kind) = stayed {
+            self.note(kind, "back up: still there after Steam's update");
         }
         out
     }
@@ -334,7 +418,7 @@ mod tests {
         let letters = |step, started| Harmless::now(step, started).letters();
         assert_eq!(letters(None, false), "lw", "Steam starts, or wants a sign-in: only Launching");
         assert_eq!(letters(Some(SteamStep::Setup), false), "lw");
-        assert_eq!(letters(Some(SteamStep::Shaders(Some(3))), false), "lmw");
+        assert_eq!(letters(Some(SteamStep::Shaders(Some(3))), false), "lmsw");
         assert_eq!(letters(Some(SteamStep::Shaders(None)), true), "l", "the game runs");
         assert_eq!(letters(Some(SteamStep::Updating), false), "luw");
         assert_eq!(letters(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)), false), "a", "nothing hidden");
@@ -424,10 +508,12 @@ mod tests {
         t.step(0, Some(SteamStep::Shaders(None)));
         t.win(100, 1, "Steam", false);
         t.win(120, 1, "Steam", true);
-        // Steam itself brings it up as the shaders begin: once.
+        // Steam itself brings it up as the shaders begin, also twice.
         assert_eq!(t.win(300, 1, "Steam", false), [Do::Minimise(1)]);
         t.win(310, 1, "Steam", true);
-        assert_eq!(t.win(400, 1, "Steam", false), [Do::Back(1), Do::Opened]);
+        assert_eq!(t.win(400, 1, "Steam", false), [Do::Minimise(1)]);
+        t.win(410, 1, "Steam", true);
+        assert_eq!(t.win(700, 1, "Steam", false), [Do::Back(1), Do::Opened]);
         assert_eq!(t.win(2000, 2, "Launching...", false), [], "nothing more for this launch");
         // A window that was there before Play, minimised meanwhile, opened again.
         let mut t = Test::new();
@@ -474,6 +560,50 @@ mod tests {
         assert_eq!(t.step(1400, Some(SteamStep::Shaders(None))), []);
     }
 
+    /// Steam's interface says so first, console_log up to a second later: counted from both.
+    #[test]
+    fn the_interface_may_say_so_before_the_log() {
+        let interface = Harmless { main: true, step: false, ..Harmless::now(Some(SteamStep::Cloud), false) };
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Cloud));
+        assert_eq!(t.r.set(interface, t.at(1000)), []);
+        assert_eq!(t.win(1010, 1, "Steam", false), [Do::Minimise(1)]);
+        t.win(1020, 1, "Steam", true);
+        assert_eq!(t.step(1900, Some(SteamStep::Shaders(None))), []);
+        assert_eq!(t.win(2200, 2, "Steam", false), [Do::Minimise(2)], "soon after console_log's");
+        assert_eq!(t.win(2600, 3, "Steam", false), []);
+    }
+
+    /// Between the two lines, long after the first: Steam's when the log says so in a moment, else
+    /// the player's, and then the log's line changes nothing.
+    #[test]
+    fn a_window_between_the_interface_and_the_log() {
+        let interface = Harmless { main: true, step: false, ..Harmless::now(Some(SteamStep::Cloud), false) };
+        for (log, steams) in [(900, true), (1100, false)] {
+            let mut t = Test::new();
+            t.r.set(interface, t.at(0));
+            assert_eq!(t.win(700, 1, "Steam", false), []);
+            assert_eq!(t.r.set(interface, t.at(710)), []);
+            let hidden = if steams { vec![Do::Minimise(1)] } else { vec![] };
+            assert_eq!(t.step(log, Some(SteamStep::Shaders(None))), hidden, "opened, the log at {log}");
+            // One from before Play that comes back up.
+            let mut t = Test::new();
+            t.r.set(interface, t.at(0));
+            let at = t.at(0);
+            t.r.window(9, Kind::Main, true, false, at);
+            assert_eq!(t.win(700, 9, "Steam", false), []);
+            assert_eq!(t.r.set(interface, t.at(710)), []);
+            assert_eq!(t.r.due(t.at(710)), []);
+            if steams {
+                assert_eq!(t.step(log, Some(SteamStep::Shaders(None))), [Do::Minimise(9)]);
+                assert_eq!(t.r.due(t.at(1000)), []);
+            } else {
+                assert_eq!(t.r.due(t.at(950)), [Do::Opened]);
+                assert_eq!(t.step(log, Some(SteamStep::Shaders(None))), []);
+            }
+        }
+    }
+
     /// A library open before Play that Steam raises for its shaders, just before its log says so.
     #[test]
     fn steam_may_raise_its_window_a_moment_before_its_log_says_why() {
@@ -486,6 +616,49 @@ mod tests {
         assert_eq!(t.step(3100, Some(SteamStep::Shaders(None))), [Do::Minimise(9)]);
         t.win(3110, 9, "Steam", true);
         assert_eq!(t.r.due(t.at(3300)), []);
-        assert_eq!(t.win(5000, 9, "Steam", false), [Do::Back(9), Do::Opened], "Steam does so once");
+        assert_eq!(t.win(5000, 9, "Steam", false), [Do::Back(9), Do::Opened], "long after");
+    }
+
+    #[test]
+    fn each_decision_is_noted_once_without_the_title() {
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Setup));
+        t.win(10, 1, "Launching...", false);
+        t.win(20, 1, "Launching...", true);
+        t.win(30, 2, "Sign in to Steam", false);
+        t.win(40, 2, "Sign in to Steam", false);
+        let seen = [
+            "the Launching window hidden, 0 ms after it opened",
+            "another window of Steam's left up: not one known to be harmless now",
+        ];
+        assert_eq!(t.r.notes(), seen);
+        t.win(1000, 3, "Steam", false);
+        t.step(1100, Some(SteamStep::Shaders(None)));
+        t.win(2000, 4, "Steam", false);
+        t.win(2010, 1, "Launching...", false);
+        let seen = [
+            "Steam's main window left up, unless Steam's logs say in a moment why it opened",
+            "Steam's main window hidden, 100 ms after it opened (the game's shaders)",
+            "Steam's main window left up: it opened too long after the shaders began, so the player did",
+            "the Launching window came back up: taken for the player's, nothing more is hidden",
+        ];
+        assert_eq!(t.r.notes(), seen);
+        assert!(t.r.notes().is_empty());
+    }
+
+    /// Nobody clicks on a window that opened a moment ago: Steam brought it up again itself.
+    #[test]
+    fn steam_may_raise_a_window_right_after_opening_it() {
+        for (step, title) in [(SteamStep::Setup, "Launching..."), (SteamStep::Updating, "Steam")] {
+            let mut t = Test::new();
+            t.step(0, Some(step));
+            assert_eq!(t.win(5000, 1, title, false), [Do::Minimise(1)]);
+            for ms in [5050, 5400] {
+                t.win(ms - 10, 1, title, true);
+                assert_eq!(t.win(ms, 1, title, false), [Do::Minimise(1)], "{title}");
+            }
+            t.win(5410, 1, title, true);
+            assert_eq!(t.win(5600, 1, title, false), [Do::Back(1), Do::Opened], "{title}: the player's");
+        }
     }
 }

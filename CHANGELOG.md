@@ -2,15 +2,51 @@
 
 ## Unreleased
 
+### Starting games
+- **A game you start while Steam is still closing no longer gets lost.** After a game, Lodestar closes a Steam it
+  started, which can take a while. Play now waits for that ("Waiting for Steam to finish closing…"), then starts Steam
+  again for your game. You can cancel meanwhile.
+- **If Steam closes before your game has started, Lodestar asks for the game once more**, also when you closed Steam
+  yourself or it crashed. If that doesn't work either, it says so within seconds instead of waiting three minutes, and
+  you can press Play again.
+- **"Show Steam's window" always does something.** When Steam isn't running or has no window open, it opens Steam. "Show
+  Heroic's window" also works sooner when Heroic doesn't come up.
+- The same wait applies to Heroic, Battle.net, the EA app, Ubisoft Connect and the other launchers Lodestar closes after a
+  game.
+- **Steam's main window no longer stays in view while Steam processes a game's shaders.** On KDE it could stay up when
+  Steam had just been started for the game. The "Launching…" window also stays out of sight when Steam brings it up
+  again right away.
+- The setting "Minimise Steam while a Steam game starts and runs" now says what to expect: on KDE Plasma 6 the windows
+  Steam opens for a game normally don't appear at all. On other desktops they can still show for a moment, and Sway and
+  Hyprland may keep them on the screen.
+
 ### Save backups
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the
   games you played are backed up by themselves once it is back.
+- **A folder you add yourself gets its tick once Lodestar knows that it holds the game's saves**: by its files' names, or
+  because they were saved while you played. Until then it is backed up all the same and says "Not sure yet that these
+  are saves.", with "It's right" for when you know better. Folders you added before are judged by the same rules.
+- **When you add a save folder, Lodestar says what is in it**: files that look like saves and when the newest was
+  written, only settings or logs, the game's install folder, or nothing yet.
 - Lodestar also looks for the backup folder once more right before it writes a backup, in case its drive was just
   unplugged.
 
 ### Themes
 - **A font that takes seconds to draw no longer freezes controller mode.** Lodestar uses its own font in its place, and
   the theme creator's Check page names the file.
+
+### Theme creator
+- **The Check page finds misspelled values in more places**: a rating's star pictures, a text list's bar picture, a
+  grid's tile pictures, and what a box repeats for, its order and its sizes. Each line names the setting, and Show goes
+  to it, or to the part of the desktop window it is in.
+- A variable (`{var.name}`) on a controller screen is no longer called a misspelled value. The Check page says that
+  only parts of the desktop window have variables.
+- "Now:" under a text or a picture shows one item of a list, such as `{game.genres[0]}`. It said that it was empty.
+- A saved theme says that it needs Lodestar 0.18.11 when it uses what came with it: brackets, `contains` or `in` in a
+  condition, or one item of a list. An older Lodestar would show such a theme wrongly.
+- The values list of a condition offers every value a condition can test, such as the genres, the year or the logo, and
+  no longer offers values that only the desktop window has. The yes/no ones come first.
+- Ctrl+Z undoes a step also while a button, a slider or a list has the focus, as after the Tab key. It did nothing there.
 
 ## 0.18.25 — 26 December 2026
 

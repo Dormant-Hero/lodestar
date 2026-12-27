@@ -52,6 +52,11 @@ pub(crate) fn take_failures() -> Vec<String> {
     std::mem::take(&mut *FAILED.lock())
 }
 
+/// Something the player asked to open didn't: shown like a program that failed at once.
+pub(crate) fn report(failure: String) {
+    FAILED.lock().push(failure);
+}
+
 /// Where `name`'s output goes.
 pub(crate) fn log_path(log_dir: &Path, name: &str) -> PathBuf {
     log_dir.join(format!("open-{}.log", super::spawn::slug(name)))
@@ -115,7 +120,7 @@ fn trim_log(f: &File, t: Trim) {
 /// command, or the thread couldn't start.
 pub(crate) fn start(spec: LaunchSpec, name: &str, log: PathBuf, ctx: egui::Context) -> std::io::Result<()> {
     start_with(spec, name, log, TRIM, move |f| {
-        FAILED.lock().push(f);
+        report(f);
         ctx.request_repaint();
     })
 }

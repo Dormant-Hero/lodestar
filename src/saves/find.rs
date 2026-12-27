@@ -10,6 +10,7 @@
 
 pub mod copies;
 pub mod doubt;
+pub mod known;
 pub mod moved;
 pub mod numbered;
 pub mod others;
@@ -668,6 +669,8 @@ pub struct Located {
     /// Nothing but the player's own folders has saves of it: no file found another way may be one, and
     /// none is in a folder the list has as a save folder.
     pub own_alone: bool,
+    /// … not counting those folders where the game's prefix has them now ([`moved`]).
+    pub own_or_moved: bool,
     /// Its progress is in the Windows registry, by the list's word: never backed up.
     pub registry: Option<InRegistry>,
     /// An emulated game: where its emulator may keep its saves, or why that can't be told.
@@ -960,6 +963,7 @@ pub fn locate(g: &GameInfo, env: &Env, manifest: Option<&Manifest>) -> Located {
     for m in &out.moved {
         walk::walk(&Pattern { base: m.now.clone(), rest: vec![], ci: false }, &own_broad, &mut now);
     }
+    out.own_or_moved = out.own_alone;
     out.own_alone &= now.roots.is_empty();
     for f in [own, now] {
         out.found.too_many |= f.too_many;

@@ -542,7 +542,11 @@ impl AppState {
         self.switch.play_choice = None;
         // Same game, a second Play (double click, A pressed twice).
         if self.launcher.active_games().contains(&id)
-            && let Some(what) = crate::launch::second_play(self.launcher.is_started(id), self.launcher.launched_via(id))
+            && let Some(what) = crate::launch::second_play(
+                self.launcher.is_started(id),
+                self.launcher.is_waiting(id),
+                self.launcher.launched_via(id),
+            )
         {
             self.notify(format!("{} {what}", game.display_name()));
             return;

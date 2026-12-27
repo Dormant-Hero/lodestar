@@ -7,7 +7,9 @@
 let number = "";
 let letters = "lw";
 let off = false;
+// When Steam's logs first and last said that it begins with the shaders.
 let mainSince = 0;
+let mainSaid = 0;
 let heard = Date.now();
 const known = new Map();
 
@@ -23,12 +25,39 @@ function kindOf(w) {
     const t = String(w.caption).replace(/ <\d+>\u200e?$/, "");
     return launchingTitles.includes(t) ? "launching" : mainTitles.includes(t) ? "main" : "other";
 }
-// Steam itself showed its main window at `at`, for the shaders: right as its log says so.
+// Steam itself showed its main window at `at`, for the shaders: right as its logs say so.
 function forShaders(at) {
-    return at >= mainSince - waitFor && at <= mainSince + soonFor;
+    const near = (said) => at >= said - waitFor && at <= said + soonFor;
+    return near(mainSince) || near(mainSaid);
+}
+// Steam's interface said that it begins with the shaders, its log not yet: a main window that
+// opens later than `soonFor` after the first may still be shown for them.
+function logToCome() {
+    return has("m") && !has("s");
+}
+// A window that came back up just now was brought up by Steam: right after it opened (nobody clicks
+// that fast), or for the shaders. Steam may do so more than once.
+function bySteam(w, s) {
+    const now = Date.now();
+    return now <= s.at + soonFor || (kindOf(w) === "main" && has("m") && forShaders(now));
 }
 function harmless(kind) {
     return kind === "launching" ? has("l") : kind === "main" && (has("m") || has("u"));
+}
+// One line in Lodestar's log for each decision: which kind of window, never its title.
+const names = { launching: "the Launching window", main: "Steam's main window", other: "another window of Steam's" };
+function note(w, s, what) {
+    const line = names[kindOf(w)] + " " + what;
+    if (s.noted !== line) {
+        s.noted = line;
+        callDBus(feed, feedPath, feedIface, "Note", line);
+    }
+}
+function age(at) {
+    return at > 0 ? Date.now() - at + " ms" : "long";
+}
+function why(w) {
+    return kindOf(w) === "launching" ? "" : has("u") ? " (Steam updates itself)" : " (the game's shaders)";
 }
 function tell(method, w) {
     callDBus(feed, feedPath, feedIface, method, String(w.internalId));
@@ -51,6 +80,8 @@ function minimise(w, s) {
     s.self = false;
 }
 function hide(w, s) {
+    note(w, s, (s.at > 0 && !s.shown ? "hidden, " : "hidden again, ") + age(s.at) + " after it opened" + why(w));
+    s.shown = true;
     s.ours = has("u") ? "update" : "yes";
     s.held = s.raised = false;
     s.front = s.front || workspace.activeWindow === w;
@@ -61,6 +92,7 @@ function hide(w, s) {
 // came back up (`raised`) and isn't Steam's doing is the player's.
 function hold(w, s, raised) {
     s.held = true;
+    s.heldAt = Date.now();
     s.raised = raised;
     s.front = s.front || raised || workspace.activeWindow === w;
     minimise(w, s);
@@ -72,6 +104,8 @@ function hold(w, s, raised) {
         if (s.raised && !off && !has("a")) {
             opened(w);
         } else {
+            const silent = "Steam's logs didn't say why it opened within " + waitFor + " ms";
+            note(w, s, "left up: " + (has("a") ? "Steam asks something" : silent));
             back(w, s, s.front);
         }
     });
@@ -95,6 +129,12 @@ function back(w, s, front) {
     }
 }
 function opened(w) {
+    const s = known.get(w);
+    if (s) {
+        const shaders = mainSaid > 0 ? ", " + age(mainSaid) + " after the shaders began" : "";
+        const late = " (" + age(s.at) + " after it opened" + shaders + ")";
+        note(w, s, "came back up" + late + ": taken for the player's, nothing more is hidden");
+    }
     off = true;
     for (const [o, s] of known) {
         if (s.held) {
@@ -104,37 +144,61 @@ function opened(w) {
     tell("Opened", w);
 }
 function judge(w, s) {
-    if (off || s.ours !== "" || w.minimized || Date.now() - s.at > lateFor) {
+    if (s.ours !== "" || s.held || w.minimized) {
         return;
     }
     const kind = kindOf(w);
-    if (kind === "main" && has("m") && !forShaders(s.at)) {
-        // The player's.
+    if (off) {
+        note(w, s, "left up: nothing more is hidden for this launch");
         return;
     }
-    if (harmless(kind)) {
+    if (Date.now() - s.at > lateFor) {
+        if (harmless(kind) && s.at > 0) {
+            note(w, s, "left up: it got its title only " + age(s.at) + " after it opened");
+        }
+        return;
+    }
+    const early = kind === "main" && has("m") && !forShaders(s.at);
+    if (early && !logToCome()) {
+        // The player's.
+        note(w, s, "left up: it opened " + age(mainSaid) + " after the shaders began, so the player did");
+        return;
+    }
+    if (harmless(kind) && !early) {
         hide(w, s);
-    } else if (kind === "main" && has("w") && !s.held) {
+    } else if (kind === "main" && has("w")) {
         hold(w, s, false);
+    } else {
+        note(w, s, has("a") ? "left up: Steam asks something" : "left up: not one known to be harmless now");
     }
 }
 function watch(w, fresh) {
-    if (known.has(w) || !isSteams(w)) {
+    if (known.has(w)) {
+        return;
+    }
+    if (!isSteams(w)) {
+        if (fresh && kindOf(w) === "launching") {
+            const kind = w.normalWindow && !w.transient ? "window" : "dialog";
+            note(w, {}, "left up: a " + kind + " of a program called " + String(w.resourceClass));
+        }
         return;
     }
     const s = {
         at: fresh ? Date.now() : 0,
         ours: "",
         held: false,
+        heldAt: 0,
         raised: false,
         front: false,
         self: false,
-        again: false,
         asked: false,
+        shown: false,
+        noted: "",
     };
     known.set(w, s);
     w.captionChanged.connect(function () {
         if ((s.ours !== "" || s.held) && kindOf(w) === "other") {
+            note(w, s, "back up: it took another title");
             back(w, s, s.front);
         } else {
             judge(w, s);
@@ -147,14 +211,15 @@ function watch(w, fresh) {
         if (off || has("a") || kindOf(w) === "other") {
             // Hidden again once Steam's question is answered.
             s.asked = !off && s.ours !== "";
+            if (off || has("a")) {
+                note(w, s, "came back up: " + (off ? "nothing more is hidden" : "Steam needs the player"));
+            }
             gaveBack(w, s);
         } else if (s.held) {
             minimise(w, s);
-        } else if (kindOf(w) === "main" && has("m") && forShaders(Date.now()) && !s.again) {
-            // Steam itself, showing its shaders.
-            s.again = true;
+        } else if (harmless(kindOf(w)) && bySteam(w, s)) {
             hide(w, s);
-        } else if (kindOf(w) === "main" && has("w") && !has("m") && !has("u")) {
+        } else if (kindOf(w) === "main" && has("w") && !has("u") && (!has("m") || logToCome())) {
             hold(w, s, true);
         } else {
             // Also the updater's window: nothing says that Steam raises that itself.
@@ -197,12 +262,14 @@ function take(answer) {
         return;
     }
     if (has("m") && was.indexOf("m") < 0) {
-        mainSince = heard;
+        mainSince = mainSaid = heard;
+    } else if (has("s") && was.indexOf("s") < 0) {
+        mainSaid = heard;
     }
     for (const [w, s] of known) {
         const answered = s.asked && !has("a");
-        if (!off && (s.held || (answered && !w.minimized)) && harmless(kindOf(w))) {
-            s.again = s.again || s.raised;
+        const why = s.held && kindOf(w) === "main" && has("m") ? forShaders(s.heldAt) : s.held;
+        if (!off && (why || (answered && !w.minimized)) && harmless(kindOf(w))) {
             hide(w, s);
         }
         s.asked = s.asked && !answered;
@@ -212,6 +279,7 @@ function take(answer) {
         after(lateFor, function () {
             for (const [w, s] of known) {
                 if (s.ours === "update" && !off && !harmless(kindOf(w))) {
+                    note(w, s, "back up: still there after Steam's update");
                     back(w, s, s.front);
                 }
             }

@@ -49,6 +49,25 @@ fn quiet_start_of_a_resolved_steam_game() {
 }
 
 #[test]
+fn steams_window_is_opened_the_way_the_game_went() {
+    use crate::launch::{Resolved, ResolvedKind, finish};
+    use crate::model::LaunchSpec;
+    let open = |program: &str, args: &[&str]| {
+        let env = vec![("MANGOHUD".to_string(), "1".to_string())];
+        let r: Resolved = finish(program.into(), s(args), env, None, ResolvedKind::Steam { appid: 570 }, vec![]);
+        let LaunchSpec::Command { program, args, env, .. } = open_main(&r) else { panic!() };
+        assert!(env.is_empty(), "the game's own options aren't Steam's");
+        format!("{program} {}", args.join(" "))
+    };
+    assert_eq!(open("/usr/bin/steam", &["-silent", "steam://rungameid/570"]), "/usr/bin/steam steam://open/main");
+    assert_eq!(
+        open("flatpak", &["run", "com.valvesoftware.Steam", "steam://rungameid/570"]),
+        "flatpak run com.valvesoftware.Steam steam://open/main"
+    );
+    assert_eq!(open("xdg-open", &["steam://rungameid/570"]), "xdg-open steam://open/main");
+}
+
+#[test]
 fn shutdown_argv_native_and_flatpak() {
     assert_eq!(shutdown_argv(false), ("steam".to_string(), s(&["-shutdown"])));
     assert_eq!(shutdown_argv(true), ("flatpak".to_string(), s(&["run", "com.valvesoftware.Steam", "-shutdown"])));
@@ -75,25 +94,27 @@ const REAPER: &str = "/home/u/.local/share/Steam/ubuntu12_32/reaper|SteamLaunch|
 fn steam_processes() {
     assert!(is_steam_main(&s(&["/home/u/.local/share/Steam/steamrt64/steam"])));
     assert!(is_steam_main(&s(&[FLATPAK_STEAM])));
+    assert!(is_steam_main(&s(&["/home/u/.steam/debian-installation/steamrt64/steam"])));
     assert!(is_steam_main(&s(&["/home/u/.local/share/Steam/ubuntu12_32/steam"])));
     assert!(!is_steam_main(&s(&["./steamwebhelper"])));
     assert!(!is_steam_main(&s(&["/usr/bin/steam"])), "the launcher script isn't the client");
     assert!(!is_steam_main(&s(&["/home/u/.local/share/Steam/ubuntu12_32/reaper", "SteamLaunch"])));
-    let cmds = [s(&["/usr/bin/bash"]), STEAM32.split('|').map(str::to_string).collect()];
-    assert!(steam_running(cmds.iter().map(|c| c.as_slice())));
-    assert!(!steam_running([s(&["/usr/bin/steam-runtime-check"])].iter().map(|c| c.as_slice())));
+    let runs = |cmds: &[Vec<String>]| {
+        closing::state(cmds.iter().map(|c| (SteamPid::default(), c.as_slice())), None, 0) != State::Gone
+    };
+    assert!(runs(&[s(&["/usr/bin/bash"]), STEAM32.split('|').map(str::to_string).collect()]));
+    assert!(!runs(&[s(&["/usr/bin/steam-runtime-check"])]));
     // Still starting (autostart at login): its scripts count as running, so it is never ours.
     for c in [
         s(&["/bin/sh", "/usr/bin/steam", "-silent"]),
         s(&["/bin/bash", "/usr/lib/steam/steam"]),
         s(&["bash", "/home/u/.local/share/Steam/steam.sh", "-srt-logger-opened"]),
+        s(&["bash", "/home/u/.steam/debian-installation/steam.sh"]),
         s(&["/usr/bin/flatpak", "run", "--branch=stable", "com.valvesoftware.Steam"]),
     ] {
-        assert!(steam_running([c.clone()].iter().map(|c| c.as_slice())), "{c:?}");
+        assert!(runs(std::slice::from_ref(&c)), "{c:?}");
     }
-    assert!(!steam_running(
-        [s(&["/usr/bin/flatpak", "run", "org.example.App"]), s(&["vim", "steam.txt"])].iter().map(|c| c.as_slice())
-    ));
+    assert!(!runs(&[s(&["/usr/bin/flatpak", "run", "org.example.App"]), s(&["vim", "steam.txt"])]));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, REAPER, None)]), Some(570));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, WEBHELPER, None)]), None);
     // Steam's setup step for a game (install scripts) isn't a game running.
@@ -124,6 +145,7 @@ fn record_lifecycle_and_whose_steam_runs() {
     assert_eq!(new_record("flatpak", "t1", Some(&home), 1).logs, None, "no Flatpak Steam folder here");
     write_record(&path, &rec).unwrap();
     assert_eq!(read_record(&path).as_ref(), Some(&rec));
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("closing"), "only once it was asked to quit");
 
     // The Steam that runs carries the launch's tag: ours. One without it: the user's.
     assert!(is_ours(&rec, &[p(5, STEAM, Some("t1")), p(6, WEBHELPER, Some("t1"))]));
@@ -386,7 +408,10 @@ fn steam_lodestar_started_is_closed_once_idle() {
     run_until(&mut h, t0, 46, 47);
     let x = w.0.lock().unwrap();
     assert_eq!(x.shutdowns, vec![false], "steam -shutdown once quiet");
-    assert_eq!(x.rec, None, "record gone");
+    // The record says that this Steam is closing, for a Play meanwhile (in any Lodestar).
+    let rec = x.rec.clone().unwrap();
+    assert!(rec.closing.is_some());
+    assert_eq!(rec.pids, [SteamPid { pid: 50, start: 500 }]);
     assert_eq!(x.signals, 0, "never a signal");
     drop(x);
     assert!(h.next_due().is_none());

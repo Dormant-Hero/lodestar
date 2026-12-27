@@ -79,7 +79,7 @@ impl Binding {
 }
 
 /// A key and its `[n]`, if it ends in one. An index too big to count is past any list's end.
-fn indexed(key: &str) -> (&str, Option<usize>) {
+pub(crate) fn indexed(key: &str) -> (&str, Option<usize>) {
     if let Some(open) = key.rfind('[')
         && let Some(digits) = key[open + 1..].strip_suffix(']')
         && !digits.is_empty()

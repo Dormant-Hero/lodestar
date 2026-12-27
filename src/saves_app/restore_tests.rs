@@ -1237,6 +1237,10 @@ fn a_save_that_looks_like_settings_is_still_a_save() {
         }
         w.back_up(id, Kind::AfterPlay);
         assert!(w.page(id).backed_up(), "{path} {file}: {:?}", w.st.save_status(id));
+        if own {
+            // (Its mark waits until something says that these are saves.)
+            w.st.folder_is_right(id, valley);
+        }
         assert!(mark_of(&w.st.saves, &w.st.config.save_backups, w.st.library.get(id).unwrap()).is_some(), "{file}");
         assert!(!w.st.latest_backup(id).unwrap().settings, "{file}");
     }
