@@ -168,7 +168,7 @@ const tests = {
         k.title(late, "Launching...");
         assert(late.minimized);
     },
-    "Steam raises its own window for the shaders, once"() {
+    "Steam raises its own window for the shaders"() {
         for (const logFirst of [true, false]) {
             const k = new Kwin();
             const w = k.window("Steam");
@@ -191,9 +191,37 @@ const tests = {
             assert(!w.minimized && k.opened());
         }
     },
+    "Steam may raise a window right after opening it, more than once"() {
+        for (const [letters, title] of [["lw", "Launching..."], ["luw", "Steam"], ["lmsw", "Steam"]]) {
+            const k = new Kwin();
+            k.says(letters);
+            const w = k.open(title);
+            for (const ms of [0, 50, 250]) {
+                k.pass(ms);
+                k.raise(w);
+                assert(w.minimized && !k.opened(), title + " " + ms);
+            }
+            k.pass(300);
+            k.raise(w);
+            assert(!w.minimized && k.opened(), title);
+        }
+        // The library from before Play, twice for the shaders.
+        const l = new Kwin();
+        const w = l.window("Steam");
+        l.workspace.windowAdded.emit(w);
+        l.pass(5000);
+        w.minimized = true;
+        l.says("lmsw");
+        for (const ms of [10, 260]) {
+            l.pass(ms);
+            l.raise(w);
+            assert(w.minimized && !l.opened());
+        }
+    },
     "a window the player opens stays, and nothing more is hidden"() {
         const k = new Kwin();
         const w = k.open("Launching...");
+        k.pass(600);
         k.raise(w);
         assert(!w.minimized && k.opened() && !k.open("Launching...").minimized);
         // A library from before Play, that Lodestar minimised.
@@ -262,7 +290,9 @@ const tests = {
         assert(k.unloaded && k.timers.size === 0);
         // Also after the player opened Steam.
         const l = new Kwin();
-        l.raise(l.open("Launching..."));
+        const mine = l.open("Launching...");
+        l.pass(600);
+        l.raise(mine);
         l.pass(18000);
         assert(l.opened() && l.unloaded);
     },

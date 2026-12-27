@@ -134,9 +134,9 @@ pub const LATE: Duration = Duration::from_millis(1000);
 /// word from it, the player opened it.
 pub const WAIT: Duration = Duration::from_millis(250);
 /// Steam shows its main window for the shaders right as its logs say it begins with them (its
-/// interface does both at once, without a timer; console_log can be later: counted from either). One that opens or comes back up later than this
-/// is taken for the player's and left up, even if Steam was only slow: better Steam's window once
-/// too often than a click undone.
+/// interface does both at once, without a timer; console_log can be later: counted from either).
+/// One that opens or comes back up later than this is taken for the player's and left up, even if
+/// Steam was only slow: better Steam's window once too often than a click undone.
 pub const SOON: Duration = Duration::from_millis(500);
 
 /// What to do about a window (its X11 id).
@@ -158,8 +158,6 @@ struct Win {
     minimised: bool,
     /// Minimised by these rules, and whether as the updater's window.
     ours: Option<bool>,
-    /// Minimised once more already (Steam brings its window up for the shaders once).
-    again: bool,
     /// Minimised by these rules until Steam asked the player something.
     asked: bool,
     /// Came back up, and Steam's log hasn't said why ([`WAIT`]).
@@ -211,7 +209,6 @@ impl Rules {
                 if now.asks {
                     out.extend(w.ours.take().map(|_| Do::Back(*id)));
                 } else {
-                    w.again = true;
                     w.ours = Some(now.update);
                     out.push(Do::Minimise(*id));
                     continue;
@@ -233,7 +230,7 @@ impl Rules {
         let now = self.now;
         let opened = if new { at } else { at.checked_sub(LATE).unwrap_or(at) };
         let known = self.windows.contains_key(&id);
-        let blank = Win { kind, opened, minimised, ours: None, again: false, asked: false, raised: None };
+        let blank = Win { kind, opened, minimised, ours: None, asked: false, raised: None };
         let w = self.windows.entry(id).or_insert(blank);
         let was = std::mem::replace(w, Win { kind, minimised, ..*w });
         let up = known && was.minimised && !minimised;
@@ -256,8 +253,11 @@ impl Rules {
                 w.ours = None;
                 return out;
             }
-            if kind == Kind::Main && now.main && for_the_shaders(self.shaders, at) && !w.again {
-                w.again = true;
+            // By Steam itself: right after it opened (nobody clicks that fast), or for the
+            // shaders. It may do so more than once.
+            let shaders = kind == Kind::Main && now.main && for_the_shaders(self.shaders, at);
+            if now.hides(kind) && (shaders || at <= w.opened + SOON) {
+                w.ours = Some(now.update);
                 return vec![Do::Minimise(id)];
             }
             if kind == Kind::Main && now.wait && !now.hides(kind) {
@@ -433,10 +433,12 @@ mod tests {
         t.step(0, Some(SteamStep::Shaders(None)));
         t.win(100, 1, "Steam", false);
         t.win(120, 1, "Steam", true);
-        // Steam itself brings it up as the shaders begin: once.
+        // Steam itself brings it up as the shaders begin, also twice.
         assert_eq!(t.win(300, 1, "Steam", false), [Do::Minimise(1)]);
         t.win(310, 1, "Steam", true);
-        assert_eq!(t.win(400, 1, "Steam", false), [Do::Back(1), Do::Opened]);
+        assert_eq!(t.win(400, 1, "Steam", false), [Do::Minimise(1)]);
+        t.win(410, 1, "Steam", true);
+        assert_eq!(t.win(700, 1, "Steam", false), [Do::Back(1), Do::Opened]);
         assert_eq!(t.win(2000, 2, "Launching...", false), [], "nothing more for this launch");
         // A window that was there before Play, minimised meanwhile, opened again.
         let mut t = Test::new();
@@ -509,6 +511,22 @@ mod tests {
         assert_eq!(t.step(3100, Some(SteamStep::Shaders(None))), [Do::Minimise(9)]);
         t.win(3110, 9, "Steam", true);
         assert_eq!(t.r.due(t.at(3300)), []);
-        assert_eq!(t.win(5000, 9, "Steam", false), [Do::Back(9), Do::Opened], "Steam does so once");
+        assert_eq!(t.win(5000, 9, "Steam", false), [Do::Back(9), Do::Opened], "long after");
+    }
+
+    /// Nobody clicks on a window that opened a moment ago: Steam brought it up again itself.
+    #[test]
+    fn steam_may_raise_a_window_right_after_opening_it() {
+        for (step, title) in [(SteamStep::Setup, "Launching..."), (SteamStep::Updating, "Steam")] {
+            let mut t = Test::new();
+            t.step(0, Some(step));
+            assert_eq!(t.win(5000, 1, title, false), [Do::Minimise(1)]);
+            for ms in [5050, 5400] {
+                t.win(ms - 10, 1, title, true);
+                assert_eq!(t.win(ms, 1, title, false), [Do::Minimise(1)], "{title}");
+            }
+            t.win(5410, 1, title, true);
+            assert_eq!(t.win(5600, 1, title, false), [Do::Back(1), Do::Opened], "{title}: the player's");
+        }
     }
 }

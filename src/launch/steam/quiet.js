@@ -29,6 +29,12 @@ function kindOf(w) {
 function forShaders(at) {
     return at >= mainSince - waitFor && at <= mainSaid + soonFor;
 }
+// A window that came back up just now was brought up by Steam: right after it opened (nobody clicks
+// that fast), or for the shaders. Steam may do so more than once.
+function bySteam(w, s) {
+    const now = Date.now();
+    return now <= s.at + soonFor || (kindOf(w) === "main" && has("m") && forShaders(now));
+}
 function harmless(kind) {
     return kind === "launching" ? has("l") : kind === "main" && (has("m") || has("u"));
 }
@@ -131,7 +137,6 @@ function watch(w, fresh) {
         raised: false,
         front: false,
         self: false,
-        again: false,
         asked: false,
     };
     known.set(w, s);
@@ -152,9 +157,7 @@ function watch(w, fresh) {
             gaveBack(w, s);
         } else if (s.held) {
             minimise(w, s);
-        } else if (kindOf(w) === "main" && has("m") && forShaders(Date.now()) && !s.again) {
-            // Steam itself, showing its shaders.
-            s.again = true;
+        } else if (harmless(kindOf(w)) && bySteam(w, s)) {
             hide(w, s);
         } else if (kindOf(w) === "main" && has("w") && !has("m") && !has("u")) {
             hold(w, s, true);
@@ -206,7 +209,6 @@ function take(answer) {
     for (const [w, s] of known) {
         const answered = s.asked && !has("a");
         if (!off && (s.held || (answered && !w.minimized)) && harmless(kindOf(w))) {
-            s.again = s.again || s.raised;
             hide(w, s);
         }
         s.asked = s.asked && !answered;
