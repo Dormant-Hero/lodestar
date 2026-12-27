@@ -227,6 +227,11 @@ impl AppState {
         }
     }
 
+    /// The stored keys were read (all that the store gave back).
+    pub(crate) fn keys_read(&self) -> bool {
+        self.secrets.loaded
+    }
+
     /// Hand every secret the settings hold to the keeper (it stores what changed).
     pub(crate) fn store_secrets(&mut self) {
         let Some(k) = &self.secrets.keeper else { return };

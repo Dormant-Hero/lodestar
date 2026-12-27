@@ -289,6 +289,8 @@ pub struct AppState {
     pub screens: crate::screens_app::ScreensState,
     /// Save backups (saves_app.rs).
     pub saves: crate::saves_app::SavesState,
+    /// Sharing between the player's own PCs (sharing_app.rs).
+    pub sharing: crate::sharing_app::SharingState,
     /// OptiScaler per game (optiscaler_app.rs).
     pub optiscaler: crate::optiscaler_app::OptiState,
     /// RomM server: sync, test, downloads (romm_app.rs).
@@ -430,6 +432,7 @@ impl AppState {
             shell: Default::default(),
             screens: Default::default(),
             saves: Default::default(),
+            sharing: Default::default(),
             optiscaler: Default::default(),
             romm: Default::default(),
             update: Default::default(),
@@ -975,6 +978,7 @@ impl AppState {
         self.poll_updates();
         self.poll_secrets();
         self.poll_saves();
+        self.poll_sharing();
         self.poll_optiscaler();
         self.poll_logs();
         while let Ok(msg) = self.bg_rx.try_recv() {

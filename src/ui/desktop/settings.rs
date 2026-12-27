@@ -1,5 +1,5 @@
 //! Settings dialog (General, Games, Libraries, Emulation, Appearance, Display, Controller,
-//! Metadata, Achievements, Save backups). The
+//! Metadata, Achievements, Save backups, Share between PCs). The
 //! Emulation page lives in `emulation_ui.rs`. Edits `st.config` in place
 //! and saves (debounced) through `st.save_config()`.
 
@@ -22,6 +22,7 @@ mod general;
 mod metadata;
 mod rows;
 pub(super) mod saves;
+mod sharing;
 mod sidebar;
 mod theme_options;
 mod topbar;
@@ -45,10 +46,11 @@ pub(crate) enum Tab {
     Metadata,
     Achievements,
     SaveBackups,
+    Sharing,
 }
 
 impl Tab {
-    const ALL: [Tab; 10] = [
+    const ALL: [Tab; 11] = [
         Tab::General,
         Tab::Games,
         Tab::Library,
@@ -59,6 +61,7 @@ impl Tab {
         Tab::Metadata,
         Tab::Achievements,
         Tab::SaveBackups,
+        Tab::Sharing,
     ];
     /// A page by the name the screenshot hook and the sections' keys use ("controller").
     pub(crate) fn named(name: &str) -> Option<Tab> {
@@ -71,6 +74,7 @@ impl Tab {
             "display" => Tab::Display,
             "controller" => Tab::Controller,
             "metadata" => Tab::Metadata,
+            "sharing" => Tab::Sharing,
             _ => return None,
         })
     }
@@ -87,6 +91,7 @@ impl Tab {
             Tab::Metadata => "Metadata",
             Tab::Achievements => "Achievements",
             Tab::SaveBackups => "Save backups",
+            Tab::Sharing => "Share between PCs",
         }
     }
 }
@@ -133,6 +138,8 @@ pub(crate) struct SettingsDlg {
     pub(super) ach: achievements::AchPage,
     /// Save backups page state.
     pub(super) saves: saves::SavesPage,
+    /// Share between PCs page state.
+    sharing: sharing::SharingPage,
     /// Appearance: scroll to the Sidebar block once (opened from the sidebar's right-click menu).
     pub(super) to_sidebar: bool,
     /// Appearance: scroll to the Top bar block once (opened from the top bar's right-click menu).
@@ -174,6 +181,7 @@ impl SettingsDlg {
             emu: Default::default(),
             ach: Default::default(),
             saves: Default::default(),
+            sharing: Default::default(),
             to_sidebar: false,
             to_topbar: false,
             icon: Default::default(),
@@ -251,6 +259,7 @@ impl DesktopUi {
                                 Tab::Metadata => metadata::page(ui, st, d, &pal),
                                 Tab::Achievements => achievements::page(ui, st, d, &pal),
                                 Tab::SaveBackups => saves::page(ui, st, d, &pal),
+                                Tab::Sharing => sharing::page(ui, st, d, &pal),
                             };
                             // A section to reveal that this page doesn't have is dropped, so it
                             // can't jump there later in the visit (one for another page stays).
@@ -284,6 +293,9 @@ impl DesktopUi {
             keep = false;
         }
         let open = keep && !close;
+        if !open {
+            st.stop_pairing();
+        }
         if !open && self.config_dirty.is_some() {
             // Save right away when the dialog closes.
             self.config_dirty = None;

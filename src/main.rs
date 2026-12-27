@@ -62,6 +62,7 @@ mod search;
 mod secrets;
 mod secrets_app;
 mod sharing;
+mod sharing_app;
 mod steam_names;
 mod steam_names_app;
 mod steam_owned;

@@ -2,9 +2,6 @@
 //! Lodestar's key, the paired PCs and the networks it shares on. The private half is with the
 //! other keys (`secrets`), never here. An older Lodestar never reads these tables.
 
-// (Until the app uses it.)
-#![allow(dead_code)]
-
 use crate::sharing::identity::PublicKey;
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};

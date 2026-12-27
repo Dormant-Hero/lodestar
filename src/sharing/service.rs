@@ -13,8 +13,6 @@ pub use super::identity::PublicKey;
 pub use links::Trouble;
 #[cfg(test)]
 pub use pairing::Other;
-// (Until the app uses it.)
-#[allow(unused_imports)]
 pub use pairing::{Pairing, Step, typed_address};
 
 use super::find::Finder;
