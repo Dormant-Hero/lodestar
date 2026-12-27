@@ -11,9 +11,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+// (Used by the next step.)
+#[allow(dead_code)]
+pub mod card;
 pub mod cores;
 pub mod guard;
-// (Used by the next steps.)
 #[allow(dead_code)]
 pub mod pcsx2;
 #[allow(dead_code)]
@@ -139,6 +141,8 @@ pub struct Saves {
     others: HashSet<String>,
     /// RetroArch is set to load a save state when it starts.
     pub loads_state: bool,
+    /// It is a memory card ([`card`]): `files` is that one file.
+    is_card: bool,
     /// The programs of its emulator, every install of it: a Flatpak by its folder in `~/.var/app`.
     pub programs: Vec<PathBuf>,
 }
@@ -278,7 +282,22 @@ impl EmuGame {
         out
     }
 
+    /// A memory card's own file, however many games save on it.
+    fn card(&self, file: &Path) -> Saves {
+        let mut out = Saves { console: self.console().to_string(), is_card: true, ..Default::default() };
+        let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { return out };
+        out.files.push(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: card::CORE });
+        match &self.reg {
+            Some(reg) => out.programs = programs(reg, pcsx2::ID),
+            None => out.unplaced = Some(Unplaced::NotLooked),
+        }
+        out
+    }
+
     fn ways(&self, own: &[PathBuf]) -> Saves {
+        if let Some(file) = card::file(&self.game) {
+            return self.card(file);
+        }
         let own = own.iter().filter(|p| p.is_absolute() && p.parent().is_some()).map(|p| real(p.as_path())).collect();
         let mut out = Saves { own, console: self.console().to_string(), ..Default::default() };
         // Without an emulator to say more, the player's own folders still have files named like the ROM.
@@ -468,6 +487,9 @@ impl Saves {
         if !files.is_empty() && files.iter().all(|f| self.holds(&here.join(f))) {
             return Ok(here);
         }
+        if self.is_card {
+            return self.place_card(files, then);
+        }
         // (In a folder named like one of several cores, they are that core's.)
         let named = then.iter().find(|t| here.file_name().is_some_and(|n| n == t.as_str()));
         let then = named.map_or(then, std::slice::from_ref);
@@ -493,6 +515,13 @@ impl Saves {
             (_, _, Some(why)) => Err(why.line()),
             _ => Err("The game's saves have other names now: its game file isn't the one it was then.".into()),
         }
+    }
+
+    /// The same for a memory card's backup from elsewhere: only onto the card with the same file name.
+    fn place_card(&self, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
+        let same = |f: &SaveFile| matches!(files, [one] if *one == f.file) && matches!(then, [c] if c == f.core);
+        let to = self.files.iter().find(|f| same(f)).map(|f| f.dir.clone());
+        to.ok_or_else(|| "This memory card's file has another name than the one in the backup.".into())
     }
 
     /// The folders its saves may be in.

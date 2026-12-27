@@ -5,7 +5,7 @@
 //! A save that holds the game itself (some cores write the whole changed disk or cartridge) is
 //! still a save: a file is a game's by where it is and its ending, never by what is in it.
 
-use super::EmuGame;
+use super::{EmuGame, card, ps2card};
 use crate::emulation::{bios, detect::Emulator, registry::Registry, roms as rom_list, roots};
 use crate::model::Game;
 use crate::saves::archive::{FileRec, RootRec};
@@ -36,6 +36,8 @@ pub enum Refused {
     TooLarge,
     /// A link, a folder, a device.
     NotPlain,
+    /// For a memory card's backup: another file, or no card.
+    NotTheCard,
     /// The library's game files aren't known, so nothing can be told apart.
     Unchecked,
 }
@@ -152,6 +154,8 @@ pub struct Guard {
     bios: Vec<PathBuf>,
     /// The game is a Nintendo 64 one.
     n64: bool,
+    /// It is a memory card: this file and nothing else.
+    card: Option<PathBuf>,
 }
 
 impl Guard {
@@ -162,12 +166,17 @@ impl Guard {
                 system_folders(e, reg, &mut closed, &mut bios);
             }
         }
-        Guard { roms: g.roms.clone(), closed, bios, n64: g.console() == "nintendo_64" }
+        let card = card::file(&g.game).map(Path::to_path_buf);
+        Guard { roms: g.roms.clone(), closed, bios, n64: g.console() == "nintendo_64", card }
     }
 
     /// The most bytes a save file called `name` (lower case) may have.
     fn largest(&self, name: &str) -> u64 {
-        if self.n64 && name.ends_with(".srm") { LARGEST_N64 } else { LARGEST }
+        match self.card {
+            Some(_) => ps2card::LARGEST,
+            None if self.n64 && name.ends_with(".srm") => LARGEST_N64,
+            None => LARGEST,
+        }
     }
 
     /// Why `file` may not be backed up, or written by a restore (it needn't be there then).
@@ -186,7 +195,14 @@ impl Guard {
         if self.closed.iter().any(inside) || self.bios.iter().any(right_in) {
             return Some(Refused::SystemFolder);
         }
-        if is_a_games(&name) || roms.hold(file) {
+        let another = |card: &PathBuf| {
+            card != file && !(card.file_name() == file.file_name() && real.as_deref() == card.parent())
+        };
+        if self.card.as_ref().is_some_and(another) {
+            return Some(Refused::NotTheCard);
+        }
+        // (A card's ending may be a disc image's too: what it is shows below.)
+        if (self.card.is_none() && is_a_games(&name)) || roms.hold(file) {
             return Some(Refused::GameFile);
         }
         let Ok(m) = std::fs::symlink_metadata(file) else { return None };
@@ -199,6 +215,9 @@ impl Guard {
         if m.len() > self.largest(&name) {
             return Some(Refused::TooLarge);
         }
+        if self.card.is_some() {
+            return (!card::may_be(file)).then_some(Refused::NotTheCard);
+        }
         bios::identify_file(file).map(|_| Refused::Bios)
     }
 }
@@ -209,7 +228,8 @@ impl Guard {
         for f in files {
             let to = roots.get(f.root).map(|r| Path::new(&r.path).join(&f.rel)).unwrap_or_default();
             let largest = self.largest(&lower_name(&to).unwrap_or_default());
-            if f.size > largest || self.refuses(&to).is_some() {
+            let another_size = self.card.is_some() && !ps2card::is_size(f.size);
+            if f.size > largest || another_size || self.refuses(&to).is_some() {
                 return Err(Error::NotAllowed(to));
             }
         }
