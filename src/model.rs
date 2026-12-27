@@ -280,6 +280,11 @@ impl ItchHeld {
         matches!(self, ItchHeld::Key | ItchHeld::NoProton | ItchHeld::NoProgram | ItchHeld::Several)
     }
 
+    /// It was only about which program is the game, and the player has said that.
+    pub fn answered(self, runs: &ItchProton) -> bool {
+        matches!(self, ItchHeld::NoProgram | ItchHeld::Several) && runs.program.is_some()
+    }
+
     /// Why, in Edit → Installation.
     pub fn why(self) -> &'static str {
         match self {
@@ -287,8 +292,12 @@ impl ItchHeld {
             ItchHeld::NoProton => {
                 "No Proton found. Install one in Steam, or GE-Proton with ProtonUp-Qt, to start it without the itch app."
             }
-            ItchHeld::NoProgram => "Lodestar can't tell which program is the game. Choose it to start it with Proton.",
-            ItchHeld::Several => "It has several programs. Choose the game's to start it with Proton.",
+            ItchHeld::NoProgram => {
+                "Lodestar can't tell which program is the game. To start it with Proton, set Starts with to Proton in Edit → Installation and choose it."
+            }
+            ItchHeld::Several => {
+                "It has several programs. Play asks which one is the game, then starts it with Proton."
+            }
             ItchHeld::Key => "This game signs in through the itch app. With Proton that part may not work.",
             ItchHeld::Sandbox => "This game runs in the itch app's sandbox. With Proton it runs outside it.",
             ItchHeld::Command => "You gave this game a launch command in the itch app. Proton doesn't use it.",
@@ -375,12 +384,14 @@ impl Install {
     pub const PROTON: &str = "proton";
 
     /// The one of a game's `installs` that Play goes through: the player's pick (`launch_via`) while it is there,
-    /// else the scan's. A Windows game from itch that was moved to Proton stays with it ([`ItchHeld::keeps_proton`]).
+    /// else the scan's. A Windows game from itch that was moved to Proton stays with it ([`ItchHeld::keeps_proton`]),
+    /// and one with several programs goes there once the player chose one.
     pub fn used<'a>(installs: &'a [Install], launch_via: Option<&str>, itch: &ItchProton) -> Option<&'a Install> {
         let of = |via: &str| installs.iter().find(|i| i.via == via);
         let held = installs.iter().find_map(|i| i.itch.as_ref()).and_then(|i| i.held);
         let stays = itch.asked && held.is_some_and(ItchHeld::keeps_proton);
-        launch_via.and_then(of).or_else(|| of(Install::PROTON).filter(|_| stays)).or(installs.first())
+        let chosen = held == Some(ItchHeld::Several) && itch.program.is_some();
+        launch_via.and_then(of).or_else(|| of(Install::PROTON).filter(|_| stays || chosen)).or(installs.first())
     }
 
     /// The launcher's name for the UI.
@@ -1468,7 +1479,8 @@ impl Game {
     /// What there is to know about that choice for a Windows game from itch.
     pub fn starts_with_note(&self) -> Option<&'static str> {
         let itch = self.itch_game()?;
-        match itch.held {
+        let held = itch.held.filter(|h| !(self.itch_with_proton() && h.answered(&self.edits.itch)));
+        match held {
             Some(h) if self.edits.launch_via.as_deref() != Some(Install::ITCH) => Some(h.why()),
             _ if self.itch_with_proton() => Some(ITCH_UPDATES),
             _ => None,

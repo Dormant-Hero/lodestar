@@ -192,9 +192,12 @@ fn the_players_choices_are_laid_over_the_scans() {
         prefix: Some(h.at("pfx")),
         ..Default::default()
     };
-    // On Automatic this game stays with the app, whatever is set for Proton.
-    let auto = game(&g, UserEdits { itch: itch.clone(), ..Default::default() });
+    // On Automatic this game stays with the app, whatever else is set for Proton, until its program is chosen.
+    let unknown = ItchProton { program: None, ..itch.clone() };
+    let auto = game(&g, UserEdits { itch: unknown, ..Default::default() });
     assert!(!auto.itch_with_proton() && matches!(auto.launch, Some(LaunchSpec::Url(_))));
+    let auto = game(&g, UserEdits { itch: itch.clone(), ..Default::default() });
+    assert!(auto.itch_with_proton() && matches!(auto.launch, Some(LaunchSpec::Command { .. })));
     let own = game(&g, UserEdits { itch, launch_via: Some("proton".into()), ..Default::default() });
     assert!(own.itch_with_proton());
     assert_eq!(own.itch_game().unwrap().held, Some(ItchHeld::Several));

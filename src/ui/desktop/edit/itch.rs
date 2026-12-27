@@ -32,6 +32,7 @@ impl EditDlg {
         // Why Automatic leaves it to the app; what Proton means for such a game too.
         if let Some(h) = held
             && self.launch_via.as_deref() != Some(Install::ITCH)
+            && !(own.is_some() && h.answered(&self.itch))
         {
             hint_text(ui, h.why(), pal);
         }
@@ -208,6 +209,7 @@ mod tests {
         assert!(d.problem().is_some());
         d.itch.program = Some("/g/b.exe".into());
         assert!(d.problem().is_none());
+        assert!(!texts(&mut d).contains(ItchHeld::NoProgram.why()), "it is chosen");
 
         let mut l = g.clone();
         assert_eq!((l.starts_with().as_str(), l.launch_vias()), ("Automatic (itch app)", vec!["itch"]));

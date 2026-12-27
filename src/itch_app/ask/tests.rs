@@ -105,6 +105,28 @@ fn the_program_is_asked_for_once() {
     assert!(st.itch_launch_gate(id));
 }
 
+/// Chosen in Edit instead: Automatic is Proton then, and only the saves are left to ask about.
+#[test]
+fn a_program_chosen_in_edit_is_not_asked_for() {
+    let (t, mut st, id) = looking(Some(ItchHeld::Several));
+    let g = game(&st, id);
+    assert_eq!(
+        (g.starts_with().as_str(), g.starts_with_note()),
+        ("Automatic (itch app)", Some(ItchHeld::Several.why()))
+    );
+    let mut e = g.edits.clone();
+    e.itch.program = Some(t.path().join("games/valley/b.exe"));
+    st.set_edits(id, e);
+    st.reload_library();
+    let g = game(&st, id);
+    assert_eq!(g.starts_with(), "Automatic (Proton)");
+    assert_ne!(g.starts_with_note(), Some(ItchHeld::Several.why()));
+    assert!(g.itch_saves_by_app(), "not started with Proton yet");
+    st.itch.ask = None;
+    assert!(!st.itch_launch_gate(id));
+    assert_eq!(st.itch.ask, Some(Ask { id, kind: AskKind::Looking }));
+}
+
 #[test]
 fn a_start_that_cant_ask_uses_the_itch_app_until_its_answered() {
     let (_t, mut st, id) = library(None);
