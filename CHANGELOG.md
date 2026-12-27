@@ -21,6 +21,14 @@
   Hyprland may keep them on the screen.
 
 ### Save backups
+- **PlayStation 2 saves are backed up: whole PCSX2 memory cards.** A card holds many games' saves in one file, so it has
+  a place of its own under "Memory cards" on the Save backups page, with the games on it. It is backed up once after you
+  played a PlayStation 2 game in PCSX2, and with "Back up all", when something on it changed. A card can have its own
+  choice of when it is backed up and how long its backups are kept.
+- **Restoring a memory card brings back every game on it.** Lodestar says so first, names the games that changed since
+  that backup, and backs up the card as it is now. Restoring several games at once leaves memory cards alone.
+- A PlayStation 2 game's page says which card its saves are on. Cards that PCSX2 keeps as folders, and save states,
+  aren't backed up yet.
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the
   games you played are backed up by themselves once it is back.
 - **A folder you add yourself gets its tick once Lodestar knows that it holds the game's saves**: by its files' names, or

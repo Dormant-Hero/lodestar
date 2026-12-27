@@ -101,6 +101,13 @@ impl ControllerUi {
             }
         }
         given_items(st, id, &mut v);
+        // Its saves are on memory cards: each has its own backups.
+        if let Some(crate::saves_app::SaveStatus::OnCard(on)) = &status {
+            for c in on.cards() {
+                v.push(Item::action(format!("Show {}", c.name), Act::BackupsGame(c.key.clone())));
+            }
+            return v;
+        }
         let blocked = st.restore_waits(id);
         if blocked {
             let name = crate::ui::launching::running(st).map(|r| crate::ui::game_name(st, r));
@@ -177,17 +184,7 @@ impl ControllerUi {
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }
         }
-        let (all, own) = (&st.config.save_backups, game_rules(st, Some(id)));
-        let or_same = |own: Option<String>| own.unwrap_or_else(|| "Same as all games".into());
-        v.push(Item::heading("This game"));
-        v.push(
-            Item::value("When to back up", or_same(own.when().map(When::label)), Act::SavesWhenMenu(Some(id)))
-                .with_help(own.when().unwrap_or(all.when()).says()),
-        );
-        v.push(
-            Item::value("How long to keep backups", or_same(own.keep().map(Keep::label)), Act::SavesKeepMenu(Some(id)))
-                .with_help(own.keep().unwrap_or(all.keep_rule()).says_of_one()),
-        );
+        own_choices(st, id, "This game", &mut v);
         if let Some(c) = view.cloud.or(view.cloud_partly) {
             v.push(Item::info(cloud_name(c), cloud_note(c, view.cloud_heroic)));
         }
@@ -563,7 +560,7 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
         st.fuller_backup_note(id, backup),
         st.given_note(id, backup),
         st.offers_note(id, backup),
-        Some(RESTORE_NOTE.to_string()),
+        (!crate::saves_app::cards::is_card_id(id)).then(|| RESTORE_NOTE.to_string()),
         st.accounts_note(id, backup),
         st.left_note(id, backup),
         st.emulated_note(id, backup),
@@ -573,9 +570,24 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
     notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
 }
 
+/// When a game, or a memory card, is backed up and how long its backups are kept.
+pub(super) fn own_choices(st: &AppState, id: GameId, head: &str, v: &mut Vec<Item>) {
+    let (all, own) = (&st.config.save_backups, game_rules(st, Some(id)));
+    let or_same = |own: Option<String>| own.unwrap_or_else(|| "Same as all games".into());
+    v.push(Item::heading(head));
+    v.push(
+        Item::value("When to back up", or_same(own.when().map(When::label)), Act::SavesWhenMenu(Some(id)))
+            .with_help(own.when().unwrap_or(all.when()).says()),
+    );
+    v.push(
+        Item::value("How long to keep backups", or_same(own.keep().map(Keep::label)), Act::SavesKeepMenu(Some(id)))
+            .with_help(own.keep().unwrap_or(all.keep_rule()).says_of_one()),
+    );
+}
+
 /// The game's own choices.
 fn game_rules(st: &AppState, id: Option<GameId>) -> crate::saves::GameRules {
-    let g = id.and_then(|id| st.library.get(id));
+    let g = id.and_then(|id| st.saves_game(id));
     g.map(|g| st.game_rules(g)).unwrap_or_default()
 }
 

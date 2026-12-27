@@ -11,8 +11,6 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
-// (The pages use the rest of it next.)
-#[allow(dead_code)]
 pub mod cards;
 pub mod doubt;
 mod given;
@@ -167,7 +165,6 @@ impl BackedUp {
 
     /// "Restore latest" can put a backup of it back with others, so it can be ticked. Not a memory card: each
     /// has other games' saves too, so it is restored by itself.
-    #[allow(dead_code)]
     pub fn tickable(&self) -> bool {
         self.restorable() && !self.is_card()
     }
