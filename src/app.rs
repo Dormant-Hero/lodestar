@@ -603,7 +603,8 @@ impl AppState {
                 if game.itch_with_proton() {
                     self.itch_keep_prefix(id);
                 }
-                self.notify(cloud_note.unwrap_or_else(|| format!("Starting {what}")));
+                let note = cloud_note.or_else(|| crate::itch_app::ask::back_with_app(&game));
+                self.notify(note.unwrap_or_else(|| format!("Starting {what}")));
             }
             Err(e) => self.notify_error(format!("Couldn't start {what}: {e:#}")),
         }

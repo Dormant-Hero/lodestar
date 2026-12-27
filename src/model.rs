@@ -270,6 +270,12 @@ pub enum ItchHeld {
 }
 
 impl ItchHeld {
+    /// It came up without the player doing anything about the game (an update of it, a drive that isn't there): one
+    /// that was moved to Proton stays with it, as its saves are there.
+    fn keeps_proton(self) -> bool {
+        matches!(self, ItchHeld::Key | ItchHeld::NoProton | ItchHeld::NoProgram | ItchHeld::Several)
+    }
+
     /// Why, in Edit → Installation.
     pub fn why(self) -> &'static str {
         match self {
@@ -363,6 +369,15 @@ impl Install {
     /// The itch app, and Lodestar itself with Proton, for a Windows game from itch.
     pub const ITCH: &str = "itch";
     pub const PROTON: &str = "proton";
+
+    /// The one of a game's `installs` that Play goes through: the player's pick (`launch_via`) while it is there,
+    /// else the scan's. A Windows game from itch that was moved to Proton stays with it ([`ItchHeld::keeps_proton`]).
+    pub fn used<'a>(installs: &'a [Install], launch_via: Option<&str>, itch: &ItchProton) -> Option<&'a Install> {
+        let of = |via: &str| installs.iter().find(|i| i.via == via);
+        let held = installs.iter().find_map(|i| i.itch.as_ref()).and_then(|i| i.held);
+        let stays = itch.asked && held.is_some_and(ItchHeld::keeps_proton);
+        launch_via.and_then(of).or_else(|| of(Install::PROTON).filter(|_| stays)).or(installs.first())
+    }
 
     /// The launcher's name for the UI.
     pub fn label(&self) -> &str {
@@ -1422,12 +1437,28 @@ impl Game {
 
     /// What starts a game that has several ways ([`Game::installs`]): "Automatic (Proton)", "itch app".
     pub fn starts_with(&self) -> String {
-        let via = self.edits.launch_via.as_ref().and_then(|v| self.installs.iter().find(|i| i.via == *v));
-        match (via, self.installs.first()) {
-            (Some(i), _) => i.label().to_string(),
-            (None, Some(i)) => format!("Automatic ({})", i.label()),
-            (None, None) => "Automatic".into(),
+        let chosen = self.edits.launch_via.as_ref().is_some_and(|v| self.installs.iter().any(|i| i.via == *v));
+        match self.install_used() {
+            Some(i) if chosen => i.label().to_string(),
+            Some(i) => format!("Automatic ({})", i.label()),
+            None => "Automatic".into(),
         }
+    }
+
+    fn install_used(&self) -> Option<&Install> {
+        Install::used(&self.installs, self.edits.launch_via.as_deref(), &self.edits.itch)
+    }
+
+    /// A game from itch whose saves so far are where the itch app runs it: it was never started with Proton, or the
+    /// app is what starts it now. Also while it isn't installed.
+    pub fn itch_saves_by_app(&self) -> bool {
+        let via = self.edits.launch_via.as_deref();
+        let by_proton = if self.installs.is_empty() {
+            self.edits.itch.prefix.is_some()
+        } else {
+            self.itch_with_proton() && (self.edits.itch.asked || via == Some(Install::PROTON))
+        };
+        self.source == Source::Itch && (via == Some(Install::ITCH) || !by_proton)
     }
 
     /// What there is to know about that choice for a Windows game from itch.
@@ -1453,8 +1484,7 @@ impl Game {
 
     /// A Windows game from itch that Lodestar starts itself, with Proton.
     pub fn itch_with_proton(&self) -> bool {
-        let via = self.edits.launch_via.as_ref().and_then(|v| self.installs.iter().find(|i| i.via == *v));
-        via.or(self.installs.first()).is_some_and(|i| i.via == Install::PROTON)
+        self.install_used().is_some_and(|i| i.via == Install::PROTON)
     }
 
     /// An empty game (the starting point of Add Game → Manually…).
@@ -1501,6 +1531,8 @@ impl Game {
     /// Apply `edits` over the source values (keeps the source values in `source_meta`).
     pub fn with_edits_applied(mut self) -> Game {
         self.source_meta = self.meta.clone();
+        // The launcher the user picked, while it still has the game.
+        let used = self.install_used().filter(|i| Some(*i) != self.installs.first()).cloned();
         let e = &self.edits;
         let m = &mut self.meta;
         fn over<T: Clone>(slot: &mut Option<T>, v: &Option<T>) {
@@ -1550,10 +1582,9 @@ impl Game {
                 *slot = None;
             }
         }
-        // The launcher the user picked, while it still has the game.
-        if let Some(i) = e.launch_via.as_ref().and_then(|v| self.installs.iter().find(|i| i.via == *v)) {
-            self.launch = Some(i.launch.clone());
-            self.install_dir.clone_from(&i.install_dir);
+        if let Some(i) = used {
+            self.launch = Some(i.launch);
+            self.install_dir = i.install_dir;
             if i.size_bytes.is_some() {
                 self.size_bytes = i.size_bytes;
             }

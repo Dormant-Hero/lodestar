@@ -407,6 +407,7 @@ impl GameInfo {
             .then(|| g.source_id.clone())
             .filter(|s| !s.is_empty() && !s.contains('/'));
         let (stores, syncs) = store_and_sync(g);
+        let by_itch = g.itch_saves_by_app();
         GameInfo {
             id: g.id,
             game: super::archive::GameRef {
@@ -423,11 +424,15 @@ impl GameInfo {
             }),
             steam_appid: g.steam_appid().map(u64::from),
             gog_id: (g.source == Source::Gog).then(|| g.source_id.parse().ok()).flatten(),
-            launch_prefix: options_prefix(g).or(crate::launch::ActionVars::of(g).prefix.map(PathBuf::from)),
+            launch_prefix: options_prefix(g).or_else(|| match g.source {
+                Source::Itch if by_itch => None,
+                // (Not what the last scan had for it, when it isn't installed now.)
+                Source::Itch if g.installs.is_empty() => g.edits.itch.prefix.clone(),
+                _ => crate::launch::ActionVars::of(g).prefix.map(PathBuf::from),
+            }),
             heroic_app: heroic,
             epic_launcher: g.source == Source::Epic && is_epic_launcher(g),
-            itch: g.source == Source::Itch
-                && matches!(&g.launch, Some(crate::model::LaunchSpec::Url(u)) if u.starts_with("itch:")),
+            itch: by_itch,
             own,
             off,
             stores,
@@ -3914,8 +3919,9 @@ mod tests {
         game.platform = Some("linux".into());
         assert_eq!(prefix_of(&info(&game), &h.env), None);
         game.platform = Some("windows".into());
-        game.launch = Some(LaunchSpec::Command { program: "x".into(), args: vec![], cwd: None, env: vec![] });
-        assert!(!info(&game).itch);
+        game.edits.itch.prefix = Some("/games/its-own".into());
+        let g = info(&game);
+        assert_eq!((g.itch, g.launch_prefix), (false, Some("/games/its-own".into())));
     }
 
     /// `WINEPREFIX` in the options counts when Lodestar starts the game itself; a launcher starts

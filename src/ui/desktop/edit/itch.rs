@@ -13,8 +13,8 @@ impl EditDlg {
     /// How the scan would start it with Proton, when that is what Play does as edited here.
     fn itch_proton(&self) -> Option<ItchProton> {
         self.itch_game()?;
-        let via = self.launch_via.as_ref().and_then(|v| self.installs.iter().find(|i| i.via == *v));
-        let i = via.or(self.installs.first()).filter(|i| i.via == Install::PROTON)?;
+        let used = Install::used(&self.installs, self.launch_via.as_deref(), &self.itch);
+        let i = used.filter(|i| i.via == Install::PROTON)?;
         Some(ItchProton::of(&i.launch))
     }
 

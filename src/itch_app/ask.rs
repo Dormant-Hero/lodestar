@@ -162,6 +162,15 @@ pub(crate) fn by_app(g: &Game) -> Game {
     g
 }
 
+/// Said when `g`, which was moved to Proton, starts with the itch app again and the player didn't choose that for it.
+pub(crate) fn back_with_app(g: &Game) -> Option<String> {
+    let back = g.edits.itch.asked && g.edits.launch_via.is_none() && g.itch_game().is_some() && !g.itch_with_proton();
+    back.then(|| {
+        let name = g.display_name();
+        format!("Starting {name} with the itch app. The saves you made with Proton stay with Proton.")
+    })
+}
+
 /// `g` as a start that can't ask anything runs it: with the itch app until the question is answered.
 pub(crate) fn unasked(g: &Game) -> Game {
     if asks(g) { by_app(g) } else { g.clone() }
@@ -216,6 +225,7 @@ impl AppState {
 
     fn itch_ways(&self, g: &Game) -> Ways {
         let mut own = g.clone();
+        own.edits.launch_via = Some(Install::PROTON.into());
         if let Some(i) = g.installs.iter().find(|i| i.via == Install::PROTON) {
             own.launch = Some(g.edits.itch.over(&i.launch));
         }

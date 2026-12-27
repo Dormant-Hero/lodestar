@@ -320,7 +320,8 @@ pub(super) fn links_tab(ui: &mut Ui, st: &mut AppState, d: &mut EditDlg, pal: &P
 /// Which launcher Play uses, for a game more than one launcher has installed (an Epic game in
 /// Heroic and in Epic's own launcher). The folder follows the pick unless the user set their own.
 fn starts_with_row(ui: &mut Ui, d: &mut EditDlg, pal: &Pal) {
-    let auto = format!("Automatic ({})", d.installs[0].label());
+    let auto = Install::used(&d.installs, None, &d.itch).map(Install::label).unwrap_or_default();
+    let auto = format!("Automatic ({auto})");
     let current = d.launch_via.as_ref().and_then(|v| d.installs.iter().position(|i| i.via == *v));
     let mut pick: Option<Option<usize>> = None;
     form_row(ui, "Starts with", pal, |ui, w| {
