@@ -157,7 +157,7 @@ pub fn play(
                     say(&format!("{name} is running"));
                 }
                 LaunchEvent::Preparing { step: Some(s), .. } => say(&s.line(&name)),
-                LaunchEvent::Preparing { step: None, .. } => {}
+                LaunchEvent::Preparing { step: None, .. } | LaunchEvent::EndedInError { .. } => {}
                 LaunchEvent::Failed { error, .. } => {
                     // Failed at once: not a play.
                     db.undo_launch(id, prev)?;

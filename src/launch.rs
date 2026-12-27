@@ -101,6 +101,11 @@ pub enum LaunchEvent {
         id: GameId,
         error: String,
     },
+    /// It ran for a moment (at most [`track::EARLY`]) and its command ended with an error. Comes before `Exited`;
+    /// one that failed at once is `Failed` instead.
+    EndedInError {
+        id: GameId,
+    },
     /// A Steam game that hasn't started yet: what Steam does for it now (None: nothing Lodestar
     /// can see, such as an update or a dialog). Sent when it changes.
     Preparing {

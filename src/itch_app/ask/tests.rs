@@ -122,3 +122,34 @@ fn a_start_that_cant_ask_uses_the_itch_app_until_its_answered() {
     g.launch_override = Some(crate::model::LaunchOverride { command: Some("x".into()), ..Default::default() });
     assert_eq!(unasked(&g).launch, g.launch);
 }
+
+#[test]
+fn an_error_with_proton_offers_the_itch_app_until_that_was_tried_too() {
+    let (_t, mut st, id) = library(None);
+    st.no_launch = true;
+    st.itch_ended(id);
+    assert_eq!(st.itch.ask, None, "no error");
+    let fails = |st: &mut AppState| {
+        st.itch.errored = Some(id);
+        st.itch_ended(id);
+        st.itch.ask.as_ref().map(|a| a.kind.clone())
+    };
+    assert_eq!(fails(&mut st), Some(AskKind::Failed));
+    st.itch_answer(Answer::Cancel);
+    assert!(game(&st, id).itch_with_proton());
+    assert_eq!(fails(&mut st), Some(AskKind::Failed), "not tried with the app yet");
+    st.itch_answer(Answer::App);
+    assert_eq!(game(&st, id).starts_with(), "itch app");
+    assert_eq!(fails(&mut st), None, "an error with the app offers nothing");
+
+    // Back to Proton, and it fails again: said, not asked.
+    st.next_launch_via(id);
+    assert!(game(&st, id).itch_with_proton());
+    let said = st.toasts.len();
+    assert_eq!((fails(&mut st), st.toasts.len()), (None, said + 1));
+    // The game was updated.
+    let mut e = game(&st, id).edits.clone();
+    e.itch.failed = Some("an earlier build".into());
+    st.set_edits(id, e);
+    assert_eq!(fails(&mut st), Some(AskKind::Failed));
+}

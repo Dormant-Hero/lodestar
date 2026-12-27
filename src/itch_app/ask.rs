@@ -19,6 +19,8 @@ pub struct ItchState {
     program: Option<PathBuf>,
     /// The question is answered: the next launch of this game isn't asked about again.
     pass: Option<GameId>,
+    /// The launch that just ended with an error, until its game is seen to be over.
+    pub(crate) errored: Option<GameId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +46,8 @@ pub enum AskKind {
     Registry,
     /// It was played, but no saves were found.
     Unknown,
+    /// With Proton it ended with an error soon after it started.
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -64,6 +68,7 @@ impl AskKind {
             AskKind::Copying => "Copying its saves…",
             AskKind::Copy { .. } => "Bring your saves along?",
             AskKind::Registry | AskKind::Unknown => "Start it with Proton?",
+            AskKind::Failed => "It didn't work with Proton",
         }
     }
 
@@ -95,6 +100,9 @@ impl AskKind {
                 "{NEW} You have played it with the itch app, but Lodestar can't tell where its saves are, so it can't \
                  copy them. With Proton the game may start from the beginning."
             ),
+            AskKind::Failed => "The game closed with an error soon after it started. The itch app may do better: it \
+                                starts from now on with that. Edit → Installation changes it back."
+                .into(),
         }
     }
 
@@ -110,6 +118,7 @@ impl AskKind {
             }
             AskKind::Looking => of(&[(Answer::App, "Use the itch app")]),
             AskKind::Copying => vec![],
+            AskKind::Failed => of(&[(Answer::App, "Use the itch app")]),
             AskKind::Copy { .. } => of(&[
                 (Answer::Copy, "Copy saves and start"),
                 (Answer::Proton, "Start without them"),
@@ -176,6 +185,7 @@ fn programs(g: &Game) -> Option<&Vec<PathBuf>> {
 impl AppState {
     /// Before a game starts: true when it may. Else the launch waits for a look at its saves, or an answer.
     pub(crate) fn itch_launch_gate(&mut self, id: GameId) -> bool {
+        self.itch.errored.take_if(|e| *e == id);
         if self.itch.pass.take_if(|p| *p == id).is_some() {
             return true;
         }
@@ -262,6 +272,9 @@ impl AppState {
                 let Some(g) = self.library.get(id) else { return };
                 let mut e = g.edits.clone();
                 e.launch_via = Some(Install::ITCH.into());
+                if ask.kind == AskKind::Failed {
+                    e.itch.failed = g.itch_game().map(|i| i.build.clone());
+                }
                 self.set_edits(id, e);
                 self.launch(id);
             }
@@ -282,6 +295,25 @@ impl AppState {
         let Some(ways) = self.library.get(id).map(|g| self.itch_ways(g)) else { return };
         self.itch.ask = Some(Ask { id, kind: AskKind::Copying });
         self.saves_send(Job::ItchCopy { ways, launch });
+    }
+
+    /// A game is over. One from itch that ended with an error soon after it started with Proton: the itch app is
+    /// offered. A player who went to that app before with this build and is back found that it didn't work either:
+    /// then only that is said, until the game is updated.
+    pub(crate) fn itch_ended(&mut self, id: GameId) {
+        if self.itch.errored.take_if(|e| *e == id).is_none() || self.itch.ask.is_some() {
+            return;
+        }
+        let Some(g) = self.library.get(id).filter(|g| g.itch_with_proton()) else { return };
+        let build = g.itch_game().map(|i| &i.build);
+        if build.is_some() && g.edits.itch.failed.as_ref() == build {
+            let name = g.display_name().to_string();
+            self.notify_error(format!(
+                "{name} closed with an error again. The itch app was tried too, so an update of the game may be needed."
+            ));
+            return;
+        }
+        self.itch.ask = Some(Ask { id, kind: AskKind::Failed });
     }
 
     /// Everything is answered: `id` starts with Proton, now and from now on.

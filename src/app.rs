@@ -1016,8 +1016,15 @@ impl AppState {
         for ev in self.launcher.poll() {
             match ev {
                 LaunchEvent::Started { id } => self.game_started(id),
-                LaunchEvent::Exited { id, secs } => self.game_exited(id, secs),
-                LaunchEvent::Failed { id, error } => self.launch_failed(id, &error),
+                LaunchEvent::Exited { id, secs } => {
+                    self.game_exited(id, secs);
+                    self.itch_ended(id);
+                }
+                LaunchEvent::Failed { id, error } => {
+                    self.launch_failed(id, &error);
+                    self.itch.errored = Some(id);
+                }
+                LaunchEvent::EndedInError { id } => self.itch.errored = Some(id),
                 // Read through `Launcher::steam_step` for the Starting line.
                 LaunchEvent::Preparing { .. } => self.ctx.request_repaint(),
             }

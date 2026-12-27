@@ -121,6 +121,9 @@ pub(crate) const EXIT_GAVE_UP: i32 = 3;
 
 /// A game counts as "failed" when its command exits non-zero this soon.
 pub(super) const FAIL_WINDOW: Duration = Duration::from_secs(10);
+/// A command that ends with an error this soon after the launch says that the game didn't work
+/// (`LaunchEvent::EndedInError`), not that the player closed it.
+pub(super) const EARLY: Duration = Duration::from_secs(120);
 
 /// Where a launch through Steam went, until its game runs.
 #[derive(Default)]
@@ -617,8 +620,15 @@ fn finish_entry(e: &Entry, status: Option<ExitStatus>, ran: Duration, end: Insta
             id: e.id,
             error: format!("{how}{tail} (log: {})", tilde(&e.log, dirs::home_dir().as_deref())),
         });
+    } else if ended_in_error(e, e.created.elapsed()) {
+        events.push(LaunchEvent::EndedInError { id: e.id });
     }
     events.push(LaunchEvent::Exited { id: e.id, secs });
+}
+
+/// Whether the launch's command ended with an error by itself, `after` it was started.
+fn ended_in_error(e: &Entry, after: Duration) -> bool {
+    !e.stopping && after < EARLY && e.child_done.flatten().is_some_and(|st| !st.success())
 }
 
 /// `Mode::Process`: over when the started process is (an adopted one: when its known process,
@@ -3316,6 +3326,23 @@ mod tests {
             steam_said: Default::default(),
             step_since: None,
         }
+    }
+
+    #[test]
+    fn an_early_error_is_told_apart_from_a_game_the_player_closed() {
+        use std::os::unix::process::ExitStatusExt;
+        let secs = Duration::from_secs;
+        let mut e = steam_entry(Instant::now());
+        assert!(!ended_in_error(&e, secs(30)), "still running, or no command of ours");
+        e.child_done = Some(None);
+        assert!(!ended_in_error(&e, secs(30)), "how it ended isn't known");
+        e.child_done = Some(Some(ExitStatus::from_raw(0)));
+        assert!(!ended_in_error(&e, secs(30)));
+        e.child_done = Some(Some(ExitStatus::from_raw(1 << 8)));
+        assert!(ended_in_error(&e, secs(30)));
+        assert!(!ended_in_error(&e, EARLY), "played for a while");
+        e.stopping = true;
+        assert!(!ended_in_error(&e, secs(30)), "the player stopped it");
     }
 
     /// Heroic's set-up of a game runs from the game's folder, and the same process can become the

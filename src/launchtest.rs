@@ -123,6 +123,7 @@ pub fn run(db: &Db, config: &Config, o: &Opts) -> anyhow::Result<()> {
                     println!("{} EXITED after {secs}s of tracked play", stamp(t0));
                     return Ok(());
                 }
+                LaunchEvent::EndedInError { .. } => println!("its command ended with an error"),
                 LaunchEvent::Failed { error, .. } => {
                     println!("{} FAILED: {error}", stamp(t0));
                     return Ok(());

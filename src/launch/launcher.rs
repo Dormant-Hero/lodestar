@@ -593,7 +593,7 @@ impl Launcher {
                         self.scripts.spawn(s.after_start.clone(), s.env.clone(), s.cwd.clone(), false);
                     }
                 }
-                LaunchEvent::Failed { .. } => {}
+                LaunchEvent::Failed { .. } | LaunchEvent::EndedInError { .. } => {}
                 LaunchEvent::Preparing { id, step } => match step {
                     Some(s) => {
                         // Once per step, not for each of its progress lines.

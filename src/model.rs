@@ -302,6 +302,9 @@ pub struct ItchProton {
     /// The player was asked about the saves it has with the itch app, or there was nothing to ask.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub asked: bool,
+    /// The build (`ItchGame::build`) the player went back to the itch app with, as it ended in an error with Proton.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
 }
 
 impl ItchProton {
@@ -319,6 +322,7 @@ impl ItchProton {
             proton: get("PROTONPATH"),
             prefix: get("WINEPREFIX"),
             asked: false,
+            failed: None,
         }
     }
 
