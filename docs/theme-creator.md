@@ -71,8 +71,8 @@ a name. Under a text field, *Now:* shows the text as it will read.
 has a logo"), only when it's missing, or on a condition like `{game.year} > 2010`. Under a
 condition, *Now:* says whether it holds for the game in the preview and what each value in it
 is (`Now: false · {game.year} is “2004”`), so you can see why an element shows or stays hidden.
-**＋ Value** beside a condition lists texts and pictures as well as yes/no values, as a condition can
-test any of them; a yes/no value that is off reads *empty (false)*.
+**＋ Value** beside a condition lists the yes/no values first, then texts and pictures, as a condition
+can test any of them; a yes/no value that is off reads *empty (false)*.
 
 ### Changes for one variant, screen shape or console
 

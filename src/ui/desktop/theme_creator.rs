@@ -981,23 +981,13 @@ fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: 
         if ui.add(egui::TextEdit::singleline(&mut q).hint_text("Search").desired_width(f32::INFINITY)).changed() {
             ui.data_mut(|m| m.insert_temp(q_id, q.clone()));
         }
-        let ql = q.to_lowercase();
         egui::ScrollArea::vertical()
             .max_height((ctx.content_rect().height() * 0.62).clamp(300.0, 680.0))
             .min_scrolled_height((ctx.content_rect().height() * 0.62).clamp(300.0, 680.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for g in bindings::groups() {
-                    let items: Vec<&bindings::Binding> = bindings::ALL
-                        .iter()
-                        .filter(|b| b.group == g)
-                        .filter(|b| bindings::offered(b, target.kind, target.desktop))
-                        .filter(|b| ql.is_empty() || b.label.to_lowercase().contains(&ql) || b.key.contains(&ql))
-                        .collect();
-                    if items.is_empty() {
-                        continue;
-                    }
-                    widgets::heading(ui, g, pal);
+                for (heading, items) in bindings::listed(target.kind, target.desktop, &q) {
+                    widgets::heading(ui, heading, pal);
                     for b in items {
                         ui.horizontal(|ui| {
                             let r = ui
