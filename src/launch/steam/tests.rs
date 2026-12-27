@@ -75,6 +75,7 @@ const REAPER: &str = "/home/u/.local/share/Steam/ubuntu12_32/reaper|SteamLaunch|
 fn steam_processes() {
     assert!(is_steam_main(&s(&["/home/u/.local/share/Steam/steamrt64/steam"])));
     assert!(is_steam_main(&s(&[FLATPAK_STEAM])));
+    assert!(is_steam_main(&s(&["/home/u/.steam/debian-installation/steamrt64/steam"])));
     assert!(is_steam_main(&s(&["/home/u/.local/share/Steam/ubuntu12_32/steam"])));
     assert!(!is_steam_main(&s(&["./steamwebhelper"])));
     assert!(!is_steam_main(&s(&["/usr/bin/steam"])), "the launcher script isn't the client");
@@ -89,6 +90,7 @@ fn steam_processes() {
         s(&["/bin/sh", "/usr/bin/steam", "-silent"]),
         s(&["/bin/bash", "/usr/lib/steam/steam"]),
         s(&["bash", "/home/u/.local/share/Steam/steam.sh", "-srt-logger-opened"]),
+        s(&["bash", "/home/u/.steam/debian-installation/steam.sh"]),
         s(&["/usr/bin/flatpak", "run", "--branch=stable", "com.valvesoftware.Steam"]),
     ] {
         assert!(runs(std::slice::from_ref(&c)), "{c:?}");

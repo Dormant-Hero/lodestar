@@ -1433,10 +1433,7 @@ pub(crate) fn is_heroic_process(cmdline: &[String]) -> bool {
 /// `…/ubuntu12_32/steam` and `steamwebhelper` (native or Flatpak). Never the game: games run
 /// through `reaper` / Proton, which have other names.
 pub(crate) fn is_steam_client_process(cmdline: &[String]) -> bool {
-    cmdline.first().is_some_and(|a| {
-        let b = base_name(a);
-        b == "steamwebhelper" || (b == "steam" && (a.contains("ubuntu12_32") || a.contains("Steam/")))
-    })
+    steam_ctl::is_steam_main(cmdline) || cmdline.first().is_some_and(|a| base_name(a) == "steamwebhelper")
 }
 
 /// Heroic's main (Electron browser) process: not one of its `--type=…` helpers.

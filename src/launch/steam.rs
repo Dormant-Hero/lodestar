@@ -125,20 +125,21 @@ pub fn shutdown_argv(flatpak: bool) -> (String, Vec<String>) {
 // ---------------------------------------------------------------------------------------------
 // Processes
 
-/// The Steam client's main process: `…/ubuntu12_32/steam`, `…/Steam/steamrt64/steam` (native or
-/// Flatpak, seen from the host). Not steamwebhelper, the reaper or a game.
+/// The Steam client's main process: `…/ubuntu12_32/steam`, `…/steamrt64/steam` (native or Flatpak,
+/// seen from the host; Steam's folder can have any name). Not steamwebhelper, the reaper or a game.
 pub fn is_steam_main(cmdline: &[String]) -> bool {
-    cmdline.first().is_some_and(|a| base_name(a) == "steam" && (a.contains("ubuntu12_32") || a.contains("Steam/")))
+    let its_folder = |a: &str| ["ubuntu12_32", "steamrt64/", "Steam/"].iter().any(|d| a.contains(d));
+    cmdline.first().is_some_and(|a| base_name(a) == "steam" && its_folder(a))
 }
 
 /// Steam is still starting: its launcher scripts (`/usr/bin/steam`, `/usr/lib/steam/steam`,
-/// `…/Steam/steam.sh`, `flatpak run com.valvesoftware.Steam`) run before the client does (Steam
+/// `…/steam.sh`, `flatpak run com.valvesoftware.Steam`) run before the client does (Steam
 /// autostarting at login takes a few seconds there).
 pub fn is_steam_starting(cmdline: &[String]) -> bool {
     let script = |a: &String| {
         a == "/usr/bin/steam"
             || a == "/usr/lib/steam/steam"
-            || a.ends_with("/Steam/steam.sh")
+            || a.ends_with("/steam.sh")
             || a.ends_with("/usr/games/steam")
     };
     let flatpak = cmdline.first().is_some_and(|a| base_name(a) == "flatpak")
