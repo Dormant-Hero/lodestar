@@ -42,16 +42,16 @@ fn half(b: &[u8], at: usize) -> u16 {
 /// bytes, whether an odd number of them has each digit of the place set, and clear; all of it inverted.
 fn checked(page: &[u8], after: &[u8]) -> bool {
     let of_part = |part: &[u8]| {
-        let mut odd = [[false; 10]; 2];
+        let mut odd = [[false; 2]; 10];
         for place in (0..part.len() * 8).filter(|p| part[p / 8] >> (p % 8) & 1 == 1) {
-            for digit in 0..10 {
+            for (digit, odd) in odd.iter_mut().enumerate() {
                 let set = place >> digit & 1;
-                odd[set][digit] = !odd[set][digit];
+                odd[set] = !odd[set];
             }
         }
         // (The first three digits are the bit's place in its byte.)
         let bits = |set: usize, digits: std::ops::Range<usize>| {
-            digits.clone().filter(|d| !odd[set][*d]).map(|d| 1u8 << (d - digits.start)).sum::<u8>()
+            digits.clone().filter(|d| !odd[*d][set]).map(|d| 1u8 << (d - digits.start)).sum::<u8>()
         };
         [bits(0, 0..3) | bits(1, 0..3) << 4, bits(0, 3..10), bits(1, 3..10)]
     };

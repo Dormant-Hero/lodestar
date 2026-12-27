@@ -86,12 +86,14 @@ impl AppState {
         ))
     }
 
-    /// The question's Restore: backups of a game that isn't in the library are `id`'s from now on.
+    /// `restore_part` of everything the backup holds.
+    #[cfg(test)]
     pub fn restore_to(&mut self, id: GameId, backup: PathBuf) {
         self.restore_part(id, backup, &super::cards::Pick::Whole);
     }
 
-    /// The same for what was picked of a memory card's backup.
+    /// The question's Restore: backups of a game that isn't in the library are `id`'s from now on. `pick`: what
+    /// was picked of a memory card's backup.
     pub fn restore_part(&mut self, id: GameId, backup: PathBuf, pick: &super::cards::Pick) {
         // (Refused below, saying why: nothing is given then.)
         let waits = self.saves.restoring.is_some() || self.restore_waits(id);
