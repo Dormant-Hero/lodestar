@@ -299,6 +299,16 @@ fn wide_panels_leave_the_page_its_room_in_a_small_window() {
     assert_eq!(page(&w), 240.0);
 }
 
+/// Beside a wide sidebar the grid keeps its room, and so does the details panel at its narrowest.
+#[test]
+fn a_wide_sidebar_leaves_the_games_and_the_details_panel_their_room() {
+    let mut w = Window::new(DesktopView::Grid);
+    w.drag(SidePanel::Sidebar, 400.0);
+    w.resize(800.0);
+    assert_eq!((w.width_of(SidePanel::Sidebar), w.width_of(SidePanel::Details)), (340.0, 220.0));
+    assert_eq!(w.kept(SidePanel::Sidebar), Some(380.0));
+}
+
 /// Settings → Appearance has the way back, only while the theme in use has a dragged panel, and
 /// it changes no other theme.
 #[test]
