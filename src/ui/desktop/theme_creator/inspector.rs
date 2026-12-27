@@ -14,7 +14,6 @@ use crate::theme::*;
 use controls::{Asked, Edit, Panel};
 use egui::{Id, RichText, Ui};
 use header::Command;
-use std::collections::HashMap;
 
 mod controls;
 mod header;
@@ -89,28 +88,6 @@ impl RawPane {
             }
         }
     }
-}
-
-/// `text` with its values as the preview shows them.
-pub fn resolve(values: &HashMap<&'static str, String>, text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let after = &rest[open + 1..];
-        match after.find('}') {
-            Some(close) => {
-                out.push_str(values.get(after[..close].trim()).map(String::as_str).unwrap_or(""));
-                rest = &after[close + 1..];
-            }
-            None => {
-                out.push_str(&rest[open..]);
-                rest = "";
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 /// The settings panel, `height` high: the header pinned at the top, the settings under it
@@ -467,7 +444,6 @@ fn paste_over(doc: &mut Doc, layer: &Layer, view: ViewKind, p: &ElPath, text: &s
 /// The scroll under the header: the selected element's settings, or the view's own.
 fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     let ctx = ui.ctx().clone();
-    let values = d.pv.binding_values(st, d.doc.as_ref(), d.view);
     let Some(doc) = d.doc.as_ref() else { return };
     // A group is held open for one element: another selection, or none, lets go of it.
     let selected = d.sel.as_ref().map(|p| (d.view, p));
@@ -526,7 +502,7 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
     };
     let console = console.map(|k| super::preview::console_label(&k, st));
     let problems = d.doc.as_ref().map(|doc| kept::problems(doc, d.view, &p, &shown)).unwrap_or_default();
-    let look = Look { values: &values, fonts: &fonts, palette: &palette, console, problems: &problems };
+    let look = Look { fonts: &fonts, palette: &palette, console, problems: &problems };
     let asked = settings(ui, st, d, kind, &p, look, pal);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -592,7 +568,6 @@ fn body(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal) {
 
 /// What the settings of an element are drawn with besides the element itself.
 struct Look<'a> {
-    values: &'a HashMap<&'static str, String>,
     fonts: &'a [String],
     palette: &'a Palette,
     /// The name of the console the preview shows.
@@ -611,7 +586,7 @@ fn settings(
     look: Look,
     pal: &Pal,
 ) -> Option<Asked> {
-    let Look { values, fonts, palette, console, problems } = look;
+    let Look { fonts, palette, console, problems } = look;
     let shown = shown_stack(d);
     let doc = d.doc.as_ref()?;
     let place = Place { parent: parent(&doc.file, d.view, p), desktop: false, base: d.layer == Layer::Base };
@@ -626,6 +601,7 @@ fn settings(
             d.insp.search.clear();
         }
     }
+    let value = |binding: &str| d.pv.value_now(st, Some(doc), d.view, binding);
     let condition = |cond: &str| {
         let now = d.pv.condition_now(st, Some(doc), d.view, cond);
         controls::condition_line(now.holds, &now.values)
@@ -635,7 +611,7 @@ fn settings(
         palette,
         body_text: doc.file.desktop.body_text(),
         fonts,
-        values,
+        value: &value,
         condition: Some(&condition),
         view: d.view,
         base: units::Base::new(place.parent, place.desktop, d.pv.shape.ratio()),

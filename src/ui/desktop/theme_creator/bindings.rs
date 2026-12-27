@@ -1,6 +1,8 @@
 //! The values a theme can show (`{game.name}`, `{art.cover}` …), in plain words, for the
 //! bindings picker. The list follows theme/model.rs.
 
+use crate::theme::render::expr::{bindings_in, indexed, without_filters};
+
 /// What a value is good for (which fields the picker offers it in).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
@@ -143,6 +145,20 @@ pub fn find(key: &str) -> Option<&'static Binding> {
     ALL.iter().find(|b| b.key == key)
 }
 
+/// `b` is always empty on a controller screen: the values of a desktop part, and of an item's
+/// place in a list all but the focus, which a controller screen's items have too.
+fn desktop_only(b: &Binding) -> bool {
+    matches!(b.group, "Desktop window" | "Repeated box" | "This element")
+        || b.key.starts_with("item.") && b.key != "item.focused"
+}
+
+/// The picker offers `b` for a field that takes `kind`, of a desktop part (`desktop`) or of a
+/// controller screen: a condition (`Flag`) can test every value but a picture's whole one.
+pub fn offered(b: &Binding, kind: Use, desktop: bool) -> bool {
+    let fits = if kind == Flag { b.kind != Whole } else { b.kind == kind };
+    fits && (desktop || !desktop_only(b))
+}
+
 /// A value as the picker shows it beside its binding: a file by its name only, and an empty
 /// value as "empty", with what that means in a condition for a value made for conditions.
 pub fn shown(b: &Binding, value: &str) -> String {
@@ -157,42 +173,51 @@ pub fn shown(b: &Binding, value: &str) -> String {
     value.to_string()
 }
 
-/// The groups in order.
-pub fn groups() -> Vec<&'static str> {
-    let mut g: Vec<&str> = vec![];
-    for b in ALL {
-        if !g.contains(&b.group) {
-            g.push(b.group);
+/// The heading of the values a condition's list opens with.
+const TESTED_MOST: &str = "Yes or no, or one of a few words";
+
+/// The values the picker lists for a field that takes `kind` (`offered`), under their headings:
+/// those `search` finds, by group. A condition's list opens with the values made for conditions
+/// (`Flag`), the ones tested most.
+pub fn listed(kind: Use, desktop: bool, search: &str) -> Vec<(&'static str, Vec<&'static Binding>)> {
+    let search = search.to_lowercase();
+    let flags_first = kind == Flag && search.is_empty();
+    let found = |b: &&Binding| b.label.to_lowercase().contains(&search) || b.key.contains(&search);
+    let mut values: Vec<&Binding> = ALL.iter().filter(|b| offered(b, kind, desktop)).filter(found).collect();
+    if flags_first {
+        values.sort_by_key(|b| b.kind != Flag);
+    }
+    let mut out: Vec<(&str, Vec<&Binding>)> = vec![];
+    for b in values {
+        let heading = if flags_first && b.kind == Flag { TESTED_MOST } else { b.group };
+        match out.iter_mut().find(|(h, _)| *h == heading) {
+            Some((_, under)) => under.push(b),
+            None => out.push((heading, vec![b])),
         }
     }
-    g
+    out
 }
 
-/// The `{…}` keys in a text that Lodestar doesn't know (typos).
-pub fn unknown_in(text: &str) -> Vec<String> {
+/// Lodestar has the value `key` names, or the list it names an item of (`game.tags[0]`).
+pub fn known(key: &str) -> bool {
+    find(indexed(key).0).is_some()
+}
+
+/// The `{…}` keys in a text that Lodestar doesn't know (typos), once each.
+pub fn unknown_in(text: &str) -> Vec<&str> {
     let mut out = vec![];
-    let mut rest = text;
-    while let Some(open) = rest.find('{') {
-        let after = &rest[open + 1..];
-        let Some(close) = after.find('}') else { break };
-        let key = after[..close].trim();
-        // `{game.tags[0]}`: an item of a known value.
-        let named = key
-            .strip_suffix(']')
-            .and_then(|k| k.rsplit_once('['))
-            .filter(|(_, n)| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
-            .map_or(key, |(k, _)| k);
-        if !key.is_empty() && find(named).is_none() && !out.iter().any(|k| k == key) {
-            out.push(key.to_string());
+    for key in bindings_in(text).map(without_filters) {
+        if !key.is_empty() && !known(key) && !out.contains(&key) {
+            out.push(key);
         }
-        rest = &after[close + 1..];
     }
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{find, shown, unknown_in};
+    use super::{ALL, TESTED_MOST, Use, find, listed, offered, shown, unknown_in};
+    use crate::theme::render::Binder;
 
     #[test]
     fn an_empty_value_says_so_and_what_it_means_in_a_condition() {
@@ -204,6 +229,76 @@ mod tests {
         assert_eq!(shown(at("theme.dir"), "/home/someone/themes/mine"), "mine");
     }
 
+    fn keys(kind: Use, desktop: bool) -> Vec<&'static str> {
+        ALL.iter().filter(|b| offered(b, kind, desktop)).map(|b| b.key).collect()
+    }
+
+    #[test]
+    fn a_condition_is_offered_every_value_its_place_has() {
+        let every: Vec<&str> = ALL.iter().map(|b| b.key).filter(|k| *k != "game.backdrop").collect();
+        assert_eq!(keys(Use::Flag, true), every);
+        let left_out: Vec<&str> = every.into_iter().filter(|k| !keys(Use::Flag, false).contains(k)).collect();
+        let list = ["item.hovered", "item.selected", "item.index", "item.first", "item.last", "item.alt"];
+        let window = ["ui.show_names", "ui.background_image", "ui.cover_width", "ui.cover_height"];
+        let each = ["each", "each.index", "each.name", "each.url"];
+        let this = ["self.hovered", "self.pressed", "self.active"];
+        assert_eq!(left_out, [&list[..], &window, &each, &this].concat());
+    }
+
+    /// The headings of a list and, beside each, the keys under it.
+    fn list(kind: Use, search: &str) -> Vec<(&'static str, Vec<&'static str>)> {
+        let keys = |under: Vec<&super::Binding>| under.iter().map(|b| b.key).collect();
+        listed(kind, false, search).into_iter().map(|(h, under)| (h, keys(under))).collect()
+    }
+
+    #[test]
+    fn a_conditions_list_opens_with_the_yes_no_values_and_lists_each_value_once() {
+        let whole = list(Use::Flag, "");
+        assert_eq!(whole[0].0, TESTED_MOST);
+        assert_eq!(whole[0].1[..4], ["game.completionkey", "game.played", "game.favorite", "game.installed"]);
+        assert!(whole[0].1.iter().all(|k| find(k).is_some_and(|b| b.kind == Use::Flag)));
+        assert_eq!(whole[1].0, "Game");
+        assert_eq!(whole[1].1[0], "game.name");
+        assert!(whole[1..].iter().flat_map(|(_, under)| under).all(|k| find(k).is_some_and(|b| b.kind != Use::Flag)));
+        let mut listed: Vec<&str> = whole.into_iter().flat_map(|(_, under)| under).collect();
+        let mut every = keys(Use::Flag, false);
+        listed.sort_unstable();
+        every.sort_unstable();
+        assert_eq!(listed, every);
+    }
+
+    #[test]
+    fn a_search_and_a_text_fields_list_go_by_group() {
+        let played =
+            vec!["game.playtimelabel", "game.lastplayedlabel", "game.lastplayed", "game.playcount", "game.played"];
+        assert_eq!(list(Use::Flag, "Played"), [("Play", played)]);
+        let texts = list(Use::Text, "");
+        let headings: Vec<&str> = texts.iter().map(|(h, _)| *h).collect();
+        assert_eq!(headings, ["Game", "Play", "Scores", "Achievements", "Controller", "Collection", "List", "System"]);
+        assert_eq!(texts.into_iter().flat_map(|(_, under)| under).collect::<Vec<_>>(), keys(Use::Text, false));
+    }
+
+    #[test]
+    fn a_text_field_is_offered_the_texts_its_place_has() {
+        let texts: Vec<&str> = ALL.iter().filter(|b| b.kind == Use::Text).map(|b| b.key).collect();
+        assert_eq!(keys(Use::Text, true), texts);
+        let left_out: Vec<&str> = texts.into_iter().filter(|k| !keys(Use::Text, false).contains(k)).collect();
+        assert_eq!(
+            left_out,
+            ["item.index", "ui.cover_width", "ui.cover_height", "each", "each.index", "each.name", "each.url"]
+        );
+    }
+
+    #[test]
+    fn a_value_not_offered_for_a_controller_screen_is_empty_in_a_focused_item_of_one() {
+        let game = crate::model::Game::blank("Portal");
+        let item = Binder { game: Some(&game), list: Some((1, 3)), focused: true, ..Default::default() };
+        for b in ALL.iter().filter(|b| !offered(b, Use::Flag, false) && b.kind != Use::Whole) {
+            assert_eq!(item.resolve(&format!("{{{}}}", b.key), false), "", "{}", b.key);
+        }
+        assert_eq!(item.resolve("{item.focused}{game.name}{list.index}", false), "truePortal2");
+    }
+
     #[test]
     fn an_item_of_a_known_value_is_no_typo() {
         assert!(unknown_in("{game.tags[0]} {game.name[2]} {game.genres[1]} {game.genres}").is_empty());
@@ -211,6 +306,15 @@ mod tests {
             unknown_in("{game.nmae[0]} {game.tags[x]} {game.nmae}"),
             ["game.nmae[0]", "game.tags[x]", "game.nmae"]
         );
+    }
+
+    #[test]
+    fn a_value_is_read_from_its_braces_as_the_renderer_reads_it() {
+        assert!(
+            unknown_in("{ game.name | upper } {game.year|default:\\}} {game.tags[0]|lower} {} {|upper}").is_empty()
+        );
+        assert_eq!(unknown_in("{game.nmae|upper} {game.nmae|default:{game.name}}"), ["game.nmae"]);
+        assert!(unknown_in("{game.name} {game.nmae").is_empty(), "an unclosed brace is plain text");
     }
 
     #[test]

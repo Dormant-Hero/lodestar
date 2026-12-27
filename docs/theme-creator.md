@@ -71,6 +71,8 @@ a name. Under a text field, *Now:* shows the text as it will read.
 has a logo"), only when it's missing, or on a condition like `{game.year} > 2010`. Under a
 condition, *Now:* says whether it holds for the game in the preview and what each value in it
 is (`Now: false · {game.year} is “2004”`), so you can see why an element shows or stays hidden.
+**＋ Value** beside a condition lists the yes/no values first, then texts and pictures, as a condition
+can test any of them; a yes/no value that is off reads *empty (false)*.
 
 ### Changes for one variant, screen shape or console
 
@@ -124,7 +126,7 @@ creator does this for you when you add an element while a variant is chosen).
   console looks, and jump to editing them.
 * **Check** — what would stop the theme working, what looks like a mistake (a misspelled
   value, a missing picture, an element off the screen, two elements with the same name), in
-  plain words, with *Show* to go to the element.
+  plain words, with *Show* to go to the element, or straight to the setting when it is about one.
 * **Theme file** — the whole `theme.toml`, for anything the pages don't cover.
 
 ## Testing and sharing

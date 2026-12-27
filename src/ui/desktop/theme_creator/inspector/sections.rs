@@ -12,7 +12,6 @@ use super::controls::{Edit, Panel};
 use super::{kept, layers, row, search, units};
 use crate::theme::{FontScale, ThemeFile};
 use egui::{Id, RichText, Ui};
-use std::collections::HashMap;
 use std::sync::OnceLock;
 use toml::{Table, Value};
 
@@ -222,7 +221,6 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
     let palette = doc.file.palette.clone();
     let mut fonts: Vec<String> = vec!["regular".into(), "bold".into(), "title".into()];
     fonts.extend(doc.file.fonts.extra.keys().cloned());
-    let values = HashMap::new();
     let desktop = open.at.starts_with("desktop");
     let parent = super::super::fields::Parent::Screen;
     let mut panel = Panel {
@@ -230,7 +228,7 @@ fn section(ui: &mut Ui, d: &mut CreatorDlg, path: &str, open: Open, pal: &Pal) {
         palette: &palette,
         body_text: doc.file.desktop.body_text(),
         fonts: &fonts,
-        values: &values,
+        value: &|_| String::new(),
         condition: None,
         view: d.view,
         base: units::Base::new(parent, desktop, d.pv.shape.ratio()),

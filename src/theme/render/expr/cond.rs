@@ -112,6 +112,8 @@ struct Parser<'a> {
     at: usize,
     /// Groups open around the term being read.
     depth: usize,
+    /// It uses what conditions gained later than comparisons, `!`, `&&` and `||` (`newer_form`).
+    newer: bool,
     /// When checking: the terms whose `!` doesn't turn their test around, and how to write what
     /// was meant.
     bangs: Option<Vec<Check>>,
@@ -141,6 +143,14 @@ pub(crate) fn check(text: &str) -> Vec<Check> {
         Err(problem) => vec![Check::Unreadable(problem.reason())],
         Ok(_) => p.bangs.unwrap_or_default(),
     }
+}
+
+/// `text` groups its parts in brackets, tests a list with `contains` or `in`, or quotes an
+/// `&&` or `||`: what conditions gained in 0.18.11.
+pub(super) fn newer_form(text: &str) -> bool {
+    let mut p = Parser::new(text, None);
+    // One that can't be read has a bracket.
+    p.any(false).is_err() || p.newer
 }
 
 #[cfg(test)]
@@ -203,7 +213,7 @@ type Ends<'e> = &'e dyn Fn(&str, i32) -> bool;
 
 impl<'a> Parser<'a> {
     fn new(text: &'a str, bangs: Option<Vec<Check>>) -> Parser<'a> {
-        Parser { text, at: 0, depth: 0, bangs }
+        Parser { text, at: 0, depth: 0, newer: false, bangs }
     }
 
     fn rest(&self) -> &'a str {
@@ -252,6 +262,10 @@ impl<'a> Parser<'a> {
             return Ok(Node::Not(Box::new(self.group(bang + 1, in_group)?)));
         }
         let (node, len, _) = simple(rest, in_group);
+        // Only quotes keep an `&&` or `||` inside a term.
+        self.newer |= matches!(node, Node::Contains { .. } | Node::In { .. })
+            || rest[..len].contains("&&")
+            || rest[..len].contains("||");
         if let Some(bangs) = &mut self.bangs
             && rest.starts_with('!')
             && let Some((fix, word, marks)) = bang_fix(&rest[..len], in_group)
@@ -274,6 +288,7 @@ impl<'a> Parser<'a> {
         if self.depth == MAX_DEPTH {
             return Err(Problem::TooDeep);
         }
+        self.newer = true;
         self.depth += 1;
         self.at += open;
         let inner = self.any(true)?;

@@ -3,6 +3,7 @@ use super::super::controls::tests::{draw, probe};
 use super::super::row::Shows;
 use super::*;
 use crate::theme::Element;
+use std::collections::HashMap;
 
 const THEME: &str = r##"
 [theme]
@@ -38,7 +39,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
     let ctx = egui::Context::default();
     let palette = doc.file.palette.clone();
     let pal = Pal::from_palette(&palette);
-    let (fonts, values, groups) = (vec!["regular".to_string()], HashMap::new(), HashMap::new());
+    let (fonts, groups) = (vec!["regular".to_string()], HashMap::new());
     let (mut bind, mut pick) = (None, None);
     let mut keys = vec![];
     let mut out = ctx.run_ui(Default::default(), |ui| {
@@ -47,7 +48,7 @@ fn draw_section(doc: &Doc, path: &str) -> (Vec<String>, Vec<String>) {
             palette: &palette,
             body_text: 14.0,
             fonts: &fonts,
-            values: &values,
+            value: &|_| String::new(),
             condition: None,
             view: crate::theme::ViewKind::Games,
             base: units::Base::new(Parent::Screen, open.at.starts_with("desktop"), 16.0 / 9.0),

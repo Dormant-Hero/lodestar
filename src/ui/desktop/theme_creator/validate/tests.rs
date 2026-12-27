@@ -209,3 +209,145 @@ fn a_line_past_the_cap_takes_the_place_of_the_least_severe_line_never_one_of_its
     assert_eq!(texts, (0..NOTES).map(|i| format!("p{i}")).collect::<Vec<_>>());
     assert!(more.is_some_and(|f| f.text.starts_with("…and 1001 more notes")));
 }
+
+/// An element of each kind with a value Lodestar doesn't know in every text it holds, each
+/// named after the key it is at.
+const TYPOS: &[&str] = &[
+    r#"type = "text"
+text = "{game.name} {ui.text}"
+visible_if = "{ui.visible_if}"
+hidden_if = "{ui.hidden_if} == x"
+active_if = "{ui.active_if}"
+states = [{ set = {} }, { when = "{ui.states}", set = { opacity = 0.5 } }]
+tooltip = "Play {ui.tooltip}"
+width = "{ui.width}"
+height = "{ui.height}""#,
+    r#"type = "image"
+path = ["video:{ui.path}", "{game.backdrop}"]
+fallback_text = "{ui.fallback_text}""#,
+    r#"type = "rect"
+fill = "{ui.fill}""#,
+    r#"type = "carousel"
+item_image = ["{art.cover}", "{ui.item_image}"]
+item_subtext = "{ui.item_subtext}"
+item_caption = "{ui.item_caption}"
+item_text = "{ui.item_text}""#,
+    r#"type = "grid"
+item_text = "{ui.item_text}"
+tiles = { background_image = "{ui.tiles.background_image}", selector_image = "{ui.tiles.selector_image}" }"#,
+    r#"type = "rows"
+title = "{ui.title}"
+item_text = "{ui.item_text}""#,
+    r#"type = "textlist"
+item_text = "{ui.item_text}"
+selector_image = "{ui.selector_image}""#,
+    r#"type = "rating"
+value = "{ui.value}"
+filled_path = "{ui.filled_path}"
+unfilled_path = "{ui.unfilled_path}""#,
+    r#"type = "datetime"
+value = "{ui.value}""#,
+    r#"type = "box"
+layout = "grid"
+row_sizes = ["{ui.row_sizes}", "*"]
+column_sizes = [{ size = "{ui.column_sizes}", max = 100 }]
+repeat = "{ui.repeat}"
+order = "{ui.order}""#,
+];
+
+/// The words after `{ui.` in `text`, up to the brace.
+fn typos(text: &str) -> Vec<&str> {
+    text.split("{ui.").skip(1).filter_map(|rest| rest.split_once('}')).map(|(key, _)| key).collect()
+}
+
+#[test]
+fn a_typo_in_any_text_of_an_element_has_one_line_which_goes_to_its_setting() {
+    for toml in TYPOS {
+        let e = Element::from_table(toml::from_str(toml).expect("a table"));
+        let rows = super::super::fields::rows_for_kind(e.kind());
+        let mut f = file("[[games.elements]]\ntype = \"carousel\"\n");
+        f.games.elements.push(e);
+        let lines = check(&f, None);
+        let mut found = vec![];
+        for line in lines.iter().filter(|f| f.text.ends_with("a typo?")) {
+            assert_eq!((line.level, &line.at), (Level::Warning, &Some((ViewKind::Games, ElPath::top(1)))));
+            let key = line.key.as_deref().expect("its key");
+            assert_eq!(typos(&line.text), [key], "{line:?}");
+            assert!(super::super::fields::row_at(&rows, key).is_some(), "{key} has a row");
+            found.push(key);
+        }
+        let mut want = typos(toml);
+        found.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(found, want, "{toml}");
+    }
+}
+
+#[test]
+fn a_typo_line_names_its_setting_and_two_states_with_the_same_typo_have_one_line() {
+    let states = |second: &str| {
+        let theme = file(&format!(
+            "[[games.elements]]\ntype = \"carousel\"\nstates = [{{ when = \"{{game.nmae}}\", set = {{ opacity = 0.5 }} }}, \
+             {{ when = \"{{{second}}} == x\", set = {{ opacity = 1 }} }}]\n"
+        ));
+        check(&theme, None).into_iter().map(|f| f.text).filter(|t| t.ends_with("a typo?")).collect::<Vec<_>>()
+    };
+    let line = |k: &str| format!("a carousel (Games) uses {{{k}}} in “states”, which Lodestar doesn't know — a typo?");
+    assert_eq!(states("game.nmae"), [line("game.nmae")]);
+    assert_eq!(states("game.yaer"), [line("game.nmae"), line("game.yaer")]);
+}
+
+#[test]
+fn the_same_typo_in_two_settings_has_a_line_for_each() {
+    let theme = file(
+        "[[games.elements]]\ntype = \"text\"\ntext = \"{game.nmae}\"\nvisible_if = \"{game.nmae}\"\n\
+         tooltip = \"{game.nmae}\"\n",
+    );
+    let found = check(&theme, None).into_iter().filter(|f| f.text.ends_with("a typo?"));
+    let mut keys: Vec<String> = found.map(|f| f.key.expect("its key")).collect();
+    keys.sort();
+    assert_eq!(keys, ["text", "tooltip", "visible_if"]);
+}
+
+#[test]
+fn a_variable_on_a_controller_screen_is_no_typo_and_is_named_only_where_it_leaves_a_text_empty() {
+    let lines = |keys: &str| -> Vec<(String, Option<String>)> {
+        let theme = file(&format!("[[games.elements]]\ntype = \"text\"\n{keys}"));
+        let found = check(&theme, None).into_iter().filter(|f| f.text.contains("{var."));
+        found.map(|f| (f.text, f.key)).collect()
+    };
+    let inert = "active_if = \"{var.tab} == 1\"\ntooltip = \"Page {var.tab}\"\n\
+                 states = [{ when = \"{self.active} && {var.more}\", set = { opacity = 0.5 } }]\n";
+    assert_eq!(lines(inert), []);
+    let empty = "a text (Games) uses {var.tab} in “text”, which is empty here: only a part of the desktop window has variables.";
+    assert_eq!(lines("text = \"Page {var.tab}\""), [(empty.to_string(), Some("text".to_string()))]);
+}
+
+#[test]
+fn a_typo_in_any_text_of_a_desktop_part_has_one_line_which_names_its_setting() {
+    for toml in TYPOS {
+        let mut f = file("[desktop.views.page]\nelements = [{ type = \"rect\" }]\n");
+        f.desktop.views.get_mut(DeskPart::Page).expect("the part").elements[0] =
+            Element::from_table(toml::from_str(toml).expect("a table"));
+        let lines = check(&f, None);
+        let mut found = vec![];
+        for line in lines.iter().filter(|f| f.text.ends_with("A typo?")) {
+            let key = typos(&line.text)[0];
+            assert!(line.text.contains(&format!("“{key}” uses {{ui.{key}}}")), "{line:?}");
+            found.push(key);
+        }
+        let mut want = typos(toml);
+        found.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(found, want, "{toml}");
+    }
+}
+
+#[test]
+fn no_built_in_holds_a_value_lodestar_does_not_know() {
+    for (key, file) in crate::theme::builtin::all() {
+        let typos: Vec<String> =
+            check(&file, None).into_iter().map(|f| f.text).filter(|t| t.ends_with("typo?")).collect();
+        assert_eq!(typos, Vec::<String>::new(), "{key}");
+    }
+}

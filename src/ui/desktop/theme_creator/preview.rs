@@ -277,6 +277,16 @@ impl Preview {
         values_now(&self.binder(st, doc, view), doc.and(self.theme.as_deref()))
     }
 
+    /// What a value (what is between its braces, `game.genres[0]`) shows for what the preview
+    /// shows now.
+    pub fn value_now(&self, st: &AppState, doc: Option<&Doc>, view: ViewKind, binding: &str) -> String {
+        let b = self.binder(st, doc, view);
+        match doc.and(self.theme.as_deref()) {
+            Some(theme) if binding.trim() == "game.backdrop" => backdrop_now(theme, &b),
+            _ => shown(&b, binding),
+        }
+    }
+
     /// Whether the condition `cond` holds for what the preview shows now, and what each value
     /// in it is, once each, in order.
     pub fn condition_now(&self, st: &AppState, doc: Option<&Doc>, view: ViewKind, cond: &str) -> ConditionNow {
@@ -284,8 +294,7 @@ impl Preview {
         let mut values: Vec<(String, String)> = vec![];
         for key in crate::theme::render::expr::bindings_in(cond) {
             if !values.iter().any(|(k, _)| k == key) {
-                let value: String = b.resolve(&format!("{{{key}}}"), false).chars().take(80).collect();
-                values.push((key.to_string(), value.replace('\n', " ")));
+                values.push((key.to_string(), shown(&b, key)));
             }
         }
         ConditionNow { holds: b.condition(cond), values }
@@ -1242,6 +1251,12 @@ impl Thumbs {
             renderer.draw(&mut child, virt, theme, &prepared, &st.fonts, &mut st.images, &scene);
         });
     }
+}
+
+/// What `b` gives for a binding (what is between its braces), on one line and not too long.
+fn shown(b: &Binder, binding: &str) -> String {
+    let value: String = b.resolve(&format!("{{{binding}}}"), false).chars().take(80).collect();
+    value.replace('\n', " ")
 }
 
 /// Every value of the values picker as `b` gives it; the game's background by `theme`'s order.

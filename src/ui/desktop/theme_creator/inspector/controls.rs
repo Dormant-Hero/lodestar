@@ -4,7 +4,7 @@
 //! theme nobody touched.
 
 use super::super::super::Pal;
-use super::super::bindings::Use;
+use super::super::bindings::{self, Use};
 use super::super::fields::{Ghost, Group, Limit, Row, Unit, Widget};
 use super::super::files::Asset;
 use super::super::ops::Nest;
@@ -16,9 +16,9 @@ use super::layers::{Flash, Marks, Source};
 use super::row::Shows;
 use super::units::{Base, Reading, Scale};
 use crate::theme::limits::Unit as Units;
+use crate::theme::render::expr::{filled, without_filters};
 use crate::theme::{Brush, Chain, Color, Corners, Palette, PaletteValue, Ref, Sides, ViewKind};
 use egui::{Id, RichText, Ui, vec2};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use toml::Value;
 
@@ -40,8 +40,9 @@ pub struct Panel<'a> {
     pub body_text: f32,
     /// The fonts a style may name.
     pub fonts: &'a [String],
-    /// What values like `{game.name}` show now, for the line under a text that has them.
-    pub values: &'a HashMap<&'static str, String>,
+    /// What a value (what is between its braces, `game.name`) shows now, for the line under a
+    /// text that has some.
+    pub value: &'a dyn Fn(&str) -> String,
     /// The line under a condition's field for the condition as typed (`condition_line`).
     /// None in a panel that can't read a condition: its field gets no line.
     pub condition: Option<&'a dyn Fn(&str) -> String>,
@@ -468,12 +469,12 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
         let w = ui.available_width() - 84.0;
         changed |= ui.add(egui::TextEdit::singleline(s).desired_width(w).id(id)).changed();
         if ui.button("＋ Value").on_hover_text("Insert a value like the game's name").clicked() {
-            *p.bind = Some(BindTarget { id, kinds: vec![kinds] });
+            *p.bind = Some(BindTarget { id, kind: kinds, desktop: p.base == Base::Points });
         }
     });
     let line = match kinds {
         Use::Flag => p.condition.filter(|_| !s.is_empty()).map(|line| line(s)),
-        _ => s.contains('{').then(|| now_line(&super::resolve(p.values, s), kinds)),
+        _ => s.contains('{').then(|| now_line(&filled(s, p.value), kinds)),
     };
     if let Some(line) = line {
         ui.label(RichText::new(line).size(11.5).color(p.pal.dim));
@@ -506,12 +507,12 @@ fn now_line(now: &str, kinds: Use) -> String {
 }
 
 /// The line under a condition: whether it holds for the selected game, and what each value in
-/// it is ("Now: false · {game.installed} is empty").
+/// it is ("Now: false · {game.installed} is empty (false)").
 pub fn condition_line(holds: bool, values: &[(String, String)]) -> String {
     let mut line = format!("Now: {holds}");
     for (key, value) in values {
         let value = match value.trim() {
-            "" => "empty".to_string(),
+            "" => bindings::find(without_filters(key)).map_or_else(|| "empty".to_string(), |b| bindings::shown(b, "")),
             v => format!("“{}”", short_path(v).unwrap_or_else(|| v.to_string())),
         };
         line.push_str(&format!(" · {{{key}}} is {value}"));

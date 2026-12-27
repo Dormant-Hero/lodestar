@@ -14,7 +14,7 @@ path = ["covers/{game.sourcekey}.png", "{art.cover}"]
 ```
 
 - A value Lodestar doesn't know, or one a game doesn't have, is empty: `"{game.year}"` shows nothing for a
-  game without a year.
+  game without a year. The theme creator's Check page names values Lodestar doesn't know.
 - Spaces inside the braces are ignored: `{ game.name }` is `{game.name}`.
 - A `{` that no `}` closes is plain text, and so is everything after it.
 - A list value (`{game.genres}`, `{game.genre}`, `{game.tags}`) reads as its items joined by commas
