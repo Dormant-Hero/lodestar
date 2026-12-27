@@ -32,7 +32,7 @@ impl No {
         match self {
             No::Room(short) => format!(
                 "The card has too little free room for this game's saves: {} more is needed. Delete a save you don't \
-                 need in PCSX2 first.",
+                 need first, in the console's own menu (Start BIOS in PCSX2).",
                 crate::saves::size_label(*short)
             ),
             No::Card => "The card here is damaged, so one game alone can't be put on it safely. The whole card can \

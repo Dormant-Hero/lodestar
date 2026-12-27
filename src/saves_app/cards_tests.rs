@@ -458,6 +458,10 @@ fn one_game_goes_back_and_the_others_stay_as_they_are() {
         "Saves restored for Quest. Every other game on PCSX2 memory card 1 is as it was. The card as it was is kept as \
          a \"Before a restore\" backup."
     );
+    // Something still had the old card open: what it wrote is beside the new one, and that is said.
+    let kept = crate::saves::restore::Restored { kept: vec![file.clone()], ..Default::default() };
+    let said = w.st.one_game_line(id, "Quest", &kept).unwrap();
+    assert!(said.contains("Every other game") && said.contains("beside it as \".before-restore\""), "{said}");
     // On the card now: Quest as in the backup, Racer as it was.
     question(&mut w, id, &b);
     assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Same), ("Racer".into(), Now::Changed)]);

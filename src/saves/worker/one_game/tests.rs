@@ -179,6 +179,22 @@ fn a_game_that_is_the_same_already_changes_nothing() {
     assert!(fs::read(&s.file).unwrap() == card_of(1, 9) && s.backups().len() == 1);
 }
 
+/// Once the new card is in place, something writes the old one back: it isn't said to be restored.
+#[test]
+fn the_old_card_back_in_place_is_no_restore() {
+    let s = setup(&card_of(5, 9));
+    let file = s.file.clone();
+    at_looks(move |n| {
+        if n == 5 {
+            assert!(fs::read(&file).unwrap() != card_of(5, 9), "the new one is there");
+            fs::write(&file, card_of(5, 9)).unwrap();
+        }
+    });
+    let why = s.restore(s.ask()).unwrap_err();
+    assert!(why.contains("written to just now"), "{why}");
+    assert!(s.ctx().last_restored().is_empty() && s.left() == 0);
+}
+
 #[test]
 fn not_while_a_game_runs() {
     let s = setup(&card_of(5, 9));
@@ -358,6 +374,11 @@ fn refused_with_the_reason() {
     refused(s.ask(), "isn't a memory card");
     fs::remove_file(&s.file).unwrap();
     refused(s.ask(), "isn't on this computer now");
+    // It is a link to one now: there, but not to be followed.
+    let real = write(&s.h.home.join("elsewhere.ps2"), &card_of(5, 9));
+    std::os::unix::fs::symlink(real, &s.file).unwrap();
+    refused(s.ask(), "couldn't be read");
+    fs::remove_file(&s.file).unwrap();
     // The backup is damaged.
     fs::write(&s.file, card_of(5, 9)).unwrap();
     let mut zip = fs::read(&s.backup).unwrap();

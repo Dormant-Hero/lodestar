@@ -785,7 +785,9 @@ impl AppState {
         }
         let undo = "The card as it was is kept as a \"Before a restore\" backup.";
         let undo = if r.undo.is_some() { undo } else { "" };
-        Some(format!("Saves restored for {name}. Every other game on {card} is as it was. {undo}").trim_end().into())
+        let said = format!("Saves restored for {name}. Every other game on {card} is as it was.");
+        let kept = kept_note(r).unwrap_or_default();
+        Some([&said, undo, &kept].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" "))
     }
 
     /// What the question says of the card.

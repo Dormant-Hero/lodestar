@@ -28,7 +28,8 @@ const MADE_BACKUP: &str = "card.zip";
 
 #[cfg(test)]
 thread_local! {
-    /// What a test does right before and right after each look at the card and the backup folder.
+    /// What a test does right before and right after each look at the card and the backup folder, and once the
+    /// new card is in place.
     static AT_LOOKS: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -133,13 +134,19 @@ pub(super) fn answer(
 /// The bytes of the card at `file`.
 fn read(file: &Path) -> Result<Vec<u8>, String> {
     let missing = || "The card isn't on this computer now, so there is nothing to put one game on.".to_string();
-    let mut f = archive::open_nofollow(file).map_err(|_| missing())?;
-    let len = f.metadata().map_err(|_| missing())?.len();
+    if let Err(e) = file.symlink_metadata()
+        && e.kind() == std::io::ErrorKind::NotFound
+    {
+        return Err(missing());
+    }
+    let unreadable = |_| "The card couldn't be read.".to_string();
+    let mut f = archive::open_nofollow(file).map_err(unreadable)?;
+    let len = f.metadata().map_err(unreadable)?.len();
     if !ps2card::is_size(len) {
         return Err("What is there now isn't a memory card Lodestar can read.".into());
     }
     let mut out = Vec::with_capacity(len as usize);
-    std::io::Read::read_to_end(&mut f, &mut out).map_err(|_| "The card couldn't be read.")?;
+    std::io::Read::read_to_end(&mut f, &mut out).map_err(unreadable)?;
     // (Written to, or cut short, meanwhile.)
     if out.len() as u64 == len { Ok(out) } else { Err(CHANGED.into()) }
 }
@@ -212,7 +219,7 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
     let staged = |e: String| restore::Error::Stage(e).to_string();
     let made = Made::new(&journal_dir).map_err(|e| staged(e.to_string()))?;
     let backup = &made.dir.join(MADE_BACKUP);
-    // (The card keeps its own.)
+    // (The card keeps its own. One that was read-only can be written to then, as after any restore.)
     let mode = std::fs::metadata(&file).map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()));
     made.write(name, &new, mode.unwrap_or(0o600)).map_err(|e| staged(e.to_string()))?;
     let plan = archive::Plan {
@@ -305,6 +312,12 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         // (The copy of the card couldn't be made, as its folder is gone.)
         if matches!(e, restore::Error::Undo(_)) { there().err().map_or(e.to_string(), not) } else { e.to_string() }
     })?;
+    #[cfg(test)]
+    at_look();
+    // (Whatever had it open wrote the old card back.)
+    if archive::sha_file(&file).as_ref() == Some(&ours[0]) {
+        return Err(CHANGED.into());
+    }
     // (It came from Lodestar's own folder: nothing the player should hear of.)
     Ok(restore::Restored { moved: vec![], ..r })
 }
