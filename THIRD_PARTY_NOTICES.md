@@ -132,7 +132,7 @@ not affiliated with or endorsed by any of them.
 
 ## Rust libraries built into Lodestar
 
-286 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
+287 libraries, grouped by licence. Where a library offers a choice ("A OR B"), any of the
 offered licences may be used; Lodestar takes the permissive ones (for self_cell: Apache-2.0,
 not GPL-2.0).
 
@@ -489,6 +489,10 @@ not GPL-2.0).
 ### MIT OR Apache-2.0 OR ISC (1)
 
 - **rustls** 0.23.46 — Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>; Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com> — https://github.com/rustls/rustls
+
+### MIT OR BSD-3-Clause (1)
+
+- **if-addrs** 0.15.0 — Copyright 2018 MaidSafe.net limited.; Copyright 2020 messense — https://github.com/messense/if-addrs
 
 ### Unlicense (1)
 
@@ -2379,15 +2383,15 @@ o:glutin_wgl_sys@0.6.1 s:guillotiere@0.7.0 o:half@2.7.1 s:harfrust@0.12.0 s:hash
 s:hashlink@0.12.2 o:hermit-abi@0.5.3 s:hex@0.4.3 s:hkdf@0.12.4 s:hmac@0.12.1 s:http@1.5.0 s:httparse@1.10.1
 o:icu_collections@2.4.0 o:icu_locale_core@2.4.0 o:icu_normalizer@2.4.0 o:icu_normalizer_data@2.4.0
 o:icu_properties@2.4.0 o:icu_properties_data@2.4.0 o:icu_provider@2.4.0 o:idna@1.1.0 o:idna_adapter@1.2.2
-s:image@0.25.10 s:image-webp@0.2.4 s:imagesize@0.15.0 s:indexmap@2.14.2 s:inotify@0.11.5 s:inotify-sys@0.1.8
-s:is_terminal_polyfill@1.70.2 s:itertools@0.15.0 s:itoa@1.0.19 s:jiff@1.0.1 s:jiff-core@1.0.1
-o:jiff-static@1.0.1 o:jni@0.22.4 o:jni-macros@0.22.4 o:jni-sys@0.3.1 o:jni-sys@0.4.1 o:jni-sys-macros@0.4.1
-o:jobserver@0.1.35 o:js-sys@0.3.107 b:khronos_api@3.1.0 s:ksni@0.3.7 s:kurbo@0.13.1 s:lazy_static@1.5.1
-s:libc@0.2.191 s:libloading@0.8.9 o:libm@0.2.16 o:libredox@0.1.25 s:libsqlite3-sys@0.40.0 s:libudev-sys@0.1.4
-s:linebender_resource_handle@0.1.1 s:linux-raw-sys@0.12.1 s:linux-raw-sys@0.4.15 o:litemap@0.8.3 b:litrs@1.0.1
-s:lock_api@0.4.14 s:lock_api@0.5.0 s:log@0.4.35 s:lzma-rust2@0.26.1 s:md-5@0.10.6 s:memchr@2.8.3
-s:memmap2@0.9.12 o:memoffset@0.9.1 s:miniz_oxide@0.8.9 s:miniz_oxide@0.9.1 s:mio@1.2.5 s:moxcms@0.8.1
-b:multiversion_no_op@1.0.0 o:naga@30.0.2 o:naga-types@30.0.2 o:ndk@0.9.0 o:ndk-context@0.1.1
+s:if-addrs@0.15.0 s:image@0.25.10 s:image-webp@0.2.4 s:imagesize@0.15.0 s:indexmap@2.14.2 s:inotify@0.11.5
+s:inotify-sys@0.1.8 s:is_terminal_polyfill@1.70.2 s:itertools@0.15.0 s:itoa@1.0.19 s:jiff@1.0.1
+s:jiff-core@1.0.1 o:jiff-static@1.0.1 o:jni@0.22.4 o:jni-macros@0.22.4 o:jni-sys@0.3.1 o:jni-sys@0.4.1
+o:jni-sys-macros@0.4.1 o:jobserver@0.1.35 o:js-sys@0.3.107 b:khronos_api@3.1.0 s:ksni@0.3.7 s:kurbo@0.13.1
+s:lazy_static@1.5.1 s:libc@0.2.191 s:libloading@0.8.9 o:libm@0.2.16 o:libredox@0.1.25 s:libsqlite3-sys@0.40.0
+s:libudev-sys@0.1.4 s:linebender_resource_handle@0.1.1 s:linux-raw-sys@0.12.1 s:linux-raw-sys@0.4.15
+o:litemap@0.8.3 b:litrs@1.0.1 s:lock_api@0.4.14 s:lock_api@0.5.0 s:log@0.4.35 s:lzma-rust2@0.26.1 s:md-5@0.10.6
+s:memchr@2.8.3 s:memmap2@0.9.12 o:memoffset@0.9.1 s:miniz_oxide@0.8.9 s:miniz_oxide@0.9.1 s:mio@1.2.5
+s:moxcms@0.8.1 b:multiversion_no_op@1.0.0 o:naga@30.0.2 o:naga-types@30.0.2 o:ndk@0.9.0 o:ndk-context@0.1.1
 o:ndk-sys@0.6.0+11769913 s:nix@0.31.4 s:nohash-hasher@0.2.0 s:nom@8.0.0 o:num-conv@0.2.2 s:num-traits@0.2.19
 o:num_enum@0.7.6 o:num_enum_derive@0.7.6 o:objc-sys@0.3.5 o:objc2@0.5.3 o:objc2@0.6.5 o:objc2-app-kit@0.2.2
 o:objc2-app-kit@0.3.2 o:objc2-cloud-kit@0.2.2 o:objc2-contacts@0.2.2 o:objc2-core-data@0.2.2

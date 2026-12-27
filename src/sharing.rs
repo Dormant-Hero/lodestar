@@ -1,5 +1,7 @@
 //! Sharing between the player's own PCs on their home network.
 //!
+//! * `firewall`: the command that lets the other PC in.
+//! * `home`: which network this PC is on, and whether it is the player's own.
 //! * `identity`: this Lodestar's own key, and how a key is written.
 //! * `link`: an encrypted connection to another Lodestar (TLS 1.3 with both keys checked).
 //! * `wire`: the messages on it, each with its length and a limit.
@@ -12,6 +14,8 @@
 // (Until the app uses it.)
 #![allow(dead_code)]
 
+pub mod firewall;
+pub mod home;
 pub mod identity;
 pub mod link;
 pub mod pair;
