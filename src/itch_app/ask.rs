@@ -167,6 +167,11 @@ fn question(played: u64, s: &ItchSaves) -> Option<AskKind> {
     }
 }
 
+/// How long `g` was played. itch counts anew when a game is installed again; the library doesn't.
+fn played(g: &Game) -> u64 {
+    g.itch_game().map_or(0, |i| i.played_secs).max(g.playtime_secs)
+}
+
 /// `g` as the itch app starts it.
 pub(crate) fn by_app(g: &Game) -> Game {
     let mut g = g.clone();
@@ -261,7 +266,7 @@ impl AppState {
 
     fn itch_look(&mut self, id: GameId) {
         let Some(g) = self.library.get(id) else { return };
-        let fetch = g.itch_game().is_some_and(|i| i.played_secs > PLAYED);
+        let fetch = played(g) > PLAYED;
         let ways = self.itch_ways(g);
         self.itch.ask = Some(Ask { id, kind: AskKind::Looking });
         self.saves_send(Job::ItchLook { ways, fetch });
@@ -282,7 +287,7 @@ impl AppState {
         if self.itch.ask != Some(Ask { id, kind: AskKind::Looking }) {
             return; // closed, or answered meanwhile
         }
-        let played = self.library.get(id).and_then(Game::itch_game).map_or(0, |i| i.played_secs);
+        let played = self.library.get(id).map_or(0, played);
         match question(played, &found) {
             Some(kind) => self.itch.ask = Some(Ask { id, kind }),
             None => self.itch_start(id),

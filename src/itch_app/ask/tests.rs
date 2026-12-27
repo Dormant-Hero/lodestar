@@ -45,6 +45,29 @@ fn a_game_with_nothing_to_lose_starts_and_isnt_looked_at_again() {
     assert!(st.itch_launch_gate(id));
 }
 
+/// Installed again: itch counts from nothing, but its saves are where they were.
+#[test]
+fn a_game_installed_again_counts_as_played() {
+    let (_t, mut st, id) = library(None);
+    Db::open(&st.paths.db_file()).unwrap().add_playtime(id, 36_000).unwrap();
+    st.reload_library();
+    st.no_launch = true;
+    assert_eq!(game(&st, id).itch_game().unwrap().played_secs, 0);
+    assert!(!st.itch_launch_gate(id));
+    st.itch_looked(id, found(0));
+    assert_eq!(st.itch.ask, Some(Ask { id, kind: AskKind::Unknown }));
+    assert!(!game(&st, id).edits.itch.asked);
+}
+
+/// Play itself waits for the question, whatever starts it.
+#[test]
+fn play_waits_for_the_answer() {
+    let (_t, mut st, id) = looking(None);
+    st.itch.ask = None;
+    st.launch(id);
+    assert_eq!(st.itch.ask, Some(Ask { id, kind: AskKind::Looking }));
+}
+
 #[test]
 fn every_answer_does_what_it_says() {
     let asked = || {
