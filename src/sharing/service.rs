@@ -628,7 +628,7 @@ impl Keeper {
 
     /// Call the paired PCs that aren't connected both ways round.
     fn call_paired(&self, found: &[super::find::Found]) {
-        let Some((network, _)) = &self.on else { return };
+        let Some((network, listening)) = &self.on else { return };
         let paired: Vec<PublicKey> = self.inner.paired.read().iter().copied().collect();
         let mut connected = 0;
         for key in &paired {
@@ -651,7 +651,8 @@ impl Keeper {
             let same = found.iter().filter(|f| c.announced.as_ref() == Some(&f.announced)).map(|f| f.at);
             let mut at: Vec<SocketAddr> = same.chain(c.at.filter(|a| network.has(a.ip()))).collect();
             at.extend(found.iter().map(|f| f.at));
-            let mut seen = BTreeSet::new();
+            // (Not this PC: the router may have given it the address that one had.)
+            let mut seen = BTreeSet::from([listening.at]);
             at.retain(|a| seen.insert(*a));
             c.wait = (c.wait * 2).clamp(CALL_AGAIN, CALL_AGAIN_MOST);
             c.next = Some(Instant::now() + c.wait);

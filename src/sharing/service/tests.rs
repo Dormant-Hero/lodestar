@@ -257,6 +257,26 @@ fn a_copy_of_this_lodestar_is_noticed() {
     assert!(until(|| step(&two) == Some(Step::Own)));
 }
 
+/// The router gave this PC the address the other one had: it doesn't call itself, and take that for a copy.
+#[test]
+fn a_pc_with_the_others_old_address_doesnt_call_itself() {
+    let mine = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let other = id().public();
+    let s = Service::start(Start {
+        me: id(),
+        name: "Desktop".into(),
+        port: mine.port(),
+        paired: vec![(other, Some(mine))],
+        networks: vec![home()],
+        network: Box::new(|| Ok(loopback())),
+        wake: Box::new(|| ()),
+    });
+    assert_eq!(at(&s), mine);
+    let trouble = || s.status().pcs.get(&other).and_then(|p| p.trouble);
+    assert!(until(|| trouble().is_some()));
+    assert_eq!((trouble(), s.status().copy), (Some(Trouble::NoAnswer), false));
+}
+
 #[test]
 fn a_typed_address_is_one_of_this_network() {
     let net = Network { address: [192, 168, 1, 2].into(), mask: [255, 255, 255, 0].into(), ..loopback() };
