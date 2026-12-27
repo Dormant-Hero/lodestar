@@ -119,8 +119,10 @@ fn a_folder_is_ticked_once_it_is_known_to_hold_saves() {
     let id = w.game(&w.home.join("prefix"), None);
     w.st.add_own_save_folder(id, own.clone());
     settle(&mut w.st);
+    assert_eq!(w.st.new_folders(id), ["Not sure yet that these are saves: 1 file, newest from today"]);
     w.back_up(id, Kind::Manual);
     assert!(w.st.save_status(id).unwrap().backed_up(), "backed up all the same");
+    assert!(w.st.new_folders(id).is_empty());
     assert_eq!(w.st.folders(id), Folders::Unsure(Some(&own)));
     assert!(!ticked(&w, id));
     // Played, and written then: by itself, with no page open.

@@ -5,6 +5,8 @@
 ### Save backups
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the
   games you played are backed up by themselves once it is back.
+- **When you add a save folder, Lodestar says what is in it**: files that look like saves and when the newest was
+  written, only settings or logs, the game's install folder, or nothing yet.
 - Lodestar also looks for the backup folder once more right before it writes a backup, in case its drive was just
   unplugged.
 

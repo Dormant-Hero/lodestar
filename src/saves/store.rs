@@ -309,6 +309,19 @@ pub fn ago_label(ts: i64, now: i64) -> String {
     }
 }
 
+/// The day of `ts`, after "from": "today", "yesterday", "17 Dec".
+pub fn day_word(ts: i64, now: i64) -> String {
+    let day = |t: i64| {
+        let (y, m, d, ..) = local(t);
+        (y, m, d)
+    };
+    match day(ts) {
+        d if d == day(now) => "today".into(),
+        d if d == day(now - 86_400) => "yesterday".into(),
+        _ => day_label_in(ts, local(now).0),
+    }
+}
+
 /// Local time (year, month, day, hour, minute, second, weekday 0 = Sunday).
 pub fn local(ts: i64) -> (i64, u32, u32, u32, u32, u32, u32) {
     // SAFETY: localtime_r only writes into the struct it is given.

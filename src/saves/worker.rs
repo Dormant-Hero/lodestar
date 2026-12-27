@@ -310,6 +310,8 @@ pub struct View {
     pub emulated: Vec<String>,
     /// What the folders the player added are, and which those were (None: there is none).
     pub judged: Option<Box<(Vec<PathBuf>, Judged)>>,
+    /// … and what each holds.
+    pub holds: Vec<(PathBuf, known::Holds)>,
 }
 
 /// What a restore of a backup leaves as it is, for the question before it.
@@ -1235,10 +1237,12 @@ fn look(g: &GameInfo, env: &Env, m: Option<&Manifest>, folder: &Path, have_list:
     let has = |p: &Path| l.found.roots.iter().any(|(r, fs)| fs.iter().any(|f| r.join(f).starts_with(p)));
     let entry = l.entry.as_ref().and_then(|(name, _)| m?.find(None, None, &[name]));
     let judged = known::judge(g, env, entry, &l, &Lists::of(|| backups.clone()));
+    let holds = known::holds(g, env, entry, &l, judged == Some(Judged::Right));
     let judged = judged.map(|j| Box::new((g.own.clone(), j)));
     let own_before = l.moved.iter().filter(|m| has(&m.now)).map(|m| m.own.clone()).collect();
     View {
         judged,
+        holds,
         seen,
         changed,
         untold,

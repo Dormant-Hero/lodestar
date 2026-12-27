@@ -81,6 +81,7 @@ impl ControllerUi {
             v.push(Item::action(ANOTHER, Act::AnotherSaveFolder(id, doubt.folder.clone())).with_help(ANOTHER_HELP));
             v.push(Item::action(RIGHT, Act::SaveFolderRight(id, doubt.folder.clone())).with_help(RIGHT_HELP));
         }
+        v.extend(st.new_folders(id).into_iter().map(|line| Item::info("Its save folder", line)));
         // Its Lutris number was another game's: whether what is under it is its own (asked first,
         // and the answer can be changed).
         for ask in st.number_asks(id) {

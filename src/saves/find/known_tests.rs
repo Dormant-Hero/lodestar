@@ -13,6 +13,12 @@ fn judged(h: &Home) -> Judged {
     judge(&h.g, &h.env, h.list.first(), &l, &Lists::of(backups)).unwrap()
 }
 
+fn held(h: &Home) -> Holds {
+    let list = h.list();
+    let l = locate(&h.g, &h.env, list.as_ref());
+    holds(&h.g, &h.env, h.list.first(), &l, false).remove(0).1
+}
+
 fn right(own: &str, files: &[&str], with: impl Fn(&mut Home)) -> bool {
     let mut h = home(own);
     h.env.xdg_config = h.env.home.join(".config");
@@ -214,4 +220,25 @@ fn one_known_folder_is_enough_and_a_wrong_one_is_said() {
     assert!(matches!(judged(&h), Judged::Wrong(Doubt { why: Why::Settings, .. })));
     h.g.check.as_mut().unwrap().busy = true;
     assert_eq!(judged(&h), Judged::Unsure(h.g.own[0].clone()), "not said while a game runs");
+}
+
+#[test]
+fn what_a_folder_holds_is_said() {
+    let line = |own: &str, files: &[&str]| {
+        let mut h = home(own);
+        std::fs::create_dir_all(&h.g.own[0]).unwrap();
+        for (n, f) in files.iter().enumerate() {
+            h.put(f, -24 * (n as i64 + 1));
+        }
+        held(&h).line(h.now)
+    };
+    assert_eq!(line("Odd", &["Odd/slot1.sav", "Odd/slot2.sav"]), "Looks like saves: 2 files, newest from yesterday");
+    assert_eq!(line("Odd", &["Odd/slot1.sav"]), "Looks like saves: 1 file, newest from yesterday");
+    let many = ["Odd/Player.log", "Odd/a.png", "Odd/slot1.sav", "Odd/b.ini"];
+    let three = "Looks like saves: 1 file, newest from ";
+    assert!(line("Odd", &many).starts_with(three) && !line("Odd", &many).ends_with("yesterday"), "the saves alone");
+    assert_eq!(line("Odd", &["Odd/a.dat"]), "Not sure yet that these are saves: 1 file, newest from yesterday");
+    assert_eq!(line("Odd", &["Odd/Player.log", "Odd/GameUserSettings.ini"]), "Only settings or logs in it so far");
+    assert_eq!(line("Odd", &[]), "Nothing in it yet");
+    assert_eq!(line("Games/Quest", &["Games/Quest/quest.exe"]), "This is the folder the game is installed in");
 }

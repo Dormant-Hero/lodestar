@@ -2,7 +2,7 @@
 //! say that its saves are backed up. By names, sizes, times and the backups' lists of files only: no save is
 //! opened. What isn't known is backed up all the same, and says so.
 
-use super::doubt::{self, Doubt, ListEnd, files_in, mere, named_by_the_list_as};
+use super::doubt::{self, Doubt, ListEnd, files_in, mere, named_by_the_list_as, same};
 use super::{Env, GameInfo, Located};
 use crate::saves::archive::{self, Added, Index};
 use crate::saves::learn;
@@ -29,6 +29,47 @@ pub enum Judged {
     Unsure(PathBuf),
     /// One looks wrong.
     Wrong(Doubt),
+}
+
+/// What a folder the player added holds, said as soon as it is added.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holds {
+    /// Files that look like saves: how many of them there are, and when the newest was written.
+    Saves {
+        files: usize,
+        newest: i64,
+    },
+    /// Only settings or logs.
+    Settings,
+    /// It is the game's install folder, and no saves are seen in it.
+    Install,
+    Nothing,
+    /// Files that may be anything.
+    Files {
+        files: usize,
+        newest: i64,
+        /// Its folders are known to be right all the same.
+        right: bool,
+    },
+}
+
+impl Holds {
+    pub fn line(&self, now: i64) -> String {
+        let counted = |files: usize, newest: i64| {
+            let word = if files == 1 { "1 file".to_string() } else { format!("{files} files") };
+            format!("{word}, newest from {}", crate::saves::store::day_word(newest, now))
+        };
+        match *self {
+            Holds::Saves { files, newest } => format!("Looks like saves: {}", counted(files, newest)),
+            Holds::Settings => "Only settings or logs in it so far".into(),
+            Holds::Install => "This is the folder the game is installed in".into(),
+            Holds::Nothing => "Nothing in it yet".into(),
+            Holds::Files { files, newest, right: true } => counted(files, newest),
+            Holds::Files { files, newest, .. } => {
+                format!("Not sure yet that these are saves: {}", counted(files, newest))
+            }
+        }
+    }
 }
 
 /// A game's backups' lists of files, read once they are asked for: there may be many.
@@ -73,6 +114,35 @@ pub fn judge(g: &GameInfo, env: &Env, entry: Option<&Entry>, l: &Located, lists:
     Some(Judged::Unsure(at.clone()))
 }
 
+/// What each of the player's folders for `g` holds now. `right`: they are known to be ([`Judged::Right`]).
+pub fn holds(g: &GameInfo, env: &Env, entry: Option<&Entry>, l: &Located, right: bool) -> Vec<(PathBuf, Holds)> {
+    if g.emu.is_some() {
+        return vec![];
+    }
+    let plays = g.check.as_ref().map_or(&[][..], |c| &c.plays);
+    let of = |p: &PathBuf| {
+        let folder = Folder::of(p, g, env, entry, l);
+        let files: Vec<File> = on_disk(p, l).into_iter().filter(|f| f.len > 0).collect();
+        let saves: Vec<&File> = files.iter().filter(|f| folder.is_save(&f.path, f.len, f.written, plays)).collect();
+        let newest = files.iter().map(|f| f.written).max();
+        // (Nothing is said of what can't be seen: not here now, not readable, behind a link or never walked.)
+        let unseen = |u: &PathBuf| u.starts_with(p) || p.starts_with(u);
+        let hidden = l.found.unread.iter().chain(&l.found.skipped).any(unseen) || *p == env.home;
+        let holds = match newest {
+            None if hidden || !p.is_dir() => return None,
+            None => Holds::Nothing,
+            Some(_) if let Some(newest) = saves.iter().map(|f| f.written).max() => {
+                Holds::Saves { files: saves.len(), newest }
+            }
+            Some(_) if folder.install => Holds::Install,
+            Some(_) if files.iter().all(|f| mere(&f.path, entry)) => Holds::Settings,
+            Some(newest) => Holds::Files { files: files.len(), newest, right },
+        };
+        Some((p.clone(), holds))
+    };
+    g.own.iter().filter_map(of).collect()
+}
+
 /// Saves in its backups that Lodestar found itself, in a folder that may be gone since. Not one the player left
 /// out, and only by backups that say which folders were the player's.
 fn by_lodestar(lists: &Lists, g: &GameInfo, entry: Option<&Entry>) -> bool {
@@ -106,6 +176,8 @@ struct Folder<'a> {
     path: &'a Path,
     entry: Option<&'a Entry>,
     names: &'a [String],
+    /// It is the game's install folder.
+    install: bool,
     /// The game's own files or other programs' are in it too: there a name or a change alone says little.
     mixed: bool,
     /// The list names it as the game's.
@@ -114,6 +186,7 @@ struct Folder<'a> {
 
 impl<'a> Folder<'a> {
     fn of(path: &'a Path, g: &'a GameInfo, env: &Env, entry: Option<&'a Entry>, l: &Located) -> Self {
+        let install = l.install.as_deref().is_some_and(|i| same(i, path));
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let at = real(path);
         let around = l.install.as_deref().map(real).is_some_and(|i| i.starts_with(&at));
@@ -125,7 +198,7 @@ impl<'a> Folder<'a> {
             !end.of_files && (end.fixed.len() > 1 || end.fixed.iter().any(|f| learn::named_for(f, &g.names)))
         };
         let listed = !mixed && entry.is_some_and(|e| named_by_the_list_as(e, path, &sure));
-        Folder { path, entry, names: &g.names, mixed, listed }
+        Folder { path, entry, names: &g.names, install, mixed, listed }
     }
 
     /// Some of `files` are the game's saves.

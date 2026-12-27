@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::saves::find::doubt::{Check, Doubt};
-use crate::saves::find::known::Judged;
+use crate::saves::find::known::{Holds, Judged};
 
 /// The two answers to the line.
 pub const ANOTHER: &str = "Choose another folder";
@@ -89,6 +89,22 @@ impl AppState {
             Folders::Wrong(d) => Some(d),
             _ => None,
         }
+    }
+
+    /// What the folders the player added to a game hold, for those no backup of it has yet: said as soon as
+    /// one is added.
+    pub fn new_folders(&self, id: GameId) -> Vec<String> {
+        let dialog = self.saves.view.as_ref().filter(|(v, _)| *v == id).and_then(|(_, v)| v.as_ref());
+        let Some(v) = self.page_saves(id).or(dialog).filter(|v| !v.locked && !v.away) else { return vec![] };
+        let own = self.own_save_folders(id);
+        let backed =
+            |p: &Path| v.backups.iter().flat_map(|b| &b.roots).any(|(r, _)| r.starts_with(p) || p.starts_with(r));
+        let new = v.holds.iter().filter(|(p, _)| own.contains(p) && !backed(p));
+        let line = |(p, h): &(PathBuf, Holds)| {
+            let line = h.line(crate::model::now_unix());
+            if own.len() > 1 { format!("{}: {line}", crate::saves::short_path(p, &self.paths.home)) } else { line }
+        };
+        new.map(line).collect()
     }
 
     #[cfg(test)]

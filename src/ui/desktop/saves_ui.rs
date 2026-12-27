@@ -314,7 +314,7 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
             if i > 0 {
                 row_separator(ui, pal);
             }
-            let mut sub = format!("{} · {}", files_word(f.files), size_label(f.bytes));
+            let mut sub = holds_text(v, &f.path, f);
             let own = d.own.iter().any(|o| o == &f.path || o.parent() == Some(f.path.as_path()))
                 // An emulated game's files are listed one by one.
                 || st.library.get(d.id).is_some_and(|g| g.emu.is_some())
@@ -431,6 +431,12 @@ fn folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &Pal, 
     ui.add_space(8.0);
 }
 
+/// What is in the folder `f`: of one the player added, also whether it looks like saves.
+fn holds_text(v: &View, p: &Path, f: &crate::saves::worker::Folder) -> String {
+    let own = v.holds.iter().find(|(o, _)| o == p).map(|(_, h)| h.line(crate::model::now_unix()));
+    format!("{} · {}", own.unwrap_or_else(|| files_word(f.files)), size_label(f.bytes))
+}
+
 /// Advanced: the player's own save folders and files for this game, with Remove; the folders
 /// they left out, with Back up again; Add folder… and Add file…. Open by itself only when the
 /// player's own folders hold no saves, or every folder found was left out (Add folder… is by the
@@ -449,7 +455,7 @@ fn own_folders(ui: &mut egui::Ui, st: &AppState, d: &SavesDlg, v: &View, pal: &P
                             row_separator(ui, pal);
                         }
                         let mut sub = match v.folders.iter().find(|f| &f.path == p) {
-                            Some(f) => format!("{} · {}", files_word(f.files), size_label(f.bytes)),
+                            Some(f) => holds_text(v, p, f),
                             None if v.own_missing.contains(p) => "No saves here yet".into(),
                             None => "Backed up with a folder above".into(),
                         };
