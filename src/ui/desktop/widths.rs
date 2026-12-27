@@ -10,7 +10,7 @@ use egui::{Id, PanelState, Pos2, Rect, Ui, vec2};
 pub(super) struct Placed {
     panel: SidePanel,
     id: Id,
-    /// Its width before this frame.
+    /// Its width before the drag; none if it wasn't drawn yet.
     before: Option<f32>,
     /// Its edge was let go in this frame.
     let_go: bool,
@@ -36,7 +36,7 @@ impl DesktopUi {
         let id = ui.scope_id().with(salt);
         let edge = ui.read_response(id.with("__resize"));
         let let_go = edge.as_ref().is_some_and(|r| r.drag_stopped());
-        let held = let_go || edge.is_some_and(|r| r.dragged());
+        let held = let_go || edge.as_ref().is_some_and(|r| r.dragged());
         if !held {
             let kept = st.desktop_identity().and_then(|theme| st.config.desktop.panel_width(theme, panel));
             if let Some(w) = kept {
@@ -47,16 +47,23 @@ impl DesktopUi {
             self.kept_widths[panel as usize] = kept.is_some();
         }
         let before = width(ui, id);
+        // A panel still sliding open goes by its stored width in the frame its edge is let go.
+        if let Some(pointer) = edge.filter(|_| let_go).and_then(|r| r.interact_pointer_pos()) {
+            let room = ui.available_rect_before_wrap();
+            let across = if panel == SidePanel::Details { room.right() - pointer.x } else { pointer.x - room.left() };
+            set_width(ui, id, across);
+        }
         Placed { panel, id, before, let_go, stop: held.then(|| widest.max(before.unwrap_or(0.0))) }
     }
 
     /// After the panel was drawn, `now` wide or closed: keep the width it was dragged to, once
-    /// its edge is let go. Dragged shut, it goes back to its width from before.
+    /// its edge is let go. Until then, or dragged shut, it has the width from before the drag to
+    /// go back to.
     pub(super) fn keep_width(&mut self, ui: &Ui, st: &mut AppState, placed: Placed, now: Option<f32>) {
-        if !placed.let_go {
+        if placed.stop.is_none() {
             return;
         }
-        let Some(now) = now else {
+        let Some(now) = now.filter(|_| placed.let_go) else {
             match placed.before {
                 Some(w) => set_width(ui, placed.id, w),
                 None => ui.data_mut(|d| d.remove::<PanelState>(placed.id)),

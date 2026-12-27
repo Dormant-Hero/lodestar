@@ -124,6 +124,21 @@ impl Window {
         self.settle();
     }
 
+    /// Pull the closed sidebar open from the window's edge, `step` points a frame, and let it go
+    /// after `hold` more frames.
+    fn pull_open(&mut self, to: f32, step: f32, hold: usize) {
+        self.frame(vec![Event::PointerMoved(pos2(2.0, 500.0))]);
+        self.frame(vec![button(pos2(2.0, 500.0), true)]);
+        for i in 1..=(to / step).ceil() as usize {
+            self.frame(vec![Event::PointerMoved(pos2((i as f32 * step).min(to), 500.0))]);
+        }
+        for _ in 0..hold {
+            self.frame(vec![]);
+        }
+        self.frame(vec![button(pos2(to, 500.0), false)]);
+        self.settle();
+    }
+
     fn drag(&mut self, panel: SidePanel, by: f32) {
         let at = self.pull(panel, by);
         self.frame(vec![button(at, false)]);
@@ -351,5 +366,37 @@ fn a_panel_dragged_shut_opens_at_its_usual_width() {
         w.st.config.desktop.show_details_panel = true;
         w.settle();
         assert_eq!((w.width_of(panel), w.kept(panel)), (usual, None), "{panel:?}");
+    }
+}
+
+/// A sidebar pulled open from the window's edge is as wide as the pointer left it, as far as its
+/// contents allow, also when it was never open since the start or is let go while it still
+/// slides; that width is kept, for this theme only.
+#[test]
+fn a_sidebar_pulled_open_keeps_its_width() {
+    for open_before in [false, true] {
+        for step in [20.0, 80.0, 200.0] {
+            for to in [200.0, 300.0, 380.0, 600.0] {
+                for hold in [0, 3, 12] {
+                    let case = format!("open before {open_before}, {step} a frame to {to}, held {hold}");
+                    let mut w = Window::new(DesktopView::Grid);
+                    let usual = w.width_of(SidePanel::Sidebar);
+                    w.st.config.desktop.show_sidebar = false;
+                    w.settle();
+                    if !open_before {
+                        w = w.restart();
+                    }
+                    w.pull_open(to, step, hold);
+                    assert!(w.st.config.desktop.show_sidebar, "{case}");
+                    let pulled = to.clamp(usual, 380.0);
+                    assert_eq!(w.width_of(SidePanel::Sidebar), pulled, "{case}");
+                    assert_eq!(w.kept(SidePanel::Sidebar).unwrap_or(usual), pulled, "{case}");
+                    w.theme("Lodestar Ambient");
+                    assert_eq!(w.width_of(SidePanel::Sidebar), usual, "{case}");
+                    w.theme("Lodestar");
+                    assert_eq!(w.restart().width_of(SidePanel::Sidebar), pulled, "{case}");
+                }
+            }
+        }
     }
 }
