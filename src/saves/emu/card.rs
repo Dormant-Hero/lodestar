@@ -46,13 +46,11 @@ pub fn file(g: &Game) -> Option<&Path> {
     g.emu.as_ref().filter(|_| is).map(|e| e.rom.as_path())
 }
 
-/// There is something on the card to back up: not when it is empty, or was wiped.
-pub fn has_games(file: &Path) -> bool {
-    match ps2card::read_file(file) {
-        Ok(ps2card::Card::Saves(v)) => ps2card::has_games(&v),
-        Ok(ps2card::Card::Blank | ps2card::Card::Not) => false,
-        // (The backup says why it can't be read.)
-        Err(_) => true,
+/// There is something on the card to back up: not when it is empty, or was wiped. None: it can't be read.
+pub fn has_games(file: &Path) -> Option<bool> {
+    match ps2card::read_file(file).ok()? {
+        ps2card::Card::Saves(v) => Some(ps2card::has_games(&v)),
+        ps2card::Card::Blank | ps2card::Card::Not => Some(false),
     }
 }
 

@@ -140,8 +140,8 @@ pub struct Saves {
     others: HashSet<String>,
     /// RetroArch is set to load a save state when it starts.
     pub loads_state: bool,
-    /// It is a memory card ([`card`]): `files` is that one file.
-    is_card: bool,
+    /// It is a memory card ([`card`]), this file. (Not one of `files`: those say that RetroArch writes them.)
+    card: Option<SaveFile>,
     /// The programs of its emulator, every install of it: a Flatpak by its folder in `~/.var/app`.
     pub programs: Vec<PathBuf>,
 }
@@ -283,9 +283,9 @@ impl EmuGame {
 
     /// A memory card's own file, however many games save on it.
     fn card(&self, file: &Path) -> Saves {
-        let mut out = Saves { console: self.console().to_string(), is_card: true, ..Default::default() };
+        let mut out = Saves { console: self.console().to_string(), ..Default::default() };
         let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { return out };
-        out.files.push(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: card::CORE });
+        out.card = Some(SaveFile { dir: dir.to_path_buf(), file: name.into(), core: card::CORE });
         match &self.reg {
             Some(reg) => out.programs = programs(reg, pcsx2::ID),
             None => out.unplaced = Some(Unplaced::NotLooked),
@@ -413,8 +413,12 @@ impl EmuGame {
         let one = |root: &Path, file: &Path, out: &mut Found| {
             let p = root.join(file);
             match walk::kind_of(&p) {
-                // (An empty card: its backups stay the newest.)
-                Kind::File if saves.is_card && !card::has_games(&p) => {}
+                Kind::File if saves.card.is_some() && card::has_games(&p) != Some(true) => {
+                    // (An empty card: its backups stay the newest.)
+                    if card::has_games(&p).is_none() {
+                        out.unread.push(p);
+                    }
+                }
                 Kind::File if guard.refuses(&p).is_some() => out.refused += 1,
                 Kind::File => {
                     out.roots.entry(root.to_path_buf()).or_default().insert(file.to_path_buf());
@@ -423,7 +427,7 @@ impl EmuGame {
                 Kind::Dir | Kind::Other => out.skipped.push(p),
             }
         };
-        for SaveFile { dir, file, .. } in &saves.files {
+        for SaveFile { dir, file, .. } in saves.all_files() {
             if !off.iter().any(|o| dir.join(file).starts_with(o)) {
                 one(dir, file, out);
             }
@@ -463,10 +467,21 @@ fn programs(reg: &Registry, def: &str) -> Vec<PathBuf> {
     paths.collect()
 }
 
+/// [`Saves::place`] for a memory card's backup from elsewhere: only onto the card with the same file name.
+fn place_card(card: &SaveFile, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
+    let same = matches!(files, [one] if *one == card.file) && matches!(then, [c] if c == card.core);
+    let other = || "This memory card's file has another name than the one in the backup.".to_string();
+    same.then(|| card.dir.clone()).ok_or_else(other)
+}
+
 impl Saves {
+    fn all_files(&self) -> impl Iterator<Item = &SaveFile> {
+        self.files.iter().chain(&self.card)
+    }
+
     /// `file` (there or not) is one of the game's save files.
     pub fn holds(&self, file: &Path) -> bool {
-        self.files.iter().any(|f| f.dir.join(&f.file) == file)
+        self.all_files().any(|f| f.dir.join(&f.file) == file)
             || self.own.iter().any(|o| o == file || self.owns(o, file))
     }
 
@@ -477,7 +492,7 @@ impl Saves {
 
     /// The cores its files are of.
     pub fn cores(&self) -> Vec<String> {
-        let mut v: Vec<String> = self.files.iter().map(|f| f.core.to_string()).collect();
+        let mut v: Vec<String> = self.all_files().map(|f| f.core.to_string()).collect();
         v.sort();
         v.dedup();
         v
@@ -491,8 +506,8 @@ impl Saves {
         if !files.is_empty() && files.iter().all(|f| self.holds(&here.join(f))) {
             return Ok(here);
         }
-        if self.is_card {
-            return self.place_card(files, then);
+        if let Some(card) = &self.card {
+            return place_card(card, files, then);
         }
         // (In a folder named like one of several cores, they are that core's.)
         let named = then.iter().find(|t| here.file_name().is_some_and(|n| n == t.as_str()));
@@ -521,16 +536,9 @@ impl Saves {
         }
     }
 
-    /// The same for a memory card's backup from elsewhere: only onto the card with the same file name.
-    fn place_card(&self, files: &[PathBuf], then: &[String]) -> Result<PathBuf, String> {
-        let same = |f: &SaveFile| matches!(files, [one] if *one == f.file) && matches!(then, [c] if c == f.core);
-        let to = self.files.iter().find(|f| same(f)).map(|f| f.dir.clone());
-        to.ok_or_else(|| "This memory card's file has another name than the one in the backup.".into())
-    }
-
     /// The folders its saves may be in.
     pub fn dirs(&self) -> impl Iterator<Item = &PathBuf> {
-        self.files.iter().map(|f| &f.dir).chain(&self.own)
+        self.all_files().map(|f| &f.dir).chain(&self.own)
     }
 
     /// `file` is the game's in `folder`, one the player added for it: named like it, and in no folder

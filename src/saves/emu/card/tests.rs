@@ -92,6 +92,8 @@ fn where_a_backup_goes() {
     let (h, e, file) = setup();
     let s = e.saves(&[]);
     assert_eq!((s.cores(), s.unplaced.clone()), (vec!["PCSX2".to_string()], None));
+    // (What is among them is taken for RetroArch's: an open RetroArch would hold a card up.)
+    assert!(s.files.is_empty());
     assert_eq!(s.programs, [h.home.join(".var/app/net.pcsx2.PCSX2")]);
     let dir = file.parent().unwrap();
     let place = |from: &str, file: &str, core: &str| s.place(&h.home.join(from), &[file.into()], &[core.into()]);

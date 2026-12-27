@@ -261,6 +261,8 @@ pub fn unread_note(folders: &[PathBuf], home: &Path) -> Option<String> {
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     Some(match shown.as_slice() {
         [] => return None,
+        // (A memory card.)
+        [one] if folders[0].is_file() => format!("Lodestar can't read {one}, so it isn't backed up."),
         [one] => format!("Lodestar can't read the folder {one}, so nothing in it is backed up."),
         more => format!("Lodestar can't read these folders, so nothing in them is backed up: {}.", names(more)),
     })

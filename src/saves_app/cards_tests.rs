@@ -223,6 +223,22 @@ fn a_wiped_card_keeps_its_backups_the_newest() {
 }
 
 #[test]
+fn a_card_that_may_not_be_opened_is_named() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let (id, file) = (cards(&w)[0], w.home.join(CARDS).join("Mcd001.ps2"));
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&file).is_ok() {
+        return; // (Run as root.)
+    }
+    w.st.back_up_game_saves(id);
+    settle(&mut w.st);
+    let said: Vec<&str> = w.st.toasts.iter().map(|t| t.text.as_str()).collect();
+    assert!(said.iter().any(|t| t.contains("Lodestar can't read") && t.contains("Mcd001.ps2")), "{said:?}");
+    assert!(kinds(&mut w, id).is_empty());
+}
+
+#[test]
 fn a_card_that_cant_be_read_is_backed_up_and_the_question_says_so() {
     let mut damaged = card_of(1, 1);
     damaged[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
