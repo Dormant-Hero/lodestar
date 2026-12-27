@@ -77,6 +77,7 @@ impl DesktopUi {
         }
         if let Some(theme) = st.desktop_identity().map(str::to_string) {
             st.config.desktop.set_panel_width(&theme, placed.panel, now);
+            self.kept_widths[placed.panel as usize] = true;
             self.mark_config_dirty();
         }
     }

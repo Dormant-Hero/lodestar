@@ -249,6 +249,17 @@ fn each_theme_has_its_own_widths() {
     assert_eq!(widths(&w.restart()), second);
 }
 
+/// Also when the theme changes before another frame is drawn.
+#[test]
+fn a_theme_changed_right_after_a_drag_has_its_usual_width() {
+    let mut w = Window::new(DesktopView::Grid);
+    let usual = w.width_of(SidePanel::Sidebar);
+    let at = w.pull(SidePanel::Sidebar, 80.0);
+    w.frame(vec![button(at, false)]);
+    w.theme("Lodestar Ambient");
+    assert_eq!(w.width_of(SidePanel::Sidebar), usual);
+}
+
 /// A small window draws a kept width smaller but doesn't change it, not even when the player
 /// pulls at the edge without room to move it.
 #[test]
