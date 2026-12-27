@@ -258,13 +258,15 @@ fn put_back(ctx: &Ctx, ask: &Ask, running: &Mutex<HashSet<GameId>>) -> Result<re
         std::fs::metadata(its()).ok().map(|m| (m.dev(), m.ino()))
     };
     let first = std::cell::OnceCell::new();
-    // Asked before the copy of the card here is made, and again right before it is replaced.
+    // Asked before the copy of the card here is made, and again right before it is replaced. Also right when the
+    // new one is in place, it is a card nothing else wrote to.
+    let ours = [was, sha(&new)];
     let idle = || {
         #[cfg(test)]
         at_look();
         there()?;
         busy_check(running, &watch)?;
-        if archive::sha_file(&file).as_deref() != Some(was.as_str()) {
+        if !archive::sha_file(&file).is_some_and(|now| ours.contains(&now)) {
             return Err(CHANGED.to_string());
         }
         first.get_or_init(which);

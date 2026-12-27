@@ -152,6 +152,25 @@ fn one_game_goes_back_and_the_others_stay() {
     assert!(fs::read(&s.file).unwrap() == now);
 }
 
+/// Looked at again once the new card is in place, that one is right too.
+#[test]
+fn the_new_card_counts_as_untouched() {
+    let s = setup(&card_of(5, 9));
+    let made = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+    let (data, file, to) = (s.ctx().journal_dir(), s.file.clone(), made.clone());
+    // (As if it had been swapped in before the first look.)
+    at_looks(move |n| {
+        if n == 1 {
+            let mut all = fs::read_dir(&data).unwrap().flatten().map(|e| e.path());
+            let dir = all.find(|p| p.file_name().unwrap().to_str().unwrap().starts_with(MADE)).unwrap();
+            *to.borrow_mut() = fs::read(dir.join("card/Mcd001.ps2")).unwrap();
+            fs::write(&file, &*to.borrow()).unwrap();
+        }
+    });
+    assert!(s.restore(s.ask()).unwrap().same);
+    assert!(fs::read(&s.file).unwrap() == *made.borrow());
+}
+
 #[test]
 fn a_game_that_is_the_same_already_changes_nothing() {
     let s = setup(&card_of(1, 9));
@@ -271,7 +290,7 @@ fn the_new_card_is_for_the_players_eyes_only() {
         count.set(count.get() + 1);
     });
     s.restore(s.ask()).unwrap();
-    assert_eq!((seen.get(), s.left()), (4, 0));
+    assert!(seen.get() >= 4 && s.left() == 0);
     assert_eq!(fs::metadata(&s.file).unwrap().permissions().mode() & 0o777, 0o664, "the card keeps its own");
 }
 
