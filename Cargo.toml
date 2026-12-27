@@ -1,6 +1,6 @@
 [package]
 name = "lodestar"
-version = "0.18.26"
+version = "0.18.25"
 edition = "2024"
 description = "Fast game library and controller-mode frontend for Linux"
 license = "MIT"
@@ -54,6 +54,10 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Keys and passwords in the desktop's keyring (the Secret Service API over the session bus). The
 # tray's ksni already brings zbus in; "blocking-api" only adds its blocking wrappers.
 zbus = { version = "5.19", default-features = false, features = ["tokio", "blocking-api"] }
+# Sharing between the player's own PCs (`sharing`): TLS 1.3 with each PC's own key (both in the
+# tree through ureq).
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 # What zbus runs on: a time limit for telling KDE about a new icon (`icon::kde`).
 tokio = { version = "1", features = ["rt", "time"] }
 

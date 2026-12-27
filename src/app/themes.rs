@@ -438,16 +438,8 @@ impl AppState {
     /// by (`ControllerConfig::theme_choices`). None for a theme the list doesn't hold (the
     /// creator's test run).
     pub fn controller_identity(&self) -> Option<&str> {
-        self.identity_of(&self.controller_theme)
-    }
-
-    /// The identity of the desktop theme drawn, for `DesktopConfig::theme_choices`.
-    pub fn desktop_identity(&self) -> Option<&str> {
-        self.identity_of(&self.desktop_theme)
-    }
-
-    fn identity_of(&self, theme: &Theme) -> Option<&str> {
-        self.themes.list().iter().find(|i| i.key == theme.key).map(|i| i.identity.as_str())
+        let key = &self.controller_theme.key;
+        self.themes.list().iter().find(|i| i.key == *key).map(|i| i.identity.as_str())
     }
 
     /// The player's "Game background" for the controller theme drawn.

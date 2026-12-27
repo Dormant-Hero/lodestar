@@ -239,7 +239,6 @@ fn main_processes_of_a_prefix() {
 // Flows against a fake system
 
 type DeliverFn = Box<dyn FnMut(usize, &[String], &[(String, String)]) -> (Delivery, Vec<(u64, String)>)>;
-type LaterFn = Box<dyn FnMut(&mut Fake)>;
 
 struct Fake {
     t: Duration,
@@ -252,8 +251,6 @@ struct Fake {
     colds: Vec<(Vec<String>, Option<String>)>,
     deliveries: Vec<DeliveryRecord>,
     on_deliver: DeliverFn,
-    /// Happens at that time.
-    at: Option<(Duration, LaterFn)>,
     records: PathBuf,
 }
 
@@ -272,7 +269,6 @@ impl Fake {
             colds: vec![],
             deliveries: vec![],
             on_deliver: Box::new(|_, _, _| (Delivery::Exited(Some(0)), vec![])),
-            at: None,
             records,
         }
     }
@@ -323,11 +319,6 @@ impl Ops for Fake {
     fn sleep(&mut self, d: Duration) {
         self.t += d;
         self.flush();
-        if self.at.as_ref().is_some_and(|(t, _)| *t <= self.t)
-            && let Some((_, mut f)) = self.at.take()
-        {
-            f(self);
-        }
     }
     fn now(&self) -> Duration {
         self.t
@@ -604,7 +595,6 @@ fn record_as(dir: &Path, client: &str, tag: &str, pids: Vec<RecordedPid>) -> Sta
         tag: tag.into(),
         game_tag: None,
         started_at: 1,
-        closing: None,
         record: PathBuf::new(),
     };
     c.record = record::write_record(dir, &c).unwrap();
@@ -745,63 +735,6 @@ fn close_client_polite_then_term_then_kill_and_never_others() {
         assert!(root.join(keep.to_string()).is_dir(), "{keep} must not be touched");
     }
     assert!(!c.record.exists());
-}
-
-/// The record says that the client closes from the polite request on, until it is gone.
-#[test]
-fn a_client_says_that_it_closes() {
-    struct Sys(ProcTable, PathBuf, Vec<bool>);
-    impl record::CloseSys for Sys {
-        fn table(&self) -> &ProcTable {
-            &self.0
-        }
-        fn polite(&mut self, _: &StartedClient) {
-            self.2.push(record::is_closing(&self.1, Path::new(HOME_PFX), "battlenet"));
-            for pid in [101, 102, 103] {
-                let _ = std::fs::remove_dir_all(self.0.root.join(pid.to_string()));
-            }
-        }
-        fn signal(&mut self, _: &Proc, _: i32) {}
-        fn sleep(&mut self, _: Duration) {}
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let (root, records) = (dir.path().join("proc"), dir.path().join("clients"));
-    bnet_session(&root);
-    let c = bnet_record(&records, "T1", vec![]);
-    let closing = |client: &str| record::is_closing(&records, Path::new(HOME_PFX), client);
-    assert!(!closing("battlenet"));
-    let mut sys = Sys(ProcTable { root }, records.clone(), vec![]);
-    record::close_with(&c, &mut sys).unwrap();
-    assert_eq!(sys.2, [true]);
-    assert!(!closing("battlenet") && !c.record.exists());
-    // Left by a Lodestar that ended meanwhile.
-    record::write_record(&records, &StartedClient { closing: Some(1000), ..c.clone() }).unwrap();
-    assert!(!closing("battlenet"));
-}
-
-/// Its next game waits until then, and starts it anew.
-#[test]
-fn a_launch_waits_for_a_client_that_closes() {
-    for (goes, waited) in [(true, 6), (false, CLOSING_TIMEOUT.as_secs())] {
-        let EaSetup { _dir, args, mut fake } = ea_setup();
-        let closing = StartedClient {
-            client: "ea".into(),
-            prefix: args.prefix.clone(),
-            closing: Some(crate::launch::steam::now_unix()),
-            ..Default::default()
-        };
-        let record = record::write_record(&fake.records, &closing).unwrap();
-        fake.procs.push(wine_proc(400, &args.prefix, EA_EXE, &[]));
-        fake.at = goes.then(|| {
-            let gone: LaterFn = Box::new(move |f| {
-                f.procs.clear();
-                std::fs::remove_file(&record).unwrap();
-            });
-            (Duration::from_secs(6), gone)
-        });
-        wait_closed(&args, &mut fake);
-        assert_eq!((fake.t.as_secs(), running(&args, &fake).is_empty()), (waited, goes));
-    }
 }
 
 #[test]

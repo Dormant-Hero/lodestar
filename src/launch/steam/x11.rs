@@ -31,8 +31,7 @@ pub(super) fn watch(display: Option<&str>, shared: &Shared, wake: RawFd) -> anyh
     loop {
         // What is harmless now, before the windows are looked at.
         let Some(now) = shared.harmless() else { return Ok(()) };
-        let acts = rules.set(now, Instant::now());
-        act(&conn, root, &atoms, shared, acts, &mut rules)?;
+        act(&conn, root, &atoms, shared, rules.set(now, Instant::now()))?;
         let list: HashSet<Window> = winhide::candidate_windows(&conn, root, &atoms)?.into_iter().collect();
         for w in listed.difference(&list) {
             rules.closed(*w);
@@ -49,12 +48,11 @@ pub(super) fn watch(display: Option<&str>, shared: &Shared, wake: RawFd) -> anyh
                 // this launch's.
                 let new = new && (!first || s.kind == Kind::Launching);
                 let acts = rules.window(w, s.kind, s.minimised, new, Instant::now());
-                act(&conn, root, &atoms, shared, acts, &mut rules)?;
+                act(&conn, root, &atoms, shared, acts)?;
             }
         }
         (listed, first) = (list, false);
-        let acts = rules.due(Instant::now());
-        act(&conn, root, &atoms, shared, acts, &mut rules)?;
+        act(&conn, root, &atoms, shared, rules.due(Instant::now()))?;
         conn.flush()?;
         wait(&conn, &atoms, wake, rules.next())?;
     }
@@ -103,16 +101,7 @@ impl WaitConn for x11rb::rust_connection::RustConnection {
     }
 }
 
-/// Do what `rules` decided, and note it.
-fn act(
-    conn: &impl Connection,
-    root: Window,
-    atoms: &Atoms,
-    shared: &Shared,
-    acts: Vec<Do>,
-    rules: &mut Rules,
-) -> anyhow::Result<()> {
-    rules.notes().iter().for_each(|n| shared.note(n));
+fn act(conn: &impl Connection, root: Window, atoms: &Atoms, shared: &Shared, acts: Vec<Do>) -> anyhow::Result<()> {
     for a in acts {
         match a {
             Do::Minimise(w) => {

@@ -39,15 +39,14 @@
 //!   behind the window in front, when the launch ends before its game ran or Lodestar quits
 //!   before it did. Steam is closed only when the user asked for it, Lodestar started it
 //!   (`launch/steam.rs` record) and it is idle after the game (cloud sync done, no setup step or
-//!   shader work left, no update being installed), through `steam -shutdown` — never with a
-//!   signal. After a launch whose game never started it stays; a Steam launch soon after takes it
-//!   over and closes it after its game.
+//!   shader work left), through `steam -shutdown` — never with a signal. After a launch whose
+//!   game never started it stays; a Steam launch soon after takes it over and closes it after
+//!   its game.
 
 use super::heroic::{self, Watch};
-use super::steam::installs::Installs;
 use super::steam::quiet::{Back, Quiet};
 use super::steam::windows::{Harmless, Kind as SteamKind};
-use super::steam::{self as steam_ctl, IdleWatch, SteamPid, SteamStarted, SteamTiming, Updates};
+use super::steam::{self as steam_ctl, IdleWatch, SteamStarted, SteamTiming};
 use super::track::{self, TAG_VAR};
 use super::winhide::SteamWindow;
 use super::{Resolved, scope};
@@ -137,9 +136,6 @@ pub struct SteamLaunch {
     pub opened: Arc<AtomicBool>,
 }
 
-/// Opens a launcher the player asked to see (returns at once).
-pub type Opener = Arc<dyn Fn() + Send + Sync>;
-
 pub enum Msg {
     Config(HygieneConfig),
     Launch(LaunchInfo),
@@ -148,8 +144,7 @@ pub enum Msg {
     /// What Steam does for a game that hasn't started yet (`LaunchEvent::Preparing`).
     SteamStep(GameId, Option<SteamStep>),
     /// The player asked to see Steam's windows while the game starts.
-    /// With no window there, the second part opens Steam.
-    ShowSteam(GameId, Opener),
+    ShowSteam(GameId),
     /// The link to Heroic is out. `quiet`: Heroic was started without its window, to be opened by
     /// `watch`; else it ran already.
     HeroicSent {
@@ -223,10 +218,6 @@ pub trait Sys: Send + 'static {
     fn remove_steam_record(&mut self);
     /// Steam's logs now: their sizes / change times, and the cloud log since the record's start.
     fn steam_logs(&mut self, r: &SteamStarted) -> (steam_ctl::LogSig, String);
-    /// How much these processes have read from and written to disks so far, in bytes (0: not known).
-    fn disk_use(&mut self, _pids: &[SteamPid]) -> u64 {
-        0
-    }
     /// `steam -shutdown` (Flatpak or not).
     fn steam_shutdown(&mut self, flatpak: bool);
 }
@@ -309,10 +300,7 @@ impl Sys for RealSys {
             Ok(mut child) => {
                 let _ = std::thread::Builder::new().name("open-heroic".into()).spawn(move || child.wait());
             }
-            Err(e) => {
-                log::warn!("couldn't open Heroic's window: {e:#}");
-                crate::launch::detached::report(format!("Couldn't open Heroic: {e:#}"));
-            }
+            Err(e) => log::warn!("couldn't open Heroic's window: {e:#}"),
         }
     }
 
@@ -405,10 +393,6 @@ impl Sys for RealSys {
         }
     }
 
-    fn disk_use(&mut self, pids: &[SteamPid]) -> u64 {
-        pids.iter().filter_map(|p| procfs::disk_use(Path::new("/proc"), p.pid)).sum()
-    }
-
     fn steam_shutdown(&mut self, flatpak: bool) {
         steam_ctl::shutdown(flatpak);
     }
@@ -480,16 +464,13 @@ fn show_windows(pids: &[u32]) -> usize {
 }
 
 /// The Steam client's windows to the front now, for a player who asked to see them (no launcher
-/// hygiene running to do it); `open` it when there is none.
-pub fn show_steam_now(open: &Opener) {
+/// hygiene running to do it).
+pub fn show_steam_now() {
     let procs = read_procs(Path::new("/proc"));
     let clients: Vec<&Proc> = procs.iter().filter(|p| !p.zombie && is_steam_client_process(&p.cmdline)).collect();
     let pids = window_pids(&clients);
     let n = show_windows(&pids);
     log::info!("showing Steam's windows ({n} on X11, pids {pids:?})");
-    if n == 0 {
-        open();
-    }
 }
 
 /// The pids windows of `procs` may carry: real ones and pid-namespace ones.
@@ -626,9 +607,8 @@ impl Launch {
 
 enum Job {
     Hide(GameId),
-    /// Steam's windows to the front for a game that hasn't started yet; the player asked: Steam is
-    /// opened when it has none.
-    ShowSteam(GameId, Option<Opener>),
+    /// Steam's windows to the front for a game that hasn't started yet; true: the player asked.
+    ShowSteam(GameId, bool),
     /// Steam asked the player something: its main window may have come for that.
     AtQuestion(GameId),
     /// Steam updated itself: a window of its updater's that is still there comes back.
@@ -652,10 +632,6 @@ struct SteamWait {
     launch: Launch,
     rec: SteamStarted,
     watch: IdleWatch,
-    /// Steam's updates (None: its logs weren't found).
-    installs: Option<Installs>,
-    /// The apps whose updates were waited for (logged once each).
-    waited_for: Vec<u32>,
 }
 
 impl Job {
@@ -742,8 +718,6 @@ impl<S: Sys> Hygiene<S> {
             Msg::Launch(info) => {
                 let mut l = Launch::new(info);
                 if let Some(old) = self.launches.remove(&l.info.id) {
-                    // The same launch again (Steam had closed): the player's wish to see Steam stays.
-                    l.steam_shown = old.steam_shown && old.info.tag == l.info.tag;
                     l.take_over(old);
                 }
                 // A client about to be closed that this launch uses too stays open.
@@ -758,13 +732,7 @@ impl<S: Sys> Hygiene<S> {
                         i += 1;
                     }
                 }
-                if l.info.steam.is_some() && l.steam_shown {
-                    log::info!(
-                        "Steam's windows are left alone for game {}: they were left up earlier in this launch",
-                        l.info.id
-                    );
-                }
-                if let Some(s) = l.info.steam.as_ref().filter(|_| self.cfg.hide_steam && !l.steam_shown) {
+                if let Some(s) = l.info.steam.as_ref().filter(|_| self.cfg.hide_steam) {
                     l.steam_before = self.sys.steam_windows().iter().map(|w| w.id).collect();
                     l.steam_watch = self.sys.watch_steam(s);
                 }
@@ -803,7 +771,7 @@ impl<S: Sys> Hygiene<S> {
                     // Steam waits for the player in its window, or says there why it couldn't
                     // start the game: to the front.
                     self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(h) if *h == id));
-                    self.jobs.push((now, Job::ShowSteam(id, None)));
+                    self.jobs.push((now, Job::ShowSteam(id, false)));
                 } else if !l.steam_shown && step.is_some() {
                     // Steam may open or raise a window for the new step a moment later.
                     for d in std::iter::once(Duration::ZERO).chain(STEAM_HIDE_AT) {
@@ -811,7 +779,7 @@ impl<S: Sys> Hygiene<S> {
                     }
                 }
             }
-            Msg::ShowSteam(id, open) => {
+            Msg::ShowSteam(id) => {
                 if let Some(l) = self.launches.get_mut(&id) {
                     l.steam_shown = true;
                     l.steam_asked.clear();
@@ -820,7 +788,7 @@ impl<S: Sys> Hygiene<S> {
                     }
                     self.jobs.retain(|(_, j)| !matches!(j, Job::Hide(h) if *h == id));
                 }
-                self.jobs.push((now, Job::ShowSteam(id, Some(open))));
+                self.jobs.push((now, Job::ShowSteam(id, true)));
             }
             Msg::HeroicSent { id, mut watch, quiet } => {
                 let procs = self.sys.procs();
@@ -942,7 +910,7 @@ impl<S: Sys> Hygiene<S> {
                     self.jobs.retain(|(t, j)| *t > now || !matches!(j, Job::Hide(h) if *h == id));
                     self.hide(id)
                 }
-                Job::ShowSteam(id, player) => self.show_steam(id, player.as_ref()),
+                Job::ShowSteam(id, player) => self.show_steam(id, player),
                 Job::AtQuestion(id) => {
                     if let Some(l) = self.launches.get_mut(&id) {
                         let new = main_windows(&mut self.sys).filter(|w| !l.steam_at_question.contains(w));
@@ -1126,8 +1094,8 @@ impl<S: Sys> Hygiene<S> {
 
     /// Steam's windows to the front: the player asked, or Steam asks the player something
     /// (then only when Lodestar minimises Steam's windows at all).
-    fn show_steam(&mut self, id: GameId, player: Option<&Opener>) {
-        if player.is_none() && !self.cfg.hide_steam {
+    fn show_steam(&mut self, id: GameId, player: bool) {
+        if !player && !self.cfg.hide_steam {
             return;
         }
         if let Some(l) = self.launches.get_mut(&id) {
@@ -1138,9 +1106,6 @@ impl<S: Sys> Hygiene<S> {
         let pids = window_pids(&clients);
         let n = self.sys.show(&pids);
         log::info!("showed Steam's windows for game {id} ({n} on X11)");
-        if let Some(open) = player.filter(|_| n == 0) {
-            open();
-        }
     }
 
     fn close(&mut self, l: Launch, now: Instant) {
@@ -1157,12 +1122,12 @@ impl<S: Sys> Hygiene<S> {
                     return;
                 }
                 match self.sys.steam_record() {
-                    Some(rec) if rec.closing.is_none() && l.tags.contains(&rec.game_tag) => {
+                    Some(rec) if l.tags.contains(&rec.game_tag) => {
                         log::info!("game {} ended: closing Steam (Lodestar started it) once it is idle", l.info.id);
-                        let installs = rec.logs.as_deref().map(Installs::new);
-                        let watch = IdleWatch::new(now);
-                        let wait = SteamWait { launch: l, rec, watch, installs, waited_for: vec![] };
-                        self.jobs.push((now, Job::SteamWait(Box::new(wait))));
+                        self.jobs.push((
+                            now,
+                            Job::SteamWait(Box::new(SteamWait { launch: l, rec, watch: IdleWatch::new(now) })),
+                        ));
                     }
                     _ => log::info!("Steam stays open after game {}: Lodestar didn't start it", l.info.id),
                 }
@@ -1173,7 +1138,6 @@ impl<S: Sys> Hygiene<S> {
                 }
                 for p in procs.iter().filter(|p| !p.zombie && is_heroic_main(&p.cmdline)) {
                     log::info!("closing Heroic (pid {}): Lodestar started it for game {}", p.pid, l.info.id);
-                    crate::launch::heroic::closes((p.pid, p.start));
                     self.sys.signal(p.pid, p.start, libc::SIGTERM);
                 }
             }
@@ -1256,33 +1220,18 @@ impl<S: Sys> Hygiene<S> {
         }
         let (sig, cloud) = self.sys.steam_logs(&w.rec);
         let pending = steam_ctl::cloud_pending(&cloud);
-        let installs = w.installs.as_mut().map(|i| i.look()).unwrap_or_default();
-        let updates = if !installs.is_empty() {
-            Updates::Installs(self.sys.disk_use(&steam_ctl::clients(&procs)))
-        } else if w.installs.as_ref().is_some_and(|i| i.prepares()) {
-            Updates::Next
-        } else {
-            Updates::Quiet
-        };
-        for app in &installs {
-            if !w.waited_for.contains(app) {
-                log::info!("Steam stays open for now: it installs an update (AppId {app})");
-                w.waited_for.push(*app);
-            }
-        }
-        match w.watch.poll(now, &self.steam_timing, sig, &pending, updates) {
+        match w.watch.poll(now, &self.steam_timing, sig, &pending) {
             steam_ctl::Idle::Wait => self.jobs.push((now + self.steam_timing.poll, Job::SteamWait(Box::new(w)))),
             v => {
                 if v == steam_ctl::Idle::TimedOut {
                     log::info!(
-                        "Steam still busy after the game (cloud sync of {pending:?}, installing {installs:?}?); asking it to quit anyway"
+                        "Steam still busy after the game (cloud sync of {pending:?}?); asking it to quit anyway"
                     );
                 } else {
                     log::info!("Steam is idle after game {}: asking it to quit", w.launch.info.id);
                 }
-                // First: a Play from now on must know that this Steam doesn't take it any more.
-                self.sys.save_steam_record(&w.rec.asked_to_quit(steam_ctl::clients(&procs)));
                 self.sys.steam_shutdown(w.rec.flatpak);
+                self.sys.remove_steam_record();
             }
         }
     }
@@ -1483,7 +1432,10 @@ pub(crate) fn is_heroic_process(cmdline: &[String]) -> bool {
 /// `…/ubuntu12_32/steam` and `steamwebhelper` (native or Flatpak). Never the game: games run
 /// through `reaper` / Proton, which have other names.
 pub(crate) fn is_steam_client_process(cmdline: &[String]) -> bool {
-    steam_ctl::is_steam_main(cmdline) || cmdline.first().is_some_and(|a| base_name(a) == "steamwebhelper")
+    cmdline.first().is_some_and(|a| {
+        let b = base_name(a);
+        b == "steamwebhelper" || (b == "steam" && (a.contains("ubuntu12_32") || a.contains("Steam/")))
+    })
 }
 
 /// Heroic's main (Electron browser) process: not one of its `--type=…` helpers.
@@ -1665,9 +1617,8 @@ mod tests {
         fn show(&mut self, pids: &[u32]) -> usize {
             let mut v = pids.to_vec();
             v.sort();
-            let n = v.len().min(1);
             self.0.lock().unwrap().shown.push(v);
-            n
+            1
         }
         fn open_heroic(&mut self, open: &Resolved, wait: Duration) {
             let mut w = self.0.lock().unwrap();
@@ -2176,14 +2127,6 @@ mod tests {
         let (mut h, _) = quiet_heroic(&w, t0);
         seconds(&mut h, t0, 0, 90);
         assert_eq!(opened(&w), 1);
-        // Sooner when the player asks.
-        let w = Fake::default();
-        let (mut h, _) = quiet_heroic(&w, t0);
-        h.handle(Msg::ShowHeroic(3), t0);
-        seconds(&mut h, t0, 0, 14);
-        assert_eq!(opened(&w), 0, "it may still come");
-        seconds(&mut h, t0, 15, 60);
-        assert_eq!(opened(&w), 1);
     }
 
     #[test]
@@ -2354,7 +2297,7 @@ mod tests {
         assert_eq!(asked(&w), [[1, 4, 5]]);
         // The player asks to see Steam: to the front, and nothing more minimised, also once the
         // game runs.
-        h.handle(Msg::ShowSteam(5, Arc::new(|| ())), at(33));
+        h.handle(Msg::ShowSteam(5), at(33));
         h.handle(Msg::SteamStep(5, Some(SteamStep::Setup)), at(33));
         h.run_due(at(60));
         h.handle(Msg::Started(5), at(61));
@@ -2378,20 +2321,9 @@ mod tests {
         assert!(asked(&w).is_empty());
         assert_eq!(w.0.lock().unwrap().watched, 0);
         assert!(w.0.lock().unwrap().shown.is_empty(), "never minimised: nothing to show");
-        let opened = Arc::new(AtomicBool::new(false));
-        let open: Opener = {
-            let o = opened.clone();
-            Arc::new(move || o.store(true, Ordering::Relaxed))
-        };
-        h.handle(Msg::ShowSteam(6, open.clone()), at(10));
+        h.handle(Msg::ShowSteam(6), at(10));
         h.run_due(at(10));
         assert_eq!(w.0.lock().unwrap().shown.len(), 1, "the player asked");
-        assert!(!opened.load(Ordering::Relaxed), "its windows came");
-        // No Steam runs: the button opens it.
-        w.0.lock().unwrap().procs.clear();
-        h.handle(Msg::ShowSteam(6, open), at(11));
-        h.run_due(at(11));
-        assert!(opened.load(Ordering::Relaxed));
         // Steam couldn't start a game: its error window comes up like a question.
         let w = steam_world();
         steam_win(&w, 1, SteamKind::Main);

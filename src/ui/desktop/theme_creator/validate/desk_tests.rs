@@ -168,25 +168,14 @@ fn a_condition_that_never_holds_is_named_wherever_it_is() {
 }
 
 #[test]
-fn a_value_lodestar_doesnt_know_is_named_with_its_setting_in_states_too() {
-    let typo = |setting: &str, k: &str| {
-        line(Level::Warning, &format!("“{setting}” uses {{{k}}}, a value Lodestar doesn't know. A typo?"))
-    };
-    assert_eq!(about("text", "text = \"{game.nmae}\""), typo("text", "game.nmae"));
-    assert_eq!(
-        about("rect", "states = [{ when = \"{self.hoverd}\", set = { opacity = 1 } }]"),
-        typo("states", "self.hoverd")
-    );
+fn a_value_lodestar_doesnt_know_is_named_in_states_too() {
+    let typo = |k: &str| line(Level::Warning, &format!("{{{k}}} is a value Lodestar doesn't know. A typo?"));
+    assert_eq!(about("text", "text = \"{game.nmae}\""), typo("game.nmae"));
+    assert_eq!(about("rect", "states = [{ when = \"{self.hoverd}\", set = { opacity = 1 } }]"), typo("self.hoverd"));
     assert_eq!(
         about("text", "text = \"\", states = [{ when = \"{var.on}\", set = { text = \"{game.nmae}\" } }]"),
-        typo("states", "game.nmae")
+        typo("game.nmae")
     );
-    let twice = "text = \"{game.nmae}\", states = [{ when = \"{var.on}\", set = { text = \"{game.nmae}!\" } }]";
-    assert_eq!(about("text", twice), [typo("states", "game.nmae"), typo("text", "game.nmae")].concat());
-    let every = "repeat = \"{game.genrs}\", order = \"{game.genrs}\", tooltip = \"{game.genrs}, {game.genrs}\", \
-                 action = \"set:var.tab={game.genrs}\"";
-    let want = ["action", "order", "repeat", "tooltip"].map(|setting| typo(setting, "game.genrs")).concat();
-    assert_eq!(about("box", every), want);
     assert_eq!(
         about("text", "text = \"\", states = [{ when = \"{var.on}\", set = { text = \"{var.nope}\" } }]"),
         line(Level::Warning, "“nope” isn't one of the part's variables (vars), so it starts empty.")

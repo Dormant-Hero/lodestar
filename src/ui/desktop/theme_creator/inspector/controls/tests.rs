@@ -8,7 +8,6 @@ use super::super::units::{Base, Reading};
 use super::*;
 use crate::theme::{Element, ThemeFile};
 use egui::{Event, PointerButton, Pos2, RawInput, Rect};
-use std::collections::HashMap;
 use toml::Table;
 
 const SCREEN: Rect = Rect { min: Pos2::new(0.0, 0.0), max: Pos2::new(400.0, 6000.0) };
@@ -17,8 +16,6 @@ const SCREEN: Rect = Rect { min: Pos2::new(0.0, 0.0), max: Pos2::new(400.0, 6000
 pub(in crate::ui::desktop::theme_creator::inspector) struct Drawn {
     pub edits: Vec<Edit>,
     pub keys: Vec<String>,
-    /// The field the values picker was opened for.
-    pub bind: Option<BindTarget>,
     /// How wide the rows came out.
     pub width: f32,
 }
@@ -82,12 +79,12 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
 ) -> (Drawn, Vec<(String, Pos2)>) {
     let ctx = egui::Context::default();
     let pal = Pal::from_palette(palette);
-    let fonts = fonts();
+    let (fonts, values) = (fonts(), HashMap::new());
     let kind = KINDS.iter().find(|k| k.key == e.kind()).expect("a kind with rows");
     let shown = e.to_table().expect("a table");
     let bare = Table::from_iter([("type".to_string(), Value::String(e.kind().to_string()))]);
     let defaults = Element::from_table(bare).to_table().expect("a table");
-    let mut out = Drawn { edits: vec![], keys: vec![], bind: None, width: 0.0 };
+    let mut out = Drawn { edits: vec![], keys: vec![], width: 0.0 };
     let mut texts = vec![];
     for events in frames {
         let input = RawInput { screen_rect: Some(SCREEN), events, ..Default::default() };
@@ -99,7 +96,7 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
                 palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                value: &|_| String::new(),
+                values: &values,
                 condition: None,
                 view: ViewKind::Games,
                 base: Base::new(place.parent, place.desktop, 16.0 / 9.0),
@@ -128,9 +125,8 @@ pub(in crate::ui::desktop::theme_creator::inspector) fn frames(
                 gutter_unlinks: false,
             };
             row::element(ui, &mut p, kind, place, &shown, &defaults);
-            out = Drawn { edits: p.edits, keys: p.drawn, bind: None, width: ui.min_rect().width() };
+            out = Drawn { edits: p.edits, keys: p.drawn, width: ui.min_rect().width() };
         });
-        out.bind = bind;
         painted.textures_delta.clear();
         texts = painted
             .shapes
@@ -380,7 +376,7 @@ fn a_click_on_a_control_asks_for_its_change() {
     let ctx = egui::Context::default();
     let palette = Palette::default();
     let pal = Pal::from_palette(&palette);
-    let fonts = fonts();
+    let (fonts, values) = (fonts(), HashMap::new());
     let mut edits = vec![];
     let mut at = Pos2::ZERO;
     for events in [vec![], vec![], click(Pos2::ZERO)] {
@@ -393,7 +389,7 @@ fn a_click_on_a_control_asks_for_its_change() {
                 palette: &palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                value: &|_| String::new(),
+                values: &values,
                 condition: None,
                 view: ViewKind::Games,
                 base: Base::new(Parent::Screen, false, 16.0 / 9.0),
@@ -430,23 +426,6 @@ fn a_click_on_a_control_asks_for_its_change() {
     }
     assert_eq!(edits.len(), 1, "{edits:?}");
     assert_eq!((edits[0].key.as_str(), &edits[0].value), ("shrink", &Some(Value::Boolean(true))), "a tick box");
-}
-
-#[test]
-fn the_values_picker_is_asked_for_with_the_kind_of_screen_its_field_is_of() {
-    let e = Element::from_table(toml::from_str("type = 'text'\ntext = '{game.name}'").expect("a table"));
-    let groups = HashMap::new();
-    let drawn = |desktop, events| {
-        let shows = Shows { everything: true, all: true, groups: &groups, found: None };
-        let place = Place { parent: Parent::Screen, desktop, base: true };
-        frames(&e, &Palette::default(), place, true, false, events, shows, &[])
-    };
-    for desktop in [false, true] {
-        let (_, texts) = drawn(desktop, vec![vec![], vec![]]);
-        let button = texts.iter().find(|(t, _)| t == "＋ Value").expect("its button").1;
-        let (asked, _) = drawn(desktop, vec![vec![], vec![], click(button + vec2(4.0, 4.0))]);
-        assert_eq!(asked.bind.map(|b| (b.kind, b.desktop)), Some((Use::Text, desktop)));
-    }
 }
 
 #[test]
@@ -523,7 +502,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
     let row = Row::new("color", "Colour", fields::Group::Look, Widget::Color, "Its colour.");
     let palette = Palette::default();
     let pal = Pal::from_palette(&palette);
-    let fonts = fonts();
+    let (fonts, values) = (fonts(), HashMap::new());
     let linked = Value::String("@accent".into());
     for gutter_unlinks in [false, true] {
         let ctx = egui::Context::default();
@@ -534,7 +513,7 @@ fn a_colour_offers_its_own_unlink_only_when_the_gutter_has_none() {
                 palette: &palette,
                 body_text: 14.0,
                 fonts: &fonts,
-                value: &|_| String::new(),
+                values: &values,
                 condition: None,
                 view: ViewKind::Games,
                 base: Base::new(Parent::Screen, false, 16.0 / 9.0),
@@ -601,16 +580,12 @@ fn a_picture_shows_now_by_its_files_name() {
 fn a_condition_says_whether_it_holds_and_what_its_values_are() {
     let values = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
     assert_eq!(
-        condition_line(false, &values(&[("game.installed", ""), (" game.favorite ", " ")])),
-        "Now: false · {game.installed} is empty (false) · { game.favorite } is empty (false)"
+        condition_line(false, &values(&[("game.installed", ""), ("game.favorite", " ")])),
+        "Now: false · {game.installed} is empty · {game.favorite} is empty"
     );
     assert_eq!(
         condition_line(true, &values(&[("game.played", "true"), ("art.logo", "/home/someone/art/logo.png")])),
         "Now: true · {game.played} is “true” · {art.logo} is “…/logo.png”"
-    );
-    assert_eq!(
-        condition_line(true, &values(&[("game.year", ""), ("game.genres[3]", ""), ("game.nmae", "")])),
-        "Now: true · {game.year} is empty · {game.genres[3]} is empty · {game.nmae} is empty"
     );
     assert_eq!(condition_line(true, &[]), "Now: true");
 }

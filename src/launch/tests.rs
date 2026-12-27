@@ -2271,15 +2271,13 @@ fn actions_know_the_rom() {
 
 #[test]
 fn a_second_play_of_a_launched_game() {
-    assert_eq!(second_play(true, false, Some(Via::Steam)), Some("is already running"));
-    assert_eq!(second_play(true, false, Some(Via::EpicLauncher)), Some("is already running"));
+    assert_eq!(second_play(true, Some(Via::Steam)), Some("is already running"));
+    assert_eq!(second_play(true, Some(Via::EpicLauncher)), Some("is already running"));
     // Steam asked again while it is still pending: fine.
-    assert_eq!(second_play(false, false, Some(Via::Steam)), None);
-    assert_eq!(second_play(false, false, Some(Via::Direct)), None);
-    // The first one hasn't asked yet (its scripts run, Steam is closing): two would go out.
-    assert_eq!(second_play(false, true, Some(Via::Steam)), Some("is already starting"));
+    assert_eq!(second_play(false, Some(Via::Steam)), None);
+    assert_eq!(second_play(false, Some(Via::Direct)), None);
     // Epic's launcher being got ready, or the game awaited: one link per Play.
-    assert_eq!(second_play(false, false, Some(Via::EpicLauncher)), Some("is already starting"));
+    assert_eq!(second_play(false, Some(Via::EpicLauncher)), Some("is already starting"));
 }
 
 #[test]

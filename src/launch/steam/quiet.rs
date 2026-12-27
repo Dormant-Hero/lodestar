@@ -5,21 +5,20 @@
 //!   says which windows are harmless now ([`Harmless`]).
 //! * On KDE Plasma 6 (Wayland and X11) a script stays loaded in KWin for the launch (`quiet.js`)
 //!   and minimises them as KWin adds them, before their first picture. It asks what is harmless
-//!   over D-Bus (`Next`, answered when that changes) and says which windows it minimised (`Hid`),
-//!   that the player opened Steam (`Opened`) and why it did so (`Note`, for Lodestar's log). At the end it brings them back itself, before it
+//!   over D-Bus (`Next`, answered when that changes) and says which windows it minimised (`Hid`)
+//!   and that the player opened Steam (`Opened`). At the end it brings them back itself, before it
 //!   is unloaded (`Done`): that needs none of the D-Bus tools, which can be slow. It is loaded and
 //!   unloaded as Lodestar's other scripts are (`winhide_wayland::load_kwin_script`), and unloads
 //!   itself after a crash.
 //! * Elsewhere, or when KWin refuses the script, the X display's own list of windows is followed
 //!   (`super::x11`).
-//! * Lodestar's log says which way it is, or why Steam's windows aren't followed, and each
-//!   decision about a window, so that a report can be answered from it.
 //!
 //! Launcher hygiene starts and stops it, brings back what it hid when the launch ends before the
 //! game ran, and minimises on its own times too, for when neither works.
 
 use super::logs::{self, Tail};
 use super::windows::{self, Harmless};
+use crate::launch::SteamStep;
 use crate::launch::winhide_wayland::{self as kwin, Compositor};
 use parking_lot::{Condvar, Mutex};
 use std::io::Write as _;
@@ -38,13 +37,6 @@ const ALIVE_EVERY: Duration = Duration::from_secs(10);
 /// … and without an answer for this long it stops and brings back what it minimised. D-Bus
 /// itself gives up on an answer after 25 seconds.
 const DEAD_AFTER_MS: u64 = 15_000;
-
-/// How long after its interface opened the window for the shaders console_log may take to say that
-/// Steam begins with them.
-const STEP_WITHIN: Duration = Duration::from_secs(3);
-
-/// So many lines about windows go into Lodestar's log for one launch.
-const MOST_NOTES: usize = 60;
 
 /// How long the script may take to say it is done at the end.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
@@ -88,8 +80,6 @@ struct State {
     /// The windows aren't followed any more, nor minimised.
     ended: bool,
     works: bool,
-    /// Lines about windows in Lodestar's log so far.
-    notes: usize,
     /// The windows minimised and not back up: KWin's own ids, or X11's.
     hid: Vec<String>,
     in_kwin: bool,
@@ -121,18 +111,6 @@ impl Shared {
         self.state.lock().works = on;
     }
 
-    /// A decision about a window, for Lodestar's log. What comes over D-Bus could be anything.
-    pub(super) fn note(&self, line: &str) {
-        let n = {
-            let mut s = self.state.lock();
-            s.notes += 1;
-            s.notes
-        };
-        if n <= MOST_NOTES {
-            log::info!("Steam's windows: {}", note_line(line));
-        }
-    }
-
     /// The player opened Steam.
     pub(super) fn opened(&self) {
         self.opened.store(true, Ordering::Relaxed);
@@ -150,11 +128,6 @@ impl Shared {
         waiting.into_iter().for_each(Waker::wake);
         let _ = (&self.windows).write(&[1]);
     }
-}
-
-/// `text` as one line of a sensible length.
-fn note_line(text: &str) -> String {
-    text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect()
 }
 
 /// Empty a non-blocking wake-up pipe.
@@ -195,11 +168,6 @@ impl Answers {
     /// `window` is back up.
     fn back(&self, window: &str) {
         self.0.back(window);
-    }
-
-    /// What the script decided about a window, and why.
-    fn note(&self, line: &str) {
-        self.0.note(line);
     }
 
     /// The script did what it was told at its end.
@@ -245,33 +213,19 @@ impl Quiet {
     /// never reach for the user's desktop), and without Steam's logs: a question of Steam's
     /// couldn't be told.
     pub fn start(appid: u32, tail: Tail, opened: Arc<AtomicBool>) -> Option<Quiet> {
-        if cfg!(test) {
-            return None;
-        }
-        if tail.dirs().is_empty() {
-            log::info!("Steam's windows aren't followed: no logs of Steam's found");
+        if cfg!(test) || tail.dirs().is_empty() {
             return None;
         }
         Quiet::start_with(appid, tail, opened, |shared, wake| {
-            let desktop = kwin::detect();
-            if desktop == Compositor::Kwin && in_kwin(shared) {
+            if kwin::detect() == Compositor::Kwin && in_kwin(shared) {
                 return;
             }
-            let how = match desktop {
-                Compositor::Kwin => "without KWin's script they can show for a moment",
-                Compositor::Hyprland => "Hyprland has no minimised windows, so they may stay on screen",
-                Compositor::Sway => "Sway has no minimised windows, so they may stay on screen",
-                Compositor::Other => "on this desktop they can show for a moment",
-            };
-            log::info!("following Steam's windows over X11: {how}");
             // x11rb can panic on a malformed $DISPLAY.
             let watched =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::x11::watch(None, shared, wake)));
             shared.works(false);
-            match watched {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => log::info!("Steam's windows aren't followed: {e:#}"),
-                Err(_) => log::warn!("Steam's windows aren't followed: the X display can't be used"),
+            if let Ok(Err(e)) = watched {
+                log::info!("not following Steam's windows: {e:#}");
             }
         })
         .inspect_err(|e| log::warn!("couldn't watch Steam's windows: {e}"))
@@ -376,12 +330,10 @@ fn in_kwin(shared: &Arc<Shared>) -> bool {
     let Some(_conn) = serve_within(BUS_WITHIN, zbus::blocking::connection::Builder::session, shared, &name) else {
         return false;
     };
-    let begun = Instant::now();
     let Some(loaded) = kwin::load_kwin_script("steam", |own| script(own, &name)) else {
         log::info!("KWin refused the script for Steam's windows");
         return false;
     };
-    log::info!("following Steam's windows with a script in KWin, loaded in {} ms", begun.elapsed().as_millis());
     let mut s = shared.state.lock();
     (s.works, s.in_kwin) = (true, true);
     while !s.stop {
@@ -438,14 +390,9 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
     let mut said = logs::Launch::default();
     // Steam's main window may open for the shaders when Steam is already past them (few to do).
     let mut shaders_since: Option<Instant> = None;
-    // Until when console_log may still say what Steam's interface said already.
-    let mut announced: Option<Instant> = None;
     let mut told = Instant::now();
     loop {
         for s in tail.read(appid) {
-            if s == logs::Said::ShowsShaders {
-                announced = Some(Instant::now() + STEP_WITHIN);
-            }
             said.take(s);
         }
         let (stop, started, was) = {
@@ -456,11 +403,7 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
             return;
         }
         let mut now = Harmless::now(said.shown(), started);
-        announced = announced.filter(|t| !now.step && !started && !now.asks && Instant::now() < *t);
-        now.main |= announced.is_some();
-        if now.step && !was.step {
-            shaders_since = Some(Instant::now());
-        } else if now.main {
+        if now.main {
             shaders_since.get_or_insert_with(Instant::now);
         } else if !started && !now.asks && shaders_since.is_some_and(|t| t.elapsed() < windows::SOON) {
             now.main = true;
@@ -471,8 +414,8 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
             shared.change(|s| s.now = now);
             told = Instant::now();
         }
-        let linger = shaders_since.filter(|_| !now.step).map(|t| t + windows::SOON);
-        let next = announced.or(linger).map_or(told + ALIVE_EVERY, |t| t.min(told + ALIVE_EVERY));
+        let linger = shaders_since.filter(|_| !matches!(said.step, Some(SteamStep::Shaders(_))));
+        let next = linger.map_or(told + ALIVE_EVERY, |t| (t + windows::SOON).min(told + ALIVE_EVERY));
         notify.wait(wake, next.saturating_duration_since(Instant::now()));
     }
 }
@@ -516,7 +459,6 @@ impl LogNotices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::launch::SteamStep;
 
     fn wait_for(what: &str, f: impl Fn() -> bool) {
         let t = Instant::now();
@@ -556,20 +498,6 @@ mod tests {
         append(&logs.join("console_log.txt"), &task("changed task to CreatingProcess with \"\""));
         wait_for("past the shaders", || is(cold));
         assert!(begun.elapsed() >= windows::SOON, "for a moment longer");
-        // Steam's interface says so first, and opens its window.
-        let interface = || shared.harmless().is_some_and(|h| h.main && !h.step);
-        append(
-            &logs.join("webhelper_js.txt"),
-            "SteamUI: INFO: LaunchGameAction: OnGameActionUserRequest: 570 LaunchApp ProcessingShaderCache ",
-        );
-        wait_for("the interface", interface);
-        append(&logs.join("console_log.txt"), &task("changed task to SynchronizingControllerConfig with \"\""));
-        std::thread::sleep(windows::SOON + Duration::from_millis(100));
-        assert!(interface(), "until console_log says so too");
-        append(&logs.join("console_log.txt"), &task("changed task to ProcessingShaderCache with \"\""));
-        wait_for("console_log", || is(shaders));
-        append(&logs.join("console_log.txt"), &task("changed task to CreatingProcess with \"\""));
-        wait_for("past them again", || is(cold));
         append(&logs.join("console_log.txt"), &task("waiting for user response to ShowEula \"\""));
         wait_for("the question", || shared.harmless().is_some_and(|h| h.asks));
         append(&logs.join("console_log.txt"), &task("continues with user response \"0\""));
@@ -610,8 +538,6 @@ mod tests {
         let _: () = proxy.call("Hid", &("{a}",)).unwrap();
         let _: () = proxy.call("Hid", &("{b}",)).unwrap();
         let _: () = proxy.call("Back", &("{b}",)).unwrap();
-        let _: () = proxy.call("Note", &("the Launching window hidden",)).unwrap();
-        assert_eq!(shared.state.lock().notes, 1);
         assert_eq!(q.hid(), ["{a}"]);
         assert!(!q.opened());
         let _: () = proxy.call("Opened", &("{a}",)).unwrap();
@@ -667,12 +593,6 @@ mod tests {
         let out = node.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         assert!(String::from_utf8_lossy(&out.stdout).contains("all fine"));
-    }
-
-    #[test]
-    fn notes_are_one_line_of_a_sensible_length() {
-        assert_eq!(note_line("a window\nleft up\u{1b}[0m"), "a window left up [0m");
-        assert_eq!(note_line(&"ü".repeat(900)).chars().count(), 200);
     }
 
     #[test]

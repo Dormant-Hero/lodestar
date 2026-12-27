@@ -12,9 +12,8 @@
 //!   ignore it), then SIGTERM, then SIGKILL after a grace period. It only ever signals processes of
 //!   the record's prefix whose program lies in the client's own folders (never a `games` folder
 //!   inside them, never wineserver, never another prefix), and only while the record is still
-//!   alive. It never runs `wineserver -k`. Its record says so meanwhile (`closing`: the helper waits before it
-//!   starts another game) and is removed afterwards. Call it after the game has exited: Battle.net
-//!   games don't need their client, but EA / Ubisoft games do.
+//!   alive. It never runs `wineserver -k`. The record is removed afterwards. Call it after the
+//!   game has exited: Battle.net games don't need their client, but EA / Ubisoft games do.
 
 use super::procs::{self, Proc, ProcTable};
 use crate::config::Paths;
@@ -63,9 +62,6 @@ pub struct StartedClient {
     pub game_tag: Option<String>,
     /// Unix seconds.
     pub started_at: u64,
-    /// When [`close_client`] began to close it (Unix seconds): what is handed to it now is lost.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub closing: Option<u64>,
     /// The record file (not stored in it).
     #[serde(skip)]
     pub record: PathBuf,
@@ -95,16 +91,6 @@ pub fn write_record(dir: &Path, c: &StartedClient) -> anyhow::Result<PathBuf> {
     let path = record_path(dir, &c.prefix, &c.client);
     crate::fsutil::write_atomic(&path, &serde_json::to_vec_pretty(c)?)?;
     Ok(path)
-}
-
-/// How old `closing` can be: an older one was left by a Lodestar that ended meanwhile.
-const CLOSING_FOR: u64 = 60;
-
-/// Lodestar closes the `client` it started in `prefix` right now (its record goes when it is done).
-pub fn is_closing(dir: &Path, prefix: &Path, client: &str) -> bool {
-    let read = std::fs::read(record_path(dir, prefix, client)).ok();
-    let c: Option<StartedClient> = read.and_then(|b| serde_json::from_slice(&b).ok());
-    c.and_then(|c| c.closing).is_some_and(|at| crate::launch::steam::now_unix().abs_diff(at) < CLOSING_FOR)
 }
 
 pub fn read_records(dir: &Path) -> Vec<StartedClient> {
@@ -227,12 +213,6 @@ pub(crate) fn close_with(c: &StartedClient, sys: &mut dyn CloseSys) -> anyhow::R
     if first.is_empty() {
         remove_record(c);
         return Ok(report);
-    }
-    if let Some(dir) = c.record.parent().filter(|_| c.record.is_file()) {
-        let closing = StartedClient { closing: Some(crate::launch::steam::now_unix()), ..c.clone() };
-        if let Err(e) = write_record(dir, &closing) {
-            log::warn!("couldn't note that {} is closing: {e:#}", c.client);
-        }
     }
     let still = |sys: &dyn CloseSys, set: &[Proc]| -> Vec<Proc> {
         set.iter().filter(|p| sys.table().alive(p.pid, p.start)).cloned().collect()

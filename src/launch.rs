@@ -113,8 +113,6 @@ pub enum LaunchEvent {
 /// (`launch::track`: its setup step, its shader work).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SteamStep {
-    /// Still closing after an earlier game: the launch waits until it is gone.
-    Closing,
     /// Installing an update of Steam's own before it starts (its small "Installing update"
     /// window), when Lodestar started Steam.
     Updating,
@@ -159,7 +157,6 @@ impl SteamStep {
     /// The Starting line for game `name` while Steam does this.
     pub fn line(self, name: &str) -> String {
         match self {
-            SteamStep::Closing => "Waiting for Steam to finish closing…".into(),
             SteamStep::Updating => "Steam is updating itself…".into(),
             SteamStep::Setup => format!("Steam is getting {name} ready…"),
             SteamStep::Downloading => format!("Steam is downloading what {name} needs…"),
@@ -901,18 +898,12 @@ pub struct Launcher {
     steam_steps: HashMap<GameId, SteamStep>,
     /// Steam launches not started yet whose player asked to see Steam's windows.
     steam_shown: std::collections::HashSet<GameId>,
-    /// What opens Steam's main window, for each launch through it.
-    steam_open: HashMap<GameId, crate::model::LaunchSpec>,
     /// Set by launcher hygiene once the player opened Steam themself while the game started.
     steam_opened: HashMap<GameId, std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Heroic's window, for games on their way through a Heroic started without it.
     heroic_windows: HashMap<GameId, heroic::Shared>,
-    /// How launches through Steam see it.
-    steam_eyes: steam::Eyes,
     /// Whether Heroic runs (tests put their own answer here).
     heroic_runs: fn() -> bool,
-    /// Whether one Lodestar asked to quit isn't gone yet (the same).
-    heroic_closes: fn() -> bool,
     /// Launches that ended before their game was ever seen running (`ended_unstarted`).
     unstarted_ends: std::collections::HashSet<GameId>,
     epic_seen: parking_lot::Mutex<HashMap<GameId, (std::time::Instant, Option<epic::Note>)>>,
@@ -936,12 +927,11 @@ pub enum Via {
 /// What Play says instead of launching a game Lodestar launched and still follows (None: go
 /// ahead). Once it runs: no second instance. While a Steam launch is still pending, asking
 /// Steam again is harmless and can nudge a stuck client; while Epic's launcher is being got
-/// ready, or the game awaited, a second link would start the game twice. So would one while the
-/// first launch still waits (`waiting`: for its scripts, or for a closing Steam).
-pub fn second_play(started: bool, waiting: bool, via: Option<Via>) -> Option<&'static str> {
+/// ready, or the game awaited, a second link would start the game twice.
+pub fn second_play(started: bool, via: Option<Via>) -> Option<&'static str> {
     if started {
         Some("is already running")
-    } else if waiting || via == Some(Via::EpicLauncher) {
+    } else if via == Some(Via::EpicLauncher) {
         Some("is already starting")
     } else {
         None
@@ -953,6 +943,3 @@ mod tests;
 
 #[cfg(test)]
 mod adopt_tests;
-
-#[cfg(test)]
-mod steam_tests;

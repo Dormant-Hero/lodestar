@@ -201,10 +201,6 @@ pub fn element(ui: &mut Ui, p: &mut Panel, kind: &Kind, place: Place, shown: &Ta
             bring_into_view(ui, top);
         }
     }
-    // A setting that does nothing here (a tooltip on a controller screen) has no row to go to.
-    if p.reveal.is_some_and(|r| !walked.iter().any(|w| w.keys.iter().any(|k| overlaps(r, &k.key)))) {
-        p.revealed = true;
-    }
     if p.shows.found.is_none() {
         let paths: Vec<&str> = rows.iter().map(|r| r.path).collect();
         kept::group(ui, p, &kept::kept(shown, &paths));

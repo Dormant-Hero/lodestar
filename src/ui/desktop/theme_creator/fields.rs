@@ -17,9 +17,6 @@ pub use kinds::{KINDS, Kind};
 
 /// The first release that reads a format-3 theme: every key that exists in it is `since` this.
 pub const FORMAT_3_RELEASE: &str = "0.18.2";
-/// The first release that reads one item of a list (`{game.genres[0]}`) and conditions with
-/// brackets, `contains` and `in`.
-pub const LISTS_RELEASE: &str = "0.18.11";
 /// The first release that reads element states, `active_if` and view variables.
 pub const STATES_RELEASE: &str = "0.19.0";
 

@@ -5,9 +5,9 @@
 
 use super::{GameInfo, Located};
 use crate::saves::archive::{self, Index};
-use crate::saves::learn;
 use crate::saves::manifest::Entry;
 use crate::saves::names;
+use crate::saves::store::Backup;
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -21,15 +21,14 @@ const PLAYS_WITHOUT_CHANGE: usize = 3;
 /// More than these are said without their number.
 const COUNTED: usize = 99;
 
-/// What the player's folders are judged by besides what is in them.
+/// What the player's folders are judged by besides what is in them. Only given to look at one game, while
+/// none runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Check {
     /// When the game was played on this computer: start and length (seconds), oldest first.
     pub plays: Vec<(i64, i64)>,
     /// The folders the player said are right.
     pub fine: Vec<PathBuf>,
-    /// A game runs: no folder is said to be wrong.
-    pub busy: bool,
 }
 
 /// A folder of the player's that may be the wrong one, and why.
@@ -74,15 +73,22 @@ struct Seen {
 
 /// The first of the player's folders for `g` that looks wrong. None as soon as the game may have its saves
 /// somewhere: in a folder Lodestar found, or in another one of the player's.
-pub(super) fn doubt(g: &GameInfo, entry: Option<&Entry>, l: &Located, backups: &super::known::Lists) -> Option<Doubt> {
+pub fn doubt(g: &GameInfo, entry: Option<&Entry>, l: &Located, backups: &[Backup]) -> Option<Doubt> {
     let check = g.check.as_ref()?;
     // (An emulated game's save may be the game itself, and an online game's saves are elsewhere.)
     let whole = !l.found.too_many && l.found.unread.is_empty();
-    if check.busy || g.emu.is_some() || g.online || !l.own_alone || !whole {
+    if g.emu.is_some() || g.online || !l.own_alone || !whole {
         return None;
     }
     let mut first = None;
-    let read = || backups.all();
+    // Read once a folder may be wrong by all else: there may be many.
+    let indexes = std::cell::OnceCell::new();
+    let read = || -> &[Index] {
+        indexes.get_or_init(|| {
+            let all = backups.iter().filter(|b| !b.newer);
+            all.filter_map(|b| archive::read_index(&b.path).ok()).collect::<Vec<_>>()
+        })
+    };
     for p in &g.own {
         let files = files_in(p, l);
         if files.is_empty() {
@@ -114,12 +120,12 @@ fn leads_away(p: &Path, l: &Located) -> bool {
 }
 
 /// Settings or a log beyond a reasonable doubt, unless the list has it as a save.
-pub(super) fn mere(file: &Path, entry: Option<&Entry>) -> bool {
+fn mere(file: &Path, entry: Option<&Entry>) -> bool {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     names::surely_no_save(&name) && !entry.is_some_and(|e| e.names_save(&name))
 }
 
-pub(super) fn files_in(p: &Path, l: &Located) -> Vec<PathBuf> {
+fn files_in(p: &Path, l: &Located) -> Vec<PathBuf> {
     let all = l.found.roots.iter().flat_map(|(r, fs)| fs.iter().map(move |f| r.join(f)));
     all.filter(|f| f.starts_with(p)).collect()
 }
@@ -147,7 +153,7 @@ fn judge<'a>(
         return None;
     }
     let install = l.install.as_deref().is_some_and(|i| same(i, p));
-    if install && solid.iter().any(|f| learn::like_a_save(&f.name)) {
+    if install && solid.iter().any(|f| like_a_save(&f.name)) {
         return None;
     }
     // (Not the install folder, which is often called as the save folder is.)
@@ -228,7 +234,7 @@ fn dirs_touched(p: &Path, files: &[PathBuf]) -> i64 {
     dirs.iter().map(at).max().unwrap_or(i64::MAX)
 }
 
-pub(super) fn same(a: &Path, b: &Path) -> bool {
+fn same(a: &Path, b: &Path) -> bool {
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     a == b || real(a) == real(b)
 }
@@ -236,11 +242,6 @@ pub(super) fn same(a: &Path, b: &Path) -> bool {
 /// `p` ends as one of the list's save places does, after what differs by computer: it may be that place, as
 /// another system or store has it.
 fn named_by_the_list(e: &Entry, p: &Path) -> bool {
-    named_by_the_list_as(e, p, &|_| true)
-}
-
-/// The same, where `sure` holds for the part of the list's path that is the same everywhere.
-pub(super) fn named_by_the_list_as(e: &Entry, p: &Path, sure: &dyn Fn(&ListEnd) -> bool) -> bool {
     let own: Vec<String> = p.iter().map(|c| c.to_string_lossy().to_lowercase()).collect();
     e.files.iter().filter(|f| f.is_save()).any(|f| {
         let path = f.path.replace('\\', "/").to_lowercase();
@@ -248,25 +249,15 @@ pub(super) fn named_by_the_list_as(e: &Entry, p: &Path, sure: &dyn Fn(&ListEnd) 
         let differs = |c: &&str| c.contains(['<', '*', '$']);
         // With and without what may be the save's own name.
         let folder = parts.split_last().filter(|(last, _)| last.contains(['*', '.'])).map(|(_, folder)| folder);
-        let of_files = parts.last().is_some_and(|last| last.contains('.'));
-        let whole = (&parts[..], of_files && parts.last().is_some_and(&differs));
-        [Some(whole), folder.map(|f| (f, of_files))].into_iter().flatten().any(|(parts, of_files)| {
+        [Some(&parts[..]), folder].into_iter().flatten().any(|parts| {
             // (A folder for each player at the end: with it or without.)
             let ends = parts.iter().rev().take_while(|c| differs(c)).count();
             let parts = &parts[..parts.len() - ends];
             let fixed = &parts[parts.iter().rposition(&differs).map_or(0, |i| i + 1)..];
             let is = |own: &[String]| own.len() >= fixed.len() && own[own.len() - fixed.len()..] == *fixed;
-            let end = ListEnd { fixed, of_files };
-            !fixed.is_empty() && sure(&end) && (is(&own) || own.len() > ends && is(&own[..own.len() - ends]))
+            !fixed.is_empty() && (is(&own) || own.len() > ends && is(&own[..own.len() - ends]))
         })
     })
-}
-
-/// The end of a save place in the list, after what differs by computer.
-pub(super) struct ListEnd<'a> {
-    pub fixed: &'a [&'a str],
-    /// The list names files in it: the folder alone says little.
-    pub of_files: bool,
 }
 
 /// The list has save places for the game, and none may be in its install folder. (`<root>`, a store's
@@ -277,8 +268,18 @@ fn saves_elsewhere(e: &Entry) -> bool {
     saves.peek().is_some() && !saves.clone().any(inside) && saves.any(|p| !p.starts_with("<root>"))
 }
 
+/// Its name may be a save's (not a program's, a picture's or a sound's that is about saving).
+fn like_a_save(name: &str) -> bool {
+    const NOT: &[&str] = &[
+        "exe", "dll", "so", "dylib", "py", "pyc", "lua", "js", "css", "html", "class", "png", "jpg", "jpeg", "bmp",
+        "gif", "ico", "svg", "dds", "tga", "ogg", "wav", "mp3", "ttf", "otf", "lnk", "pak",
+    ];
+    let (stem, end) = names::split(name);
+    end.starts_with("sav") || names::save_stem(&stem) && !NOT.contains(&end.as_str())
+}
+
 #[cfg(test)]
-pub(super) mod tests {
+mod tests {
     use super::*;
     use crate::saves::archive::{Kind, Plan, RootIn};
     use crate::saves::find::{Env, locate};
@@ -286,18 +287,18 @@ pub(super) mod tests {
     use crate::saves::store;
     use crate::test_support::write_file;
 
-    pub const HOUR: i64 = 3600;
+    const HOUR: i64 = 3600;
 
-    pub struct Home {
-        pub _t: tempfile::TempDir,
-        pub env: Env,
-        pub g: GameInfo,
-        pub list: Vec<Entry>,
-        pub now: i64,
+    struct Home {
+        _t: tempfile::TempDir,
+        env: Env,
+        g: GameInfo,
+        list: Vec<Entry>,
+        now: i64,
     }
 
     /// "Made-up Quest", installed, with `own` (in the home folder) added to its save folders.
-    pub fn home(own: &str) -> Home {
+    fn home(own: &str) -> Home {
         let t = tempfile::tempdir().unwrap();
         let h = std::fs::canonicalize(t.path()).unwrap();
         let env = Env { home: h.clone(), xdg_data: h.join(".local/share"), ..Default::default() };
@@ -315,7 +316,7 @@ pub(super) mod tests {
 
     impl Home {
         /// Written with something new in it, and backed up then.
-        pub fn change(&mut self, path: &str, what: &str, hours: i64) -> &mut Self {
+        fn change(&mut self, path: &str, what: &str, hours: i64) -> &mut Self {
             let p = self.put(path, hours).env.home.join(path);
             let at = std::fs::metadata(&p).unwrap().modified().unwrap();
             std::fs::write(&p, what).unwrap();
@@ -324,7 +325,7 @@ pub(super) mod tests {
         }
 
         /// Written `hours` after now (before: negative).
-        pub fn put(&mut self, path: &str, hours: i64) -> &mut Self {
+        fn put(&mut self, path: &str, hours: i64) -> &mut Self {
             let p = self.env.home.join(path);
             write_file(&p, path);
             let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs((self.now + hours * HOUR) as u64);
@@ -333,7 +334,7 @@ pub(super) mod tests {
         }
 
         /// The list has the game, saving in these.
-        pub fn listed(&mut self, paths: &[&str]) -> &mut Self {
+        fn listed(&mut self, paths: &[&str]) -> &mut Self {
             let file = |p: &&str| FileEntry { path: p.to_string(), tags: vec!["save".into()], when: vec![] };
             let files = paths.iter().map(file).collect();
             self.list = vec![Entry { name: "Made-up Quest".into(), files, ..Default::default() }];
@@ -341,17 +342,17 @@ pub(super) mod tests {
         }
 
         /// Played at these hours from now, an hour each.
-        pub fn played(&mut self, hours: &[i64]) -> &mut Self {
+        fn played(&mut self, hours: &[i64]) -> &mut Self {
             self.g.check.as_mut().unwrap().plays = hours.iter().map(|h| (self.now + h * HOUR, HOUR)).collect();
             self
         }
 
-        pub fn list(&self) -> Option<Manifest> {
+        fn list(&self) -> Option<Manifest> {
             (!self.list.is_empty()).then(|| Manifest::new(Data { games: self.list.clone(), ..Default::default() }))
         }
 
         /// Backed up at that hour.
-        pub fn back_up(&mut self, hours: i64) -> &mut Self {
+        fn back_up(&mut self, hours: i64) -> &mut Self {
             let l = locate(&self.g, &self.env, self.list().as_ref());
             let root = |(p, fs): (&PathBuf, &BTreeSet<PathBuf>)| RootIn {
                 path: p.clone(),
@@ -367,11 +368,11 @@ pub(super) mod tests {
             self
         }
 
-        pub fn why(&self) -> Option<Why> {
+        fn why(&self) -> Option<Why> {
             let list = self.list();
             let l = locate(&self.g, &self.env, list.as_ref());
-            let backups = || store::list_game(&self.env.home.join("Backups"), &self.g.game, &self.g.split);
-            let d = doubt(&self.g, self.list.first(), &l, &super::super::known::Lists::of(backups));
+            let backups = store::list_game(&self.env.home.join("Backups"), &self.g.game, &self.g.split);
+            let d = doubt(&self.g, self.list.first(), &l, &backups);
             assert!(d.as_ref().is_none_or(|d| self.g.own.contains(&d.folder)));
             d.map(|d| d.why)
         }

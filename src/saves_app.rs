@@ -110,8 +110,6 @@ pub struct SavesState {
     picking: Option<crossbeam_channel::Receiver<Option<PathBuf>>>,
     /// … for another folder in the place of one of a game's.
     choosing: Option<doubt::Choosing>,
-    /// What is known of the folders the player added.
-    known: doubt::Known,
     /// How many plays of its game the open page was looked up with.
     page_plays: usize,
     /// When it was last looked whether a backup folder that is away is back.
@@ -424,8 +422,8 @@ pub fn mark_of(s: &SavesState, c: &crate::saves::SavesConfig, g: &Game) -> Optio
     let own = c.linked(&key).iter().chain(given).filter_map(|k| newest(k)).max();
     // Else its backups from when it had another id (found by its name).
     let when = own.or_else(|| c.names_of(g).iter().find_map(|n| s.orphans.get(&orphan_key(n, console_of(g))).copied()));
-    // (A backup of an online game isn't its progress, and what is in a folder the player added may be no save.)
-    when.filter(|_| !crate::saves::online::left_out(g, c) && doubt::folders(s, c, g) == doubt::Folders::Right)
+    // (A backup of an online game isn't its progress.)
+    when.filter(|_| !crate::saves::online::left_out(g, c))
 }
 
 /// A name as backups are matched by once a game's id has changed (it was removed from the
@@ -934,7 +932,7 @@ impl AppState {
 
     fn game_info_in(&self, owned: &std::collections::HashSet<String>, g: &Game) -> GameInfo {
         let mut info = self.game_info(g);
-        info.check = Some(self.folder_check(g));
+        info.check = self.folder_check(g);
         info.adopted = self.adopted_in(owned, g).iter().filter_map(|bs| bs.first()).map(|b| b.game.clone()).collect();
         info
     }
@@ -947,7 +945,6 @@ impl AppState {
             return;
         }
         self.saves.named += 1;
-        self.saves.known.due = true;
         self.forget_old_names();
         // (A game added since may be the one asked about.)
         if self.answer_anothers() {
@@ -1142,7 +1139,6 @@ impl AppState {
             v.push(path);
         }
         self.config.save_backups.name_folders(g);
-        self.saves.known.due = true;
         self.save_config();
         self.look_at_saves(id);
         new
@@ -1162,7 +1158,6 @@ impl AppState {
         }
         self.config.save_backups.forget_fine();
         self.config.save_backups.name_folders(g);
-        self.saves.known.due = true;
         self.save_config();
         self.look_at_saves(id);
     }
@@ -2066,7 +2061,6 @@ impl AppState {
             self.saves_done(d);
         }
         self.numbers_noted();
-        self.judge_folders();
     }
 
     fn saves_done(&mut self, d: Done) {
@@ -2082,7 +2076,6 @@ impl AppState {
                 self.saves.looks = self.saves.looks.saturating_sub(usize::from(asked));
                 self.saves.locked_at = view.locked.then(std::time::Instant::now);
                 let away = view.away;
-                self.game_judged(id, view.judged.clone());
                 if self.saves.page_view.as_ref().is_some_and(|(v, _)| *v == id) {
                     self.saves.page_looked = Some(std::time::Instant::now());
                     self.saves.page_view = Some((id, Some(view.clone())));
@@ -2148,7 +2141,6 @@ impl AppState {
                     self.look_again(id);
                 }
             }
-            Done::Judged { found, all } => self.folders_judged(found, all),
             Done::CloudCounts(c) => self.saves.cloud_counts = Some(c),
             Done::Survey { found, of: None } => self.saves.left_out = Some(found),
             Done::Survey { found, of: Some(of) } => {
@@ -2433,7 +2425,6 @@ impl AppState {
             log::info!("save-location list not checked: {why}");
         }
         self.saves.list = Some(meta);
-        self.saves.known.due |= matches!(checked, Checked::Updated(_));
         if matches!(checked, Checked::Updated(_)) && self.saves.cloud_counts.is_some() {
             self.count_cloud_games();
         }

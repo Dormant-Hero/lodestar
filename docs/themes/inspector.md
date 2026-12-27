@@ -91,8 +91,7 @@ under them, and what they set is kept in the theme.
 
 Saving writes the file in today's format. A theme made for an older Lodestar says so, once, until it is saved.
 When the theme uses a key newer than the first Lodestar that read its format, saving writes `needs` in `[theme]`
-with the version that key needs. So do a condition with brackets, `contains` or `in`, or with `&&` or `||` in quotes,
-and a text with one item of a list (`{game.genres[0]}`): they need 0.18.11. A `needs` you wrote that is newer is kept.
+with the version that key needs; a `needs` you wrote that is newer is kept.
 
 ## Settings that were only in the theme file
 

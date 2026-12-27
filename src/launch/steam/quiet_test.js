@@ -14,7 +14,6 @@ class Kwin {
         this.now = 1e6;
         this.timers = new Set();
         this.told = [];
-        this.notes = [];
         this.next = null;
         this.asked = 0;
         this.unloaded = false;
@@ -44,8 +43,6 @@ class Kwin {
             } else if (method === "Next") {
                 me.next = answer;
                 me.asked++;
-            } else if (method === "Note") {
-                me.notes.push(value);
             } else {
                 me.told.push(value === undefined ? method : method + " " + value);
             }
@@ -123,7 +120,7 @@ const tests = {
         const game = k.window("Launching...", "game");
         k.workspace.windowAdded.emit(game);
         assert(!game.minimized);
-        k.says("lmsw");
+        k.says("lmw");
         assert(k.open("Steam").minimized);
         k.pass(3000);
         assert(!k.opened());
@@ -171,7 +168,7 @@ const tests = {
         k.title(late, "Launching...");
         assert(late.minimized);
     },
-    "Steam raises its own window for the shaders"() {
+    "Steam raises its own window for the shaders, once"() {
         for (const logFirst of [true, false]) {
             const k = new Kwin();
             const w = k.window("Steam");
@@ -180,13 +177,13 @@ const tests = {
             w.minimized = true;
             k.pass(5000);
             if (logFirst) {
-                k.says("lmsw");
+                k.says("lmw");
                 k.raise(w);
             } else {
                 k.raise(w);
                 assert(w.minimized);
                 k.pass(100);
-                k.says("lmsw");
+                k.says("lmw");
             }
             k.pass(1000);
             assert(w.minimized && !k.opened(), "log first: " + logFirst);
@@ -194,37 +191,9 @@ const tests = {
             assert(!w.minimized && k.opened());
         }
     },
-    "Steam may raise a window right after opening it, more than once"() {
-        for (const [letters, title] of [["lw", "Launching..."], ["luw", "Steam"], ["lmsw", "Steam"]]) {
-            const k = new Kwin();
-            k.says(letters);
-            const w = k.open(title);
-            for (const ms of [0, 50, 250]) {
-                k.pass(ms);
-                k.raise(w);
-                assert(w.minimized && !k.opened(), title + " " + ms);
-            }
-            k.pass(300);
-            k.raise(w);
-            assert(!w.minimized && k.opened(), title);
-        }
-        // The library from before Play, twice for the shaders.
-        const l = new Kwin();
-        const w = l.window("Steam");
-        l.workspace.windowAdded.emit(w);
-        l.pass(5000);
-        w.minimized = true;
-        l.says("lmsw");
-        for (const ms of [10, 260]) {
-            l.pass(ms);
-            l.raise(w);
-            assert(w.minimized && !l.opened());
-        }
-    },
     "a window the player opens stays, and nothing more is hidden"() {
         const k = new Kwin();
         const w = k.open("Launching...");
-        k.pass(600);
         k.raise(w);
         assert(!w.minimized && k.opened() && !k.open("Launching...").minimized);
         // A library from before Play, that Lodestar minimised.
@@ -238,11 +207,11 @@ const tests = {
     },
     "Steam opens its window as the shaders begin; one that comes later is the player's"() {
         const k = new Kwin();
-        k.says("lmsw");
+        k.says("lmw");
         k.pass(400);
         assert(k.open("Steam").minimized);
         const l = new Kwin();
-        l.says("lmsw");
+        l.says("lmw");
         l.pass(600);
         assert(!l.open("Steam").minimized && l.open("Launching...").minimized && !l.opened());
         // The library from before Play: the first click counts.
@@ -251,7 +220,7 @@ const tests = {
         m.workspace.windowAdded.emit(main);
         m.pass(5000);
         main.minimized = true;
-        m.says("lmsw");
+        m.says("lmw");
         m.pass(600);
         m.raise(main);
         m.pass(1000);
@@ -260,106 +229,9 @@ const tests = {
         const n = new Kwin();
         const early = n.open("Steam");
         n.pass(400);
-        n.says("lmsw");
+        n.says("lmw");
         n.title(early, "Steam");
         assert(!early.minimized);
-    },
-    "Steam's interface may say so before its log"() {
-        const k = new Kwin();
-        k.says("lmw");
-        k.pass(900);
-        k.says("lmsw");
-        k.pass(400);
-        assert(k.open("Steam").minimized, "soon after the log's");
-        k.pass(200);
-        assert(!k.open("Steam").minimized && !k.opened());
-    },
-    "between the interface's line and the log's, a window waits for the log"() {
-        for (const steams of [true, false]) {
-            const k = new Kwin();
-            const old = k.window("Steam");
-            k.workspace.windowAdded.emit(old);
-            k.pass(3000);
-            old.minimized = true;
-            k.says("lmw");
-            k.pass(700);
-            const w = k.open("Steam");
-            assert(w.minimized);
-            k.pass(100);
-            k.says("lmw");
-            k.pass(steams ? 100 : 200);
-            k.says("lmsw");
-            k.title(w, "Steam");
-            assert(w.minimized === steams && !k.opened());
-            const l = new Kwin();
-            const main = l.window("Steam");
-            l.workspace.windowAdded.emit(main);
-            l.pass(3000);
-            main.minimized = true;
-            l.says("lmw");
-            l.pass(700);
-            l.raise(main);
-            l.pass(steams ? 200 : 300);
-            l.says("lmsw");
-            l.pass(1000);
-            assert(main.minimized === steams && l.opened() === !steams);
-        }
-    },
-    "each decision is noted once, without the window's title"() {
-        const noted = (k, ...lines) => assert.deepStrictEqual(k.notes, lines);
-        const k = new Kwin();
-        const w = k.open("Launching...");
-        k.title(w, "Launching...");
-        k.open("Friends List");
-        noted(
-            k,
-            "the Launching window hidden, 0 ms after it opened",
-            "another window of Steam's left up: not one known to be harmless now",
-        );
-        k.pass(700);
-        k.raise(w);
-        k.open("Steam");
-        assert.deepStrictEqual(k.notes.slice(2), [
-            "the Launching window came back up (700 ms after it opened): taken for the player's, nothing more is hidden",
-            "Steam's main window left up: nothing more is hidden for this launch",
-        ]);
-        const l = new Kwin();
-        l.open("Steam");
-        l.pass(300);
-        l.says("lmsw");
-        l.pass(800);
-        l.open("Steam");
-        noted(
-            l,
-            "Steam's main window left up: Steam's logs didn't say why it opened within 250 ms",
-            "Steam's main window left up: it opened 800 ms after the shaders began, so the player did",
-        );
-        const a = new Kwin();
-        a.open("Steam");
-        a.says("a");
-        a.pass(300);
-        a.raise(a.window("Friends List"));
-        noted(a, "Steam's main window left up: Steam asks something");
-        const u = new Kwin();
-        u.says("luw");
-        u.open("Steam");
-        u.says("lw");
-        u.pass(1100);
-        noted(
-            u,
-            "Steam's main window hidden, 0 ms after it opened (Steam updates itself)",
-            "Steam's main window back up: still there after Steam's update",
-        );
-        const m = new Kwin();
-        m.workspace.windowAdded.emit(m.window("Launching...", "steam-beta"));
-        m.says("lmsw");
-        m.raise(m.open("Steam"));
-        noted(
-            m,
-            "the Launching window left up: a window of a program called steam-beta",
-            "Steam's main window hidden, 0 ms after it opened (the game's shaders)",
-            "Steam's main window hidden again, 0 ms after it opened (the game's shaders)",
-        );
     },
     "a question shows everything until it is answered"() {
         const k = new Kwin();
@@ -380,9 +252,7 @@ const tests = {
         assert(k.unloaded && k.timers.size === 0);
         // Also after the player opened Steam.
         const l = new Kwin();
-        const mine = l.open("Launching...");
-        l.pass(600);
-        l.raise(mine);
+        l.raise(l.open("Launching..."));
         l.pass(18000);
         assert(l.opened() && l.unloaded);
     },

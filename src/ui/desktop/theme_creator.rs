@@ -159,9 +159,7 @@ pub(crate) struct Banner {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BindTarget {
     pub id: egui::Id,
-    pub kind: bindings::Use,
-    /// The field is one of a desktop part.
-    pub desktop: bool,
+    pub kinds: Vec<bindings::Use>,
 }
 
 pub(crate) struct CreatorDlg {
@@ -618,7 +616,7 @@ impl CreatorDlg {
         self.saving = true;
         self.changed_at = None;
         self.spawn(ctx, "Saving…", move || {
-            let r = doc::text_of(&file, &raw).and_then(|t| files::save(&dir, &t)).map_err(|e| format!("{e:#}"));
+            let r = file.to_theme_toml(Some(&raw)).and_then(|t| files::save(&dir, &t)).map_err(|e| format!("{e:#}"));
             Done::Saved(rev, Box::new(saved_as), r)
         });
     }
@@ -765,7 +763,7 @@ fn keys(ctx: &egui::Context, d: &mut CreatorDlg) {
     if d.doc.is_none() {
         return;
     }
-    let typing = ctx.text_edit_focused();
+    let typing = ctx.memory(|m| m.focused()).is_some() && ctx.egui_wants_keyboard_input();
     let (undo, redo, save) = ctx.input_mut(|i| {
         let redo =
             i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
@@ -839,8 +837,7 @@ fn editor(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: &e
     }
     if d.debug_bind {
         d.debug_bind = false;
-        let id = egui::Id::unique("ls_creator_text_field");
-        d.bind = Some(BindTarget { id, kind: bindings::Use::Text, desktop: false });
+        d.bind = Some(BindTarget { id: egui::Id::unique("ls_creator_text_field"), kinds: vec![bindings::Use::Text] });
     }
 }
 
@@ -981,13 +978,23 @@ fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: 
         if ui.add(egui::TextEdit::singleline(&mut q).hint_text("Search").desired_width(f32::INFINITY)).changed() {
             ui.data_mut(|m| m.insert_temp(q_id, q.clone()));
         }
+        let ql = q.to_lowercase();
         egui::ScrollArea::vertical()
             .max_height((ctx.content_rect().height() * 0.62).clamp(300.0, 680.0))
             .min_scrolled_height((ctx.content_rect().height() * 0.62).clamp(300.0, 680.0))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for (heading, items) in bindings::listed(target.kind, target.desktop, &q) {
-                    widgets::heading(ui, heading, pal);
+                for g in bindings::groups() {
+                    let items: Vec<&bindings::Binding> = bindings::ALL
+                        .iter()
+                        .filter(|b| b.group == g)
+                        .filter(|b| target.kinds.is_empty() || target.kinds.contains(&b.kind))
+                        .filter(|b| ql.is_empty() || b.label.to_lowercase().contains(&ql) || b.key.contains(&ql))
+                        .collect();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    widgets::heading(ui, g, pal);
                     for b in items {
                         ui.horizontal(|ui| {
                             let r = ui

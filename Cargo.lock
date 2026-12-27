@@ -1927,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "lodestar"
-version = "0.18.26"
+version = "0.18.25"
 dependencies = [
  "anyhow",
  "crc32fast",
@@ -1946,8 +1946,10 @@ dependencies = [
  "parking_lot 0.13.0",
  "resvg",
  "rfd",
+ "ring",
  "roxmltree",
  "rusqlite",
+ "rustls",
  "serde",
  "serde_json",
  "sevenz-rust2",

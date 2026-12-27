@@ -102,7 +102,6 @@ pub fn run(paths: &Paths, config: &Config, id_arg: &str) -> anyhow::Result<PlayR
     l.set_hygiene(super::hygiene::HygieneConfig::from_settings(&config.launchers));
     let report = play(&db, config, &game, &mut l, &mut |line| eprintln!("{line}"));
     // Long enough for a Steam Lodestar started to finish its cloud sync and be closed (at most 2 min).
-    // One that installs an update for longer stays open.
     l.finish_hygiene(Duration::from_secs(150));
     report
 }
@@ -152,12 +151,10 @@ pub fn play(
                     say(&format!("{name} failed: {error}"));
                     report.failed = Some(error);
                 }
-                LaunchEvent::Exited { .. } if l.ended_unstarted(id) => {
-                    // Stopped (or given up) before the game ever ran: not a play. A failure said so.
-                    if report.failed.is_none() {
-                        db.undo_launch(id, prev)?;
-                        say(&format!("{name} didn't start"));
-                    }
+                LaunchEvent::Exited { .. } if l.ended_unstarted(id) && report.failed.is_none() => {
+                    // Stopped (or given up) before the game ever ran: not a play.
+                    db.undo_launch(id, prev)?;
+                    say(&format!("{name} didn't start"));
                     return Ok(finish(l, report, say));
                 }
                 LaunchEvent::Exited { secs, .. } => {

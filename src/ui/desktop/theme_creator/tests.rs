@@ -1722,32 +1722,6 @@ fn creator_frame(st: &mut crate::app::AppState, d: &mut super::CreatorDlg) -> su
     outcome.expect("a frame")
 }
 
-/// The save made a moment after each change writes what a save on quitting writes: the Lodestar
-/// the theme needs is in the file.
-#[test]
-fn a_change_saved_by_itself_names_the_lodestar_the_theme_needs() {
-    let dir = themes_dir();
-    let mut st = crate::app::AppState::for_test(dir.path());
-    let theme = st.paths.themes_dir().join("mine/theme.toml");
-    crate::test_support::write_file(&theme, "[theme]\nname = \"Mine\"\n[[games.elements]]\ntype = \"text\"\n");
-    let mut d = super::CreatorDlg::open(&st, "mine");
-    let mut set = |condition: &str| {
-        d.doc.as_mut().unwrap().change("Condition", |f| {
-            f.games.elements[0].common_mut().visible_if = Some(condition.into());
-        });
-        d.changed_at = Some(std::time::Instant::now() - std::time::Duration::from_secs(5));
-        while d.doc.as_ref().unwrap().dirty() {
-            creator_frame(&mut st, &mut d);
-            assert_eq!(d.save_error, None);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        ThemeFile::parse(&std::fs::read_to_string(&theme).unwrap()).unwrap().theme
-    };
-    let saved = set("({game.favorite} || {art.logo}) && {game.year}");
-    assert_eq!((saved.needs.as_str(), saved.made_with.as_str()), ("0.18.11", env!("CARGO_PKG_VERSION")));
-    assert_eq!(set("{game.favorite}").needs, "", "nothing newer is used any more");
-}
-
 /// The themes the start page asked to read are dropped when it is left, by opening a theme or
 /// closing the creator: none of them is kept after it lands.
 #[test]

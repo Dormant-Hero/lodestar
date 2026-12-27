@@ -42,12 +42,6 @@ pub(crate) struct Saves {
     unread: Option<String>,
     /// A folder the player added that may be the wrong one, and the line that says so.
     doubt: Option<(PathBuf, String)>,
-    /// The folders the player added are known to hold its saves (or there are none).
-    known: bool,
-    /// … or this one isn't yet.
-    unsure: Option<(PathBuf, String)>,
-    /// What those no backup has yet hold.
-    new_folders: Vec<String>,
     /// The picker for another folder in its place is open.
     choosing: bool,
     /// The game's own choices, and what all games have.
@@ -109,9 +103,6 @@ impl Saves {
             restoring: st.saves.restoring == Some(id),
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
             unread: (st.page_saves(id)).and_then(|v| crate::saves_app::unread_note(&v.unread, &st.paths.home)),
-            known: st.folders(id) == crate::saves_app::doubt::Folders::Right,
-            new_folders: st.new_folders(id),
-            unsure: st.unsure_line(id),
             doubt: st.folder_doubt(id).map(|d| (d.folder.clone(), d.line(&st.paths.home))),
             choosing: st.choosing_another_folder(),
             own: (own.when(), own.keep()),
@@ -166,9 +157,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let (icon, colour) = match &s.status {
         _ if s.unread.is_some() => (Icon::Save, tone(ChipTone::Warn, pal)),
         // (A tick on a folder that may be the wrong one would look safe.)
-        SaveStatus::BackedUp { .. } | SaveStatus::InBackups { settings: false, .. } if !s.known => {
-            (Icon::Save, pal.dim)
-        }
+        SaveStatus::BackedUp { .. } if s.doubt.is_some() => (Icon::Save, pal.dim),
         SaveStatus::BackedUp { .. } => (Icon::SavedCheck, tone(ChipTone::Good, pal)),
         SaveStatus::Changed { .. } | SaveStatus::NotYet | SaveStatus::FolderAway(_) => {
             (Icon::Save, tone(ChipTone::Warn, pal))
@@ -190,20 +179,6 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     if let Some((folder, line)) = &s.doubt {
         ui.add_space(6.0);
         acts.extend(doubt_line(ui, id, (folder, line), s.choosing, look.text_pt, pal));
-    }
-    for line in &s.new_folders {
-        ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(line).size(look.text_pt).color(pal.dim)).wrap());
-    }
-    if let Some((folder, line)) = &s.unsure {
-        use crate::saves_app::doubt::{RIGHT, SURE_HELP};
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.add(egui::Label::new(RichText::new(line).size(look.text_pt).color(pal.dim)).wrap());
-            if ui.small_button(RIGHT).on_hover_text(SURE_HELP).clicked() {
-                acts.push(Action::SaveFolderRight(id, folder.clone()));
-            }
-        });
     }
     if let Some(q) = &s.number {
         ui.add_space(6.0);

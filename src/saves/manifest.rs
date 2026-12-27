@@ -239,12 +239,6 @@ impl Entry {
             !ending.is_empty() && !super::walk::has_glob(ending) && super::walk::glob_match(last, name, true)
         })
     }
-
-    /// One of its save paths ends in this very name.
-    pub fn names_save_itself(&self, name: &str) -> bool {
-        let last = |p: &str| p.rsplit(['/', '\\']).next().is_some_and(|l| l.eq_ignore_ascii_case(name));
-        self.files.iter().any(|f| f.is_save() && last(&f.path))
-    }
 }
 
 /// How a game was matched with the list.

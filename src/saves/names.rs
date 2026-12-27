@@ -52,13 +52,6 @@ pub fn surely_no_save(name: &str) -> bool {
     !save_stem(&stem) && (settings || is_log(name))
 }
 
-/// It may be settings: its ending or its name says so, and it isn't named as a save. Too much to leave a file
-/// out for ([`surely_no_save`]), and enough not to take it for a save.
-pub fn maybe_settings(name: &str) -> bool {
-    let (stem, end) = split(name);
-    !save_stem(&stem) && (SETTINGS_ENDINGS.contains(&end.as_str()) || SETTINGS_NAMES.iter().any(|w| stem.contains(w)))
-}
-
 /// A log by its ending, or by the end of its name.
 pub fn is_log(name: &str) -> bool {
     let (stem, end) = split(name);

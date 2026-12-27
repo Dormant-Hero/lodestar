@@ -2079,7 +2079,7 @@ fn add_on_menu_items_only_for_its_games_while_it_is_on() {
 }
 
 /// The input of a window `width` × 900 pt.
-pub(super) fn window(width: f32) -> egui::RawInput {
+fn window(width: f32) -> egui::RawInput {
     egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0))),
         ..Default::default()
@@ -2087,7 +2087,7 @@ pub(super) fn window(width: f32) -> egui::RawInput {
 }
 
 /// One frame of the whole window with this input; the texts drawn.
-pub(super) fn frame_of(
+fn frame_of(
     ui: &mut DesktopUi,
     st: &mut AppState,
     input: egui::RawInput,
@@ -2108,7 +2108,7 @@ fn frame_with(
 }
 
 /// Where `text` was drawn in `shown`, if it was.
-pub(super) fn drawn_at(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> Option<egui::Rect> {
+fn drawn_at(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> Option<egui::Rect> {
     shown.iter().find(|(_, g)| g.text() == text).map(|(r, _)| *r)
 }
 
@@ -2280,44 +2280,6 @@ fn a_restore_asks_first_and_waits_for_a_running_game() {
     let restore = drawn_last_at(&shown, "Restore…").unwrap();
     let shown = click_at(&mut ui, &mut st, restore);
     assert!(drawn_at(&shown, "Restore saves?").is_none(), "no question while a game runs");
-}
-
-/// A folder the player added isn't known to hold saves: the page says so beside the backup, and "It's right"
-/// ends it. Before the first backup it says what the folder holds.
-#[test]
-fn a_folder_not_known_to_hold_saves_is_said_on_the_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut st = AppState::for_test(dir.path());
-    st.library = Library::new(vec![fake_game(1, "Made-up Quest", Source::Desktop)]);
-    let own = st.paths.home.join("Games/Mine");
-    std::fs::create_dir_all(&own).unwrap();
-    std::fs::write(own.join("profile.dat"), b"first").unwrap();
-    saves_on_offline(&mut st, dir.path().join("backups"));
-    st.add_own_save_folder(1, own.clone());
-    saves_settle(&mut st);
-    let mut ui = DesktopUi::new();
-    ui.selected = Some(1);
-    let look = |ui: &mut DesktopUi, st: &mut AppState| {
-        frame_with(ui, st, vec![]);
-        saves_settle(st);
-        for _ in 0..2 {
-            frame_with(ui, st, vec![]);
-        }
-        frame_with(ui, st, vec![])
-    };
-    let holds = "Not sure yet that these are saves: 1 file, newest from today";
-    let unsure = "Not sure yet that these are saves.";
-    let shown = look(&mut ui, &mut st);
-    assert!(drawn_at(&shown, holds).is_some() && drawn_at(&shown, unsure).is_none());
-    st.back_up_saves(&[1]);
-    saves_settle(&mut st);
-    let shown = look(&mut ui, &mut st);
-    assert!(drawn_at(&shown, holds).is_none() && drawn_at(&shown, unsure).is_some());
-    let right = drawn_at(&shown, "It's right").unwrap();
-    click_at(&mut ui, &mut st, right);
-    let shown = look(&mut ui, &mut st);
-    assert!(drawn_at(&shown, unsure).is_none() && drawn_at(&shown, "It's right").is_none());
-    assert_eq!(st.config.save_backups.fine, [own]);
 }
 
 /// On the game's page, "Saves changed since backup" offers to back up now: two clicks. The switches under

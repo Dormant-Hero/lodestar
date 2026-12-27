@@ -2,8 +2,6 @@
 //! something is tracked, plus one blocked waiter thread per spawned child (reaps it, costs nothing).
 
 use super::pause::{self, Frozen, PauseError};
-use super::spawn::SpawnJob;
-use super::steam::{SteamPid, closing};
 use super::{LaunchEvent, SteamStep};
 use crate::model::GameId;
 pub use crate::procfs::{ProcInfo, boot_time, clock_ticks, read_procs, read_procs_in, started_ago};
@@ -56,8 +54,9 @@ pub enum Msg {
         helper: bool,
         /// Heroic starts the game: what it runs to set the game up isn't the game.
         heroic: bool,
-        /// `Mode::Steam`.
-        steam: Option<SteamFollow>,
+        /// `Mode::Steam`: Steam's logs, from where they ended before the launch command ran
+        /// ([`steam_log_tail`]).
+        steam_logs: Option<super::steam::logs::Tail>,
     },
     /// Follow a game that was already running when Lodestar started (see [`find_running`]):
     /// there is no child to reap and no session id to match, only the processes found.
@@ -80,18 +79,6 @@ pub enum Msg {
         token: u64,
         status: Option<ExitStatus>,
     },
-}
-
-/// What the monitor needs to follow a launch through Steam until its game runs.
-pub struct SteamFollow {
-    /// Steam's logs, from where they ended before the launch command ran ([`steam_log_tail`]).
-    pub(super) logs: super::steam::logs::Tail,
-    /// This launch started Steam.
-    pub(super) starts: bool,
-    /// The clients that ran when it was sent: it went to them.
-    pub(super) clients: Vec<SteamPid>,
-    /// The same launch, sent once more when that client goes before the game came.
-    pub(super) again: Option<Box<SpawnJob>>,
 }
 
 /// What the monitor needs to follow an adopted game.
@@ -121,33 +108,6 @@ pub(crate) const EXIT_GAVE_UP: i32 = 3;
 
 /// A game counts as "failed" when its command exits non-zero this soon.
 pub(super) const FAIL_WINDOW: Duration = Duration::from_secs(10);
-
-/// Where a launch through Steam went, until its game runs.
-#[derive(Default)]
-struct Sent {
-    /// As in [`SteamFollow`].
-    starts: bool,
-    clients: Vec<SteamPid>,
-    again: Option<Box<SpawnJob>>,
-    /// Steam asked the player something.
-    asked: bool,
-    /// A client was seen, and since when none is there, or only another.
-    seen: bool,
-    gone: Option<Instant>,
-    another: Option<Instant>,
-    /// To be sent again now.
-    lost: bool,
-}
-
-/// What became of the client a launch went to.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Client {
-    There,
-    /// Another one runs instead.
-    Replaced,
-    /// No Steam runs any more, nor starts.
-    Gone,
-}
 
 struct Entry {
     token: u64,
@@ -202,8 +162,6 @@ struct Entry {
     /// `Mode::Steam`: Steam's logs, followed from the launch on, and what they said so far.
     steam_logs: Option<super::steam::logs::Tail>,
     steam_said: super::steam::logs::Launch,
-    /// `Mode::Steam`: the client the launch went to.
-    sent: Sent,
     /// `Mode::Steam`: when Steam's current step began (its progress within it doesn't count).
     step_since: Option<Instant>,
     /// When Steam was last seen preparing the game (the wait for it counts from then); once the
@@ -252,15 +210,6 @@ const STEAM_GRACE: Duration = Duration::from_secs(2);
 const STEAM_QUESTION_WAIT: Duration = Duration::from_secs(15 * 60);
 /// The same for Steam downloading what the game needs, or checking its files.
 const STEAM_DOWNLOAD_WAIT: Duration = Duration::from_secs(2 * 60 * 60);
-
-/// No Steam runs this long after one did: it is gone. (One that restarts itself to update leaves
-/// its script running meanwhile.)
-#[cfg(not(test))]
-const STEAM_GONE: Duration = Duration::from_secs(5);
-#[cfg(test)]
-const STEAM_GONE: Duration = Duration::from_secs(1);
-/// The same when none was seen since the launch: one that starts may not be told at first.
-const STEAM_NEVER: Duration = Duration::from_secs(20);
 
 /// How long the Starting line says Steam couldn't start the game before the launch ends.
 const STEAM_FAILED_SHOWN: Duration = Duration::from_secs(8);
@@ -346,14 +295,7 @@ impl Monitor {
     /// Returns true when a scan should happen right away.
     fn handle(&mut self, m: Msg) -> bool {
         match m {
-            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper, heroic, steam } => {
-                let steam = steam.filter(|_| matches!(mode, Mode::Steam { .. }));
-                let (steam_logs, sent) = match steam {
-                    Some(SteamFollow { logs, starts, clients, again }) => {
-                        (Some(logs), Sent { starts, clients, again, ..Default::default() })
-                    }
-                    None => Default::default(),
-                };
+            Msg::Track { id, mut child, mode, log, tag, folder, announced, helper, heroic, steam_logs } => {
                 let token = self.next_token;
                 self.next_token += 1;
                 let sid = child.id() as i32;
@@ -401,9 +343,8 @@ impl Monitor {
                     heroic,
                     step: None,
                     busy_at: None,
-                    steam_logs,
+                    steam_logs: steam_logs.filter(|_| matches!(mode, Mode::Steam { .. })),
                     steam_said: Default::default(),
-                    sent,
                     step_since: None,
                 });
                 if announced && let Some(e) = self.entries.last_mut() {
@@ -506,9 +447,6 @@ impl Monitor {
     fn scan(&mut self) {
         let want_cmdline = self.entries.iter().any(|e| matches!(e.mode, Mode::Steam { .. }));
         let procs = read_procs(want_cmdline);
-        // Tests' made-up Steam is never the one that may run on this computer.
-        #[cfg(test)]
-        let procs = no_real_steam(procs);
         let mut events = vec![];
         let timeout = self.steam_timeout;
         let now = Instant::now();
@@ -541,30 +479,6 @@ impl Monitor {
         });
         for ev in events {
             self.emit(ev);
-        }
-        let lost = self.entries.iter_mut().filter(|e| e.sent.lost);
-        let again: Vec<_> = lost.filter_map(|e| Some((e.id, e.sent.again.take()?))).collect();
-        for (id, job) in again {
-            self.send_again(id, *job);
-        }
-    }
-
-    /// The Steam that the launch of `id` went to is gone before the game came: once more, which
-    /// starts Steam if none runs. Followed as a new launch, that isn't sent again.
-    fn send_again(&mut self, id: GameId, job: SpawnJob) {
-        log::info!("game {id}: the Steam it was sent to has closed; asking Steam again");
-        self.emit(LaunchEvent::Preparing { id, step: None });
-        let (tx, rx) = unbounded();
-        match job.spawn(&tx) {
-            // Taken in here, not queued: a Stop that waits in the queue is for this one too.
-            Ok(()) => rx.try_iter().for_each(|m| {
-                self.handle(m);
-            }),
-            Err(e) => {
-                self.entries.retain(|x| x.id != id);
-                self.emit(LaunchEvent::Failed { id, error: format!("{e:#}") });
-                self.emit(LaunchEvent::Exited { id, secs: 0 });
-            }
         }
     }
 }
@@ -842,7 +756,6 @@ fn update_steam(
         let said = e.steam_logs.as_mut().map(|t| t.read(appid)).unwrap_or_default();
         let heard = !said.is_empty();
         for s in said {
-            e.sent.asked |= matches!(s, super::steam::logs::Said::Asks(_));
             e.steam_said.take(s);
         }
         let seen = steam_step(procs, appid);
@@ -866,27 +779,6 @@ fn update_steam(
             longest.zip(e.step_since).is_some_and(|(longest, since)| now.saturating_duration_since(since) < longest);
         if heard || seen.is_some() || working {
             e.busy_at = Some(now);
-        }
-        // Steam went away (the player quit it, it crashed, it was closing already): it won't start
-        // the game any more. After an error of Steam's that is what ends the launch.
-        let client = if e.steam_said.failed.is_some() { Client::There } else { sent_to(e, seen.is_some(), procs, now) };
-        if client != Client::There {
-            // Not when Steam asked something (the player may have closed it for that), or may have
-            // started the game already; nor when this launch started a Steam that never got to
-            // the game (its sign-in closed, a crash): it would only do that again.
-            let got_to = e.steam_said.step;
-            let may = !e.sent.asked && got_to != Some(SteamStep::Launching) && (!e.sent.starts || got_to.is_some());
-            if may && e.sent.again.is_some() {
-                e.sent.lost = true;
-                return false;
-            }
-            if client == Client::Gone {
-                log::info!("game {}: no Steam runs any more; no longer waiting for it", e.id);
-                let why = if e.sent.seen { "Steam closed before it started the game" } else { "Steam didn't start" };
-                events.push(LaunchEvent::Failed { id: e.id, error: format!("{why}. Press Play to try again.") });
-                events.push(LaunchEvent::Exited { id: e.id, secs: 0 });
-                return true;
-            }
         }
     }
     match (e.reapers.is_empty(), e.started) {
@@ -947,44 +839,6 @@ fn update_steam(
             }
         }
     }
-}
-
-#[cfg(test)]
-fn no_real_steam(mut procs: Vec<ProcInfo>) -> Vec<ProcInfo> {
-    let its = |c: &[String]| super::steam::is_steam_main(c) || super::steam::is_steam_starting(c);
-    procs.retain(|p| !p.cmdline.as_deref().is_some_and(its));
-    procs
-}
-
-/// Whether the client the launch `e` went to is still there. `works`: Steam's processes work on
-/// the game.
-fn sent_to(e: &mut Entry, works: bool, procs: &[ProcInfo], now: Instant) -> Client {
-    let live = procs.iter().filter(|p| !p.zombie);
-    let live = live.filter_map(|p| Some((SteamPid { pid: p.pid, start: p.start }, p.cmdline.as_deref()?)));
-    let clients = match closing::state(live, None, 0) {
-        closing::State::Runs(c) | closing::State::Closing(c) => Some(c),
-        closing::State::Gone => None,
-    };
-    let s = &mut e.sent;
-    s.seen |= !s.clients.is_empty() || clients.is_some();
-    // The command still runs: it is handing the link over, or it is the client. (Flatpak's stays
-    // for a while after the client it started.)
-    if works || clients.is_some() || (e.child_done.is_none() && !s.seen) {
-        s.gone = None;
-        let c = clients.unwrap_or_default();
-        if s.clients.is_empty() {
-            s.clients.clone_from(&c);
-        }
-        let another = !works && e.child_done.is_some() && !c.is_empty() && !c.iter().any(|p| s.clients.contains(p));
-        // For a while: one that updates itself may start twice.
-        let since = another.then(|| *s.another.get_or_insert(now));
-        s.another = since;
-        let stays = since.is_some_and(|t| now.saturating_duration_since(t) >= STEAM_GONE);
-        return if stays { Client::Replaced } else { Client::There };
-    }
-    s.another = None;
-    let wait = if s.seen { STEAM_GONE } else { STEAM_NEVER };
-    if now.saturating_duration_since(*s.gone.get_or_insert(now)) >= wait { Client::Gone } else { Client::There }
 }
 
 /// Steam's reaper running the game: `…/reaper SteamLaunch AppId=<id> -- <game command…>`, also
@@ -1443,7 +1297,6 @@ fn adopted_entry(token: u64, a: Adopt, now: Instant) -> Entry {
         step: None,
         busy_at: None,
         steam_logs: None,
-        sent: Default::default(),
         steam_said: Default::default(),
         step_since: None,
     }
@@ -2862,7 +2715,6 @@ mod tests {
             step: None,
             busy_at: None,
             steam_logs: None,
-            sent: Default::default(),
             steam_said: Default::default(),
             step_since: None,
         }
@@ -2906,121 +2758,6 @@ mod tests {
         assert!(!update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(179), to));
         assert!(update_steam(&mut e, 570, &[], &mut ev, t0 + Duration::from_secs(181), to));
         assert_eq!(ev, vec![LaunchEvent::Exited { id: 9, secs: 0 }]);
-    }
-
-    /// A launch sent to the Steam that runs as pid 7, its command done.
-    fn sent_entry(t0: Instant) -> Entry {
-        let mut e = steam_entry(t0);
-        e.child_done = Some(None);
-        e.sent.clients = vec![SteamPid { pid: 7, start: 1 }];
-        e.sent.again = Some(Box::new(crate::launch::spawn::tests::job(9)));
-        e
-    }
-
-    fn cmd(pid: i32, words: &str) -> ProcInfo {
-        let mut x = p(pid, 1, pid, pid);
-        (x.start, x.cmdline) = (1, Some(words.split(' ').map(str::to_string).collect()));
-        x
-    }
-
-    const STEAM: &str = "/home/u/.local/share/Steam/ubuntu12_32/steam";
-
-    /// Looks at these processes, each this many seconds after the launch: the events, and whether
-    /// the launch ended or is to be sent again.
-    fn looks(e: &mut Entry, looks: &[(u64, &[ProcInfo])]) -> (Vec<LaunchEvent>, bool, bool) {
-        let (t0, mut ev, mut done) = (e.created, vec![], false);
-        for (secs, procs) in looks {
-            assert!(!done && !e.sent.lost, "{secs}: {ev:?}");
-            let now = t0 + Duration::from_secs(*secs);
-            done = update_steam(e, 570, procs, &mut ev, now, Duration::from_secs(180));
-        }
-        (ev, done, e.sent.lost)
-    }
-
-    #[test]
-    fn a_launch_goes_out_again_when_its_steam_has_closed() {
-        let steam = [cmd(7, STEAM)];
-        let mut e = sent_entry(Instant::now());
-        // Not while it closes, nor in the moment after (it may restart itself).
-        assert_eq!(looks(&mut e, &[(1, &steam), (8, &steam), (10, &[])]), (vec![], false, false));
-        assert_eq!(looks(&mut e, &[(11, &[])]), (vec![], false, true));
-
-        // Restarting itself to update, its script stays: no second Steam. The link went with the
-        // old client, so the new one gets it.
-        let script = [cmd(6, "/bin/bash /home/u/.local/share/Steam/steam.sh")];
-        let new = [script[0].clone(), cmd(8, STEAM)];
-        let mut e = sent_entry(Instant::now());
-        assert_eq!(looks(&mut e, &[(1, &steam), (2, &script), (60, &script)]), (vec![], false, false));
-        assert_eq!(looks(&mut e, &[(61, &new)]), (vec![], false, false));
-        assert_eq!(looks(&mut e, &[(62, &new)]), (vec![], false, true));
-        // A Steam this launch started had got to the game, and the player opened it anew at once.
-        let mut e = sent_entry(Instant::now());
-        (e.sent.starts, e.sent.clients) = (true, vec![]);
-        e.steam_said.take(crate::launch::steam::logs::Said::Step(crate::launch::SteamStep::Cloud));
-        assert!(looks(&mut e, &[(1, &steam), (2, &new), (3, &new)]).2);
-        // Flatpak's command outlives the client it became.
-        let mut e = sent_entry(Instant::now());
-        e.child_done = None;
-        assert!(looks(&mut e, &[(1, &steam), (3, &[]), (4, &[])]).2);
-
-        // Its command still hands the link over, or has become the client itself.
-        let mut e = sent_entry(Instant::now());
-        e.child_done = None;
-        assert_eq!(looks(&mut e, &[(1, &steam), (5, &[]), (60, &new)]), (vec![], false, false));
-        // Steam's own work on the game goes on: not gone.
-        let setup = [cmd(8, "/s/reaper SteamLaunch AppId=570 Install=1 -- /g/setup")];
-        let mut e = sent_entry(Instant::now());
-        assert!(!looks(&mut e, &[(1, &setup), (60, &setup)]).2);
-    }
-
-    #[test]
-    fn a_launch_isnt_sent_again_after_steam_answered_it() {
-        use crate::launch::steam::logs::Said;
-        use crate::launch::{SteamAsk, SteamStep};
-        let end = |why: &str| {
-            let error = format!("{why}. Press Play to try again.");
-            vec![LaunchEvent::Failed { id: 9, error }, LaunchEvent::Exited { id: 9, secs: 0 }]
-        };
-        let closed = end("Steam closed before it started the game");
-        let (steam, none): ([ProcInfo; 1], [ProcInfo; 0]) = ([cmd(7, STEAM)], []);
-        let gone: [(u64, &[ProcInfo]); 3] = [(1, &steam), (10, &none), (11, &none)];
-        // Sent again already: the player is told soon.
-        let mut e = sent_entry(Instant::now());
-        e.sent.again = None;
-        assert_eq!(looks(&mut e, &gone), (closed.clone(), true, false));
-        // Its question (declined by closing Steam, even if a step followed), or the game may have
-        // come and gone already.
-        for step in [SteamStep::Cloud, SteamStep::Launching] {
-            let mut e = sent_entry(Instant::now());
-            e.sent.asked = step == SteamStep::Cloud;
-            e.steam_said.take(Said::Step(step));
-            let (ev, done, again) = looks(&mut e, &gone);
-            assert_eq!((&ev[ev.len() - 2..], done, again), (&closed[..], true, false), "{step:?}");
-        }
-        e = sent_entry(Instant::now());
-        e.steam_said.take(Said::Asks(SteamAsk::Licence));
-        e.sent.asked = true;
-        assert!(looks(&mut e, &gone).1);
-        // An error is said for a while, as always.
-        let mut e = sent_entry(Instant::now());
-        e.steam_said.take(Said::Failed(18));
-        let (ev, done, again) = looks(&mut e, &[(1, &steam), (3, &none), (5, &none)]);
-        assert_eq!((ev.len(), done, again), (1, false, false), "{ev:?}");
-
-        // A Steam this launch started: only once it had got to the game (else its sign-in was
-        // closed, or it can't start).
-        let cold = |step: Option<SteamStep>| {
-            let mut e = sent_entry(Instant::now());
-            (e.sent.starts, e.sent.clients) = (true, vec![]);
-            step.into_iter().for_each(|s| e.steam_said.take(Said::Step(s)));
-            e
-        };
-        assert_eq!(looks(&mut cold(None), &gone), (closed, true, false));
-        assert!(looks(&mut cold(Some(SteamStep::Cloud)), &gone).2);
-        // None was ever seen: it may only take a while to be told.
-        let mut e = cold(None);
-        assert_eq!(looks(&mut e, &[(1, &none), (20, &none)]), (vec![], false, false));
-        assert_eq!(looks(&mut e, &[(21, &none)]), (end("Steam didn't start"), true, false));
     }
 
     /// Steam's setup step for the game (`SteamLaunch AppId=<id> Install=1`) runs before the
@@ -3312,7 +3049,6 @@ mod tests {
             step: None,
             busy_at: None,
             steam_logs: None,
-            sent: Default::default(),
             steam_said: Default::default(),
             step_since: None,
         }

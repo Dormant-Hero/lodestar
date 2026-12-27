@@ -10,13 +10,11 @@ mod controller;
 mod desktop;
 mod emulation;
 mod menu_button;
-mod panel_widths;
 mod source_list;
 pub use controller::*;
 pub use desktop::*;
 pub use emulation::*;
 pub use menu_button::{MenuButton, MenuCombo, PadButton, SteamHome};
-pub use panel_widths::{DesktopThemeChoices, SidePanel};
 pub use source_list::{Named, SourceList};
 
 /// Settings → Audio: navigation sounds / music.
@@ -903,7 +901,7 @@ pub struct LaunchersConfig {
     /// player something) and while it runs.
     pub hide_steam: bool,
     /// Close Steam when its game ends, only a Steam Lodestar started (cold start, `steam -silent`)
-    /// and only once it is idle (cloud sync done, no update being installed), through `steam -shutdown`. Off by default:
+    /// and only once it is idle (cloud sync done), through `steam -shutdown`. Off by default:
     /// Steam is slow to start again and many keep it running for Steam Input, the overlay, friends.
     pub close_steam_after: bool,
     /// Keep Steam running for controller support (Steam Input layouts need it): never closed,

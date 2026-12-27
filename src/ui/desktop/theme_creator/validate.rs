@@ -11,9 +11,7 @@ use super::fields::{Row, Widget};
 use super::ops::ElPath;
 use crate::theme::model::notes::{Note, NoteKind, Wants};
 use crate::theme::paths::ThemeFolder;
-use crate::theme::render::expr::each_written;
 use crate::theme::*;
-use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,9 +45,6 @@ pub fn view_name(k: ViewKind) -> &'static str {
     VIEW_NAMES.iter().find(|(v, _)| *v == k).map(|(_, n)| *n).unwrap_or("view")
 }
 
-/// The texts of an element that nothing reads on a controller screen.
-const DESKTOP_KEYS: [&str; 3] = ["active_if", "states", "tooltip"];
-
 fn label(e: &Element) -> String {
     let n = e.common().name.trim();
     if n.is_empty() { format!("a {}", super::ops::kind_word(e).to_lowercase()) } else { format!("“{n}”") }
@@ -62,9 +57,38 @@ fn misplaced_backdrop(e: &Element) -> bool {
         Element::Image { path, .. } => path.0.iter().filter(|p| p.as_str() == BACKDROP).count(),
         _ => 0,
     };
-    let mut named = 0;
-    each_written(e, &mut |_, text, _| named += text.matches(BACKDROP).count());
-    named > whole
+    texts(e).iter().map(|t| t.matches(BACKDROP).count()).sum::<usize>() > whole
+}
+
+/// Every text of an element that may hold bindings, with what it is.
+fn texts(e: &Element) -> Vec<&str> {
+    let c = e.common();
+    let mut v: Vec<&str> = vec![];
+    v.extend(c.visible_if.as_deref());
+    v.extend(c.hidden_if.as_deref());
+    v.extend(c.item_subtext.as_deref());
+    v.extend(c.item_caption.as_deref());
+    match e {
+        Element::Image { path, fallback_text, .. } => {
+            v.extend(path.0.iter().map(String::as_str));
+            v.extend(fallback_text.as_deref());
+        }
+        Element::Text { text, .. } => v.push(text),
+        Element::Carousel { item_image, item_text, .. } | Element::Grid { item_image, item_text, .. } => {
+            v.extend(item_image.0.iter().map(String::as_str));
+            v.push(item_text);
+        }
+        Element::Rows { item_image, item_text, title, .. } => {
+            v.extend(item_image.0.iter().map(String::as_str));
+            v.push(item_text);
+            v.push(title);
+        }
+        Element::TextList { item_text, .. } => v.push(item_text),
+        Element::Rating { value, .. } | Element::DateTime { value, .. } => v.push(value),
+        Element::Rect { fill: Some(f), .. } => v.push(f),
+        _ => {}
+    }
+    v
 }
 
 /// Theme files an element uses (pictures, videos, fonts).
@@ -763,25 +787,15 @@ fn check_with<'a>(
                         at.clone(),
                     );
                 }
-                let mut said = HashSet::new();
-                each_written(e, &mut |key, text, _| {
-                    for k in bindings::unknown_in(text) {
-                        if !said.insert((key, k)) {
-                            continue;
-                        }
-                        let why = match k.strip_prefix("var.") {
-                            None => "which Lodestar doesn't know — a typo?",
-                            Some(_) if DESKTOP_KEYS.contains(&key) => continue,
-                            Some(_) => "which is empty here: only a part of the desktop window has variables.",
-                        };
-                        listed.add(Level::Warning, || Finding {
-                            level: Level::Warning,
-                            text: format!("{} ({vname}) uses {{{k}}} in “{key}”, {why}", label(e)),
-                            at: at.clone(),
-                            key: Some(key.to_string()),
-                        });
+                for t in texts(e) {
+                    for k in bindings::unknown_in(t) {
+                        add(
+                            Level::Warning,
+                            format!("{} ({vname}) uses {{{k}}}, which Lodestar doesn't know — a typo?", label(e)),
+                            at.clone(),
+                        );
                     }
-                });
+                }
                 for (key, text) in condition_lines(c, Some(&format!("{} ({vname})", label(e)))) {
                     listed.add(Level::Warning, || Finding {
                         level: Level::Warning,

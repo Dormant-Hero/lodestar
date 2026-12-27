@@ -425,9 +425,8 @@ fn steam(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         "",
         Some(
             "While Steam gets the game ready, its windows stay under Lodestar, which shows how far it is \
-             (Show Steam's window brings them back; Steam's questions still come up). New ones normally don't \
-             appear at all on KDE Plasma 6; on other desktops they can show for a moment, and Sway and Hyprland \
-             may keep them on the screen. Once the game runs, Steam's library and pop-ups go out of sight.",
+             (Show Steam's window brings them back; Steam's questions still come up). Once the game runs, \
+             Steam's library and pop-ups go out of sight.",
         ),
         &mut l.hide_steam,
     );
@@ -439,8 +438,8 @@ fn steam(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         "Close Steam when the game ends (if Lodestar started it)",
         "",
         Some(
-            "Waits until Steam has finished saving to the cloud and installing an update, then quits it normally. \
-             A Steam you opened yourself, or one another game still uses, stays open.",
+            "Waits until Steam has finished saving to the cloud, then quits it normally. A Steam you opened \
+             yourself, or one another game still uses, stays open.",
         ),
         &mut close,
     ) {

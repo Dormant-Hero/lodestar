@@ -49,25 +49,6 @@ fn quiet_start_of_a_resolved_steam_game() {
 }
 
 #[test]
-fn steams_window_is_opened_the_way_the_game_went() {
-    use crate::launch::{Resolved, ResolvedKind, finish};
-    use crate::model::LaunchSpec;
-    let open = |program: &str, args: &[&str]| {
-        let env = vec![("MANGOHUD".to_string(), "1".to_string())];
-        let r: Resolved = finish(program.into(), s(args), env, None, ResolvedKind::Steam { appid: 570 }, vec![]);
-        let LaunchSpec::Command { program, args, env, .. } = open_main(&r) else { panic!() };
-        assert!(env.is_empty(), "the game's own options aren't Steam's");
-        format!("{program} {}", args.join(" "))
-    };
-    assert_eq!(open("/usr/bin/steam", &["-silent", "steam://rungameid/570"]), "/usr/bin/steam steam://open/main");
-    assert_eq!(
-        open("flatpak", &["run", "com.valvesoftware.Steam", "steam://rungameid/570"]),
-        "flatpak run com.valvesoftware.Steam steam://open/main"
-    );
-    assert_eq!(open("xdg-open", &["steam://rungameid/570"]), "xdg-open steam://open/main");
-}
-
-#[test]
 fn shutdown_argv_native_and_flatpak() {
     assert_eq!(shutdown_argv(false), ("steam".to_string(), s(&["-shutdown"])));
     assert_eq!(shutdown_argv(true), ("flatpak".to_string(), s(&["run", "com.valvesoftware.Steam", "-shutdown"])));
@@ -94,27 +75,25 @@ const REAPER: &str = "/home/u/.local/share/Steam/ubuntu12_32/reaper|SteamLaunch|
 fn steam_processes() {
     assert!(is_steam_main(&s(&["/home/u/.local/share/Steam/steamrt64/steam"])));
     assert!(is_steam_main(&s(&[FLATPAK_STEAM])));
-    assert!(is_steam_main(&s(&["/home/u/.steam/debian-installation/steamrt64/steam"])));
     assert!(is_steam_main(&s(&["/home/u/.local/share/Steam/ubuntu12_32/steam"])));
     assert!(!is_steam_main(&s(&["./steamwebhelper"])));
     assert!(!is_steam_main(&s(&["/usr/bin/steam"])), "the launcher script isn't the client");
     assert!(!is_steam_main(&s(&["/home/u/.local/share/Steam/ubuntu12_32/reaper", "SteamLaunch"])));
-    let runs = |cmds: &[Vec<String>]| {
-        closing::state(cmds.iter().map(|c| (SteamPid::default(), c.as_slice())), None, 0) != State::Gone
-    };
-    assert!(runs(&[s(&["/usr/bin/bash"]), STEAM32.split('|').map(str::to_string).collect()]));
-    assert!(!runs(&[s(&["/usr/bin/steam-runtime-check"])]));
+    let cmds = [s(&["/usr/bin/bash"]), STEAM32.split('|').map(str::to_string).collect()];
+    assert!(steam_running(cmds.iter().map(|c| c.as_slice())));
+    assert!(!steam_running([s(&["/usr/bin/steam-runtime-check"])].iter().map(|c| c.as_slice())));
     // Still starting (autostart at login): its scripts count as running, so it is never ours.
     for c in [
         s(&["/bin/sh", "/usr/bin/steam", "-silent"]),
         s(&["/bin/bash", "/usr/lib/steam/steam"]),
         s(&["bash", "/home/u/.local/share/Steam/steam.sh", "-srt-logger-opened"]),
-        s(&["bash", "/home/u/.steam/debian-installation/steam.sh"]),
         s(&["/usr/bin/flatpak", "run", "--branch=stable", "com.valvesoftware.Steam"]),
     ] {
-        assert!(runs(std::slice::from_ref(&c)), "{c:?}");
+        assert!(steam_running([c.clone()].iter().map(|c| c.as_slice())), "{c:?}");
     }
-    assert!(!runs(&[s(&["/usr/bin/flatpak", "run", "org.example.App"]), s(&["vim", "steam.txt"])]));
+    assert!(!steam_running(
+        [s(&["/usr/bin/flatpak", "run", "org.example.App"]), s(&["vim", "steam.txt"])].iter().map(|c| c.as_slice())
+    ));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, REAPER, None)]), Some(570));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, WEBHELPER, None)]), None);
     // Steam's setup step for a game (install scripts) isn't a game running.
@@ -145,7 +124,6 @@ fn record_lifecycle_and_whose_steam_runs() {
     assert_eq!(new_record("flatpak", "t1", Some(&home), 1).logs, None, "no Flatpak Steam folder here");
     write_record(&path, &rec).unwrap();
     assert_eq!(read_record(&path).as_ref(), Some(&rec));
-    assert!(!std::fs::read_to_string(&path).unwrap().contains("closing"), "only once it was asked to quit");
 
     // The Steam that runs carries the launch's tag: ours. One without it: the user's.
     assert!(is_ours(&rec, &[p(5, STEAM, Some("t1")), p(6, WEBHELPER, Some("t1"))]));
@@ -234,114 +212,37 @@ fn idle_watch_with_a_fake_clock() {
         min_wait: Duration::from_secs(3),
         quiet: Duration::from_secs(5),
         max_wait: Duration::from_secs(120),
-        after_install: Duration::from_secs(15),
-        stuck: Duration::from_secs(600),
         retry: Duration::from_secs(600),
     };
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
     // Quiet logs, nothing open: idle once both the minimum wait and the quiet time passed.
     let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(4), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(5), &t, sig(1), &[], Updates::Quiet), Idle::Ready);
+    assert_eq!(w.poll(at(0), &t, sig(1), &[]), Idle::Wait);
+    assert_eq!(w.poll(at(4), &t, sig(1), &[]), Idle::Wait);
+    assert_eq!(w.poll(at(5), &t, sig(1), &[]), Idle::Ready);
     // The logs keep changing (sync running): wait until they've been quiet.
     let mut w = IdleWatch::new(t0);
     for s in 0..10 {
-        assert_eq!(w.poll(at(s), &t, sig(s), &[], Updates::Quiet), Idle::Wait, "second {s}");
+        assert_eq!(w.poll(at(s), &t, sig(s), &[]), Idle::Wait, "second {s}");
     }
-    assert_eq!(w.poll(at(13), &t, sig(9), &[], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(14), &t, sig(9), &[], Updates::Quiet), Idle::Ready);
+    assert_eq!(w.poll(at(13), &t, sig(9), &[]), Idle::Wait);
+    assert_eq!(w.poll(at(14), &t, sig(9), &[]), Idle::Ready);
     // An upload still open: wait, however quiet; at most two minutes.
     let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(60), &t, sig(1), &[570], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(119), &t, sig(1), &[570], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(120), &t, sig(1), &[570], Updates::Quiet), Idle::TimedOut);
+    assert_eq!(w.poll(at(60), &t, sig(1), &[570]), Idle::Wait);
+    assert_eq!(w.poll(at(119), &t, sig(1), &[570]), Idle::Wait);
+    assert_eq!(w.poll(at(120), &t, sig(1), &[570]), Idle::TimedOut);
     // Logs that never stop changing time out too.
     let mut w = IdleWatch::new(t0);
     let mut last = Idle::Wait;
     for s in 0..=120 {
-        last = w.poll(at(s), &t, sig(s), &[], Updates::Quiet);
+        last = w.poll(at(s), &t, sig(s), &[]);
         if last != Idle::Wait {
             assert_eq!(s, 120);
         }
     }
     assert_eq!(last, Idle::TimedOut);
-}
-
-#[test]
-fn idle_watch_waits_for_an_install_that_moves() {
-    let t = SteamTiming::default();
-    let t0 = Instant::now();
-    let at = |s: u64| t0 + Duration::from_secs(s);
-    const MB: u64 = 1 << 20;
-    // An hour of installing without a word in the logs: Steam's disk use shows that it moves.
-    let mut w = IdleWatch::new(t0);
-    for s in 0..3600 {
-        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Installs(s * MB)), Idle::Wait, "second {s}");
-    }
-    // Over: the next one in the queue gets its moment, then the usual rules count again.
-    assert_eq!(w.poll(at(3613), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(3614), &t, sig(1), &[], Updates::Quiet), Idle::Ready);
-    // A cloud sync or a setup step that comes after it gets its two minutes; a download doesn't.
-    for (working, end) in [(true, 1120), (false, 1015)] {
-        let mut w = IdleWatch::new(t0);
-        assert_eq!(w.poll(at(1000), &t, sig(0), &[], Updates::Installs(0)), Idle::Wait);
-        for s in 1001..=end {
-            // Every third second there is nothing, as between two setup steps.
-            if working && s % 3 == 0 {
-                w.busy(at(s));
-            }
-            let pending: &[u32] = if working && s % 3 == 1 { &[570] } else { &[] };
-            let want = if s < end { Idle::Wait } else { Idle::TimedOut };
-            assert_eq!(w.poll(at(s), &t, sig(s), pending, Updates::Quiet), want, "second {s}");
-        }
-    }
-    // The next one takes a minute to get ready; one that turns out to download isn't waited for.
-    let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(200), &t, sig(1), &[], Updates::Installs(0)), Idle::Wait);
-    for s in 201..=264 {
-        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Next), Idle::Wait, "second {s}");
-    }
-    assert_eq!(w.poll(at(265), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(279), &t, sig(1), &[], Updates::Quiet), Idle::Ready);
-    // One getting ready without an install before it doesn't count, nor one that never gets on.
-    let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Next), Idle::Wait);
-    assert_eq!(w.poll(at(5), &t, sig(1), &[], Updates::Next), Idle::Ready);
-    let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Installs(0)), Idle::Wait);
-    for s in 1..=613 {
-        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Next), Idle::Wait, "second {s}");
-    }
-    assert_eq!(w.poll(at(614), &t, sig(1), &[], Updates::Next), Idle::Ready);
-    // One follows the other: each is waited for.
-    let mut w = IdleWatch::new(t0);
-    for s in 0..900 {
-        let on = s % 30 < 16;
-        assert_eq!(
-            w.poll(at(s), &t, sig(1), &[], if on { Updates::Installs(s * MB) } else { Updates::Quiet }),
-            Idle::Wait,
-            "second {s}"
-        );
-    }
-    // The logs alone show it as well (its disk use can't be read).
-    let mut w = IdleWatch::new(t0);
-    for s in 0..3600 {
-        assert_eq!(w.poll(at(s), &t, sig(s / 300), &[], Updates::Installs(0)), Idle::Wait, "second {s}");
-    }
-    // Neither for ten minutes, but for what an idle Steam writes: given up.
-    let mut w = IdleWatch::new(t0);
-    for s in 0..600 {
-        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Installs(s * 1024)), Idle::Wait, "second {s}");
-    }
-    assert_eq!(w.poll(at(614), &t, sig(1), &[], Updates::Installs(614 * 1024)), Idle::TimedOut);
-    // One that begins late has its own ten minutes.
-    let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Installs(0)), Idle::Wait);
-    assert_eq!(w.poll(at(1), &t, sig(1), &[570], Updates::Quiet), Idle::Wait);
-    assert_eq!(w.poll(at(10), &t, sig(1), &[570], Updates::Installs(0)), Idle::Wait);
-    assert_eq!(w.poll(at(609), &t, sig(1), &[570], Updates::Installs(0)), Idle::Wait);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -353,8 +254,6 @@ struct World {
     rec: Option<SteamStarted>,
     sig: u64,
     cloud: String,
-    /// What Steam read and wrote so far, in bytes.
-    disk: u64,
     shutdowns: Vec<bool>,
     iconified: usize,
     signals: usize,
@@ -406,10 +305,6 @@ impl Sys for Fake {
         let w = self.0.lock().unwrap();
         (sig(w.sig), w.cloud.clone())
     }
-    fn disk_use(&mut self, pids: &[SteamPid]) -> u64 {
-        assert_eq!(pids, [SteamPid { pid: 50, start: 500 }], "the client's main process");
-        self.0.lock().unwrap().disk
-    }
     fn steam_shutdown(&mut self, flatpak: bool) {
         self.0.lock().unwrap().shutdowns.push(flatpak);
     }
@@ -427,8 +322,6 @@ fn steam_hygiene(w: &Fake, c: HygieneConfig) -> Hygiene<Fake> {
             min_wait: Duration::from_secs(3),
             quiet: Duration::from_secs(5),
             max_wait: Duration::from_secs(120),
-            after_install: Duration::from_secs(15),
-            stuck: Duration::from_secs(600),
             retry: Duration::from_secs(300),
         })
 }
@@ -493,10 +386,7 @@ fn steam_lodestar_started_is_closed_once_idle() {
     run_until(&mut h, t0, 46, 47);
     let x = w.0.lock().unwrap();
     assert_eq!(x.shutdowns, vec![false], "steam -shutdown once quiet");
-    // The record says that this Steam is closing, for a Play meanwhile (in any Lodestar).
-    let rec = x.rec.clone().unwrap();
-    assert!(rec.closing.is_some());
-    assert_eq!(rec.pids, [SteamPid { pid: 50, start: 500 }]);
+    assert_eq!(x.rec, None, "record gone");
     assert_eq!(x.signals, 0, "never a signal");
     drop(x);
     assert!(h.next_due().is_none());
@@ -517,95 +407,6 @@ fn steam_still_syncing_is_asked_to_quit_after_two_minutes() {
     assert!(w.0.lock().unwrap().shutdowns.is_empty());
     run_until(&mut h, t0, 121, 123);
     assert_eq!(w.0.lock().unwrap().shutdowns, vec![false]);
-}
-
-/// Steam's content log says so.
-fn content(logs: &Path, line: &str) {
-    use std::io::Write;
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(logs.join(CONTENT_LOG)).unwrap();
-    writeln!(f, "[2026-12-27 06:41:00] {line}").unwrap();
-}
-
-#[test]
-fn steam_installing_an_update_is_closed_after_it() {
-    const HOGWARTS: &str = "AppID 990080 App update changed :";
-    const NIOH: &str = "AppID 3681010 App update changed :";
-    let logs = tempfile::tempdir().unwrap();
-    let w = Fake::default();
-    started_world(&w);
-    w.0.lock().unwrap().rec.as_mut().unwrap().logs = Some(logs.path().into());
-    let mut h = steam_hygiene(&w, cfg(true, false));
-    let t0 = Instant::now();
-    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
-    h.handle(Msg::Started(1), t0);
-    // Begun before the game ended.
-    content(logs.path(), "Client version: 1798075442");
-    content(logs.path(), &format!("{HOGWARTS} Running Update,Staging,"));
-    game_exits(&w);
-    h.handle(Msg::Exited(1), t0);
-    let closed = |w: &Fake| w.0.lock().unwrap().shutdowns.len();
-    for s in 0..=1200 {
-        w.0.lock().unwrap().disk += 1 << 20;
-        h.run_due(t0 + Duration::from_secs(s));
-    }
-    assert_eq!(closed(&w), 0, "still staging after 20 minutes");
-    assert!(w.0.lock().unwrap().rec.as_ref().unwrap().closing.is_none(), "a Play goes to it");
-    content(logs.path(), &format!("{HOGWARTS} Running Update,Committing,"));
-    run_until(&mut h, t0, 1201, 1500);
-    content(logs.path(), &format!("{HOGWARTS} None"));
-    run_until(&mut h, t0, 1501, 1505);
-    content(logs.path(), &format!("{NIOH} Running Update,Staging,"));
-    run_until(&mut h, t0, 1506, 1800);
-    assert_eq!(closed(&w), 0, "the next one");
-    content(logs.path(), &format!("{NIOH} None"));
-    run_until(&mut h, t0, 1801, 1814);
-    assert_eq!(closed(&w), 0);
-    run_until(&mut h, t0, 1815, 1818);
-    assert_eq!(closed(&w), 1);
-}
-
-#[test]
-fn a_download_or_a_waiting_update_doesnt_keep_steam_open() {
-    for phases in ["Running Update,Downloading,Staging,", "Running Update,Stopping,", "None"] {
-        let logs = tempfile::tempdir().unwrap();
-        let w = Fake::default();
-        started_world(&w);
-        w.0.lock().unwrap().rec.as_mut().unwrap().logs = Some(logs.path().into());
-        let mut h = steam_hygiene(&w, cfg(true, false));
-        let t0 = Instant::now();
-        h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
-        h.handle(Msg::Started(1), t0);
-        content(logs.path(), &format!("AppID 990080 App update changed : {phases}"));
-        content(logs.path(), "AppID 990080 state changed : Update Required,Fully Installed,Update Queued,");
-        game_exits(&w);
-        h.handle(Msg::Exited(1), t0);
-        run_until(&mut h, t0, 0, 10);
-        assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "{phases}");
-    }
-}
-
-#[test]
-fn a_play_during_an_install_keeps_steam() {
-    let logs = tempfile::tempdir().unwrap();
-    let w = Fake::default();
-    started_world(&w);
-    w.0.lock().unwrap().rec.as_mut().unwrap().logs = Some(logs.path().into());
-    let mut h = steam_hygiene(&w, cfg(true, false));
-    let t0 = Instant::now();
-    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
-    h.handle(Msg::Started(1), t0);
-    content(logs.path(), "AppID 990080 App update changed : Running Update,Committing,");
-    game_exits(&w);
-    h.handle(Msg::Exited(1), t0);
-    run_until(&mut h, t0, 0, 200);
-    h.handle(Msg::Launch(steam_launch(2, "t2")), t0 + Duration::from_secs(200));
-    content(logs.path(), "AppID 990080 App update changed : None");
-    run_until(&mut h, t0, 200, 400);
-    assert!(w.0.lock().unwrap().shutdowns.is_empty(), "it is game 2's now");
-    h.handle(Msg::Started(2), t0 + Duration::from_secs(400));
-    h.handle(Msg::Exited(2), t0 + Duration::from_secs(410));
-    run_until(&mut h, t0, 410, 430);
-    assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "closed after game 2");
 }
 
 #[test]
