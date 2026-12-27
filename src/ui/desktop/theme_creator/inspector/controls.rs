@@ -469,7 +469,7 @@ fn text_with_values(ui: &mut Ui, p: &mut Panel, id: Id, s: &mut String, kinds: U
         let w = ui.available_width() - 84.0;
         changed |= ui.add(egui::TextEdit::singleline(s).desired_width(w).id(id)).changed();
         if ui.button("＋ Value").on_hover_text("Insert a value like the game's name").clicked() {
-            *p.bind = Some(BindTarget { id, kind: kinds });
+            *p.bind = Some(BindTarget { id, kind: kinds, desktop: p.base == Base::Points });
         }
     });
     let line = match kinds {

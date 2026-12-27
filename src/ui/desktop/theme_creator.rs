@@ -160,6 +160,8 @@ pub(crate) struct Banner {
 pub(crate) struct BindTarget {
     pub id: egui::Id,
     pub kind: bindings::Use,
+    /// The field is one of a desktop part.
+    pub desktop: bool,
 }
 
 pub(crate) struct CreatorDlg {
@@ -837,7 +839,8 @@ fn editor(ui: &mut Ui, st: &mut AppState, d: &mut CreatorDlg, pal: &Pal, fam: &e
     }
     if d.debug_bind {
         d.debug_bind = false;
-        d.bind = Some(BindTarget { id: egui::Id::unique("ls_creator_text_field"), kind: bindings::Use::Text });
+        let id = egui::Id::unique("ls_creator_text_field");
+        d.bind = Some(BindTarget { id, kind: bindings::Use::Text, desktop: false });
     }
 }
 
@@ -988,7 +991,7 @@ fn bindings_window(ctx: &egui::Context, st: &AppState, d: &mut CreatorDlg, pal: 
                     let items: Vec<&bindings::Binding> = bindings::ALL
                         .iter()
                         .filter(|b| b.group == g)
-                        .filter(|b| bindings::offered(b, target.kind))
+                        .filter(|b| bindings::offered(b, target.kind, target.desktop))
                         .filter(|b| ql.is_empty() || b.label.to_lowercase().contains(&ql) || b.key.contains(&ql))
                         .collect();
                     if items.is_empty() {

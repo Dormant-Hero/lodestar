@@ -145,14 +145,18 @@ pub fn find(key: &str) -> Option<&'static Binding> {
     ALL.iter().find(|b| b.key == key)
 }
 
-/// The groups only a desktop part can read: the creator's fields are a controller screen's.
-const DESKTOP_GROUPS: [&str; 3] = ["Desktop window", "Repeated box", "This element"];
+/// `b` is always empty on a controller screen: the values of a desktop part, and of an item's
+/// place in a list all but the focus, which a controller screen's items have too.
+fn desktop_only(b: &Binding) -> bool {
+    matches!(b.group, "Desktop window" | "Repeated box" | "This element")
+        || b.key.starts_with("item.") && b.key != "item.focused"
+}
 
-/// The picker offers `b` for a field that takes `kind`: a condition (`Flag`) can test every
-/// value but a picture's whole one.
-pub fn offered(b: &Binding, kind: Use) -> bool {
+/// The picker offers `b` for a field that takes `kind`, of a desktop part (`desktop`) or of a
+/// controller screen: a condition (`Flag`) can test every value but a picture's whole one.
+pub fn offered(b: &Binding, kind: Use, desktop: bool) -> bool {
     let fits = if kind == Flag { b.kind != Whole } else { b.kind == kind };
-    fits && !DESKTOP_GROUPS.contains(&b.group)
+    fits && (desktop || !desktop_only(b))
 }
 
 /// A value as the picker shows it beside its binding: a file by its name only, and an empty
@@ -199,6 +203,7 @@ pub fn unknown_in(text: &str) -> Vec<&str> {
 #[cfg(test)]
 mod tests {
     use super::{ALL, Use, find, offered, shown, unknown_in};
+    use crate::theme::render::Binder;
 
     #[test]
     fn an_empty_value_says_so_and_what_it_means_in_a_condition() {
@@ -210,20 +215,41 @@ mod tests {
         assert_eq!(shown(at("theme.dir"), "/home/someone/themes/mine"), "mine");
     }
 
+    fn keys(kind: Use, desktop: bool) -> Vec<&'static str> {
+        ALL.iter().filter(|b| offered(b, kind, desktop)).map(|b| b.key).collect()
+    }
+
     #[test]
-    fn a_condition_is_offered_every_value_a_controller_screen_has() {
-        let list = |kind| ALL.iter().filter(move |b| offered(b, kind));
-        let condition: Vec<&str> = list(Use::Flag).map(|b| b.key).collect();
-        for key in ["game.genres", "game.year", "art.logo", "game.rating", "game.favorite", "item.focused"] {
-            assert!(condition.contains(&key), "{key}");
+    fn a_condition_is_offered_every_value_its_place_has() {
+        let every: Vec<&str> = ALL.iter().map(|b| b.key).filter(|k| *k != "game.backdrop").collect();
+        assert_eq!(keys(Use::Flag, true), every);
+        let left_out: Vec<&str> = every.into_iter().filter(|k| !keys(Use::Flag, false).contains(k)).collect();
+        let list = ["item.hovered", "item.selected", "item.index", "item.first", "item.last", "item.alt"];
+        let window = ["ui.show_names", "ui.background_image", "ui.cover_width", "ui.cover_height"];
+        let each = ["each", "each.index", "each.name", "each.url"];
+        let this = ["self.hovered", "self.pressed", "self.active"];
+        assert_eq!(left_out, [&list[..], &window, &each, &this].concat());
+    }
+
+    #[test]
+    fn a_text_field_is_offered_the_texts_its_place_has() {
+        let texts: Vec<&str> = ALL.iter().filter(|b| b.kind == Use::Text).map(|b| b.key).collect();
+        assert_eq!(keys(Use::Text, true), texts);
+        let left_out: Vec<&str> = texts.into_iter().filter(|k| !keys(Use::Text, false).contains(k)).collect();
+        assert_eq!(
+            left_out,
+            ["item.index", "ui.cover_width", "ui.cover_height", "each", "each.index", "each.name", "each.url"]
+        );
+    }
+
+    #[test]
+    fn a_value_not_offered_for_a_controller_screen_is_empty_in_a_focused_item_of_one() {
+        let game = crate::model::Game::blank("Portal");
+        let item = Binder { game: Some(&game), list: Some((1, 3)), focused: true, ..Default::default() };
+        for b in ALL.iter().filter(|b| !offered(b, Use::Flag, false) && b.kind != Use::Whole) {
+            assert_eq!(item.resolve(&format!("{{{}}}", b.key), false), "", "{}", b.key);
         }
-        for key in ["game.backdrop", "ui.show_names", "ui.cover_width", "each", "each.index", "self.hovered"] {
-            assert!(!condition.contains(&key), "{key}");
-        }
-        assert!(list(Use::Text).all(|b| b.kind == Use::Text), "a text field's are texts");
-        let left_out: Vec<&str> =
-            ALL.iter().filter(|b| b.kind == Use::Text && !offered(b, Use::Text)).map(|b| b.key).collect();
-        assert_eq!(left_out, ["ui.cover_width", "ui.cover_height", "each", "each.index", "each.name", "each.url"]);
+        assert_eq!(item.resolve("{item.focused}{game.name}{list.index}", false), "truePortal2");
     }
 
     #[test]
