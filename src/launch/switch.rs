@@ -196,6 +196,8 @@ impl AppState {
     pub fn starting_via_steam(&self, id: GameId) -> bool {
         self.launcher.active_games().contains(&id)
             && !self.launcher.is_started(id)
+            // A closing Steam has no window left to show, and the launch hasn't gone to it.
+            && self.launcher.steam_step(id) != Some(crate::launch::SteamStep::Closing)
             && (self.launcher.launched_via(id) == Some(crate::launch::Via::Steam)
                 || self.launcher.steam_step(id).is_some())
     }
@@ -356,6 +358,9 @@ mod tests {
             Some("Steam asks you to accept Metaphor's licence agreement in its window")
         );
         assert_eq!(st.launch_progress(id), None);
+        step(&mut st, Some(SteamStep::Closing));
+        assert_eq!(st.launch_status(id).as_deref(), Some("Waiting for Steam to finish closing…"));
+        assert!(!st.starting_via_steam(id), "it has no window to show");
         step(&mut st, None);
         assert_eq!(st.launch_status(id).as_deref(), Some("Starting Metaphor…"));
         step(&mut st, Some(SteamStep::Shaders(None)));

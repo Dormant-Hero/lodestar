@@ -284,7 +284,7 @@ pub(crate) fn heroic_window(st: &AppState, id: GameId) -> Option<HeroicWindow> {
 /// The launch of `id` goes through Steam and waits for it: offer to show Steam's windows.
 pub(crate) fn offers_steam(st: &AppState, id: GameId) -> bool {
     if let Some(f) = fake(st).filter(|f| f.kind == FakeKind::Starting && f.id == id) {
-        return f.step.is_some();
+        return f.step.is_some_and(|s| s != crate::launch::SteamStep::Closing);
     }
     st.starting_via_steam(id)
 }
@@ -448,8 +448,8 @@ fn set_fake(f: Option<Fake>) {
 }
 
 /// Screenshot runs only: show `kind` for game `id` (`starting` / `switch` / `close`;
-/// `starting-updating` / `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
-/// `starting-launching`: Steam updating itself, getting the game ready, downloading for it, processing its
+/// `starting-closing` / `starting-updating` / `starting-setup` / `starting-download` / `starting-shaders` / `starting-asks` /
+/// `starting-launching`: Steam still closing, updating itself, getting the game ready, downloading for it, processing its
 /// shaders with Steam's progress, asking the player, starting it; `starting-heroic` / `starting-heroic-asks`:
 /// through a Heroic whose window is kept closed, then opened as the game didn't come; `running` (or `playing`) /
 /// `paused`: the game runs, paused for `paused`; `resume-missed` / `resume-gone`: the game runs,
@@ -464,6 +464,7 @@ pub(crate) fn debug_fake(st: &AppState, id: GameId, what: &str) -> bool {
     };
     let (kind, step) = match what {
         "starting" | "starting-heroic" | "starting-heroic-asks" => (FakeKind::Starting, None),
+        "starting-closing" => (FakeKind::Starting, Some(SteamStep::Closing)),
         "starting-updating" => (FakeKind::Starting, Some(SteamStep::Updating)),
         "starting-setup" => (FakeKind::Starting, Some(SteamStep::Setup)),
         "starting-shaders" => (FakeKind::Starting, Some(SteamStep::Shaders(Some(34)))),

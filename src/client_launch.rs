@@ -61,6 +61,9 @@ pub const TAG_VAR: &str = "LODESTAR_CLIENT_TAG";
 /// How long to wait for the client to be ready (first start, login, self-update).
 const READY_TIMEOUT: Duration = Duration::from_secs(300);
 const READY_POLL: Duration = Duration::from_secs(2);
+/// How long to wait for a client Lodestar closes after the last game to be gone (asking, SIGTERM
+/// and SIGKILL together take less).
+const CLOSING_TIMEOUT: Duration = Duration::from_secs(45);
 const POLL: Duration = Duration::from_secs(1);
 /// After delivering, how long to wait for Battle.net's `LaunchBinary` before trying again.
 const BNET_CONFIRM: Duration = Duration::from_secs(25);
@@ -193,6 +196,11 @@ impl Args {
             return d.iter().map(|s| s.to_string()).collect();
         }
         self.exe.file_name().map(|n| vec![n.to_string_lossy().into_owned()]).unwrap_or_default()
+    }
+
+    /// The client's name in its record.
+    fn record_name(&self) -> &str {
+        if self.client.is_empty() { "client" } else { &self.client }
     }
 
     /// For messages: "Battle.net", "the EA app", "Ubisoft Connect" …
@@ -559,10 +567,23 @@ pub(crate) fn wine_binary(r: &Runner) -> Option<PathBuf> {
 // Flows
 
 pub(crate) fn launch(a: &Args, ops: &mut dyn Ops) -> anyhow::Result<String> {
+    wait_closed(a, ops);
     match a.kind {
         Kind::BattleNet => battlenet(a, ops),
         Kind::Ea => ea(a, ops),
         Kind::Generic => generic(a, ops),
+    }
+}
+
+/// Lodestar may still be closing the client after the last game: what it is told now is lost.
+fn wait_closed(a: &Args, ops: &mut dyn Ops) {
+    let (dir, client) = (ops.records_dir(), a.record_name().to_string());
+    let closes = || record::is_closing(&dir, &a.prefix, &client);
+    if closes() {
+        eprintln!("waiting for {} to finish closing", a.label());
+        if !wait_for(ops, CLOSING_TIMEOUT, POLL, &mut |_| !closes()) {
+            eprintln!("it still closes; trying anyway");
+        }
     }
 }
 
@@ -595,7 +616,7 @@ fn start_cold(a: &Args, ops: &mut dyn Ops, args: &[String]) -> anyhow::Result<Op
     }
     let started_at =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let client = if a.client.is_empty() { "client" } else { a.client.as_str() };
+    let client = a.record_name();
     let tag = format!("{}-{client}-{started_at}-{}", winprefix::prefix_hash(&a.prefix), std::process::id());
     let pid = ops.cold_start(a, args, Some(&tag))?;
     let mut c = StartedClient {
@@ -610,6 +631,7 @@ fn start_cold(a: &Args, ops: &mut dyn Ops, args: &[String]) -> anyhow::Result<Op
         tag,
         game_tag: std::env::var(crate::launch::track::TAG_VAR).ok(),
         started_at,
+        closing: None,
         record: PathBuf::new(),
     };
     if let Some(p) = ops.procs().iter().find(|p| p.pid == pid) {
