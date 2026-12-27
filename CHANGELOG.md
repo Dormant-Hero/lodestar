@@ -1,6 +1,6 @@
 # Lodestar changelog
 
-## Unreleased
+## 0.18.26 — 27 December 2026
 
 ### Starting games
 - **A game you start while Steam is still closing no longer gets lost.** After a game, Lodestar closes a Steam it
