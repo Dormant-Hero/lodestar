@@ -628,7 +628,6 @@ fn do_job(
             | Job::Numbers { .. }
             | Job::Changes { .. }
             | Job::Differs { .. }
-            | Job::ItchLook { .. }
     );
     let _lock = if needs_lock {
         match lock(&ctx.journal_dir()) {
@@ -673,15 +672,21 @@ fn do_job(
     match job {
         Job::Numbers { .. } => {}
         Job::ItchLook { ways, fetch } => {
-            if fetch && the_list(ctx, list).is_none() {
-                manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), false);
-            }
-            let found = bring::look(&ways, &ctx.env(), the_list(ctx, list));
+            let found = bring::caught(|| {
+                if fetch && the_list(ctx, list).is_none() {
+                    manifest::refresh(&ctx.paths.cache_dir, &manifest::Http, now(), false);
+                }
+                let to = ways.games[1].launch_prefix.as_ref();
+                let unsettled = to.is_some_and(|p| restore::unfinished_in(&ctx.journal_dir(), p));
+                bring::ItchSaves { unsettled, ..bring::look(&ways, &ctx.env(), the_list(ctx, list)) }
+            });
+            let found = found.unwrap_or(bring::ItchSaves { unsettled: true, ..Default::default() });
             send(Done::ItchLooked { id: ways.games[0].id, found });
         }
         Job::ItchCopy { ways, launch } => {
-            let result =
-                bring::copy(ctx, &ways, &launch, &crate::launch::itch::make_prefix, the_list(ctx, list), running);
+            let make = &crate::launch::itch::make_prefix;
+            let result = bring::caught(|| bring::copy(ctx, &ways, &launch, make, the_list(ctx, list), running));
+            let result = result.unwrap_or_else(|| Err("something went wrong in Lodestar".into()));
             send(Done::ItchCopied { id: ways.games[0].id, result });
         }
         Job::Changes { keys } => {
@@ -1138,6 +1143,10 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
         }
         Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
         Job::OneGame(ask) => send(not_restored(&ask.card, format!("Nothing was changed: {LOCKED}."))),
+        Job::ItchLook { ways, .. } => {
+            let found = bring::ItchSaves { unsettled: true, ..Default::default() };
+            send(Done::ItchLooked { id: ways.games[0].id, found });
+        }
         Job::ItchCopy { ways, .. } => send(Done::ItchCopied { id: ways.games[0].id, result: Err(LOCKED.into()) }),
         Job::Look { game } => {
             send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() }, asked: true })

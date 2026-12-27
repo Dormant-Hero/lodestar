@@ -299,6 +299,14 @@ impl AppState {
         if self.itch.ask != Some(Ask { id, kind: AskKind::Looking }) {
             return; // closed, or answered meanwhile
         }
+        if found.unsettled {
+            self.itch.ask = None;
+            self.notify_error(
+                "The game wasn't started: its saves can't be looked at now, or copying them was cut off before. Close \
+                 other games and try again.",
+            );
+            return;
+        }
         let played = self.library.get(id).map_or(0, played);
         match question(played, &found) {
             Some(kind) => self.itch.ask = Some(Ask { id, kind }),

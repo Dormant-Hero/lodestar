@@ -19,6 +19,14 @@ pub struct ItchSaves {
     pub registry: Option<InRegistry>,
     /// There are saves of it in its own prefix already.
     pub already: bool,
+    /// A copy into its own prefix was cut off and isn't settled, or saves can't be looked at now: what is there
+    /// says nothing.
+    pub unsettled: bool,
+}
+
+/// What `f` comes to; None when it panicked. (The game's start waits for an answer.)
+pub(super) fn caught<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
 /// A game as the itch app runs it, and as Lodestar does.

@@ -59,6 +59,15 @@ fn a_game_installed_again_counts_as_played() {
     assert!(!game(&st, id).edits.itch.asked);
 }
 
+/// What a copy that was cut off left there isn't taken for the game's saves.
+#[test]
+fn a_game_whose_saves_arent_settled_doesnt_start() {
+    let (_t, mut st, id) = looking(None);
+    st.itch_looked(id, ItchSaves { unsettled: true, already: true, ..found(3) });
+    assert_eq!((&st.itch.ask, st.itch.pass, game(&st, id).edits.itch.asked), (&None, None, false));
+    assert!(!st.itch_launch_gate(id), "looked at again next time");
+}
+
 /// Play itself waits for the question, whatever starts it.
 #[test]
 fn play_waits_for_the_answer() {

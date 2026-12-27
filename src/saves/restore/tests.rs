@@ -1025,3 +1025,27 @@ fn a_new_place_is_checked_like_any() {
     assert_eq!((&with, after), (&before, before.clone()));
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
+
+#[test]
+fn an_unfinished_restore_is_known_by_the_folder_it_puts_saves_in() {
+    let t = tempfile::tempdir().unwrap();
+    let j = Journal {
+        game: "Made-up Valley".into(),
+        machine: String::new(),
+        backup: "/b.zip".into(),
+        state: State::Swapping,
+        stages: vec![],
+        created: vec![],
+        entries: vec![],
+        watch_dirs: vec![],
+        roots: vec!["/games/valley/drive_c/saves".into()],
+        watch: vec![],
+        steam_appid: None,
+    };
+    let is = |folder: &str| unfinished_in(t.path(), Path::new(folder));
+    assert!(!is("/games/valley"));
+    std::fs::write(waiting_path(t.path(), 3), serde_json::to_vec(&j).unwrap()).unwrap();
+    assert!(is("/games/valley") && !is("/games/val") && !is("/games/other"));
+    std::fs::write(journal_path(t.path()), "cut o").unwrap();
+    assert!(is("/games/other"), "nobody knows whose it is");
+}

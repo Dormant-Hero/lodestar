@@ -213,3 +213,18 @@ fn the_games_own_folder_is_left_alone_by_the_copy() {
     assert_eq!(fs::read_to_string(&slot).unwrap(), "level 9");
     assert_eq!(fs::read_to_string(h.own_save("1.sav")).unwrap(), "level 3");
 }
+
+/// Another Lodestar holds the lock, or the work panics: the start that waits is told, and nothing counts as done.
+#[test]
+fn work_that_cant_be_done_is_answered_all_the_same() {
+    let h = Home::new();
+    let got = std::cell::RefCell::new(vec![]);
+    let send = |d: Done| got.borrow_mut().push(d);
+    refuse(Job::ItchLook { ways: h.ways(), fetch: false }, &send);
+    refuse(Job::ItchCopy { ways: h.ways(), launch: LaunchSpec::Url(String::new()) }, &send);
+    let got = got.into_inner();
+    assert!(matches!(got[0], Done::ItchLooked { id: 1, found: ItchSaves { unsettled: true, .. } }));
+    assert!(matches!(got[1], Done::ItchCopied { id: 1, result: Err(_) }));
+    assert_eq!(caught(|| 3), Some(3));
+    assert_eq!(caught(|| -> i32 { panic!("made up") }), None);
+}
