@@ -745,6 +745,9 @@ impl<S: Sys> Hygiene<S> {
                         i += 1;
                     }
                 }
+                if l.info.steam.is_some() && l.steam_shown {
+                    log::info!("Steam's windows are left alone for game {}: the player opened Steam", l.info.id);
+                }
                 if let Some(s) = l.info.steam.as_ref().filter(|_| self.cfg.hide_steam && !l.steam_shown) {
                     l.steam_before = self.sys.steam_windows().iter().map(|w| w.id).collect();
                     l.steam_watch = self.sys.watch_steam(s);

@@ -231,6 +231,9 @@ impl Launcher {
     ) -> Option<hygiene::LaunchInfo> {
         self.hygiene_ids.remove(&id);
         let track::Mode::Steam { appid } = mode else { return None };
+        if !self.hygiene_cfg.hide_steam {
+            log::info!("Steam's windows are left alone for game {id}: minimising Steam is switched off");
+        }
         if !self.hygiene_cfg.active() || (!self.hygiene_cfg.hide_steam && !self.hygiene_cfg.closes_steam()) {
             return None;
         }

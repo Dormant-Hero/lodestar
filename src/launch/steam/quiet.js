@@ -38,6 +38,21 @@ function bySteam(w, s) {
 function harmless(kind) {
     return kind === "launching" ? has("l") : kind === "main" && (has("m") || has("u"));
 }
+// One line in Lodestar's log for each decision: which kind of window, never its title.
+const names = { launching: "the Launching window", main: "Steam's main window", other: "another window of Steam's" };
+function note(w, s, what) {
+    const line = names[kindOf(w)] + " " + what;
+    if (s.noted !== line) {
+        s.noted = line;
+        callDBus(feed, feedPath, feedIface, "Note", line);
+    }
+}
+function age(at) {
+    return at > 0 ? Date.now() - at + " ms" : "long";
+}
+function why(w) {
+    return kindOf(w) === "launching" ? "" : has("u") ? " (Steam updates itself)" : " (the game's shaders)";
+}
 function tell(method, w) {
     callDBus(feed, feedPath, feedIface, method, String(w.internalId));
 }
@@ -59,6 +74,8 @@ function minimise(w, s) {
     s.self = false;
 }
 function hide(w, s) {
+    note(w, s, (s.at > 0 && !s.shown ? "hidden, " : "hidden again, ") + age(s.at) + " after it opened" + why(w));
+    s.shown = true;
     s.ours = has("u") ? "update" : "yes";
     s.held = s.raised = false;
     s.front = s.front || workspace.activeWindow === w;
@@ -80,6 +97,7 @@ function hold(w, s, raised) {
         if (s.raised && !off && !has("a")) {
             opened(w);
         } else {
+            note(w, s, "left up: Steam's logs didn't say why it opened within " + waitFor + " ms");
             back(w, s, s.front);
         }
     });
@@ -103,6 +121,12 @@ function back(w, s, front) {
     }
 }
 function opened(w) {
+    const s = known.get(w);
+    if (s) {
+        const shaders = mainSaid > 0 ? ", " + age(mainSaid) + " after the shaders began" : "";
+        const late = " (" + age(s.at) + " after it opened" + shaders + ")";
+        note(w, s, "came back up" + late + ": taken for the player's, nothing more is hidden");
+    }
     off = true;
     for (const [o, s] of known) {
         if (s.held) {
@@ -112,22 +136,42 @@ function opened(w) {
     tell("Opened", w);
 }
 function judge(w, s) {
-    if (off || s.ours !== "" || w.minimized || Date.now() - s.at > lateFor) {
+    if (s.ours !== "" || s.held || w.minimized) {
         return;
     }
     const kind = kindOf(w);
+    if (off) {
+        note(w, s, "left up: nothing more is hidden for this launch");
+        return;
+    }
+    if (Date.now() - s.at > lateFor) {
+        if (harmless(kind) && s.at > 0) {
+            note(w, s, "left up: it got its title only " + age(s.at) + " after it opened");
+        }
+        return;
+    }
     if (kind === "main" && has("m") && !forShaders(s.at)) {
         // The player's.
+        note(w, s, "left up: it opened " + age(mainSaid) + " after the shaders began, so the player did");
         return;
     }
     if (harmless(kind)) {
         hide(w, s);
-    } else if (kind === "main" && has("w") && !s.held) {
+    } else if (kind === "main" && has("w")) {
         hold(w, s, false);
+    } else {
+        note(w, s, has("a") ? "left up: Steam asks something" : "left up: not one known to be harmless now");
     }
 }
 function watch(w, fresh) {
-    if (known.has(w) || !isSteams(w)) {
+    if (known.has(w)) {
+        return;
+    }
+    if (!isSteams(w)) {
+        if (fresh && kindOf(w) === "launching") {
+            const kind = w.normalWindow && !w.transient ? "window" : "dialog";
+            note(w, {}, "left up: a " + kind + " of a program called " + String(w.resourceClass));
+        }
         return;
     }
     const s = {
@@ -138,10 +182,13 @@ function watch(w, fresh) {
         front: false,
         self: false,
         asked: false,
+        shown: false,
+        noted: "",
     };
     known.set(w, s);
     w.captionChanged.connect(function () {
         if ((s.ours !== "" || s.held) && kindOf(w) === "other") {
+            note(w, s, "back up: it took another title");
             back(w, s, s.front);
         } else {
             judge(w, s);
@@ -154,6 +201,7 @@ function watch(w, fresh) {
         if (off || has("a") || kindOf(w) === "other") {
             // Hidden again once Steam's question is answered.
             s.asked = !off && s.ours !== "";
+            note(w, s, "came back up: " + (off ? "nothing more is hidden" : "Steam needs the player"));
             gaveBack(w, s);
         } else if (s.held) {
             minimise(w, s);

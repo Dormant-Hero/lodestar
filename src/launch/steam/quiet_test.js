@@ -14,6 +14,7 @@ class Kwin {
         this.now = 1e6;
         this.timers = new Set();
         this.told = [];
+        this.notes = [];
         this.next = null;
         this.asked = 0;
         this.unloaded = false;
@@ -43,6 +44,8 @@ class Kwin {
             } else if (method === "Next") {
                 me.next = answer;
                 me.asked++;
+            } else if (method === "Note") {
+                me.notes.push(value);
             } else {
                 me.told.push(value === undefined ? method : method + " " + value);
             }
@@ -270,6 +273,46 @@ const tests = {
         assert(k.open("Steam").minimized, "soon after the log's");
         k.pass(200);
         assert(!k.open("Steam").minimized && !k.opened());
+    },
+    "each decision is noted once, without the window's title"() {
+        const noted = (k, ...lines) => assert.deepStrictEqual(k.notes, lines);
+        const k = new Kwin();
+        const w = k.open("Launching...");
+        k.title(w, "Launching...");
+        k.open("Friends List");
+        noted(
+            k,
+            "the Launching window hidden, 0 ms after it opened",
+            "another window of Steam's left up: not one known to be harmless now",
+        );
+        k.pass(700);
+        k.raise(w);
+        k.open("Steam");
+        assert.deepStrictEqual(k.notes.slice(2), [
+            "the Launching window came back up (700 ms after it opened): taken for the player's, nothing more is hidden",
+            "Steam's main window left up: nothing more is hidden for this launch",
+        ]);
+        const l = new Kwin();
+        l.open("Steam");
+        l.pass(300);
+        l.says("lmsw");
+        l.pass(800);
+        l.open("Steam");
+        noted(
+            l,
+            "Steam's main window left up: Steam's logs didn't say why it opened within 250 ms",
+            "Steam's main window left up: it opened 800 ms after the shaders began, so the player did",
+        );
+        const m = new Kwin();
+        m.workspace.windowAdded.emit(m.window("Launching...", "steam-beta"));
+        m.says("lmsw");
+        m.raise(m.open("Steam"));
+        noted(
+            m,
+            "the Launching window left up: a window of a program called steam-beta",
+            "Steam's main window hidden, 0 ms after it opened (the game's shaders)",
+            "Steam's main window hidden again, 0 ms after it opened (the game's shaders)",
+        );
     },
     "a question shows everything until it is answered"() {
         const k = new Kwin();

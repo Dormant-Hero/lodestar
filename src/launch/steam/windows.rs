@@ -180,9 +180,40 @@ pub struct Rules {
     update_over: Option<Instant>,
     windows: HashMap<u32, Win>,
     off: bool,
+    /// What was decided and why, for Lodestar's log (the same words as `quiet.js`).
+    notes: Vec<String>,
 }
 
 impl Rules {
+    /// The decisions since the last look, a line each: the kind of window, never its title.
+    pub fn notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
+    }
+
+    fn note(&mut self, kind: Kind, what: &str) {
+        let name = match kind {
+            Kind::Launching => "the Launching window",
+            Kind::Main => "Steam's main window",
+            Kind::Other => "another window of Steam's",
+        };
+        self.notes.push(format!("{name} {what}"));
+    }
+
+    /// Minimised `after` it opened.
+    fn note_hidden(&mut self, kind: Kind, again: bool, after: Duration) {
+        let why = match kind {
+            Kind::Launching => "",
+            _ if self.now.update => " (Steam updates itself)",
+            _ => " (the game's shaders)",
+        };
+        let hidden = if again { "hidden again" } else { "hidden" };
+        self.note(kind, &format!("{hidden}, {} ms after it opened{why}", after.as_millis()));
+    }
+
+    fn note_opened(&mut self, kind: Kind) {
+        self.note(kind, "came back up: taken for the player's, nothing more is hidden");
+    }
+
     /// What is harmless changed.
     pub fn set(&mut self, now: Harmless, at: Instant) -> Vec<Do> {
         let was = std::mem::replace(&mut self.now, now);
@@ -199,6 +230,7 @@ impl Rules {
         }
         let mut out = vec![];
         let shaders = self.shaders;
+        let mut hidden = vec![];
         for (id, w) in &mut self.windows {
             let late = match w.kind {
                 Kind::Main if now.main => for_the_shaders(shaders, w.opened),
@@ -211,6 +243,7 @@ impl Rules {
                 } else {
                     w.ours = Some(now.update);
                     out.push(Do::Minimise(*id));
+                    hidden.push((w.kind, true, at.saturating_duration_since(w.opened)));
                     continue;
                 }
             }
@@ -219,7 +252,11 @@ impl Rules {
             if (late || answered) && !w.minimised && w.ours.is_none() && now.hides(w.kind) {
                 w.ours = Some(now.update);
                 out.push(Do::Minimise(*id));
+                hidden.push((w.kind, answered, at.saturating_duration_since(w.opened)));
             }
+        }
+        for (kind, again, after) in hidden {
+            self.note_hidden(kind, again, after);
         }
         out
     }
@@ -243,14 +280,17 @@ impl Rules {
         }
         if w.ours.is_some() && kind == Kind::Other {
             w.ours = None;
+            self.note(kind, "back up: it took another title");
             return vec![Do::Restore(id)];
         }
+        let age = at.saturating_duration_since(w.opened);
         if up {
             // Back up: Steam's question, a window restored above, Steam itself, or the player.
             let mut out: Vec<Do> = w.ours.map(|_| Do::Back(id)).into_iter().collect();
             if now.asks || kind == Kind::Other {
                 w.asked = now.asks && !out.is_empty();
                 w.ours = None;
+                self.note(kind, "came back up: Steam needs the player");
                 return out;
             }
             // By Steam itself: right after it opened (nobody clicks that fast), or for the
@@ -258,6 +298,7 @@ impl Rules {
             let shaders = kind == Kind::Main && now.main && for_the_shaders(self.shaders, at);
             if now.hides(kind) && (shaders || at <= w.opened + SOON) {
                 w.ours = Some(now.update);
+                self.note_hidden(kind, true, age);
                 return vec![Do::Minimise(id)];
             }
             if kind == Kind::Main && now.wait && !now.hides(kind) {
@@ -266,17 +307,29 @@ impl Rules {
             }
             w.ours = None;
             self.off = true;
+            self.note_opened(kind);
             out.push(Do::Opened);
             return out;
         }
         let fresh = !known || was.kind != kind;
-        if kind == Kind::Main && now.main && !for_the_shaders(self.shaders, w.opened) {
+        if !fresh || minimised || w.ours.is_some() || age >= LATE {
             return vec![];
         }
-        if fresh && !minimised && w.ours.is_none() && now.hides(kind) && at.saturating_duration_since(w.opened) < LATE {
+        if kind == Kind::Main && now.main && !for_the_shaders(self.shaders, w.opened) {
+            self.note(kind, "left up: it opened too long after the shaders began, so the player did");
+            return vec![];
+        }
+        if now.hides(kind) {
             w.ours = Some(now.update);
+            self.note_hidden(kind, false, age);
             return vec![Do::Minimise(id)];
         }
+        let left = match kind {
+            _ if now.asks => "left up: Steam asks something",
+            Kind::Main if now.wait => "left up, unless Steam's logs say in a moment why it opened",
+            _ => "left up: not one known to be harmless now",
+        };
+        self.note(kind, left);
         vec![]
     }
 
@@ -295,14 +348,19 @@ impl Rules {
     /// that came back up without a word in Steam's log is the player's.
     pub fn due(&mut self, at: Instant) -> Vec<Do> {
         let mut out = vec![];
+        let mut opened = None;
         for (id, w) in &mut self.windows {
             if w.raised.is_some_and(|t| at >= t + WAIT) {
                 w.raised = None;
                 out.extend(w.ours.take().map(|_| Do::Back(*id)));
                 if !std::mem::replace(&mut self.off, true) {
                     out.push(Do::Opened);
+                    opened = Some(w.kind);
                 }
             }
+        }
+        if let Some(kind) = opened {
+            self.note_opened(kind);
         }
         if self.update_over.is_none_or(|t| at < t + LATE) {
             return out;
@@ -512,6 +570,33 @@ mod tests {
         t.win(3110, 9, "Steam", true);
         assert_eq!(t.r.due(t.at(3300)), []);
         assert_eq!(t.win(5000, 9, "Steam", false), [Do::Back(9), Do::Opened], "long after");
+    }
+
+    #[test]
+    fn each_decision_is_noted_once_without_the_title() {
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Setup));
+        t.win(10, 1, "Launching...", false);
+        t.win(20, 1, "Launching...", true);
+        t.win(30, 2, "Sign in to Steam", false);
+        t.win(40, 2, "Sign in to Steam", false);
+        let seen = [
+            "the Launching window hidden, 0 ms after it opened",
+            "another window of Steam's left up: not one known to be harmless now",
+        ];
+        assert_eq!(t.r.notes(), seen);
+        t.win(1000, 3, "Steam", false);
+        t.step(1100, Some(SteamStep::Shaders(None)));
+        t.win(2000, 4, "Steam", false);
+        t.win(2010, 1, "Launching...", false);
+        let seen = [
+            "Steam's main window left up, unless Steam's logs say in a moment why it opened",
+            "Steam's main window hidden, 100 ms after it opened (the game's shaders)",
+            "Steam's main window left up: it opened too long after the shaders began, so the player did",
+            "the Launching window came back up: taken for the player's, nothing more is hidden",
+        ];
+        assert_eq!(t.r.notes(), seen);
+        assert!(t.r.notes().is_empty());
     }
 
     /// Nobody clicks on a window that opened a moment ago: Steam brought it up again itself.
