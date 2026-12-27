@@ -71,6 +71,7 @@ mod action;
 mod adopt;
 mod base;
 mod cmdline;
+mod itch;
 mod launcher;
 mod spawn;
 
@@ -399,6 +400,12 @@ fn resolve_game(
                     })
                 }
                 _ => None,
+            };
+            let linked = match (linked, spec) {
+                (None, Some(spec @ LaunchSpec::Command { .. })) if !custom && game.itch_with_proton() => {
+                    Some(itch::with_proton(game, spec, host, &mut link_notes)?)
+                }
+                (linked, _) => linked,
             };
             let mut r =
                 resolve_parts(linked.as_ref().or(spec), ov, game.source_launch_options.as_deref(), host, Some(&t))?;

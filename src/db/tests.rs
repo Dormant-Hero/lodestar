@@ -194,12 +194,14 @@ fn the_launcher_the_user_picks_starts_the_game() {
             install_dir: Some("/g/heroic".into()),
             launch: heroic.clone(),
             size_bytes: None,
+            itch: None,
         },
         Install {
             via: "epic-launcher".into(),
             install_dir: Some("/g/epic".into()),
             launch: epic.clone(),
             size_bytes: Some(7),
+            itch: None,
         },
     ];
     db.merge_scan(std::slice::from_ref(&g), &stores).unwrap();
@@ -238,8 +240,20 @@ fn a_game_uninstalled_everywhere_forgets_its_installs() {
     g.installed = true;
     g.launch = Some(heroic.clone());
     g.installs = vec![
-        Install { via: "heroic".into(), install_dir: Some("/g/h".into()), launch: heroic, size_bytes: None },
-        Install { via: "epic-launcher".into(), install_dir: Some("/g/e".into()), launch: epic, size_bytes: None },
+        Install {
+            via: "heroic".into(),
+            install_dir: Some("/g/h".into()),
+            launch: heroic,
+            size_bytes: None,
+            itch: None,
+        },
+        Install {
+            via: "epic-launcher".into(),
+            install_dir: Some("/g/e".into()),
+            launch: epic,
+            size_bytes: None,
+            itch: None,
+        },
     ];
     db.merge_scan(std::slice::from_ref(&g), &[Source::Epic]).unwrap();
     let id = db.load_all().unwrap()[0].id;
@@ -272,12 +286,19 @@ fn a_failed_part_keeps_its_games_and_the_rest_updates() {
     let only = installed("only", "Only", link("only"));
     let mut both = installed("both", "Both", heroic("both"));
     both.installs = vec![
-        Install { via: "heroic".into(), install_dir: Some("/g/both".into()), launch: heroic("both"), size_bytes: None },
+        Install {
+            via: "heroic".into(),
+            install_dir: Some("/g/both".into()),
+            launch: heroic("both"),
+            size_bytes: None,
+            itch: None,
+        },
         Install {
             via: "epic-launcher".into(),
             install_dir: Some("/g/b2".into()),
             launch: link("both"),
             size_bytes: None,
+            itch: None,
         },
     ];
     let owned = installed("owned", "Owned", link("owned"));

@@ -170,6 +170,8 @@ pub struct ScanConfig {
     /// Extra data folders of Epic's own launcher (`com.epicgames.eglv2`), for one kept somewhere
     /// other than `~/.local/share`.
     pub extra_epic_dirs: Vec<PathBuf>,
+    /// Windows games installed with the itch app are started with Proton, without that app.
+    pub itch_proton: bool,
 }
 
 impl Default for ScanConfig {
@@ -182,6 +184,7 @@ impl Default for ScanConfig {
             include_uninstalled: true,
             extra_prefix_dirs: vec![],
             extra_epic_dirs: vec![],
+            itch_proton: false,
             desktop_ignore: vec![
                 "settings".into(),
                 "uninstall".into(),

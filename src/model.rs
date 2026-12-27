@@ -4,7 +4,7 @@
 //! rename or remove existing ones without updating every user.
 
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod crop;
 pub use crop::*;
@@ -220,22 +220,150 @@ impl LaunchOverride {
 /// (`UserEdits::launch_via`); the scanner's own pick comes first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Install {
-    /// Which launcher: `heroic`, `legendary` or `epic-launcher`.
+    /// Which launcher: `heroic`, `legendary` or `epic-launcher`; `itch` or `proton` ([`Install::PROTON`]).
     pub via: String,
     #[serde(default)]
     pub install_dir: Option<PathBuf>,
     pub launch: LaunchSpec,
     #[serde(default)]
     pub size_bytes: Option<u64>,
+    /// A Windows game of the itch app's, on the entry of the app itself ([`Install::ITCH`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub itch: Option<ItchGame>,
+}
+
+/// What the scan knows of a Windows game from itch besides how to start it: whether Lodestar may start it itself,
+/// with Proton, and what the player may have to be asked first.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ItchGame {
+    /// Why it is left to the itch app unless the player says otherwise; None: Lodestar starts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held: Option<ItchHeld>,
+    /// Its programs, when several are equally good: the player says which.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub programs: Vec<PathBuf>,
+    /// How long it was played through the itch app, by that app's count.
+    pub played_secs: u64,
+    /// Which upload and build is installed: another one after an update.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub build: String,
+}
+
+/// Said wherever a game from itch is set to start without the itch app.
+pub const ITCH_UPDATES: &str = "Updates come when you open the itch app.";
+
+/// Why a Windows game from itch stays with the itch app by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ItchHeld {
+    /// The switch in Settings → Libraries → itch.io is off.
+    Switch,
+    NoProton,
+    NoProgram,
+    Several,
+    /// It asks for the player's itch key.
+    Key,
+    Sandbox,
+    /// The player gave it a launch command of their own in the itch app.
+    Command,
+}
+
+impl ItchHeld {
+    /// Why, in Edit → Installation.
+    pub fn why(self) -> &'static str {
+        match self {
+            ItchHeld::Switch => "Windows games start with the itch app (Settings → Libraries → itch.io).",
+            ItchHeld::NoProton => {
+                "No Proton found. Install one in Steam, or GE-Proton with ProtonUp-Qt, to start it without the itch app."
+            }
+            ItchHeld::NoProgram => "Lodestar can't tell which program is the game. Choose it to start it with Proton.",
+            ItchHeld::Several => "It has several programs. Choose the game's to start it with Proton.",
+            ItchHeld::Key => "This game signs in through the itch app. With Proton that part may not work.",
+            ItchHeld::Sandbox => "This game runs in the itch app's sandbox. With Proton it runs outside it.",
+            ItchHeld::Command => "You gave this game a launch command in the itch app. Proton doesn't use it.",
+        }
+    }
+}
+
+/// How Lodestar itself starts a Windows game from itch, where the player set it by hand.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ItchProton {
+    /// The game's program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<PathBuf>,
+    /// The Proton build's folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proton: Option<PathBuf>,
+    /// The Wine prefix. Kept from the first start on: a game that is renamed on itch.io keeps its saves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<PathBuf>,
+}
+
+impl ItchProton {
+    pub fn is_default(&self) -> bool {
+        *self == ItchProton::default()
+    }
+
+    /// What `launch` (the scan's, `addgame::windows_launch`) runs, with which Proton build and in which prefix.
+    pub fn of(launch: &LaunchSpec) -> ItchProton {
+        let LaunchSpec::Command { args, env, .. } = launch else { return ItchProton::default() };
+        let get = |k: &str| env.iter().find(|(a, _)| a == k).map(|(_, v)| PathBuf::from(v));
+        let run = args.first().is_some_and(|a| a == "run");
+        ItchProton {
+            program: args.get(usize::from(run)).map(PathBuf::from),
+            proton: get("PROTONPATH"),
+            prefix: get("WINEPREFIX"),
+        }
+    }
+
+    /// `launch`, the scan's (`addgame::windows_launch`), with what is set here.
+    pub fn over(&self, launch: &LaunchSpec) -> LaunchSpec {
+        let mut l = launch.clone();
+        let LaunchSpec::Command { program, args, cwd, env } = &mut l else { return l };
+        let mut set = |keys: &[&str], to: &Path| {
+            for (_, v) in env.iter_mut().filter(|(k, _)| keys.contains(&k.as_str())) {
+                *v = to.to_string_lossy().into_owned();
+            }
+        };
+        if let Some(p) = &self.prefix {
+            set(&["WINEPREFIX", "STEAM_COMPAT_DATA_PATH"], p);
+        }
+        if let Some(p) = &self.proton {
+            set(&["PROTONPATH"], p);
+            // (Started by Proton's own script when umu isn't there.)
+            if Path::new(program).file_name().is_some_and(|n| n == "proton") {
+                *program = p.join("proton").to_string_lossy().into_owned();
+            }
+        }
+        if let Some(p) = &self.program {
+            let run = args.first().is_some_and(|a| a == "run");
+            let now = p.to_string_lossy().into_owned();
+            // (The arguments the game's manifest gives are for the program it names.)
+            if args.get(usize::from(run)) != Some(&now) {
+                args.truncate(usize::from(run));
+                args.push(now);
+            }
+            *cwd = p.parent().map(Path::to_path_buf);
+        }
+        l
+    }
 }
 
 impl Install {
+    /// The itch app, and Lodestar itself with Proton, for a Windows game from itch.
+    pub const ITCH: &str = "itch";
+    pub const PROTON: &str = "proton";
+
     /// The launcher's name for the UI.
     pub fn label(&self) -> &str {
         match self.via.as_str() {
             "heroic" => "Heroic",
             "legendary" => "Legendary",
             "epic-launcher" => "Epic Games Launcher",
+            Install::ITCH => "itch app",
+            Install::PROTON => "Proton",
             other => other,
         }
     }
@@ -561,6 +689,9 @@ pub struct UserEdits {
     /// The launcher Play uses when several have the game (`Install::via`); None = the scanner's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_via: Option<String>,
+    /// A Windows game from itch that Lodestar starts itself.
+    #[serde(default, skip_serializing_if = "ItchProton::is_default")]
+    pub itch: ItchProton,
     /// The user's own links (automatic ones come from `Game::auto_links`).
     pub links: Vec<GameLink>,
     pub hide_auto_links: bool,
@@ -1276,6 +1407,48 @@ pub struct Missing {
 }
 
 impl Game {
+    /// What the scan knows of a Windows game from itch.
+    pub fn itch_game(&self) -> Option<&ItchGame> {
+        self.installs.iter().find_map(|i| i.itch.as_ref())
+    }
+
+    /// What starts a game that has several ways ([`Game::installs`]): "Automatic (Proton)", "itch app".
+    pub fn starts_with(&self) -> String {
+        let via = self.edits.launch_via.as_ref().and_then(|v| self.installs.iter().find(|i| i.via == *v));
+        match (via, self.installs.first()) {
+            (Some(i), _) => i.label().to_string(),
+            (None, Some(i)) => format!("Automatic ({})", i.label()),
+            (None, None) => "Automatic".into(),
+        }
+    }
+
+    /// What there is to know about that choice for a Windows game from itch.
+    pub fn starts_with_note(&self) -> Option<&'static str> {
+        let itch = self.itch_game()?;
+        match itch.held {
+            Some(h) if self.edits.launch_via.as_deref() != Some(Install::ITCH) => Some(h.why()),
+            _ if self.itch_with_proton() => Some(ITCH_UPDATES),
+            _ => None,
+        }
+    }
+
+    /// The ways the player can switch to: not Proton while nobody knows the game's program, or with no build of it
+    /// here (unless it is chosen already).
+    pub fn launch_vias(&self) -> Vec<&str> {
+        let works = match self.itch_game().and_then(|i| i.held) {
+            Some(ItchHeld::NoProgram) => self.edits.itch.program.is_some(),
+            Some(ItchHeld::NoProton) => self.edits.launch_via.as_deref() == Some(Install::PROTON),
+            _ => true,
+        };
+        self.installs.iter().map(|i| i.via.as_str()).filter(|v| *v != Install::PROTON || works).collect()
+    }
+
+    /// A Windows game from itch that Lodestar starts itself, with Proton.
+    pub fn itch_with_proton(&self) -> bool {
+        let via = self.edits.launch_via.as_ref().and_then(|v| self.installs.iter().find(|i| i.via == *v));
+        via.or(self.installs.first()).is_some_and(|i| i.via == Install::PROTON)
+    }
+
     /// An empty game (the starting point of Add Game → Manually…).
     pub fn blank(name: &str) -> Game {
         Game {
@@ -1376,6 +1549,11 @@ impl Game {
             if i.size_bytes.is_some() {
                 self.size_bytes = i.size_bytes;
             }
+        }
+        if let Some(i) =
+            self.installs.iter().find(|i| i.via == Install::PROTON && self.launch.as_ref() == Some(&i.launch))
+        {
+            self.launch = Some(e.itch.over(&i.launch));
         }
         if e.install_dir.is_some() {
             self.install_dir.clone_from(&e.install_dir);

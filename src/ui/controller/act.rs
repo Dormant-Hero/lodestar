@@ -263,6 +263,10 @@ impl ControllerUi {
                 }
                 self.refresh_launch_menu(st, id, now);
             }
+            Act::StartsWith(id) => {
+                st.next_launch_via(id);
+                self.refresh_launch_menu(st, id, now);
+            }
             Act::ClearOverride(id) => {
                 st.set_launch_override(id, None);
                 self.refresh_launch_menu(st, id, now);

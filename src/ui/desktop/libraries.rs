@@ -40,6 +40,8 @@ enum Extra {
     Steam,
     /// Whether Epic's own launcher was found, and its data folder by hand.
     Epic,
+    /// Whether its Windows games start with Proton.
+    Itch,
 }
 
 struct Row {
@@ -72,7 +74,7 @@ const GROUPS: &[Group] = &[
             row(Source::Gog, "GOG", "Heroic", Extra::None),
             row(Source::Amazon, "Amazon Games", "Heroic, nile", Extra::None),
             row(Source::Heroic, "Heroic sideloaded", "Apps and games added to Heroic by hand", Extra::None),
-            row(Source::Itch, "itch.io", "itch app", Extra::None),
+            row(Source::Itch, "itch.io", "itch app", Extra::Itch),
         ],
         footer: None,
     },
@@ -481,6 +483,17 @@ fn expanded_row(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, extra: Extr
                 d.epic_found = None;
             }
             c.scan |= changed;
+        }
+        Extra::Itch => {
+            c.scan |= ui.checkbox(&mut st.config.scan.itch_proton, "Start Windows games with Proton").changed();
+            hint_text(
+                ui,
+                &format!(
+                    "The itch app isn't opened to play. {} Edit → Installation sets it for one game.",
+                    crate::model::ITCH_UPDATES
+                ),
+                pal,
+            );
         }
         Extra::None => {}
     }

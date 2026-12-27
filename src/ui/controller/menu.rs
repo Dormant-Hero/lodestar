@@ -107,6 +107,8 @@ pub enum Act {
     SetSort(Option<SortBy>),
     ToggleDescending,
     EditOptions(GameId),
+    /// The next of the ways to start a game that has several (`Game::installs`), Automatic first.
+    StartsWith(GameId),
     EditCommand(GameId),
     UseSourceOptions(GameId),
     ClearOverride(GameId),

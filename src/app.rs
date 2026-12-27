@@ -593,6 +593,7 @@ impl AppState {
                 if let Some(e) = auto {
                     self.set_edits(id, e);
                 }
+                self.itch_keep_prefix(id);
                 self.notify(cloud_note.unwrap_or_else(|| format!("Starting {what}")));
             }
             Err(e) => self.notify_error(format!("Couldn't start {what}: {e:#}")),

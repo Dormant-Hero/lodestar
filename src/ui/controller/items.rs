@@ -330,6 +330,12 @@ impl ControllerUi {
         };
         let ov = g.launch_override.clone().unwrap_or_default();
         let mut v = vec![];
+        if g.installs.len() > 1 {
+            v.push(Item::value("Starts with", g.starts_with(), Act::StartsWith(id)));
+            if let Some(note) = g.starts_with_note() {
+                v.push(Item::info("About this", note));
+            }
+        }
         let src_name = g.source_name();
         let src_opts = g.source_launch_options.as_deref().map(str::trim).filter(|s| !s.is_empty());
         v.push(Item::info(
