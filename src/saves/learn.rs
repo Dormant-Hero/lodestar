@@ -141,6 +141,11 @@ const NOT_SAVE_ENDINGS: &[&str] = &[
     "bdt",
     "bhd",
 ];
+/// Endings of pictures, sounds and recordings.
+const MEDIA_ENDINGS: &[&str] = &[
+    "png", "jpg", "jpeg", "bmp", "gif", "webp", "avif", "jxl", "tga", "dds", "ico", "wav", "ogg", "mp3", "flac",
+    "opus", "mkv", "avi", "mov", "webm", "mp4",
+];
 /// Endings only saves have (and any with `sav` in it).
 const SAVE_ENDINGS: &[&str] = &["sl2", "ess", "fos", "lsv", "rxdata", "es3"];
 /// A folder for saves, by its whole name without spaces, `_` and `-`. Not `Saved Games` (Windows')
@@ -166,7 +171,7 @@ fn plain(s: &str) -> String {
 }
 
 /// `part` of a path is named for the game.
-fn named_for(part: &str, names: &[String]) -> bool {
+pub fn named_for(part: &str, names: &[String]) -> bool {
     let p = plain(part);
     p.chars().count() > 3
         && names.iter().map(|n| plain(n)).any(|n| n.chars().count() > 3 && (n.contains(&p) || p.contains(&n)))
@@ -222,7 +227,7 @@ fn save_file(name: &str) -> bool {
     end.contains("sav") || SAVE_ENDINGS.contains(&end.as_str()) || save_stem(&stem)
 }
 
-fn save_folder(name: &str, names: &[String]) -> bool {
+pub fn save_folder(name: &str, names: &[String]) -> bool {
     let n: String = name.to_lowercase().chars().filter(|c| !matches!(c, ' ' | '_' | '-')).collect();
     // `Saved Games` is Windows'; a game called "Save" isn't a sign.
     SAVE_FOLDERS.contains(&n.as_str()) && !names.iter().any(|g| plain(g) == n)
@@ -295,6 +300,28 @@ fn kind(parts: &[&str], user: Option<usize>, names: &[String]) -> Kind {
 /// A file that isn't a log, settings or a login, by its name alone.
 pub fn may_be_save(name: &str) -> bool {
     kind(&[name], None, &[]) == Kind::MayBe
+}
+
+/// A file that is passing: a cache, a crash dump, a log, a temporary file, a picture, a recording, a program or
+/// a game's data. `dirs`: the folders it is in, as far as they are asked about; `names`: the game's.
+pub fn is_passing<'a>(name: &str, mut dirs: impl Iterator<Item = &'a str>, names: &[String]) -> bool {
+    let (stem, end) = split(name);
+    let passing = |n: &str| is_noise(n) && !named_for(n, names);
+    NOT_SAVE_ENDINGS.contains(&end.as_str())
+        || MEDIA_ENDINGS.contains(&end.as_str())
+        || passing(&stem)
+        || name.eq_ignore_ascii_case("steam_autocloud.vdf")
+        || dirs.any(|d| passing(&d.to_lowercase()))
+}
+
+/// Its name may be a save's (not a program's, a picture's or a sound's that is about saving).
+pub fn like_a_save(name: &str) -> bool {
+    const NOT: &[&str] = &[
+        "exe", "dll", "so", "dylib", "py", "pyc", "lua", "js", "css", "html", "class", "svg", "ttf", "otf", "lnk",
+        "pak",
+    ];
+    let (_, end) = split(name);
+    save_file(name) && !NOT.contains(&end.as_str()) && !MEDIA_ENDINGS.contains(&end.as_str())
 }
 
 /// A place in a prefix (`rel`, from the prefix) as it is compared with other prefixes: lower case,

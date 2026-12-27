@@ -2000,6 +2000,7 @@ fn options_offer_a_backup_when_the_saves_changed() {
 #[test]
 fn a_save_folder_that_may_be_wrong_is_said() {
     use crate::saves::find::doubt::{Doubt, Why};
+    use crate::saves::find::known::Judged;
     use crate::saves::worker::{Folder, View};
     let (_d, mut st, mut ui) = saves_setup();
     st.config.save_backups.enabled = true;
@@ -2010,11 +2011,11 @@ fn a_save_folder_that_may_be_wrong_is_said() {
         backups: vec![a_backup("/b/new.zip", 1_800_000_000, false)],
         folders: vec![Folder { path: odd.clone(), files: 1, bytes: 1 }],
         changed: Some(false),
-        doubt: Some(Doubt { folder: odd.clone(), why: Why::Install }),
         ..Default::default()
     };
     st.saves.page_view = Some((1, Some(view.clone())));
     st.saves.view = Some((1, Some(view)));
+    st.pretend_judged(1, Judged::Wrong(Doubt { folder: odd.clone(), why: Why::Install }));
     let option = |ui: &ControllerUi, st: &AppState| {
         ui.game_option_items(st, 1).into_iter().find(|i| i.label == "Saves").and_then(|i| i.value).unwrap()
     };

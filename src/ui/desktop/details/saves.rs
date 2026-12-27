@@ -42,6 +42,8 @@ pub(crate) struct Saves {
     unread: Option<String>,
     /// A folder the player added that may be the wrong one, and the line that says so.
     doubt: Option<(PathBuf, String)>,
+    /// The folders the player added are known to hold its saves (or there are none).
+    known: bool,
     /// The picker for another folder in its place is open.
     choosing: bool,
     /// The game's own choices, and what all games have.
@@ -103,6 +105,7 @@ impl Saves {
             restoring: st.saves.restoring == Some(id),
             restored: st.saves.restored.as_ref().filter(|(r, _)| *r == id).map(|(_, r)| r.clone()),
             unread: (st.page_saves(id)).and_then(|v| crate::saves_app::unread_note(&v.unread, &st.paths.home)),
+            known: st.folders(id) == crate::saves_app::doubt::Folders::Right,
             doubt: st.folder_doubt(id).map(|d| (d.folder.clone(), d.line(&st.paths.home))),
             choosing: st.choosing_another_folder(),
             own: (own.when(), own.keep()),
@@ -157,7 +160,9 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
     let (icon, colour) = match &s.status {
         _ if s.unread.is_some() => (Icon::Save, tone(ChipTone::Warn, pal)),
         // (A tick on a folder that may be the wrong one would look safe.)
-        SaveStatus::BackedUp { .. } if s.doubt.is_some() => (Icon::Save, pal.dim),
+        SaveStatus::BackedUp { .. } | SaveStatus::InBackups { settings: false, .. } if !s.known => {
+            (Icon::Save, pal.dim)
+        }
         SaveStatus::BackedUp { .. } => (Icon::SavedCheck, tone(ChipTone::Good, pal)),
         SaveStatus::Changed { .. } | SaveStatus::NotYet | SaveStatus::FolderAway(_) => {
             (Icon::Save, tone(ChipTone::Warn, pal))
