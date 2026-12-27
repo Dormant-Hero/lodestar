@@ -234,37 +234,114 @@ fn idle_watch_with_a_fake_clock() {
         min_wait: Duration::from_secs(3),
         quiet: Duration::from_secs(5),
         max_wait: Duration::from_secs(120),
+        after_install: Duration::from_secs(15),
+        stuck: Duration::from_secs(600),
         retry: Duration::from_secs(600),
     };
     let t0 = Instant::now();
     let at = |s: u64| t0 + Duration::from_secs(s);
     // Quiet logs, nothing open: idle once both the minimum wait and the quiet time passed.
     let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(0), &t, sig(1), &[]), Idle::Wait);
-    assert_eq!(w.poll(at(4), &t, sig(1), &[]), Idle::Wait);
-    assert_eq!(w.poll(at(5), &t, sig(1), &[]), Idle::Ready);
+    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(4), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(5), &t, sig(1), &[], Updates::Quiet), Idle::Ready);
     // The logs keep changing (sync running): wait until they've been quiet.
     let mut w = IdleWatch::new(t0);
     for s in 0..10 {
-        assert_eq!(w.poll(at(s), &t, sig(s), &[]), Idle::Wait, "second {s}");
+        assert_eq!(w.poll(at(s), &t, sig(s), &[], Updates::Quiet), Idle::Wait, "second {s}");
     }
-    assert_eq!(w.poll(at(13), &t, sig(9), &[]), Idle::Wait);
-    assert_eq!(w.poll(at(14), &t, sig(9), &[]), Idle::Ready);
+    assert_eq!(w.poll(at(13), &t, sig(9), &[], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(14), &t, sig(9), &[], Updates::Quiet), Idle::Ready);
     // An upload still open: wait, however quiet; at most two minutes.
     let mut w = IdleWatch::new(t0);
-    assert_eq!(w.poll(at(60), &t, sig(1), &[570]), Idle::Wait);
-    assert_eq!(w.poll(at(119), &t, sig(1), &[570]), Idle::Wait);
-    assert_eq!(w.poll(at(120), &t, sig(1), &[570]), Idle::TimedOut);
+    assert_eq!(w.poll(at(60), &t, sig(1), &[570], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(119), &t, sig(1), &[570], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(120), &t, sig(1), &[570], Updates::Quiet), Idle::TimedOut);
     // Logs that never stop changing time out too.
     let mut w = IdleWatch::new(t0);
     let mut last = Idle::Wait;
     for s in 0..=120 {
-        last = w.poll(at(s), &t, sig(s), &[]);
+        last = w.poll(at(s), &t, sig(s), &[], Updates::Quiet);
         if last != Idle::Wait {
             assert_eq!(s, 120);
         }
     }
     assert_eq!(last, Idle::TimedOut);
+}
+
+#[test]
+fn idle_watch_waits_for_an_install_that_moves() {
+    let t = SteamTiming::default();
+    let t0 = Instant::now();
+    let at = |s: u64| t0 + Duration::from_secs(s);
+    const MB: u64 = 1 << 20;
+    // An hour of installing without a word in the logs: Steam's disk use shows that it moves.
+    let mut w = IdleWatch::new(t0);
+    for s in 0..3600 {
+        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Installs(s * MB)), Idle::Wait, "second {s}");
+    }
+    // Over: the next one in the queue gets its moment, then the usual rules count again.
+    assert_eq!(w.poll(at(3613), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(3614), &t, sig(1), &[], Updates::Quiet), Idle::Ready);
+    // A cloud sync or a setup step that comes after it gets its two minutes; a download doesn't.
+    for (working, end) in [(true, 1120), (false, 1015)] {
+        let mut w = IdleWatch::new(t0);
+        assert_eq!(w.poll(at(1000), &t, sig(0), &[], Updates::Installs(0)), Idle::Wait);
+        for s in 1001..=end {
+            // Every third second there is nothing, as between two setup steps.
+            if working && s % 3 == 0 {
+                w.busy(at(s));
+            }
+            let pending: &[u32] = if working && s % 3 == 1 { &[570] } else { &[] };
+            let want = if s < end { Idle::Wait } else { Idle::TimedOut };
+            assert_eq!(w.poll(at(s), &t, sig(s), pending, Updates::Quiet), want, "second {s}");
+        }
+    }
+    // The next one takes a minute to get ready; one that turns out to download isn't waited for.
+    let mut w = IdleWatch::new(t0);
+    assert_eq!(w.poll(at(200), &t, sig(1), &[], Updates::Installs(0)), Idle::Wait);
+    for s in 201..=264 {
+        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Next), Idle::Wait, "second {s}");
+    }
+    assert_eq!(w.poll(at(265), &t, sig(1), &[], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(279), &t, sig(1), &[], Updates::Quiet), Idle::Ready);
+    // One getting ready without an install before it doesn't count, nor one that never gets on.
+    let mut w = IdleWatch::new(t0);
+    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Next), Idle::Wait);
+    assert_eq!(w.poll(at(5), &t, sig(1), &[], Updates::Next), Idle::Ready);
+    let mut w = IdleWatch::new(t0);
+    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Installs(0)), Idle::Wait);
+    for s in 1..=613 {
+        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Next), Idle::Wait, "second {s}");
+    }
+    assert_eq!(w.poll(at(614), &t, sig(1), &[], Updates::Next), Idle::Ready);
+    // One follows the other: each is waited for.
+    let mut w = IdleWatch::new(t0);
+    for s in 0..900 {
+        let on = s % 30 < 16;
+        assert_eq!(
+            w.poll(at(s), &t, sig(1), &[], if on { Updates::Installs(s * MB) } else { Updates::Quiet }),
+            Idle::Wait,
+            "second {s}"
+        );
+    }
+    // The logs alone show it as well (its disk use can't be read).
+    let mut w = IdleWatch::new(t0);
+    for s in 0..3600 {
+        assert_eq!(w.poll(at(s), &t, sig(s / 300), &[], Updates::Installs(0)), Idle::Wait, "second {s}");
+    }
+    // Neither for ten minutes, but for what an idle Steam writes: given up.
+    let mut w = IdleWatch::new(t0);
+    for s in 0..600 {
+        assert_eq!(w.poll(at(s), &t, sig(1), &[], Updates::Installs(s * 1024)), Idle::Wait, "second {s}");
+    }
+    assert_eq!(w.poll(at(614), &t, sig(1), &[], Updates::Installs(614 * 1024)), Idle::TimedOut);
+    // One that begins late has its own ten minutes.
+    let mut w = IdleWatch::new(t0);
+    assert_eq!(w.poll(at(0), &t, sig(1), &[], Updates::Installs(0)), Idle::Wait);
+    assert_eq!(w.poll(at(1), &t, sig(1), &[570], Updates::Quiet), Idle::Wait);
+    assert_eq!(w.poll(at(10), &t, sig(1), &[570], Updates::Installs(0)), Idle::Wait);
+    assert_eq!(w.poll(at(609), &t, sig(1), &[570], Updates::Installs(0)), Idle::Wait);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -276,6 +353,8 @@ struct World {
     rec: Option<SteamStarted>,
     sig: u64,
     cloud: String,
+    /// What Steam read and wrote so far, in bytes.
+    disk: u64,
     shutdowns: Vec<bool>,
     iconified: usize,
     signals: usize,
@@ -327,6 +406,10 @@ impl Sys for Fake {
         let w = self.0.lock().unwrap();
         (sig(w.sig), w.cloud.clone())
     }
+    fn disk_use(&mut self, pids: &[SteamPid]) -> u64 {
+        assert_eq!(pids, [SteamPid { pid: 50, start: 500 }], "the client's main process");
+        self.0.lock().unwrap().disk
+    }
     fn steam_shutdown(&mut self, flatpak: bool) {
         self.0.lock().unwrap().shutdowns.push(flatpak);
     }
@@ -344,6 +427,8 @@ fn steam_hygiene(w: &Fake, c: HygieneConfig) -> Hygiene<Fake> {
             min_wait: Duration::from_secs(3),
             quiet: Duration::from_secs(5),
             max_wait: Duration::from_secs(120),
+            after_install: Duration::from_secs(15),
+            stuck: Duration::from_secs(600),
             retry: Duration::from_secs(300),
         })
 }
@@ -432,6 +517,95 @@ fn steam_still_syncing_is_asked_to_quit_after_two_minutes() {
     assert!(w.0.lock().unwrap().shutdowns.is_empty());
     run_until(&mut h, t0, 121, 123);
     assert_eq!(w.0.lock().unwrap().shutdowns, vec![false]);
+}
+
+/// Steam's content log says so.
+fn content(logs: &Path, line: &str) {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(logs.join(CONTENT_LOG)).unwrap();
+    writeln!(f, "[2026-12-27 06:41:00] {line}").unwrap();
+}
+
+#[test]
+fn steam_installing_an_update_is_closed_after_it() {
+    const HOGWARTS: &str = "AppID 990080 App update changed :";
+    const NIOH: &str = "AppID 3681010 App update changed :";
+    let logs = tempfile::tempdir().unwrap();
+    let w = Fake::default();
+    started_world(&w);
+    w.0.lock().unwrap().rec.as_mut().unwrap().logs = Some(logs.path().into());
+    let mut h = steam_hygiene(&w, cfg(true, false));
+    let t0 = Instant::now();
+    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+    h.handle(Msg::Started(1), t0);
+    // Begun before the game ended.
+    content(logs.path(), "Client version: 1798075442");
+    content(logs.path(), &format!("{HOGWARTS} Running Update,Staging,"));
+    game_exits(&w);
+    h.handle(Msg::Exited(1), t0);
+    let closed = |w: &Fake| w.0.lock().unwrap().shutdowns.len();
+    for s in 0..=1200 {
+        w.0.lock().unwrap().disk += 1 << 20;
+        h.run_due(t0 + Duration::from_secs(s));
+    }
+    assert_eq!(closed(&w), 0, "still staging after 20 minutes");
+    assert!(w.0.lock().unwrap().rec.as_ref().unwrap().closing.is_none(), "a Play goes to it");
+    content(logs.path(), &format!("{HOGWARTS} Running Update,Committing,"));
+    run_until(&mut h, t0, 1201, 1500);
+    content(logs.path(), &format!("{HOGWARTS} None"));
+    run_until(&mut h, t0, 1501, 1505);
+    content(logs.path(), &format!("{NIOH} Running Update,Staging,"));
+    run_until(&mut h, t0, 1506, 1800);
+    assert_eq!(closed(&w), 0, "the next one");
+    content(logs.path(), &format!("{NIOH} None"));
+    run_until(&mut h, t0, 1801, 1814);
+    assert_eq!(closed(&w), 0);
+    run_until(&mut h, t0, 1815, 1818);
+    assert_eq!(closed(&w), 1);
+}
+
+#[test]
+fn a_download_or_a_waiting_update_doesnt_keep_steam_open() {
+    for phases in ["Running Update,Downloading,Staging,", "Running Update,Stopping,", "None"] {
+        let logs = tempfile::tempdir().unwrap();
+        let w = Fake::default();
+        started_world(&w);
+        w.0.lock().unwrap().rec.as_mut().unwrap().logs = Some(logs.path().into());
+        let mut h = steam_hygiene(&w, cfg(true, false));
+        let t0 = Instant::now();
+        h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+        h.handle(Msg::Started(1), t0);
+        content(logs.path(), &format!("AppID 990080 App update changed : {phases}"));
+        content(logs.path(), "AppID 990080 state changed : Update Required,Fully Installed,Update Queued,");
+        game_exits(&w);
+        h.handle(Msg::Exited(1), t0);
+        run_until(&mut h, t0, 0, 10);
+        assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "{phases}");
+    }
+}
+
+#[test]
+fn a_play_during_an_install_keeps_steam() {
+    let logs = tempfile::tempdir().unwrap();
+    let w = Fake::default();
+    started_world(&w);
+    w.0.lock().unwrap().rec.as_mut().unwrap().logs = Some(logs.path().into());
+    let mut h = steam_hygiene(&w, cfg(true, false));
+    let t0 = Instant::now();
+    h.handle(Msg::Launch(steam_launch(1, "t1")), t0);
+    h.handle(Msg::Started(1), t0);
+    content(logs.path(), "AppID 990080 App update changed : Running Update,Committing,");
+    game_exits(&w);
+    h.handle(Msg::Exited(1), t0);
+    run_until(&mut h, t0, 0, 200);
+    h.handle(Msg::Launch(steam_launch(2, "t2")), t0 + Duration::from_secs(200));
+    content(logs.path(), "AppID 990080 App update changed : None");
+    run_until(&mut h, t0, 200, 400);
+    assert!(w.0.lock().unwrap().shutdowns.is_empty(), "it is game 2's now");
+    h.handle(Msg::Started(2), t0 + Duration::from_secs(400));
+    h.handle(Msg::Exited(2), t0 + Duration::from_secs(410));
+    run_until(&mut h, t0, 410, 430);
+    assert_eq!(w.0.lock().unwrap().shutdowns, vec![false], "closed after game 2");
 }
 
 #[test]

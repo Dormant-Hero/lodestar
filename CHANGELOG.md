@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Save backups
+- **PlayStation 2 saves are backed up: whole PCSX2 memory cards.** A card holds many games' saves in one file, so it has
+  a place of its own under "Memory cards" on the Save backups page, with the games on it. It is backed up once after you
+  played a PlayStation 2 game in PCSX2, and with "Back up all", when something on it changed. A card can have its own
+  choice of when it is backed up and how long its backups are kept.
+- **Restoring a memory card brings back every game on it.** Lodestar says so first, names the games that changed since
+  that backup, and backs up the card as it is now. Restoring several games at once leaves memory cards alone.
+- A PlayStation 2 game's page says which card its saves are on. Cards that PCSX2 keeps as folders, and save states,
+  aren't backed up yet.
+
+## 0.18.26 — 27 December 2026
+
 ### Starting games
 - **A game you start while Steam is still closing no longer gets lost.** After a game, Lodestar closes a Steam it
   started, which can take a while. Play now waits for that ("Waiting for Steam to finish closing…"), then starts Steam
@@ -9,6 +21,9 @@
 - **If Steam closes before your game has started, Lodestar asks for the game once more**, also when you closed Steam
   yourself or it crashed. If that doesn't work either, it says so within seconds instead of waiting three minutes, and
   you can press Play again.
+- **Lodestar no longer closes Steam while it is installing an update.** After a game, a Steam that Lodestar started and
+  is set to close stays open, out of sight, until the update is in place. That keeps updates from being cut off halfway,
+  and fewer are left over for the next time you play.
 - **"Show Steam's window" always does something.** When Steam isn't running or has no window open, it opens Steam. "Show
   Heroic's window" also works sooner when Heroic doesn't come up.
 - The same wait applies to Heroic, Battle.net, the EA app, Ubisoft Connect and the other launchers Lodestar closes after a
@@ -19,6 +34,12 @@
 - The setting "Minimise Steam while a Steam game starts and runs" now says what to expect: on KDE Plasma 6 the windows
   Steam opens for a game normally don't appear at all. On other desktops they can still show for a moment, and Sway and
   Hyprland may keep them on the screen.
+
+### Desktop
+- **The sidebar, the game list and the details panel stay as wide as you drag them**, also after a restart. Each desktop
+  theme keeps its own widths. To go back: Settings → Appearance → Themes, "Back to the usual panel widths".
+- In a small window a dragged panel gives way, so that the games or the game's page keep their room.
+- A panel dragged shut in one quick move opens again as wide as it was, not at its narrowest.
 
 ### Save backups
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the

@@ -91,6 +91,14 @@ pub fn read_environ(root: &Path, pid: i32) -> Option<Vec<u8>> {
     std::fs::read(root.join(pid.to_string()).join("environ")).ok()
 }
 
+/// How many bytes process `pid` has read from and written to disks so far (None: gone, or not
+/// readable).
+pub fn disk_use(root: &Path, pid: i32) -> Option<u64> {
+    let io = std::fs::read_to_string(root.join(pid.to_string()).join("io")).ok()?;
+    let of = |key: &str| io.lines().find_map(|l| l.strip_prefix(key)?.trim().parse::<u64>().ok());
+    Some(of("read_bytes:")? + of("write_bytes:")?)
+}
+
 /// The `KEY=value` entries of a raw environment, split at the first `=` (entries without one
 /// are skipped).
 pub fn env_entries(env: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
@@ -171,5 +179,21 @@ pub(crate) mod fake {
         if let Some(c) = p.cwd {
             std::os::unix::fs::symlink(c, d.join("cwd")).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disk_use_of_a_process() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("7")).unwrap();
+        let io =
+            "rchar: 9\nwchar: 9\nsyscr: 1\nsyscw: 1\nread_bytes: 4096\nwrite_bytes: 8192\ncancelled_write_bytes: 512\n";
+        std::fs::write(d.path().join("7/io"), io).unwrap();
+        assert_eq!(disk_use(d.path(), 7), Some(12288));
+        assert_eq!(disk_use(d.path(), 8), None);
     }
 }

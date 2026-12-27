@@ -2625,6 +2625,46 @@ fn backups_of_a_game_not_in_the_library_are_restored_to_one() {
     assert_eq!(ui.menus.last().map(|m| m.kind.clone()), Some(MenuKind::BackupsPage));
 }
 
+/// Memory cards have lines of their own on the page: what is on each, Back up now, and a restore that says it
+/// puts every game on it back. "Restore latest for several games" doesn't have them.
+#[test]
+fn memory_cards_on_the_save_backups_page() {
+    let (_d, mut st, mut ui) = saves_setup();
+    st.config.save_backups.enabled = true;
+    backups_listed(&mut st);
+    let one = st.pretend_card("cards/Mcd001.ps2", "PCSX2 memory card 1", &["Quest", "Racer"]);
+    st.pretend_card("cards/Mcd002.ps2", "PCSX2 memory card 2", &["Three"]);
+    let (key, games) = (st.config.save_backups.key(st.saves_game(one).unwrap()), st.backed_up_games().len());
+    // The first has the second game's backups.
+    let t = st.saves.totals.as_mut().unwrap();
+    let mut its = t.all[0].clone();
+    its.iter_mut().for_each(|b| {
+        (b.game.source, b.game.source_id) = ("emulator".into(), key.split_once('-').unwrap().1.into());
+        b.path = std::path::Path::new("/b/card").join(b.path.file_name().unwrap());
+    });
+    let newest = its[0].path.clone();
+    t.all.push(its);
+    st.name_backups();
+    ui.menu_act(&mut st, Act::BackupsPageMenu, 0.0);
+    let line = |m: &Menu, l: &str| m.items.iter().find(|i| i.label == l).cloned();
+    let page = ui.menus.last().unwrap();
+    assert_eq!(line(page, "PCSX2 memory card 2").unwrap().value.as_deref(), Some("Not backed up yet"));
+    let first = line(page, "PCSX2 memory card 1").unwrap();
+    assert!(first.help.as_deref().unwrap().contains("Has saves of: Quest, Racer."), "{:?}", first.help);
+    assert_eq!(page.items.iter().filter(|i| i.label == "PCSX2 memory card 1").count(), 1, "not among the games");
+    ui.menu_act(&mut st, Act::RestorePickMenu, 0.0);
+    let ticks = ui.menus.pop().unwrap().items.iter().filter(|i| matches!(i.act, Some(Act::RestoreTick(_)))).count();
+    assert_eq!(ticks, games);
+    ui.menu_act(&mut st, Act::BackupsGame(key), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert!(line(m, "Restore whole card").is_some() && line(m, "Back up now").is_some());
+    assert!(line(m, "When to back up").is_some());
+    ui.menu_act(&mut st, Act::AskRestoreSaves(one, newest), 0.0);
+    let text = ui.menus.last().unwrap().items[0].value.clone().unwrap();
+    assert!(text.starts_with("This puts the whole card back, with every game on it"), "{text}");
+    assert!(!text.contains("Files it adds stay"), "{text}");
+}
+
 /// Backups another game of the library is asked about: the page asks beside them, and the answer leads back
 /// to the list, where they are the right game's.
 #[test]

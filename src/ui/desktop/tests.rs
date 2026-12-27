@@ -2079,7 +2079,7 @@ fn add_on_menu_items_only_for_its_games_while_it_is_on() {
 }
 
 /// The input of a window `width` × 900 pt.
-fn window(width: f32) -> egui::RawInput {
+pub(super) fn window(width: f32) -> egui::RawInput {
     egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0))),
         ..Default::default()
@@ -2087,7 +2087,7 @@ fn window(width: f32) -> egui::RawInput {
 }
 
 /// One frame of the whole window with this input; the texts drawn.
-fn frame_of(
+pub(super) fn frame_of(
     ui: &mut DesktopUi,
     st: &mut AppState,
     input: egui::RawInput,
@@ -2108,7 +2108,7 @@ fn frame_with(
 }
 
 /// Where `text` was drawn in `shown`, if it was.
-fn drawn_at(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> Option<egui::Rect> {
+pub(super) fn drawn_at(shown: &[(egui::Rect, std::sync::Arc<egui::Galley>)], text: &str) -> Option<egui::Rect> {
     shown.iter().find(|(_, g)| g.text() == text).map(|(r, _)| *r)
 }
 

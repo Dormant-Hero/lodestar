@@ -165,6 +165,7 @@ fn themes(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> boo
     if let Some(k) = set_controller {
         st.use_theme(Part::Controller, &k);
     }
+    ch |= usual_widths(ui, st, pal);
     row_separator(ui, pal);
     let cur = st.config.desktop.background_image;
     let theme_says = {
@@ -211,6 +212,25 @@ fn themes(ui: &mut Ui, st: &mut AppState, d: &mut SettingsDlg, pal: &Pal) -> boo
         }
     });
     ch
+}
+
+/// The way back to the usual widths of the side panels: only for a theme in which one was
+/// dragged.
+fn usual_widths(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
+    let Some(theme) = st.desktop_identity().filter(|t| st.config.desktop.keeps_panel_widths(t)).map(str::to_string)
+    else {
+        return false;
+    };
+    row_separator(ui, pal);
+    let mut reset = false;
+    let sub = "You made the sidebar, the game list or the details panel wider or narrower in this theme";
+    rows::row(ui, pal, "Back to the usual panel widths", sub, None, |ui| {
+        reset = ui.button("Reset").clicked();
+    });
+    if reset {
+        st.config.desktop.forget_panel_widths(&theme);
+    }
+    reset
 }
 
 /// Grid: names under covers, the controller badge and the cover size.

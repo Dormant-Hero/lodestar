@@ -71,10 +71,8 @@ impl ControllerUi {
                 "Folder isn't there".into()
             } else if n == 0 {
                 String::new()
-            } else if n == 1 {
-                "1 game".into()
             } else {
-                format!("{n} games")
+                st.backed_up_count()
             };
             v.push(
                 Item::value("Save backups", value, Act::BackupsPageMenu)

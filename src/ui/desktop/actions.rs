@@ -94,6 +94,8 @@ pub(crate) enum Action {
     AnswerSaves(i64, GameId, crate::sharing_app::saves::Answered),
     /// Menu → Save backups, Settings' "Backups use …" row: the Save backups page (backups.rs).
     BackupsPage,
+    /// … with these backups shown (`BackedUp::key`).
+    BackupsOf(String),
     /// Right-click → OptiScaler… (or Launch options → OptiScaler…).
     OptiScaler(GameId),
     /// A sidebar entry's right-click → Back up saves of these games.
@@ -369,6 +371,7 @@ impl DesktopUi {
             Action::SendSaves(pc, id) => st.send_saves(pc, Some(id)),
             Action::AnswerSaves(pc, id, a) => st.answer_saves(pc, id, &a),
             Action::BackupsPage => self.open_backups_page(st, backups::BackupsPage::default()),
+            Action::BackupsOf(key) => self.open_backups_page(st, backups::BackupsPage::of(key)),
             Action::OptiScaler(id) => self.dlg.optiscaler = super::optiscaler_ui::OptiDlg::open(st, id),
             Action::BackUpSaves(ids) => st.back_up_saves(&ids),
             Action::HideSidebarSection(key) => {

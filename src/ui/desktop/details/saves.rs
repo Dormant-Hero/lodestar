@@ -229,6 +229,15 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         ui.spacing_mut().item_spacing.y = 8.0;
         match &s.status {
             SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Registry => {}
+            SaveStatus::OnCard(on) => {
+                for c in on.cards() {
+                    let label =
+                        if on.cards().len() == 1 { "Show the card…".into() } else { format!("Show {}…", c.name) };
+                    if ui.button(label).on_hover_text("Its backups, on the Save backups page").clicked() {
+                        acts.push(Action::BackupsOf(c.key.clone()));
+                    }
+                }
+            }
             SaveStatus::FolderAway(_) => {
                 acts.extend(folder_away_buttons(ui));
             }
@@ -286,7 +295,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
                 ui.data_mut(|d| d.insert_temp(all_id(id), !all));
             }
         }
-        if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off)
+        if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off | SaveStatus::OnCard(_))
             && ui
                 .add(
                     egui::Label::new(RichText::new("Save folders…").size(look.text_pt - 1.0).color(pal.accent))
@@ -312,7 +321,7 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
         };
         ui.add(egui::Label::new(RichText::new(text).size(look.text_pt - 1.0).color(colour)).wrap());
     }
-    if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off) {
+    if !matches!(s.status, SaveStatus::NoRom | SaveStatus::Streamed | SaveStatus::Off | SaveStatus::OnCard(_)) {
         acts.extend(shared_saves::rows(ui, id, &s.pcs, look.text_pt, pal));
         this_game(ui, s, pal, look, &mut acts);
     }
@@ -340,23 +349,43 @@ pub(crate) fn section(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, space_abov
 /// "This game: the same as all games. Change…", and once changed or opened, when it is backed up
 /// and how long its backups are kept.
 fn this_game(ui: &mut Ui, s: &Saves, pal: &Pal, look: &Look, acts: &mut Vec<Action>) {
-    let id = s.id;
+    let c = Choices { id: s.id, own: s.own, all: s.all, it: "This game" };
+    choices(ui, &c, pal, look.text_pt - 1.0, acts);
+}
+
+/// The same for a memory card, on the Save backups page.
+pub(crate) fn choices_of(ui: &mut Ui, st: &AppState, id: GameId, pal: &Pal, acts: &mut Vec<Action>) {
+    let own = st.saves_game(id).map(|g| st.game_rules(g)).unwrap_or_default();
+    let c = &st.config.save_backups;
+    let c = Choices { id, own: (own.when(), own.keep()), all: (c.when(), c.keep_rule()), it: "This card" };
+    choices(ui, &c, pal, 12.5, acts);
+}
+
+/// When a game or a memory card (`it`) is backed up and how long its backups are kept: its own, and what all have.
+struct Choices {
+    id: GameId,
+    own: (Option<When>, Option<Keep>),
+    all: (When, Keep),
+    it: &'static str,
+}
+
+fn choices(ui: &mut Ui, s: &Choices, pal: &Pal, small: f32, acts: &mut Vec<Action>) {
+    let (id, it) = (s.id, s.it);
     let open = ui.data(|d| d.get_temp::<bool>(own_id(id))).unwrap_or(false);
-    let small = look.text_pt - 1.0;
     ui.add_space(6.0);
     ui.horizontal_wrapped(|ui| {
         let text = match s.own {
-            (None, None) => "This game: same as all games".to_string(),
+            (None, None) => format!("{it}: same as all games"),
             (w, k) => {
                 let (w, k) = (w.unwrap_or(s.all.0), k.unwrap_or(s.all.1));
-                format!("This game: {} · {}", lower(&w.label()), lower(&k.label()))
+                format!("{it}: {} · {}", lower(&w.label()), lower(&k.label()))
             }
         };
         ui.add(egui::Label::new(RichText::new(text).size(small).color(pal.dim)).wrap());
         let link = RichText::new(if open { "Done" } else { "Change…" }).size(small).color(pal.accent);
         if ui
             .add(egui::Label::new(link).sense(Sense::click()))
-            .on_hover_text("When this game's saves are backed up, and how long its backups are kept")
+            .on_hover_text(format!("When {}'s saves are backed up, and how long its backups are kept", lower(it)))
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {

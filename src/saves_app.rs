@@ -11,9 +11,10 @@ use crate::saves::manifest::{Checked, Meta};
 use crate::saves::worker::{Ctx, Done, Job, Outcome, Totals, View, Worker};
 use std::path::{Path, PathBuf};
 
+pub mod cards;
 pub mod doubt;
 mod given;
-pub use given::{NOT_ITS, NOT_ITS_MORE, given_line};
+pub use given::{given_line, not_its};
 mod learn;
 mod numbers;
 pub use numbers::{NUMBER_OTHER, NUMBER_SAME, NumberAsk};
@@ -127,6 +128,8 @@ pub struct SavesState {
     unfinished_told: std::collections::HashSet<(PathBuf, String)>,
     /// The last look found another Lodestar busy with save backups.
     pub locked_at: Option<std::time::Instant>,
+    /// The memory cards here (cards.rs).
+    cards: cards::Cards,
 }
 
 /// While a game's page is open, how often it looks whether the saves changed (by sizes and times only).
@@ -160,8 +163,18 @@ impl BackedUp {
         latest_of(&self.backups)
     }
 
-    /// "Restore latest" can put a backup of it back, so it can be ticked: it is in the library, and
-    /// this Lodestar can read one of its backups.
+    /// "Restore latest" can put a backup of it back with others, so it can be ticked. Not a memory card: each
+    /// has other games' saves too, so it is restored by itself.
+    pub fn tickable(&self) -> bool {
+        self.restorable() && !self.is_card()
+    }
+
+    /// It is a memory card, not a game.
+    pub fn is_card(&self) -> bool {
+        crate::saves::emu::card::is_key(&self.key)
+    }
+
+    /// It is in the library, and this Lodestar can read one of its backups.
     pub fn restorable(&self) -> bool {
         self.id.is_some() && self.latest().is_some()
     }
@@ -222,10 +235,14 @@ fn fuller_note(backups: &[crate::saves::store::Backup], b: &crate::saves::store:
     ))
 }
 
-/// Said after a backup made while the emulator of the games `open` was running (`name`: of one game).
-fn open_note(open: &[GameId], name: Option<&str>) -> Option<String> {
+/// Said after a backup made while the emulator of the games `open` was running (`name`: of one game, or of one
+/// memory `card`).
+fn open_note(open: &[GameId], name: Option<&str>, card: bool) -> Option<String> {
     Some(match (open.len(), name) {
         (0, _) => return None,
+        (1, Some(n)) if card => format!(
+            "PCSX2 is open, and may still write to {n}. Close it, then back up the card again to have the newest saves."
+        ),
         (1, Some(n)) => format!(
             "{n}'s emulator is open, and may write a newer save when it closes. Close it, then back up again to have \
              that one too."
@@ -244,6 +261,8 @@ pub fn unread_note(folders: &[PathBuf], home: &Path) -> Option<String> {
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
     Some(match shown.as_slice() {
         [] => return None,
+        // (A memory card.)
+        [one] if folders[0].is_file() => format!("Lodestar can't read {one}, so it isn't backed up."),
         [one] => format!("Lodestar can't read the folder {one}, so nothing in it is backed up."),
         more => format!("Lodestar can't read these folders, so nothing in them is backed up: {}.", names(more)),
     })
@@ -307,6 +326,8 @@ pub enum SaveStatus {
     Registry,
     /// An emulated game whose emulator's save place can't be told.
     Unplaced(crate::saves::emu::Unplaced),
+    /// Its saves are on a memory card, which is backed up on its own.
+    OnCard(cards::OnCard),
     /// The backup folder isn't there, so nothing is known of its backups: that line, with its path.
     FolderAway(String),
 }
@@ -320,6 +341,7 @@ impl SaveStatus {
             SaveStatus::Off => "Save backups are off (Settings → Save backups).".into(),
             SaveStatus::NoRom => "Not on this computer, so there are no saves here to back up.".into(),
             SaveStatus::Unplaced(why) => why.line(),
+            SaveStatus::OnCard(c) => c.line(now),
             SaveStatus::FolderAway(line) => format!("{line}. {}", crate::saves::away::CONNECT),
             SaveStatus::Streamed => "A streamed game's saves stay where it runs.".into(),
             SaveStatus::Looking => "Looking for its saves…".into(),
@@ -386,6 +408,7 @@ impl SaveStatus {
             SaveStatus::NoWorlds => "No worlds yet".into(),
             SaveStatus::Unknown { .. } | SaveStatus::Unplaced(_) => "Folder not known".into(),
             SaveStatus::NotPlayed => "Not played yet".into(),
+            SaveStatus::OnCard(_) => "On a memory card".into(),
             SaveStatus::FolderAway(_) => "Backup folder isn't there".into(),
             SaveStatus::Registry => "Can't be backed up yet".into(),
             SaveStatus::LeftOut { .. } => "Left out".into(),
@@ -486,6 +509,8 @@ pub enum LeftOut {
     Registry,
     /// Emulated, and Lodestar can't tell where their emulator saves.
     Emulated,
+    /// Emulated, and their saves are on memory cards, which are backed up on their own.
+    OnCard,
     /// Minecraft instances without worlds.
     NoWorlds,
     /// No saves on this computer.
@@ -501,6 +526,7 @@ impl LeftOut {
             Outcome::NoSaves { why: crate::saves::report::Why::SharedPrefix, .. } => LeftOut::SharedPrefix,
             Outcome::NoSaves { why: crate::saves::report::Why::Registry, .. } => LeftOut::Registry,
             Outcome::NoSaves { why: crate::saves::report::Why::NoWorlds, .. } => LeftOut::NoWorlds,
+            Outcome::NoSaves { why, .. } if cards::is_on_card(why) => LeftOut::OnCard,
             Outcome::NoSaves { why: crate::saves::report::Why::Unplaced(_), .. } => LeftOut::Emulated,
             _ => LeftOut::NoSaves,
         }
@@ -514,6 +540,7 @@ impl LeftOut {
             LeftOut::SharedPrefix => "In a Wine prefix other games may share".into(),
             LeftOut::Registry => "Their progress is in the Windows registry".into(),
             LeftOut::Emulated => "Emulated games whose saves Lodestar can't find yet".into(),
+            LeftOut::OnCard => "Their saves are on memory cards, backed up on their own".into(),
             LeftOut::NoWorlds => "Minecraft instances without worlds yet".into(),
             LeftOut::NoSaves => "No saves found on this computer".into(),
         }
@@ -888,7 +915,11 @@ impl AppState {
         if emulated.peek().is_some() {
             let roms = std::sync::Arc::new(crate::saves::emu::guard::Roms::of(&self.library.games));
             let alike = crate::saves::emu::Alike::of(&self.library.games);
-            emulated.for_each(|e| (e.roms, e.alike) = (Some(roms.clone()), alike.others(&e.game)));
+            let reg = self.emulators();
+            emulated.for_each(|e| {
+                (e.roms, e.alike) = (Some(roms.clone()), alike.others(&e.game));
+                e.reg = reg.clone().or(e.reg.take());
+            });
         }
         // The library's games, for which folders may be another's.
         if !job.games_mut().is_empty() {
@@ -981,7 +1012,8 @@ impl AppState {
         let mut owned = self.library_keys();
         owned.extend(self.undecided());
         owned.extend(self.saves.given.keys().cloned());
-        for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| !owned.contains(&b.game.key()))) {
+        let stray = |key: String| !owned.contains(&key) && !crate::saves::emu::card::is_key(&key);
+        for bs in t.all.iter().filter(|bs| bs.first().is_some_and(|b| stray(b.game.key()))) {
             for b in self.linked_backups(&bs[0].game.key()).into_iter().flatten() {
                 let keys = [&b.game.name, &b.store_name, &b.list].map(|n| orphan_key(n, console_in(bs)));
                 for k in keys.into_iter().filter(|k| !k.is_empty()) {
@@ -1000,10 +1032,10 @@ impl AppState {
         all.filter(|bs| bs.first().is_some_and(|b| keys.contains(&b.game.key()))).map(Vec::as_slice).collect()
     }
 
-    /// The keys (`<source>-<source id>`) of the library's games.
+    /// The keys (`<source>-<source id>`) of the library's games and the memory cards.
     fn library_keys(&self) -> std::collections::HashSet<String> {
         let c = &self.config.save_backups;
-        self.library.games.iter().flat_map(|g| c.linked(&c.key(g))).collect()
+        self.library.games.iter().chain(self.card_items()).flat_map(|g| c.linked(&c.key(g))).collect()
     }
 
     /// The folders of backups that are this game's though made under another id: no game of the
@@ -1037,6 +1069,10 @@ impl AppState {
             if let Some(to) = self.saves.given.get(&key) {
                 return *to == g.id;
             }
+            // (A memory card is only ever itself.)
+            if cards::is_card_id(g.id) || crate::saves::emu::card::is_key(&key) {
+                return false;
+            }
             let named = || self.linked_backups(&key).iter().any(|bs| backups_named(bs, &names));
             linked.contains(&key) || !asked.contains(&key) && !owned.contains(&key) && named()
         };
@@ -1044,7 +1080,7 @@ impl AppState {
     }
 
     fn adopted_keys(&self, id: Option<GameId>) -> Vec<String> {
-        let Some(g) = id.and_then(|id| self.library.get(id)) else { return vec![] };
+        let Some(g) = id.and_then(|id| self.saves_game(id)) else { return vec![] };
         self.adopted_backups(g).iter().filter_map(|bs| Some(bs.first()?.game.key())).collect()
     }
 
@@ -1055,7 +1091,7 @@ impl AppState {
 
     /// The same for several games ([`owned_keys`](Self::owned_keys)).
     fn backups_in(&self, owned: &std::collections::HashSet<String>, id: GameId) -> Vec<crate::saves::store::Backup> {
-        let Some(g) = self.library.get(id) else { return vec![] };
+        let Some(g) = self.saves_game(id) else { return vec![] };
         let Some(t) = self.saves.totals.as_ref() else { return vec![] };
         let key = self.config.save_backups.key(g);
         let open = self.saves.numbers_open.contains(&id);
@@ -1197,7 +1233,7 @@ impl AppState {
         }
         let games: Vec<GameInfo> = ids
             .iter()
-            .filter_map(|id| self.library.get(*id))
+            .filter_map(|id| self.saves_game(*id))
             .filter(|g| can_back_up(g))
             .map(|g| self.game_info(g))
             .collect();
@@ -1220,9 +1256,10 @@ impl AppState {
         self.saves_send(Job::Backup { games, kind, by_hand });
     }
 
-    /// Back up every game's saves.
+    /// Back up every game's saves, and the memory cards.
     pub fn back_up_all_saves(&mut self) {
-        let ids: Vec<GameId> = self.library.games.iter().filter(|g| can_back_up(g)).map(|g| g.id).collect();
+        let games = self.library.games.iter().filter(|g| can_back_up(g)).chain(self.cards_to_back_up());
+        let ids: Vec<GameId> = games.map(|g| g.id).collect();
         self.back_up_saves(&ids);
     }
 
@@ -1238,7 +1275,7 @@ impl AppState {
         let question = self.saves.newer.take().filter(|(i, b, _)| (*i, b) == (id, &backup));
         let offers = question.and_then(|(_, _, found)| found).map(|f| f.offers).unwrap_or_default();
         let agreed = offers.into_iter().flat_map(|o| o.at).collect();
-        let Some(g) = self.library.get(id) else { return };
+        let Some(g) = self.saves_game(id) else { return };
         if self.saves.restoring.is_some() {
             self.notify("One restore at a time: wait for the one running.");
             return;
@@ -1262,6 +1299,7 @@ impl AppState {
     /// "Back up all" said so in the last few minutes: then the page shows its answer).
     pub fn open_backups_page(&mut self) {
         self.count_saves();
+        self.cards_changed();
         self.saves.contents.clear();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         let fresh = self.saves.last_all.as_ref().is_some_and(|l| (0..300).contains(&(now - l.when)));
@@ -1283,7 +1321,7 @@ impl AppState {
         if self.saves.left_out.is_none() || ids.is_empty() {
             return;
         }
-        let games = ids.iter().filter_map(|id| self.library.get(*id));
+        let games = ids.iter().filter_map(|id| self.saves_game(*id));
         let games = games.map(|g| self.game_info(g)).collect();
         self.saves_send(Job::Survey { games, all: false });
     }
@@ -1303,6 +1341,7 @@ impl AppState {
         // Each frame the page is open: the library by store and id, and by name, once.
         let c = &self.config.save_backups;
         let games = self.library.games.iter().filter(|g| !self.saves.numbers_open.contains(&g.id));
+        let games = games.chain(self.card_items());
         let by_ref: std::collections::HashMap<String, GameId> =
             games.flat_map(|g| c.linked(&c.key(g)).into_iter().map(|k| (k, g.id))).collect();
         let mut by_name: std::collections::HashMap<String, GameId> = Default::default();
@@ -1323,7 +1362,8 @@ impl AppState {
             // Its game by store and id, else (made under another id) by name.
             let given = self.saves.given.get(&first.game.key());
             let id = by_ref.get(&first.game.key()).or(given).copied().or_else(|| {
-                if undecided.contains(&first.game.key()) {
+                let key = first.game.key();
+                if undecided.contains(&key) || crate::saves::emu::card::is_key(&key) {
                     return None;
                 }
                 let bs = self.linked_backups(&first.game.key());
@@ -1340,7 +1380,7 @@ impl AppState {
                 e.bytes += bs.iter().map(|b| b.size).sum::<u64>();
                 continue;
             }
-            let g = id.and_then(|id| self.library.get(id));
+            let g = id.and_then(|id| self.saves_game(id));
             if let Some(id) = id {
                 at.insert(id, v.len());
             }
@@ -1417,6 +1457,7 @@ impl AppState {
             self.settings_backups_note(&lists),
             self.accounts_notes(&lists),
             self.fuller_backups_note(&lists),
+            self.cards_left_note(),
         ];
         LatestNotes { notes: notes.into_iter().flatten().collect(), cloud: self.restore_cloud_note(ids) }
     }
@@ -1424,7 +1465,7 @@ impl AppState {
     /// The backups of each of several games.
     fn lists(&self, ids: &[GameId]) -> Vec<(&Game, Vec<crate::saves::store::Backup>)> {
         let owned = self.owned_keys();
-        let games = ids.iter().filter_map(|id| self.library.get(*id));
+        let games = ids.iter().filter_map(|id| self.saves_game(*id));
         games.map(|g| (g, self.backups_in(&owned, g.id))).collect()
     }
 
@@ -1481,8 +1522,9 @@ impl AppState {
         }
         let mut batch = Batch::default();
         let offers = self.saves.offers.take().and_then(|o| o.found).unwrap_or_default();
-        for &id in ids {
-            let Some(g) = self.library.get(id) else { continue };
+        // (A memory card holds other games' saves too: one by one, each with its own question.)
+        for &id in ids.iter().filter(|id| !cards::is_card_id(**id)) {
+            let Some(g) = self.saves_game(id) else { continue };
             let name = g.display_name().to_string();
             match self.latest_backup(id) {
                 None => batch.done.push((id, name, Went::Not("no backup this Lodestar can restore".into()))),
@@ -1539,7 +1581,7 @@ impl AppState {
 
     /// Look up a game's save folders and backups (`saves.view`).
     pub fn look_at_saves(&mut self, id: GameId) {
-        let Some(g) = self.library.get(id) else { return };
+        let Some(g) = self.saves_game(id) else { return };
         let game = self.game_info_adopting(g);
         let keep = self.saves.view.take().filter(|(v, _)| *v == id).and_then(|(_, v)| v);
         self.saves.view = Some((id, keep));
@@ -1563,7 +1605,7 @@ impl AppState {
         if !self.config.save_backups.enabled {
             return;
         }
-        let Some(g) = self.library.get(id).filter(|g| can_back_up(g)) else { return };
+        let Some(g) = self.saves_game(id).filter(|g| can_back_up(g)) else { return };
         let emulators = page_emulators(g);
         let as_then =
             |(launch, dir, own): &PageStart| (launch, dir, own) == (&g.launch, &g.install_dir, &g.launch_override);
@@ -1614,7 +1656,7 @@ impl AppState {
     /// What a game page's Saves section says first about this game (`page_view`, else what the
     /// backup folder's list knows while it looks).
     pub fn save_status(&self, id: GameId) -> Option<SaveStatus> {
-        let g = self.library.get(id)?;
+        let g = self.saves_game(id)?;
         if no_rom(g) {
             return Some(SaveStatus::NoRom);
         }
@@ -1646,6 +1688,9 @@ impl AppState {
         // (Whatever its other actions saved, or its backups hold: what Play uses isn't backed up.)
         match &v.unplaced {
             Some(crate::saves::emu::Unplaced::NotLooked) => return Some(SaveStatus::Looking),
+            Some(crate::saves::emu::Unplaced::Card(_)) if !own => {
+                return Some(self.on_card(g).map_or(SaveStatus::Looking, SaveStatus::OnCard));
+            }
             Some(why) if !own => return Some(SaveStatus::Unplaced(why.clone())),
             _ => {}
         }
@@ -1693,7 +1738,7 @@ impl AppState {
         self.config.save_backups.marks_page()
             && match self.save_status(id) {
                 Some(SaveStatus::Changed { .. }) => true,
-                Some(SaveStatus::NotYet) => self.library.get(id).is_some_and(by_hand),
+                Some(SaveStatus::NotYet) => self.saves_game(id).is_some_and(by_hand),
                 _ => false,
             }
     }
@@ -1707,7 +1752,7 @@ impl AppState {
                 return v.cloud.or(v.cloud_partly).map(|c| crate::saves::cloud_note(c, v.cloud_heroic));
             }
         }
-        let games = ids.iter().filter_map(|id| self.library.get(*id));
+        let games = ids.iter().filter_map(|id| self.saves_game(*id));
         let maybe = games.map(|g| self.game_info(g)).any(|g| g.syncs != crate::saves::find::Syncs::Never);
         maybe.then(|| crate::saves::CLOUD_MAYBE.to_string())
     }
@@ -1724,7 +1769,7 @@ impl AppState {
         if !shown(&self.saves.view) && !shown(&self.saves.page_view) {
             return;
         }
-        if let Some(g) = self.library.get(id) {
+        if let Some(g) = self.saves_game(id) {
             let game = self.game_info_adopting(g);
             self.saves.looks += 1;
             self.saves_send(Job::Look { game });
@@ -1737,9 +1782,10 @@ impl AppState {
         if self.saves.newer.as_ref().is_some_and(|(i, b, _)| *i == id && b == backup) {
             return;
         }
-        let Some(g) = self.library.get(id) else { return };
+        let Some(g) = self.saves_game(id) else { return };
         let game = self.game_info_adopting(g);
         self.saves.newer = Some((id, backup.to_path_buf(), None));
+        self.compare_card(id, backup);
         self.saves_send(Job::Newer { game, backup: backup.to_path_buf() });
     }
 
@@ -1763,7 +1809,7 @@ impl AppState {
         if self.saves.offers.as_ref().is_some_and(|o| o.asked == asked) {
             return;
         }
-        let games = asked.iter().filter_map(|(id, _)| self.library.get(*id));
+        let games = asked.iter().filter_map(|(id, _)| self.saves_game(*id));
         let owned = self.owned_keys();
         let games: Vec<GameInfo> = games.map(|g| self.game_info_in(&owned, g)).collect();
         let backups = asked.iter().map(|(_, b)| b.clone()).collect();
@@ -1802,6 +1848,7 @@ impl AppState {
     pub fn restore_looks(&self) -> bool {
         self.saves.newer.as_ref().is_some_and(|(_, _, found)| found.is_none())
             || self.saves.offers.as_ref().is_some_and(|o| o.found.is_none())
+            || self.card_compares()
     }
 
     /// What the question says of the backup's folders Lodestar doesn't know as the game's here.
@@ -1814,7 +1861,7 @@ impl AppState {
     fn offers_notes(&self) -> Option<String> {
         let found = self.saves.offers.as_ref()?.found.as_ref()?;
         let line = |(id, _, offers, two): &Offered| {
-            let name = self.library.get(*id)?.display_name();
+            let name = self.saves_game(*id)?.display_name();
             let home = &self.paths.home;
             let both = offers_line(offers, home).into_iter().chain(two_line(two, false, home));
             Some(both.map(|l| format!("{name}: {l}")).collect::<Vec<_>>())
@@ -1833,6 +1880,9 @@ impl AppState {
 
     /// What the question says of an emulated game's saves, once looked up.
     pub fn emulated_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        if cards::is_card_id(id) {
+            return self.card_note(id, backup);
+        }
         let (_, _, found) = self.saves.newer.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
         let notes = &found.as_ref()?.emulated;
         (!notes.is_empty()).then(|| notes.join(" "))
@@ -2058,6 +2108,7 @@ impl AppState {
         if !self.saves.started {
             self.saves_start();
         }
+        self.poll_cards();
         self.saves_timer();
         self.learn_timer();
         self.poll_folder_picker();
@@ -2425,7 +2476,9 @@ impl AppState {
                 if let Some(note) = one_unread {
                     self.notify_long(note);
                 }
-                if let Some(note) = open_note(&open, one.then(|| results[0].1.as_str())) {
+                let card = open.iter().all(|id| cards::is_card_id(*id));
+                let note = open_note(&open, one.then(|| results[0].1.as_str()), card);
+                if let Some(note) = note {
                     self.notify_long(note);
                 }
                 for f in failed.iter().take(3) {
@@ -2571,13 +2624,15 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
     let unknown = count(&|r| matches!(r, Outcome::NoSaves { why: Why::NoEntry, .. }));
     let shared = count(&|r| matches!(r, Outcome::NoSaves { why: Why::SharedPrefix, .. }));
     let registry = count(&|r| matches!(r, Outcome::NoSaves { why: Why::Registry, .. }));
-    let emulated = count(&|r| matches!(r, Outcome::NoSaves { why: Why::Unplaced(_), .. }));
-    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared - registry - emulated;
+    let on_card = count(&|r| matches!(r, Outcome::NoSaves { why, .. } if cards::is_on_card(why)));
+    let emulated = count(&|r| matches!(r, Outcome::NoSaves { why: Why::Unplaced(_), .. })) - on_card;
+    let none = count(&|r| matches!(r, Outcome::NoSaves { .. })) - unknown - shared - registry - emulated - on_card;
     let mut t = if made > 0 {
         let made_names: Vec<&str> = last.made.iter().map(|(_, n, _)| n.as_str()).collect();
         format!(
             "Save backups: saves of {} backed up ({}): {}.",
-            games(made),
+            // (Counted by name only where the list is known.)
+            if last.made.len() == made { cards::count_of(last.made.iter().map(|(id, ..)| *id)) } else { games(made) },
             crate::saves::size_label(bytes),
             names(&made_names)
         )
@@ -2585,7 +2640,9 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
         "Save backups: nothing new to back up.".to_string()
     };
     if same > 0 {
-        t.push_str(&format!(" {} had no changes since the last backup.", games(same)));
+        let same =
+            if last.same.len() == same { cards::count_of(last.same.iter().map(|(id, _)| *id)) } else { games(same) };
+        t.push_str(&format!(" {same} had no changes since the last backup."));
     }
     if failed > 0 {
         t.push_str(&format!(" {} couldn't be backed up.", games(failed)));
@@ -2622,6 +2679,9 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
     if registry > 0 {
         out.push(format!("{registry} that keep their progress in the Windows registry, not in files"));
     }
+    if on_card > 0 {
+        out.push(format!("{on_card} with their saves on memory cards, which are backed up on their own"));
+    }
     if emulated > 0 {
         out.push(format!("{emulated} emulated whose saves Lodestar can't find yet"));
     }
@@ -2633,6 +2693,8 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
 
 #[cfg(test)]
 mod added_tests;
+#[cfg(test)]
+mod cards_tests;
 #[cfg(test)]
 mod doubt_tests;
 #[cfg(test)]

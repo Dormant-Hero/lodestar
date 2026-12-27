@@ -150,7 +150,7 @@ pub struct Timer {
     /// The games (by key) whose saves changed since: backed up next.
     changed: HashSet<String>,
     /// The missed games backed up since the folder is back, by name: said once all are ([`Schedule::missed`]).
-    caught_up: Vec<String>,
+    caught_up: Vec<(GameId, String)>,
     /// Another folder was chosen since, or the same one made again: not the one that was away.
     pub(super) moved: bool,
     /// A timed backup failed, and it was said (once a run; the log has each).
@@ -174,8 +174,9 @@ impl AppState {
         if let Some(at) = &mut self.saves.timer.at {
             *at = (*at).max(Instant::now() + CLOSED);
         }
+        self.cards_after_play(id);
         let c = &self.config.save_backups;
-        let Some(g) = self.library.get(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
+        let Some(g) = self.saves_game(id).filter(|g| c.enabled && super::can_back_up(g)) else { return };
         let key = self.config.save_backups.key(g);
         let now = match self.game_when(g) {
             When::AfterPlay | When::OnChange => true,
@@ -199,14 +200,14 @@ impl AppState {
     /// Tests: the plays counted for "every few plays" since its last backup.
     #[cfg(test)]
     pub(crate) fn plays_since_backup(&mut self, id: GameId) -> u32 {
-        let key = self.library.get(id).map(|g| self.config.save_backups.key(g)).unwrap_or_default();
+        let key = self.saves_game(id).map(|g| self.config.save_backups.key(g)).unwrap_or_default();
         self.schedule().plays.get(&key).copied().unwrap_or(0)
     }
 
     /// The backup after these games were played wasn't made: the backup folder is away.
     pub(super) fn missed(&mut self, ids: impl Iterator<Item = GameId>) {
         for id in ids {
-            let Some(key) = self.library.get(id).map(|g| self.config.save_backups.key(g)) else { continue };
+            let Some(key) = self.saves_game(id).map(|g| self.config.save_backups.key(g)) else { continue };
             let s = self.schedule();
             // (It was just played: nothing from before holds it back.)
             s.again.remove(&key);
@@ -220,8 +221,8 @@ impl AppState {
     fn say_caught_up(&mut self) {
         let said = match std::mem::take(&mut self.saves.timer.caught_up).as_slice() {
             [] => return,
-            [one] => format!("{one} is backed up now."),
-            more => format!("{} games are backed up now.", more.len()),
+            [(_, one)] => format!("{one} is backed up now."),
+            more => format!("{} are backed up now.", super::cards::count_of(more.iter().map(|(id, _)| *id))),
         };
         let back = if self.saves.timer.moved { "" } else { "The backup folder is back: " };
         self.notify_long(format!("{back}{said}"));
@@ -229,7 +230,7 @@ impl AppState {
 
     /// The game was looked at some other way: there is nothing left to catch up on.
     pub(super) fn not_missed(&mut self, id: GameId) {
-        let Some(key) = self.library.get(id).map(|g| self.config.save_backups.key(g)) else { return };
+        let Some(key) = self.saves_game(id).map(|g| self.config.save_backups.key(g)) else { return };
         if self.schedule().missed.remove(&key) {
             self.keep_schedule();
         }
@@ -249,6 +250,9 @@ impl AppState {
         if r.as_ref().is_ok_and(|r| !r.same && r.left_alone == 0) {
             self.not_missed(id);
         }
+        if super::cards::is_card_id(id) {
+            self.cards_changed();
+        }
     }
 
     /// Forget the missed games that are backed up another way now, or only by hand, and those gone from the
@@ -257,8 +261,11 @@ impl AppState {
         let Some(s) = self.saves.timer.schedule.as_ref().filter(|s| !s.missed.is_empty()) else { return };
         let of = |g: &Game| Some(self.config.save_backups.key(g)).filter(|k| s.missed.contains(k));
         let after_play = |g: &Game| matches!(self.game_when(g), When::AfterPlay | When::EveryPlays(_));
-        let still: BTreeSet<String> =
-            self.library.games.iter().filter_map(|g| of(g).filter(|_| after_play(g))).collect();
+        let games = self.library.games.iter().chain(self.card_items());
+        let mut still: BTreeSet<String> = games.filter_map(|g| of(g).filter(|_| after_play(g))).collect();
+        if !self.cards_known() {
+            still.extend(s.missed.iter().filter(|k| crate::saves::emu::card::is_key(k)).cloned());
+        }
         if still != s.missed {
             self.schedule().missed = still;
             self.keep_schedule();
@@ -305,7 +312,8 @@ impl AppState {
         self.schedule();
         let Some(s) = &self.saves.timer.schedule else { return EVERY };
         let (c, now) = (&self.config.save_backups, crate::model::now_unix());
-        let games = self.library.games.iter().filter(|g| super::can_back_up(g) && self.game_when(g) == When::OnChange);
+        let games = self.library.games.iter().filter(|g| super::can_back_up(g)).chain(self.cards_to_back_up());
+        let games = games.filter(|g| self.game_when(g) == When::OnChange);
         let keys = games.filter(|g| !crate::saves::online::left_out(g, c)).map(|g| c.key(g));
         let keys: Vec<String> = keys.filter(|k| !s.just_made(k, now)).collect();
         if !keys.is_empty() {
@@ -330,12 +338,13 @@ impl AppState {
         self.judge_missed();
         let Timer { schedule: Some(s), changed, .. } = &self.saves.timer else { return false };
         // (Emulated games wait until their emulators were looked for.)
-        let emulators = crate::emulation::registry::current().is_some();
+        let emulators = self.emulators().is_some();
         let games: Vec<GameInfo> = self
             .library
             .games
             .iter()
             .filter(|g| super::can_back_up(g) && (emulators || g.emu.is_none()))
+            .chain(self.cards_to_back_up())
             .filter(|g| {
                 let (key, when) = (self.config.save_backups.key(g), self.game_when(g));
                 let changed = when == When::OnChange && changed.contains(&key) && !s.waits(&key, now);
@@ -367,12 +376,12 @@ impl AppState {
     pub(super) fn timed_done(&mut self, results: &[(GameId, String, Outcome)], away: bool) {
         let now = crate::model::now_unix();
         for (id, name, r) in results {
-            let game = self.library.get(*id).map(|g| (self.config.save_backups.key(g), self.game_when(g)));
+            let game = self.saves_game(*id).map(|g| (self.config.save_backups.key(g), self.game_when(g)));
             if let Some((key, when)) = game {
                 let missed = self.schedule().missed.contains(&key);
                 self.schedule().done(key, when, r, now);
                 if missed && matches!(r, Outcome::Made(_) | Outcome::Settings(_)) {
-                    self.saves.timer.caught_up.push(name.clone());
+                    self.saves.timer.caught_up.push((*id, name.clone()));
                 }
             }
             match r {
@@ -416,7 +425,7 @@ impl AppState {
     }
 
     fn set_game_rules(&mut self, id: GameId, change: impl FnOnce(&mut GameRules)) {
-        let Some(g) = self.library.get(id) else { return };
+        let Some(g) = self.saves_game(id) else { return };
         let (key, mut rules) = (self.config.save_backups.key(g), self.game_rules(g));
         change(&mut rules);
         rules.name = g.name.clone();
@@ -443,7 +452,7 @@ impl AppState {
             return;
         }
         for id in ids {
-            let Some(g) = self.library.get(id) else { continue };
+            let Some(g) = self.saves_game(id) else { continue };
             let own = self.config.save_backups.games.contains_key(&self.config.save_backups.key(g));
             if !self.saves.numbers_open.contains(&id)
                 && !own
@@ -500,7 +509,7 @@ impl AppState {
 
     /// A game's saves are backed up (or are as in its newest backup): its times played start over.
     pub(super) fn plays_backed_up(&mut self, id: GameId) {
-        let Some(key) = self.library.get(id).map(|g| self.config.save_backups.key(g)) else { return };
+        let Some(key) = self.saves_game(id).map(|g| self.config.save_backups.key(g)) else { return };
         if self.schedule().plays.remove(&key).is_some() {
             self.keep_schedule();
         }
