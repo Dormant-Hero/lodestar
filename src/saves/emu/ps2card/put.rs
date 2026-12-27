@@ -28,7 +28,6 @@ pub enum No {
 
 impl No {
     /// What to say, before "Nothing was changed".
-    #[cfg_attr(test, allow(dead_code))]
     pub fn line(&self) -> String {
         match self {
             No::Room(short) => format!(

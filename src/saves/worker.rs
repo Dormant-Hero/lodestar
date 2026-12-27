@@ -19,6 +19,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod one_game;
+
 /// After a game closes, its saves are read this long after (the game or Steam may still be
 /// writing them).
 const AFTER_PLAY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -130,6 +132,9 @@ pub enum Job {
         /// The folders the player was asked about and agreed to (`aim::Offer`).
         agreed: Vec<PathBuf>,
     },
+    /// One game's saves out of a memory card's backup, back on the card.
+    #[allow(dead_code)] // (The pages ask for it from the next step on.)
+    OneGame(Box<one_game::Ask>),
     /// A game's save folders and backups (the Save backups dialog / menu).
     Look { game: GameInfo },
     /// Which of these games' saves (by key) changed since they were last looked at in full, by their
@@ -185,6 +190,7 @@ impl Job {
             | Job::Numbers { games }
             | Job::Offers { games, .. } => games,
             Job::Restore { game, .. } | Job::Look { game } | Job::Newer { game, .. } => std::slice::from_mut(game),
+            Job::OneGame(ask) => std::slice::from_mut(&mut ask.card),
             Job::Totals { .. }
             | Job::Contents { .. }
             | Job::CheckList { .. }
@@ -629,6 +635,7 @@ fn do_job(
         for r in restore::recover_all(&dir, &but, &idle) {
             send(Done::Recovered(r));
         }
+        one_game::clean(&dir);
     }
     // Before anything is read, written or restored under a game's number: whether it is its own.
     if job.games_mut().iter().any(|g| g.number.is_some()) {
@@ -900,6 +907,11 @@ fn do_job(
             let why = super::away::line(&ctx.folder, &ctx.paths.home);
             send(not_restored(&game, format!("Nothing was changed. {why}")));
         }
+        Job::OneGame(ask) if ctx.away().is_some() => {
+            let why = super::away::line(&ctx.folder, &ctx.paths.home);
+            send(not_restored(&ask.card, format!("Nothing was changed. {why}")));
+        }
+        Job::OneGame(ask) => one_game::answer(ctx, the_list(ctx, list), &ask, running, send),
         Job::Restore { mut game, backup, agreed } => {
             let mut env = ctx.env();
             // (For what is said of Steam Cloud when the page looks again.)
@@ -1077,6 +1089,7 @@ fn refuse(job: Job, send: &dyn Fn(Done)) {
             send(Done::BackedUp { kind, results, open, unread, tidy: Tidy::default(), away: None });
         }
         Job::Restore { game, .. } => send(not_restored(&game, format!("Nothing was changed: {LOCKED}."))),
+        Job::OneGame(ask) => send(not_restored(&ask.card, format!("Nothing was changed: {LOCKED}."))),
         Job::Look { game } => {
             send(Done::Looked { id: game.id, view: View { locked: true, ..View::default() }, asked: true })
         }
