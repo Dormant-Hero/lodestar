@@ -13,11 +13,12 @@
   Heroic's window" also works sooner when Heroic doesn't come up.
 - The same wait applies to Heroic, Battle.net, the EA app, Ubisoft Connect and the other launchers Lodestar closes after a
   game.
-- **Steam's main window no longer stays open while Steam processes a game's shaders.** It could stay up when Steam had
-  just been started for the game. Its "Launching…" window also stays out of sight when Steam brings it up twice.
-- The setting "Minimise Steam while a Steam game starts and runs" now says what to expect: on KDE Plasma 6 Steam's
-  windows normally don't appear at all while a game starts. On other desktops they can still show for a moment, and Sway
-  and Hyprland may keep them on the screen.
+- **Steam's main window no longer stays in view while Steam processes a game's shaders.** On KDE it could stay up when
+  Steam had just been started for the game. The "Launching…" window also stays out of sight when Steam brings it up
+  again right away.
+- The setting "Minimise Steam while a Steam game starts and runs" now says what to expect: on KDE Plasma 6 the windows
+  Steam opens for a game normally don't appear at all. On other desktops they can still show for a moment, and Sway and
+  Hyprland may keep them on the screen.
 
 ### Save backups
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the
