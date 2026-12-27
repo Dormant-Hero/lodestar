@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Starting games
+- **A game you start while Steam is still closing no longer gets lost.** After a game, Lodestar closes a Steam it
+  started, which can take a while. Play now waits for that ("Waiting for Steam to finish closing…"), then starts Steam
+  again for your game. You can cancel meanwhile.
+- **If Steam closes before your game has started, Lodestar asks for the game once more**, also when you closed Steam
+  yourself or it crashed. If that doesn't work either, it says so within seconds instead of waiting three minutes, and
+  you can press Play again.
+- **"Show Steam's window" always does something.** When Steam isn't running or has no window open, it opens Steam. "Show
+  Heroic's window" also works sooner when Heroic doesn't come up.
+- The same wait applies to Heroic, Battle.net, the EA app, Ubisoft Connect and the other launchers Lodestar closes after a
+  game.
+
 ### Save backups
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the
   games you played are backed up by themselves once it is back.
