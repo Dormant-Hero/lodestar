@@ -9,6 +9,7 @@ use crate::theme::render::bind::read_var_as;
 use crate::theme::render::expr::{bindings_in, each_written, without_filters};
 use crate::theme::render::{AHEAD, TEXT_SHOWN, looks_ahead};
 use crate::theme::*;
+use std::collections::BTreeSet;
 
 /// The repeat whose items carry a link's address (`{each.url}`).
 const LINKS: &str = "{game.links}";
@@ -164,31 +165,41 @@ impl Walk<'_, '_> {
         let own = e.without_children();
         let states: Vec<Element> =
             c.states.iter().flatten().enumerate().map(|(i, s)| self.state(at, &own, i + 1, s)).collect();
-        let mut read: Vec<&str> = vec![];
-        for e in std::iter::once(e).chain(&states) {
-            each_written(e, &mut |_, text, _| read.push(text));
+        let mut read: Vec<(&str, &str)> = vec![];
+        each_written(e, &mut |setting, text, _| read.push((setting, text)));
+        for set in &states {
+            each_written(set, &mut |_, text, _| read.push(("states", text)));
         }
         match c.action.as_deref() {
-            Some(model::Action::One(a)) => read.push(a),
-            Some(model::Action::Many(list)) => read.extend(list.iter().map(String::as_str)),
+            Some(model::Action::One(a)) => read.push(("action", a)),
+            Some(model::Action::Many(list)) => read.extend(list.iter().map(|a| ("action", a.as_str()))),
             None => {}
         }
-        let mut keys: Vec<&str> = read.into_iter().flat_map(bindings_in).map(without_filters).collect();
-        keys.sort_unstable();
-        keys.dedup();
-        for key in keys {
-            match key.strip_prefix("var.") {
-                Some(name) => self.undeclared(at, name),
-                None if !key.is_empty() && !bindings::known(key) => {
-                    self.add(Level::Warning, at, format!("{{{key}}} is a value Lodestar doesn't know. A typo?"));
+        let (mut vars, mut typos) = (BTreeSet::new(), BTreeSet::new());
+        for (setting, text) in read {
+            for key in bindings_in(text).map(without_filters) {
+                match key.strip_prefix("var.") {
+                    Some(name) => {
+                        vars.insert(name);
+                    }
+                    None if !key.is_empty() && !bindings::known(key) => {
+                        typos.insert((key, setting));
+                    }
+                    None => {}
                 }
-                None => {}
             }
+        }
+        for name in vars {
+            self.undeclared(at, name);
+        }
+        for (key, setting) in typos {
+            let text = format!("“{setting}” uses {{{key}}}, a value Lodestar doesn't know. A typo?");
+            self.add(Level::Warning, at, text);
         }
     }
 
-    /// The lines about state `n` of `own` (an element without its children); the element as it
-    /// is with what the state sets.
+    /// The lines about state `n` of `own` (an element without its children); an element of its
+    /// kind with only what the state sets.
     fn state(&mut self, at: &str, own: &Element, n: usize, s: &State) -> Element {
         if s.when.is_none() {
             self.add(Level::Warning, at, format!("State {n} has no condition (when), so it never applies."));
@@ -207,11 +218,14 @@ impl Walk<'_, '_> {
         for k in set.keys().filter(|k| NOT_CHANGED_YET.contains(&k.as_str())) {
             self.add(Level::Note, at, format!("A state doesn't change “{k}” yet; it stays as the element has it."));
         }
+        let mut alone = set.clone();
+        alone.insert("type".into(), own.kind().into());
+        let alone = Element::from_table(alone);
         let with = own.to_table().map(|mut t| {
             model::merge_table(&mut t, &set);
             Element::from_table(t)
         });
-        let Ok(with) = with else { return own.clone() };
+        let Ok(with) = with else { return alone };
         let unread = |e: &Element| -> Vec<(String, String)> {
             e.unread_values().map(|(k, u)| (k.to_string(), plain_reason(&u.reason))).collect()
         };
@@ -222,7 +236,7 @@ impl Walk<'_, '_> {
         for k in with.common().extra.keys().filter(|k| set.contains_key(*k)) {
             self.add(Level::Warning, at, format!("State {n}: this element has no “{k}”, so it changes nothing."));
         }
-        with
+        alone
     }
 
     /// A line for a variable the part doesn't list under `vars`: it still works, starting empty.

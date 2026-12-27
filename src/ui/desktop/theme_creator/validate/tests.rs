@@ -312,18 +312,21 @@ fn a_variable_on_a_controller_screen_is_no_typo_and_is_named_only_where_it_leave
 }
 
 #[test]
-fn a_typo_in_any_text_of_a_desktop_part_has_one_line() {
+fn a_typo_in_any_text_of_a_desktop_part_has_one_line_which_names_its_setting() {
     for toml in TYPOS {
         let mut f = file("[desktop.views.page]\nelements = [{ type = \"rect\" }]\n");
         f.desktop.views.get_mut(DeskPart::Page).expect("the part").elements[0] =
             Element::from_table(toml::from_str(toml).expect("a table"));
         let lines = check(&f, None);
-        let mut found: Vec<&str> =
-            lines.iter().filter(|f| f.text.ends_with("A typo?")).flat_map(|f| typos(&f.text)).collect();
+        let mut found = vec![];
+        for line in lines.iter().filter(|f| f.text.ends_with("A typo?")) {
+            let key = typos(&line.text)[0];
+            assert!(line.text.contains(&format!("“{key}” uses {{ui.{key}}}")), "{line:?}");
+            found.push(key);
+        }
         let mut want = typos(toml);
         found.sort_unstable();
         want.sort_unstable();
-        want.dedup();
         assert_eq!(found, want, "{toml}");
     }
 }
