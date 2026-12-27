@@ -469,6 +469,9 @@ impl Launcher {
             }
             match job.spawn(&tx) {
                 Ok(()) => {
+                    if state.swap(PRE_SENT, Ordering::SeqCst) == PRE_STOP {
+                        let _ = tx.send(track::Msg::Stop { id });
+                    }
                     if announced {
                         send(LaunchEvent::Started { id });
                     }
@@ -646,7 +649,7 @@ impl Launcher {
 
     /// The launch of `id` hasn't begun yet: its before-start scripts run, or Steam is still closing.
     pub fn is_waiting(&self, id: GameId) -> bool {
-        self.prelaunch.get(&id).is_some_and(|s| s.load(Ordering::SeqCst) != PRE_SPAWNED)
+        self.prelaunch.get(&id).is_some_and(|s| matches!(s.load(Ordering::SeqCst), PRE_PENDING | PRE_CANCELLED))
     }
 
     /// `stop()` for one game of several (one game at a time closing the running one).
@@ -657,6 +660,13 @@ impl Launcher {
         if let Some(state) = self.prelaunch.get(&id)
             && state.compare_exchange(PRE_PENDING, PRE_CANCELLED, Ordering::SeqCst, Ordering::SeqCst).is_ok()
         {
+            return;
+        }
+        // Just being started: the monitor doesn't know it yet, so the pre-launch thread passes it on.
+        if let Some(state) = self.prelaunch.get(&id)
+            && state.compare_exchange(PRE_SPAWNED, PRE_STOP, Ordering::SeqCst, Ordering::SeqCst).is_ok()
+        {
+            self.stop_asked.insert(id);
             return;
         }
         if let Some(tx) = &self.monitor {

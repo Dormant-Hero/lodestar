@@ -7,6 +7,10 @@ use super::*;
 pub(super) const PRE_PENDING: u8 = 0;
 
 pub(super) const PRE_SPAWNED: u8 = 1;
+/// The monitor follows the game: what comes from now on is for it.
+pub(super) const PRE_SENT: u8 = 3;
+/// Cancelled while the game was being started: the monitor is told once it follows it.
+pub(super) const PRE_STOP: u8 = 4;
 
 pub(super) const PRE_CANCELLED: u8 = 2;
 
