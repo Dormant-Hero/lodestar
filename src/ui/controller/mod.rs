@@ -34,6 +34,7 @@ mod prompt;
 mod random;
 mod saves;
 pub(crate) mod settings;
+mod sharing;
 mod sounds;
 mod update;
 mod video_sound;
@@ -842,6 +843,22 @@ impl ControllerUi {
                 self.close_osk(st);
             }
             (Purpose::ApiKey, OskResult::Cancel) => self.close_osk(st),
+            (Purpose::PairCode(_) | Purpose::PairAddress, OskResult::Changed) => {}
+            (Purpose::PairCode(at), OskResult::Done) => {
+                // (Something that isn't a code can be put right: the keyboard stays.)
+                match st.type_pairing_code(at, &o.text) {
+                    Ok(()) => self.close_osk(st),
+                    Err(e) => st.notify_error_unlogged(e),
+                }
+            }
+            (Purpose::PairAddress, OskResult::Done) => match st.pairing_address(&o.text) {
+                Ok(at) => {
+                    self.close_osk(st);
+                    self.ask_pairing_code(at, now);
+                }
+                Err(e) => st.notify_error_unlogged(e),
+            },
+            (Purpose::PairCode(_) | Purpose::PairAddress, OskResult::Cancel) => self.close_osk(st),
         }
     }
 
@@ -875,6 +892,7 @@ impl ControllerUi {
         match m.kind {
             MenuKind::Themes => self.end_theme_preview(st, false),
             MenuKind::SaveBackups(_) => st.close_saves_view(),
+            MenuKind::SharingPair => st.stop_pairing(),
             _ => {}
         }
     }
@@ -1301,6 +1319,7 @@ impl ControllerUi {
         self.follow_prompts(st);
         self.refresh_update(st, now);
         self.refresh_saves(st);
+        self.refresh_sharing(st);
         self.refresh_optiscaler(st, now);
         self.follow_screens(st);
     }

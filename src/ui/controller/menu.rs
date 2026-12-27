@@ -234,6 +234,8 @@ pub enum Act {
     BackUpCategorySaves,
     /// Menu → Library → Save backups: the page of every game's backups (backups.rs).
     BackupsPageMenu,
+    /// Sharing between the player's PCs (sharing.rs).
+    Sharing(super::sharing::SharingAct),
     /// A game on that page (`GameRef::key`): its Restore saves and backups.
     BackupsGame(String),
     /// A backup on it: what it holds, and Restore this backup.
@@ -331,7 +333,7 @@ pub enum Setting {
     SavesCloud(crate::saves::CloudSource),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub label: String,
     pub value: Option<String>,
@@ -424,6 +426,9 @@ pub enum MenuKind {
     SavesKeep,
     /// Menu → Library → Save backups (backups.rs), a game on it, a backup's contents.
     BackupsPage,
+    /// Settings → Share between your PCs, and pairing one over it.
+    Sharing,
+    SharingPair,
     BackupsGame(String),
     BackupContents(std::path::PathBuf),
     /// "Restore latest for several games" and its question.

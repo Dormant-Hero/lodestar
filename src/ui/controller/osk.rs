@@ -19,6 +19,10 @@ pub enum Purpose {
     Command(GameId),
     /// The welcome step's SteamGridDB key (welcome.rs).
     ApiKey,
+    /// The pairing code the PC at this address shows (sharing.rs).
+    PairCode(std::net::SocketAddr),
+    /// The address of a PC to pair with.
+    PairAddress,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -288,6 +292,8 @@ impl Osk {
                 Purpose::LaunchOptions(_) => "e.g. MANGOHUD=1 gamemoderun %command% -novid",
                 Purpose::Command(_) => "Program and arguments, e.g. /usr/bin/game --flag",
                 Purpose::ApiKey => "Paste the key with Ctrl+V, or type it",
+                Purpose::PairCode(_) => "6 digits, on the top row",
+                Purpose::PairAddress => "The other PC shows it on the same page",
             };
             if std::mem::take(&mut self.cursor_to_end) {
                 let id = Self::field_id();
