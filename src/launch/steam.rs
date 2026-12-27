@@ -114,6 +114,17 @@ pub fn with_silent(program: &str, args: &[String]) -> Option<Vec<String>> {
     Some(v)
 }
 
+/// Opens the main window of the Steam that `r` goes through, starting Steam if none runs: the same
+/// command (or the desktop's opener) with that link instead.
+pub fn open_main(r: &super::Resolved) -> crate::model::LaunchSpec {
+    const LINK: &str = "steam://open/main";
+    let (program, args) = match steam_args_at(&r.program, &r.args) {
+        Some(at) => (r.program.clone(), [&r.args[..at], &[LINK.to_string()]].concat()),
+        None => ("xdg-open".to_string(), vec![LINK.to_string()]),
+    };
+    crate::model::LaunchSpec::Command { program, args, cwd: None, env: vec![] }
+}
+
 /// `steam -shutdown` / `flatpak run com.valvesoftware.Steam -shutdown`: asks the running client to
 /// quit (it finishes cloud syncs first).
 pub fn shutdown_argv(flatpak: bool) -> (String, Vec<String>) {

@@ -901,6 +901,8 @@ pub struct Launcher {
     steam_steps: HashMap<GameId, SteamStep>,
     /// Steam launches not started yet whose player asked to see Steam's windows.
     steam_shown: std::collections::HashSet<GameId>,
+    /// What opens Steam's main window, for each launch through it.
+    steam_open: HashMap<GameId, crate::model::LaunchSpec>,
     /// Set by launcher hygiene once the player opened Steam themself while the game started.
     steam_opened: HashMap<GameId, std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Heroic's window, for games on their way through a Heroic started without it.

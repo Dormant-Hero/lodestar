@@ -156,6 +156,7 @@ impl Launcher {
             epic_notes: HashMap::new(),
             steam_steps: HashMap::new(),
             steam_shown: Default::default(),
+            steam_open: Default::default(),
             steam_opened: Default::default(),
             heroic_windows: HashMap::new(),
             steam_eyes: Default::default(),
@@ -346,6 +347,9 @@ impl Launcher {
         let steam = steam::is_through_client(r).then(|| (self.steam_eyes.look)());
         let steam_closes = matches!(steam, Some(steam::State::Closing(_)));
         let starts_steam = steam_closes || steam == Some(steam::State::Gone);
+        if steam.is_some() {
+            self.steam_open.insert(id, steam::open_main(r));
+        }
         let program = check_runnable(r)?;
         let mode = launch_mode(r, plan);
         let folder =
@@ -538,6 +542,7 @@ impl Launcher {
                     self.forget_epic_note(*id);
                     self.steam_steps.remove(id);
                     self.steam_shown.remove(id);
+                    self.steam_open.remove(id);
                     self.steam_opened.remove(id);
                     self.heroic_windows.remove(id);
                     if self.active.contains(id) && !self.started.contains(id) {
@@ -561,6 +566,7 @@ impl Launcher {
                 LaunchEvent::Started { id } => {
                     self.steam_steps.remove(id);
                     self.steam_shown.remove(id);
+                    self.steam_open.remove(id);
                     self.steam_opened.remove(id);
                     self.heroic_windows.remove(id);
                     if !self.started.contains(id) {
@@ -785,16 +791,40 @@ impl Launcher {
     }
 
     /// The player asked to see Steam's windows while `id` starts through Steam: brought to the
-    /// front, and (launcher hygiene) none minimised any more for this launch.
+    /// front, and (launcher hygiene) none minimised any more for this launch. With none there (no
+    /// Steam runs, or it hides in the tray) Steam is opened.
     pub fn show_steam(&mut self, id: GameId) {
         self.steam_shown.insert(id);
+        let open = self.steam_opener(id);
         if self.hygiene_ids.contains(&id)
             && let Some(tx) = &self.hygiene
         {
-            let _ = tx.send(hygiene::Msg::ShowSteam(id));
+            let _ = tx.send(hygiene::Msg::ShowSteam(id, open));
         } else if !cfg!(test) {
-            let _ = std::thread::Builder::new().name("show-steam".into()).spawn(hygiene::show_steam_now);
+            let show = move || hygiene::show_steam_now(&open);
+            let _ = std::thread::Builder::new().name("show-steam".into()).spawn(show);
         }
+    }
+
+    /// Opens Steam's main window, once a Steam that is closing is gone. Why it couldn't is shown to
+    /// the player (`detached`).
+    fn steam_opener(&self, id: GameId) -> hygiene::Opener {
+        let spec = self.steam_open.get(&id).cloned();
+        let (look, log, ctx) =
+            (self.steam_eyes.look.clone(), super::detached::log_path(&self.log_dir, "Steam"), self.ctx.clone());
+        Arc::new(move || {
+            // Unit tests never open the user's real Steam.
+            let Some(spec) = spec.clone().filter(|_| !cfg!(test)) else { return };
+            let (look, log, ctx) = (look.clone(), log.clone(), ctx.clone());
+            log::info!("opening Steam: it has no window to show");
+            let open = move || {
+                steam::closing::wait(&*look, &mut || {}, &|| true);
+                if let Err(e) = super::detached::start(spec, "Steam", log, ctx) {
+                    super::detached::report(format!("Couldn't open Steam: {e}"));
+                }
+            };
+            let _ = std::thread::Builder::new().name("open-steam".into()).spawn(open);
+        })
     }
 
     /// Heroic's window for `id`, on its way through a Heroic started without it (None: not such a

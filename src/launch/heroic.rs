@@ -253,8 +253,9 @@ impl Watch {
         let past = |t: Option<Instant>, d: Duration| t.is_some_and(|t| now.saturating_duration_since(t) >= d);
         let ready = past(self.page, PAGE_READY) || past(self.main, MAIN_READY);
         // With no Heroic there, opening it starts it, with its window (unless Heroic's own setting
-        // starts it in the tray).
-        let can_open = ready || self.gone.is_some();
+        // starts it in the tray); one that never came had as long as one that needs its page.
+        let never = !self.seen && past(Some(self.sent), MAIN_READY);
+        let can_open = ready || never || self.gone.is_some();
         if self.asked && can_open {
             return Some(Why::Player);
         }

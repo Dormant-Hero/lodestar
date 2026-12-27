@@ -49,6 +49,25 @@ fn quiet_start_of_a_resolved_steam_game() {
 }
 
 #[test]
+fn steams_window_is_opened_the_way_the_game_went() {
+    use crate::launch::{Resolved, ResolvedKind, finish};
+    use crate::model::LaunchSpec;
+    let open = |program: &str, args: &[&str]| {
+        let env = vec![("MANGOHUD".to_string(), "1".to_string())];
+        let r: Resolved = finish(program.into(), s(args), env, None, ResolvedKind::Steam { appid: 570 }, vec![]);
+        let LaunchSpec::Command { program, args, env, .. } = open_main(&r) else { panic!() };
+        assert!(env.is_empty(), "the game's own options aren't Steam's");
+        format!("{program} {}", args.join(" "))
+    };
+    assert_eq!(open("/usr/bin/steam", &["-silent", "steam://rungameid/570"]), "/usr/bin/steam steam://open/main");
+    assert_eq!(
+        open("flatpak", &["run", "com.valvesoftware.Steam", "steam://rungameid/570"]),
+        "flatpak run com.valvesoftware.Steam steam://open/main"
+    );
+    assert_eq!(open("xdg-open", &["steam://rungameid/570"]), "xdg-open steam://open/main");
+}
+
+#[test]
 fn shutdown_argv_native_and_flatpak() {
     assert_eq!(shutdown_argv(false), ("steam".to_string(), s(&["-shutdown"])));
     assert_eq!(shutdown_argv(true), ("flatpak".to_string(), s(&["run", "com.valvesoftware.Steam", "-shutdown"])));
