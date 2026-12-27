@@ -364,7 +364,7 @@ impl IdleWatch {
 // ---------------------------------------------------------------------------------------------
 // The launch side
 
-fn now_unix() -> u64 {
+pub fn now_unix() -> u64 {
     SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
