@@ -35,6 +35,9 @@ impl EditDlg {
         {
             hint_text(ui, h.why(), pal);
         }
+        if own.is_some() || self.itch.prefix.is_some() {
+            hint_text(ui, ITCH_SAVES, pal);
+        }
         let Some(scan) = own else { return };
         hint_text(ui, ITCH_UPDATES, pal);
         self.program_row(ui, &scan, held == Some(ItchHeld::NoProgram), &programs, pal);
@@ -178,7 +181,7 @@ mod tests {
         let g = game(None);
         let mut d = EditDlg::from_game(&g, 0);
         let t = texts(&mut d);
-        for line in ["a.exe", "Automatic (two)", "/p", ITCH_UPDATES] {
+        for line in ["a.exe", "Automatic (two)", "/p", ITCH_UPDATES, "are kept apart"] {
             assert!(t.contains(line), "{line} in {t}");
         }
         assert_eq!(d.build_edits(&g.edits).itch, ItchProton::default(), "nothing touched, nothing saved");
@@ -190,6 +193,8 @@ mod tests {
         // With the itch app there is nothing to set.
         d.launch_via = Some("itch".into());
         assert_eq!(texts(&mut d), "");
+        d.itch.prefix = Some("/p".into());
+        assert!(texts(&mut d).contains("are kept apart"), "it was started with Proton before");
     }
 
     #[test]

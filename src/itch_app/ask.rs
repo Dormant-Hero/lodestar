@@ -112,9 +112,12 @@ impl AskKind {
                 "{NEW} You have played it with the itch app, but Lodestar can't tell where its saves are, so it can't \
                  copy them. With Proton the game may start from the beginning."
             ),
-            AskKind::Failed => "The game closed with an error soon after it started. The itch app may do better: it \
-                                starts from now on with that. Edit → Installation changes it back."
-                .into(),
+            AskKind::Failed => {
+                "The game closed with an error soon after it started. The itch app may do better: the game \
+                                then starts with that from now on, without the saves you made with Proton. You can \
+                                change it back in Edit → Installation."
+                    .into()
+            }
         }
     }
 

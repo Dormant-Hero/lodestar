@@ -253,6 +253,10 @@ pub struct ItchGame {
 /// Said wherever a game from itch is set to start without the itch app.
 pub const ITCH_UPDATES: &str = "Updates come when you open the itch app.";
 
+/// Said where the player can switch a game that has been played both ways.
+pub const ITCH_SAVES: &str = "Saves made with Proton and with the itch app are kept apart. Only the first \
+                              start on Automatic offers to copy them.";
+
 /// Why a Windows game from itch stays with the itch app by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
