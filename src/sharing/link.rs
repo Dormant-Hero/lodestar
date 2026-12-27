@@ -441,6 +441,11 @@ impl Link {
 
     /// Say that nothing more comes, and hang up.
     pub fn close(mut self) {
+        self.end();
+    }
+
+    /// The same for one that is still held by someone: whatever is read or written next fails.
+    pub fn end(&mut self) {
         self.within(Duration::from_millis(500));
         self.tls.send_close_notify();
         let _ = self.tls.write_tls(&mut self.sock);

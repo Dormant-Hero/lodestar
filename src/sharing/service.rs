@@ -5,15 +5,18 @@
 //! Dropping the [`Service`] ends it all. While it isn't there nothing listens and nothing is sent.
 //!
 //! The app hears of what it has to keep by [`Event`]s, and shows [`Status`].
+#![allow(dead_code, unused_imports)] // (Used once the app asks for saves.)
 
 mod links;
 mod pairing;
+mod saves;
 
 pub use super::identity::PublicKey;
 pub use links::Trouble;
 #[cfg(test)]
 pub use pairing::Other;
 pub use pairing::{Pairing, Step, typed_address};
+pub use saves::{Asked, Asker, Got, Not, Progress, Question};
 
 use super::find::Finder;
 use super::home::{Network, NoNetwork};
@@ -134,6 +137,7 @@ struct Inner {
     /// Paired PCs: how the last call ended, when the next one is due, where they answered.
     calls: Mutex<BTreeMap<PublicKey, Calls>>,
     events: Sender<Event>,
+    questions: Sender<Question>,
     commands: Sender<Command>,
     wake: Box<dyn Fn() + Send + Sync>,
     stopped: AtomicBool,
@@ -155,6 +159,7 @@ struct Calls {
 pub struct Service {
     inner: Arc<Inner>,
     events: Receiver<Event>,
+    questions: Receiver<Question>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -167,6 +172,7 @@ fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
 impl Service {
     pub fn start(s: Start) -> Service {
         let (events, heard) = unbounded();
+        let (questions, asked) = unbounded();
         let (commands, orders) = unbounded();
         let paired: BTreeSet<PublicKey> = s.paired.iter().map(|(k, _)| *k).collect();
         let calls = s.paired.into_iter().map(|(k, at)| (k, Calls { at, ..Default::default() })).collect();
@@ -181,6 +187,7 @@ impl Service {
             status: Mutex::default(),
             calls: Mutex::new(calls),
             events,
+            questions,
             commands,
             wake: s.wake,
             stopped: AtomicBool::new(false),
@@ -201,7 +208,7 @@ impl Service {
         };
         let thread = std::thread::Builder::new().name("sharing".into()).spawn(move || keeper.run(&orders));
         let thread = thread.map_err(|e| log::warn!("sharing: no thread: {e}")).ok();
-        Service { inner, events: heard, thread }
+        Service { inner, events: heard, questions: asked, thread }
     }
 
     fn send(&self, c: Command) {
@@ -244,6 +251,16 @@ impl Service {
     /// The next thing to keep.
     pub fn next_event(&self) -> Option<Event> {
         self.events.try_recv().ok()
+    }
+
+    /// The next thing a paired PC wants of this one.
+    pub fn next_question(&self) -> Option<Question> {
+        self.questions.try_recv().ok()
+    }
+
+    /// To ask `key`'s PC.
+    pub fn asker(&self, key: PublicKey) -> Asker {
+        Asker { inner: self.inner.clone(), key }
     }
 }
 

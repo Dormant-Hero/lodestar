@@ -5,11 +5,16 @@
 //! may be the only one that can call (a firewall), so the caller says which way round it is, and
 //! opens one of each when both are missing ([`Way`]).
 
+use super::super::games::Told;
 use super::super::identity::PublicKey;
 use super::super::link::{self, HangUp, Link};
 use super::super::pair::clean_name;
 use super::super::wire;
+use super::saves::{Answering, LIST};
 use super::{Event, Inner};
+use crate::model::GameId;
+use crate::saves::received::No;
+use crate::saves::received::note::State;
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -60,6 +65,20 @@ struct Hello {
 pub(super) enum Request {
     /// Are you there?
     Ping,
+    /// What games are there, from the one at this place on?
+    Games { from: usize },
+    /// `game`'s saves, unless they are `known`.
+    Saves {
+        game: GameId,
+        #[serde(default)]
+        known: Option<String>,
+    },
+    /// Are its saves still these, with nobody changing them? They are put in their place now.
+    Still { game: GameId, digest: String },
+    /// They are.
+    Settled { game: GameId, theirs: GameId, digest: String, state: State },
+    /// Would you like to have the saves of these?
+    Offer { games: Vec<GameId> },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -68,6 +87,23 @@ pub(super) enum Answer {
     Pong,
     /// This Lodestar doesn't know the question (it is an older one).
     Unknown,
+    /// Still at it.
+    Wait,
+    Yes,
+    No(No),
+    Games {
+        games: Vec<Told>,
+        more: bool,
+    },
+    /// The zip comes next, `size` bytes. `held`: what isn't in it (`saves::worker::pcs::Made`).
+    Saves {
+        size: u64,
+        sha: String,
+        state: State,
+        held: Vec<(usize, String)>,
+    },
+    /// Those that are known.
+    Same,
 }
 
 /// What an open connection is there for.
@@ -137,7 +173,6 @@ impl Links {
     }
 
     /// Give `key`'s PC something to do. False: this PC can't ask it now.
-    #[allow(dead_code)]
     pub fn ask(&self, key: &PublicKey, job: Job) -> bool {
         self.askers.get(key).is_some_and(|(_, jobs)| jobs.send(job).is_ok())
     }
@@ -312,7 +347,7 @@ fn run(slot: Slot, link: Link, key: PublicKey, kind: Kind) {
     let done = std::thread::Builder::new().name(name.into()).spawn(move || {
         let end = match jobs {
             Some(jobs) => ask(link, &jobs),
-            None => answer(link),
+            None => answer(link, Answering { inner: &slot.inner, from: key, told: vec![] }),
         };
         if let Err(e) = end {
             log::debug!("sharing: a connection ended: {e}");
@@ -350,13 +385,13 @@ fn ask(mut link: Link, jobs: &Receiver<Job>) -> Result<(), wire::Error> {
 }
 
 /// Answer what the other PC asks.
-fn answer(mut link: Link) -> Result<(), wire::Error> {
+fn answer(mut link: Link, mut with: Answering) -> Result<(), wire::Error> {
     loop {
         link.within(3 * PING);
-        let asked: serde_json::Value = wire::receive(&mut link, wire::SMALL)?;
+        let asked: serde_json::Value = wire::receive(&mut link, LIST)?;
         link.within(HELLO);
         match serde_json::from_value(asked) {
-            Ok(Request::Ping) => wire::send(&mut link, &Answer::Pong)?,
+            Ok(asked) => with.answer(&mut link, asked)?,
             Err(_) => wire::send(&mut link, &Answer::Unknown)?,
         }
     }

@@ -1,21 +1,22 @@
 use super::*;
 use crate::sharing::home::loopback;
 use crate::sharing::pair::{self, greet};
+use saves::Asked;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
 const SOON: Duration = Duration::from_secs(8);
 
-fn id() -> Identity {
+pub(super) fn id() -> Identity {
     Identity::read(&Identity::new_key().unwrap()).unwrap()
 }
 
-fn home() -> SharedNetwork {
+pub(super) fn home() -> SharedNetwork {
     let n = loopback();
     SharedNetwork { profile: n.profile, gateway: n.gateway, name: n.name, announced: "00".repeat(10) }
 }
 
-fn start(
+pub(super) fn start(
     me: &Identity,
     name: &str,
     paired: Vec<(PublicKey, Option<SocketAddr>)>,
@@ -32,7 +33,7 @@ fn start(
     })
 }
 
-fn until(mut what: impl FnMut() -> bool) -> bool {
+pub(super) fn until(mut what: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + SOON;
     while Instant::now() < end {
         if what() {
@@ -44,7 +45,7 @@ fn until(mut what: impl FnMut() -> bool) -> bool {
 }
 
 /// Where `s` answers.
-fn at(s: &Service) -> SocketAddr {
+pub(super) fn at(s: &Service) -> SocketAddr {
     assert!(until(|| matches!(s.status().place, Place::On(..))), "{:?}", s.status().place);
     let Place::On(_, at) = s.status().place else { unreachable!() };
     at
@@ -54,7 +55,7 @@ fn step(s: &Service) -> Option<Step> {
     s.status().pairing.map(|p| p.step)
 }
 
-fn connected(s: &Service, key: PublicKey) -> bool {
+pub(super) fn connected(s: &Service, key: PublicKey) -> bool {
     s.status().pcs.get(&key).is_some_and(|p| p.connected)
 }
 
@@ -563,16 +564,59 @@ fn two_pcs_on_a_network_of_their_own() {
     s.stop_pairing();
     let together = |now: &Status| now.pcs.len() == 1 && now.pcs.values().all(|p| p.connected);
     eventually(&s, &together);
-    say("connected");
     if std::env::var("TWO_PCS_PAIR_ONLY").is_ok() {
+        say("connected");
         wait(&format!("connected-{}", !shows));
         return;
     }
+    // Saves are on their way when the cable is pulled: nothing of them stays. Then they come whole.
+    let other = *s.status().pcs.keys().next().unwrap();
+    let (zip, from) = (folder.join("saves.zip"), folder.join("from"));
+    let bytes = vec![7u8; 3_000_000];
+    let answer = |file: &std::path::Path| {
+        let mut asked = None;
+        assert!(until(|| {
+            asked = s.next_question().map(|q| q.what);
+            asked.is_some()
+        }));
+        let Some(Asked::Saves { game: 7, reply, .. }) = asked else { panic!("another question") };
+        reply.send(Ok(Some(saves::tests::made(file.into(), &bytes)))).unwrap();
+    };
+    let get = |progress: &Progress| s.asker(other).saves(7, None, from.clone(), progress.clone());
+    let mut half = None;
+    let mut coming = None;
+    if shows {
+        let slow = folder.join("slow.zip");
+        saves::tests::fifo(&slow);
+        answer(&slow);
+        let mut f = std::fs::File::options().write(true).open(&slow).unwrap();
+        f.write_all(&bytes[..1_000_000]).unwrap();
+        half = Some(f);
+    } else {
+        let progress = Progress::default();
+        coming = Some(get(&progress));
+        assert!(until(|| progress.now().0 > 500_000), "{:?}", progress.now());
+    }
+    say("connected");
     wait("pulled");
+    if let Some(got) = coming {
+        assert_eq!(got.recv_timeout(Duration::from_secs(45)).unwrap(), Err(Not::Connected));
+        assert_eq!(std::fs::read_dir(&from).unwrap().count(), 0);
+    }
+    drop(half);
     eventually(&s, &|now| !together(now));
     say("alone");
     wait("plugged");
     eventually(&s, &together);
+    if shows {
+        std::fs::write(&zip, &bytes).unwrap();
+        answer(&zip);
+    } else {
+        // (The way to ask may be back a moment after the way to be asked.)
+        assert!(until(|| s.inner.links.lock().has(&other, links::Kind::Asking)));
+        let got = get(&Progress::default()).recv_timeout(Duration::from_secs(30)).unwrap().unwrap().unwrap();
+        assert!(std::fs::read(&got.zip).unwrap() == bytes);
+    }
     say("again");
     wait("done");
 }
