@@ -33,6 +33,7 @@ fn list() -> Manifest {
             "Made-up Quest",
             vec![
                 file("<xdgData>/madeup", "save", "linux"),
+                file("<xdgData>/madeup-more", "save", "linux"),
                 file("<xdgData>/madeup/video.cfg", "config", "linux"),
                 file("<winLocalAppData>/MadeUp", "save", "windows"),
             ],
@@ -474,6 +475,29 @@ fn going_back_by_hand_leaves_no_mix() {
     assert_eq!(desk.all(), saves(&[("auto_40.sav", "forty")]));
     // The laptop hears that it was by hand.
     assert_eq!(lap.get(&desk, false).unwrap_err(), Stand::Ask(vec![Doubt::PutBack, Doubt::MostGo]));
+}
+
+/// A folder that only the other PC had saves in isn't in the backup from before: what came to it stays, and is told.
+#[test]
+fn what_stays_from_the_other_pc_is_told() {
+    let (desk, lap) = (pc("4"), pc("12"));
+    desk.save("slot.sav", "mine");
+    lap.save("slot.sav", "one");
+    put(&lap.home.join(".local/share/madeup-more/extra.sav"), "extra");
+    let t = desk.get(&lap, true).unwrap();
+    let extra = desk.home.join(".local/share/madeup-more/extra.sav");
+    assert!(extra.exists());
+    let job = Job::Restore { game: desk.game.clone(), backup: t.restored.undo.unwrap(), agreed: vec![] };
+    let mut l = Some((desk.ctx.paths.cache_dir.clone(), list()));
+    let told = RefCell::new(None);
+    let done = |d: Done| {
+        if let Done::Restored { result, .. } = d {
+            *told.borrow_mut() = Some(result.unwrap().from_other_pc);
+        }
+    };
+    do_job(&desk.ctx, job, &mut l, &desk.running, &done, &|| false);
+    assert_eq!(desk.all(), saves(&[("slot.sav", "mine")]));
+    assert_eq!((told.into_inner(), extra.exists()), (Some(1), true));
 }
 
 /// A hundred rounds of playing here and there, getting saves, answers, cut-offs and news that doesn't arrive: what

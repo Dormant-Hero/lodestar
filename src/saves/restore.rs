@@ -158,6 +158,9 @@ pub struct Restored {
     pub left: Vec<(PathBuf, super::aim::Why)>,
     /// Where the game has saves in another folder too (filled in by the worker).
     pub two: Vec<super::aim::Two>,
+    /// How many files that another PC's saves had added are there still, back to what was there before those came
+    /// (filled in by the worker).
+    pub from_other_pc: usize,
     /// What else to know of an emulated game's saves (filled in by the worker).
     pub emulated: Vec<String>,
 }
@@ -1413,7 +1416,20 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         }
         let (undo, kept, emulated) = (None, vec![], vec![]);
         let (two, put_away) = (vec![], 0);
-        return Ok(Restored { written: 0, same: true, undo, left_alone, put_away, kept, moved, left, two, emulated });
+        let from_other_pc = 0;
+        return Ok(Restored {
+            written: 0,
+            same: true,
+            undo,
+            left_alone,
+            put_away,
+            kept,
+            moved,
+            left,
+            two,
+            from_other_pc,
+            emulated,
+        });
     }
     // Room for the staged files on each drive.
     let mut need: std::collections::HashMap<usize, u64> = Default::default();
@@ -1673,6 +1689,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
         moved,
         left,
         two: vec![],
+        from_other_pc: 0,
         emulated: vec![],
     })
 }

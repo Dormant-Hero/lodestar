@@ -1047,9 +1047,8 @@ impl PutBack<'_> {
         };
         // Back to how it was before another PC's saves came: the files those added go.
         let ours = index.kind == Kind::BeforeRestore && backup.starts_with(&ctx.folder);
-        let came = index.other_pc.iter().filter(|_| ours).flat_map(|o| &o.came);
-        let mut out: Vec<PathBuf> =
-            came.map(PathBuf::from).filter(|p| places.hold(p) || places.holds_file(p)).collect();
+        let came = || index.other_pc.iter().filter(|_| ours).flat_map(|o| &o.came).map(PathBuf::from);
+        let mut out: Vec<PathBuf> = came().filter(|p| places.hold(p) || places.holds_file(p)).collect();
         let still = |made: Option<&archive::Index>| pc.as_ref().map_or(Ok(()), |pc| pc.still(made));
         out.extend(pc.iter().flat_map(|pc| pc.away.iter().cloned()));
         let gone = || {
@@ -1101,6 +1100,8 @@ impl PutBack<'_> {
         });
         if let Ok(r) = &mut result {
             r.two = two;
+            // (Those in a folder that had no saves here, or that others share, aren't taken out.)
+            r.from_other_pc = came().filter(|p| std::fs::symlink_metadata(p).is_ok()).count();
             r.emulated = places.emu.iter().flat_map(|e| e.restore_notes()).collect();
             r.emulated.extend(now_at.ok().and_then(|at| shared_note(game, index.clone(), at, &left)));
         }

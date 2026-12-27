@@ -746,6 +746,7 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
     t.extend(two_line(&r.two, true, home));
     t.extend(kept_note(r));
     t.extend(left_folders_note(r, home));
+    t.extend(from_other_pc_note(r));
     t.extend(left_alone_note(r));
     t.join(" ")
 }
@@ -753,7 +754,12 @@ pub fn restore_notes(r: &crate::saves::restore::Restored, home: &Path) -> String
 /// Of [`restore_notes`], what isn't as the player would expect.
 fn notes_told(r: &crate::saves::restore::Restored, home: &Path) -> String {
     let two = two_line(&r.two, true, home);
-    two.into_iter().chain(kept_note(r)).chain(left_folders_note(r, home)).collect::<Vec<_>>().join(" ")
+    two.into_iter()
+        .chain(kept_note(r))
+        .chain(left_folders_note(r, home))
+        .chain(from_other_pc_note(r))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The files that changed while it ran, when there are any.
@@ -765,6 +771,12 @@ fn kept_note(r: &crate::saves::restore::Restored) -> Option<String> {
              \".before-restore\"."
         )
     })
+}
+
+/// What another PC's saves had added that is there still, when there is any.
+fn from_other_pc_note(r: &crate::saves::restore::Restored) -> Option<String> {
+    let n = r.from_other_pc;
+    (n > 0).then(|| format!("{n} file(s) that came with the saves from the other PC are still there."))
 }
 
 /// The save folders of the backup that weren't put back, when there are any.
