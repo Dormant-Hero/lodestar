@@ -1,9 +1,11 @@
 #!/bin/sh
 # Two PCs and a router made up of network namespaces, cut off from the real network: runs the
 # ignored test two_pcs_on_a_network_of_their_own on both PCs at once.
-#   tests/sharing-two-pcs.sh <test program> [block]
+#   tests/sharing-two-pcs.sh <test program> [block|deaf|unheard]
 # TWO_PCS_PAIR_ONLY=1: over once they are paired and connected.
 # block: the PC that shows the code can't call the other one (as a firewall there would do).
+# deaf: the PC that shows the code gets no calls: its firewall drops them without a word, as ufw does.
+# unheard: the PC that types the code gets no calls and doesn't hear of the other one: its address is typed.
 set -eu
 if [ -z "${TWO_PCS:-}" ]; then
     TWO_PCS=$(mktemp -d)
@@ -33,6 +35,23 @@ pc laptop 3
 if [ "${2:-}" = block ]; then
     nsenter -t "$desktop" -n ip rule add ipproto tcp dport 28757 prohibit
 fi
+# (What comes in at a PC is dropped: its process, the protocol's number, the port.)
+drops() {
+    nsenter -t "$1" -n tc filter add dev eth0 parent ffff: protocol ip u32 \
+        match ip protocol "$2" 0xff match ip dport "$3" 0xffff action drop
+}
+case "${2:-}" in
+deaf)
+    nsenter -t "$desktop" -n tc qdisc add dev eth0 ingress
+    drops "$desktop" 6 28757
+    ;;
+unheard)
+    nsenter -t "$laptop" -n tc qdisc add dev eth0 ingress
+    drops "$laptop" 6 28757
+    drops "$laptop" 17 5353
+    export TWO_PCS_TYPED=10.77.0.2
+    ;;
+esac
 run() {
     # (With its own list of network cards.)
     exec nsenter -t "$1" -n unshare -m sh -c 'mount -t sysfs net /sys && exec "$@"' sh \

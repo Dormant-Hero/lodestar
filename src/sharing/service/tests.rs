@@ -550,11 +550,17 @@ fn two_pcs_on_a_network_of_their_own() {
     } else {
         s.pair(Side::Types);
         wait("code");
-        // Found by itself, no address is typed.
-        eventually(&s, &|now| now.pairing.as_ref().is_some_and(|p| p.others.len() == 1));
-        let other = s.status().pairing.unwrap().others.remove(0);
-        assert_eq!(other.name, "Desktop");
-        s.type_code(SocketAddr::new(other.ip, PORT), std::fs::read_to_string(&code).unwrap());
+        let ip = match std::env::var("TWO_PCS_TYPED") {
+            Ok(typed) => typed.parse().unwrap(),
+            // Found by itself, no address is typed.
+            Err(_) => {
+                eventually(&s, &|now| now.pairing.as_ref().is_some_and(|p| p.others.len() == 1));
+                let other = s.status().pairing.unwrap().others.remove(0);
+                assert_eq!(other.name, "Desktop");
+                other.ip
+            }
+        };
+        s.type_code(SocketAddr::new(ip, PORT), std::fs::read_to_string(&code).unwrap());
     }
     eventually(&s, &|now| match now.pairing.as_ref().map(|p| &p.step) {
         Some(Step::Done(_)) => true,
