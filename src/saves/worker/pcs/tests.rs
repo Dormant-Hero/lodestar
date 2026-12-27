@@ -294,6 +294,17 @@ fn what_isnt_sent() {
     desk.save("slot.sav", "one");
     let made = desk.make().unwrap();
     assert_eq!(made.held, [(0, "video.cfg".to_string())]);
+    // Nor what may hold a login; that PC hears it isn't missing.
+    desk.save("session_token.dat", "secret");
+    desk.save("Cookies", "secret");
+    desk.save("account_save1.sav", "a save");
+    let with = desk.make().unwrap();
+    let names: Vec<String> = archive::read_index(&with.zip).unwrap().files.into_iter().map(|f| f.rel).collect();
+    assert_eq!(names, ["account_save1.sav", "slot.sav"]);
+    assert_eq!(with.held.len(), 3);
+    for n in ["session_token.dat", "Cookies", "account_save1.sav"] {
+        fs::remove_file(desk.saves().join(n)).unwrap();
+    }
     // No path of this PC's goes with it.
     let index = archive::read_index(&made.zip).unwrap();
     assert_eq!(

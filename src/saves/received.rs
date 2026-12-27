@@ -60,7 +60,7 @@ pub enum No {
 pub struct Gathered {
     pub plan: archive::Plan,
     pub about: archive::About,
-    /// Files in the plan's folders that are left out of it: (folder, file).
+    /// Files in the plan's folders that are left out of it, settings and what may hold a login: (folder, file).
     pub held: Vec<(usize, String)>,
     /// All of the game's files here, with what isn't sent.
     pub whole: Vec<RootIn>,
@@ -110,7 +110,12 @@ pub fn gather(g: &GameInfo, env: &Env, m: Option<&Manifest>, backed: &[CloudSour
         let name = p.file_name().unwrap_or_default().to_string_lossy();
         let by_name =
             g.emu.is_none() && super::names::surely_no_save(&name) && !entry.is_some_and(|e| e.names_save(&name));
-        by_name || l.settings.contains(p)
+        // (Never sent, unless it is a save by its name or the list's: that PC keeps its own.)
+        let login = g.emu.is_none()
+            && find::is_login(&name)
+            && !super::names::save_stem(&super::names::split(&name).0)
+            && !entry.is_some_and(|e| e.names_save(&name));
+        by_name || login || l.settings.contains(p)
     };
     let mut roots = vec![];
     let mut held = vec![];
