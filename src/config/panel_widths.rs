@@ -45,6 +45,17 @@ impl DesktopConfig {
             SidePanel::Details => &mut c.details_width,
         } = Some(width);
     }
+
+    /// Whether the player dragged a panel with the theme of this identity.
+    pub fn keeps_panel_widths(&self, identity: &str) -> bool {
+        self.theme_choices.get(identity).is_some_and(|c| *c != DesktopThemeChoices::default())
+    }
+
+    /// Back to the usual widths with the theme of this identity; nothing about it is written
+    /// then.
+    pub fn forget_panel_widths(&mut self, identity: &str) {
+        self.theme_choices.remove(identity);
+    }
 }
 
 #[cfg(test)]
@@ -66,6 +77,12 @@ mod tests {
         assert_eq!(back.desktop.panel_width("lodestar.ambient", SidePanel::Sidebar), None);
         assert_eq!(back.desktop.panel_width("lodestar.lodestar", SidePanel::List), None);
         assert_eq!(toml::to_string_pretty(&back).unwrap(), text);
+
+        c.desktop.set_panel_width("dir.night", SidePanel::Sidebar, 300.0);
+        c.desktop.forget_panel_widths("lodestar.ambient");
+        assert!(!c.desktop.keeps_panel_widths("lodestar.ambient") && c.desktop.keeps_panel_widths("dir.night"));
+        c.desktop.forget_panel_widths("dir.night");
+        assert_eq!(toml::to_string_pretty(&c).unwrap(), toml::to_string_pretty(&Config::default()).unwrap());
     }
 
     /// A file from before widths were kept says the same after a save, and what a later

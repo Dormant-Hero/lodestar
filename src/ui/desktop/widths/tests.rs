@@ -3,7 +3,8 @@ use crate::config::DesktopView;
 use crate::library::Library;
 use crate::model::Source;
 use crate::theme::parts::Part;
-use crate::ui::desktop::tests::fake_game;
+use crate::ui::desktop::settings;
+use crate::ui::desktop::tests::{drawn_at, fake_game, frame_of, window};
 use egui::{Event, PointerButton, pos2};
 
 /// The desktop window over a home of its own, drawn frame by frame.
@@ -41,11 +42,13 @@ impl Window {
         w
     }
 
+    fn input(&self, events: Vec<Event>) -> egui::RawInput {
+        egui::RawInput { events, ..window(self.width) }
+    }
+
     fn frame(&mut self, events: Vec<Event>) {
         let ctx = self.st.ctx().clone();
-        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(self.width, 900.0)));
-        let input = egui::RawInput { events, screen_rect, ..Default::default() };
-        let mut out = ctx.run_ui(input, |ui| {
+        let mut out = ctx.run_ui(self.input(events), |ui| {
             self.root = ui.scope_id();
             self.ui.show(ui, &mut self.st);
         });
@@ -101,6 +104,16 @@ impl Window {
             self.frame(vec![Event::PointerMoved(at(i as f32 / 8.0))]);
         }
         at(1.0)
+    }
+
+    /// Open Settings → Appearance: where the button for the usual widths is, if it is offered.
+    fn reset_button(&mut self) -> Option<Rect> {
+        self.ui.dlg.settings = Some(settings::SettingsDlg::new(settings::Tab::Appearance));
+        self.settle();
+        let input = self.input(vec![]);
+        let shown = frame_of(&mut self.ui, &mut self.st, input);
+        let row = drawn_at(&shown, "Back to the usual panel widths")?;
+        shown.iter().find(|(r, g)| g.text() == "Reset" && r.y_range().intersects(row.y_range())).map(|(r, _)| *r)
     }
 
     /// Flick the panel shut: the last move and the release arrive in one frame.
@@ -269,6 +282,32 @@ fn wide_panels_leave_the_page_its_room_in_a_small_window() {
     assert_eq!(page(&w), 240.0);
     w.settle();
     assert_eq!(page(&w), 240.0);
+}
+
+/// Settings → Appearance has the way back, only while the theme in use has a dragged panel, and
+/// it changes no other theme.
+#[test]
+fn settings_bring_the_usual_widths_back() {
+    let mut w = Window::new(DesktopView::Grid);
+    w.st.config.desktop.own_windows = false;
+    let usual = (w.width_of(SidePanel::Sidebar), w.width_of(SidePanel::Details));
+    w.drag(SidePanel::Sidebar, 90.0);
+    w.theme("Lodestar Ambient");
+    assert!(w.reset_button().is_none(), "nothing was dragged in this theme");
+    w.ui.dlg.settings = None;
+    w.settle();
+    w.drag(SidePanel::Sidebar, 50.0);
+    w.drag(SidePanel::Details, -30.0);
+    let reset = w.reset_button().expect("offered").center();
+    w.frame(vec![Event::PointerMoved(reset)]);
+    w.frame(vec![button(reset, true)]);
+    w.frame(vec![button(reset, false)]);
+    assert!(w.reset_button().is_none(), "nothing left to bring back");
+    w.ui.dlg.settings = None;
+    w.settle();
+    assert_eq!((w.width_of(SidePanel::Sidebar), w.width_of(SidePanel::Details)), usual);
+    w.theme("Lodestar");
+    assert!(near(w.width_of(SidePanel::Sidebar), usual.0 + 90.0));
 }
 
 /// Pulling the edge past the smallest width closes the panel, as it always did, slowly or in
