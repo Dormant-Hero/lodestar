@@ -114,6 +114,9 @@ pub struct OtherPc<'a> {
     pub asked: bool,
     /// The backup folder has to be there ([`archive::About::there`]).
     pub there: bool,
+    /// It isn't there now. (Reading the undo backup's saves took a while, and nothing was read from it, as a
+    /// backup of its own would be. Where its drive goes, an empty folder may stay.)
+    pub gone: &'a dyn Fn() -> bool,
 }
 
 /// A backup's save folders as they are now, and those of them a restore leaves alone.
@@ -1337,6 +1340,9 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             }),
             ..Default::default()
         };
+        if req.other_pc.as_ref().is_some_and(|pc| (pc.gone)()) {
+            return Err(Error::Undo("the backup folder isn't there".into()));
+        }
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;
         if made.files.len() != plan.roots.iter().map(|r| r.files.len()).sum::<usize>() && req.other_pc.is_some() {
             let _ = std::fs::remove_file(&path);

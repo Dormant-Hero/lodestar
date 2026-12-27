@@ -88,7 +88,7 @@ impl Fx {
         still: &dyn Fn(Option<&Index>) -> Result<(), String>,
         f: Faults,
     ) -> Result<Restored, Error> {
-        let pc = OtherPc { whole: self.whole(), still, asked: false, there: false };
+        let pc = OtherPc { whole: self.whole(), still, asked: false, there: false, gone: &|| false };
         let req = Request {
             backup: &self.zip,
             game: game(),

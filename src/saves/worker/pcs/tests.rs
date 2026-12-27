@@ -594,3 +594,42 @@ fn a_broken_list_of_backups_put_back_is_asked_about() {
     lap.save("slot.sav", "three");
     desk.get(&lap, false).unwrap();
 }
+
+/// The drive with the backup folder goes right before the undo backup is written: nothing is replaced, and no
+/// backup lands in the empty folder that may stay where the drive was.
+#[test]
+fn a_backup_drive_that_goes_changes_nothing() {
+    for stays in [true, false] {
+        let (mut desk, lap) = (pc("4"), pc("12"));
+        desk.ctx.chosen = true;
+        crate::saves::away::make(&desk.ctx.paths.data_dir, &desk.ctx.folder).unwrap();
+        desk.save("slot.sav", "mine");
+        lap.save("slot.sav", "one");
+        desk.get(&lap, true).unwrap();
+        lap.save("slot.sav", "two");
+        let came = desk.came(&lap.make().unwrap());
+        let shown = desk.compare(&came).unwrap().shown;
+        let (mount, drive) = (desk.ctx.folder.clone(), desk.ctx.folder.with_file_name("drive"));
+        let (from, to) = (mount.clone(), drive.clone());
+        BEFORE_WRITING.set(Some(Box::new(move || {
+            fs::rename(&from, &to).unwrap();
+            if stays {
+                fs::create_dir(&from).unwrap();
+            }
+        })));
+        let got = desk.take(&came, &shown, true, Arc::new(|| Ok(())));
+        BEFORE_WRITING.set(None);
+        assert!(matches!(&got, Err(Cant::Failed(why)) if why.contains("isn't there")), "stays: {stays}");
+        assert_eq!(desk.all(), saves(&[("slot.sav", "one")]));
+        assert_eq!(mount.exists(), stays);
+        assert!(!stays || fs::read_dir(&mount).unwrap().next().is_none(), "nothing is made there");
+        // Back again: they come, with a backup.
+        if stays {
+            fs::remove_dir(&mount).unwrap();
+        }
+        fs::rename(&drive, &mount).unwrap();
+        let t = desk.take(&came, &shown, true, Arc::new(|| Ok(()))).unwrap();
+        assert!(t.restored.undo.is_some_and(|u| u.starts_with(&mount)));
+        assert_eq!(desk.all(), saves(&[("slot.sav", "two")]));
+    }
+}

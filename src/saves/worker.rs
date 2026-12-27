@@ -1052,6 +1052,11 @@ impl PutBack<'_> {
             came.map(PathBuf::from).filter(|p| places.hold(p) || places.holds_file(p)).collect();
         let still = |made: Option<&archive::Index>| pc.as_ref().map_or(Ok(()), |pc| pc.still(made));
         out.extend(pc.iter().flat_map(|pc| pc.away.iter().cloned()));
+        let gone = || {
+            #[cfg(test)]
+            BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));
+            ctx.away().is_some()
+        };
         let fits = |root: &Path| places.hold(root);
         let shared = |root: &Path| places.shared_root(root);
         let fits_file = |file: &Path| places.holds_file(file);
@@ -1082,6 +1087,7 @@ impl PutBack<'_> {
                 still: &still,
                 asked: pc.asked,
                 there: env.chosen,
+                gone: &gone,
             }),
         };
         let result = restore::restore(&req, restore::Faults::default());
