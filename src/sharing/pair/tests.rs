@@ -36,7 +36,7 @@ fn showing(
                 let (mut link, _) = Link::answer(tcp, &me, &Paired::default(), true, SOON).unwrap();
                 let end = greet(&mut link, Side::Shows, "Desktop").and_then(|_| {
                     loop {
-                        match code.answer(&mut link, &me.public()) {
+                        match code.answer(&mut link, &me.public(), || true) {
                             Err(Error::Wrong(_)) => {}
                             end => break end,
                         }
@@ -96,7 +96,7 @@ fn the_pc_that_shows_the_code_may_be_the_one_that_calls() {
     };
     let mut link = Link::call_to_pair(at, &a, SOON).unwrap();
     assert_eq!(greet(&mut link, Side::Shows, "Desktop").unwrap(), "Laptop");
-    assert_eq!(code("123456").answer(&mut link, &a.public()), Ok(()));
+    assert_eq!(code("123456").answer(&mut link, &a.public(), || true), Ok(()));
     assert_eq!(types.join().unwrap(), Ok(()));
 }
 

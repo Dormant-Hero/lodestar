@@ -28,7 +28,7 @@ const ATTEMPT: Duration = Duration::from_secs(10);
 /// How long the typing PC waits: another PC's attempt may be under way there.
 const ANSWER: Duration = Duration::from_secs(15);
 /// The version of these messages. Another one can't pair.
-const VERSION: u32 = 1;
+pub(super) const VERSION: u32 = 1;
 /// The longest name of a PC that is shown.
 const NAME: usize = 40;
 
@@ -205,8 +205,15 @@ impl ShownCode {
     }
 
     /// It can still pair a PC.
+    #[cfg(test)]
     pub fn open(&self) -> bool {
         !self.time_left().is_zero() && self.left.lock().is_some_and(|n| n > 0)
+    }
+
+    /// It can't pair a PC any more, and didn't. (While it is being tried that isn't known.)
+    pub fn dead(&self) -> bool {
+        let Some(_none) = self.attempt.try_lock() else { return false };
+        self.left.lock().is_some_and(|n| n == 0) || (self.time_left().is_zero() && self.left.lock().is_some())
     }
 
     /// Take one try, for good. None: there is none to take.
@@ -222,7 +229,9 @@ impl ShownCode {
 
     /// Wait for the other PC (greeted already) to try a code, once. Ok: it had the right one, and
     /// this code is used up. After [`Error::Wrong`] it may try again on the same connection.
-    pub fn answer(&self, link: &mut Link, me: &PublicKey) -> Result<(), Error> {
+    /// `right` runs before the other PC hears that its code was right, as it may call at once;
+    /// false: the player doesn't want it any more.
+    pub fn answer(&self, link: &mut Link, me: &PublicKey, right: impl FnOnce() -> bool) -> Result<(), Error> {
         link.within(self.time_left());
         let of_types = match wire::receive(link, wire::SMALL)? {
             Message::Exchange(m) => from_hex(&m).ok_or(Error::Nonsense)?,
@@ -256,6 +265,10 @@ impl ShownCode {
         }
         // One code pairs one PC.
         *self.left.lock() = None;
+        if !right() {
+            wire::send(link, &Message::Over)?;
+            return Err(Error::Over);
+        }
         let mine = hmac::sign(&both.proof_key(&secret, Side::Shows)?, &both.text(Side::Shows, &of_types, &of_shows));
         wire::send(link, &Message::Proof(hex(mine.as_ref()))).map_err(Error::from)
     }

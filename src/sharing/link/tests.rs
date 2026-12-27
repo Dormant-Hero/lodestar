@@ -162,6 +162,8 @@ fn a_waiting_connection_can_be_ended() {
     let mut link = Link::call(at, &b, a.public(), SOON).unwrap();
     first(&mut link).unwrap();
     t.join().unwrap().unwrap();
+    // (It said goodbye, or hung up: either way it is over.)
+    while !link.ended() {}
     let end = link.hang_up().unwrap();
     let started = Instant::now();
     let waits = std::thread::spawn(move || first(&mut link).is_err());

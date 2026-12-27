@@ -129,7 +129,8 @@ impl Check {
     fn key(&self, sent: &CertificateDer) -> Result<(), rustls::Error> {
         let key = PublicKey::from_spki(sent).ok_or(CertificateError::BadEncoding)?;
         if key == self.own {
-            return Err(CertificateError::Other(rustls::OtherError(Arc::new(OwnKey))).into());
+            // (Refused once it is proved, in `signature`: everyone can show the public half.)
+            return Ok(());
         }
         let taken = match &self.who {
             Who::Only(k) => *k == key,
@@ -147,7 +148,16 @@ impl Check {
         signed: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
         let spki = SubjectPublicKeyInfoDer::from(key.as_ref());
-        verify_tls13_signature_with_raw_key(message, &spki, signed, &self.provider.signature_verification_algorithms)
+        let good = verify_tls13_signature_with_raw_key(
+            message,
+            &spki,
+            signed,
+            &self.provider.signature_verification_algorithms,
+        )?;
+        if PublicKey::from_spki(key) == Some(self.own) {
+            return Err(CertificateError::Other(rustls::OtherError(Arc::new(OwnKey))).into());
+        }
+        Ok(good)
     }
 }
 
@@ -384,7 +394,12 @@ impl Link {
         while tls.is_handshaking() {
             if let Err(e) = tls.complete_io(&mut sock) {
                 hear_out(&mut sock);
-                return Err(e.into());
+                // Before the other side has shown its key anyone can say that. The PC that is
+                // meant says it afterwards: it knows the caller's key only then.
+                return Err(match e.into() {
+                    Error::Refused => Error::Closed,
+                    e => e,
+                });
             }
         }
         // (Both are sure after the handshake; said again rather than assumed.)
@@ -411,6 +426,14 @@ impl Link {
         Ok(self.tls.export_keying_material([0; 32], b"EXPORTER-Channel-Binding", Some(b""))?)
     }
 
+    /// Nothing is under way, and the other side ended it or says something unasked.
+    pub fn ended(&self) -> bool {
+        let tcp = &self.sock.tcp;
+        let quiet = tcp.set_nonblocking(true).is_ok()
+            && tcp.peek(&mut [0]).is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock);
+        tcp.set_nonblocking(false).is_err() || !quiet
+    }
+
     /// A way to end this connection from another thread, also while it waits for something.
     pub fn hang_up(&self) -> io::Result<HangUp> {
         Ok(HangUp(self.sock.tcp.try_clone()?))
@@ -429,6 +452,11 @@ impl Link {
 pub struct HangUp(TcpStream);
 
 impl HangUp {
+    /// For a connection that is only being made.
+    pub fn of(tcp: TcpStream) -> HangUp {
+        HangUp(tcp)
+    }
+
     pub fn now(&self) {
         let _ = self.0.shutdown(Shutdown::Both);
     }
