@@ -13,6 +13,11 @@ use std::sync::Arc;
 
 pub mod cores;
 pub mod guard;
+// (Used by the next steps.)
+#[allow(dead_code)]
+pub mod pcsx2;
+#[allow(dead_code)]
+pub mod ps2card;
 pub mod retroarch;
 
 /// An emulated game, as the backup thread needs it (taken on the UI thread, nothing read).

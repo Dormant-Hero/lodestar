@@ -18,9 +18,6 @@ const fn written_by_lodestar(row: Row, reason: &'static str) -> Row {
 const FRAME_NOT_DRAWN: &str =
     "Lodestar doesn't draw the window's frame yet: what is set here is kept in the theme and shows nowhere for now.";
 
-/// The first release that reads whether a region of the frame starts closed (`open`).
-const OPEN_RELEASE: &str = "0.19.0";
-
 /// Points, in the desktop window.
 const fn points(path: &'static str, label: &'static str, help: &'static str, ghost: &'static str) -> Row {
     row(path, label, Group::Own, number(span(0.0, 400.0), 0.5), help).unit(LENGTH).ghost(Ghost::Absent(ghost))
@@ -46,8 +43,7 @@ static GRADIENT_TABLE: Widget = Widget::Table(GRADIENT);
 static PALETTE_VALUE: Widget = Widget::Shorthand(&Widget::Color, &Widget::Number { range: Limit::None, step: 0.001 });
 static SELECTION_BORDER_TABLE: Widget = Widget::Table(SELECTION_BORDER);
 static STATE_LOOK_TABLE: Widget = Widget::Table(STATE_LOOK);
-static REGION_TABLE: Widget = Widget::Table(&REGION);
-static CLOSABLE_REGION_TABLE: Widget = Widget::Table(CLOSABLE_REGION);
+static REGION_TABLE: Widget = Widget::Table(REGION);
 static CONTROL_LOOK_TABLE: Widget = Widget::Table(CONTROL_LOOK);
 static VIEW_TABLE: Widget = Widget::Table(VIEW);
 static SCHEME_TABLE: Widget = Widget::Table(COLOR_SCHEME);
@@ -225,7 +221,7 @@ static FONT_SCALE: &[Row] = &[
         .unit(Unit::Factor),
 ];
 
-static REGION: [Row; 4] = [
+static REGION: &[Row] = &[
     row("side", "Side", Group::Place, Widget::Choice(SIDE), "The window edge it sits on.")
         .ghost(Ghost::Absent("its usual")),
     points("width", "Width", "Its width.", "its usual"),
@@ -233,21 +229,6 @@ static REGION: [Row; 4] = [
     row("overlay", "On top", Group::Place, Widget::Bool, "Drawn over the rest instead of beside it.")
         .ghost(Ghost::Absent("beside")),
 ];
-
-/// A region the player can open and close.
-static CLOSABLE_REGION: &[Row] = &{
-    let [side, width, height, overlay] = REGION;
-    let open = row(
-        "open",
-        "Open at first",
-        Group::Place,
-        Widget::Bool,
-        "Off: closed the first time the theme is used. After that the player's own choice counts.",
-    )
-    .since(OPEN_RELEASE)
-    .ghost(Ghost::Absent("its usual"));
-    [side, width, height, overlay, open]
-};
 
 static SEPARATORS: &[Row] = &[
     colour("color", "Colour", "The lines between regions.", "the palette's border"),
@@ -271,13 +252,11 @@ const fn window_corners(path: &'static str, label: &'static str, group: Group, h
 static FRAME: &[Row] = &[
     row("strip", "Strip", Group::Place, REGION_TABLE, "The strip of consoles.").ghost(Ghost::Absent("its usual")),
     row("topbar", "Top bar", Group::Place, REGION_TABLE, "The top bar.").ghost(Ghost::Absent("its usual")),
-    row("explorer", "Explorer", Group::Place, CLOSABLE_REGION_TABLE, "The side list of consoles and filters.")
+    row("explorer", "Explorer", Group::Place, REGION_TABLE, "The side list of consoles and filters.")
         .ghost(Ghost::Absent("its usual")),
-    row("filters", "Filters", Group::Place, CLOSABLE_REGION_TABLE, "The filter panel.")
-        .ghost(Ghost::Absent("its usual")),
+    row("filters", "Filters", Group::Place, REGION_TABLE, "The filter panel.").ghost(Ghost::Absent("its usual")),
     row("list", "Game list", Group::Place, REGION_TABLE, "The list of games.").ghost(Ghost::Absent("its usual")),
-    row("panel", "Details", Group::Place, CLOSABLE_REGION_TABLE, "The game details panel.")
-        .ghost(Ghost::Absent("its usual")),
+    row("panel", "Details", Group::Place, REGION_TABLE, "The game details panel.").ghost(Ghost::Absent("its usual")),
     row("zoom_row", "Zoom row", Group::Place, Widget::Bool, "Shows the row with the cover size.")
         .ghost(Ghost::Absent("shown")),
     row("separators", "Separators", Group::Look, Widget::Table(SEPARATORS), "Lines between regions.")

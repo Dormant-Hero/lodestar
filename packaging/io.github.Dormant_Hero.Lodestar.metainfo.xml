@@ -80,13 +80,6 @@
   </screenshots>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.18.26" date="2026-12-27" type="stable">
-      <description>
-        <p>A game you start while Steam is still closing is no longer lost, Steam isn't closed while it installs an
-          update, and its windows stay out of sight more reliably. Side panels keep the width you drag them to. Backups
-          missed while the backup folder was away are caught up on.</p>
-      </description>
-    </release>
     <release version="0.18.25" date="2026-12-26" type="stable">
       <description>
         <p>Steam's small windows and Heroic's window stay out of sight when you start a game, and open when they need

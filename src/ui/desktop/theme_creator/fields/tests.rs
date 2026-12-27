@@ -9,7 +9,6 @@ mod forms;
 mod main;
 mod measure;
 mod model;
-mod regions;
 
 #[test]
 fn the_groups_come_in_one_fixed_order() {
@@ -655,12 +654,7 @@ fn view(elements: Vec<Element>) -> View {
 }
 
 fn region() -> Option<Region> {
-    Some(Region { side: Some(Side::Left), width: Some(200.0), height: Some(40.0), overlay: Some(true), open: None })
-}
-
-/// A region the player can open and close.
-fn closable_region() -> Option<Region> {
-    region().map(|r| Region { open: Some(false), ..r })
+    Some(Region { side: Some(Side::Left), width: Some(200.0), height: Some(40.0), overlay: Some(true) })
 }
 
 fn state_look() -> Option<StateLook> {
@@ -743,10 +737,10 @@ fn desktop() -> DesktopStyle {
         frame: DesktopFrame {
             strip: region(),
             topbar: region(),
-            explorer: closable_region(),
-            filters: closable_region(),
+            explorer: region(),
+            filters: region(),
             list: region(),
-            panel: closable_region(),
+            panel: region(),
             zoom_row: Some(false),
             separators: Some(Separators { color: Some(color()), width: Some(1.0) }),
             inset: Some(Inset {

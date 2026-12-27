@@ -39,15 +39,14 @@
 //!   behind the window in front, when the launch ends before its game ran or Lodestar quits
 //!   before it did. Steam is closed only when the user asked for it, Lodestar started it
 //!   (`launch/steam.rs` record) and it is idle after the game (cloud sync done, no setup step or
-//!   shader work left, no update being installed), through `steam -shutdown` — never with a
-//!   signal. After a launch whose game never started it stays; a Steam launch soon after takes it
-//!   over and closes it after its game.
+//!   shader work left), through `steam -shutdown` — never with a signal. After a launch whose
+//!   game never started it stays; a Steam launch soon after takes it over and closes it after
+//!   its game.
 
 use super::heroic::{self, Watch};
-use super::steam::installs::Installs;
 use super::steam::quiet::{Back, Quiet};
 use super::steam::windows::{Harmless, Kind as SteamKind};
-use super::steam::{self as steam_ctl, IdleWatch, SteamPid, SteamStarted, SteamTiming, Updates};
+use super::steam::{self as steam_ctl, IdleWatch, SteamStarted, SteamTiming};
 use super::track::{self, TAG_VAR};
 use super::winhide::SteamWindow;
 use super::{Resolved, scope};
@@ -223,10 +222,6 @@ pub trait Sys: Send + 'static {
     fn remove_steam_record(&mut self);
     /// Steam's logs now: their sizes / change times, and the cloud log since the record's start.
     fn steam_logs(&mut self, r: &SteamStarted) -> (steam_ctl::LogSig, String);
-    /// How much these processes have read from and written to disks so far, in bytes (0: not known).
-    fn disk_use(&mut self, _pids: &[SteamPid]) -> u64 {
-        0
-    }
     /// `steam -shutdown` (Flatpak or not).
     fn steam_shutdown(&mut self, flatpak: bool);
 }
@@ -403,10 +398,6 @@ impl Sys for RealSys {
             Some(d) => (steam_ctl::LogSig::read(d), steam_ctl::cloud_text_since(d, r.cloud_offset)),
             None => Default::default(),
         }
-    }
-
-    fn disk_use(&mut self, pids: &[SteamPid]) -> u64 {
-        pids.iter().filter_map(|p| procfs::disk_use(Path::new("/proc"), p.pid)).sum()
     }
 
     fn steam_shutdown(&mut self, flatpak: bool) {
@@ -652,10 +643,6 @@ struct SteamWait {
     launch: Launch,
     rec: SteamStarted,
     watch: IdleWatch,
-    /// Steam's updates (None: its logs weren't found).
-    installs: Option<Installs>,
-    /// The apps whose updates were waited for (logged once each).
-    waited_for: Vec<u32>,
 }
 
 impl Job {
@@ -1159,10 +1146,10 @@ impl<S: Sys> Hygiene<S> {
                 match self.sys.steam_record() {
                     Some(rec) if rec.closing.is_none() && l.tags.contains(&rec.game_tag) => {
                         log::info!("game {} ended: closing Steam (Lodestar started it) once it is idle", l.info.id);
-                        let installs = rec.logs.as_deref().map(Installs::new);
-                        let watch = IdleWatch::new(now);
-                        let wait = SteamWait { launch: l, rec, watch, installs, waited_for: vec![] };
-                        self.jobs.push((now, Job::SteamWait(Box::new(wait))));
+                        self.jobs.push((
+                            now,
+                            Job::SteamWait(Box::new(SteamWait { launch: l, rec, watch: IdleWatch::new(now) })),
+                        ));
                     }
                     _ => log::info!("Steam stays open after game {}: Lodestar didn't start it", l.info.id),
                 }
@@ -1256,26 +1243,12 @@ impl<S: Sys> Hygiene<S> {
         }
         let (sig, cloud) = self.sys.steam_logs(&w.rec);
         let pending = steam_ctl::cloud_pending(&cloud);
-        let installs = w.installs.as_mut().map(|i| i.look()).unwrap_or_default();
-        let updates = if !installs.is_empty() {
-            Updates::Installs(self.sys.disk_use(&steam_ctl::clients(&procs)))
-        } else if w.installs.as_ref().is_some_and(|i| i.prepares()) {
-            Updates::Next
-        } else {
-            Updates::Quiet
-        };
-        for app in &installs {
-            if !w.waited_for.contains(app) {
-                log::info!("Steam stays open for now: it installs an update (AppId {app})");
-                w.waited_for.push(*app);
-            }
-        }
-        match w.watch.poll(now, &self.steam_timing, sig, &pending, updates) {
+        match w.watch.poll(now, &self.steam_timing, sig, &pending) {
             steam_ctl::Idle::Wait => self.jobs.push((now + self.steam_timing.poll, Job::SteamWait(Box::new(w)))),
             v => {
                 if v == steam_ctl::Idle::TimedOut {
                     log::info!(
-                        "Steam still busy after the game (cloud sync of {pending:?}, installing {installs:?}?); asking it to quit anyway"
+                        "Steam still busy after the game (cloud sync of {pending:?}?); asking it to quit anyway"
                     );
                 } else {
                     log::info!("Steam is idle after game {}: asking it to quit", w.launch.info.id);

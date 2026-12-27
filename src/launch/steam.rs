@@ -13,11 +13,9 @@
 //!   `logs/cloud_log.txt` since the start, and `cloud_log.txt` / `content_log.txt` unchanged for a
 //!   few seconds ([`IdleWatch`]), at most two minutes — then runs `steam -shutdown` (Steam quits
 //!   by itself and finishes any sync; never a signal). That takes it a while, in which it loses
-//!   whatever it is told: the record says it is closing until it is gone ([`closing`]). An update
-//!   Steam is installing ([`installs`]) is waited for as long as it moves, and so is one that
-//!   follows it: cut off, it can leave a game with files missing. Downloads aren't: they go on
-//!   where they were. Never while another Steam game runs (a reaper is alive), while Lodestar
-//!   follows another Steam launch, or when "Keep Steam running for controller support" is on.
+//!   whatever it is told: the record says it is closing until it is gone ([`closing`]). Never while another Steam game runs (a
+//!   reaper is alive), while Lodestar follows another Steam launch, or when "Keep Steam running
+//!   for controller support" is on.
 //!
 //! Why closing is off by default: Steam takes a while to start again, Steam Input layouts, the
 //! overlay and friends need it, and many people keep it running anyway; the user turns it on.
@@ -301,11 +299,6 @@ pub struct SteamTiming {
     pub quiet: Duration,
     /// Close anyway after this (`-shutdown` lets Steam finish its sync itself).
     pub max_wait: Duration,
-    /// Not sooner than this after an update was installed: the next in Steam's queue begins
-    /// some seconds later.
-    pub after_install: Duration,
-    /// An install without any sign of life for this long isn't waited for any more.
-    pub stuck: Duration,
     /// After a launch whose game never started (the player stopped the wait while Steam set the
     /// game up or processed its shaders), a Steam launch this soon takes over the Steam Lodestar
     /// started for it, which then closes after that game. Later, it stays open.
@@ -319,8 +312,6 @@ impl Default for SteamTiming {
             min_wait: Duration::from_secs(3),
             quiet: Duration::from_secs(5),
             max_wait: Duration::from_secs(120),
-            after_install: Duration::from_secs(15),
-            stuck: Duration::from_secs(600),
             retry: Duration::from_secs(600),
         }
     }
@@ -332,7 +323,7 @@ pub enum Idle {
     Wait,
     /// Nothing open, logs quiet.
     Ready,
-    /// Waited `max_wait`, or an install is `stuck`.
+    /// Waited `max_wait`.
     TimedOut,
 }
 
@@ -342,89 +333,29 @@ pub struct IdleWatch {
     since: Instant,
     last_change: Instant,
     last: Option<LogSig>,
-    /// When Steam last worked on a game (`busy`) or had a sync open.
-    worked: Option<Instant>,
-    install: Option<Install>,
 }
-
-/// What Steam's updates do, for `IdleWatch`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Updates {
-    /// None puts files in place (it may download, or wait).
-    Quiet,
-    /// One has begun and may put files in place next.
-    Next,
-    /// One puts files in place, or did since the last look; Steam has read and written this
-    /// many bytes so far.
-    Installs(u64),
-}
-
-/// The installs seen while waiting.
-#[derive(Clone, Copy, Debug)]
-struct Install {
-    /// One goes on.
-    on: bool,
-    /// When one was last seen going on.
-    seen: Instant,
-    /// When it last showed that it moves, and what Steam had read and written by then.
-    alive: Instant,
-    disk: u64,
-}
-
-/// Steam read or wrote this much more: its install moves (not only its logs and caches).
-const MOVED: u64 = 16 << 20;
 
 impl IdleWatch {
     pub fn new(now: Instant) -> IdleWatch {
-        IdleWatch { since: now, last_change: now, last: None, worked: None, install: None }
+        IdleWatch { since: now, last_change: now, last: None }
     }
 
     /// Steam is working on something now (a game's setup step, shaders): not idle yet.
     pub fn busy(&mut self, now: Instant) {
         self.last_change = now;
-        self.worked = Some(now);
     }
 
-    pub fn poll(&mut self, now: Instant, t: &SteamTiming, sig: LogSig, pending: &[u32], updates: Updates) -> Idle {
-        let logged = self.last.as_ref().is_some_and(|l| *l != sig);
-        if logged {
+    pub fn poll(&mut self, now: Instant, t: &SteamTiming, sig: LogSig, pending: &[u32]) -> Idle {
+        if self.last.as_ref().is_some_and(|l| *l != sig) {
             self.last_change = now;
         }
         self.last = Some(sig);
-        if let Updates::Installs(disk) = updates {
-            let new = Install { on: true, seen: now, alive: now, disk };
-            let i = self.install.get_or_insert(new);
-            if !i.on || logged || disk.abs_diff(i.disk) >= MOVED {
-                *i = new;
-            }
-            if now.saturating_duration_since(i.alive) < t.stuck {
-                i.seen = now;
-                return Idle::Wait;
-            }
-        } else if let Some(i) = &mut self.install {
-            i.on = false;
-            let soon = now.saturating_duration_since(i.seen) < t.after_install;
-            if soon && updates == Updates::Next && now.saturating_duration_since(i.alive) < t.stuck {
-                i.seen = now;
-            }
-        }
-        if self.install.is_some_and(|i| now.saturating_duration_since(i.seen) < t.after_install) {
-            return Idle::Wait;
-        }
         let waited = now.saturating_duration_since(self.since);
-        let quiet = now.saturating_duration_since(self.last_change) >= t.quiet;
-        if waited >= t.min_wait && pending.is_empty() && quiet && !matches!(updates, Updates::Installs(_)) {
-            return Idle::Ready;
-        }
-        // A sync, a setup step or shaders have their time after an install too, also with a moment
-        // between two of them; downloads don't.
-        if !pending.is_empty() {
-            self.worked = Some(now);
-        }
-        let works = self.worked.is_some_and(|w| now.saturating_duration_since(w) < t.quiet);
-        let from = self.install.filter(|_| works).map_or(self.since, |i| i.seen.max(self.since));
-        if now.saturating_duration_since(from) >= t.max_wait {
+        if waited >= t.max_wait {
             return Idle::TimedOut;
+        }
+        if waited >= t.min_wait && pending.is_empty() && now.saturating_duration_since(self.last_change) >= t.quiet {
+            return Idle::Ready;
         }
         Idle::Wait
     }
@@ -539,7 +470,6 @@ pub fn shutdown(flatpak: bool) {
 }
 
 pub mod closing;
-pub mod installs;
 pub mod logs;
 pub mod quiet;
 pub mod windows;

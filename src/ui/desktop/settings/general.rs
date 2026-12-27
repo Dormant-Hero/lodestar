@@ -439,8 +439,8 @@ fn steam(ui: &mut Ui, st: &mut AppState, pal: &Pal) -> bool {
         "Close Steam when the game ends (if Lodestar started it)",
         "",
         Some(
-            "Waits until Steam has finished saving to the cloud and installing an update, then quits it normally. \
-             A Steam you opened yourself, or one another game still uses, stays open.",
+            "Waits until Steam has finished saving to the cloud, then quits it normally. A Steam you opened \
+             yourself, or one another game still uses, stays open.",
         ),
         &mut close,
     ) {

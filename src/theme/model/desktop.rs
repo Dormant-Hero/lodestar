@@ -285,10 +285,6 @@ pub struct Region {
     /// Drawn over the content (art and lists run under it) instead of beside it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overlay: Option<bool>,
-    /// Closed (`false`) the first time the theme is used; after that the player's own choice
-    /// counts. For `explorer`, `filters` and `panel`; the other regions ignore it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub open: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
