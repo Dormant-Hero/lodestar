@@ -233,6 +233,16 @@ const tests = {
         n.title(early, "Steam");
         assert(!early.minimized);
     },
+    "Steam's interface may say so before its log"() {
+        const k = new Kwin();
+        k.says("lmw");
+        k.pass(900);
+        k.says("lmsw");
+        k.pass(400);
+        assert(k.open("Steam").minimized, "soon after the log's");
+        k.pass(200);
+        assert(!k.open("Steam").minimized && !k.opened());
+    },
     "a question shows everything until it is answered"() {
         const k = new Kwin();
         const w = k.open("Launching...");

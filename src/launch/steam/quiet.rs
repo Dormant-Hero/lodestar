@@ -18,7 +18,6 @@
 
 use super::logs::{self, Tail};
 use super::windows::{self, Harmless};
-use crate::launch::SteamStep;
 use crate::launch::winhide_wayland::{self as kwin, Compositor};
 use parking_lot::{Condvar, Mutex};
 use std::io::Write as _;
@@ -37,6 +36,10 @@ const ALIVE_EVERY: Duration = Duration::from_secs(10);
 /// … and without an answer for this long it stops and brings back what it minimised. D-Bus
 /// itself gives up on an answer after 25 seconds.
 const DEAD_AFTER_MS: u64 = 15_000;
+
+/// How long after its interface opened the window for the shaders console_log may take to say that
+/// Steam begins with them.
+const STEP_WITHIN: Duration = Duration::from_secs(3);
 
 /// How long the script may take to say it is done at the end.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
@@ -390,9 +393,14 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
     let mut said = logs::Launch::default();
     // Steam's main window may open for the shaders when Steam is already past them (few to do).
     let mut shaders_since: Option<Instant> = None;
+    // Until when console_log may still say what Steam's interface said already.
+    let mut announced: Option<Instant> = None;
     let mut told = Instant::now();
     loop {
         for s in tail.read(appid) {
+            if s == logs::Said::ShowsShaders {
+                announced = Some(Instant::now() + STEP_WITHIN);
+            }
             said.take(s);
         }
         let (stop, started, was) = {
@@ -403,7 +411,11 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
             return;
         }
         let mut now = Harmless::now(said.shown(), started);
-        if now.main {
+        announced = announced.filter(|t| !now.step && !started && !now.asks && Instant::now() < *t);
+        now.main |= announced.is_some();
+        if now.step && !was.step {
+            shaders_since = Some(Instant::now());
+        } else if now.main {
             shaders_since.get_or_insert_with(Instant::now);
         } else if !started && !now.asks && shaders_since.is_some_and(|t| t.elapsed() < windows::SOON) {
             now.main = true;
@@ -414,8 +426,8 @@ fn follow(shared: &Shared, appid: u32, mut tail: Tail, wake: RawFd) {
             shared.change(|s| s.now = now);
             told = Instant::now();
         }
-        let linger = shaders_since.filter(|_| !matches!(said.step, Some(SteamStep::Shaders(_))));
-        let next = linger.map_or(told + ALIVE_EVERY, |t| (t + windows::SOON).min(told + ALIVE_EVERY));
+        let linger = shaders_since.filter(|_| !now.step).map(|t| t + windows::SOON);
+        let next = announced.or(linger).map_or(told + ALIVE_EVERY, |t| t.min(told + ALIVE_EVERY));
         notify.wait(wake, next.saturating_duration_since(Instant::now()));
     }
 }
@@ -459,6 +471,7 @@ impl LogNotices {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch::SteamStep;
 
     fn wait_for(what: &str, f: impl Fn() -> bool) {
         let t = Instant::now();
@@ -498,6 +511,20 @@ mod tests {
         append(&logs.join("console_log.txt"), &task("changed task to CreatingProcess with \"\""));
         wait_for("past the shaders", || is(cold));
         assert!(begun.elapsed() >= windows::SOON, "for a moment longer");
+        // Steam's interface says so first, and opens its window.
+        let interface = || shared.harmless().is_some_and(|h| h.main && !h.step);
+        append(
+            &logs.join("webhelper_js.txt"),
+            "SteamUI: INFO: LaunchGameAction: OnGameActionUserRequest: 570 LaunchApp ProcessingShaderCache ",
+        );
+        wait_for("the interface", interface);
+        append(&logs.join("console_log.txt"), &task("changed task to SynchronizingControllerConfig with \"\""));
+        std::thread::sleep(windows::SOON + Duration::from_millis(100));
+        assert!(interface(), "until console_log says so too");
+        append(&logs.join("console_log.txt"), &task("changed task to ProcessingShaderCache with \"\""));
+        wait_for("console_log", || is(shaders));
+        append(&logs.join("console_log.txt"), &task("changed task to CreatingProcess with \"\""));
+        wait_for("past them again", || is(cold));
         append(&logs.join("console_log.txt"), &task("waiting for user response to ShowEula \"\""));
         wait_for("the question", || shared.harmless().is_some_and(|h| h.asks));
         append(&logs.join("console_log.txt"), &task("continues with user response \"0\""));

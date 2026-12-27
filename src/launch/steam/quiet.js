@@ -7,7 +7,9 @@
 let number = "";
 let letters = "lw";
 let off = false;
+// When Steam's logs first and last said that it begins with the shaders.
 let mainSince = 0;
+let mainSaid = 0;
 let heard = Date.now();
 const known = new Map();
 
@@ -23,9 +25,9 @@ function kindOf(w) {
     const t = String(w.caption).replace(/ <\d+>\u200e?$/, "");
     return launchingTitles.includes(t) ? "launching" : mainTitles.includes(t) ? "main" : "other";
 }
-// Steam itself showed its main window at `at`, for the shaders: right as its log says so.
+// Steam itself showed its main window at `at`, for the shaders: right as its logs say so.
 function forShaders(at) {
-    return at >= mainSince - waitFor && at <= mainSince + soonFor;
+    return at >= mainSince - waitFor && at <= mainSaid + soonFor;
 }
 function harmless(kind) {
     return kind === "launching" ? has("l") : kind === "main" && (has("m") || has("u"));
@@ -197,7 +199,9 @@ function take(answer) {
         return;
     }
     if (has("m") && was.indexOf("m") < 0) {
-        mainSince = heard;
+        mainSince = mainSaid = heard;
+    } else if (has("s") && was.indexOf("s") < 0) {
+        mainSaid = heard;
     }
     for (const [w, s] of known) {
         const answered = s.asked && !has("a");

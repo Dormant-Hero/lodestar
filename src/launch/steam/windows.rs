@@ -78,6 +78,8 @@ pub struct Harmless {
     pub launching: bool,
     /// The main window, for the game's shaders.
     pub main: bool,
+    /// Steam's log says it is at the shaders (its interface may have said so first).
+    pub step: bool,
     /// The updater's window.
     pub update: bool,
     /// The game hasn't started: a main window opening may be one of these two a moment before
@@ -97,6 +99,7 @@ impl Harmless {
         Harmless {
             launching: true,
             main: matches!(step, Some(SteamStep::Shaders(_))),
+            step: matches!(step, Some(SteamStep::Shaders(_))),
             update: step == Some(SteamStep::Updating),
             wait: !started,
             asks: false,
@@ -113,11 +116,15 @@ impl Harmless {
 
     /// For KWin's script: a letter for each that is on.
     pub fn letters(&self) -> String {
-        [(self.launching, 'l'), (self.main, 'm'), (self.update, 'u'), (self.wait, 'w'), (self.asks, 'a')]
-            .iter()
-            .filter(|(on, _)| *on)
-            .map(|(_, c)| *c)
-            .collect()
+        let all = [
+            (self.launching, 'l'),
+            (self.main, 'm'),
+            (self.step, 's'),
+            (self.update, 'u'),
+            (self.wait, 'w'),
+            (self.asks, 'a'),
+        ];
+        all.iter().filter(|(on, _)| *on).map(|(_, c)| *c).collect()
     }
 }
 
@@ -126,8 +133,8 @@ pub const LATE: Duration = Duration::from_millis(1000);
 /// How long Steam's log may take to say why its main window opened or came back up. Without a
 /// word from it, the player opened it.
 pub const WAIT: Duration = Duration::from_millis(250);
-/// Steam shows its main window for the shaders right as its log says it begins with them (its
-/// interface does both at once, without a timer). One that opens or comes back up later than this
+/// Steam shows its main window for the shaders right as its logs say it begins with them (its
+/// interface does both at once, without a timer; console_log can be later: counted from either). One that opens or comes back up later than this
 /// is taken for the player's and left up, even if Steam was only slow: better Steam's window once
 /// too often than a click undone.
 pub const SOON: Duration = Duration::from_millis(500);
@@ -159,18 +166,18 @@ struct Win {
     raised: Option<Instant>,
 }
 
-/// Steam itself showed its main window at `at`, for the shaders it began with at `since`
-/// ([`SOON`], or [`WAIT`] before its log said so).
-fn for_the_shaders(since: Option<Instant>, at: Instant) -> bool {
-    since.is_some_and(|t| at + WAIT >= t && at <= t + SOON)
+/// Steam itself showed its main window at `at`, for the shaders: `said` is when its logs first and
+/// last said it begins with them (until [`SOON`] after, from [`WAIT`] before).
+fn for_the_shaders(said: Option<(Instant, Instant)>, at: Instant) -> bool {
+    said.is_some_and(|(first, last)| at + WAIT >= first && at <= last + SOON)
 }
 
 /// The rules for one launch's windows (see the module docs), fed with what happens to them.
 #[derive(Debug, Default)]
 pub struct Rules {
     now: Harmless,
-    /// Since when the main window is harmless for the shaders.
-    main_since: Option<Instant>,
+    /// When Steam's logs first and last said that it begins with the shaders.
+    shaders: Option<(Instant, Instant)>,
     /// When the updater was done: a window of it still there then says something else.
     update_over: Option<Instant>,
     windows: HashMap<u32, Win>,
@@ -182,7 +189,9 @@ impl Rules {
     pub fn set(&mut self, now: Harmless, at: Instant) -> Vec<Do> {
         let was = std::mem::replace(&mut self.now, now);
         if now.main && !was.main {
-            self.main_since = Some(at);
+            self.shaders = Some((at, at));
+        } else if now.step && !was.step {
+            self.shaders = self.shaders.map(|(first, _)| (first, at));
         }
         if was.update && !now.update {
             self.update_over = Some(at);
@@ -191,10 +200,10 @@ impl Rules {
             return vec![];
         }
         let mut out = vec![];
-        let main_since = self.main_since;
+        let shaders = self.shaders;
         for (id, w) in &mut self.windows {
             let late = match w.kind {
-                Kind::Main if now.main => for_the_shaders(main_since, w.opened),
+                Kind::Main if now.main => for_the_shaders(shaders, w.opened),
                 _ => at.saturating_duration_since(w.opened) < LATE,
             };
             if w.raised.is_some() && (now.asks || now.hides(w.kind)) {
@@ -247,7 +256,7 @@ impl Rules {
                 w.ours = None;
                 return out;
             }
-            if kind == Kind::Main && now.main && for_the_shaders(self.main_since, at) && !w.again {
+            if kind == Kind::Main && now.main && for_the_shaders(self.shaders, at) && !w.again {
                 w.again = true;
                 return vec![Do::Minimise(id)];
             }
@@ -261,7 +270,7 @@ impl Rules {
             return out;
         }
         let fresh = !known || was.kind != kind;
-        if kind == Kind::Main && now.main && !for_the_shaders(self.main_since, w.opened) {
+        if kind == Kind::Main && now.main && !for_the_shaders(self.shaders, w.opened) {
             return vec![];
         }
         if fresh && !minimised && w.ours.is_none() && now.hides(kind) && at.saturating_duration_since(w.opened) < LATE {
@@ -334,7 +343,7 @@ mod tests {
         let letters = |step, started| Harmless::now(step, started).letters();
         assert_eq!(letters(None, false), "lw", "Steam starts, or wants a sign-in: only Launching");
         assert_eq!(letters(Some(SteamStep::Setup), false), "lw");
-        assert_eq!(letters(Some(SteamStep::Shaders(Some(3))), false), "lmw");
+        assert_eq!(letters(Some(SteamStep::Shaders(Some(3))), false), "lmsw");
         assert_eq!(letters(Some(SteamStep::Shaders(None)), true), "l", "the game runs");
         assert_eq!(letters(Some(SteamStep::Updating), false), "luw");
         assert_eq!(letters(Some(SteamStep::Asks(crate::launch::SteamAsk::Licence)), false), "a", "nothing hidden");
@@ -472,6 +481,20 @@ mod tests {
         t.step(0, Some(SteamStep::Cloud));
         assert_eq!(t.win(1000, 1, "Steam", false), []);
         assert_eq!(t.step(1400, Some(SteamStep::Shaders(None))), []);
+    }
+
+    /// Steam's interface says so first, console_log up to a second later: counted from both.
+    #[test]
+    fn the_interface_may_say_so_before_the_log() {
+        let interface = Harmless { main: true, step: false, ..Harmless::now(Some(SteamStep::Cloud), false) };
+        let mut t = Test::new();
+        t.step(0, Some(SteamStep::Cloud));
+        assert_eq!(t.r.set(interface, t.at(1000)), []);
+        assert_eq!(t.win(1010, 1, "Steam", false), [Do::Minimise(1)]);
+        t.win(1020, 1, "Steam", true);
+        assert_eq!(t.step(1900, Some(SteamStep::Shaders(None))), []);
+        assert_eq!(t.win(2200, 2, "Steam", false), [Do::Minimise(2)], "soon after console_log's");
+        assert_eq!(t.win(2600, 3, "Steam", false), []);
     }
 
     /// A library open before Play that Steam raises for its shaders, just before its log says so.
