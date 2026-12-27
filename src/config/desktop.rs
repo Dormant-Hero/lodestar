@@ -261,6 +261,11 @@ pub struct DesktopConfig {
     /// only the ones that differ from how the section starts.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub settings_open: std::collections::BTreeMap<String, bool>,
+    /// The player's own choices per desktop theme, by the theme's identity
+    /// (`theme::identities`), as `ControllerConfig::theme_choices` keeps them for controller
+    /// themes.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub theme_choices: std::collections::BTreeMap<String, DesktopThemeChoices>,
 }
 
 /// What shows over a game's background on its page or in the side panel.
@@ -700,6 +705,7 @@ impl Default for DesktopConfig {
             sidebar: SidebarChoice::default(),
             topbar: TopBarChoice::default(),
             settings_open: Default::default(),
+            theme_choices: Default::default(),
         }
     }
 }

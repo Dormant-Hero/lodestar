@@ -64,6 +64,7 @@ mod view;
 mod viewer;
 mod welcome_ui;
 mod whats_new_ui;
+mod widths;
 pub(crate) mod zoom;
 
 pub(crate) use own_window::{capture_x11 as capture_own_window, window_rects as own_window_rects};
@@ -84,7 +85,7 @@ pub(crate) use scroll::{ScrollKeep, offset_to_show};
 use undo::*;
 
 use crate::app::AppState;
-use crate::config::{DesktopView, QuickPreset, SortBy};
+use crate::config::{DesktopView, QuickPreset, SidePanel, SortBy};
 use crate::library::{Collection, CollectionKind, Filter, ViewCache};
 use crate::model::*;
 use egui::{Key, Modifiers};
@@ -160,6 +161,8 @@ pub struct DesktopUi {
     pub(crate) fonts: style::Fonts,
     /// The window's sizes (bars, side panels, grid tiles, list rows).
     sizes: frame::ResolvedFrame,
+    /// The side panels last drawn at a width kept in the settings, by `SidePanel` (widths.rs).
+    kept_widths: [bool; 3],
     cache: ViewCache,
     /// Library filter (search, sort, installed …). Its `sources` stays empty: the Sources entries
     /// are `src_sel` (they tell cloud services apart, which `Source` can't).
@@ -312,6 +315,7 @@ impl Default for DesktopUi {
             pal: Pal::default(),
             fonts: style::Fonts::default(),
             sizes: frame::ResolvedFrame::default(),
+            kept_widths: [false; 3],
             cache: ViewCache::default(),
             filter: Filter::default(),
             src_sel: vec![],
@@ -639,17 +643,22 @@ impl DesktopUi {
     fn draw_explorer_panel(&mut self, ui: &mut egui::Ui, st: &mut AppState) {
         let mut show_sidebar = st.config.desktop.show_sidebar;
         let f = self.sizes.explorer;
+        let panel = self.sizes.panel;
+        let widest = f.widest(ui.available_width(), panel.games_room + panel.floor);
+        let width = self.place_width(ui, st, SidePanel::Sidebar, "ls_explorer", widest);
         let slot = self.panel_slot(ui);
         let r = egui::Panel::left("ls_explorer")
             .frame(egui::Frame::new().fill(self.fills.sidebar).inner_margin(self.sizes.explorer_margin))
             .resizable(true)
             .default_size(f.default)
-            .size_range(f.min..=f.max)
+            .size_range(f.min..=width.stop.unwrap_or(f.max))
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_sidebar, |ui| self.explorer(ui, st));
-        if let Some(r) = r {
-            self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Sidebar);
+        let drawn = r.map(|r| r.response.rect);
+        if let Some(r) = drawn {
+            self.paint_panel(ui, slot, r, ambient::Panel::Sidebar);
         }
+        self.keep_width(ui, st, width, drawn.filter(|_| show_sidebar).map(|r| r.width()));
         if show_sidebar != st.config.desktop.show_sidebar {
             st.config.desktop.show_sidebar = show_sidebar;
             self.mark_config_dirty();
@@ -670,6 +679,7 @@ impl DesktopUi {
         // way down to its floor instead of squeezing the games out.
         let f = self.sizes.panel;
         let max_details = (ui.available_width() - f.games_room).clamp(f.floor, f.max);
+        let width = self.place_width(ui, st, SidePanel::Details, "ls_details_panel", max_details);
         let slot = self.panel_slot(ui);
         let r = egui::Panel::right("ls_details_panel")
             .frame(egui::Frame::new().fill(fills.surface))
@@ -678,9 +688,11 @@ impl DesktopUi {
             .size_range(f.min.min(max_details)..=max_details)
             .show_separator_line(false)
             .show_collapsible(ui, &mut show_details, |ui| self.details_panel(ui, st));
-        if let Some(r) = r {
-            self.paint_panel(ui, slot, r.response.rect, ambient::Panel::Details);
+        let drawn = r.map(|r| r.response.rect);
+        if let Some(r) = drawn {
+            self.paint_panel(ui, slot, r, ambient::Panel::Details);
         }
+        self.keep_width(ui, st, width, drawn.filter(|_| show_details).map(|r| r.width()));
         if show_details != st.config.desktop.show_details_panel {
             st.config.desktop.show_details_panel = show_details;
             self.mark_config_dirty();
@@ -709,12 +721,14 @@ impl DesktopUi {
         let fills = self.fills;
         let pal = self.pal;
         let f = self.sizes.details_list;
+        let widest = f.widest(ui.available_width(), self.sizes.panel.games_room);
+        let width = self.place_width(ui, st, SidePanel::List, "ls_details_list", widest);
         let slot = self.panel_slot(ui);
         let r = egui::Panel::left("ls_details_list")
             .frame(egui::Frame::new().fill(fills.list))
             .resizable(true)
             .default_size(f.default)
-            .size_range(f.min..=f.max)
+            .size_range(f.min..=width.stop.unwrap_or(f.max))
             .show_separator_line(false)
             .show(ui, |ui| {
                 self.filter_chips(ui);
@@ -726,6 +740,7 @@ impl DesktopUi {
                 }
             });
         self.paint_panel(ui, slot, r.response.rect, ambient::Panel::List);
+        self.keep_width(ui, st, width, Some(r.response.rect.width()));
         let slot = self.panel_slot(ui);
         let r = egui::CentralPanel::default().frame(egui::Frame::new().fill(fills.page)).show(ui, |ui| {
             if shown.view.is_empty() {

@@ -23,6 +23,12 @@
   Steam opens for a game normally don't appear at all. On other desktops they can still show for a moment, and Sway and
   Hyprland may keep them on the screen.
 
+### Desktop
+- **The sidebar, the game list and the details panel stay as wide as you drag them**, also after a restart. Each desktop
+  theme keeps its own widths. To go back: Settings → Appearance → Themes, "Back to the usual panel widths".
+- In a small window a dragged panel gives way, so that the games or the game's page keep their room.
+- A panel dragged shut in one quick move opens again as wide as it was, not at its narrowest.
+
 ### Save backups
 - **Backups missed while the backup folder was away are caught up on.** Play while its drive isn't connected, and the
   games you played are backed up by themselves once it is back.
