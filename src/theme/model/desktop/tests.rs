@@ -88,6 +88,29 @@ fn every_desktop_key_reads_and_survives_a_save() {
     assert_eq!(back, t);
 }
 
+/// `open = false` on a region is read and written back; a region without it gets no such key.
+#[test]
+fn a_region_that_starts_closed_is_read_and_written_back() {
+    let src = format!(
+        "[theme]\nformat = {FORMAT}\n\n[desktop.frame]\nexplorer = {{ width = 280, open = false }}\n\
+         filters = {{ open = false }}\npanel = {{ side = \"right\" }}\nstrip = {{ open = false }}\n"
+    );
+    let t = ThemeFile::parse(&src).unwrap();
+    let f = &t.desktop.frame;
+    assert!(f.unread.is_empty());
+    let open = |r: &Option<Region>| r.as_ref().map(|r| r.open);
+    assert_eq!(
+        [open(&f.explorer), open(&f.filters), open(&f.panel)],
+        [Some(Some(false)), Some(Some(false)), Some(None)]
+    );
+    let back: Table = toml::from_str(&t.to_theme_toml(None).unwrap()).unwrap();
+    let frame = back["desktop"]["frame"].as_table().unwrap();
+    for region in ["explorer", "filters", "strip"] {
+        assert_eq!(frame[region]["open"].as_bool(), Some(false), "{region}");
+    }
+    assert!(!frame["panel"].as_table().unwrap().contains_key("open"));
+}
+
 #[test]
 fn a_broken_part_falls_back_alone_and_is_written_back_as_it_was() {
     let t = ThemeFile::parse(&desk()).unwrap();

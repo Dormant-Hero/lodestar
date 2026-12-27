@@ -24,6 +24,14 @@ normal = { fill = "#2a2a2a", text = "#ffffff" }
 hover = { fill = "#3a3a3a" }
 ```
 
+Lodestar reads `[desktop.frame]` and keeps it in the theme, but doesn't draw it yet: the window keeps Lodestar's own
+layout, whatever a theme sets there.
+
+`open = false` on `explorer`, `filters` or `panel` (`panel = { width = 350, open = false }`) is read and not drawn yet
+either. It will mean that the region is closed the first time the theme is used. From then on the player's own choice
+counts: a theme never closes a region the player opened. Without the key a region starts as it always has, and the
+other regions ignore it.
+
 ## Part views
 
 `[desktop.views.<part>]` is a view like a controller screen's. The parts are `backdrop` (layers over the game
