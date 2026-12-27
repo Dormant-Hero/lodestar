@@ -33,19 +33,17 @@ pub struct Save {
     files: Vec<(String, u32, [u8; 8])>,
 }
 
-impl Save {
-    /// The game's number ("SLUS-12345"). None: a folder that is named another way.
-    pub fn serial(&self) -> Option<&str> {
-        let s = self.folder.get(2..12)?;
-        let b = s.as_bytes();
-        let is = b[..4].iter().all(u8::is_ascii_uppercase) && b[4] == b'-' && b[5..].iter().all(u8::is_ascii_digit);
-        is.then_some(s)
-    }
+/// The number of the game a folder on a card is of ("SLUS-12345"). None: it is named another way.
+pub fn serial(folder: &str) -> Option<&str> {
+    let s = folder.get(2..12)?;
+    let b = s.as_bytes();
+    let is = b[..4].iter().all(u8::is_ascii_uppercase) && b[4] == b'-' && b[5..].iter().all(u8::is_ascii_digit);
+    is.then_some(s)
+}
 
-    /// The console's own settings, no game's.
-    pub fn is_system(&self) -> bool {
-        self.folder.ends_with("-SYSTEM") || self.folder.ends_with("NETCNF")
-    }
+/// The console's own settings, no game's.
+pub fn is_system(folder: &str) -> bool {
+    folder.ends_with("-SYSTEM") || folder.ends_with("NETCNF")
 }
 
 /// What a file that may be a card is.
@@ -63,6 +61,11 @@ pub enum Card {
 fn stride(len: u64) -> Option<usize> {
     let of = |page: usize| SIZES.iter().any(|mb| mb * MB / PAGE as u64 * page as u64 == len);
     [RAW_PAGE, PAGE].into_iter().find(|p| of(*p))
+}
+
+/// These saves are worth a backup: a game's is among them, or they can't be told.
+pub fn has_games(saves: &Option<Vec<Save>>) -> bool {
+    saves.as_ref().is_none_or(|v| v.iter().any(|s| !is_system(&s.folder)))
 }
 
 /// A card's file is one of a few sizes.

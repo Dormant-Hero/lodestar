@@ -28,7 +28,7 @@ impl AppState {
         // (Not while it isn't known whose number it is: they may be the game's that had it before.)
         let its = |key: &str| {
             let keys = c.linked(key);
-            let g = self.library.games.iter().find(|g| keys.contains(&c.key(g)))?;
+            let g = self.library.games.iter().chain(self.card_items()).find(|g| keys.contains(&c.key(g)))?;
             (!self.saves.numbers_open.contains(&g.id)).then_some(g.id)
         };
         let given = c.given.iter().filter(|(k, _)| !owned.contains(*k));
@@ -50,6 +50,11 @@ impl AppState {
         if e.latest().is_none() || self.undecided().contains(key) {
             return vec![];
         }
+        // (A memory card's: only onto a card, and one with the same file name.)
+        if let Some(file) = crate::saves::emu::card::file_name(key) {
+            let same = |g: &&Game| crate::saves::emu::card::file_name(&g.source_id).as_ref() == Some(&file);
+            return self.card_items().filter(same).map(|g| g.id).collect();
+        }
         let source = e.backups.first().map(|b| b.game.source.clone()).unwrap_or_default();
         let console = console_in(&e.backups);
         let can = |g: &&Game| can_back_up(g) && console_of(g) == console && !self.saves.numbers_open.contains(&g.id);
@@ -61,7 +66,7 @@ impl AppState {
     /// What the question before a restore says when the backup is of a game that isn't in the library.
     pub fn given_note(&self, id: GameId, backup: &Path) -> Option<String> {
         let (_, from) = self.stray(backup)?;
-        let to = self.library.get(id)?.display_name();
+        let to = self.saves_game(id)?.display_name();
         Some(format!(
             "This backup is of {from}, not of {to}. From then on, the backups of {from} are listed with {to}'s, where \
              you can undo that."
@@ -73,7 +78,7 @@ impl AppState {
         // (Refused below, saying why: nothing is given then.)
         let waits = self.saves.restoring.is_some() || self.restore_waits(id);
         if let Some((key, _)) = self.stray(&backup).filter(|(key, _)| !waits && self.give_targets(key).contains(&id))
-            && let Some(g) = self.library.get(id)
+            && let Some(g) = self.saves_game(id)
         {
             let (to, name) = (self.config.save_backups.key(g), g.name.clone());
             self.config.save_backups.given.insert(key.clone(), Given { to, name, ..Default::default() });

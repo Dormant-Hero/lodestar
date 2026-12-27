@@ -35,7 +35,7 @@ fn a_card_goes_by_its_place() {
     let home = Path::new("/home/x");
     let card = |p: &str| item(&at(p.into()), home);
     let one = card("/home/x/Cards/Mcd001.ps2");
-    assert!(is_card(&one) && one.id < 0);
+    assert!(file(&one).is_some() && one.id < 0);
     assert_eq!(one.source_id, "card:<home>/Cards/Mcd001.ps2");
     assert_eq!((one.id, &one.source_id), (card("/home/x/Cards/Mcd001.ps2").id, &one.source_id));
     assert_ne!(one.id, card("/home/x/Other/Mcd001.ps2").id);
@@ -44,10 +44,10 @@ fn a_card_goes_by_its_place() {
         assert!(!is_key(key), "{key}");
     }
     let mut game = home_game();
-    assert!(!is_card(&game));
+    assert!(file(&game).is_none());
     game.source = Source::Steam;
     game.source_id = one.source_id;
-    assert!(!is_card(&game));
+    assert!(file(&game).is_none());
 }
 
 fn home_game() -> Game {

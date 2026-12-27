@@ -11,14 +11,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-// (Used by the next step.)
-#[allow(dead_code)]
 pub mod card;
 pub mod cores;
 pub mod guard;
-#[allow(dead_code)]
 pub mod pcsx2;
-#[allow(dead_code)]
 pub mod ps2card;
 pub mod retroarch;
 
@@ -77,6 +73,8 @@ pub enum Unplaced {
     Core(String),
     /// The emulator keeps this console's saves in files all its games share.
     Shared(String),
+    /// On memory cards, which are backed up as items of their own ([`card`]): the emulator.
+    Card(String),
     /// The player's own arguments or launch options may put its saves elsewhere.
     Arguments,
     /// The save folder of RetroArch's settings isn't there. RetroArch would use its usual one, and
@@ -99,6 +97,7 @@ impl Unplaced {
                     "{e} keeps this console's saves in files all its games share. Lodestar can't back those up yet."
                 )
             }
+            Unplaced::Card(e) => format!("Games in {e} save on its memory cards, which have backups of their own."),
             Unplaced::Arguments => {
                 "This game starts with arguments or launch options of its own that may change where \
                                     it saves, so Lodestar can't tell where."
@@ -354,6 +353,9 @@ impl EmuGame {
     ) -> Result<(), Unplaced> {
         let started = registry::started_files(reg, emu, profile, e);
         out.names.extend(started.iter().filter_map(|f| Some(f.file_stem()?.to_str()?.to_string())));
+        if emu.def == pcsx2::ID {
+            return Err(Unplaced::Card(emu.name.clone()));
+        }
         if emu.def != "retroarch" {
             return Err(Unplaced::Emulator(emu.name.clone()));
         }
@@ -411,6 +413,8 @@ impl EmuGame {
         let one = |root: &Path, file: &Path, out: &mut Found| {
             let p = root.join(file);
             match walk::kind_of(&p) {
+                // (An empty card: its backups stay the newest.)
+                Kind::File if saves.is_card && !card::has_games(&p) => {}
                 Kind::File if guard.refuses(&p).is_some() => out.refused += 1,
                 Kind::File => {
                     out.roots.entry(root.to_path_buf()).or_default().insert(file.to_path_buf());

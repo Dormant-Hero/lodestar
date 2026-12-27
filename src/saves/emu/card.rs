@@ -29,19 +29,31 @@ pub fn item(c: &CardFile, home: &Path) -> Game {
     Game { id, source: Source::Emulator, source_id, emu: Some(emu), ..Game::blank(&c.name) }
 }
 
-pub fn is_card(g: &Game) -> bool {
-    file(g).is_some()
-}
-
 /// Whether backups under this key (`GameRef::key`) are a card's.
 pub fn is_key(key: &str) -> bool {
     key.strip_prefix(Source::Emulator.key()).and_then(|k| k.strip_prefix('-')).is_some_and(|id| id.starts_with(PREFIX))
+}
+
+/// The name of a card's file, by its id or its backups' key.
+pub fn file_name(key: &str) -> Option<String> {
+    let at = key.split_once(PREFIX)?.1;
+    Some(at.rsplit('/').next()?.to_string())
 }
 
 /// The card's file.
 pub fn file(g: &Game) -> Option<&Path> {
     let is = g.source == Source::Emulator && g.source_id.starts_with(PREFIX);
     g.emu.as_ref().filter(|_| is).map(|e| e.rom.as_path())
+}
+
+/// There is something on the card to back up: not when it is empty, or was wiped.
+pub fn has_games(file: &Path) -> bool {
+    match ps2card::read_file(file) {
+        Ok(ps2card::Card::Saves(v)) => ps2card::has_games(&v),
+        Ok(ps2card::Card::Blank | ps2card::Card::Not) => false,
+        // (The backup says why it can't be read.)
+        Err(_) => true,
+    }
 }
 
 /// What is there may be replaced by a card, or backed up as one.

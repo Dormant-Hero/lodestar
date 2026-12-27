@@ -95,8 +95,8 @@ fn the_games_on_cards_of_every_size() {
     }
     assert_eq!(card(64, true, &[]).len() as u64, LARGEST);
     let Card::Saves(Some(v)) = read_bytes(card(8, true, &[QUEST, OTHER, ("BADATA-SYSTEM", &[])])) else { panic!() };
-    assert_eq!(v.iter().map(Save::serial).collect::<Vec<_>>(), [None, Some("SLUS-12345"), Some("SLES-54321")]);
-    assert_eq!(v.iter().map(Save::is_system).collect::<Vec<_>>(), [true, false, false]);
+    assert_eq!(v.iter().map(|s| serial(&s.folder)).collect::<Vec<_>>(), [None, Some("SLUS-12345"), Some("SLES-54321")]);
+    assert_eq!(v.iter().map(|s| is_system(&s.folder)).collect::<Vec<_>>(), [true, false, false]);
     assert_eq!(read_bytes(card(8, true, &[])), Card::Saves(Some(vec![])), "formatted, and nothing on it");
 }
 
@@ -184,4 +184,9 @@ fn what_changed_on_a_card() {
     assert_eq!(names(&compare(&then, &later).changed), ["BASLUS-12345QUEST"]);
     let c = compare(&then, &saves(&[OTHER, ("BASLUS-00001", &[])]));
     assert_eq!((names(&c.changed), names(&c.new)), (vec![], vec!["BASLUS-00001".to_string()]));
+}
+
+/// A save with no files, for tests that only need its game.
+pub(crate) fn save(folder: &str) -> Save {
+    Save { folder: folder.into(), files: vec![] }
 }

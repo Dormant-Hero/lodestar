@@ -1,0 +1,520 @@
+//! Memory cards that many games save on ([`crate::saves::emu::card`]): items of their own in Save backups, found
+//! on a thread of their own. A card is backed up once, whole, when a game that saves on such cards was played or
+//! its own time is up, and restored whole: the question before says which games that takes back.
+
+use super::*;
+use crate::emulation::registry::{self, Registry};
+use crate::saves::emu::pcsx2::{self, CardFile, On};
+use crate::saves::emu::ps2card::{self, Compared, Save};
+use crate::saves::emu::{Unplaced, card};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+/// Games' names by their numbers ([`crate::emulation::romdb::norm_serial`]).
+type Titles = HashMap<String, String>;
+
+/// A memory card found here.
+#[derive(Clone, Debug)]
+pub struct Card {
+    /// The item that is backed up.
+    pub game: Game,
+    on: On,
+    /// The games with saves on it, each once.
+    pub games: Vec<String>,
+    /// … their numbers.
+    serials: HashSet<String>,
+}
+
+impl Card {
+    /// There is something on it to back up. (One it was wiped on since isn't: its backups stay the newest.)
+    fn to_back_up(&self) -> bool {
+        matches!(&self.on, On::Saves(v) if ps2card::has_games(v))
+    }
+
+    fn is_folder(&self) -> bool {
+        matches!(self.on, On::Folder(_))
+    }
+}
+
+/// What a card and one of its backups differ in. None: one of them can't be read.
+type Answer = Option<Changes>;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Changes {
+    /// The games on both that saved since.
+    changed: Vec<String>,
+    /// The games only on the card now.
+    new: Vec<String>,
+    /// The card has the same saves as the backup.
+    same: bool,
+    /// No game's saves are on it now.
+    empty: bool,
+}
+
+#[derive(Default)]
+pub struct Cards {
+    all: Vec<Card>,
+    /// What they were looked for with: the emulators found, and the library.
+    of: Option<(usize, u64)>,
+    /// They are to be looked at again.
+    due: bool,
+    looking: Option<crossbeam_channel::Receiver<Vec<Card>>>,
+    /// A game that saves on them was played: they are backed up once they were looked at.
+    played: bool,
+    /// The open question's backup, and what a restore of it would change (None while that is looked up).
+    asked: Option<(GameId, PathBuf, Option<Answer>)>,
+    comparing: Option<crossbeam_channel::Receiver<(PathBuf, Answer)>>,
+    #[cfg(test)]
+    pub(super) emulators: Option<Arc<Registry>>,
+}
+
+/// Whether `id` is a card's, not a game's.
+pub fn is_card_id(id: GameId) -> bool {
+    id < 0
+}
+
+/// Said with the question before a restore of several games.
+const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many games' saves: pick one on the Save \
+                        backups page to restore it.";
+/// Said over the cards on the Save backups page.
+pub const ABOUT: &str = "Each card holds many games' saves in one file, so it is backed up and restored whole. Restoring \
+                         one takes every game on it back.";
+/// Said of a card with no game's saves on it.
+pub const NOTHING: &str = "No game has saves on it now.";
+
+/// Which games are on a card ([`AppState::card_games`]).
+pub fn on_line(games: &str) -> String {
+    if games.starts_with("Lodestar") { format!("{games}.") } else { format!("Has saves of: {games}.") }
+}
+
+/// Said of the cards (`names`) that are kept as folders.
+pub fn folders_line(names: &str) -> String {
+    format!("Not backed up: {names}. PCSX2 keeps it as a folder, and Lodestar can't back up that kind of card yet.")
+}
+
+/// The question before a card is restored: its title, and what it says first.
+pub const ASK: &str = "Restore the whole memory card?";
+
+pub fn ask_line(name: &str, created: i64) -> String {
+    format!("{name} goes back to the backup of {}.", crate::saves::store::when_in_text(created))
+}
+
+/// Said of a card that isn't here (any more).
+pub const NOT_HERE: &str = "This card isn't on this computer now.";
+/// In the question before a card is restored.
+const WHOLE: &str = "This puts the whole card back, with every game on it, not only one.";
+const UNDO: &str = "The card as it is now is backed up first, so you can undo this.";
+
+/// Where a game that saves on memory cards has its saves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OnCard {
+    /// On these cards.
+    These(Vec<CardRef>),
+    /// On one of these, as far as Lodestar can tell (none: nothing was saved on one yet).
+    Some(Vec<CardRef>),
+    /// On a card that is kept as a folder.
+    Folder,
+}
+
+/// A card, as a game's page names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardRef {
+    pub id: GameId,
+    /// As the Save backups page has it ([`BackedUp::key`]).
+    pub key: String,
+    pub name: String,
+    /// How many games are on it.
+    games: usize,
+    /// Its newest backup.
+    newest: Option<i64>,
+}
+
+impl OnCard {
+    pub fn cards(&self) -> &[CardRef] {
+        match self {
+            OnCard::These(v) | OnCard::Some(v) => v,
+            OnCard::Folder => &[],
+        }
+    }
+
+    pub fn line(&self, now: i64) -> String {
+        let backed = |c: &CardRef| match c.newest {
+            Some(t) => format!("last backup {}", crate::saves::store::ago_label(t, now)),
+            None => "not backed up yet".to_string(),
+        };
+        match self {
+            OnCard::Folder => {
+                "Its saves are on a memory card that PCSX2 keeps as a folder. Lodestar can't back those up \
+                               yet."
+                    .into()
+            }
+            OnCard::Some(v) if v.is_empty() => {
+                "Games in PCSX2 save on its memory cards. Lodestar found no saves on one yet.".into()
+            }
+            OnCard::Some(_) => "Games in PCSX2 save on its memory cards, which have backups of their own.".into(),
+            OnCard::These(v) => match v.as_slice() {
+                [c] => {
+                    let with = match c.games.saturating_sub(1) {
+                        0 => String::new(),
+                        1 => ", shared with 1 other game".into(),
+                        n => format!(", shared with {n} other games"),
+                    };
+                    format!("Its saves are on {}{with}. The card is backed up as a whole ({}).", c.name, backed(c))
+                }
+                more => {
+                    let each: Vec<String> = more.iter().map(|c| format!("{} ({})", c.name, backed(c))).collect();
+                    format!("It has saves on {}. Each card is backed up as a whole.", each.join(" and "))
+                }
+            },
+        }
+    }
+}
+
+/// The names of the games with these saves, each once. (Not the console's own settings.)
+fn titles_of<'a>(folders: impl Iterator<Item = &'a str>, titles: &Titles) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for folder in folders.filter(|f| !ps2card::is_system(f)) {
+        let serial = ps2card::serial(folder);
+        let known = serial.and_then(|s| titles.get(&crate::emulation::romdb::norm_serial(s)).cloned());
+        // ("Quest (USA)": where it was sold says nothing here.)
+        let listed = || {
+            let all = crate::emulation::romdb::by_serial("Sony - PlayStation 2", serial?);
+            Some(all.first()?.name.split(" (").next()?.to_string())
+        };
+        let name = known.or_else(listed).unwrap_or_else(|| folder.to_string());
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out.sort_by_key(|n| n.to_lowercase());
+    out
+}
+
+/// The cards here: reads PCSX2's settings and each card's list of saves.
+fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
+    let found = |c: CardFile| {
+        let folders: Vec<&str> = match &c.on {
+            On::Saves(v) => v.iter().flatten().map(|s| s.folder.as_str()).collect(),
+            On::Folder(v) => v.iter().map(String::as_str).collect(),
+            On::Nothing => vec![],
+        };
+        let serials = folders.iter().filter_map(|f| ps2card::serial(f)).map(crate::emulation::romdb::norm_serial);
+        Card {
+            serials: serials.collect(),
+            games: titles_of(folders.into_iter(), titles),
+            game: card::item(&c, &reg.home),
+            on: c.on,
+        }
+    };
+    pcsx2::cards(reg).into_iter().map(found).collect()
+}
+
+/// The saves on the card in the backup at `path`.
+fn saves_in(path: &Path) -> Option<Vec<Save>> {
+    let mut zip = crate::saves::archive::Reader::open(path).ok()?;
+    let index = zip.index().ok()?;
+    let [file] = index.files.as_slice() else { return None };
+    if !ps2card::is_size(file.size) {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(file.size as usize);
+    zip.extract(file, &mut bytes).ok()?;
+    match ps2card::read(&mut std::io::Cursor::new(bytes), file.size) {
+        Ok(ps2card::Card::Saves(v)) => v,
+        Ok(ps2card::Card::Blank) => Some(vec![]),
+        _ => None,
+    }
+}
+
+/// What a restore of `backup` over the card at `file` changes.
+fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
+    let then = saves_in(backup)?;
+    let now = match ps2card::read_file(file) {
+        Ok(ps2card::Card::Saves(v)) => v?,
+        Ok(ps2card::Card::Blank) => vec![],
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+        _ => return None,
+    };
+    let same = then == now;
+    let empty = !now.iter().any(|s| !ps2card::is_system(&s.folder));
+    let Compared { changed, new } = ps2card::compare(&then, &now);
+    let names = |v: &[Save]| titles_of(v.iter().map(|s| s.folder.as_str()), titles);
+    Some(Changes { changed: names(&changed), new: names(&new), same, empty })
+}
+
+/// What the question before a card is restored says. `c`: None while it is looked up.
+fn question(c: Option<&Answer>) -> String {
+    let more = match c {
+        None => return format!("{WHOLE} {UNDO}"),
+        Some(None) => {
+            "Every game on it goes back to that day. Lodestar can't tell which ones changed since.".to_string()
+        }
+        Some(Some(Changes { empty: true, .. })) => {
+            return format!("{WHOLE}\n\nThere are no saves on the card here now.");
+        }
+        Some(Some(Changes { same: true, .. })) => "Nothing on the card has changed since then.".into(),
+        Some(Some(Changes { changed, new, .. })) => {
+            let mut v = vec![];
+            if !changed.is_empty() {
+                v.push(format!("These games changed since then and go back too: {}.", ticked_names(changed)));
+            }
+            if !new.is_empty() {
+                v.push(format!(
+                    "The backup has no saves of these games, so theirs will be gone from the card: {}.",
+                    ticked_names(new)
+                ));
+            }
+            v.join("\n\n")
+        }
+    };
+    [WHOLE, &more, UNDO].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
+#[cfg(test)]
+impl AppState {
+    /// As if this card had been found, with these games' saves on it.
+    pub(crate) fn pretend_card(&mut self, file: &str, name: &str, games: &[&str]) -> GameId {
+        let on = On::Saves(Some(games.iter().map(|g| ps2card::tests::save(g)).collect()));
+        let c = CardFile { path: self.paths.home.join(file), name: name.into(), on: on.clone() };
+        let games = games.iter().map(|g| g.to_string()).collect();
+        let game = card::item(&c, &self.paths.home);
+        let id = game.id;
+        self.saves.cards.all.push(Card { game, on, games, serials: Default::default() });
+        self.name_backups();
+        id
+    }
+}
+
+impl AppState {
+    /// The emulators found.
+    pub(super) fn emulators(&self) -> Option<Arc<Registry>> {
+        #[cfg(test)]
+        if self.saves.cards.emulators.is_some() {
+            return self.saves.cards.emulators.clone();
+        }
+        registry::current()
+    }
+
+    /// A game of the library, or a memory card.
+    pub fn saves_game(&self, id: GameId) -> Option<&Game> {
+        if is_card_id(id) { self.card(id).map(|c| &c.game) } else { self.library.get(id) }
+    }
+
+    pub fn card(&self, id: GameId) -> Option<&Card> {
+        self.saves.cards.all.iter().find(|c| c.game.id == id)
+    }
+
+    /// The memory cards here, with or without something on them.
+    pub(super) fn card_items(&self) -> impl Iterator<Item = &Game> {
+        self.saves.cards.all.iter().filter(|c| !c.is_folder()).map(|c| &c.game)
+    }
+
+    /// Those with something to back up.
+    pub(super) fn cards_to_back_up(&self) -> impl Iterator<Item = &Game> {
+        self.saves.cards.all.iter().filter(|c| c.to_back_up()).map(|c| &c.game)
+    }
+
+    /// Which cards there are is known.
+    pub(super) fn cards_known(&self) -> bool {
+        self.saves.cards.of.is_some() && self.saves.cards.looking.is_none()
+    }
+
+    /// What the Save backups page lists: the games with backups, and the memory cards, also those with none yet.
+    pub fn games_and_cards(&self) -> (Vec<BackedUp>, Vec<BackedUp>) {
+        let (mut cards, games): (Vec<BackedUp>, Vec<BackedUp>) =
+            self.backed_up_games().into_iter().partition(BackedUp::is_card);
+        cards.extend(self.cards_without_backups());
+        // (Those that aren't here last.)
+        cards.sort_by_cached_key(|c| (c.id.is_none(), c.name.to_lowercase()));
+        (games, cards)
+    }
+
+    /// The names of the cards that are kept as folders, which aren't backed up.
+    pub fn folder_cards(&self) -> Vec<&str> {
+        self.saves.cards.all.iter().filter(|c| c.is_folder()).map(|c| c.game.name.as_str()).collect()
+    }
+
+    /// The memory cards with something on them and no backup yet.
+    fn cards_without_backups(&self) -> Vec<BackedUp> {
+        let listed = self.saves.totals.as_ref().is_some_and(|t| t.away.is_none());
+        let its = |g: &&Game| listed && self.backups_of(g.id).is_empty();
+        let entry = |g: &Game| BackedUp {
+            key: self.config.save_backups.key(g),
+            id: Some(g.id),
+            name: g.name.clone(),
+            backups: vec![],
+            newest: 0,
+            bytes: 0,
+        };
+        self.cards_to_back_up().filter(its).map(entry).collect()
+    }
+
+    /// The games on a card, in a line. None: nothing is on it, or that isn't known.
+    pub fn card_games(&self, id: GameId, all: bool) -> Option<String> {
+        let c = self.card(id)?;
+        if c.on == On::Saves(None) {
+            return Some("Lodestar can't tell which games are on it".into());
+        }
+        let few: Vec<&str> = c.games.iter().map(String::as_str).collect();
+        (!few.is_empty()).then(|| if all { few.join(", ") } else { names(&few) })
+    }
+
+    /// The titles of the library's PlayStation 2 games, by number.
+    fn ps2_titles(&self) -> Titles {
+        let of = |g: &Game| {
+            let e = g.emu.as_ref().filter(|e| e.platform == "sony_playstation2")?;
+            Some((crate::emulation::romdb::norm_serial(e.serial.as_deref()?), g.display_name().to_string()))
+        };
+        self.library.games.iter().filter_map(of).collect()
+    }
+
+    /// Per tick: look for the cards once the emulators are known, when the library changed or after a play;
+    /// then back up those a game was played on.
+    pub(super) fn poll_cards(&mut self) {
+        if let Some(rx) = &self.saves.cards.comparing
+            && let Ok((backup, answer)) = rx.try_recv()
+        {
+            self.saves.cards.comparing = None;
+            if let Some((_, b, a)) = &mut self.saves.cards.asked
+                && *b == backup
+            {
+                *a = Some(answer);
+            }
+        }
+        if let Some(rx) = &self.saves.cards.looking {
+            let all = match rx.try_recv() {
+                Err(crossbeam_channel::TryRecvError::Empty) => return,
+                r => r.unwrap_or_default(),
+            };
+            self.saves.cards.looking = None;
+            self.cards_found(all);
+        }
+        if !self.config.save_backups.enabled {
+            return;
+        }
+        // (Not while a game runs: it may be the one that writes them.)
+        let Some(reg) = self.emulators().filter(|_| self.launcher.active_games().is_empty()) else { return };
+        let of = Some((Arc::as_ptr(&reg) as usize, self.library.generation));
+        if self.saves.cards.of == of && !self.saves.cards.due {
+            return;
+        }
+        (self.saves.cards.of, self.saves.cards.due) = (of, false);
+        if !reg.emulators.iter().any(|e| e.def == pcsx2::ID) {
+            self.cards_found(vec![]);
+            return;
+        }
+        let titles = self.ps2_titles();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let ui = self.ctx().clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(look(&reg, &titles));
+            ui.request_repaint();
+        });
+        self.saves.cards.looking = Some(rx);
+    }
+
+    fn cards_found(&mut self, all: Vec<Card>) {
+        let ids = |v: &[Card]| v.iter().map(|c| c.game.id).collect::<Vec<_>>();
+        let other = ids(&all) != ids(&self.saves.cards.all);
+        self.saves.cards.all = all;
+        if other {
+            // (Whose backups are whose goes by them too.)
+            self.name_backups();
+        }
+        if std::mem::take(&mut self.saves.cards.played) {
+            let ids: Vec<GameId> = self.cards_to_back_up().map(|g| g.id).collect();
+            // (Each by itself: it says so when a card was backed up, as after any play.)
+            ids.into_iter().for_each(|id| self.saves_after_play(id));
+        }
+    }
+
+    /// The cards may have changed: look again.
+    pub(super) fn cards_changed(&mut self) {
+        self.saves.cards.due = true;
+    }
+
+    /// `g` was played: when it saves on memory cards, they are looked at, and backed up when that is due.
+    pub(super) fn cards_after_play(&mut self, id: GameId) {
+        if self.library.get(id).is_some_and(|g| self.saves_on_cards(g)) {
+            (self.saves.cards.played, self.saves.cards.due) = (true, true);
+        }
+    }
+
+    /// Play, or an action of the game's, starts it in PCSX2.
+    fn saves_on_cards(&self, g: &Game) -> bool {
+        let Some(e) = g.emu.as_ref().filter(|e| e.platform == "sony_playstation2") else { return false };
+        let Some(reg) = self.emulators() else { return false };
+        let play = registry::choose_for(&reg, Some(g), e).is_some_and(|(emu, _)| emu.def == pcsx2::ID);
+        let of =
+            |a: &crate::model::GameAction| registry::action_choice(&reg, g, a).is_ok_and(|(e, _)| e.def == pcsx2::ID);
+        play || g.edits.actions.iter().filter(|a| a.kind == crate::model::ActionKind::Emulator).any(of)
+    }
+
+    /// Where a game that saves on cards has its saves. None: the cards weren't looked at yet.
+    pub(super) fn on_card(&self, g: &Game) -> Option<OnCard> {
+        if !self.cards_known() && self.saves.cards.all.is_empty() {
+            return None;
+        }
+        let serial = g.emu.as_ref().and_then(|e| e.serial.as_deref()).map(crate::emulation::romdb::norm_serial);
+        let has = |c: &&Card| serial.as_ref().is_some_and(|s| c.serials.contains(s));
+        let c = &self.config.save_backups;
+        let newest = |key: &str| self.saves.totals.as_ref()?.per_game.get(key).filter(|(n, _)| *n > 0).map(|n| n.1);
+        let of = |card: &Card| CardRef {
+            id: card.game.id,
+            key: c.key(&card.game),
+            name: card.game.name.clone(),
+            games: card.games.len(),
+            newest: newest(&c.key(&card.game)),
+        };
+        let all = &self.saves.cards.all;
+        let these: Vec<CardRef> = all.iter().filter(|c| c.to_back_up()).filter(has).map(of).collect();
+        if !these.is_empty() {
+            return Some(OnCard::These(these));
+        }
+        let some: Vec<CardRef> = all.iter().filter(|c| c.to_back_up()).map(of).collect();
+        let folder = all.iter().filter(|c| c.is_folder());
+        if folder.clone().any(|c| has(&c)) || some.is_empty() && folder.count() > 0 {
+            return Some(OnCard::Folder);
+        }
+        Some(OnCard::Some(some))
+    }
+
+    /// The question before `backup` is put on a card is open: find out what that changes, once.
+    pub(super) fn compare_card(&mut self, id: GameId, backup: &Path) {
+        let Some(file) = self.card(id).and_then(|c| card::file(&c.game)).map(Path::to_path_buf) else { return };
+        let titles = self.ps2_titles();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let (ui, from) = (self.ctx().clone(), backup.to_path_buf());
+        std::thread::spawn(move || {
+            let answer = changes(&from, &file, &titles);
+            let _ = tx.send((from, answer));
+            ui.request_repaint();
+        });
+        self.saves.cards.asked = Some((id, backup.to_path_buf(), None));
+        self.saves.cards.comparing = Some(rx);
+    }
+
+    /// … and that isn't known yet.
+    pub(super) fn card_compares(&self) -> bool {
+        self.saves.newer.as_ref().is_some_and(|(id, ..)| is_card_id(*id))
+            && self.saves.cards.asked.as_ref().is_some_and(|(_, _, a)| a.is_none())
+    }
+
+    /// What the question says of the card.
+    pub(super) fn card_note(&self, id: GameId, backup: &Path) -> Option<String> {
+        let asked = self.saves.cards.asked.as_ref().filter(|(i, b, _)| *i == id && b == backup);
+        is_card_id(id).then(|| question(asked.and_then(|(_, _, a)| a.as_ref())))
+    }
+
+    /// What the question before several games are restored says of cards, when there are backups of any.
+    pub(super) fn cards_left_note(&self) -> Option<String> {
+        let all = self.saves.totals.iter().flat_map(|t| &t.all);
+        let any = all.filter_map(|bs| bs.first()).any(|b| card::is_key(&b.game.key()));
+        any.then(|| NOT_MANY.to_string())
+    }
+}
+
+/// A game that saves on memory cards has no saves of its own to find.
+pub(super) fn is_on_card(why: &crate::saves::report::Why) -> bool {
+    matches!(why, crate::saves::report::Why::Unplaced(Unplaced::Card(_)))
+}
