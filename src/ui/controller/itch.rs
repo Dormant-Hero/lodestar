@@ -2,7 +2,7 @@
 //! (`itch_app::ask`).
 
 use super::*;
-use crate::itch_app::ask::{Answer, place_of};
+use crate::itch_app::ask::{Answer, AskKind, place_of};
 
 impl ControllerUi {
     /// Per frame: the question appears when a launch waits on it, and goes with it.
@@ -15,7 +15,8 @@ impl ControllerUi {
         }
         let dir = st.library.get(ask.id).and_then(|g| g.install_dir.clone());
         let mut items = vec![Item::info(crate::ui::game_name(st, ask.id), ask.kind.text())];
-        let answers = ask.kind.answers();
+        // (The look takes a moment: a button pressed twice must not answer it. B cancels.)
+        let answers = if ask.kind == AskKind::Looking { vec![] } else { ask.kind.answers() };
         let first = answers.first().map(|(a, _)| Act::ItchAnswer(a.clone()));
         items.extend(answers.into_iter().map(|(a, label)| {
             let label = if let Answer::Program(p) = &a { place_of(p, dir.as_deref()) } else { label };
