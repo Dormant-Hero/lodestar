@@ -241,5 +241,8 @@ pub fn compare(then: &[Save], now: &[Save]) -> Compared {
     out
 }
 
+pub mod proof;
+pub mod put;
+
 #[cfg(test)]
 pub(crate) mod tests;

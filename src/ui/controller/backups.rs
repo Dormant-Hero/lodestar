@@ -136,7 +136,7 @@ impl ControllerUi {
             (Some(id), Some(b)) => {
                 v.push(
                     Item::value(
-                        if g.is_card() { "Restore whole card".into() } else { format!("Restore {}", b.what()) },
+                        if g.is_card() { "Restore…".into() } else { format!("Restore {}", b.what()) },
                         format!("from {}", store::when_in_text(b.created)),
                         Act::AskRestoreSaves(id, b.path.clone()),
                     )

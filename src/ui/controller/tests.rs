@@ -2655,11 +2655,31 @@ fn memory_cards_on_the_save_backups_page() {
     assert_eq!(ticks, games);
     ui.menu_act(&mut st, Act::BackupsGame(key), 0.0);
     let m = ui.menus.last().unwrap();
-    assert!(line(m, "Restore whole card").is_some() && line(m, "Back up now").is_some());
+    assert!(line(m, "Restore…").is_some() && line(m, "Back up now").is_some());
     assert!(line(m, "When to back up").is_some());
-    ui.menu_act(&mut st, Act::AskRestoreSaves(one, newest), 0.0);
-    let text = ui.menus.last().unwrap().items[0].value.clone().unwrap();
-    assert!(text.starts_with("This puts the whole card back, with every game on it"), "{text}");
+    ui.menu_act(&mut st, Act::AskRestoreSaves(one, newest.clone()), 0.0);
+    let m = ui.menus.last().unwrap();
+    assert!(matches!(m.kind, MenuKind::CardPick(..)), "{:?}", m.kind);
+    assert!(m.items[0].value.as_deref().unwrap().starts_with("Looking at which games"), "nothing to pick yet");
+    // Which games are in the backup is known.
+    st.pretend_backup_of_card(one, &newest, &["Quest", "Racer"]);
+    ui.refresh_save_backups(&st);
+    let m = ui.menus.last().unwrap();
+    let shown: Vec<&str> = m.items.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(shown, ["What do you want to restore?", "Quest", "Racer", "The whole card"]);
+    let ask = |ui: &mut ControllerUi, st: &mut AppState, l: &str| {
+        let act = line(ui.menus.last().unwrap(), l).unwrap().act.unwrap();
+        ui.menu_act(st, act, 0.0);
+        let m = ui.menus.last().unwrap();
+        assert_eq!((&m.kind, m.selected_act()), (&MenuKind::RestoreSaves(one), Some(&Act::CloseMenu)));
+        (m.title.clone(), m.items[0].value.clone().unwrap())
+    };
+    let (title, text) = ask(&mut ui, &mut st, "Quest");
+    assert!(title == "Restore Quest?" && text.starts_with("Only Quest goes back"), "{title} {text}");
+    ui.menus.pop();
+    let (title, text) = ask(&mut ui, &mut st, "The whole card");
+    assert_eq!(title, "Restore the whole memory card?");
+    assert!(text.contains("This puts the whole card back, with every game on it"), "{text}");
     assert!(!text.contains("Files it adds stay"), "{text}");
 }
 

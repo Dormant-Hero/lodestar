@@ -75,6 +75,8 @@ pub struct Request<'a> {
     pub fits_file: &'a dyn Fn(&Path) -> bool,
     /// The backup folder (the undo backup goes into the game's folder there).
     pub folder: &'a Path,
+    /// The backup folder has to be there ([`archive::About::there`]), also when the backup isn't in it.
+    pub there: bool,
     /// Where the journal is kept (`<data>/save-backups`).
     pub journal_dir: &'a Path,
     /// Save folders must be inside one of these.
@@ -1105,6 +1107,7 @@ pub fn cut_off(backup: &Path, folder: &Path, journal_dir: &Path, allowed: &Path)
         steam_appid: None,
         windows: false,
         folder,
+        there: false,
         journal_dir,
         allowed: vec![allowed.to_path_buf()],
         exact: vec![],
@@ -1268,7 +1271,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             console: index.console.clone(),
             cores: index.cores.clone(),
             store_name: req.store_name.clone(),
-            there: req.backup.starts_with(req.folder),
+            there: req.there || req.backup.starts_with(req.folder),
             ..Default::default()
         };
         let made = archive::write_about(&path, &plan, &about).map_err(|e| Error::Undo(e.to_string()))?;

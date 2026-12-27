@@ -3,6 +3,7 @@
 use super::power::Power;
 use super::*;
 use crate::emulation::registry;
+use crate::saves_app::cards::Pick;
 use crate::theme::parts::Part;
 use crate::ui::game_name;
 
@@ -407,7 +408,9 @@ impl ControllerUi {
             }
             Act::SavesNumber(id, of, same) => self.answer_number(st, id, &of, same),
             Act::AskRestoreSaves(id, path) => self.ask_restore_saves(st, id, path, now),
-            Act::RestoreSaves(id, path) => self.restore_saves(st, id, path),
+            Act::RestoreSaves(id, path) => self.restore_saves(st, id, path, &Pick::Whole),
+            Act::AskCardPart(id, path, pick) => self.ask_card_part(st, id, path, pick, now),
+            Act::RestoreCardPart(id, path, pick) => self.restore_saves(st, id, path, &pick),
             Act::BackUpAllSaves => st.back_up_all_saves(),
             Act::ChooseBackupFolder => st.pick_backup_folder(),
             Act::StartBackupsAgain => st.start_backups_again(),

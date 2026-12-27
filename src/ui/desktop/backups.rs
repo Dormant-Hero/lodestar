@@ -16,6 +16,7 @@ use crate::model::GameId;
 use crate::saves::contents::{Holds, files_label};
 use crate::saves::store::{Backup, when_in_text, when_label};
 use crate::saves::{short_path, size_label};
+use crate::saves_app::cards::{Pick, Question};
 use crate::saves_app::{BackedUp, LeftOut, Went, cards};
 use crate::ui::widgets::{mix, name_tint, paint_cover, truncated, with_alpha};
 use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -60,10 +61,16 @@ impl BackupsPage {
 /// A restore the page asks about first.
 #[derive(Clone)]
 enum Ask {
-    /// One backup of one game.
-    One { id: GameId, name: String, backup: Box<Backup> },
+    /// One backup of one game, or of a memory card: then what of it was picked.
+    One { id: GameId, name: String, backup: Box<Backup>, pick: Option<Pick> },
     /// Each of these games' newest backup.
     Many { ids: Vec<GameId>, names: Vec<String> },
+}
+
+impl Ask {
+    fn one(id: GameId, name: &str, backup: &Backup) -> Ask {
+        Ask::One { id, name: name.into(), backup: Box::new(backup.clone()), pick: None }
+    }
 }
 
 /// Something clicked on the page (applied after drawing).
@@ -185,7 +192,7 @@ impl DesktopUi {
             }
         }
         // The question, over the page.
-        if let Some(a) = page.ask.clone() {
+        if let Some(mut a) = page.ask.clone() {
             let blocked = match &a {
                 Ask::One { id, .. } => st.restore_waits(*id).then_some("Close the game first"),
                 Ask::Many { .. } => None,
@@ -198,7 +205,7 @@ impl DesktopUi {
                         st.accounts_note(*id, &backup.path),
                         st.offers_note(*id, &backup.path),
                         st.left_note(*id, &backup.path),
-                        st.emulated_note(*id, &backup.path),
+                        st.emulated_note(*id, &backup.path).filter(|_| !cards::is_card_id(*id)),
                         st.newer_note(*id, &backup.path),
                         st.fuller_backup_note(*id, &backup.path),
                     ];
@@ -210,7 +217,7 @@ impl DesktopUi {
                 }
             };
             let blocked = blocked.or(st.restore_looks().then_some(super::saves_ui::LOOKING));
-            let answer = ask(ui.ctx(), &a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
+            let answer = ask(ui.ctx(), st, &mut a, (cloud.as_deref(), &notes), blocked, &pal, &bold);
             if answer == Some(false) {
                 st.saves.newer = None;
                 st.forget_offers();
@@ -221,7 +228,7 @@ impl DesktopUi {
                     click = Some(Click::Restore(a));
                 }
                 Some(false) => page.ask = None,
-                None => {}
+                None => page.ask = Some(a),
             }
         }
         if let Some(c) = click {
@@ -251,9 +258,9 @@ impl DesktopUi {
             Click::TickAll(keys) => page.checked.extend(keys),
             Click::TickNone => page.checked.clear(),
             Click::Ask(a) => page.ask = Some(a),
-            Click::Restore(Ask::One { id, backup, .. }) => {
+            Click::Restore(Ask::One { id, backup, pick, .. }) => {
                 // The game is shown: how its restore goes is said there, and stays.
-                st.restore_to(id, backup.path.clone());
+                st.restore_part(id, backup.path.clone(), &pick.unwrap_or(Pick::Whole));
                 // (A backup of a game not in the library is this one's now.)
                 let its = st.backed_up_games().into_iter().find(|e| e.id == Some(id));
                 page.sel = its.map(|e| e.key).or(page.sel.take());
@@ -329,7 +336,7 @@ fn debug_hook(page: &mut BackupsPage, entries: &[BackedUp], cards: &[BackedUp], 
         && let Some(e) = entries.iter().find(|e| Some(&e.key) == page.sel.as_ref()).or(entries.first())
         && let (Some(id), Some(b)) = (e.id, e.latest())
     {
-        page.ask = Some(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) });
+        page.ask = Some(Ask::one(id, &e.name, b));
     }
     if has("many") {
         let picked: Vec<&BackedUp> = entries.iter().filter(|e| page.checked.contains(&e.key)).collect();
@@ -730,7 +737,7 @@ fn game_row(
             .on_hover_text(format!("Restore the backup from {}", when_in_text(b.created)))
             .on_disabled_hover_text("Saves are never restored while a game runs, or during another restore");
         if r.clicked() {
-            *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
+            *click = Some(Click::Ask(Ask::one(id, &e.name, b)));
         }
     }
     // (The tick box and the button moved where the next row goes: up into this one.)
@@ -767,7 +774,7 @@ fn game_panel(
                         .fill(pal.accent)
                         .min_size(vec2(130.0, 32.0));
                 if ui.add_enabled(!blocked && !busy, btn).clicked() {
-                    *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup: Box::new(b.clone()) }));
+                    *click = Some(Click::Ask(Ask::one(id, &e.name, b)));
                 }
                 ui.label(RichText::new(format!("from {}", when_in_text(b.created))).size(13.0).color(pal.dim));
             });
@@ -856,7 +863,7 @@ fn game_panel(
         Some(BackupClick::Contents(p, show)) => *click = Some(Click::Contents(p, show)),
         Some(BackupClick::Restore(backup)) => {
             if let Some(id) = e.id {
-                *click = Some(Click::Ask(Ask::One { id, name: e.name.clone(), backup }));
+                *click = Some(Click::Ask(Ask::one(id, &e.name, &backup)));
             }
         }
         None => {}
@@ -864,7 +871,7 @@ fn game_panel(
 }
 
 fn restore_label(e: &BackedUp, b: &Backup) -> String {
-    if e.is_card() { "Restore whole card".into() } else { format!("Restore {}", b.what()) }
+    if e.is_card() { "Restore…".into() } else { format!("Restore {}", b.what()) }
 }
 
 /// Of a memory card: the games on it, Back up now, and its own choices.
@@ -1152,9 +1159,7 @@ fn pick_game(
                     let row =
                         ui.allocate_ui_with_layout(size, left.with_main_align(egui::Align::Min), |ui| ui.add(row));
                     if row.inner.clicked() {
-                        let backup = Box::new(latest.clone());
-                        let name = g.display_name().to_string();
-                        picked = Some(Picked::Game(Ask::One { id: g.id, name, backup }));
+                        picked = Some(Picked::Game(Ask::one(g.id, g.display_name(), latest)));
                     }
                 }
             },
@@ -1169,18 +1174,25 @@ fn pick_game(
 /// The question before a restore: Some(true) for Restore, Some(false) for Cancel.
 fn ask(
     ctx: &egui::Context,
-    a: &Ask,
+    st: &AppState,
+    a: &mut Ask,
     (cloud, notes): (Option<&str>, &[String]),
     blocked: Option<&str>,
     pal: &Pal,
     fam: &egui::FontFamily,
 ) -> Option<bool> {
     let mut answer = None;
+    let of_card = match a {
+        Ask::One { id, backup, pick, .. } if cards::is_card_id(*id) => {
+            Some(st.card_question(*id, &backup.path, backup.created, pick.as_ref()))
+        }
+        _ => None,
+    };
+    let blocked = blocked.or_else(|| not_picked(of_card.as_ref()));
+    let mut picked = None;
     let (_, close) = modal_esc_only(ctx, "ls_backups_ask", pal, 460.0, |ui| {
-        let (head, sub, text) = match a {
-            Ask::One { id, name, backup } if cards::is_card_id(*id) => {
-                (cards::ASK.to_string(), Some(name.clone()), cards::ask_line(name, backup.created))
-            }
+        let (head, sub, text) = match &*a {
+            Ask::One { name, .. } if let Some(q) = &of_card => (q.head.to_string(), Some(name.clone()), q.text.clone()),
             Ask::One { name, backup, .. } => (
                 format!("Restore {}?", backup.what()),
                 Some(name.clone()),
@@ -1210,7 +1222,13 @@ fn ask(
         let (long, was): (bool, f32) = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
         let sense = if long { egui::Sense::focusable_noninteractive() } else { egui::Sense::hover() };
         let area = egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap().sense(sense));
+            if let Some(q) = &of_card {
+                picked = card_choice(ui, q, pal);
+            }
+            for (i, text) in text.split("\n\n").enumerate() {
+                ui.add_space(if i > 0 { 6.0 } else { 0.0 });
+                ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap().sense(sense));
+            }
             for note in notes.iter().flat_map(|n| n.split("\n\n")) {
                 ui.add_space(6.0);
                 ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap().sense(sense));
@@ -1241,5 +1259,42 @@ fn ask(
     if close && answer.is_none() {
         answer = Some(false);
     }
+    if let Ask::One { pick, .. } = a {
+        // (What Restore puts back is what was said.)
+        *pick = picked.or(of_card.and_then(|q| q.pick)).or(pick.take());
+    }
     answer
+}
+
+/// Why Restore waits, while nothing of a memory card is picked.
+pub(super) fn not_picked(q: Option<&Question>) -> Option<&'static str> {
+    q.is_some_and(|q| q.pick.is_none()).then_some(cards::CHOOSE)
+}
+
+/// The games in a card's backup and the whole card, one of which is picked. Some: another was.
+pub(super) fn card_choice(ui: &mut Ui, q: &Question, pal: &Pal) -> Option<Pick> {
+    if q.of.is_empty() {
+        return None;
+    }
+    let games = q.of.iter().map(|g| (Pick::Game(g.name.clone()), g.name.as_str(), g.now.label()));
+    let whole = (Pick::Whole, cards::WHOLE_CARD, cards::WHOLE_CARD_HELP);
+    let mut picked = None;
+    for (pick, name, says) in games.chain([whole]) {
+        ui.horizontal(|ui| {
+            // (What is said of it keeps its place beside a long name.)
+            let room = (ui.available_width() - 170.0).max(80.0);
+            let was = q.pick.as_ref() == Some(&pick);
+            let label = truncated(ui.painter(), name, egui::FontId::proportional(14.0), pal.text, room);
+            let row = egui::RadioButton::new(was, label);
+            let r = ui.add(row).on_hover_text(name);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(says).size(12.5).color(pal.dim));
+            });
+            if r.clicked() && !was {
+                picked = Some(pick);
+            }
+        });
+    }
+    ui.add_space(8.0);
+    picked
 }

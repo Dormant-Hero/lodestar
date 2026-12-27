@@ -35,6 +35,8 @@ pub(crate) struct SavesDlg {
     off: Vec<PathBuf>,
     /// Restore… was clicked on this backup: the question is open.
     confirm: Option<Backup>,
+    /// … and what of a memory card was picked in it.
+    part: Option<cards::Pick>,
     /// "Add folder…" / "Add file…": the picker.
     pick: Option<Pick>,
     /// Back up saves now was clicked and the backup thread hasn't finished yet.
@@ -57,6 +59,7 @@ impl SavesDlg {
             own: st.own_save_folders(id),
             off: st.left_out_save_folders(id),
             confirm: None,
+            part: None,
             pick: None,
             backing_up: false,
             ask_latest: false,
@@ -137,7 +140,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
             (d.ask_latest, d.ask_backup) = (false, None);
         }
         if found.is_some() {
-            d.confirm = found;
+            (d.confirm, d.part) = (found, None);
         }
     }
     // Nothing of it here now: nothing to keep first (the question says so).
@@ -190,12 +193,17 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
             st.accounts_note(d.id, &b.path),
             st.offers_note(d.id, &b.path),
             st.left_note(d.id, &b.path),
-            st.emulated_note(d.id, &b.path),
+            st.emulated_note(d.id, &b.path).filter(|_| !cards::is_card_id(d.id)),
             st.newer_note(d.id, &b.path),
             st.fuller_backup_note(d.id, &b.path),
         ];
         let blocked = blocked.then_some(CLOSE_GAME_FIRST).or(st.restore_looks().then_some(LOOKING));
-        let answer = confirm_restore(ctx, &b, &d.name, (none_here, &notes), blocked, pal, fam);
+        let of_card = cards::is_card_id(d.id);
+        let of_card = of_card.then(|| st.card_question(d.id, &b.path, b.created, d.part.as_ref()));
+        let blocked = blocked.or_else(|| super::backups::not_picked(of_card.as_ref()));
+        let (answer, picked) =
+            confirm_restore(ctx, &b, &d.name, (none_here, &notes), of_card.as_ref(), blocked, pal, fam);
+        d.part = picked.or(of_card.and_then(|q| q.pick)).or(d.part.take());
         if answer == Some(false) {
             st.saves.newer = None;
         }
@@ -211,7 +219,7 @@ fn show(ctx: &egui::Context, st: &mut AppState, d: &mut SavesDlg, pal: &Pal, fam
         asked.close = true;
     }
     if let Some(b) = asked.confirm.take() {
-        d.confirm = Some(b);
+        (d.confirm, d.part) = (Some(b), None);
     }
     do_asked(st, d, asked)
 }
@@ -247,7 +255,7 @@ fn do_asked(st: &mut AppState, d: &mut SavesDlg, asked: Asked) -> bool {
         d.off = st.left_out_save_folders(d.id);
     }
     if let Some(b) = asked.restore {
-        st.restore_saves(d.id, b.path);
+        st.restore_part(d.id, b.path, &d.part.take().unwrap_or(cards::Pick::Whole));
     }
     if let Some((of, same)) = asked.number {
         st.answer_number(d.id, &of, same);
@@ -668,21 +676,22 @@ fn backups(ui: &mut egui::Ui, st: &AppState, id: GameId, v: &View, blocked: bool
 }
 
 /// "Restore the backup from …?": Some(true) for Restore, Some(false) for Cancel, None while
-/// it waits.
+/// it waits. With it, what else of a memory card (`of_card`) was picked just now.
+#[allow(clippy::too_many_arguments)]
 fn confirm_restore(
     ctx: &egui::Context,
     b: &Backup,
     name: &str,
     (none_here, notes): (bool, &[Option<String>]),
+    of_card: Option<&cards::Question>,
     blocked: Option<&str>,
     pal: &Pal,
     fam: &egui::FontFamily,
-) -> Option<bool> {
-    let mut answer = None;
+) -> (Option<bool>, Option<cards::Pick>) {
+    let (mut answer, mut picked) = (None, None);
     // (Not answered by the second click of a double-click on Restore….)
     let (_, close) = modal_esc_only(ctx, "ls_save_restore_confirm", pal, 440.0, |ui| {
-        let card = crate::saves::emu::card::is_key(&b.game.key());
-        let head = if card { cards::ASK.to_string() } else { format!("Restore {}?", b.what()) };
+        let head = of_card.map_or_else(|| format!("Restore {}?", b.what()), |q| q.head.to_string());
         title(ui, &head, Some(name), pal, fam);
         let note = if none_here {
             "There are no saves of it on this computer now, so there is nothing to keep first."
@@ -691,8 +700,14 @@ fn confirm_restore(
         };
         let only = if b.settings { format!("{} ", crate::saves::SETTINGS_BACKUP) } else { String::new() };
         let text = format!("Restore the backup from {}? {only}{note}", when_in_text(b.created));
-        let text = if card { cards::ask_line(name, b.created) } else { text };
-        ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        let text = of_card.map_or(text, |q| q.text.clone());
+        if let Some(q) = of_card {
+            picked = super::backups::card_choice(ui, q, pal);
+        }
+        for (i, text) in text.split("\n\n").enumerate() {
+            ui.add_space(if i > 0 { 6.0 } else { 0.0 });
+            ui.add(egui::Label::new(RichText::new(text).color(pal.text)).wrap());
+        }
         for note in notes.iter().flatten() {
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(note).color(pal.text)).wrap());
@@ -709,7 +724,7 @@ fn confirm_restore(
     if close && answer.is_none() {
         answer = Some(false);
     }
-    answer
+    (answer, picked)
 }
 
 fn files_word(n: usize) -> String {
