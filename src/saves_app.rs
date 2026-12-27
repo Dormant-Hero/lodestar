@@ -2640,7 +2640,12 @@ fn summary(results: &[&Outcome], made: usize, bytes: u64, failed: usize, last: &
         t.push_str(&format!(" {same} had no changes since the last backup."));
     }
     if failed > 0 {
-        t.push_str(&format!(" {} couldn't be backed up.", games(failed)));
+        let failed = if last.failed.len() == failed {
+            cards::count_of(last.failed.iter().map(|(id, ..)| *id))
+        } else {
+            games(failed)
+        };
+        t.push_str(&format!(" {failed} couldn't be backed up."));
     }
     if !last.unread.is_empty() {
         let who: Vec<&str> = last.unread.iter().map(|(_, n, _)| n.as_str()).collect();

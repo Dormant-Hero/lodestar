@@ -413,6 +413,10 @@ fn games_and_cards_are_counted_apart() {
     let one = folders_line(&["A"]);
     assert!(one.contains("keeps it as a folder"), "{one}");
     assert!(folders_line(&["A", "B"]).contains("A, B. PCSX2 keeps them as folders"));
+    let failed = Outcome::Failed("disk".into());
+    let all = [(1, "Quest".to_string(), failed.clone()), (id, "PCSX2 memory card 1".to_string(), failed.clone())];
+    let said = summary(&[&failed, &failed], 0, 0, 2, &last_all(&all, |_| false));
+    assert!(said.contains("1 game and 1 memory card couldn't be backed up."), "{said}");
 }
 
 /// Which games are in `backup` and how those on the card are to them.
