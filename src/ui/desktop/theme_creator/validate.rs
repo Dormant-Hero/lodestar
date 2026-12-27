@@ -13,6 +13,7 @@ use crate::theme::model::notes::{Note, NoteKind, Wants};
 use crate::theme::paths::ThemeFolder;
 use crate::theme::render::expr::each_written;
 use crate::theme::*;
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -762,8 +763,12 @@ fn check_with<'a>(
                         at.clone(),
                     );
                 }
+                let mut said = HashSet::new();
                 each_written(e, &mut |key, text, _| {
                     for k in bindings::unknown_in(text) {
+                        if !said.insert((key, k)) {
+                            continue;
+                        }
                         let why = match k.strip_prefix("var.") {
                             None => "which Lodestar doesn't know — a typo?",
                             Some(_) if DESKTOP_KEYS.contains(&key) => continue,
@@ -771,7 +776,7 @@ fn check_with<'a>(
                         };
                         listed.add(Level::Warning, || Finding {
                             level: Level::Warning,
-                            text: format!("{} ({vname}) uses {{{k}}}, {why}", label(e)),
+                            text: format!("{} ({vname}) uses {{{k}}} in “{key}”, {why}", label(e)),
                             at: at.clone(),
                             key: Some(key.to_string()),
                         });

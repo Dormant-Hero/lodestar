@@ -284,6 +284,20 @@ fn a_typo_in_any_text_of_an_element_has_one_line_which_goes_to_its_setting() {
 }
 
 #[test]
+fn a_typo_line_names_its_setting_and_two_states_with_the_same_typo_have_one_line() {
+    let states = |second: &str| {
+        let theme = file(&format!(
+            "[[games.elements]]\ntype = \"carousel\"\nstates = [{{ when = \"{{game.nmae}}\", set = {{ opacity = 0.5 }} }}, \
+             {{ when = \"{{{second}}} == x\", set = {{ opacity = 1 }} }}]\n"
+        ));
+        check(&theme, None).into_iter().map(|f| f.text).filter(|t| t.ends_with("a typo?")).collect::<Vec<_>>()
+    };
+    let line = |k: &str| format!("a carousel (Games) uses {{{k}}} in “states”, which Lodestar doesn't know — a typo?");
+    assert_eq!(states("game.nmae"), [line("game.nmae")]);
+    assert_eq!(states("game.yaer"), [line("game.nmae"), line("game.yaer")]);
+}
+
+#[test]
 fn a_variable_on_a_controller_screen_is_no_typo_and_is_named_only_where_it_leaves_a_text_empty() {
     let lines = |keys: &str| -> Vec<(String, Option<String>)> {
         let theme = file(&format!("[[games.elements]]\ntype = \"text\"\n{keys}"));
@@ -293,7 +307,7 @@ fn a_variable_on_a_controller_screen_is_no_typo_and_is_named_only_where_it_leave
     let inert = "active_if = \"{var.tab} == 1\"\ntooltip = \"Page {var.tab}\"\n\
                  states = [{ when = \"{self.active} && {var.more}\", set = { opacity = 0.5 } }]\n";
     assert_eq!(lines(inert), []);
-    let empty = "a text (Games) uses {var.tab}, which is empty here: only a part of the desktop window has variables.";
+    let empty = "a text (Games) uses {var.tab} in “text”, which is empty here: only a part of the desktop window has variables.";
     assert_eq!(lines("text = \"Page {var.tab}\""), [(empty.to_string(), Some("text".to_string()))]);
 }
 
