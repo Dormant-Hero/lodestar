@@ -470,6 +470,8 @@ pub fn shutdown(flatpak: bool) {
 }
 
 pub mod closing;
+#[allow(dead_code)] // used from the next commit on
+pub mod installs;
 pub mod logs;
 pub mod quiet;
 pub mod windows;
