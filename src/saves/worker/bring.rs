@@ -82,6 +82,9 @@ pub(super) fn copy(
     running: &Mutex<HashSet<GameId>>,
 ) -> Result<usize, String> {
     let ctx = &Ctx { folder: ctx.paths.data_dir.join(KEPT_IN), chosen: false, ..ctx.clone() };
+    // What it saves in its own folder stays as it is: it is there for both.
+    let mut ways = ways.clone();
+    ways.games.iter_mut().for_each(|g| g.off.extend(g.install_dir.clone()));
     let [app, own] = &*ways.games;
     let env = ctx.env();
     let l = find::locate(app, &env, m);
@@ -122,8 +125,7 @@ pub(super) fn copy(
     // All of it or nothing: no folder that a restore would ask about or leave alone.
     let aim = crate::saves::aim::aim(own, &env, m, &index);
     let to = aim.roots.map_err(|e| e.to_string())?;
-    let its = |p: &Path| p.starts_with(&prefix) || own.install_dir.as_ref().is_some_and(|d| p.starts_with(d));
-    if !aim.left.is_empty() || !aim.offers.is_empty() || !to.iter().all(|r| its(Path::new(&r.path))) {
+    if !aim.left.is_empty() || !aim.offers.is_empty() || !to.iter().all(|r| Path::new(&r.path).starts_with(&prefix)) {
         return Err("Lodestar can't tell for certain where they go".into());
     }
     let till = std::time::Instant::now() + SETTLES;

@@ -4,6 +4,9 @@ use std::fs;
 
 const SAVES: &str = "AppData/Roaming/Made-up Valley";
 
+/// Files with when they were written and what is in them, folders, and links with where they lead.
+type Tree = Vec<(PathBuf, Option<std::time::SystemTime>, Vec<u8>)>;
+
 /// A test home where the itch app has run a game in Wine's own prefix.
 struct Home {
     tmp: tempfile::TempDir,
@@ -37,6 +40,25 @@ impl Home {
     }
     fn itch_save(&self, name: &str, text: &str) -> PathBuf {
         self.write(&format!(".wine/drive_c/users/mia/{SAVES}/{name}"), text)
+    }
+    /// All there is in the itch app's Windows folder and the game's own: files with what is in them and when they
+    /// were written, folders, links.
+    fn itchs(&self) -> Tree {
+        fn walk(p: &Path, out: &mut Tree) {
+            let m = fs::symlink_metadata(p).unwrap();
+            if m.is_dir() {
+                out.push((p.into(), None, vec![]));
+                fs::read_dir(p).unwrap().for_each(|e| walk(&e.unwrap().path(), out));
+            } else if m.is_symlink() {
+                out.push((p.into(), None, fs::read_link(p).unwrap().into_os_string().into_encoded_bytes()));
+            } else {
+                out.push((p.into(), Some(m.modified().unwrap()), fs::read(p).unwrap()));
+            }
+        }
+        let mut all = vec![];
+        [".wine", "games/valley"].iter().for_each(|d| walk(&self.at(d), &mut all));
+        all.sort();
+        all
     }
     fn own_save(&self, name: &str) -> PathBuf {
         self.at(&format!("Games/Lodestar/Valley/drive_c/users/steamuser/{SAVES}/{name}"))
@@ -95,16 +117,16 @@ fn saves_are_copied_to_the_new_prefix_and_stay_in_itchs() {
     assert!(h.copy().is_err(), "nothing to copy");
     assert!(!h.at("Games/Lodestar/Valley").exists(), "and no prefix made for it");
 
-    let (one, two) = (h.itch_save("1.sav", "level 3"), h.itch_save("sub/2.sav", "level 4"));
-    let other = h.write(".wine/drive_c/users/mia/AppData/Roaming/Another Game/1.sav", "not ours");
-    let registry = h.write(".wine/user.reg", "[Software]");
+    h.itch_save("1.sav", "level 3");
+    h.itch_save("sub/2.sav", "level 4");
+    h.write(".wine/drive_c/users/mia/AppData/Roaming/Another Game/1.sav", "not ours");
+    h.write(".wine/user.reg", "[Software]");
+    let before = h.itchs();
     assert_eq!(h.look(), ItchSaves { files: 2, bytes: 14, ..Default::default() });
     assert_eq!(h.copy(), Ok(2));
     assert_eq!(fs::read_to_string(h.own_save("1.sav")).unwrap(), "level 3");
     assert_eq!(fs::read_to_string(h.own_save("sub/2.sav")).unwrap(), "level 4");
-    for kept in [one, two, other, registry] {
-        assert!(kept.is_file(), "{}", kept.display());
-    }
+    assert_eq!(h.itchs(), before, "nothing of itch's is changed");
     let own = h.at("Games/Lodestar/Valley");
     assert!(!own.join("drive_c/users/steamuser/AppData/Roaming/Another Game").exists());
     assert!(!own.join("user.reg").exists());
@@ -125,10 +147,11 @@ fn saves_in_the_new_prefix_are_never_written_over() {
 #[test]
 fn a_prefix_that_cant_be_made_copies_nothing() {
     let h = Home::new();
-    let save = h.itch_save("1.sav", "level 3");
+    h.itch_save("1.sav", "level 3");
+    let before = h.itchs();
     assert_eq!(h.copy_with(&|_| Err("no".into())), Err("no".into()));
     assert!(h.copy_with(&|_| Ok(())).is_err(), "said to be made, but it isn't there");
-    assert!(save.is_file() && !h.own_save("1.sav").exists());
+    assert!(h.itchs() == before && !h.own_save("1.sav").exists());
     // Tried again, with the backup from before.
     assert_eq!(h.copy(), Ok(1));
 }
@@ -171,4 +194,22 @@ fn saves_in_the_games_own_folder_need_no_copy() {
     h.write("games/valley/slots/1.sav", "level 3");
     let l = h.look();
     assert_eq!((l.files, l.beside, l.already), (0, true, false));
+}
+
+/// Played with the itch app while the new prefix is made: what it wrote in its own folder then stays.
+#[test]
+fn the_games_own_folder_is_left_alone_by_the_copy() {
+    let h = Home::new();
+    h.itch_save("1.sav", "level 3");
+    let slot = h.write("games/valley/slots/1.sav", "level 3");
+    let l = h.look();
+    assert_eq!((l.files, l.beside), (1, true));
+    let make = |_: &LaunchSpec| {
+        fs::write(&slot, "level 9").unwrap();
+        fs::create_dir_all(h.at("Games/Lodestar/Valley/drive_c/users/steamuser/AppData/Roaming")).unwrap();
+        Ok(())
+    };
+    assert_eq!(h.copy_with(&make), Ok(1));
+    assert_eq!(fs::read_to_string(&slot).unwrap(), "level 9");
+    assert_eq!(fs::read_to_string(h.own_save("1.sav")).unwrap(), "level 3");
 }
