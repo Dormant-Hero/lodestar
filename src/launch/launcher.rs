@@ -217,6 +217,40 @@ impl Launcher {
         tx
     }
 
+    /// Steam games: Steam's own windows are minimised once the game runs; a Steam Lodestar started
+    /// may be closed after the game (launch/steam.rs). Returns what the hygiene thread was told.
+    fn register_steam(
+        &mut self,
+        id: GameId,
+        plan: &LaunchPlan,
+        mode: track::Mode,
+        tag: &str,
+        starts_steam: bool,
+    ) -> Option<hygiene::LaunchInfo> {
+        self.hygiene_ids.remove(&id);
+        let track::Mode::Steam { appid } = mode else { return None };
+        if !self.hygiene_cfg.active() || (!self.hygiene_cfg.hide_steam && !self.hygiene_cfg.closes_steam()) {
+            return None;
+        }
+        let opened = self.steam_opened.entry(id).insert_entry(Default::default());
+        let info = hygiene::LaunchInfo {
+            id,
+            tag: tag.to_string(),
+            folder: plan.install_dir.clone(),
+            prefix: None,
+            client: hygiene::Client::Steam,
+            heroic_was_running: false,
+            steam: Some(hygiene::SteamLaunch {
+                appid,
+                logs: track::steam_log_tail(starts_steam),
+                opened: opened.get().clone(),
+            }),
+        };
+        let _ = self.hygiene_tx().send(hygiene::Msg::Launch(info.clone()));
+        self.hygiene_ids.insert(id);
+        Some(info)
+    }
+
     /// Hand a launch to the hygiene thread when it goes through a store client and is followed
     /// by the game's own folder (so `Started` means the game itself runs). Through Heroic with
     /// "Hide store launchers while playing" on: what starts Heroic without its window.
@@ -227,35 +261,9 @@ impl Launcher {
         plan: &LaunchPlan,
         mode: track::Mode,
         tag: &str,
-        starts_steam: bool,
     ) -> Option<heroic::Handover> {
-        self.hygiene_ids.remove(&id);
         self.heroic_windows.remove(&id);
         if !self.hygiene_cfg.active() {
-            return None;
-        }
-        // Steam games: Steam's own windows are minimised once the game runs; a Steam Lodestar
-        // started may be closed after the game (launch/steam.rs).
-        if let track::Mode::Steam { appid } = mode {
-            if !self.hygiene_cfg.hide_steam && !self.hygiene_cfg.closes_steam() {
-                return None;
-            }
-            let opened = self.steam_opened.entry(id).insert_entry(Default::default());
-            let info = hygiene::LaunchInfo {
-                id,
-                tag: tag.to_string(),
-                folder: plan.install_dir.clone(),
-                prefix: None,
-                client: hygiene::Client::Steam,
-                heroic_was_running: false,
-                steam: Some(hygiene::SteamLaunch {
-                    appid,
-                    logs: track::steam_log_tail(starts_steam),
-                    opened: opened.get().clone(),
-                }),
-            };
-            let _ = self.hygiene_tx().send(hygiene::Msg::Launch(info));
-            self.hygiene_ids.insert(id);
             return None;
         }
         if mode != track::Mode::GameFolder {
@@ -368,11 +376,17 @@ impl Launcher {
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));
         self.modes.insert(id, mode);
-        job.heroic = self.register_hygiene(id, r, plan, mode, &tag, starts_steam);
+        let steam_info = self.register_steam(id, plan, mode, &tag, starts_steam);
+        job.heroic = self.register_hygiene(id, r, plan, mode, &tag);
         let scripts = &plan.scripts;
         // Scripts before the game can take a while, as can a closing Steam: then it looks again.
         let waits = steam_closes || !scripts.before_start.is_empty();
-        job.steam = steam.map(|now| SteamJob { eyes: self.steam_eyes.clone(), seen: (!waits).then_some(now) });
+        job.steam = steam.map(|now| SteamJob {
+            eyes: self.steam_eyes.clone(),
+            seen: (!waits).then_some(now),
+            hygiene: self.hygiene.clone().zip(steam_info),
+            again: false,
+        });
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);
         self.adopted_at.remove(&id);

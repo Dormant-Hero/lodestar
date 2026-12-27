@@ -718,6 +718,8 @@ impl<S: Sys> Hygiene<S> {
             Msg::Launch(info) => {
                 let mut l = Launch::new(info);
                 if let Some(old) = self.launches.remove(&l.info.id) {
+                    // The same launch again (Steam had closed): the player's wish to see Steam stays.
+                    l.steam_shown = old.steam_shown && old.info.tag == l.info.tag;
                     l.take_over(old);
                 }
                 // A client about to be closed that this launch uses too stays open.
@@ -732,7 +734,7 @@ impl<S: Sys> Hygiene<S> {
                         i += 1;
                     }
                 }
-                if let Some(s) = l.info.steam.as_ref().filter(|_| self.cfg.hide_steam) {
+                if let Some(s) = l.info.steam.as_ref().filter(|_| self.cfg.hide_steam && !l.steam_shown) {
                     l.steam_before = self.sys.steam_windows().iter().map(|w| w.id).collect();
                     l.steam_watch = self.sys.watch_steam(s);
                 }

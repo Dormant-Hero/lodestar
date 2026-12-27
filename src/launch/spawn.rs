@@ -69,9 +69,34 @@ pub(super) struct SteamJob {
     pub(super) eyes: steam::Eyes,
     /// What Steam did a moment ago; None: look when the command is started.
     pub(super) seen: Option<steam::State>,
+    /// Launcher hygiene and what it was told of this launch, when it takes part.
+    pub(super) hygiene: Option<(Sender<hygiene::Msg>, hygiene::LaunchInfo)>,
+    /// Sent a second time: the client it went to first is gone.
+    pub(super) again: bool,
 }
 
 impl SpawnJob {
+    /// The same launch once more, for when Steam goes away before the game came (None: this is
+    /// that one, or it isn't one Steam starts a game for).
+    fn again(&self) -> Option<SpawnJob> {
+        let s = self.steam.as_ref().filter(|s| !s.again && matches!(self.mode, track::Mode::Steam { .. }))?;
+        Some(SpawnJob {
+            id: self.id,
+            name: self.name.clone(),
+            r: self.r.clone(),
+            program: self.program.clone(),
+            log_dir: self.log_dir.clone(),
+            log_path: self.log_path.clone(),
+            mode: self.mode,
+            folder: self.folder.clone(),
+            announced: self.announced,
+            tag: self.tag.clone(),
+            scope: self.scope.clone(),
+            steam: Some(SteamJob { eyes: s.eyes.clone(), seen: None, hygiene: s.hygiene.clone(), again: true }),
+            heroic: None,
+        })
+    }
+
     /// A Steam that is closing loses what it is told: wait until it is gone. `say` gets what the
     /// Starting line says meanwhile; `go_on` false: the launch was cancelled.
     pub(super) fn wait_for_steam(&self, go_on: &dyn Fn() -> bool, say: &dyn Fn(Option<SteamStep>)) {
@@ -96,6 +121,7 @@ impl SpawnJob {
 
     pub(super) fn spawn(self, monitor: &Sender<track::Msg>) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
+        let again = self.again().map(Box::new);
         let SpawnJob {
             id,
             name,
@@ -114,10 +140,8 @@ impl SpawnJob {
         // Steam isn't running: start it quietly (no library window), and remember that Lodestar did.
         let mut started = through_steam.as_ref().map(|s| s.eyes.started.lock());
         let starting = steam::is_starting(started.as_ref().and_then(|p| **p));
-        let starts_steam = !starting
-            && through_steam
-                .as_ref()
-                .is_some_and(|s| s.seen.clone().unwrap_or_else(|| (s.eyes.look)()) == steam::State::Gone);
+        let now = through_steam.as_ref().map(|s| s.seen.clone().unwrap_or_else(|| (s.eyes.look)()));
+        let starts_steam = !starting && now == Some(steam::State::Gone);
         let quiet = if starts_steam { steam::quiet_start(&r) } else { None };
         let scope = match &quiet {
             Some(q) => {
@@ -186,7 +210,26 @@ impl SpawnJob {
         }
         // Steam's logs from where they end now, before Steam is asked to start the game: its
         // first lines (a licence question comes at once) are written right after.
-        let steam_logs = matches!(mode, track::Mode::Steam { .. }).then(|| track::steam_log_tail(starts_steam));
+        let steam = matches!(mode, track::Mode::Steam { .. }).then(|| track::SteamFollow {
+            logs: track::steam_log_tail(starts_steam),
+            starts: starts_steam,
+            clients: match now {
+                Some(steam::State::Runs(p) | steam::State::Closing(p)) => p,
+                _ => vec![],
+            },
+            again,
+        });
+        if let (Some(s), Some(f)) = (&through_steam, &steam)
+            && s.again
+            && let Some((tx, info)) = &s.hygiene
+        {
+            // Its windows are followed from the new start on.
+            let mut info = info.clone();
+            if let Some(l) = &mut info.steam {
+                l.logs = f.logs.clone();
+            }
+            let _ = tx.send(hygiene::Msg::Launch(info));
+        }
         let child = scope::spawn(cmd, &scope).with_context(|| format!("couldn't start {}", r.program))?;
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
         if starts_steam && let Some(s) = &mut started {
@@ -208,7 +251,7 @@ impl SpawnJob {
             announced,
             helper,
             heroic: by_heroic,
-            steam_logs,
+            steam,
         });
         if let Some(h) = heroic {
             h.sent(id, opens);
@@ -294,4 +337,41 @@ pub(super) fn open_log(dir: &Path, path: &Path, name: &str, r: &Resolved) -> Opt
 
 pub(super) fn now_unix_nanos() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use super::*;
+
+    /// A launch of game `id` through Steam (never started).
+    pub(in crate::launch) fn job(id: GameId) -> SpawnJob {
+        let kind = ResolvedKind::Steam { appid: 570 };
+        SpawnJob {
+            id,
+            name: "Game".into(),
+            r: finish("steam".into(), vec!["steam://rungameid/570".into()], vec![], None, kind, vec![]),
+            program: "steam".into(),
+            log_dir: PathBuf::new(),
+            log_path: PathBuf::new(),
+            mode: track::Mode::Steam { appid: 570 },
+            folder: None,
+            announced: false,
+            tag: "t".into(),
+            scope: scope::Scope::new(scope::Kind::Game(id), "Game"),
+            steam: Some(SteamJob { eyes: Default::default(), seen: None, hygiene: None, again: true }),
+            heroic: None,
+        }
+    }
+
+    #[test]
+    fn a_steam_launch_goes_out_a_second_time_at_most() {
+        let mut j = job(1);
+        assert!(j.again().is_none(), "this is the second time");
+        j.steam.as_mut().unwrap().again = false;
+        let again = j.again().unwrap();
+        assert!(again.steam.as_ref().unwrap().again && again.again().is_none());
+        assert_eq!((again.tag.as_str(), &again.r), ("t", &j.r), "the same launch, told apart by its tag as before");
+        j.mode = track::Mode::Untracked;
+        assert!(j.again().is_none(), "a Steam page, not a game");
+    }
 }

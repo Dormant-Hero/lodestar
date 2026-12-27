@@ -150,3 +150,29 @@ fn steam_is_looked_at_again_after_the_scripts_before_a_game() {
     *s.now.lock() = State::Gone;
     s.until("started", |s, _| s.asked() == sv(&["-silent steam://rungameid/1"]));
 }
+
+/// The player quit Steam from its own menu: nothing says so when Play is pressed.
+#[test]
+fn a_play_lost_in_a_closing_steam_goes_out_once_more() {
+    let mut s = Stage::new(State::Runs(vec![CLIENT]));
+    s.play(1, &LaunchPlan::default());
+    s.until("sent", |s, _| s.asked().len() == 1);
+    // That client (a made-up one) is gone when the monitor looks, and no other runs.
+    *s.now.lock() = State::Gone;
+    let ev = s.until("sent again", |s, _| s.asked().len() == 2);
+    assert_eq!(s.asked(), sv(&["steam://rungameid/1", "-silent steam://rungameid/1"]));
+    assert!(!ev.iter().any(|e| matches!(e, LaunchEvent::Exited { .. } | LaunchEvent::Failed { .. })), "{ev:?}");
+    assert_eq!(s.l.running(), Some(1), "the same launch goes on");
+}
+
+#[test]
+fn a_cancelled_play_doesnt_go_out_again() {
+    let mut s = Stage::new(State::Runs(vec![CLIENT]));
+    s.play(1, &LaunchPlan::default());
+    s.until("sent", |s, _| s.asked().len() == 1);
+    s.l.stop_game(1);
+    s.until("the end", |s, _| s.l.running().is_none());
+    *s.now.lock() = State::Gone;
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(s.asked().len(), 1);
+}
