@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// Pre-launch state: before-start scripts still running.
+/// Pre-launch state: before-start scripts still running, or a closing Steam waited for.
 pub(super) const PRE_PENDING: u8 = 0;
 
 pub(super) const PRE_SPAWNED: u8 = 1;
@@ -58,13 +58,42 @@ pub(super) struct SpawnJob {
     pub(super) tag: String,
     /// The systemd scope it runs in.
     pub(super) scope: scope::Scope,
-    /// Steam isn't running: this launch starts it.
-    pub(super) starts_steam: bool,
+    /// Through the Steam client.
+    pub(super) steam: Option<SteamJob>,
     /// Through Heroic: starts it without its window, if it isn't running.
     pub(super) heroic: Option<super::heroic::Handover>,
 }
 
+/// What a launch through the Steam client needs to know about it.
+pub(super) struct SteamJob {
+    pub(super) eyes: steam::Eyes,
+    /// What Steam did a moment ago; None: look when the command is started.
+    pub(super) seen: Option<steam::State>,
+}
+
 impl SpawnJob {
+    /// A Steam that is closing loses what it is told: wait until it is gone. `say` gets what the
+    /// Starting line says meanwhile; `go_on` false: the launch was cancelled.
+    pub(super) fn wait_for_steam(&self, go_on: &dyn Fn() -> bool, say: &dyn Fn(Option<SteamStep>)) {
+        use steam::closing::{Waited, wait};
+        let Some(s) = &self.steam else { return };
+        let mut begin = || {
+            log::info!("launch {} ({}): waiting for Steam to finish closing", self.id, self.name);
+            say(Some(SteamStep::Closing));
+        };
+        match wait(&*s.eyes.look, &mut begin, go_on) {
+            Waited::Not | Waited::Stopped => {}
+            Waited::Closed => {
+                log::info!("Steam has closed");
+                say(None);
+            }
+            Waited::Still => {
+                log::warn!("Steam was asked to quit but still runs: asking it to start the game all the same");
+                say(None);
+            }
+        }
+    }
+
     pub(super) fn spawn(self, monitor: &Sender<track::Msg>) -> anyhow::Result<()> {
         use std::os::unix::process::CommandExt;
         let SpawnJob {
@@ -79,9 +108,26 @@ impl SpawnJob {
             announced,
             tag,
             scope,
-            starts_steam,
+            steam: through_steam,
             heroic,
         } = self;
+        // Steam isn't running: start it quietly (no library window), and remember that Lodestar did.
+        let mut started = through_steam.as_ref().map(|s| s.eyes.started.lock());
+        let starting = steam::is_starting(started.as_ref().and_then(|p| **p));
+        let starts_steam = !starting
+            && through_steam
+                .as_ref()
+                .is_some_and(|s| s.seen.clone().unwrap_or_else(|| (s.eyes.look)()) == steam::State::Gone);
+        let quiet = if starts_steam { steam::quiet_start(&r) } else { None };
+        let scope = match &quiet {
+            Some(q) => {
+                steam::note_cold_start(&q.program, &tag);
+                // It runs on after the game: its scope is Steam's.
+                scope::Scope::new(scope::Kind::Client, "Steam")
+            }
+            None => scope,
+        };
+        let r = quiet.unwrap_or(r);
         let (r, opens) = match &heroic {
             Some(h) => h.quieten(r),
             None => (r, None),
@@ -143,6 +189,12 @@ impl SpawnJob {
         let steam_logs = matches!(mode, track::Mode::Steam { .. }).then(|| track::steam_log_tail(starts_steam));
         let child = scope::spawn(cmd, &scope).with_context(|| format!("couldn't start {}", r.program))?;
         log::info!("launch {id} ({name}): {} [pid {}, {mode:?}]", r.display, child.id());
+        if starts_steam && let Some(s) = &mut started {
+            let pid = child.id() as i32;
+            let first = crate::procfs::read_stat(pid).map(|p| steam::SteamPid { pid, start: p.start });
+            **s = first.map(|p| (p, std::time::Instant::now()));
+        }
+        drop(started);
         // `lodestar --epic-launch …` says why when it gives up.
         let helper = r.args.first().is_some_and(|a| a == super::epic::FLAG);
         let by_heroic = is_heroic_link(&r);

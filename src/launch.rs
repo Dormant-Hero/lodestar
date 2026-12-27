@@ -113,6 +113,8 @@ pub enum LaunchEvent {
 /// (`launch::track`: its setup step, its shader work).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SteamStep {
+    /// Still closing after an earlier game: the launch waits until it is gone.
+    Closing,
     /// Installing an update of Steam's own before it starts (its small "Installing update"
     /// window), when Lodestar started Steam.
     Updating,
@@ -157,6 +159,7 @@ impl SteamStep {
     /// The Starting line for game `name` while Steam does this.
     pub fn line(self, name: &str) -> String {
         match self {
+            SteamStep::Closing => "Waiting for Steam to finish closing…".into(),
             SteamStep::Updating => "Steam is updating itself…".into(),
             SteamStep::Setup => format!("Steam is getting {name} ready…"),
             SteamStep::Downloading => format!("Steam is downloading what {name} needs…"),
@@ -902,6 +905,8 @@ pub struct Launcher {
     steam_opened: HashMap<GameId, std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Heroic's window, for games on their way through a Heroic started without it.
     heroic_windows: HashMap<GameId, heroic::Shared>,
+    /// How launches through Steam see it.
+    steam_eyes: steam::Eyes,
     /// Whether Heroic runs (tests put their own answer here).
     heroic_runs: fn() -> bool,
     /// Launches that ended before their game was ever seen running (`ended_unstarted`).
@@ -927,11 +932,12 @@ pub enum Via {
 /// What Play says instead of launching a game Lodestar launched and still follows (None: go
 /// ahead). Once it runs: no second instance. While a Steam launch is still pending, asking
 /// Steam again is harmless and can nudge a stuck client; while Epic's launcher is being got
-/// ready, or the game awaited, a second link would start the game twice.
-pub fn second_play(started: bool, via: Option<Via>) -> Option<&'static str> {
+/// ready, or the game awaited, a second link would start the game twice. So would one while the
+/// first launch still waits (`waiting`: for its scripts, or for a closing Steam).
+pub fn second_play(started: bool, waiting: bool, via: Option<Via>) -> Option<&'static str> {
     if started {
         Some("is already running")
-    } else if via == Some(Via::EpicLauncher) {
+    } else if waiting || via == Some(Via::EpicLauncher) {
         Some("is already starting")
     } else {
         None
@@ -943,3 +949,6 @@ mod tests;
 
 #[cfg(test)]
 mod adopt_tests;
+
+#[cfg(test)]
+mod steam_tests;

@@ -3,14 +3,25 @@
 //! remembers the link. Seen on the real machine: Steam, asked to quit, needed 13 s; a Play 6 s
 //! into that was lost.
 //!
-//! Known to be closing: Lodestar asked it to quit after a game (noted in Steam's record, so
-//! another Lodestar and `--play` see it too), or a `steam -shutdown` runs.
+//! * **Known to be closing**: Lodestar asked it to quit after a game (noted in Steam's record, so
+//!   another Lodestar and `--play` see it too), or a `steam -shutdown` runs. A launch then waits
+//!   until that client is gone ([`wait`]) and starts Steam as for any game.
+//! * **Not known** (the player quit it from its menu, it crashed): the launch monitor sees that the
+//!   client the link went to is gone and sends the link again, once
+//!   (`track::update_steam`).
 
 use super::{SteamPid, SteamStarted, is_steam_main, is_steam_starting};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-/// How long after it was asked to quit a Steam that still runs counts as closing.
+/// How long after it was asked to quit a Steam that still runs counts as closing, and the longest
+/// a launch waits for one: after that the link goes to it as to any other.
 pub const LIMIT: Duration = Duration::from_secs(120);
+/// How often it is looked at.
+const POLL: Duration = Duration::from_millis(250);
+/// Steam's start scripts are still there this long after its client went: they are starting
+/// another one (it restarts itself), not on their way out.
+const SCRIPTS: Duration = Duration::from_secs(3);
+
 /// What Steam does now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -58,9 +69,71 @@ pub fn state<'a>(
     }
 }
 
+/// How [`wait`] ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Waited {
+    /// No Steam was closing.
+    Not,
+    /// It is gone, or another one runs.
+    Closed,
+    /// It still runs after [`LIMIT`].
+    Still,
+    /// `go_on` said no.
+    Stopped,
+}
+
+/// Wait while the Steam that `look` sees closes. `begin` is called once if there is one; `go_on`
+/// at each look (false: stop waiting).
+pub fn wait(look: &dyn Fn() -> State, begin: &mut dyn FnMut(), go_on: &dyn Fn() -> bool) -> Waited {
+    wait_with(look, begin, go_on, LIMIT, POLL)
+}
+
+fn wait_with(
+    look: &dyn Fn() -> State,
+    begin: &mut dyn FnMut(),
+    go_on: &dyn Fn() -> bool,
+    limit: Duration,
+    poll: Duration,
+) -> Waited {
+    let t0 = Instant::now();
+    let mut closing: Vec<SteamPid> = vec![];
+    // Since when only Steam's scripts are left.
+    let mut scripts: Option<Instant> = None;
+    loop {
+        match look() {
+            State::Closing(p) => {
+                if closing.is_empty() {
+                    begin();
+                }
+                closing.extend(p);
+                scripts = None;
+            }
+            _ if closing.is_empty() => return Waited::Not,
+            State::Gone => return Waited::Closed,
+            State::Runs(mains) if mains.is_empty() => {
+                if scripts.get_or_insert_with(Instant::now).elapsed() >= SCRIPTS {
+                    return Waited::Closed;
+                }
+            }
+            // Another client: the one that closed is gone.
+            State::Runs(mains) if mains.iter().any(|m| !closing.contains(m)) => return Waited::Closed,
+            // The command that asked it to quit has ended; it is still on its way out.
+            State::Runs(_) => {}
+        }
+        if !go_on() {
+            return Waited::Stopped;
+        }
+        if t0.elapsed() >= limit {
+            return Waited::Still;
+        }
+        std::thread::sleep(poll);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
 
     const MAIN: &str = "/home/u/.local/share/Steam/steamrt64/steam";
 
@@ -106,5 +179,35 @@ mod tests {
         );
         // Starting: no client yet.
         assert_eq!(look(&[(5, "/bin/sh /usr/bin/steam -silent")], None, 0), State::Runs(vec![]));
+    }
+
+    /// The states one after the other (the last one stays), and what became of the wait.
+    fn waited(states: &[State], go_on: impl Fn(usize) -> bool, limit: Duration) -> (Waited, u32) {
+        let (n, begun) = (Cell::new(0), RefCell::new(0));
+        let see = || {
+            let i = n.replace(n.get() + 1);
+            states[i.min(states.len() - 1)].clone()
+        };
+        let w = wait_with(&see, &mut || *begun.borrow_mut() += 1, &|| go_on(n.get()), limit, Duration::from_millis(1));
+        (w, begun.into_inner())
+    }
+
+    #[test]
+    fn a_launch_waits_for_a_closing_steam() {
+        let (closing, long) = (State::Closing(vec![at(7)]), Duration::from_secs(60));
+        let runs = |p: &[i32]| State::Runs(p.iter().map(|p| at(*p)).collect());
+        let always = |_| true;
+        assert_eq!(waited(&[State::Gone], always, long), (Waited::Not, 0));
+        assert_eq!(waited(&[runs(&[7])], always, long), (Waited::Not, 0));
+        assert_eq!(waited(&[runs(&[])], always, long), (Waited::Not, 0), "Steam is starting");
+        assert_eq!(waited(&[closing.clone(), closing.clone(), State::Gone], always, long), (Waited::Closed, 1));
+        // The command that asked it ended first, its scripts last.
+        let seen = [closing.clone(), runs(&[7]), runs(&[7]), runs(&[]), State::Gone];
+        assert_eq!(waited(&seen, always, long), (Waited::Closed, 1));
+        // The player opened Steam again meanwhile, or it restarted itself.
+        assert_eq!(waited(&[closing.clone(), runs(&[9])], always, long), (Waited::Closed, 1));
+        // It never goes; cancelled.
+        assert_eq!(waited(std::slice::from_ref(&closing), always, Duration::from_millis(20)), (Waited::Still, 1));
+        assert_eq!(waited(&[closing], |n| n < 5, long), (Waited::Stopped, 1));
     }
 }

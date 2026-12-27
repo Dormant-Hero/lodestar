@@ -22,8 +22,10 @@
 
 use super::hygiene::Proc;
 pub use closing::State;
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 /// The record file in the cache folder.
@@ -365,13 +367,42 @@ pub fn look() -> State {
     closing::state(live, rec.as_ref(), now_unix())
 }
 
-/// For a Steam client command when Steam isn't running: the same command starting it quietly.
-pub fn cold_start(r: &super::Resolved) -> Option<super::Resolved> {
-    // Only Steam client commands look at /proc.
-    steam_args_at(&r.program, &r.args)?;
-    if look() != State::Gone {
-        return None;
+/// Whether a launch goes through the Steam client (its own command, or a link the desktop hands
+/// to it).
+pub fn is_through_client(r: &super::Resolved) -> bool {
+    use super::ResolvedKind::{Steam, SteamShortcut};
+    steam_args_at(&r.program, &r.args).is_some() || matches!(r.kind, Steam { .. } | SteamShortcut { .. })
+}
+
+/// How a `Launcher`'s launches see Steam.
+#[derive(Clone)]
+pub struct Eyes {
+    /// What Steam does now (tests put their own answer here).
+    pub look: Arc<dyn Fn() -> State + Send + Sync>,
+    /// The last Steam started here (its first process): it counts as starting before its
+    /// processes can be told, so several games never start one each. Held while one is started.
+    pub started: Arc<Mutex<Option<(SteamPid, Instant)>>>,
+}
+
+/// How long a Steam started here counts as starting before its processes can be told. Later, one
+/// whose first process is still there without them is on its way out.
+const STARTING: Duration = Duration::from_secs(20);
+
+/// The Steam last started here ([`Eyes::started`]) is still starting.
+pub fn is_starting(last: Option<(SteamPid, Instant)>) -> bool {
+    last.is_some_and(|(p, at)| {
+        at.elapsed() < STARTING && crate::procfs::is_same_live(Path::new("/proc"), p.pid, p.start)
+    })
+}
+
+impl Default for Eyes {
+    fn default() -> Eyes {
+        Eyes { look: Arc::new(look), started: Default::default() }
     }
+}
+
+/// For a Steam client command when Steam isn't running: the same command starting it quietly.
+pub fn quiet_start(r: &super::Resolved) -> Option<super::Resolved> {
     let args = with_silent(&r.program, &r.args)?;
     Some(super::Resolved { args, ..r.clone() })
 }

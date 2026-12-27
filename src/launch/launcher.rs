@@ -158,6 +158,7 @@ impl Launcher {
             steam_shown: Default::default(),
             steam_opened: Default::default(),
             heroic_windows: HashMap::new(),
+            steam_eyes: Default::default(),
             heroic_runs: || hygiene::heroic_running(&track::read_procs(true)),
             unstarted_ends: Default::default(),
             epic_seen: Default::default(),
@@ -333,9 +334,10 @@ impl Launcher {
         let r = epic.as_ref().unwrap_or(r);
         let direct = direct_url(r);
         let r = direct.as_ref().unwrap_or(r);
-        // Steam isn't running: start it quietly (no library window), and remember that Lodestar did.
-        let quiet = steam::cold_start(r);
-        let r = quiet.as_ref().unwrap_or(r);
+        // Through Steam: what it does now decides whether this launch starts it (one /proc scan).
+        let steam = steam::is_through_client(r).then(|| (self.steam_eyes.look)());
+        let steam_closes = matches!(steam, Some(steam::State::Closing(_)));
+        let starts_steam = steam_closes || steam == Some(steam::State::Gone);
         let program = check_runnable(r)?;
         let mode = launch_mode(r, plan);
         let folder =
@@ -348,9 +350,6 @@ impl Launcher {
         let log_path = self.log_dir.join(log_file_name(id, name));
         // Every process of this launch inherits the tag (see SpawnJob::spawn).
         let tag = track::new_tag(id);
-        if quiet.is_some() {
-            steam::note_cold_start(&r.program, &tag);
-        }
         let mut job = SpawnJob {
             id,
             name: name.to_string(),
@@ -362,19 +361,18 @@ impl Launcher {
             folder,
             announced,
             tag: tag.clone(),
-            // A Steam this launch starts runs on after the game: its scope is Steam's.
-            scope: if quiet.is_some() {
-                scope::Scope::new(scope::Kind::Client, "Steam")
-            } else {
-                scope::Scope::new(scope::Kind::Game(id), name)
-            },
-            starts_steam: quiet.is_some(),
+            scope: scope::Scope::new(scope::Kind::Game(id), name),
+            steam: None,
             heroic: None,
         };
         let tx = self.monitor_tx();
         self.via.insert(id, via_of(r, plan));
         self.modes.insert(id, mode);
-        job.heroic = self.register_hygiene(id, r, plan, mode, &tag, quiet.is_some());
+        job.heroic = self.register_hygiene(id, r, plan, mode, &tag, starts_steam);
+        let scripts = &plan.scripts;
+        // Scripts before the game can take a while, as can a closing Steam: then it looks again.
+        let waits = steam_closes || !scripts.before_start.is_empty();
+        job.steam = steam.map(|now| SteamJob { eyes: self.steam_eyes.clone(), seen: (!waits).then_some(now) });
         self.foreign.remove(&id);
         self.adopted_tags.remove(&id);
         self.adopted_at.remove(&id);
@@ -382,8 +380,7 @@ impl Launcher {
         self.script_started.remove(&id);
         self.session_scripts.remove(&id);
         self.prelaunch.remove(&id);
-        let scripts = &plan.scripts;
-        if scripts.before_start.is_empty() {
+        if !waits {
             if let Err(e) = job.spawn(&tx) {
                 self.never_launched(id);
                 return Err(e);
@@ -409,7 +406,8 @@ impl Launcher {
             }
             return Ok(());
         }
-        // Before-start scripts first, off the UI thread; the game counts as launching meanwhile.
+        // Before-start scripts (and a closing Steam) first, off the UI thread; the game counts as
+        // launching meanwhile.
         self.logs.insert(id, log_path);
         self.kinds.insert(id, r.kind);
         if tracked {
@@ -430,11 +428,13 @@ impl Launcher {
                 }
                 runner.run_one(s, &scripts.env, scripts.cwd.as_deref(), false);
             }
-            let go = state.compare_exchange(PRE_PENDING, PRE_SPAWNED, Ordering::SeqCst, Ordering::SeqCst).is_ok();
             let send = |ev: LaunchEvent| {
                 let _ = ev_tx.send(ev);
                 ctx.request_repaint();
             };
+            let go_on = || state.load(Ordering::SeqCst) != PRE_CANCELLED;
+            job.wait_for_steam(&go_on, &|step| send(LaunchEvent::Preparing { id, step }));
+            let go = state.compare_exchange(PRE_PENDING, PRE_SPAWNED, Ordering::SeqCst, Ordering::SeqCst).is_ok();
             if !go {
                 log::info!("launch of game {id} cancelled before it started");
                 send(LaunchEvent::Exited { id, secs: 0 });
@@ -509,7 +509,10 @@ impl Launcher {
                     LaunchEvent::Exited { id, .. } if self.hygiene_ids.remove(id) => {
                         let _ = tx.send(hygiene::Msg::Exited(*id));
                     }
-                    LaunchEvent::Preparing { id, step } if self.hygiene_ids.contains(id) => {
+                    // (Nothing of Steam's to keep away while it closes.)
+                    LaunchEvent::Preparing { id, step }
+                        if self.hygiene_ids.contains(id) && *step != Some(SteamStep::Closing) =>
+                    {
                         let _ = tx.send(hygiene::Msg::SteamStep(*id, *step));
                     }
                     _ => {}
@@ -559,7 +562,8 @@ impl Launcher {
                 LaunchEvent::Preparing { id, step } => match step {
                     Some(s) => {
                         // Once per step, not for each of its progress lines.
-                        if !self.steam_steps.get(id).is_some_and(|o| o.same_step(*s)) {
+                        let known = self.steam_steps.get(id).is_some_and(|o| o.same_step(*s));
+                        if !known && *s != SteamStep::Closing {
                             log::info!("game {id}: Steam is preparing it ({s:?})");
                         }
                         self.steam_steps.insert(*id, *s);
@@ -604,11 +608,16 @@ impl Launcher {
     /// it once that has gone), best effort. Asking again once it has ignored that for a few
     /// seconds kills it (SIGKILL), as does the monitor a few seconds later on its own. While a Steam game hasn't shown
     /// up yet, this just stops waiting for it (Exited { secs: 0 }); while its before-start
-    /// scripts run, the game isn't started at all.
+    /// scripts run, or a closing Steam is waited for, the game isn't started at all.
     pub fn stop(&mut self) {
         if let Some(id) = self.running() {
             self.stop_game(id);
         }
+    }
+
+    /// The launch of `id` hasn't begun yet: its before-start scripts run, or Steam is still closing.
+    pub fn is_waiting(&self, id: GameId) -> bool {
+        self.prelaunch.get(&id).is_some_and(|s| s.load(Ordering::SeqCst) != PRE_SPAWNED)
     }
 
     /// `stop()` for one game of several (one game at a time closing the running one).
