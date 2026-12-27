@@ -173,6 +173,11 @@ impl Exchanges {
             || self.todo.iter().any(|t| t.pair().pc == pc)
     }
 
+    /// The saves of the game `id` are being replaced here, by those of this PC.
+    pub fn taking_for(&self, id: GameId) -> Option<i64> {
+        self.now.as_ref().filter(|(p, s)| p.here == id && matches!(s, Stage::Take(..))).map(|(p, _)| p.pc)
+    }
+
     /// Saves are being replaced here.
     fn taking(&self) -> bool {
         matches!(&self.now, Some((_, Stage::Take(..))))
@@ -393,6 +398,14 @@ impl AppState {
 
     fn name_of(&self, id: GameId) -> String {
         self.library.get(id).map_or("A game".into(), |g| g.display_name().to_string())
+    }
+
+    /// Whether the game `id` may be started: not while its saves are being replaced, which is said.
+    pub(crate) fn saves_launch_gate(&mut self, id: GameId) -> bool {
+        let Some(pc) = self.sharing.exchanges.taking_for(id) else { return true };
+        let (name, pc) = (self.name_of(id), self.pc_named(pc));
+        self.notify(format!("{name}'s saves from {pc} are being put in place. Press Play again in a moment."));
+        false
     }
 
     /// What both had of the game `id`, as long as it is still the game `there` on that PC.

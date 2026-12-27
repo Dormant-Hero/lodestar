@@ -523,6 +523,9 @@ impl AppState {
             Some(a) if !a.name.trim().is_empty() => format!("{} ({})", game.display_name(), a.name.trim()),
             _ => game.display_name().to_string(),
         };
+        if play && !self.saves_launch_gate(id) {
+            return;
+        }
         // OptiScaler's files changed since they were put in place: ask before starting
         // (screenshot runs too: it starts nothing).
         if play && !self.opti_launch_gate(id) {

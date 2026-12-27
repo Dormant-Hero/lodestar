@@ -202,6 +202,20 @@ fn a_games_saves_are_got_and_go_back_after_playing_there() {
     assert_eq!(names(10)[7..], ["Game 7", "2 more games"]);
 }
 
+/// Not started while its saves are being put in their place; another game is, and it is afterwards.
+#[test]
+fn a_game_isnt_started_while_its_saves_are_replaced() {
+    let mut t = Two::new(GAMES, GAMES);
+    save(&t.desk, "quest", "slot.sav", "one");
+    let (from, quest, racer) = (pc(&t.lap).id, id(&t.lap, "Made-up Quest"), id(&t.lap, "Racer"));
+    t.lap.get_saves(from, Which::Game(quest));
+    assert!(t.until(|t| t.lap.sharing.exchanges.taking()));
+    assert!(!t.lap.saves_launch_gate(quest));
+    assert!(t.lap.saves_launch_gate(racer));
+    t.settle();
+    assert!(t.lap.saves_launch_gate(quest));
+}
+
 #[test]
 fn played_on_both_it_asks_and_does_what_is_answered() {
     let mut t = Two::new(&GAMES[..1], &GAMES[..1]);

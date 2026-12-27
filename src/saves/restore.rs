@@ -1166,6 +1166,9 @@ struct Run {
     kept: std::cell::Cell<usize>,
 }
 
+/// While files are swapped, whether the game was started is looked at again this often.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 0 } else { 300 });
+
 fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, Error> {
     // An interrupted restore is settled first, by `recover` with its own check (the worker does
     // that before every job); until then nothing more is restored.
@@ -1565,7 +1568,25 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             return Err(Error::Swap(e.to_string(), back));
         }
     }
+    // Many or large files take a while. Started meanwhile, the game would read some old and some new ones.
+    let mut looked = std::time::Instant::now();
+    let mut started = |done: usize, run: &Run| {
+        if looked.elapsed() < LOOK_AGAIN {
+            return Ok(());
+        }
+        let said = (req.idle)();
+        looked = std::time::Instant::now();
+        said.map_err(|why| {
+            let back = rollback(&j, done, req.journal_dir, run);
+            if back && run.kept.get() == 0 {
+                Error::Running(why)
+            } else {
+                swap_error(std::io::Error::other(why), back, run)
+            }
+        })
+    };
     for (n, e) in j.entries.iter().enumerate() {
+        started(n, run)?;
         let step = (|| -> Result<(), Result<std::io::Error, Stop>> {
             if e.had_original {
                 faults.at(Point::Aside(n))?;
@@ -1614,6 +1635,7 @@ fn restore_in(req: &Request, faults: Faults, run: &mut Run) -> Result<Restored, 
             }
         }
     }
+    started(j.entries.len(), run)?;
     let mut dirs: Vec<&Path> = j.entries.iter().filter_map(|e| e.dest.parent()).collect();
     dirs.sort();
     dirs.dedup();
