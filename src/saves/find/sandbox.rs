@@ -70,6 +70,9 @@ pub struct App {
 pub static STEAM: App = App { id: "com.valvesoftware.Steam", data: ".local/share", config: ".config", home: true };
 pub static HEROIC: App = App { id: crate::scan::heroic::FLATPAK_ID, data: "data", config: "config", home: true };
 pub static LUTRIS: App = App { id: crate::scan::lutris::FLATPAK_ID, data: "data", config: "config", home: false };
+/// (Its games don't see the player's home folder, and nothing they write straight to it is kept, unless the player
+/// gave the app that folder.)
+pub static ITCH: App = App { id: crate::scan::itch::FLATPAK_ID, data: "data", config: "config", home: false };
 
 /// Folders of a launcher's own in its data, config or home folder, with its logins and other games' files.
 const LAUNCHERS_OWN: &[&str] = &[
@@ -83,10 +86,13 @@ const LAUNCHERS_OWN: &[&str] = &[
     "config",
     "data",
     "heroic",
+    "itch",
     "legendary",
     "lutris",
     "nile",
+    "pki",
     "steam",
+    "wine",
 ];
 
 /// The name `rel` begins with may be a game's own folder or file there. (`~/.local/<game>` too: only the
@@ -175,6 +181,8 @@ pub struct Runs {
     not_steam: Vec<PathBuf>,
     /// There is no other Steam.
     only_steam: bool,
+    /// The itch app has games in its Flatpak, and there is no other.
+    only_itch: bool,
 }
 
 impl Runs {
@@ -183,7 +191,11 @@ impl Runs {
         if !apps.is_dir() {
             return Runs::default();
         }
-        let mut out = Runs::default();
+        let itch_in = |config: PathBuf| config.join("itch/db/butler.db").is_file();
+        let mut out = Runs {
+            only_itch: itch_in(apps.join(ITCH.id).join(ITCH.config)) && !itch_in(xdg_config.to_path_buf()),
+            ..Default::default()
+        };
         let (heroic, others) = (heroic_games(&apps.join(HEROIC.id).join("config/heroic")), xdg_config.join("heroic"));
         if !heroic.is_empty() {
             // (In both: Lodestar's scan takes the other one's.)
@@ -244,8 +256,16 @@ pub fn of(g: &GameInfo, env: &Env, prefix: Option<&Path>) -> Option<&'static App
     if g.lutris_id.is_some() {
         return g.lutris_flatpak.then_some(&LUTRIS);
     }
+    if g.itch {
+        return flatpak_itch(g, env).then_some(&ITCH);
+    }
     let steams = g.steam_appid.is_some() || g.game.source == Source::Steam.key();
     (steams && flatpak_steam(g, env)).then_some(&STEAM)
+}
+
+/// The Flatpak itch app runs `g`, a game of itch's: it is in that app's own folder, or there is no other itch app.
+pub fn flatpak_itch(g: &GameInfo, env: &Env) -> bool {
+    env.runs.only_itch || g.install_dir.as_ref().is_some_and(|d| d.starts_with(ITCH.dir(env)))
 }
 
 /// The Flatpak Steam runs `g`, a Steam game.
@@ -281,6 +301,8 @@ pub fn kind_of(g: &GameInfo) -> Option<&'static App> {
         Some(&LUTRIS)
     } else if g.heroic_app.is_some() && !g.epic_launcher {
         Some(&HEROIC)
+    } else if g.itch {
+        Some(&ITCH)
     } else {
         (g.steam_appid.is_some() || g.game.source == Source::Steam.key()).then_some(&STEAM)
     }

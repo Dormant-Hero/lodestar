@@ -39,6 +39,9 @@ pub struct GameInfo {
     pub heroic_app: Option<String>,
     /// Epic's own launcher starts it (its prefix is that launcher's, named by `heroic_app`).
     pub epic_launcher: bool,
+    /// The itch app starts it: a Windows game in the one prefix it has for all its games, a Linux one in its
+    /// Flatpak.
+    pub itch: bool,
     /// Steam for Windows in a Lutris game's prefix (Lutris's "steamwindows"): its folders, and its
     /// users (the folders in its `userdata`), for the game's Steam Cloud and `<root>`.
     pub steam_roots: Vec<PathBuf>,
@@ -423,6 +426,8 @@ impl GameInfo {
             launch_prefix: options_prefix(g).or(crate::launch::ActionVars::of(g).prefix.map(PathBuf::from)),
             heroic_app: heroic,
             epic_launcher: g.source == Source::Epic && is_epic_launcher(g),
+            itch: g.source == Source::Itch
+                && matches!(&g.launch, Some(crate::model::LaunchSpec::Url(u)) if u.starts_with("itch:")),
             own,
             off,
             stores,
@@ -1819,7 +1824,20 @@ fn set_prefix(g: &GameInfo, env: &Env) -> Result<PathBuf, Option<PathBuf>> {
             }
         }
     }
+    // itch's one prefix, whatever game it is.
+    if g.itch && g.windows == Some(true) {
+        let p = itch_prefix(g, env);
+        if is_prefix(&p) {
+            return Ok(p);
+        }
+    }
     Err(missing)
+}
+
+/// The prefix the itch app runs `g`, a Windows game, in: the same for all its games. Its Flatpak has one of its
+/// own; else it is Wine's.
+pub fn itch_prefix(g: &GameInfo, env: &Env) -> PathBuf {
+    if sandbox::flatpak_itch(g, env) { sandbox::ITCH.dir(env).join("data/wine") } else { env.home.join(".wine") }
 }
 
 /// The Proton prefix Epic's own launcher (data folder `dir`) runs the game `app` in.
@@ -3853,6 +3871,51 @@ mod tests {
         fs::remove_file(pfx.join("pfx")).unwrap();
         fs::create_dir_all(pfx.join("pfx/drive_c")).unwrap();
         assert_eq!(prefix_of(&g, &h.env), Some(pfx.join("pfx")));
+    }
+
+    /// The itch app runs every Windows game in one prefix: its Flatpak's, or Wine's own.
+    #[test]
+    fn an_itch_game_saves_in_the_prefix_all_of_itchs_games_share() {
+        use crate::model::{Game, LaunchSpec, Source};
+        let mut h = home();
+        let its = h.env.home.join(".var/app/io.itch.itch");
+        let (own, wine) = (its.join("data/wine"), h.env.home.join(".wine"));
+        let mut game = Game::blank("MadeUp");
+        game.source = Source::Itch;
+        game.source_id = "cave".into();
+        game.platform = Some("windows".into());
+        game.launch = Some(LaunchSpec::Url("itch://caves/cave/launch".into()));
+        game.install_dir = Some(its.join("config/itch/apps/madeup"));
+        let info = |g: &Game| GameInfo::of(g, &Default::default());
+        let g = info(&game);
+        assert!(g.itch);
+        assert_eq!(prefix_of(&g, &h.env), None, "nothing was started yet");
+        touch(&own.join("drive_c/users/player/AppData/Roaming/MadeUp/s1.sav"));
+        touch(&own.join("drive_c/users/player/AppData/Roaming/Other/s1.sav"));
+        let listed = Entry { name: "MadeUp".into(), ..entry(&[("<winAppData>/MadeUp", None)]) };
+        let m = Manifest::new(Data { games: vec![listed], ..Default::default() });
+        let l = locate(&g, &h.env, Some(&m));
+        assert_eq!(l.prefix.as_ref(), Some(&own));
+        assert_eq!(
+            l.found.roots.keys().collect::<Vec<_>>(),
+            [&own.join("drive_c/users/player/AppData/Roaming/MadeUp")]
+        );
+        // Other games save there too: nothing is guessed in it.
+        let l = locate(&g, &h.env, None);
+        assert!(!l.prefix_own && l.found.roots.is_empty(), "{:?}", l.found.roots);
+        // Installed elsewhere, with only the Flatpak here; then with no Flatpak: Wine's own.
+        game.install_dir = Some("/games/madeup".into());
+        fs::create_dir_all(wine.join("drive_c")).unwrap();
+        assert_eq!(prefix_of(&info(&game), &h.env), Some(wine));
+        touch(&its.join("config/itch/db/butler.db"));
+        h.env.runs = sandbox::Runs::of(&h.env.home, &h.env.xdg_config, &[]);
+        assert_eq!(prefix_of(&info(&game), &h.env), Some(own));
+        // Not a Linux game, nor one Lodestar starts itself.
+        game.platform = Some("linux".into());
+        assert_eq!(prefix_of(&info(&game), &h.env), None);
+        game.platform = Some("windows".into());
+        game.launch = Some(LaunchSpec::Command { program: "x".into(), args: vec![], cwd: None, env: vec![] });
+        assert!(!info(&game).itch);
     }
 
     /// `WINEPREFIX` in the options counts when Lodestar starts the game itself; a launcher starts

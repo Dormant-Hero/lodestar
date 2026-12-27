@@ -13,6 +13,8 @@
   several games at once leaves memory cards alone.
 - A PlayStation 2 game's page says which card its saves are on. Cards that PCSX2 keeps as folders, and save states,
   aren't backed up yet.
+- **Saves of games from the itch app are found.** Windows games are looked for in the one Windows folder the app uses for all
+  of them, and Linux games in the folders of the itch Flatpak.
 
 ## 0.18.26 — 27 December 2026
 
