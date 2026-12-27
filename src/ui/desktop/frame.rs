@@ -35,6 +35,14 @@ pub(crate) struct SideFrame {
     pub max: f32,
 }
 
+impl SideFrame {
+    /// The widest it may be with `room` across for it and the rest of the window, which keeps
+    /// `rest` of it; never less than its usual width.
+    pub fn widest(&self, room: f32, rest: f32) -> f32 {
+        (room - rest).clamp(self.default, self.max)
+    }
+}
+
 /// The details panel: like a [`SideFrame`], but it gives way in a narrow window so that the
 /// games keep `games_room`, down to `floor` wide.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -113,5 +121,13 @@ mod tests {
         assert_eq!((r.row_h, r.group_h, r.header_h), (32.0, 34.0, 30.0));
         assert_eq!((r.compact_row_h, r.compact_group_h), (30.0, 30.0));
         assert_eq!(f.content_top, 0.0);
+    }
+
+    #[test]
+    fn a_side_panel_leaves_the_rest_its_room_but_never_shrinks_under_its_usual_width() {
+        let side = ResolvedFrame::default().explorer;
+        assert_eq!(side.widest(2000.0, 460.0), 380.0);
+        assert_eq!(side.widest(760.0, 460.0), 300.0);
+        assert_eq!(side.widest(600.0, 460.0), 220.0);
     }
 }

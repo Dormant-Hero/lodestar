@@ -248,6 +248,29 @@ fn a_width_the_window_forced_is_never_kept() {
     assert!(near(chosen, forced - 60.0), "{chosen}");
 }
 
+/// The widest sidebar and list leave a page beside them in the smallest window, and an edge
+/// stops there when it is dragged.
+#[test]
+fn wide_panels_leave_the_page_its_room_in_a_small_window() {
+    let mut w = Window::new(DesktopView::Details);
+    w.drag(SidePanel::Sidebar, 400.0);
+    w.drag(SidePanel::List, 400.0);
+    let kept = (w.kept(SidePanel::Sidebar), w.kept(SidePanel::List));
+    assert_eq!(kept, (Some(380.0), Some(520.0)));
+    w.resize(900.0);
+    let page = |w: &Window| w.width - w.width_of(SidePanel::Sidebar) - w.width_of(SidePanel::List);
+    assert_eq!(page(&w), 230.0, "the list is not under its usual width");
+    w.resize(1000.0);
+    assert_eq!(page(&w), 240.0);
+    assert_eq!((w.kept(SidePanel::Sidebar), w.kept(SidePanel::List)), kept);
+    w.drag(SidePanel::List, -20.0);
+    let at = w.pull(SidePanel::List, 200.0);
+    w.frame(vec![button(at, false)]);
+    assert_eq!(page(&w), 240.0);
+    w.settle();
+    assert_eq!(page(&w), 240.0);
+}
+
 /// Pulling the edge past the smallest width closes the panel, as it always did, slowly or in
 /// one flick; shown again, it is as wide as before.
 #[test]

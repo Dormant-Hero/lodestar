@@ -14,6 +14,8 @@ pub(super) struct Placed {
     before: Option<f32>,
     /// Its edge was let go in this frame.
     let_go: bool,
+    /// While its edge is dragged: the widest it can be made.
+    pub stop: Option<f32>,
 }
 
 fn width(ui: &Ui, id: Id) -> Option<f32> {
@@ -22,24 +24,26 @@ fn width(ui: &Ui, id: Id) -> Option<f32> {
 
 impl DesktopUi {
     /// Before the egui panel `salt` is drawn in `ui`: give it the width kept for `panel` in the
-    /// theme drawn. egui holds that within what the window has room for, each frame anew, so a
-    /// small window doesn't change it. A panel without a kept width is left to egui, and starts
-    /// from its usual one again when it had one until now (another theme).
-    pub(super) fn place_width(&mut self, ui: &Ui, st: &AppState, panel: SidePanel, salt: &str) -> Placed {
+    /// theme drawn, or `widest` when the window has no room for more; what is kept stays as it
+    /// is. A panel without a kept width is left to egui, and starts from its usual one again
+    /// when it had one until now (another theme).
+    pub(super) fn place_width(&mut self, ui: &Ui, st: &AppState, panel: SidePanel, salt: &str, widest: f32) -> Placed {
         let id = ui.scope_id().with(salt);
         let edge = ui.read_response(id.with("__resize"));
         let let_go = edge.as_ref().is_some_and(|r| r.drag_stopped());
-        if !let_go && !edge.is_some_and(|r| r.dragged()) {
+        let held = let_go || edge.is_some_and(|r| r.dragged());
+        if !held {
             let kept = st.desktop_identity().and_then(|theme| st.config.desktop.panel_width(theme, panel));
             if let Some(w) = kept {
-                let outer_rect = Rect::from_min_size(Pos2::ZERO, vec2(w, 0.0));
+                let outer_rect = Rect::from_min_size(Pos2::ZERO, vec2(w.min(widest), 0.0));
                 ui.data_mut(|d| d.insert_persisted(id, PanelState { outer_rect }));
             } else if self.kept_widths[panel as usize] {
                 ui.data_mut(|d| d.remove::<PanelState>(id));
             }
             self.kept_widths[panel as usize] = kept.is_some();
         }
-        Placed { panel, id, before: width(ui, id), let_go }
+        let before = width(ui, id);
+        Placed { panel, id, before, let_go, stop: held.then(|| widest.max(before.unwrap_or(0.0))) }
     }
 
     /// After the panel was drawn, open: keep the width it was dragged to, once its edge is let
