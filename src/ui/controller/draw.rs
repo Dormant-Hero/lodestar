@@ -623,7 +623,8 @@ fn saves_mark(st: &mut AppState, id: GameId) -> Option<(String, bool)> {
         // (No tick: it would look safe. The Saves menu says why.)
         return Some((CHECK_FOLDER.into(), false));
     }
-    (!text.is_empty()).then(|| (text, status.backed_up()))
+    let known = st.folders(id) == crate::saves_app::doubt::Folders::Right;
+    (!text.is_empty()).then(|| (text, status.backed_up() && known))
 }
 
 #[cfg(test)]

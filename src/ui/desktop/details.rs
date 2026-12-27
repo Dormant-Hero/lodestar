@@ -1173,7 +1173,7 @@ fn saves_chip(st: &AppState, id: crate::model::GameId) -> Option<SavesChip> {
         _ => return None,
     };
     let free = st.saves.progress.is_none() && st.saves.restoring.is_none();
-    let plain = ok && st.folder_doubt(id).is_some();
+    let plain = ok && st.folders(id) != crate::saves_app::doubt::Folders::Right;
     Some(SavesChip { label, tip, ok, plain, back_up: st.needs_backup(id).then_some((id, free)) })
 }
 

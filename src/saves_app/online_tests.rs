@@ -156,7 +156,7 @@ fn an_online_game_is_backed_up_as_the_player_set_it() {
             let i = id(&w, name);
             if own {
                 let mine = w.home.join("mine");
-                put(&mine.join("replay.bin"), b"a replay");
+                put(&mine.join("slot1.sav"), b"a save");
                 w.st.add_own_save_folder(i, mine);
             } else {
                 w.st.set_game_when(i, Some(When::ByHand));
