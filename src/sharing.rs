@@ -16,8 +16,6 @@
 
 pub mod find;
 pub mod firewall;
-// (Until saves are shared.)
-#[allow(dead_code)]
 pub mod games;
 pub mod home;
 pub mod identity;

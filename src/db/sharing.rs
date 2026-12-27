@@ -1,7 +1,6 @@
 //! What sharing between the player's own PCs remembers (`sharing`): the public half of this
 //! Lodestar's key, the paired PCs and the networks it shares on. The private half is with the
 //! other keys (`secrets`), never here. An older Lodestar never reads these tables.
-#![allow(dead_code)] // (Used once PCs ask each other for saves.)
 
 use crate::model::GameId;
 use crate::saves::archive::GameRef;

@@ -19,7 +19,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[allow(dead_code)] // (Used once PCs ask each other for saves.)
 pub mod pcs;
 
 /// After a game closes, its saves are read this long after (the game or Steam may still be
@@ -209,7 +208,6 @@ pub enum Job {
     /// It starts again: whether the folders noticed have changed since.
     LearnStart { game: super::archive::GameRef, now: i64 },
     /// A game's saves go to another of the player's PCs, or come from one.
-    #[allow(dead_code)]
     ForPc(Box<pcs::Ask>),
 }
 

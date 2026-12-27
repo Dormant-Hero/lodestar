@@ -869,7 +869,7 @@ impl AppState {
         }
     }
 
-    fn saves_send(&mut self, mut job: Job) {
+    pub(crate) fn saves_send(&mut self, mut job: Job) {
         let ctx = self.saves_ctx();
         // Which files are games', for the last check of an emulated game's saves.
         let mut emulated = job.games_mut().iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
@@ -921,14 +921,14 @@ impl AppState {
         }
     }
 
-    fn game_info(&self, g: &Game) -> GameInfo {
+    pub(crate) fn game_info(&self, g: &Game) -> GameInfo {
         let on_change = self.game_when(g) == crate::saves::rules::When::OnChange;
         GameInfo { on_change, ..GameInfo::of(g, &self.config.save_backups) }
     }
 
     /// [`game_info`](Self::game_info), with the backups it made while it had another id
     /// ([`adopted_backups`](Self::adopted_backups)): for looking at one game, and restoring.
-    fn game_info_adopting(&self, g: &Game) -> GameInfo {
+    pub(crate) fn game_info_adopting(&self, g: &Game) -> GameInfo {
         self.game_info_in(&self.owned_keys(), g)
     }
 
@@ -2440,7 +2440,7 @@ impl AppState {
     }
 
     /// The limits removed something, or a game is over them: said (`quiet`: only in Settings).
-    fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy, quiet: bool) {
+    pub(crate) fn saves_tidied(&mut self, mut tidy: crate::saves::store::Tidy, quiet: bool) {
         // A game over its limit with what is always kept is so after every play: said once.
         let told = &mut self.saves.told_over_game;
         tidy.over_game.retain(|(name, _)| !told.contains(name));

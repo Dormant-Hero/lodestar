@@ -12,9 +12,13 @@ use crate::sharing::home::{self, Network, NoNetwork};
 use crate::sharing::identity::Identity;
 use crate::sharing::pair::{Side, clean_name, digits_of};
 use crate::sharing::service::{Event, PORT, Pairing, Place, Service, Start, Status, Step, Trouble, typed_address};
+use saves::Exchanges;
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+
+#[allow(dead_code)] // (Used once the pages show it.)
+pub mod saves;
 
 /// A PC paired with the code that never connected since is forgotten after a day.
 const HALF_PAIRED_SECS: i64 = 24 * 60 * 60;
@@ -51,6 +55,8 @@ pub struct SharingState {
     ending: Option<std::thread::JoinHandle<()>>,
     /// The firewall of this PC, once looked for.
     firewall: Option<Arc<OnceLock<Option<Firewall>>>>,
+    /// Saves that are got and sent.
+    pub exchanges: Exchanges,
 }
 
 impl SharingState {
@@ -111,6 +117,7 @@ impl AppState {
             }
             self.reload_sharing();
         }
+        self.poll_exchanges();
         let Some(since) = self.sharing.here else { return };
         match self.sharing.status().map(|s| s.place) {
             // (Not one it comes to later, a café's: that is asked about.)
@@ -123,6 +130,7 @@ impl AppState {
 
     fn stop_sharing(&mut self) {
         let ctx = self.ctx().clone();
+        self.sharing.exchanges.stop(None);
         self.sharing.stop(&ctx);
     }
 
@@ -165,6 +173,7 @@ impl AppState {
             log::warn!("sharing: {e:#}");
         }
         self.reload_sharing();
+        saves::clean(&self.paths.data_dir);
         let ctx = self.ctx().clone();
         self.sharing.service = Some(Service::start(Start {
             me,
@@ -299,6 +308,7 @@ impl AppState {
         if let Some(s) = &self.sharing.service {
             s.remove(pc.key);
         }
+        self.sharing.exchanges.stop(Some(pc.id));
         if let Err(e) = self.db.remove_paired_pc(&pc.key) {
             self.notify_error(format!("Couldn't remove {}: {e:#}", pc.name));
         }

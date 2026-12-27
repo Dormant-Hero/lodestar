@@ -5,7 +5,6 @@
 //! Dropping the [`Service`] ends it all. While it isn't there nothing listens and nothing is sent.
 //!
 //! The app hears of what it has to keep by [`Event`]s, and shows [`Status`].
-#![allow(dead_code, unused_imports)] // (Used once the app asks for saves.)
 
 mod links;
 mod pairing;

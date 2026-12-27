@@ -33,7 +33,6 @@ pub mod manifest;
 pub mod names;
 pub mod number;
 pub mod online;
-#[allow(dead_code)] // (Used once PCs ask each other for saves.)
 pub mod received;
 pub mod report;
 pub mod restore;
