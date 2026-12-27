@@ -316,7 +316,9 @@ fn settings_bring_the_usual_widths_back() {
     let reset = w.reset_button().expect("offered").center();
     w.frame(vec![Event::PointerMoved(reset)]);
     w.frame(vec![button(reset, true)]);
+    w.ui.config_dirty = None;
     w.frame(vec![button(reset, false)]);
+    assert!(w.ui.config_dirty.is_some(), "the settings are saved soon after");
     assert!(w.reset_button().is_none(), "nothing left to bring back");
     w.ui.dlg.settings = None;
     w.settle();
