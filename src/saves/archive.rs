@@ -172,6 +172,20 @@ pub struct Index {
     /// A folder of its saves couldn't be read, so what is in it isn't here.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
+    /// The copy kept when saves of another PC came of the player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_pc: Option<OtherPc>,
+}
+
+/// The saves that were here when those of another PC were put in their place.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OtherPc {
+    /// The player was asked first: both had changed, or something looked odd. Such a copy is never
+    /// removed by the limits.
+    pub asked: bool,
+    /// The files that came and weren't here before: going back to this copy puts them away again.
+    pub came: Vec<String>,
 }
 
 /// What a backup says of its game besides its id and name, all empty when not known.
@@ -193,6 +207,8 @@ pub struct About {
     pub added: Vec<(PathBuf, Added)>,
     /// The backup folder has to be there: it isn't made (its drive may have gone just now).
     pub there: bool,
+    /// [`Index::other_pc`].
+    pub other_pc: Option<OtherPc>,
 }
 
 impl Index {
@@ -292,6 +308,7 @@ fn zerr(e: zip::result::ZipError) -> Error {
 }
 
 /// A save folder to back up and its files (relative to it).
+#[derive(Clone, Debug)]
 pub struct RootIn {
     pub path: PathBuf,
     pub portable: String,
@@ -390,6 +407,7 @@ fn write_zip<W: Write + Seek>(w: W, plan: &Plan, about: &About) -> Result<Index,
         settings: about.settings,
         store_name: about.store_name.clone(),
         partial: about.partial,
+        other_pc: about.other_pc.clone(),
     };
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
     zip.start_file(README_NAME, opts).map_err(zerr)?;
@@ -608,6 +626,10 @@ pub fn read_index(path: &Path) -> std::io::Result<Index> {
 pub fn verify(path: &Path) -> std::io::Result<Index> {
     let mut r = Reader::open(path)?;
     let index = r.index()?;
+    check_files(&mut r, index)
+}
+
+fn check_files(r: &mut Reader, index: Index) -> std::io::Result<Index> {
     for f in &index.files {
         if plain_rel(&f.rel).is_none() || f.root >= index.roots.len() {
             return Err(std::io::Error::other(format!("{} isn't a plain path", f.rel)));

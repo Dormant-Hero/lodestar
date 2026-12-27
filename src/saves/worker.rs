@@ -27,6 +27,8 @@ pub const KEEP_FREE: u64 = 1024 * 1024 * 1024;
 
 /// The file, beside the restore's own notes, that says which backup each game was last restored from.
 const RESTORED: &str = "last-restored.json";
+/// When a backup of each game was last put back by the player ([`Ctx::by_hand`]).
+const BY_HAND: &str = "restored-by-hand.json";
 
 /// The settings one job runs with.
 #[derive(Clone, Debug)]
@@ -86,6 +88,24 @@ impl Ctx {
         let bytes = serde_json::to_vec_pretty(&all).unwrap_or_default();
         if let Err(e) = crate::fsutil::write_atomic(&self.journal_dir().join(RESTORED), &bytes) {
             log::warn!("which backup was restored couldn't be noted: {e}");
+        }
+    }
+    /// By game: when the player last put a backup of it back. Its saves may be older ones since, which another of
+    /// their PCs has to know.
+    fn by_hand(&self) -> BTreeMap<String, i64> {
+        std::fs::read(self.journal_dir().join(BY_HAND))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+    fn note_by_hand(&self, game: &archive::GameRef, now: i64) {
+        let mut all = self.by_hand();
+        // (Another time than the last, also when the clock was set back.)
+        let last = all.get(&game.key()).copied();
+        all.insert(game.key(), if last == Some(now) { now + 1 } else { now });
+        let bytes = serde_json::to_vec_pretty(&all).unwrap_or_default();
+        if let Err(e) = crate::fsutil::write_atomic(&self.journal_dir().join(BY_HAND), &bytes) {
+            log::warn!("that a backup was put back couldn't be noted: {e}");
         }
     }
     fn never(&self) -> Vec<PathBuf> {
@@ -914,6 +934,8 @@ fn do_job(
                 game.own.extend(added.iter().cloned());
                 aim = super::aim::aim(&game, &env, the_list(ctx, list), &index);
             }
+            // (Before it: also one cut off in the middle counts.)
+            ctx.note_by_hand(&game.game, now());
             let of = PutBack { ctx, game: &game, env: &env, backup: &backup, index: &index };
             let (result, start_first) = of.now(the_list(ctx, list), running, aim);
             // The limits never take the backup just restored, nor the undo.
@@ -1002,6 +1024,11 @@ impl PutBack<'_> {
             }
             Ok(restore::Placed { roots, left: left.clone() })
         };
+        // Back to how it was before another PC's saves came: the files those added go.
+        let ours = index.kind == Kind::BeforeRestore && backup.starts_with(&ctx.folder);
+        let came = index.other_pc.iter().filter(|_| ours).flat_map(|o| &o.came);
+        let out: Vec<PathBuf> =
+            came.map(PathBuf::from).filter(|p| places.hold(p) || places.holds_file(p)).collect();
         let fits = |root: &Path| places.hold(root);
         let shared = |root: &Path| places.shared_root(root);
         let fits_file = |file: &Path| places.holds_file(file);
@@ -1025,6 +1052,8 @@ impl PutBack<'_> {
             never: ctx.never(),
             idle: &idle,
             now: now(),
+            out: &out,
+            other_pc: None,
         };
         let result = restore::restore(&req, restore::Faults::default());
         let start_first = matches!(result, Err(restore::Error::StartFirst(_)));
@@ -1675,6 +1704,7 @@ fn back_up_found(
         added: added_roots(g, l),
         partial: !l.found.unread.is_empty(),
         there: env.chosen,
+        ..Default::default()
     };
     #[cfg(test)]
     BEFORE_WRITING.with_borrow_mut(|f| f.as_mut().map(|f| f()));

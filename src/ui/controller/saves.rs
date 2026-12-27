@@ -172,7 +172,7 @@ impl ControllerUi {
                     continue;
                 }
                 let what = b.lacks();
-                let value = format!("{} · {}{what}", size_label(b.size), b.kind.label());
+                let value = format!("{} · {}{what}", size_label(b.size), b.label());
                 // What it holds, and Restore this backup (asked first).
                 v.push(Item::value(label, value, Act::BackupContents(b.path.clone())));
             }

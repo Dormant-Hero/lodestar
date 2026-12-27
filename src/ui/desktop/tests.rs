@@ -2707,6 +2707,8 @@ fn page_of_backups(n: i64) -> (tempfile::TempDir, AppState, DesktopUi) {
         roots: vec![],
         save_roots: vec![],
         by_name: vec![],
+        other_pc: false,
+        may_go: false,
     };
     let its = |g: &crate::model::Game| vec![backup(&g.name, g.source_id.clone(), g.id > n)];
     let mut all: Vec<_> = st.library.games.iter().map(its).collect();

@@ -120,6 +120,8 @@ fn req<'a>(f: &'a Fx, idle: &'a dyn Fn() -> Result<(), String>) -> Request<'a> {
         never: vec![f.folder.clone(), f.journal.clone()],
         idle,
         now: 2_000,
+        out: &[],
+        other_pc: None,
     }
 }
 
