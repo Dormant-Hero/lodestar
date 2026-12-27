@@ -184,28 +184,33 @@ impl Doc {
         self.file != self.saved
     }
 
-    /// The text to save. Its `[theme] needs` names the newest Lodestar a key it uses, or the way
-    /// one of its texts is written, came with, when that is newer than the first one that read
-    /// its format; one the author typed that is newer still is kept.
+    /// The text to save (`text_of`).
     pub fn text(&self) -> anyhow::Result<String> {
-        let text = self.file.to_theme_toml(Some(&self.raw))?;
-        // Past the size a theme may be, saving refuses it anyway.
-        let Ok(written) = crate::theme::load::read_table(&text) else { return Ok(text) };
-        let texts = newer_texts(&self.file).then_some(fields::LISTS_RELEASE);
-        match needs(newest(fields::rows_for_file(), &written), texts, &self.file.theme.needs) {
-            None => Ok(text),
-            Some(needs) => {
-                let mut file = self.file.clone();
-                file.theme.needs = needs;
-                file.to_theme_toml(Some(&self.raw))
-            }
-        }
+        text_of(&self.file, &self.raw)
     }
 
     /// The text was written: that is what's on disk now.
     pub fn mark_saved(&mut self, file: ThemeFile) {
         self.saved = file;
         self.older = false;
+    }
+}
+
+/// The text `file`, read from the table `raw`, is saved as. Its `[theme] needs` names the newest
+/// Lodestar a key it uses, or the way one of its texts is written, came with, when that is newer
+/// than the first one that read its format; one the author typed that is newer still is kept.
+pub fn text_of(file: &ThemeFile, raw: &toml::Table) -> anyhow::Result<String> {
+    let text = file.to_theme_toml(Some(raw))?;
+    // Past the size a theme may be, saving refuses it anyway.
+    let Ok(written) = crate::theme::load::read_table(&text) else { return Ok(text) };
+    let texts = newer_texts(file).then_some(fields::LISTS_RELEASE);
+    match needs(newest(fields::rows_for_file(), &written), texts, &file.theme.needs) {
+        None => Ok(text),
+        Some(needs) => {
+            let mut file = file.clone();
+            file.theme.needs = needs;
+            file.to_theme_toml(Some(raw))
+        }
     }
 }
 

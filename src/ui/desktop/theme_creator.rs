@@ -616,7 +616,7 @@ impl CreatorDlg {
         self.saving = true;
         self.changed_at = None;
         self.spawn(ctx, "Saving…", move || {
-            let r = file.to_theme_toml(Some(&raw)).and_then(|t| files::save(&dir, &t)).map_err(|e| format!("{e:#}"));
+            let r = doc::text_of(&file, &raw).and_then(|t| files::save(&dir, &t)).map_err(|e| format!("{e:#}"));
             Done::Saved(rev, Box::new(saved_as), r)
         });
     }
