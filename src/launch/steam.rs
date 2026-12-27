@@ -12,7 +12,8 @@
 //!   the game exited, launcher hygiene waits until Steam is idle — no cloud upload still open in
 //!   `logs/cloud_log.txt` since the start, and `cloud_log.txt` / `content_log.txt` unchanged for a
 //!   few seconds ([`IdleWatch`]), at most two minutes — then runs `steam -shutdown` (Steam quits
-//!   by itself and finishes any sync; never a signal). Never while another Steam game runs (a
+//!   by itself and finishes any sync; never a signal). That takes it a while, in which it loses
+//!   whatever it is told: the record says it is closing until it is gone ([`closing`]). Never while another Steam game runs (a
 //!   reaper is alive), while Lodestar follows another Steam launch, or when "Keep Steam running
 //!   for controller support" is on.
 //!
@@ -20,6 +21,7 @@
 //! overlay and friends need it, and many people keep it running anyway; the user turns it on.
 
 use super::hygiene::Proc;
+pub use closing::State;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -51,6 +53,16 @@ pub struct SteamStarted {
     pub pids: Vec<SteamPid>,
     /// Unix seconds.
     pub started_at: u64,
+    /// When Lodestar asked it to quit (unix seconds): `pids` are closing since then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closing: Option<u64>,
+}
+
+impl SteamStarted {
+    /// The record of this Steam once it was asked to quit: `pids` are the clients that run.
+    pub fn asked_to_quit(&self, pids: Vec<SteamPid>) -> SteamStarted {
+        SteamStarted { pids, closing: Some(now_unix()), ..self.clone() }
+    }
 }
 
 pub fn record_path(cache_dir: &Path) -> PathBuf {
@@ -135,10 +147,10 @@ pub fn is_steam_starting(cmdline: &[String]) -> bool {
     cmdline.iter().take(2).any(script) || flatpak
 }
 
-/// The Steam client runs, or is starting (from `/proc` command lines): Lodestar then doesn't
-/// start (or own) it.
-pub fn steam_running<'a>(mut cmdlines: impl Iterator<Item = &'a [String]>) -> bool {
-    cmdlines.any(|c| is_steam_main(c) || is_steam_starting(c))
+/// The Steam clients that run (their main processes), whoever started them.
+pub fn clients(procs: &[Proc]) -> Vec<SteamPid> {
+    let live = procs.iter().filter(|p| !p.zombie && is_steam_main(&p.cmdline) && !closing::is_shutdown(&p.cmdline));
+    live.map(|p| SteamPid { pid: p.pid, start: p.start }).collect()
 }
 
 /// The Steam that runs now is the one the record is about: a live main process carrying the
@@ -338,12 +350,25 @@ impl IdleWatch {
 // ---------------------------------------------------------------------------------------------
 // The launch side
 
+fn now_unix() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// What Steam does this moment (one /proc scan).
+pub fn look() -> State {
+    let procs = super::track::read_procs(true);
+    // Unit tests never read the user's own record.
+    let rec = if cfg!(test) { None } else { read_record(&record_path(&crate::config::Paths::detect().cache_dir)) };
+    let live = procs.iter().filter(|p| !p.zombie);
+    let live = live.filter_map(|p| Some((SteamPid { pid: p.pid, start: p.start }, p.cmdline.as_deref()?)));
+    closing::state(live, rec.as_ref(), now_unix())
+}
+
 /// For a Steam client command when Steam isn't running: the same command starting it quietly.
 pub fn cold_start(r: &super::Resolved) -> Option<super::Resolved> {
     // Only Steam client commands look at /proc.
     steam_args_at(&r.program, &r.args)?;
-    let procs = super::track::read_procs(true);
-    if steam_running(procs.iter().filter(|p| !p.zombie).filter_map(|p| p.cmdline.as_deref())) {
+    if look() != State::Gone {
         return None;
     }
     let args = with_silent(&r.program, &r.args)?;
@@ -361,6 +386,7 @@ pub fn new_record(program: &str, tag: &str, home: Option<&Path>, now_unix: u64) 
         logs,
         pids: vec![],
         started_at: now_unix,
+        closing: None,
     }
 }
 
@@ -369,8 +395,7 @@ pub fn note_cold_start(program: &str, tag: &str) {
     if cfg!(test) {
         return;
     }
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let rec = new_record(program, tag, dirs::home_dir().as_deref(), now);
+    let rec = new_record(program, tag, dirs::home_dir().as_deref(), now_unix());
     let path = record_path(&crate::config::Paths::detect().cache_dir);
     match write_record(&path, &rec) {
         Ok(()) => log::info!("Steam isn't running: starting it quietly for this game (recorded in {})", path.display()),
@@ -401,6 +426,7 @@ pub fn shutdown(flatpak: bool) {
     }
 }
 
+pub mod closing;
 pub mod logs;
 pub mod quiet;
 pub mod windows;

@@ -1122,7 +1122,7 @@ impl<S: Sys> Hygiene<S> {
                     return;
                 }
                 match self.sys.steam_record() {
-                    Some(rec) if l.tags.contains(&rec.game_tag) => {
+                    Some(rec) if rec.closing.is_none() && l.tags.contains(&rec.game_tag) => {
                         log::info!("game {} ended: closing Steam (Lodestar started it) once it is idle", l.info.id);
                         self.jobs.push((
                             now,
@@ -1230,8 +1230,9 @@ impl<S: Sys> Hygiene<S> {
                 } else {
                     log::info!("Steam is idle after game {}: asking it to quit", w.launch.info.id);
                 }
+                // First: a Play from now on must know that this Steam doesn't take it any more.
+                self.sys.save_steam_record(&w.rec.asked_to_quit(steam_ctl::clients(&procs)));
                 self.sys.steam_shutdown(w.rec.flatpak);
-                self.sys.remove_steam_record();
             }
         }
     }

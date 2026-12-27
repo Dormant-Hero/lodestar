@@ -79,9 +79,11 @@ fn steam_processes() {
     assert!(!is_steam_main(&s(&["./steamwebhelper"])));
     assert!(!is_steam_main(&s(&["/usr/bin/steam"])), "the launcher script isn't the client");
     assert!(!is_steam_main(&s(&["/home/u/.local/share/Steam/ubuntu12_32/reaper", "SteamLaunch"])));
-    let cmds = [s(&["/usr/bin/bash"]), STEAM32.split('|').map(str::to_string).collect()];
-    assert!(steam_running(cmds.iter().map(|c| c.as_slice())));
-    assert!(!steam_running([s(&["/usr/bin/steam-runtime-check"])].iter().map(|c| c.as_slice())));
+    let runs = |cmds: &[Vec<String>]| {
+        closing::state(cmds.iter().map(|c| (SteamPid::default(), c.as_slice())), None, 0) != State::Gone
+    };
+    assert!(runs(&[s(&["/usr/bin/bash"]), STEAM32.split('|').map(str::to_string).collect()]));
+    assert!(!runs(&[s(&["/usr/bin/steam-runtime-check"])]));
     // Still starting (autostart at login): its scripts count as running, so it is never ours.
     for c in [
         s(&["/bin/sh", "/usr/bin/steam", "-silent"]),
@@ -89,11 +91,9 @@ fn steam_processes() {
         s(&["bash", "/home/u/.local/share/Steam/steam.sh", "-srt-logger-opened"]),
         s(&["/usr/bin/flatpak", "run", "--branch=stable", "com.valvesoftware.Steam"]),
     ] {
-        assert!(steam_running([c.clone()].iter().map(|c| c.as_slice())), "{c:?}");
+        assert!(runs(std::slice::from_ref(&c)), "{c:?}");
     }
-    assert!(!steam_running(
-        [s(&["/usr/bin/flatpak", "run", "org.example.App"]), s(&["vim", "steam.txt"])].iter().map(|c| c.as_slice())
-    ));
+    assert!(!runs(&[s(&["/usr/bin/flatpak", "run", "org.example.App"]), s(&["vim", "steam.txt"])]));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, REAPER, None)]), Some(570));
     assert_eq!(other_game(&[p(1, STEAM, None), p(2, WEBHELPER, None)]), None);
     // Steam's setup step for a game (install scripts) isn't a game running.
@@ -124,6 +124,7 @@ fn record_lifecycle_and_whose_steam_runs() {
     assert_eq!(new_record("flatpak", "t1", Some(&home), 1).logs, None, "no Flatpak Steam folder here");
     write_record(&path, &rec).unwrap();
     assert_eq!(read_record(&path).as_ref(), Some(&rec));
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("closing"), "only once it was asked to quit");
 
     // The Steam that runs carries the launch's tag: ours. One without it: the user's.
     assert!(is_ours(&rec, &[p(5, STEAM, Some("t1")), p(6, WEBHELPER, Some("t1"))]));
@@ -386,7 +387,10 @@ fn steam_lodestar_started_is_closed_once_idle() {
     run_until(&mut h, t0, 46, 47);
     let x = w.0.lock().unwrap();
     assert_eq!(x.shutdowns, vec![false], "steam -shutdown once quiet");
-    assert_eq!(x.rec, None, "record gone");
+    // The record says that this Steam is closing, for a Play meanwhile (in any Lodestar).
+    let rec = x.rec.clone().unwrap();
+    assert!(rec.closing.is_some());
+    assert_eq!(rec.pids, [SteamPid { pid: 50, start: 500 }]);
     assert_eq!(x.signals, 0, "never a signal");
     drop(x);
     assert!(h.next_due().is_none());
