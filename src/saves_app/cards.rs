@@ -60,7 +60,70 @@ struct Changes {
     same: bool,
     /// No game's saves are on it now.
     empty: bool,
+    /// Each game in the backup, to be put back alone.
+    games: Vec<InBackup>,
 }
+
+/// A game with saves on a card's backup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InBackup {
+    pub name: String,
+    /// Its folders on the card in the backup.
+    folders: Vec<String>,
+    pub now: Now,
+    /// The card has a save of it that isn't in the backup: that one stays.
+    more: bool,
+}
+
+/// How a game's saves on the card are to those in the backup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Now {
+    Same,
+    Changed,
+    Gone,
+}
+
+impl Now {
+    pub fn label(self) -> &'static str {
+        match self {
+            Now::Same => "The same on the card now",
+            Now::Changed => "Changed since",
+            Now::Gone => "Not on the card now",
+        }
+    }
+}
+
+/// What of a card's backup is put back.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Pick {
+    Whole,
+    /// One game, by its name.
+    Game(String),
+}
+
+impl Pick {
+    pub fn game(&self) -> Option<&str> {
+        if let Pick::Game(name) = self { Some(name) } else { None }
+    }
+}
+
+/// The question before something of a card is restored, as both modes ask it.
+pub struct Question<'a> {
+    pub head: &'static str,
+    pub text: String,
+    /// The games to choose from, beside the whole card. Empty: there is no choice.
+    pub of: &'a [InBackup],
+    /// What Restore puts back. None: that is still to be chosen, or looked up.
+    pub pick: Option<Pick>,
+}
+
+/// The choice for all of it, and what is said of that.
+pub const WHOLE_CARD: &str = "The whole card";
+pub const WHOLE_CARD_HELP: &str = "Every game goes back";
+/// Asked before anything of a card is put back.
+pub const WHAT: &str = "What do you want to restore?";
+/// Said while nothing is chosen.
+pub const CHOOSE: &str = "Choose one game, or the whole card";
 
 #[derive(Default)]
 pub struct Cards {
@@ -91,8 +154,8 @@ pub fn is_card_id(id: GameId) -> bool {
 const NOT_MANY: &str = "Memory cards aren't restored here, as each holds many games' saves: pick one on the Save \
                         backups page to restore it.";
 /// Said over the cards on the Save backups page.
-pub const ABOUT: &str = "Each card holds many games' saves in one file, so it is backed up and restored whole. Restoring \
-                         one brings back every game on it.";
+pub const ABOUT: &str = "Each card holds many games' saves in one file, so it is backed up whole. From a backup you can \
+                         restore one game, or the whole card.";
 /// Said of a card with no game's saves on it.
 pub const NOTHING: &str = "No game has saves on it now.";
 
@@ -129,7 +192,7 @@ pub fn count_of(ids: impl Iterator<Item = GameId>) -> String {
     count_line(games.len(), cards.len())
 }
 
-/// The question before a card is restored: its title, and what it says first.
+/// The question before a whole card is restored: its title, and what it says first.
 pub const ASK: &str = "Restore the whole memory card?";
 
 pub fn ask_line(name: &str, created: i64) -> String {
@@ -237,6 +300,38 @@ fn titles_of<'a>(folders: impl Iterator<Item = &'a str>, titles: &Titles) -> Vec
     out
 }
 
+/// The games with these saves, each with its folders.
+fn games_of(saves: &[Save], titles: &Titles) -> Vec<(String, Vec<String>)> {
+    let name = |s: &Save| titles_of(std::iter::once(s.folder.as_str()), titles).pop();
+    let mut out: Vec<(String, Vec<String>)> = vec![];
+    for s in saves {
+        let Some(name) = name(s) else { continue };
+        match out.iter_mut().find(|(n, _)| *n == name) {
+            Some((_, folders)) => folders.push(s.folder.clone()),
+            None => out.push((name, vec![s.folder.clone()])),
+        }
+    }
+    out.sort_by_cached_key(|(n, _)| n.to_lowercase());
+    out
+}
+
+/// The games in a backup of the card, as they are to those on it now.
+fn in_backup(then: &[Save], now: &[Save], titles: &Titles) -> Vec<InBackup> {
+    let on_card = games_of(now, titles);
+    let same = |f: &String| then.iter().find(|s| s.folder == *f) == now.iter().find(|s| s.folder == *f);
+    let of = |(name, folders): (String, Vec<String>)| {
+        let here = on_card.iter().find(|(n, _)| *n == name).map(|(_, f)| f.as_slice()).unwrap_or_default();
+        let state = match here {
+            [] => Now::Gone,
+            _ if folders.iter().all(same) => Now::Same,
+            _ => Now::Changed,
+        };
+        let more = here.iter().any(|f| !folders.contains(f));
+        InBackup { name, folders, now: state, more }
+    };
+    games_of(then, titles).into_iter().map(of).collect()
+}
+
 /// The cards here: reads PCSX2's settings and each card's list of saves.
 fn look(reg: &Registry, titles: &Titles) -> Vec<Card> {
     let found = |c: CardFile| {
@@ -279,12 +374,14 @@ fn saves_in(path: &Path) -> Option<Vec<Save>> {
 /// What a restore of `backup` over the card at `file` changes.
 fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
     let then = saves_in(backup).ok_or(Blind::Backup)?;
-    let now = match ps2card::read_file(file) {
-        Ok(ps2card::Card::Saves(v)) => v.ok_or(Blind::Card)?,
-        Ok(ps2card::Card::Blank) => vec![],
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+    let (now, formatted) = match ps2card::read_file(file) {
+        Ok(ps2card::Card::Saves(v)) => (v.ok_or(Blind::Card)?, true),
+        // (Only a whole card can go there.)
+        Ok(ps2card::Card::Blank) => (vec![], false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (vec![], false),
         _ => return Err(Blind::Card),
     };
+    let games = if formatted { in_backup(&then, &now, titles) } else { vec![] };
     let same = then == now;
     let empty = !now.iter().any(|s| !ps2card::is_system(&s.folder));
     let Compared { changed, new } = ps2card::compare(&then, &now);
@@ -297,7 +394,7 @@ fn changes(backup: &Path, file: &Path, titles: &Titles) -> Answer {
     let mut changed: Vec<String> = [names(&changed), more, less].concat();
     changed.sort_by_key(|n| n.to_lowercase());
     changed.dedup();
-    Ok(Changes { changed, new, back, same, empty })
+    Ok(Changes { changed, new, back, same, empty, games })
 }
 
 /// What the question before a card is restored says. `c`: None while it is looked up.
@@ -344,8 +441,32 @@ fn question(c: Option<&Answer>) -> String {
     [WHOLE, &more, UNDO].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
+/// What the question before one game is put back says.
+fn question_of_one(g: &InBackup, created: i64) -> String {
+    let name = &g.name;
+    let when = crate::saves::store::when_in_text(created);
+    let first = format!("Only {name} goes back, to the backup of {when}. Every other game on the card stays as it is.");
+    let state = match g.now {
+        Now::Same => format!("{name}'s saves on the card haven't changed since then."),
+        Now::Gone => format!("{name} has no saves on the card now. They come back."),
+        Now::Changed => String::new(),
+    };
+    let more =
+        if g.more { format!("A save of {name} on the card isn't in this backup. It stays.") } else { String::new() };
+    [first, state, more, UNDO.into()].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+
 #[cfg(test)]
 impl AppState {
+    /// As if these games were known to be in this backup of a card, changed since.
+    pub(crate) fn pretend_backup_of_card(&mut self, id: GameId, backup: &Path, games: &[&str]) {
+        let of =
+            |g: &&str| InBackup { name: g.to_string(), folders: vec![g.to_string()], now: Now::Changed, more: false };
+        let games = games.iter().map(of).collect();
+        self.saves.cards.asked = Some((id, backup.to_path_buf(), Some(Ok(Changes { games, ..Default::default() }))));
+        self.saves.cards.comparing = None;
+    }
+
     /// As if this card had been found, with these games' saves on it.
     pub(crate) fn pretend_card(&mut self, file: &str, name: &str, games: &[&str]) -> GameId {
         let on = On::Saves(Some(games.iter().map(|g| ps2card::tests::save(g)).collect()));
@@ -589,6 +710,62 @@ impl AppState {
     pub(super) fn card_compares(&self) -> bool {
         self.saves.newer.as_ref().is_some_and(|(id, ..)| is_card_id(*id))
             && self.saves.cards.asked.as_ref().is_some_and(|(_, _, a)| a.is_none())
+    }
+
+    /// The games in the backup the question is about, each of which can go back alone. None: that isn't known yet.
+    /// Empty: they can't, so it is the whole card or nothing.
+    fn card_choices(&self, id: GameId, backup: &Path) -> Option<&[InBackup]> {
+        let (_, _, answer) = self.saves.cards.asked.as_ref().filter(|(i, b, _)| *i == id && b == backup)?;
+        Some(answer.as_ref()?.as_ref().map(|c| c.games.as_slice()).unwrap_or_default())
+    }
+
+    fn card_choice(&self, id: GameId, backup: &Path, name: &str) -> Option<&InBackup> {
+        self.card_choices(id, backup)?.iter().find(|g| g.name == name)
+    }
+
+    /// The question before `pick` of a card's backup is put back. (`count_newer` finds out what it needs.)
+    pub fn card_question(&self, id: GameId, backup: &Path, created: i64, pick: Option<&Pick>) -> Question<'_> {
+        let when = crate::saves::store::when_in_text(created);
+        let Some(of) = self.card_choices(id, backup) else {
+            let text = format!("Looking at which games are in the backup of {when}…");
+            return Question { head: WHAT, text, of: &[], pick: None };
+        };
+        let one = pick.and_then(Pick::game).and_then(|name| self.card_choice(id, backup, name));
+        let name = self.card(id).map(|c| c.game.name.as_str()).unwrap_or_default();
+        if let Some(g) = one {
+            let pick = Some(Pick::Game(g.name.clone()));
+            return Question { head: WHAT, text: question_of_one(g, created), of, pick };
+        }
+        if of.is_empty() || pick == Some(&Pick::Whole) {
+            let note = self.card_note(id, backup).unwrap_or_default();
+            let text = format!("{}\n\n{note}", ask_line(name, created));
+            return Question { head: if of.is_empty() { ASK } else { WHAT }, text, of, pick: Some(Pick::Whole) };
+        }
+        let text = format!("The backup of {when} has these games. {CHOOSE}.");
+        Question { head: WHAT, text, of, pick: None }
+    }
+
+    /// Put `name`'s saves alone back on a card, out of a backup of it: as the question about it said.
+    pub(super) fn restore_card_game(&mut self, id: GameId, backup: PathBuf, name: &str) {
+        let Some(folders) = self.card_choice(id, &backup, name).map(|g| g.folders.clone()) else { return };
+        self.saves.newer = None;
+        let Some(card) = self.may_restore(id) else { return };
+        self.saves.restoring = Some(id);
+        self.saves.restoring_from = Some(backup.clone());
+        self.saves.restored = None;
+        let ask = crate::saves::worker::one_game::Ask { card, backup, name: name.to_string(), folders };
+        self.saves_send(Job::OneGame(Box::new(ask)));
+    }
+
+    /// What is said once one game (`name`) went back on a card. None: it was the whole card.
+    pub(super) fn one_game_line(&self, id: GameId, name: &str, r: &crate::saves::restore::Restored) -> Option<String> {
+        let card = &self.card(id).filter(|c| c.game.name != name)?.game.name;
+        if r.same {
+            return Some(format!("Nothing to restore: {name}'s saves on {card} are the same as in this backup."));
+        }
+        let undo = "The card as it was is kept as a \"Before a restore\" backup.";
+        let undo = if r.undo.is_some() { undo } else { "" };
+        Some(format!("Saves restored for {name}. Every other game on {card} is as it was. {undo}").trim_end().into())
     }
 
     /// What the question says of the card.

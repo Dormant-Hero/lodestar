@@ -222,6 +222,10 @@ pub enum Act {
     AskRestoreSaves(GameId, std::path::PathBuf),
     /// The confirm's Restore.
     RestoreSaves(GameId, std::path::PathBuf),
+    /// What of a memory card's backup was picked: ask first.
+    AskCardPart(GameId, std::path::PathBuf, crate::saves_app::cards::Pick),
+    /// That confirm's Restore.
+    RestoreCardPart(GameId, std::path::PathBuf, crate::saves_app::cards::Pick),
     /// Settings → General: back up every game's saves now.
     BackUpAllSaves,
     /// The backup folder isn't there: choose another, or make it again.
@@ -419,6 +423,8 @@ pub enum MenuKind {
     SaveBackups(GameId),
     /// "Restore the backup from …?" over them.
     RestoreSaves(GameId),
+    /// One game or the whole card, out of this backup of a memory card.
+    CardPick(GameId, std::path::PathBuf),
     /// Settings: "When to back up", "How long to keep backups".
     SavesWhen,
     SavesKeep,

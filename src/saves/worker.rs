@@ -133,7 +133,6 @@ pub enum Job {
         agreed: Vec<PathBuf>,
     },
     /// One game's saves out of a memory card's backup, back on the card.
-    #[allow(dead_code)] // (The pages ask for it from the next step on.)
     OneGame(Box<one_game::Ask>),
     /// A game's save folders and backups (the Save backups dialog / menu).
     Look { game: GameInfo },

@@ -1,7 +1,7 @@
 //! Memory cards that many games save on, as `AppState` handles them. Made-up cards and games in a test home;
 //! no emulator is started.
 
-use super::cards::{OnCard, count_line, folders_line, is_card_id, not_here};
+use super::cards::{Now, OnCard, Pick, WHAT, count_line, folders_line, is_card_id, not_here};
 use super::restore_tests::{World, put, world};
 use super::tests::settle;
 use super::*;
@@ -413,4 +413,108 @@ fn games_and_cards_are_counted_apart() {
     let one = folders_line(&["A"]);
     assert!(one.contains("keeps it as a folder"), "{one}");
     assert!(folders_line(&["A", "B"]).contains("A, B. PCSX2 keeps them as folders"));
+}
+
+/// Which games are in `backup` and how those on the card are to them.
+fn choices(w: &World, id: GameId, backup: &Path) -> Vec<(String, Now)> {
+    w.st.card_question(id, backup, 0, None).of.iter().map(|g| (g.name.clone(), g.now)).collect()
+}
+
+#[test]
+fn one_game_goes_back_and_the_others_stay_as_they_are() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &card_of(5, 9));
+    w.st.count_newer(id, &b);
+    let q = w.st.card_question(id, &b, 0, None);
+    assert!(q.head == WHAT && q.pick.is_none() && q.text.starts_with("Looking at"), "{}", q.text);
+    question(&mut w, id, &b);
+    assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Changed), ("Racer".into(), Now::Changed)]);
+    // Nothing is picked for the player, and what is said goes by the pick.
+    assert!(w.st.card_question(id, &b, 0, None).pick.is_none());
+    let none = Pick::Game("Four".into());
+    assert!(w.st.card_question(id, &b, 0, Some(&none)).pick.is_none(), "it isn't in the backup");
+    let whole = w.st.card_question(id, &b, 0, Some(&Pick::Whole));
+    assert!(whole.pick == Some(Pick::Whole) && whole.text.contains("with every game on it"), "{}", whole.text);
+    let quest = Pick::Game("Quest".into());
+    let q = w.st.card_question(id, &b, 0, Some(&quest));
+    assert!(q.text.starts_with("Only Quest goes back") && q.text.contains("backed up first"), "{}", q.text);
+    assert!(q.pick.as_ref() == Some(&quest) && !q.text.contains("Racer"));
+    w.st.restore_part(id, b.clone(), &none);
+    assert!(w.st.saves.restoring.is_none());
+    w.st.restore_part(id, b.clone(), &quest);
+    settle(&mut w.st);
+    let said = w.st.saves.restored.clone().unwrap().1.unwrap();
+    assert_eq!(
+        said,
+        "Saves restored for Quest. Every other game on PCSX2 memory card 1 is as it was. The card as it was is kept as \
+         a \"Before a restore\" backup."
+    );
+    // On the card now: Quest as in the backup, Racer as it was.
+    question(&mut w, id, &b);
+    assert_eq!(choices(&w, id, &b), [("Quest".into(), Now::Same), ("Racer".into(), Now::Changed)]);
+    let all = kinds(&mut w, id);
+    assert!(all.len() == 2 && all.contains(&Kind::BeforeRestore), "{all:?}");
+    // Once more: there is nothing to do.
+    w.st.restore_part(id, b, &quest);
+    settle(&mut w.st);
+    let said = w.st.saves.restored.clone().unwrap().1.unwrap();
+    assert!(said.contains("Quest's saves on PCSX2 memory card 1 are the same"), "{said}");
+}
+
+/// A game with several saves goes back with all the backup has; one made since stays, and the question says so.
+#[test]
+fn a_save_made_since_stays_on_the_card() {
+    const SLOT: &[File] = &[("save", 1, 1)];
+    let of = |saves: &[&'static str]| {
+        let saves: Vec<_> = saves.iter().map(|s| (*s, SLOT)).chain([SYSTEM]).collect();
+        made_card(8, true, &saves)
+    };
+    let mut w = setup(&[("Mcd001.ps2", &of(&["BASLUS-12345SLOT1", "BASLUS-12345SLOT2", "BASLUS-77777GONE"]))]);
+    let id = cards(&w)[0];
+    w.st.back_up_game_saves(id);
+    listed(&mut w);
+    let b = w.st.backups_of(id).remove(0).path;
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    put(&file, &of(&["BASLUS-12345SLOT1", "BASLUS-12345SLOT3"]));
+    question(&mut w, id, &b);
+    assert_eq!(choices(&w, id, &b), [("BASLUS-77777GONE".into(), Now::Gone), ("Quest".into(), Now::Changed)]);
+    let text = |w: &World, name: &str| w.st.card_question(id, &b, 0, Some(&Pick::Game(name.into()))).text;
+    assert!(text(&w, "Quest").contains("A save of Quest on the card isn't in this backup. It stays."));
+    let gone = text(&w, "BASLUS-77777GONE");
+    assert!(gone.contains("They come back.") && !gone.contains("It stays"), "{gone}");
+    w.st.restore_part(id, b.clone(), &Pick::Game("Quest".into()));
+    settle(&mut w.st);
+    assert!(w.st.saves.restored.as_ref().unwrap().1.is_ok());
+    let crate::saves::emu::ps2card::Card::Saves(Some(on)) = crate::saves::emu::ps2card::read_file(&file).unwrap()
+    else {
+        panic!()
+    };
+    let mut on: Vec<&str> = on.iter().map(|s| s.folder.as_str()).collect();
+    on.sort();
+    assert_eq!(on, ["BADATA-SYSTEM", "BASLUS-12345SLOT1", "BASLUS-12345SLOT2", "BASLUS-12345SLOT3"]);
+}
+
+/// With nothing on the card here to keep, or nothing known of it, only the whole card is offered.
+#[test]
+fn a_blank_or_damaged_card_takes_only_the_whole_card() {
+    let mut w = setup(&[("Mcd001.ps2", &card_of(1, 1))]);
+    let id = cards(&w)[0];
+    play(&mut w, 1);
+    let b = w.st.backups_of(id).remove(0).path;
+    let file = w.home.join(CARDS).join("Mcd001.ps2");
+    let mut damaged = card_of(1, 1);
+    damaged[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+    for now in [vec![0xff; 8_650_752], damaged] {
+        put(&file, &now);
+        w.st.saves.newer = None;
+        question(&mut w, id, &b);
+        let q = w.st.card_question(id, &b, 0, None);
+        assert!(q.of.is_empty() && q.pick == Some(Pick::Whole), "{}", q.text);
+        assert_eq!(q.head, super::cards::ASK);
+    }
 }

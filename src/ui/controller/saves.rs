@@ -6,6 +6,7 @@
 use super::*;
 use crate::saves::rules::{Keep, When};
 use crate::saves::{RESTORE_NOTE, UNKNOWN_GAME, cloud_name, cloud_note, size_label, store};
+use crate::saves_app::cards::{self, Pick};
 use std::path::PathBuf;
 
 /// The game menu's value: how many backups the game has and the newest one's day ("3 · 17 Dec";
@@ -233,6 +234,14 @@ impl ControllerUi {
         };
         st.saves.newer = None;
         st.count_newer(id, &b.path);
+        if cards::is_card_id(id) {
+            let title = format!("The backup from {}", store::when_in_text(b.created));
+            let m = Menu::new(MenuKind::CardPick(id, path.clone()), title, card_items(st, id, &path), now)
+                .with_subtitle(crate::ui::game_name(st, id))
+                .wide();
+            self.menus.push(m);
+            return;
+        }
         let text = restore_text(st, id, &b.path);
         let mut m = Menu::new(
             MenuKind::RestoreSaves(id),
@@ -252,8 +261,27 @@ impl ControllerUi {
         self.menus.push(m);
     }
 
+    /// One game of a memory card's backup was picked, or the whole card: the question before that.
+    pub(super) fn ask_card_part(&mut self, st: &mut AppState, id: GameId, path: PathBuf, pick: Pick, now: f64) {
+        let title = match pick.game() {
+            Some(name) => format!("Restore {name}?"),
+            None => cards::ASK.to_string(),
+        };
+        let items = vec![
+            Item::info("Restore", card_text(st, id, &path, &pick)),
+            Item::action("Restore", Act::RestoreCardPart(id, path, pick)).danger(),
+            Item::action("Cancel", Act::CloseMenu),
+        ];
+        let mut m = Menu::new(MenuKind::RestoreSaves(id), title, items, now)
+            .with_subtitle(crate::ui::game_name(st, id))
+            .centred()
+            .wide();
+        m.select_act(&Act::CloseMenu);
+        self.menus.push(m);
+    }
+
     /// The confirm's Restore: back to the Save backups menu, which shows how it goes.
-    pub(super) fn restore_saves(&mut self, st: &mut AppState, id: GameId, path: PathBuf) {
+    pub(super) fn restore_saves(&mut self, st: &mut AppState, id: GameId, path: PathBuf, pick: &Pick) {
         // (What it asks about isn't on screen yet.)
         if st.restore_looks() {
             st.notify(AppState::LOOKING);
@@ -265,6 +293,9 @@ impl ControllerUi {
         if self.menus.last().is_some_and(|m| m.kind == MenuKind::RestoreSaves(id)) {
             self.menus.pop();
         }
+        if self.menus.last().is_some_and(|m| matches!(m.kind, MenuKind::CardPick(..))) {
+            self.menus.pop();
+        }
         // (Backups restored to another game: that game's own from now on, so back to the page.)
         while self.menus.last().is_some_and(|m| m.kind == MenuKind::GivePick) {
             self.menus.pop();
@@ -272,7 +303,7 @@ impl ControllerUi {
                 self.menus.pop();
             }
         }
-        st.restore_to(id, path);
+        st.restore_part(id, path, pick);
         self.refresh_save_backups(st);
     }
 
@@ -295,17 +326,19 @@ impl ControllerUi {
     pub(super) fn refresh_save_backups(&mut self, st: &AppState) {
         self.refresh_backups_page(st);
         for m in &mut self.menus {
-            match m.kind {
+            match m.kind.clone() {
                 MenuKind::SaveBackups(id) => m.replace_items(Self::save_backup_items(st, id)),
+                MenuKind::CardPick(id, path) => m.replace_items(card_items(st, id, &path)),
                 // The saves that will stay are counted while it asks.
                 MenuKind::RestoreSaves(id) => {
                     let mut items = m.items.clone();
                     let asked = items.iter().find_map(|i| match &i.act {
-                        Some(Act::RestoreSaves(_, path)) => Some(path.clone()),
+                        Some(Act::RestoreSaves(_, path)) => Some(restore_text(st, id, path)),
+                        Some(Act::RestoreCardPart(_, path, pick)) => Some(card_text(st, id, path, pick)),
                         _ => None,
                     });
-                    if let (Some(path), Some(first)) = (asked, items.first_mut()) {
-                        *first = Item::info("Restore", restore_text(st, id, &path));
+                    if let (Some(text), Some(first)) = (asked, items.first_mut()) {
+                        *first = Item::info("Restore", text);
                         m.replace_items(items);
                     }
                 }
@@ -493,6 +526,7 @@ impl ControllerUi {
                 k,
                 MenuKind::SaveBackups(_)
                     | MenuKind::RestoreSaves(_)
+                    | MenuKind::CardPick(..)
                     | MenuKind::Settings
                     | MenuKind::GameOptions(_)
                     | MenuKind::Library
@@ -557,6 +591,41 @@ impl ControllerUi {
 
 const ADD_FOLDER: &str = "In desktop mode: right-click the game → Save backups… → Add folder…";
 
+/// When the backup at `path` was made.
+fn created(st: &AppState, path: &std::path::Path) -> i64 {
+    let listed = st.saves.totals.iter().flat_map(|t| t.all.iter().flatten());
+    let shown = st.saves.view.iter().filter_map(|(_, v)| v.as_ref()).flat_map(|v| &v.backups);
+    listed.chain(shown).find(|b| b.path == path).map(|b| b.created).unwrap_or_default()
+}
+
+/// What can be picked of a memory card's backup.
+fn card_items(st: &AppState, id: GameId, path: &std::path::Path) -> Vec<Item> {
+    let q = st.card_question(id, path, created(st, path), None);
+    let act = |pick: Pick| Act::AskCardPart(id, path.to_path_buf(), pick);
+    if q.of.is_empty() && q.pick.is_none() {
+        return vec![Item::info("Restore", q.text)];
+    }
+    let game = |g: &cards::InBackup| Item::value(&g.name, g.now.label(), act(Pick::Game(g.name.clone())));
+    let mut v = vec![Item::heading(cards::WHAT)];
+    v.extend(q.of.iter().map(game));
+    v.push(Item::value(cards::WHOLE_CARD, cards::WHOLE_CARD_HELP, act(Pick::Whole)));
+    v
+}
+
+/// What the question before that says.
+fn card_text(st: &AppState, id: GameId, path: &std::path::Path, pick: &Pick) -> String {
+    let said = st.card_question(id, path, created(st, path), Some(pick)).text;
+    let notes = [
+        Some(said),
+        st.fuller_backup_note(id, path),
+        st.given_note(id, path),
+        st.offers_note(id, path),
+        st.left_note(id, path),
+        st.newer_note(id, path),
+    ];
+    notes.into_iter().flatten().collect::<Vec<_>>().join("\n\n")
+}
+
 /// What the question before a restore says.
 fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
     let notes = [
@@ -564,7 +633,7 @@ fn restore_text(st: &AppState, id: GameId, backup: &std::path::Path) -> String {
         st.fuller_backup_note(id, backup),
         st.given_note(id, backup),
         st.offers_note(id, backup),
-        (!crate::saves_app::cards::is_card_id(id)).then(|| RESTORE_NOTE.to_string()),
+        Some(RESTORE_NOTE.to_string()),
         st.accounts_note(id, backup),
         st.left_note(id, backup),
         st.emulated_note(id, backup),
@@ -630,8 +699,7 @@ fn choice_menu<T: Copy + PartialEq>(
 pub(super) fn given_items(st: &AppState, id: GameId, v: &mut Vec<Item>) {
     let (label, more) = crate::saves_app::not_its(id);
     for (key, from) in st.given_to(id) {
-        let head =
-            if crate::saves_app::cards::is_card_id(id) { "Backups of another card" } else { "Backups of another game" };
+        let head = if cards::is_card_id(id) { "Backups of another card" } else { "Backups of another game" };
         v.push(Item::info(head, crate::saves_app::given_line(&from)));
         v.push(Item::action(label, Act::TakeBack(key)).with_help(more));
     }
