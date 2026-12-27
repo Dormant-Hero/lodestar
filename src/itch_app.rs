@@ -20,7 +20,7 @@ impl AppState {
 
     /// Adds a session's time to `id`'s. The itch app doesn't know of the ones without it.
     pub(crate) fn count_playtime(&self, id: GameId, secs: u64) -> anyhow::Result<()> {
-        count_playtime(&self.db, self.library.get(id), id, secs)
+        count_playtime(&self.db, self.itch_played_without_app(id), id, secs)
     }
 
     /// Before `id` starts with Proton for the first time: the prefix it gets stays its own from now on, also when
@@ -43,8 +43,8 @@ pub(crate) fn prefix_kept(g: &Game) -> Option<UserEdits> {
 }
 
 /// [`AppState::count_playtime`], for `--play` too.
-pub(crate) fn count_playtime(db: &Db, game: Option<&Game>, id: GameId, secs: u64) -> anyhow::Result<()> {
-    if game.is_some_and(Game::itch_with_proton) { db.add_own_playtime(id, secs) } else { db.add_playtime(id, secs) }
+pub(crate) fn count_playtime(db: &Db, without_app: bool, id: GameId, secs: u64) -> anyhow::Result<()> {
+    if without_app { db.add_own_playtime(id, secs) } else { db.add_playtime(id, secs) }
 }
 
 #[cfg(test)]

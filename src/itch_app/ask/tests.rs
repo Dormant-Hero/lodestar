@@ -130,6 +130,8 @@ fn an_error_with_proton_offers_the_itch_app_until_that_was_tried_too() {
     st.itch_ended(id);
     assert_eq!(st.itch.ask, None, "no error");
     let fails = |st: &mut AppState| {
+        let g = game(st, id).clone();
+        st.itch_started(&g, false);
         st.itch.errored = Some(id);
         st.itch_ended(id);
         st.itch.ask.as_ref().map(|a| a.kind.clone())
@@ -152,4 +154,37 @@ fn an_error_with_proton_offers_the_itch_app_until_that_was_tried_too() {
     e.itch.failed = Some("an earlier build".into());
     st.set_edits(id, e);
     assert_eq!(fails(&mut st), Some(AskKind::Failed));
+}
+
+/// A settings tool of the game's that ends in an error says nothing about the game. But it runs in the game's prefix.
+#[test]
+fn a_games_tool_keeps_its_prefix_and_offers_nothing() {
+    let (t, mut st, id) = library(None);
+    let mut g = game(&st, id).clone();
+    st.itch_started(&g, true);
+    st.itch.errored = Some(id);
+    st.itch_ended(id);
+    assert_eq!(st.itch.ask, None);
+    let e = &game(&st, id).edits.itch;
+    assert_eq!((e.prefix.clone(), e.asked), (Some(t.path().join("prefix")), false), "Play still asks");
+    // Nor does a command of the player's own.
+    g.launch_override = Some(crate::model::LaunchOverride { command: Some("x".into()), ..Default::default() });
+    st.itch_started(&g, false);
+    st.itch.errored = Some(id);
+    st.itch_ended(id);
+    assert_eq!(st.itch.ask, None);
+}
+
+/// The time counts as how the game was started, whatever is chosen meanwhile.
+#[test]
+fn a_choice_made_while_it_runs_changes_nothing_for_that_session() {
+    let (_t, mut st, id) = library(None);
+    let g = game(&st, id).clone();
+    st.itch_started(&g, false);
+    let mut e = game(&st, id).edits.clone();
+    e.launch_via = Some(Install::ITCH.into());
+    st.set_edits(id, e);
+    assert!(st.itch_played_without_app(id));
+    st.itch_ended(id);
+    assert!(!st.itch_played_without_app(id));
 }

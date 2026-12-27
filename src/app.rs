@@ -568,6 +568,7 @@ impl AppState {
         let picks_screen = resolved.as_ref().is_ok_and(|r| crate::screens::user_picks_output(&r.program, &r.args));
         match resolved.and_then(|r| self.launcher.launch_planned(id, game.display_name(), &r, &plan)) {
             Ok(()) => {
+                self.itch_started(&game, action.is_some() || game.play_action().is_some());
                 // The game's screen and the covers while playing: Play only, not a game's
                 // other actions (a settings tool, a mod manager).
                 if play {
@@ -599,9 +600,6 @@ impl AppState {
                 let auto = self.library.get(id).and_then(|g| crate::launch::play::auto_playing_edits(g, &self.config));
                 if let Some(e) = auto {
                     self.set_edits(id, e);
-                }
-                if game.itch_with_proton() {
-                    self.itch_keep_prefix(id);
                 }
                 let note = cloud_note.or_else(|| crate::itch_app::ask::back_with_app(&game));
                 self.notify(note.unwrap_or_else(|| format!("Starting {what}")));

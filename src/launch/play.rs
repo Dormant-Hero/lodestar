@@ -176,7 +176,7 @@ pub fn play(
                     report.secs = secs;
                     let kind = l.launch_kind(id);
                     if records_own_playtime(kind) && report.failed.is_none() && secs > 0 {
-                        crate::itch_app::count_playtime(db, Some(runs), id, secs)?;
+                        crate::itch_app::count_playtime(db, runs.itch_with_proton(), id, secs)?;
                         report.recorded_secs = secs;
                     }
                     // Its play history, as the library window keeps it (`AppState::record_session`).

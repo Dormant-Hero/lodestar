@@ -6,6 +6,7 @@ use crate::model::{ItchHeld, LaunchSpec};
 use crate::saves::find::GameInfo;
 use crate::saves::worker::Job;
 use crate::saves::worker::bring::{ItchSaves, Ways};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Played for less than this through the itch app: nothing to miss when no saves are found.
@@ -21,6 +22,17 @@ pub struct ItchState {
     pass: Option<GameId>,
     /// The launch that just ended with an error, until its game is seen to be over.
     pub(crate) errored: Option<GameId>,
+    /// The Windows games from itch started by this Lodestar, and how.
+    started: HashMap<GameId, Started>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Started {
+    /// By Play, with Proton as the scan found it.
+    Proton,
+    /// Without the itch app, but not just that: a tool of the game's, or a command of the player's own.
+    Other,
+    App,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,9 +190,7 @@ pub(crate) fn unasked(g: &Game) -> Game {
 
 /// Whether the first Play of `g` asks, or looks whether it has to.
 fn asks(g: &Game) -> bool {
-    let own_command =
-        g.launch_override.as_ref().and_then(|o| o.command.as_deref()).is_some_and(|c| !c.trim().is_empty());
-    !own_command
+    !own_command(g)
         && (programs(g).is_some() || (g.itch_with_proton() && g.edits.launch_via.is_none() && !g.edits.itch.asked))
 }
 
@@ -191,7 +201,38 @@ fn programs(g: &Game) -> Option<&Vec<PathBuf>> {
     (!app && g.edits.itch.program.is_none()).then_some(&itch.programs)
 }
 
+/// `g` has a command of the player's own.
+fn own_command(g: &Game) -> bool {
+    g.launch_override.as_ref().and_then(|o| o.command.as_deref()).is_some_and(|c| !c.trim().is_empty())
+}
+
 impl AppState {
+    /// `g` was started just now: by Play, or (`action`) one of its actions.
+    pub(crate) fn itch_started(&mut self, g: &Game, action: bool) {
+        if g.itch_game().is_none() {
+            return;
+        }
+        let how = match g.itch_with_proton() {
+            true if !action && !own_command(g) => Started::Proton,
+            true => Started::Other,
+            false => Started::App,
+        };
+        self.itch.started.insert(g.id, how);
+        // (A tool of the game's makes the prefix too.)
+        if how != Started::App {
+            self.itch_keep_prefix(g.id);
+        }
+    }
+
+    /// Whether the session of `id` that just ended is one the itch app doesn't know of. (The choice may have been
+    /// changed while it ran.)
+    pub(crate) fn itch_played_without_app(&self, id: GameId) -> bool {
+        match self.itch.started.get(&id) {
+            Some(how) => *how != Started::App,
+            None => self.library.get(id).is_some_and(Game::itch_with_proton),
+        }
+    }
+
     /// Before a game starts: true when it may. Else the launch waits for a look at its saves, or an answer.
     pub(crate) fn itch_launch_gate(&mut self, id: GameId) -> bool {
         self.itch.errored.take_if(|e| *e == id);
@@ -311,7 +352,9 @@ impl AppState {
     /// offered. A player who went to that app before with this build and is back found that it didn't work either:
     /// then only that is said, until the game is updated.
     pub(crate) fn itch_ended(&mut self, id: GameId) {
-        if self.itch.errored.take_if(|e| *e == id).is_none() || self.itch.ask.is_some() {
+        let how = self.itch.started.remove(&id);
+        if self.itch.errored.take_if(|e| *e == id).is_none() || how != Some(Started::Proton) || self.itch.ask.is_some()
+        {
             return;
         }
         let Some(g) = self.library.get(id).filter(|g| g.itch_with_proton()) else { return };
