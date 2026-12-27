@@ -70,6 +70,8 @@ impl DesktopUi {
             }
             return;
         };
+        // A panel still sliding open has the pointer's place in egui, not yet held to its room.
+        set_width(ui, placed.id, now);
         if Some(now) == placed.before {
             return;
         }

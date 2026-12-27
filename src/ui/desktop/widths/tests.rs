@@ -412,3 +412,21 @@ fn a_sidebar_pulled_open_keeps_its_width() {
         }
     }
 }
+
+/// Pulled open in one quick move where the window has no room for more than the usual width, the
+/// sidebar has that width, not the one the pointer went to.
+#[test]
+fn a_sidebar_flung_open_in_a_small_window_stays_within_its_room() {
+    for width in [600.0, 640.0, 690.0] {
+        for to in [300.0, 380.0, 590.0] {
+            let mut w = Window::new(DesktopView::Grid);
+            let usual = w.width_of(SidePanel::Sidebar);
+            w.st.config.desktop.show_sidebar = false;
+            w.resize(width);
+            w.pull_open(to, 2000.0, 0);
+            let case = format!("{width} wide, pulled to {to}");
+            assert!(w.st.config.desktop.show_sidebar, "{case}");
+            assert_eq!((w.width_of(SidePanel::Sidebar), w.kept(SidePanel::Sidebar)), (usual, None), "{case}");
+        }
+    }
+}
