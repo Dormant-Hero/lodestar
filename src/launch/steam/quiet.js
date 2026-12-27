@@ -104,7 +104,8 @@ function hold(w, s, raised) {
         if (s.raised && !off && !has("a")) {
             opened(w);
         } else {
-            note(w, s, "left up: Steam's logs didn't say why it opened within " + waitFor + " ms");
+            const silent = "Steam's logs didn't say why it opened within " + waitFor + " ms";
+            note(w, s, "left up: " + (has("a") ? "Steam asks something" : silent));
             back(w, s, s.front);
         }
     });
@@ -210,7 +211,9 @@ function watch(w, fresh) {
         if (off || has("a") || kindOf(w) === "other") {
             // Hidden again once Steam's question is answered.
             s.asked = !off && s.ours !== "";
-            note(w, s, "came back up: " + (off ? "nothing more is hidden" : "Steam needs the player"));
+            if (off || has("a")) {
+                note(w, s, "came back up: " + (off ? "nothing more is hidden" : "Steam needs the player"));
+            }
             gaveBack(w, s);
         } else if (s.held) {
             minimise(w, s);
@@ -276,6 +279,7 @@ function take(answer) {
         after(lateFor, function () {
             for (const [w, s] of known) {
                 if (s.ours === "update" && !off && !harmless(kindOf(w))) {
+                    note(w, s, "back up: still there after Steam's update");
                     back(w, s, s.front);
                 }
             }

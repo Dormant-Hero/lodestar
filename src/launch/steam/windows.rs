@@ -187,7 +187,7 @@ pub struct Rules {
     update_over: Option<Instant>,
     windows: HashMap<u32, Win>,
     off: bool,
-    /// What was decided and why, for Lodestar's log (the same words as `quiet.js`).
+    /// What was decided and why, for Lodestar's log (as `quiet.js` does).
     notes: Vec<String>,
 }
 
@@ -299,7 +299,9 @@ impl Rules {
             if now.asks || kind == Kind::Other {
                 w.asked = now.asks && !out.is_empty();
                 w.ours = None;
-                self.note(kind, "came back up: Steam needs the player");
+                if now.asks {
+                    self.note(kind, "came back up: Steam needs the player");
+                }
                 return out;
             }
             // By Steam itself: right after it opened (nobody clicks that fast), or for the
@@ -376,13 +378,18 @@ impl Rules {
             return out;
         }
         self.update_over = None;
+        let mut stayed = None;
         for (id, w) in &mut self.windows {
             if w.ours == Some(true) && !self.now.hides(w.kind) && !self.off {
                 w.ours = None;
                 // Its coming back isn't the player's doing.
                 w.minimised = false;
                 out.push(Do::Restore(*id));
+                stayed = Some(w.kind);
             }
+        }
+        if let Some(kind) = stayed {
+            self.note(kind, "back up: still there after Steam's update");
         }
         out
     }

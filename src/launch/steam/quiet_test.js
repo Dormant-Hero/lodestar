@@ -334,6 +334,22 @@ const tests = {
             "Steam's main window left up: Steam's logs didn't say why it opened within 250 ms",
             "Steam's main window left up: it opened 800 ms after the shaders began, so the player did",
         );
+        const a = new Kwin();
+        a.open("Steam");
+        a.says("a");
+        a.pass(300);
+        a.raise(a.window("Friends List"));
+        noted(a, "Steam's main window left up: Steam asks something");
+        const u = new Kwin();
+        u.says("luw");
+        u.open("Steam");
+        u.says("lw");
+        u.pass(1100);
+        noted(
+            u,
+            "Steam's main window hidden, 0 ms after it opened (Steam updates itself)",
+            "Steam's main window back up: still there after Steam's update",
+        );
         const m = new Kwin();
         m.workspace.windowAdded.emit(m.window("Launching...", "steam-beta"));
         m.says("lmsw");
