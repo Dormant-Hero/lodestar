@@ -173,6 +173,26 @@ fn a_pc_that_called_to_show_its_code_is_listed() {
     assert!(until(|| step(&sb) == Some(Step::Done("Desk top".into()))));
 }
 
+/// The code is typed at once, before the call of the PC that shows it is there, and that PC's
+/// firewall drops calls: its own call is used as soon as the one to it came to nothing.
+#[test]
+fn a_code_typed_before_the_other_pc_called_is_tried_on_its_call() {
+    let (a, b) = (id(), id());
+    let sb = start(&b, "Laptop", vec![], vec![home()]);
+    sb.pair(Side::Types);
+    assert!(until(|| sb.status().pairing.is_some()));
+    // (Takes calls and never says a word.)
+    let silent = std::net::TcpListener::bind((loopback().address, 0)).unwrap();
+    let code = pair::ShownCode::new().unwrap();
+    sb.type_code(silent.local_addr().unwrap(), code.digits().into());
+    assert!(until(|| step(&sb) == Some(Step::Trying)));
+    let mut link = Link::call_to_pair(at(&sb), &a, SOON).unwrap();
+    greet(&mut link, Side::Shows, "Desktop").unwrap();
+    link.within(2 * SOON);
+    assert_eq!(code.answer(&mut link, &a.public(), || true), Ok(()));
+    assert!(until(|| step(&sb) == Some(Step::Done("Desktop".into()))));
+}
+
 #[test]
 fn a_typed_code_can_be_wrong_three_times_and_the_window_closes() {
     let (a, b) = (id(), id());

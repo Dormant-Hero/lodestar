@@ -288,6 +288,18 @@ impl Inner {
         });
     }
 
+    /// Call the PC that shows the code.
+    fn call_to_type(self: &Arc<Self>, at: SocketAddr, round: u64) -> Result<Waiting, Step> {
+        let slot = Slot::to_call(self, at.ip(), round).ok_or(Step::NoAnswer)?;
+        let mut link = Link::call_to_pair(at, &self.me, HELLO).map_err(unreachable)?;
+        if !slot.end_with(link.hang_up()) || !slot.is(link.peer(), Kind::Pairing) {
+            return Err(Step::NoAnswer);
+        }
+        let mine = self.name.lock().clone();
+        let name = greet(&mut link, Side::Types, &mine).map_err(step_of)?;
+        Ok(Waiting { link, _slot: slot, name })
+    }
+
     fn try_typed(
         self: &Arc<Self>,
         number: u64,
@@ -298,16 +310,11 @@ impl Inner {
     ) -> Result<Step, Step> {
         let mut w = match waiting {
             Some(w) => w,
-            None => {
-                let slot = Slot::to_call(self, at.ip(), round).ok_or(Step::NoAnswer)?;
-                let mut link = Link::call_to_pair(at, &self.me, HELLO).map_err(unreachable)?;
-                if !slot.end_with(link.hang_up()) || !slot.is(link.peer(), Kind::Pairing) {
-                    return Err(Step::NoAnswer);
-                }
-                let mine = self.name.lock().clone();
-                let name = greet(&mut link, Side::Types, &mine).map_err(step_of)?;
-                Waiting { link, _slot: slot, name }
-            }
+            // (Its firewall may drop calls, and its own call have come only since.)
+            None => match self.call_to_type(at, round) {
+                Ok(w) => w,
+                Err(e) => self.with_window(number, |w| w.waiting.remove(&at.ip())).flatten().ok_or(e)?,
+            },
         };
         // From here on the other side gets its one guess: a try of this window, if it is still open.
         self.with_window(number, |w| w.tries += 1).ok_or(Step::Over)?;
