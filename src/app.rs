@@ -291,6 +291,8 @@ pub struct AppState {
     pub saves: crate::saves_app::SavesState,
     /// OptiScaler per game (optiscaler_app.rs).
     pub optiscaler: crate::optiscaler_app::OptiState,
+    /// Windows games from itch, before they start with Proton for the first time (itch_app/ask.rs).
+    pub itch: crate::itch_app::ask::ItchState,
     /// RomM server: sync, test, downloads (romm_app.rs).
     pub romm: crate::romm_app::RommState,
     /// Lodestar's own updates (update_app.rs).
@@ -431,6 +433,7 @@ impl AppState {
             screens: Default::default(),
             saves: Default::default(),
             optiscaler: Default::default(),
+            itch: Default::default(),
             romm: Default::default(),
             update: Default::default(),
             welcome: Default::default(),
@@ -525,6 +528,10 @@ impl AppState {
         if play && !self.opti_launch_gate(id) {
             return;
         }
+        // A Windows game from itch, for the first time with Proton: its saves so far are the itch app's.
+        if play && action.is_none() && game.play_action().is_none() && !self.itch_launch_gate(id) {
+            return;
+        }
         if self.no_launch {
             log::warn!("screenshot run: not launching {what}");
             self.notify(format!("Launch skipped (screenshot run): {what}"));
@@ -593,7 +600,9 @@ impl AppState {
                 if let Some(e) = auto {
                     self.set_edits(id, e);
                 }
-                self.itch_keep_prefix(id);
+                if game.itch_with_proton() {
+                    self.itch_keep_prefix(id);
+                }
                 self.notify(cloud_note.unwrap_or_else(|| format!("Starting {what}")));
             }
             Err(e) => self.notify_error(format!("Couldn't start {what}: {e:#}")),

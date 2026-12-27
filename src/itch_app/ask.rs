@@ -1,0 +1,309 @@
+//! The question before a Windows game from itch starts with Proton for the first time: its saves so far are in the
+//! itch app's prefix. Asked once, and only when there is something to lose.
+
+use super::*;
+use crate::model::{ItchHeld, LaunchSpec};
+use crate::saves::find::GameInfo;
+use crate::saves::worker::Job;
+use crate::saves::worker::bring::{ItchSaves, Ways};
+use std::path::{Path, PathBuf};
+
+/// Played for less than this through the itch app: nothing to miss when no saves are found.
+const PLAYED: u64 = 120;
+
+#[derive(Default)]
+pub struct ItchState {
+    /// What a start waits for.
+    pub ask: Option<Ask>,
+    /// The program the player chose just now: kept once the game starts.
+    program: Option<PathBuf>,
+    /// The question is answered: the next launch of this game isn't asked about again.
+    pass: Option<GameId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub id: GameId,
+    pub kind: AskKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AskKind {
+    /// Which of these programs is the game?
+    Program(Vec<PathBuf>),
+    /// Nothing to answer yet.
+    Looking,
+    Copying,
+    Copy {
+        files: usize,
+        bytes: u64,
+        /// A part of its progress is in the registry.
+        registry: bool,
+    },
+    /// All its progress is in the registry.
+    Registry,
+    /// It was played, but no saves were found.
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Answer {
+    Program(PathBuf),
+    Copy,
+    /// Start with Proton as it is.
+    Proton,
+    App,
+    Cancel,
+}
+
+impl AskKind {
+    pub fn title(&self) -> &'static str {
+        match self {
+            AskKind::Program(_) => "Which program is the game?",
+            AskKind::Looking => "Looking for its saves…",
+            AskKind::Copying => "Copying its saves…",
+            AskKind::Copy { .. } => "Bring your saves along?",
+            AskKind::Registry | AskKind::Unknown => "Start it with Proton?",
+        }
+    }
+
+    pub fn text(&self) -> String {
+        const NEW: &str = "Lodestar now starts this game with Proton, in a Windows folder of its own.";
+        match self {
+            AskKind::Program(_) => "It has several. Lodestar remembers your choice.".into(),
+            AskKind::Looking => "The game starts right after.".into(),
+            AskKind::Copying => {
+                "Proton makes the game's own Windows folder first. That can take a few minutes the first time.".into()
+            }
+            AskKind::Copy { files, bytes, registry } => {
+                let n = if *files == 1 { "1 file".into() } else { format!("{files} files") };
+                let part = if *registry {
+                    " A part of its progress is in the Windows registry, which can't be copied."
+                } else {
+                    ""
+                };
+                format!(
+                    "{NEW} Its saves so far ({n}, {}) are in the itch app's Windows folder. They stay there too.{part}",
+                    crate::saves::size_label(*bytes)
+                )
+            }
+            AskKind::Registry => format!(
+                "{NEW} Its progress so far is in the itch app's Windows registry, which can't be copied. With Proton \
+                 the game starts from the beginning."
+            ),
+            AskKind::Unknown => format!(
+                "{NEW} You have played it with the itch app, but Lodestar can't tell where its saves are, so it can't \
+                 copy them. With Proton the game may start from the beginning."
+            ),
+        }
+    }
+
+    /// The answers there are, the recommended one first. (Closing the question starts nothing.)
+    pub fn answers(&self) -> Vec<(Answer, String)> {
+        let of = |v: &[(Answer, &str)]| v.iter().map(|(a, l)| (a.clone(), l.to_string())).collect();
+        match self {
+            AskKind::Program(all) => {
+                let name = |p: &PathBuf| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let mut v: Vec<_> = all.iter().map(|p| (Answer::Program(p.clone()), name(p))).collect();
+                v.push((Answer::App, "Use the itch app".into()));
+                v
+            }
+            AskKind::Looking => of(&[(Answer::App, "Use the itch app")]),
+            AskKind::Copying => vec![],
+            AskKind::Copy { .. } => of(&[
+                (Answer::Copy, "Copy saves and start"),
+                (Answer::Proton, "Start without them"),
+                (Answer::App, "Use the itch app"),
+            ]),
+            AskKind::Registry | AskKind::Unknown => {
+                of(&[(Answer::App, "Stay with the itch app"), (Answer::Proton, "Start with Proton")])
+            }
+        }
+    }
+}
+
+/// What to ask of a game played for `played` seconds through the itch app; None: nothing, it starts.
+fn question(played: u64, s: &ItchSaves) -> Option<AskKind> {
+    if s.already {
+        return None;
+    }
+    if s.elsewhere {
+        return Some(AskKind::Unknown);
+    }
+    if s.files > 0 {
+        return Some(AskKind::Copy { files: s.files, bytes: s.bytes, registry: s.registry.is_some() });
+    }
+    if played <= PLAYED {
+        return None;
+    }
+    match s.registry {
+        Some(_) => Some(AskKind::Registry),
+        None if s.beside => None,
+        None => Some(AskKind::Unknown),
+    }
+}
+
+/// `g` as the itch app starts it.
+pub(crate) fn by_app(g: &Game) -> Game {
+    let mut g = g.clone();
+    if let Some(i) = g.installs.iter().find(|i| i.via == Install::ITCH) {
+        g.launch = Some(i.launch.clone());
+        g.edits.launch_via = Some(Install::ITCH.into());
+    }
+    g
+}
+
+/// `g` as a start that can't ask anything runs it: with the itch app until the question is answered.
+pub(crate) fn unasked(g: &Game) -> Game {
+    if asks(g) { by_app(g) } else { g.clone() }
+}
+
+/// Whether the first Play of `g` asks, or looks whether it has to.
+fn asks(g: &Game) -> bool {
+    let own_command =
+        g.launch_override.as_ref().and_then(|o| o.command.as_deref()).is_some_and(|c| !c.trim().is_empty());
+    !own_command
+        && (programs(g).is_some() || (g.itch_with_proton() && g.edits.launch_via.is_none() && !g.edits.itch.asked))
+}
+
+/// The programs to choose from before `g` can start with Proton.
+fn programs(g: &Game) -> Option<&Vec<PathBuf>> {
+    let itch = g.itch_game().filter(|i| i.held == Some(ItchHeld::Several) && !i.programs.is_empty())?;
+    let app = g.edits.launch_via.as_deref() == Some(Install::ITCH);
+    (!app && g.edits.itch.program.is_none()).then_some(&itch.programs)
+}
+
+impl AppState {
+    /// Before a game starts: true when it may. Else the launch waits for a look at its saves, or an answer.
+    pub(crate) fn itch_launch_gate(&mut self, id: GameId) -> bool {
+        if self.itch.pass.take_if(|p| *p == id).is_some() {
+            return true;
+        }
+        let Some(g) = self.library.get(id).filter(|g| asks(g)) else { return true };
+        match &self.itch.ask {
+            Some(a) if matches!(a.kind, AskKind::Copying) => {
+                self.notify("Saves are still being copied. Try again in a moment.");
+                return false;
+            }
+            Some(a) if a.id == id => return false,
+            _ => {}
+        }
+        self.itch.program = None;
+        match programs(g).cloned() {
+            Some(all) => self.itch.ask = Some(Ask { id, kind: AskKind::Program(all) }),
+            None => self.itch_look(id),
+        }
+        false
+    }
+
+    fn itch_look(&mut self, id: GameId) {
+        let Some(g) = self.library.get(id) else { return };
+        let fetch = g.itch_game().is_some_and(|i| i.played_secs > PLAYED);
+        let ways = self.itch_ways(g);
+        self.itch.ask = Some(Ask { id, kind: AskKind::Looking });
+        self.saves_send(Job::ItchLook { ways, fetch });
+    }
+
+    fn itch_ways(&self, g: &Game) -> Ways {
+        let mut own = g.clone();
+        if let Some(i) = g.installs.iter().find(|i| i.via == Install::PROTON) {
+            own.launch = Some(g.edits.itch.over(&i.launch));
+        }
+        let info = |g: &Game| GameInfo::of(g, &self.config.save_backups);
+        Ways { games: Box::new([info(&by_app(g)), info(&own)]) }
+    }
+
+    /// The look at `id`'s saves is done.
+    pub(crate) fn itch_looked(&mut self, id: GameId, found: ItchSaves) {
+        if self.itch.ask != Some(Ask { id, kind: AskKind::Looking }) {
+            return; // closed, or answered meanwhile
+        }
+        let played = self.library.get(id).and_then(Game::itch_game).map_or(0, |i| i.played_secs);
+        match question(played, &found) {
+            Some(kind) => self.itch.ask = Some(Ask { id, kind }),
+            None => self.itch_start(id),
+        }
+    }
+
+    pub(crate) fn itch_copied(&mut self, id: GameId, result: Result<usize, String>) {
+        if self.itch.ask != Some(Ask { id, kind: AskKind::Copying }) {
+            return;
+        }
+        match result {
+            Ok(n) => {
+                log::info!("itch: {n} save files copied for game {id}");
+                self.itch_start(id);
+            }
+            Err(why) => self.itch_not_copied(&why),
+        }
+    }
+
+    fn itch_not_copied(&mut self, why: &str) {
+        self.itch.ask = None;
+        self.notify_error(format!(
+            "The saves weren't copied: {why}. The game wasn't started. The itch app's folder is as it was."
+        ));
+    }
+
+    /// The player's answer.
+    pub fn itch_answer(&mut self, a: Answer) {
+        let Some(ask) = self.itch.ask.take() else { return };
+        let id = ask.id;
+        match a {
+            // (What is being copied goes on to the end.)
+            _ if ask.kind == AskKind::Copying => self.itch.ask = Some(ask),
+            Answer::Cancel => {}
+            Answer::Program(p) => {
+                self.itch.program = Some(p);
+                self.itch_look(id);
+            }
+            Answer::Proton => self.itch_start(id),
+            Answer::App => {
+                let Some(g) = self.library.get(id) else { return };
+                let mut e = g.edits.clone();
+                e.launch_via = Some(Install::ITCH.into());
+                self.set_edits(id, e);
+                self.launch(id);
+            }
+            Answer::Copy => {
+                self.itch_keep_prefix(id);
+                let Some(g) = self.library.get(id) else { return };
+                let mut chosen = g.clone();
+                chosen.edits.itch.program = self.itch.program.clone().or(chosen.edits.itch.program);
+                match crate::launch::itch::command(&chosen) {
+                    Err(why) => self.itch_not_copied(&format!("{why:#}")),
+                    Ok(launch) => self.itch_copy(id, launch),
+                }
+            }
+        }
+    }
+
+    fn itch_copy(&mut self, id: GameId, launch: LaunchSpec) {
+        let Some(ways) = self.library.get(id).map(|g| self.itch_ways(g)) else { return };
+        self.itch.ask = Some(Ask { id, kind: AskKind::Copying });
+        self.saves_send(Job::ItchCopy { ways, launch });
+    }
+
+    /// Everything is answered: `id` starts with Proton, now and from now on.
+    fn itch_start(&mut self, id: GameId) {
+        self.itch.ask = None;
+        let Some(g) = self.library.get(id) else { return };
+        let mut e = g.edits.clone();
+        e.itch.asked = true;
+        if let Some(p) = self.itch.program.take() {
+            e.itch.program = Some(p);
+            e.launch_via = Some(Install::PROTON.into());
+        }
+        self.set_edits(id, e);
+        self.itch.pass = Some(id);
+        self.launch(id);
+    }
+}
+
+/// `program`'s name in the game's folder, to tell two of the same name apart.
+pub fn place_of(program: &Path, install_dir: Option<&Path>) -> String {
+    install_dir.and_then(|d| program.strip_prefix(d).ok()).unwrap_or(program).display().to_string()
+}
+
+#[cfg(test)]
+mod tests;

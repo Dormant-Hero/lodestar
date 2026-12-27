@@ -209,6 +209,8 @@ pub enum Act {
     OptiOff(GameId),
     /// The answer to "OptiScaler changed" before a launch.
     OptiAnswer(crate::optiscaler_app::Answer),
+    /// The answer to the question before an itch game's first start with Proton.
+    ItchAnswer(crate::itch_app::ask::Answer),
     /// Settings: "When to back up", and one picked.
     /// (for all games, or a game's own in its Saves menu; None picked: the same as all games).
     SavesWhenMenu(Option<GameId>),
@@ -444,6 +446,8 @@ pub enum MenuKind {
     OptiOff(GameId),
     /// "OptiScaler changed": the question before a launch.
     OptiAsk(GameId),
+    /// The question before an itch game's first start with Proton, by what it asks (`AskKind::title`).
+    ItchAsk(GameId, &'static str),
 }
 
 pub struct Menu {

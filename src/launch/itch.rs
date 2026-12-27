@@ -4,9 +4,10 @@
 use super::Host;
 use super::action::cached_protons;
 use crate::addgame::{ProtonVersion, proton_for_prefix};
-use crate::model::{Game, ItchProton, LaunchSpec};
+use crate::model::{Game, Install, ItchProton, LaunchSpec};
 use anyhow::bail;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// `spec`, `game`'s command, as it can run now.
 pub(super) fn with_proton(
@@ -31,6 +32,56 @@ pub(super) fn with_proton(
         notes.push(format!("The Proton build it used is gone: it runs with {}.", build.name));
     }
     Ok(ItchProton { proton: Some(build.path), ..Default::default() }.over(spec))
+}
+
+/// How `game` is started with Proton now, for making its prefix before that.
+pub(crate) fn command(game: &Game) -> anyhow::Result<LaunchSpec> {
+    let own = game.installs.iter().find(|i| i.via == Install::PROTON).map(|i| game.edits.itch.over(&i.launch));
+    let Some(own) = own else { bail!("No Proton found.") };
+    with_proton(game, &own, super::host(), &mut vec![])
+}
+
+/// How long making a prefix may take: umu may have to download its runtime first.
+const PREFIX_WAIT: Duration = Duration::from_secs(600);
+
+/// Makes the prefix that `launch` runs in, as its first start would, but with no display: nothing it might want to
+/// show can appear. (umu's own command for it may end with an error although the prefix is there: it goes on to
+/// start a program with no name.)
+pub(crate) fn make_prefix(launch: &LaunchSpec) -> Result<(), String> {
+    let Some((script, env, prefix)) = prefix_script(launch) else { return Err("this game has none".into()) };
+    // (Proton wants the folder there; umu makes it.)
+    std::fs::create_dir_all(&prefix).map_err(|e| format!("its folder couldn't be made ({e})"))?;
+    log::info!("itch: making a prefix for a game");
+    let r = super::scripts::run_blocking(&script, &env, None, PREFIX_WAIT);
+    match (r.error, r.timed_out, r.code) {
+        (None, false, code) if code == Some(0) || complete(&prefix) => Ok(()),
+        (None, true, _) => Err("making the game's own Windows folder took too long".into()),
+        (e, _, code) => {
+            log::warn!("itch: making the prefix failed: {code:?} {e:?} {:?}", r.first_line);
+            Err("Proton couldn't make the game's own Windows folder".into())
+        }
+    }
+}
+
+/// Whether Wine has set up all of `prefix` (Proton's script alone keeps it in a folder below).
+fn complete(prefix: &Path) -> bool {
+    let set_up =
+        |p: &Path| p.join("drive_c/windows").is_dir() && ["system.reg", "user.reg"].iter().all(|f| p.join(f).is_file());
+    set_up(prefix) || set_up(&prefix.join("pfx"))
+}
+
+type Script = (String, Vec<(String, String)>, PathBuf);
+
+fn prefix_script(launch: &LaunchSpec) -> Option<Script> {
+    let LaunchSpec::Command { program, env, .. } = launch else { return None };
+    let prefix = ItchProton::of(launch).prefix?;
+    // umu's own word for it; Proton's script runs Wine's own program for that.
+    let by_proton = Path::new(program).file_name().is_some_and(|n| n == "proton");
+    let how = if by_proton { "run wineboot -u" } else { "createprefix" };
+    // (Unset, Wayland's own library would try the usual name.)
+    let hidden = "unset DISPLAY; export WAYLAND_DISPLAY=lodestar-none";
+    let script = format!("{hidden}; exec {} {how}", super::shell_quote(program));
+    Some((script, env.clone(), prefix))
 }
 
 /// The Proton build for `runs`: the one the player chose, else the one its prefix last ran with, so that a new
@@ -84,6 +135,37 @@ mod tests {
         assert_eq!(path(&runs("new"), true), Some(at("new")), "chosen by hand");
         assert_eq!(path(&runs("gone"), true), Some(at("old")));
         assert!(build(&runs("gone"), false, Vec::new).is_none());
+    }
+
+    /// With a stand-in for umu that notes what it is given.
+    #[test]
+    fn a_prefix_is_made_with_no_display() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = tempfile::tempdir().unwrap();
+        let umu = t.path().join("umu run");
+        let prefix = t.path().join("Games/Made-up Valley");
+        let build = ProtonVersion { name: "one".into(), path: t.path().join("one") };
+        let launch = |umu: Option<String>| {
+            crate::addgame::windows_launch_with(Path::new("/g/a.exe"), &build, &prefix, umu, t.path())
+        };
+        let own = launch(Some(umu.display().to_string()));
+        let fake = |last: &str| {
+            let text = format!(
+                "#!/bin/sh\necho \"$*|$PROTONPATH|${{DISPLAY-none}}|${{WAYLAND_DISPLAY-none}}\" > \"$WINEPREFIX/said\"\n{last}\n"
+            );
+            fs::write(&umu, text).unwrap();
+            fs::set_permissions(&umu, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        fake("exit 0");
+        make_prefix(&own).unwrap();
+        let said = fs::read_to_string(prefix.join("said")).unwrap();
+        assert_eq!(said.trim(), format!("createprefix|{}|none|lodestar-none", build.path.display()));
+        fake("exit 3");
+        assert!(make_prefix(&own).is_err());
+        fake("mkdir -p \"$WINEPREFIX/drive_c/windows\"; cd \"$WINEPREFIX\"; touch system.reg user.reg; exit 3");
+        make_prefix(&own).unwrap();
+        let (script, ..) = prefix_script(&launch(None)).unwrap();
+        assert!(script.ends_with("/one/proton run wineboot -u"), "{script}");
     }
 
     #[test]

@@ -34,6 +34,7 @@ mod grid;
 mod grouping;
 mod hidden_ui;
 mod html;
+mod itch_ui;
 mod keys;
 mod libraries;
 mod list;

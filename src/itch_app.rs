@@ -2,7 +2,7 @@
 
 use crate::app::AppState;
 use crate::db::Db;
-use crate::model::{Game, GameId, Install, ItchProton};
+use crate::model::{Game, GameId, Install, ItchProton, UserEdits};
 
 impl AppState {
     /// The next of the ways to start game `id`, for a list with one row: Automatic, then each of them.
@@ -26,15 +26,20 @@ impl AppState {
     /// Before `id` starts with Proton for the first time: the prefix it gets stays its own from now on, also when
     /// the game is renamed on itch.io.
     pub(crate) fn itch_keep_prefix(&mut self, id: GameId) {
-        let Some(g) = self.library.get(id).filter(|g| g.itch_with_proton() && g.edits.itch.prefix.is_none()) else {
-            return;
-        };
-        let scan = g.installs.iter().find(|i| i.via == Install::PROTON).map(|i| ItchProton::of(&i.launch));
-        let Some(prefix) = scan.and_then(|s| s.prefix) else { return };
-        let mut e = g.edits.clone();
-        e.itch.prefix = Some(prefix);
-        self.set_edits(id, e);
+        if let Some(e) = self.library.get(id).and_then(prefix_kept) {
+            self.set_edits(id, e);
+        }
     }
+}
+
+pub mod ask;
+
+/// `g`'s edits with the prefix the scan has for it, when it has none of its own yet.
+pub(crate) fn prefix_kept(g: &Game) -> Option<UserEdits> {
+    let scan = g.installs.iter().find(|i| i.via == Install::PROTON).map(|i| ItchProton::of(&i.launch))?;
+    let mut e = g.edits.clone();
+    e.itch.prefix = Some(scan.prefix.filter(|_| e.itch.prefix.is_none())?);
+    Some(e)
 }
 
 /// [`AppState::count_playtime`], for `--play` too.
@@ -43,4 +48,4 @@ pub(crate) fn count_playtime(db: &Db, game: Option<&Game>, id: GameId, secs: u64
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

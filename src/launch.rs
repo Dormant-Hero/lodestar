@@ -71,7 +71,7 @@ mod action;
 mod adopt;
 mod base;
 mod cmdline;
-mod itch;
+pub(crate) mod itch;
 mod launcher;
 mod spawn;
 

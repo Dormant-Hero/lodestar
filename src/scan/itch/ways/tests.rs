@@ -190,6 +190,7 @@ fn the_players_choices_are_laid_over_the_scans() {
         program: Some(h.at("itch/Two/b.exe")),
         proton: Some(h.at("protons/one")),
         prefix: Some(h.at("pfx")),
+        ..Default::default()
     };
     // On Automatic this game stays with the app, whatever is set for Proton.
     let auto = game(&g, UserEdits { itch: itch.clone(), ..Default::default() });

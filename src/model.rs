@@ -299,6 +299,9 @@ pub struct ItchProton {
     /// The Wine prefix. Kept from the first start on: a game that is renamed on itch.io keeps its saves.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefix: Option<PathBuf>,
+    /// The player was asked about the saves it has with the itch app, or there was nothing to ask.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
 }
 
 impl ItchProton {
@@ -315,6 +318,7 @@ impl ItchProton {
             program: args.get(usize::from(run)).map(PathBuf::from),
             proton: get("PROTONPATH"),
             prefix: get("WINEPREFIX"),
+            asked: false,
         }
     }
 

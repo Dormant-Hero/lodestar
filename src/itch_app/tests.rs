@@ -3,7 +3,7 @@ use crate::model::{Game, ItchGame, ItchHeld, LaunchSpec, ScannedGame, Source};
 use std::path::{Path, PathBuf};
 
 /// A library with one Windows game from itch, as the scan would leave it.
-fn library(held: Option<ItchHeld>) -> (tempfile::TempDir, AppState, GameId) {
+pub(super) fn library(held: Option<ItchHeld>) -> (tempfile::TempDir, AppState, GameId) {
     let tmp = tempfile::tempdir().unwrap();
     let mut st = AppState::for_test(tmp.path());
     let dir = tmp.path().join("games/valley");
@@ -27,7 +27,15 @@ fn library(held: Option<ItchHeld>) -> (tempfile::TempDir, AppState, GameId) {
     let app = Install {
         via: Install::ITCH.into(),
         launch: LaunchSpec::Url("itch://caves/cave-1/launch".into()),
-        itch: Some(ItchGame { held, ..Default::default() }),
+        itch: Some(ItchGame {
+            held,
+            programs: if held == Some(ItchHeld::Several) {
+                ["a.exe", "b.exe"].map(|p| dir.join(p)).into()
+            } else {
+                vec![]
+            },
+            ..Default::default()
+        }),
         ..own.clone()
     };
     let mut g = ScannedGame::new(Source::Itch, "cave-1", "Made-up Valley");
@@ -42,7 +50,7 @@ fn library(held: Option<ItchHeld>) -> (tempfile::TempDir, AppState, GameId) {
     (tmp, st, id)
 }
 
-fn game(st: &AppState, id: GameId) -> &Game {
+pub(super) fn game(st: &AppState, id: GameId) -> &Game {
     st.library.get(id).unwrap()
 }
 
@@ -70,10 +78,6 @@ fn a_game_keeps_the_prefix_it_first_started_in() {
     st.set_edits(id, e);
     st.itch_keep_prefix(id);
     assert_eq!(game(&st, id).edits.itch.prefix.as_deref(), Some(Path::new("/mine")));
-
-    let (_t, mut st, id) = library(Some(ItchHeld::Key));
-    st.itch_keep_prefix(id);
-    assert_eq!(game(&st, id).edits.itch, ItchProton::default(), "the itch app starts it");
 }
 
 #[test]

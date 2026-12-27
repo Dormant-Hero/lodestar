@@ -97,6 +97,7 @@ impl DesktopUi {
             self.dlg.optiscaler = Some(d);
         }
         launch_question(ctx, st, &pal, &fam);
+        super::itch_ui::launch_question(ctx, st, &pal, &fam);
     }
 }
 

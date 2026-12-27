@@ -896,7 +896,7 @@ impl AppState {
         }
     }
 
-    fn saves_send(&mut self, mut job: Job) {
+    pub(crate) fn saves_send(&mut self, mut job: Job) {
         let ctx = self.saves_ctx();
         // Which files are games', for the last check of an emulated game's saves.
         let mut emulated = job.games_mut().iter_mut().filter_map(|g| g.emu.as_mut()).peekable();
@@ -2197,6 +2197,8 @@ impl AppState {
                 }
             }
             Done::Number { id, found } => self.number_settled(id, found),
+            Done::ItchLooked { id, found } => self.itch_looked(id, found),
+            Done::ItchCopied { id, result } => self.itch_copied(id, result),
             Done::Changes(keys) => self.saves_changed(keys),
             Done::Differs { id, yes, away } => {
                 self.saves.page_looked = Some(std::time::Instant::now());
