@@ -9,6 +9,9 @@
 - **If Steam closes before your game has started, Lodestar asks for the game once more**, also when you closed Steam
   yourself or it crashed. If that doesn't work either, it says so within seconds instead of waiting three minutes, and
   you can press Play again.
+- **Lodestar no longer closes Steam while it is installing an update.** After a game, a Steam that Lodestar started and
+  is set to close stays open, out of sight, until the update is in place. That keeps updates from being cut off halfway,
+  and fewer are left over for the next time you play.
 - **"Show Steam's window" always does something.** When Steam isn't running or has no window open, it opens Steam. "Show
   Heroic's window" also works sooner when Heroic doesn't come up.
 - The same wait applies to Heroic, Battle.net, the EA app, Ubisoft Connect and the other launchers Lodestar closes after a

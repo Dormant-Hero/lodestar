@@ -93,7 +93,6 @@ pub fn read_environ(root: &Path, pid: i32) -> Option<Vec<u8>> {
 
 /// How many bytes process `pid` has read from and written to disks so far (None: gone, or not
 /// readable).
-#[allow(dead_code)] // used from the next commit on
 pub fn disk_use(root: &Path, pid: i32) -> Option<u64> {
     let io = std::fs::read_to_string(root.join(pid.to_string()).join("io")).ok()?;
     let of = |key: &str| io.lines().find_map(|l| l.strip_prefix(key)?.trim().parse::<u64>().ok());
