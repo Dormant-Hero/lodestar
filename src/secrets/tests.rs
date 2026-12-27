@@ -31,6 +31,9 @@ url = "http://192.168.1.10:8080"
 token = "TESTKEY-rmm"
 username = "TESTKEY-user"
 password = "TESTKEY-pass"
+
+[sharing]
+identity_key = "TESTKEY-pc"
 "#;
 
 #[test]

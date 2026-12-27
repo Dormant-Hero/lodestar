@@ -559,6 +559,9 @@ pub struct Config {
     /// Save backups (Settings → Save backups; off until switched on).
     #[serde(skip_serializing_if = "crate::saves::SavesConfig::is_default")]
     pub save_backups: crate::saves::SavesConfig,
+    /// Sharing between the player's own PCs (off until switched on).
+    #[serde(skip_serializing_if = "SharingConfig::is_default")]
+    pub sharing: SharingConfig,
     /// Ask GitHub once a day whether a newer Lodestar is out (Settings → General → Updates).
     pub check_updates: bool,
     /// The release the user chose to skip ("Skip this version"): automatic checks don't announce
@@ -759,6 +762,38 @@ impl std::fmt::Debug for RommConfig {
             .field("password", &set_or_none(&self.password))
             .field("download_dir", &self.download_dir)
             .field("accept_invalid_certs", &self.accept_invalid_certs)
+            .finish()
+    }
+}
+
+/// Sharing between the player's own PCs (sharing.rs). The paired PCs and the networks it runs on
+/// are in the library's database. `Debug` never shows the key.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharingConfig {
+    /// Nothing listens, and nothing is looked for, before this is on.
+    pub enabled: bool,
+    /// What the other PCs call this one ("": its own name).
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// The private half of this Lodestar's key. Lodestar makes it, and it never leaves this PC.
+    #[serde(skip_serializing)]
+    pub identity_key: Option<String>,
+}
+
+impl SharingConfig {
+    /// Nothing of it to write to config.toml.
+    fn is_default(&self) -> bool {
+        !self.enabled && self.name.is_empty()
+    }
+}
+
+impl std::fmt::Debug for SharingConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharingConfig")
+            .field("enabled", &self.enabled)
+            .field("name", &self.name)
+            .field("identity_key", &set_or_none(&self.identity_key))
             .finish()
     }
 }
@@ -989,6 +1024,7 @@ impl Default for Config {
             achievements: AchievementsConfig::default(),
             gamer_card: Default::default(),
             save_backups: Default::default(),
+            sharing: Default::default(),
             check_updates: true,
             skipped_update: None,
             troubleshooting: TroubleshootingConfig::default(),
